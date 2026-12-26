@@ -35,6 +35,42 @@ export interface NewTaskPlace {
   readonly unready: UnreadyTaskPlace | undefined;
 }
 
+type Bind = (api: ActiveWorkspaceApi, next: Unready) => Promise<void>;
+
+async function openPlace(current: NewTaskPlaceInput, bind: Bind): Promise<boolean | undefined> {
+  if (current.location === "local" || current.placeOpen === true) return true;
+  const api = current.workspace;
+  if (api === null) return undefined;
+  const instance = api.activeInstance;
+  const root = current.root ?? instance?.repositoryRoot;
+  const baseBranch = instance?.baseBranch;
+  if (instance === null || root === undefined || baseBranch === undefined)
+    return await api.clearActive();
+  const taskId = `coding-${secureRandomId("task")}`;
+  await bind(api, { request: { root, baseBranch, taskId }, previous: instance.workspaceId });
+  return true;
+}
+
+function answers(
+  workspace: ActiveWorkspaceApi | null,
+  unready: Unready,
+  bind: Bind,
+  forget: () => void,
+): UnreadyTaskPlace {
+  return {
+    retry: (): void => {
+      // The same request again: it completes the worktree that may already be there.
+      if (workspace !== null) void bind(workspace, unready);
+    },
+    keepPrevious: (): void => {
+      reportClientDiagnostic("[keiko] coding task previous workspace kept", {
+        correlationId: newClientCorrelationId(),
+      });
+      forget();
+    },
+  };
+}
+
 /**
  * A new task works in a worktree of its own. When making or binding it fails, the window still
  * stands in the previous task's worktree, with that task's changes: nothing starts there unless the
@@ -64,40 +100,13 @@ export function useNewTaskPlace(
   }, []);
 
   const open = useCallback(
-    async (current: NewTaskPlaceInput): Promise<boolean | undefined> => {
+    (current: NewTaskPlaceInput): Promise<boolean | undefined> => {
       setUnready(undefined);
-      if (current.location === "local" || current.placeOpen === true) return true;
-      const api = current.workspace;
-      if (api === null) return undefined;
-      const instance = api.activeInstance;
-      const root = current.root ?? instance?.repositoryRoot;
-      const baseBranch = instance?.baseBranch;
-      if (instance === null || root === undefined || baseBranch === undefined)
-        return await api.clearActive();
-      const taskId = `coding-${secureRandomId("task")}`;
-      await bind(api, {
-        request: { root, baseBranch, taskId },
-        previous: instance.workspaceId,
-      });
-      return true;
+      return openPlace(current, bind);
     },
     [bind],
   );
 
   if (unready === undefined || settled) return { open, unready: undefined };
-  return {
-    open,
-    unready: {
-      retry: (): void => {
-        // The same request again: it completes the worktree that may already be there.
-        if (workspace !== null) void bind(workspace, unready);
-      },
-      keepPrevious: (): void => {
-        reportClientDiagnostic("[keiko] coding task previous workspace kept", {
-          correlationId: newClientCorrelationId(),
-        });
-        setUnready(undefined);
-      },
-    },
-  };
+  return { open, unready: answers(workspace, unready, bind, () => setUnready(undefined)) };
 }

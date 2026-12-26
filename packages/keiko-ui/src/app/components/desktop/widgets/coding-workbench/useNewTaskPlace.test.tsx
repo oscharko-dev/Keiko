@@ -1,16 +1,18 @@
 // N153: a new task made its worktree, the bind of it was refused, and the next run started in the
 // previous task's worktree and read its changes. Driven through the real workspace state and task
 // session; only the server's answers are replaced.
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor, type RenderHookResult } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   WorkspaceInstance,
+  WorkspaceReconciliationReport,
   WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
 import * as api from "@/lib/task-workspace-api";
 import { ApiError } from "@/lib/api-shared-primitives";
+import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { useActiveWorkspaceState } from "../../hooks/useActiveWorkspaceState";
-import { useCodingTaskSession } from "./useCodingTaskSession";
+import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSession";
 
 const AT = "2026-12-26T19:19:41.000Z";
 
@@ -69,22 +71,25 @@ beforeEach(() => {
     binding: view("ws-b").binding,
     created: true,
   }));
-  vi.spyOn(api, "reconcileTaskWorkspaces").mockImplementation(async () => ({
-    schemaVersion: "1",
-    generatedAt: AT,
-    entries: ["ws-a", "ws-b", "ws-c"].map((workspaceId) => ({
-      schemaVersion: "1" as const,
-      workspaceId,
-      taskId: `task-${workspaceId}`,
-      lifecycleState: "active" as const,
-      health: "healthy" as const,
-      status: workspaceId === "ws-b" ? server.next : "healthy",
-      driftMarkers: [],
-      recoveryHints: [],
-      cleanupEligible: false,
-    })),
-    activeRestoration: { kind: "restored", workspaceId: server.active },
-  }));
+  vi.spyOn(api, "reconcileTaskWorkspaces").mockImplementation(
+    async (): Promise<WorkspaceReconciliationReport> => ({
+      schemaVersion: "1",
+      generatedAt: AT,
+      entries: ["ws-a", "ws-b", "ws-c"].map((workspaceId) => ({
+        schemaVersion: "1" as const,
+        workspaceId,
+        taskId: `task-${workspaceId}`,
+        lifecycleState: "active" as const,
+        health: "healthy" as const,
+        status: workspaceId === "ws-b" ? server.next : "healthy",
+        driftMarkers: [],
+        recoveryHints: [],
+        repairable: false,
+        operatorActionRequired: false,
+      })),
+      activeRestoration: { kind: "restored", workspaceId: server.active },
+    }),
+  );
   vi.spyOn(api, "setActiveTaskWorkspace").mockImplementation(async ({ workspaceId }) => {
     if (server.refusal !== undefined) throw server.refusal;
     server.active = workspaceId;
@@ -94,7 +99,13 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderSession() {
+function renderSession(): RenderHookResult<
+  {
+    readonly workspace: ActiveWorkspaceApi;
+    readonly session: CodingTaskSession;
+  },
+  unknown
+> {
   return renderHook(() => {
     const workspace = useActiveWorkspaceState();
     const session = useCodingTaskSession({

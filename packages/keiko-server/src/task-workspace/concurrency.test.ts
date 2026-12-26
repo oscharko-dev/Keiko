@@ -203,7 +203,9 @@ describe("a reconciliation pass during a provision", () => {
       const adapter = adapterFor(workspace);
       return {
         ...adapter,
-        addWorktree: async (args) => {
+        addWorktree: async (
+          args: Parameters<typeof adapter.addWorktree>[0],
+        ): ReturnType<typeof adapter.addWorktree> => {
           const result = await adapter.addWorktree(args);
           added.open();
           await finishAdd.opened;
@@ -237,14 +239,16 @@ describe("a reconciliation pass during a provision", () => {
       const adapter = adapterFor(workspace);
       return {
         ...adapter,
-        addWorktree: async (args) => {
+        addWorktree: async (
+          args: Parameters<typeof adapter.addWorktree>[0],
+        ): ReturnType<typeof adapter.addWorktree> => {
           const result = await adapter.addWorktree(args);
           added.open();
           await finishAdd.opened;
           return result;
         },
         // Holds the first pass on the other row for as long as the test wants.
-        localBranchExists: async (branch) => {
+        localBranchExists: async (branch: string): Promise<boolean> => {
           if (olderPass) {
             olderPass = false;
             probed.open();
@@ -311,7 +315,7 @@ describe("a reconciliation pass during a provision", () => {
       const adapter = adapterFor(workspace);
       return {
         ...adapter,
-        localBranchExists: async (branch) => {
+        localBranchExists: async (branch: string): Promise<boolean> => {
           probed.open();
           await answer.opened;
           return adapter.localBranchExists(branch);
@@ -345,14 +349,16 @@ describe("a reconciliation pass during a provision", () => {
       const adapter = adapterFor(workspace);
       return {
         ...adapter,
-        addWorktree: async (args) => {
+        addWorktree: async (
+          args: Parameters<typeof adapter.addWorktree>[0],
+        ): ReturnType<typeof adapter.addWorktree> => {
           const result = await adapter.addWorktree(args);
           adding = true;
           added.open();
           await finishAdd.opened;
           return result;
         },
-        localBranchExists: async (branch) => {
+        localBranchExists: async (branch: string): Promise<boolean> => {
           if (adding) await answerPass.opened;
           return adapter.localBranchExists(branch);
         },
