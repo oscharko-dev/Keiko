@@ -18,12 +18,32 @@ vi.mock("node:fs", async (importOriginal) => {
     if (path.endsWith("forbidden")) {
       throw Object.assign(new Error("denied"), { code: "EACCES" });
     }
+    if (path.endsWith("gone")) {
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    }
     return fs.realpathSync.native(path);
   };
   return { ...fs, realpathSync: Object.assign(fs.realpathSync.bind(fs), { native }) };
 });
 
 describe("findAmbientLaunchProject", () => {
+  it("does not count a stored folder that is gone", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const index = {
+        listProjects: () => [{ path: join(root, "gone"), lastOpenedAt: 1 }],
+        findWorkspaceManifestRecordByRoot: () => undefined,
+        findWorkspaceManifestRecordByProject: () => undefined,
+      } as unknown as Parameters<typeof findAmbientLaunchProject>[0];
+      const onUnreadable = vi.fn();
+
+      expect(findAmbientLaunchProject(index, root, onUnreadable)).toBeUndefined();
+      expect(onUnreadable).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["unreadable", "forbidden"])("passes over a stored %s folder and counts it", (name) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
     try {

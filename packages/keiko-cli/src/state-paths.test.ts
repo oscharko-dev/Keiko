@@ -1111,3 +1111,18 @@ describe("scanRuntimeState memory key", () => {
     );
   });
 });
+
+describe("scanRuntimeState memory key beside a look-alike file", () => {
+  it("does not take a key for a file that only resembles the database", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "keiko-memory.db.bak"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "unknown", owned: false }),
+    );
+  });
+});

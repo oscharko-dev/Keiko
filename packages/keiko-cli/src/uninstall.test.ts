@@ -728,6 +728,23 @@ describe("runUninstallCli — apply", () => {
     expect(c.out()).toContain("Keiko left in place");
   });
 
+  it.skipIf(process.platform === "win32")(
+    "names the key it keeps for a linked database",
+    async () => {
+      const root = makeRoot();
+      const stateDir = seedState(root);
+      mkdirSync(join(stateDir, "memory"), { recursive: true });
+      symlinkSync(join(root, "elsewhere.db"), join(stateDir, "memory", "keiko-memory.db"));
+      writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+      const c = makeIo();
+
+      await runUninstallCli(["--state"], c.io, {}, { cwd: root, homedir: () => root });
+
+      expect(c.out()).toContain("(the key of the memory database that stays)");
+      expect(existsSync(join(stateDir, "memory", "vault.key"))).toBe(true);
+    },
+  );
+
   // #4673: an interrupted launch leaves its secret file and handoff pages in both state locations;
   // uninstall removes them and keeps an operator's file and link beside them.
   it("removes an interrupted launch's handoff artifacts and keeps foreign entries", async () => {

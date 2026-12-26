@@ -1884,8 +1884,11 @@ function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanPart
     );
   const memory = runtime || paths.has(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`);
   // A database that stays behind (a link, a second name) keeps the key that decrypts it.
-  const databaseRetained = acc.retained.some(({ relPath }) =>
-    relPath.startsWith(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`),
+  const databaseRetained = acc.retained.some(
+    ({ relPath, owned }) =>
+      owned &&
+      relPath.startsWith(`${MEMORY_SUBDIR}/`) &&
+      isSqliteFamily(MEMORY_DB_FILENAME, relPath.slice(MEMORY_SUBDIR.length + 1)),
   );
   const keyPath = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;
   const confirmed = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>
