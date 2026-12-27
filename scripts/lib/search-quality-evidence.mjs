@@ -2,9 +2,9 @@ import { publicContentFailures } from "./public-content.mjs";
 import { parseStableVersion } from "./stable-version.mjs";
 
 export const SEARCH_QUALITY_EVIDENCE_DIRECTORY = "docs/release/search-quality";
-export const SEARCH_QUALITY_SCHEMA_VERSION = 1;
-export const SHA256_HEX = /^[a-f0-9]{64}$/u;
-export const COMMIT_HEX = /^[a-f0-9]{40}$/u;
+const SEARCH_QUALITY_SCHEMA_VERSION = 1;
+const SHA256_HEX = /^[a-f0-9]{64}$/u;
+const COMMIT_HEX = /^[a-f0-9]{40}$/u;
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/u;
 const stamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u;

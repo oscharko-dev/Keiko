@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { publicContentFailures } from "./public-content.mjs";
 import { compareStableVersions, parseStableVersion } from "./stable-version.mjs";
 
-export const CHANGELOG_HEADINGS = Object.freeze([
+const CHANGELOG_HEADINGS = Object.freeze([
   "Before you update",
   "Security",
   "New",
