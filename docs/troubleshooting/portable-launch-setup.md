@@ -440,7 +440,7 @@ Get-FileHash .\keiko-windows-x64-setup.exe -Algorithm SHA256
 **Resolution**
 
 - **11 / 12 (damaged package):** re-download `keiko-windows-x64-setup.exe` from the release and
-  compare its SHA-256 to the release notes before running it. Do not attempt to "repair" the file.
+  compare its SHA-256 with the `sha256:` digest GitHub shows beside the asset before running it. Do not attempt to "repair" the file.
 - **13 / 14 / 15 (staging, extraction, contents):** confirm `%TEMP%` is writable and has space,
   then check the endpoint-protection block log for a file removed under `%TEMP%\Keiko-install-*`
   during the install, and add the reviewed installer to that product's allowlist before retrying.

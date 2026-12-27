@@ -32,7 +32,8 @@ const RELEASE_BUILD_STEPS = new Set([
 ]);
 
 // Release-path spellings of a check that pull requests already run under its plain name. The
-// `--publish` flag is inert (`check-release-impact.mjs` runCli), so the alias is the same check.
+// release-impact catalog validation runs in both modes. The search-quality check added by
+// `--publish` has its release PR twin in check-release-pr-evidence.mjs.
 const RELEASE_ALIASES = Object.freeze({ "check:release-impact:publish": "check:release-impact" });
 
 function withoutComments(text) {
@@ -133,7 +134,10 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     expect(step).toEqual({
       name: "Release-only checks (blocking on the release-cut pull request)",
       if: "${{ github.event_name == 'pull_request' }}",
-      env: { KEIKO_PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}" },
+      env: {
+        KEIKO_PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        GITHUB_TOKEN: "${{ github.token }}",
+      },
       run: "node scripts/check-release-pr-evidence.mjs",
     });
     const checkout = ui.steps.find((candidate) => candidate.uses?.startsWith("actions/checkout@"));
@@ -177,6 +181,7 @@ describe("runReleasePrEvidence", () => {
           return JSON.stringify({ version: base });
         },
         readHeadManifest: () => JSON.stringify({ version: head }),
+        runSearch: () => true,
         runCheck: (name) => {
           ran.push(name);
           return !failing.includes(name);
@@ -238,6 +243,42 @@ describe("runReleasePrEvidence", () => {
       ]);
     },
   );
+
+  it.each([{ status: 1 }, { status: null }])(
+    "names both the search gate and a failed release check of a release (%j)",
+    (search) => {
+      const lines = [];
+      const code = runReleasePrEvidence(
+        { KEIKO_PR_BASE_SHA: "a".repeat(40) },
+        {
+          log: (line) => lines.push(line),
+          readBaseManifest: () => '{"version":"1.0.0"}',
+          readHeadManifest: () => '{"version":"1.1.0"}',
+          runCheck: (name) => name !== "check:perf-evidence:editor",
+          spawn: () => search,
+        },
+      );
+      expect(code).toBe(1);
+      expect(lines.join("\n")).toContain("search-quality result");
+      expect(lines.join("\n")).toContain("check:perf-evidence:editor");
+    },
+  );
+
+  it("blocks a release on the search gate alone", () => {
+    const lines = [];
+    const code = runReleasePrEvidence(
+      { KEIKO_PR_BASE_SHA: "a".repeat(40) },
+      {
+        log: (line) => lines.push(line),
+        readBaseManifest: () => '{"version":"1.0.0"}',
+        readHeadManifest: () => '{"version":"1.1.0"}',
+        runCheck: () => true,
+        runSearch: () => false,
+      },
+    );
+    expect(code).toBe(1);
+    expect(lines).toHaveLength(1);
+  });
 
   it("refuses a missing base reference", () => {
     expect(runReleasePrEvidence({}, { log: () => undefined })).toBe(2);

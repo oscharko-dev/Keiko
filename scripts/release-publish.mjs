@@ -43,6 +43,11 @@ import {
   readZipArchiveEntryNames,
   readZipArchiveUncompressedSize,
 } from "./lib/zip-archive.mjs";
+import {
+  changelogEntryForRelease,
+  changelogReleaseText,
+  publishedReleaseBodyFailure,
+} from "./lib/changelog-release.mjs";
 import { renderReleaseImpactNotes } from "./release-impact-notes.mjs";
 import { parseDotEnvTokenLine } from "./dotenv-token.mjs";
 import {
@@ -293,6 +298,12 @@ const portableDownloadNames = portableDownloadAssetNames(
 
 function assertUploadedPortableSetComplete(releaseInfo) {
   const snapshot = githubReleaseSnapshot(releaseInfo);
+  const bodyFailure = publishedReleaseBodyFailure(
+    releaseInfo.tag,
+    snapshot.body,
+    releaseInfo.notes,
+  );
+  if (bodyFailure !== undefined) fail(bodyFailure);
   const failure = uploadedDownloadSetFailure(
     releaseInfo.tag,
     snapshot.assets,
@@ -300,17 +311,6 @@ function assertUploadedPortableSetComplete(releaseInfo) {
   );
   if (failure !== undefined) fail(failure);
   console.log(`release-publish: ${releaseInfo.tag} carries every portable download.`);
-}
-
-/**
- * Release notes advertise portable downloads exactly when the release is guaranteed to carry them.
- * For a stable `latest` release that guarantee is now unconditional: ensureStableLatestDownloads
- * fails the publish before npm learns the dist-tag unless all five downloads are present and
- * evidence-bound, so the notes can no longer point at downloads that do not exist — the failure
- * Codex raised on #3051. A prerelease never advertises them; it is not a promotion surface.
- */
-function portableReleasePromotionEnabled(rootManifest, options) {
-  return stableLatestRelease(rootManifest, options);
 }
 
 function normalizeRegistry(options) {
@@ -1322,16 +1322,23 @@ function withPublishApprovalRequirement(enabled, callback) {
 
 function releaseNotes(rootManifest, options) {
   const catalog = readReleaseImpactCatalog();
+  // The catalog must still render: its validation and public-content check gate the release.
   const result = withPublishApprovalRequirement(!options.planOnly, () =>
-    renderReleaseImpactNotes(catalog, rootManifest, {
-      ...options,
-      portableReleasePromotion: portableReleasePromotionEnabled(rootManifest, options),
-    }),
+    renderReleaseImpactNotes(catalog, rootManifest, options),
   );
   if (!result.ok) {
     fail(`release-impact notes could not be generated:\n  - ${result.failures.join("\n  - ")}`);
   }
-  return result.notes;
+  // The GitHub Release carries the entry of this version in CHANGELOG.md of the checked-out commit,
+  // which `ensureReleaseTag` holds to the release tag (docs/release/release-policy.md, #4871).
+  const text = options.planOnly
+    ? changelogReleaseText(repoRoot, rootManifest.version)
+    : changelogEntryForRelease(
+        run("git", ["show", "HEAD:CHANGELOG.md"]).stdout,
+        rootManifest.version,
+      );
+  if (!text.ok) fail(text.failure);
+  return text.section;
 }
 
 function printReleaseNotesPreview(notes) {
@@ -1391,10 +1398,12 @@ function ensureGithubRelease(rootPackage, options, notes) {
   const prerelease = releaseIsPrerelease(rootPackage.version, options.tag);
   const latestArgs = options.tag === "latest" && !prerelease ? ["--latest"] : [];
   const prereleaseArgs = prerelease ? ["--prerelease"] : [];
-  const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets"]);
+  const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets,body"]);
 
   if (existing.status === 0) {
     refuseEvaluationOwnedRelease(existing, tag);
+    const failure = publishedReleaseBodyFailure(tag, jsonFromCommand(existing)?.body, notes);
+    if (failure !== undefined) fail(failure);
     console.log(`release-publish: GitHub release ${tag} exists; updating metadata.`);
     runGh([
       "release",
@@ -1404,8 +1413,6 @@ function ensureGithubRelease(rootPackage, options, notes) {
       repo,
       "--title",
       title,
-      "--notes",
-      notes,
       "--verify-tag",
       ...latestArgs,
       ...prereleaseArgs,
@@ -1435,6 +1442,27 @@ function ensureGithubRelease(rootPackage, options, notes) {
 // immutable release burns its tag name: v1.0.0 was lost to create-then-upload on 2026-09-14. A
 // portable release is therefore created as a draft, completed and verified, and only then published.
 // An already published release is never uploaded into again; it is verified or refused.
+// Without portable downloads the GitHub Release is written after npm. An existing release that the
+// run would refuse then has to stop it before anything is published, and so has one it cannot read.
+function assertPublishedReleaseBody(rootPackage, options, notes) {
+  if (options.skipGithubRelease || options.dryRun) return;
+  const tag = releaseTag(rootPackage.version);
+  const repo = githubRepository();
+  const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets,body"]);
+  if (existing.status !== 0) {
+    if (String(existing.stderr ?? "").includes("release not found")) return;
+    const reason = String(existing.stderr ?? "")
+      .trim()
+      .split("\n", 1)[0];
+    fail(
+      `could not read GitHub release ${tag} (gh exit ${String(existing.status)}: ${reason}), so the run stops before npm publish.`,
+    );
+  }
+  refuseEvaluationOwnedRelease(existing, tag);
+  const failure = publishedReleaseBodyFailure(tag, jsonFromCommand(existing)?.body, notes);
+  if (failure !== undefined) fail(failure);
+}
+
 function ensurePortableRelease(rootPackage, options, notes) {
   return openPortableRelease(portablePublisher(), {
     head: commandResult("git", ["rev-parse", "HEAD"]).stdout.trim(),
@@ -1651,7 +1679,12 @@ function githubReleaseSnapshot(releaseInfo) {
       Array.isArray(release.assets) &&
       canonicalReleaseInstant(release.created_at) !== undefined
     ) {
-      return { assets: release.assets, createdAt: release.created_at, id: release.id };
+      return {
+        assets: release.assets,
+        body: release.body,
+        createdAt: release.created_at,
+        id: release.id,
+      };
     }
   } catch {
     // Fall through to the fail-closed message below.
@@ -2637,7 +2670,6 @@ run("npm", ["run", options.planOnly ? "check:release-impact" : "check:release-im
   stdio: "inherit",
   env: releaseImpactEnv,
 });
-// Assets first: the notes may only advertise portable downloads this release actually carries.
 const portableAssets = loadPortableAssets(rootManifest, options);
 const folderPackages = loadFolderPackages(rootManifest, options, portableAssets);
 const githubReleaseNotes = releaseNotes(rootManifest, options);
@@ -2699,7 +2731,9 @@ try {
     uploadsAssets && portableUploadEnabled(options)
       ? ensurePortableRelease(rootPackage, options, githubReleaseNotes)
       : undefined;
-  if (releaseInfo !== undefined) {
+  if (releaseInfo === undefined) {
+    assertPublishedReleaseBody(rootPackage, options, githubReleaseNotes);
+  } else {
     publishPortableReleaseAssets(options, portableAssets, releaseInfo, folderPackages);
     assertUploadedPortableSetComplete(releaseInfo);
   }

@@ -52,6 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The search-quality check reads the tag of the last published version.
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify checked-out commit
         # The request authorizes the commit the button was pressed on, never a newer dev head.
@@ -62,6 +64,11 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Report release search quality
+        # Also here: search code can reach dev after the release-cut pull request was measured.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-release-search-quality.mjs
       - name: Mint the release tag token
         id: tag-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -226,6 +233,10 @@ jobs:
         # repository-owned digest covers. scripts/__tests__/release-workflow-npm-pin.test.mjs
         # refuses such a step.
         run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Report release search quality
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-release-search-quality.mjs
       - name: Install dependencies
         run: npm ci --ignore-scripts
       - name: Build workspace packages for publisher imports
