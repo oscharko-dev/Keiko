@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -17,6 +18,7 @@ import {
   MAX_STATE_FILE_BYTES,
   findEntry,
   hashContent,
+  inspectLauncherState,
   loadState,
   parseState,
   removeEntry,
@@ -28,10 +30,23 @@ import {
 import { LauncherError } from "./launcher-platforms.js";
 
 const measured = vi.hoisted(() => ({ trailingByte: false }));
+// Stands for a swap between the check and the open: `path` is judged by the file at `seenAs`.
+const swapped = vi.hoisted(() => ({ path: "", seenAs: "" }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    lstatSync: (
+      ...args: Parameters<typeof actual.lstatSync>
+    ): ReturnType<typeof actual.lstatSync> =>
+      actual.lstatSync(args[0] === swapped.path ? swapped.seenAs : args[0], args[1]),
+    // An open that would wait for a writer fails here instead of hanging the test run.
+    openSync: (...args: Parameters<typeof actual.openSync>): number => {
+      const nonblocking =
+        typeof args[1] === "number" && (args[1] & actual.constants.O_NONBLOCK) !== 0;
+      if (args[0] === swapped.path && !nonblocking) throw new Error("open would wait for a writer");
+      return actual.openSync(...args);
+    },
     fstatSync: (
       ...args: Parameters<typeof actual.fstatSync>
     ): ReturnType<typeof actual.fstatSync> => {
@@ -52,6 +67,7 @@ function makeRoot(): string {
 
 afterEach(() => {
   measured.trailingByte = false;
+  swapped.path = "";
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
@@ -309,4 +325,32 @@ describe("an entry whose folder cannot be checked", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+});
+
+describe("inspectLauncherState", () => {
+  it("calls one shortcut recorded for two platforms damaged and offers neither record", () => {
+    const root = makeRoot();
+    const entry = makeEntry(join(root, "Keiko"));
+    saveState(root, { version: 1, entries: [entry, { ...entry, platform: "darwin" }] });
+    expect(inspectLauncherState(root, {})).toMatchObject({ issue: "damaged", shortcuts: [] });
+  });
+
+  it.skipIf(osPlatform() === "win32")(
+    "calls a state file swapped for a FIFO after the check damaged, without waiting",
+    () => {
+      const root = makeRoot();
+      const file = join(root, "launcher-state.json");
+      const regular = join(root, "regular.json");
+      writeFileSync(regular, "{}");
+      execFileSync("mkfifo", [file]);
+      swapped.path = file;
+      swapped.seenAs = regular;
+      const errors: unknown[] = [];
+      const inspected = inspectLauncherState(root, {
+        onReadIssue: (issue) => errors.push(issue.error),
+      });
+      expect(inspected.issue).toBe("damaged");
+      expect(errors).toEqual([expect.objectContaining({ code: "STATE_NOT_REGULAR" })]);
+    },
+  );
 });

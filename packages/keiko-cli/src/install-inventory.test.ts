@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INSTALL_INVENTORY_REASONS,
   INSTALL_INVENTORY_REASON_STATUS,
+  INSTALL_INVENTORY_STATUSES,
   collectInstallInventory,
   defaultInstallInventoryContext,
   inventoryFrom,
@@ -297,6 +298,25 @@ describe("inventory status rules", () => {
     ]);
   });
 
+  it("keeps the PATH winner qualified when it merges into the running entry", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", identity: "same", version: "1.7.2" }),
+          candidate({
+            identity: "same",
+            version: "1.7.2",
+            pathRole: "winner",
+            pathWinnerUncertain: true,
+          }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toHaveLength(1);
+    expect(inventory.entries[0]?.label).toContain("in the folders checked");
+  });
+
   it("shows the place under the npm prefix when the running Keiko is also the global command", () => {
     const inventory = inventoryFrom([
       {
@@ -435,6 +455,21 @@ describe("inventory status rules", () => {
     ]);
   });
 
+  it("leaves a first source its place when a later PATH command starts the same install", () => {
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "project-package", identity: "x", location: "/app/keiko" }),
+          candidate({ kind: "path-shim", identity: "x", location: "/global/keiko" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({ kind: "project-package", location: "/app/keiko" }),
+    ]);
+  });
+
   it("shows one install found through two sources once, under its first source", () => {
     const inventory = inventoryFrom([
       {
@@ -481,7 +516,7 @@ describe("inventory status rules", () => {
 
   it("maps every reason code to exactly one status", () => {
     for (const reason of INSTALL_INVENTORY_REASONS) {
-      expect(INSTALL_INVENTORY_REASON_STATUS[reason]).toBeDefined();
+      expect(INSTALL_INVENTORY_STATUSES).toContain(INSTALL_INVENTORY_REASON_STATUS[reason]);
     }
   });
 });
@@ -525,7 +560,8 @@ describe("project and running entry", () => {
     const unpacked = makeRoot();
     writePackage(unpacked, { version: "1.7.2" });
     expect(collect(context(unpacked)).entries).toEqual([]);
-    const other = makeRoot();
+    // Another program laid out like the checkout: only its name tells it apart.
+    const other = writeCheckout(makeRoot(), "1.7.2");
     writePackage(other, { name: "some-app" });
     expect(collect(context(other)).entries).toEqual([]);
   });
@@ -544,6 +580,24 @@ describe("project and running entry", () => {
         expect.objectContaining({ kind: "project-build", reason: "version-unreadable" }),
       ]);
       expect(inventory.readFailures).not.toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "shows a linked project package and the checkout it points to once",
+    () => {
+      const root = makeRoot();
+      const checkout = writeCheckout(join(root, "checkout"), "1.7.2");
+      const cwd = join(root, "project");
+      const linked = projectPackageRoot(cwd);
+      mkdirSync(join(linked, ".."), { recursive: true });
+      symlinkSync(checkout, linked, "dir");
+      const argv = [process.execPath, join(checkout, "dist", "cli", "index.js")];
+      const { entries } = collect(context(cwd, { argv }));
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.sources).toEqual(
+        expect.arrayContaining(["running-entry", "project-package"]),
+      );
     },
   );
 
@@ -633,13 +687,15 @@ describe("project and running entry", () => {
     },
   );
 
-  it.skipIf(process.platform === "win32")(
-    "does not call a build folder it cannot look into a missing build",
-    () => {
+  // A link to itself cannot be looked into; each of the two probed build files has its own folder.
+  it.skipIf(process.platform === "win32").each(["dist", "dist/cli", "dist/ui"])(
+    "does not call a build folder it cannot look into a missing build (%s)",
+    (folder) => {
       const cwd = makeRoot();
       writePackage(projectPackageRoot(cwd), { version: "1.6.0" });
-      rmSync(join(projectPackageRoot(cwd), "dist"), { recursive: true, force: true });
-      symlinkSync("dist", join(projectPackageRoot(cwd), "dist"));
+      const unreadable = join(projectPackageRoot(cwd), folder);
+      rmSync(unreadable, { recursive: true, force: true });
+      symlinkSync(unreadable, unreadable);
       const inventory = collect(context(cwd));
       expect(inventory.entries[0]).toMatchObject({ reason: "version-unreadable" });
       expect(inventory.readFailures.map((failure) => failure.step)).toContain("folder-stat");
@@ -815,14 +871,51 @@ describe("portable registration", () => {
     ]);
   });
 
-  it("points profile registration repair at the home state from a project", () => {
+  it("does not attest a record for another processor on Linux", () => {
+    const cwd = makeRoot();
+    attestation.root = join(cwd, "Programs", "Keiko");
+    writeRegistration(stateDirOf(cwd), managedRecord("linux-x64"));
+    expect(collect(context(cwd, { platform: "linux", arch: "arm64" })).entries).toEqual([
+      expect.objectContaining({ kind: "portable-registration", reason: "platform-mismatch" }),
+    ]);
+  });
+
+  it("does not list the profile folder, an extra look, among the places skipped", () => {
+    const home = makeRoot();
+    const cwd = makeRoot();
+    const skipped = collect(context(cwd, { home })).skipped;
+    expect(skipped.map(({ location }) => location)).toContain(stateDirOf(cwd));
+    expect(skipped.map(({ location }) => location)).not.toContain(stateDirOf(home));
+  });
+
+  it.each([
+    [
+      "portable-registration-damaged",
+      (stateDir: string): void => {
+        writeRegistration(stateDir, "{ damaged");
+      },
+    ],
+    [
+      "portable-registration-unreadable",
+      (stateDir: string): void => {
+        mkdirSync(join(stateDir, "portable-install-state.json"), { recursive: true });
+      },
+    ],
+    [
+      "portable-root-unattested",
+      (stateDir: string): void => {
+        attestation.mode = "unattested";
+        writeRegistration(stateDir, managedRecord(hostTarget));
+      },
+    ],
+  ])("points profile %s advice at the home state from a project", (reason, arrange) => {
     const home = makeRoot();
     const cwd = makeRoot();
     mkdirSync(stateDirOf(cwd));
-    writeRegistration(stateDirOf(home), "{ damaged");
+    arrange(stateDirOf(home));
     const entry = collect(context(cwd, { home })).entries[0];
     expect(entry).toMatchObject({
-      reason: "portable-registration-damaged",
+      reason,
       recommendation:
         "Run `keiko repair --dry-run` from your home folder to check this registration.",
     });
@@ -959,6 +1052,10 @@ describe("launcher records", () => {
     expect(limited.entries).toHaveLength(256);
     expect(renderInstallInventory(limited, { home: cwd, platform })).toContain(
       "launcher records beyond the scan limit (4)",
+    );
+    saveState(join(cwd, ".keiko"), { version: 1, entries: entries.slice(0, 256) });
+    expect(renderInstallInventory(collect(context(cwd)), { home: cwd, platform })).not.toContain(
+      "launcher records beyond the scan limit",
     );
     saveState(join(cwd, ".keiko"), { version: 1, entries: entries.slice(0, 257) });
     expect(renderInstallInventory(collect(context(cwd)), { home: cwd, platform })).toContain(
@@ -1194,5 +1291,15 @@ describe("hostile and unusual versions", () => {
     ]);
     expect(inventory.newestReleaseVersion).toBeUndefined();
     expect(inventory.entries.map((entry) => entry.status)).toEqual(["stale", "current"]);
+  });
+
+  it("still checks the profile registration when KEIKO_STATE_DIR is empty", () => {
+    const home = makeRoot();
+    attestation.root = join(home, "Programs", "Keiko");
+    writeRegistration(join(home, ".keiko"), managedRecord(hostTarget));
+    const env = { PATH: "", KEIKO_STATE_DIR: "" };
+    expect(collect(context(makeRoot(), { home, env })).entries).toEqual([
+      expect.objectContaining({ kind: "portable-registration", location: attestation.root }),
+    ]);
   });
 });

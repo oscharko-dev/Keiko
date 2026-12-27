@@ -1,4 +1,5 @@
 import {
+  renameSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -746,6 +747,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
       ),
     ).toBe(1);
     expect(c.err()).toContain("cannot read the existing file");
+    expect(c.err()).toContain("not readable as a small regular file");
     expect(statSync(h.targetPath).size).toBe(size);
     expect(loadState(h.stateDir).entries).toEqual([]);
     expect(events.filter(({ op }) => op === "security.state-file.path-refused")).toMatchObject([
@@ -777,6 +779,24 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
   // #2906 round 3 (comment 3865273720): `cmdRemove` returns `result.refused > 0 ? 1 : 0` —
   // deterministic, not "may still exit 0 or 1". A single-entry fixture also cannot prove the
   // loop CONTINUES past a refusal (a loop that aborts on the first refusal and a loop that
+  it.each(["status", "remove"] as const)(
+    "%s does not follow a recorded shortcut that became a link to the same content",
+    (command) => {
+      if (osPlatform() === "win32") return;
+      const h = makeHarness();
+      expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+      const moved = join(h.approvedDir, "moved.desktop");
+      renameSync(h.targetPath, moved);
+      symlinkSync(moved, h.targetPath);
+      const c = makeIo();
+      expect(runLauncherCli([command], c.io, {}, h.deps)).toBe(command === "remove" ? 1 : 0);
+      expect(c.out() + c.err()).toContain("unreadable");
+      expect(lstatSync(h.targetPath).isSymbolicLink()).toBe(true);
+      expect(existsSync(moved)).toBe(true);
+      expect(loadState(h.stateDir).entries).toHaveLength(1);
+    },
+  );
+
   // keeps going both produce the exact same one refused-and-nothing-else outcome). Seed a
   // second, valid shortcut after the refused one so only a loop that truly continues removes it.
   it("KEIKO-0795 — remove reports 'refused' for an unreadable shortcut and keeps processing the rest", (ctx) => {

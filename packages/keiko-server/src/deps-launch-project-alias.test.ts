@@ -146,6 +146,42 @@ describe("launch project recency through directory aliases", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "counts a stored folder it cannot read in the launch line",
+    async () => {
+      const fixture = launchFixture();
+      const other = join(fixture.root, "other");
+      mkdirSync(other);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      const first = fixture.boot(fixture.original);
+      try {
+        clock.mockReturnValue(2_000);
+        first.store.createProject(fixture.workedIn);
+      } finally {
+        await first.dispose?.();
+      }
+      const db = new DatabaseSync(fixture.dbPath);
+      try {
+        restoreV13SchemaFixture(db);
+      } finally {
+        db.close();
+      }
+      // A link to itself cannot be resolved (ELOOP), and needs no permission change.
+      rmSync(fixture.original, { recursive: true });
+      symlinkSync(fixture.original, fixture.original);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+
+      const second = fixture.boot(other);
+      try {
+        const seeded = sink.events.find(({ op }) => op === "project.launch-directory.seeded");
+        expect(seeded?.extra).toMatchObject({ outcome: "registered", unreadableFolderCount: 1 });
+      } finally {
+        await second.dispose?.();
+      }
+    },
+  );
+
   it("counts an explicit launch-folder selection through a link as opened", async (context) => {
     const fixture = launchFixture();
     const link = aliasFor(context, fixture, "link");

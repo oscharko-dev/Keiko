@@ -107,4 +107,12 @@ describe("launcher records when the reader throws", () => {
       { step: "launcher-state", errorKind: "validation-failed" },
     ]);
   });
+
+  it("counts no failed read for records that were read but are not usable", () => {
+    const { inventory } = inventoryWithStateFolder('{"version":7,"entries":[]}');
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({ kind: "launcher-record", reason: "launcher-state-damaged" }),
+    ]);
+    expect(inventory.readFailures).toEqual([]);
+  });
 });

@@ -11,9 +11,41 @@ import {
   type SetupManifest,
 } from "./portable-shared.js";
 
-import { validatePortableRoot } from "./portable-install.js";
+import { attestPortableInstallRegistration, validatePortableRoot } from "./portable-install.js";
 
-const failing = vi.hoisted(() => ({ manifest: "", directory: "" }));
+const failing = vi.hoisted(
+  (): { manifest: string; directory: string; volume: string; tree: string } => ({
+    manifest: "",
+    directory: "",
+    volume: "",
+    tree: "",
+  }),
+);
+vi.mock("@oscharko-dev/keiko-security/windows-local-volume", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@oscharko-dev/keiko-security/windows-local-volume")>();
+  return {
+    ...actual,
+    assertWindowsLocalVolume: (): void => {
+      if (failing.volume === "") return;
+      const verdict = failing.volume as ConstructorParameters<
+        typeof actual.WindowsLocalVolumeError
+      >[1];
+      throw new actual.WindowsLocalVolumeError("volume refused", verdict, "verify", undefined);
+    },
+  };
+});
+vi.mock("@oscharko-dev/keiko-security/portable-tree-attestation", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@oscharko-dev/keiko-security/portable-tree-attestation")>();
+  return {
+    ...actual,
+    attestPortableTreeKht1Sync: (): void => {
+      const kind = failing.tree as "timeout" | "integrity";
+      throw new actual.PortableTreeAttestationError("tree attestation failed", kind);
+    },
+  };
+});
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
@@ -43,6 +75,8 @@ afterEach(() => {
   root = "";
   failing.manifest = "";
   failing.directory = "";
+  failing.volume = "";
+  failing.tree = "";
 });
 
 it.skipIf(process.platform === "win32")(
@@ -88,8 +122,7 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("preserves a Windows generation directory read denial separately from absence", () => {
-  root = mkdtempSync(join(homedir(), ".keiko-doctor-attestation-"));
+function writeGenerationRoot(installRoot: string): ReturnType<typeof layoutForSetupManifest> {
   const target = "windows-x64";
   const treeSha256 = "a".repeat(64);
   const manifest: SetupManifest = {
@@ -110,16 +143,74 @@ it("preserves a Windows generation directory read denial separately from absence
       launcherSha256: "b".repeat(64),
     },
   };
-  const layout = layoutForSetupManifest(target, root, manifest);
+  const layout = layoutForSetupManifest(target, installRoot, manifest);
   mkdirSync(dirname(layout.runtimeNodePath), { recursive: true });
   writeFileSync(layout.runtimeNodePath, "runtime");
   writeFileSync(layout.primaryLauncherPath, "launcher");
   writeFileSync(layout.setupManifestPath, JSON.stringify(manifest));
+  return layout;
+}
+
+it("preserves a Windows generation directory read denial separately from absence", () => {
+  root = mkdtempSync(join(homedir(), ".keiko-doctor-attestation-"));
+  const target = "windows-x64";
+  const layout = writeGenerationRoot(root);
   expect(() => validatePortableRoot(target, root)).toThrow(
     "portable Windows generation path is unavailable",
   );
   failing.directory = layout.appRoot;
   expect(() => validatePortableRoot(target, root)).toThrow(
     expect.objectContaining({ code: "EACCES" }),
+  );
+});
+
+it.skipIf(process.platform === "win32").each([
+  ["a tree attestation timeout", "", "timeout", [{ code: "ETIMEDOUT" }]],
+  ["a tree that fails its integrity check", "", "integrity", []],
+  ["a volume that cannot be verified", "unverifiable", "", [{ verdict: "unverifiable" }]],
+  ["a volume that is not local", "not-local", "", []],
+])("reports %s as unavailable only when nothing was decided", (_case, volume, tree, reported) => {
+  root = mkdtempSync(join(homedir(), ".keiko-doctor-attestation-"));
+  const managedRoot = defaultManagedRoot("windows-x64", {}, root);
+  const layout = writeGenerationRoot(managedRoot);
+  for (const folder of [layout.appRoot, join(layout.resourceRoot, "runtime", "native")]) {
+    mkdirSync(folder, { recursive: true });
+  }
+  writeFileSync(layout.packageJsonPath, "{}");
+  failing.volume = volume;
+  failing.tree = tree;
+  const failures: unknown[] = [];
+  const attested = attestPortableInstallRegistration(
+    {
+      schemaVersion: 1,
+      status: "managed",
+      updateEligible: true,
+      platformTarget: "windows-x64",
+      packageVersion: "1.7.2",
+      stable: true,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+    join(root, ".keiko"),
+    {},
+    root,
+    { onAttestationError: (error) => failures.push(error) },
+  );
+  expect(attested.layout).toBeUndefined();
+  expect(failures).toMatchObject(reported);
+});
+
+it("names the unreadable portable file and keeps why it could not be looked at", () => {
+  root = mkdtempSync(join(homedir(), ".keiko-doctor-attestation-"));
+  const target = "linux-x64";
+  const layout = layoutFor(target, root);
+  mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+  writeFileSync(layout.setupManifestPath, "{}");
+  failing.directory = layout.setupManifestPath;
+
+  expect(() => validatePortableRoot(target, root)).toThrow(
+    expect.objectContaining({
+      message: "portable setup manifest is unsafe",
+      cause: expect.objectContaining({ code: "EACCES" }) as unknown,
+    }),
   );
 });

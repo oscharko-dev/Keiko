@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type {
   UpdatePreflightImpactSummary,
+  UpdatePreflightReleaseSummary,
   UpdatePreflightReport,
 } from "@oscharko-dev/keiko-contracts";
 import { describe, expect, it } from "vitest";
@@ -13,6 +14,7 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 import { buildRedactor, createInMemoryUiStore, createRunRegistry } from "./index.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { fallbackReleaseFromImpact, validateGitHubRelease } from "./update-preflight-registry.js";
+import { recordReleaseNotesProjection } from "./update-preflight-activity.js";
 import { reportBase, updateAvailableReportFromOutcomes } from "./update-preflight-report.js";
 import { runUpdatePreflight } from "./update-preflight.js";
 
@@ -173,6 +175,104 @@ function fallbackReport(
     { targetReviewed: true, severity: "normal", blockers: [], impact },
   );
 }
+
+describe("release-note truncation flags", () => {
+  const impactWith = (entries: number): UpdatePreflightImpactSummary => ({
+    affectedStateStores: [],
+    userActionRequired: false,
+    remediations: [],
+    stateImpact: [],
+    releaseNoteBullets: [],
+    entries: Array.from({ length: entries }, (_, index) => ({
+      packageVersion: `1.0.${String(index)}`,
+      releaseTag: `v1.0.${String(index)}`,
+      releaseNoteBullets: [],
+      summary: "Release catalog summary",
+      remediation: "no-action-required",
+      userActionRequired: false,
+      stateImpact: [],
+    })),
+  });
+  const release = {
+    source: "github-release",
+    tag: `v${TARGET}`,
+    title: `Keiko ${TARGET}`,
+    summary: "Summary",
+    notes: ["A change"],
+  } as const;
+  const report = (
+    summary: UpdatePreflightReleaseSummary,
+    impact?: UpdatePreflightImpactSummary,
+  ): UpdatePreflightReport =>
+    updateAvailableReportFromOutcomes(
+      reportBase("1.9.1", "2026-12-26T00:00:00.000Z"),
+      TARGET,
+      { status: "ok" },
+      { status: "unavailable" },
+      summary,
+      { targetReviewed: true, severity: "normal", blockers: [], ...(impact ? { impact } : {}) },
+    );
+
+  it("bounds the catalog entry details and says so", () => {
+    const patch = report(release, impactWith(513)).patchNotes;
+
+    expect(patch?.details).toHaveLength(512);
+    expect(patch?.truncated).toBe(true);
+  });
+
+  it("reports a summary too long to show", () => {
+    const patch = report({ ...release, summary: "é".repeat(128_001) }).patchNotes;
+
+    expect(patch?.truncated).toBe(true);
+  });
+
+  it("does not flag a long flat list while every section is shown", () => {
+    const notes = Array.from({ length: 513 }, (_, index) => `Change ${String(index + 1)}`);
+    const patch = report({
+      ...release,
+      notes,
+      noteSections: [{ title: "Fixed", bullets: ["Change 1"] }],
+    }).patchNotes;
+
+    expect(patch?.bullets).toHaveLength(512);
+    expect(patch?.truncated).toBeUndefined();
+  });
+});
+
+describe("release-note projection line", () => {
+  const patchNotes = { collapsed: true, summary: "s", bullets: [], details: [] } as const;
+
+  it("names the bundled catalog as the source", () => {
+    const sink = createBufferedServerLogSink();
+
+    recordReleaseNotesProjection(
+      sink,
+      {
+        release: {
+          source: "bundled-catalog",
+          tag: `v${TARGET}`,
+          title: `Keiko ${TARGET}`,
+          summary: "s",
+          notes: ["A change"],
+        },
+        patchNotes,
+      },
+      CORRELATION,
+    );
+
+    expect(sink.events.map(({ extra }) => extra)).toEqual([
+      expect.objectContaining({ source: "bundled-catalog", noteCount: 1 }),
+    ]);
+  });
+
+  it("writes no line without a release", () => {
+    const sink = createBufferedServerLogSink();
+
+    recordReleaseNotesProjection(sink, { patchNotes }, CORRELATION);
+
+    expect(sink.events).toEqual([]);
+  });
+});
 
 describe("catalog fallback release notes", () => {
   it("bounds both the target and the cumulative display", () => {

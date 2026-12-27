@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { cliControlStateConflictsWithTarget } from "./cli-control-state.js";
+import { cliControlStateConflictsWithTarget, cliDirectoryIsWithin } from "./cli-control-state.js";
 
 const aliases = vi.hoisted(() => new Map<string, string>());
+const refused = vi.hoisted(() => new Map<string, string>());
 const roots: string[] = [];
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -12,6 +13,8 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...fs,
     statSync: (path: unknown, ...args: unknown[]): unknown => {
+      const code = typeof path === "string" ? refused.get(path) : undefined;
+      if (code !== undefined) throw Object.assign(new Error(`stat refused: ${code}`), { code });
       const resolved = typeof path === "string" ? (aliases.get(path) ?? path) : path;
       return Reflect.apply(fs.statSync, fs, [resolved, ...args]);
     },
@@ -20,6 +23,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 afterEach(() => {
   aliases.clear();
+  refused.clear();
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 
@@ -46,4 +50,16 @@ it("refuses physical overlap when filesystem aliases have distinct canonical pat
   expect(cliControlStateConflictsWithTarget(control, alternateControl)).toBe(true);
   expect(cliControlStateConflictsWithTarget(join(control, "nested"), alternateControl)).toBe(true);
   expect(cliControlStateConflictsWithTarget(control, join(alias, "other"))).toBe(false);
+});
+
+it("compares the parents of a candidate beneath a folder it may not search", () => {
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "keiko-control-refused-"));
+  roots.push(root);
+  const candidate = join(root, "locked", "control");
+
+  refused.set(candidate, "EACCES");
+  expect(cliDirectoryIsWithin(candidate, root)).toBe(true);
+
+  refused.set(candidate, "EPERM");
+  expect(() => cliDirectoryIsWithin(candidate, root)).toThrow("stat refused: EPERM");
 });

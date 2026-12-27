@@ -1,15 +1,18 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  checkUpdatePreflight,
   fetchStartupUpdatePreflight,
   fetchUpdateRemediationStatus,
   fetchUpdateSessionStatus,
 } from "@/lib/api";
+import { I18nProvider } from "@/lib/i18n";
 import type { UpdatePreflightReport } from "@/lib/types";
 import { UpdateWindow } from "./UpdateWindow";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  checkUpdatePreflight: vi.fn(),
   fetchStartupUpdatePreflight: vi.fn(),
   fetchUpdateRemediationStatus: vi.fn(),
   fetchUpdateSessionStatus: vi.fn(),
@@ -41,7 +44,12 @@ const REPORT: UpdatePreflightReport = {
   },
 };
 
-function showReleaseNotes(report: UpdatePreflightReport): void {
+afterEach(() => {
+  window.localStorage.removeItem("keiko.locale");
+});
+
+function showReleaseNotes(report: UpdatePreflightReport, locale: "en" | "de" = "en"): void {
+  window.localStorage.setItem("keiko.locale", locale);
   vi.mocked(fetchStartupUpdatePreflight).mockResolvedValue(report);
   vi.mocked(fetchUpdateSessionStatus).mockResolvedValue({
     schemaVersion: "1",
@@ -57,7 +65,11 @@ function showReleaseNotes(report: UpdatePreflightReport): void {
     actions: [],
     affectedFeatures: [],
   });
-  render(<UpdateWindow />);
+  render(
+    <I18nProvider>
+      <UpdateWindow />
+    </I18nProvider>,
+  );
 }
 
 const RELEASE = {
@@ -89,6 +101,46 @@ describe("patch note groups", () => {
     fireEvent.click(screen.getByRole("button", { name: /Other changes/u }));
     expect(screen.getByText("A preface entry")).toBeVisible();
     expect(screen.getByText("A preface entry").closest("ul")).toHaveAttribute("lang", "en");
+  });
+
+  it("shows the known section titles in the reader's language", async () => {
+    showReleaseNotes(
+      {
+        ...REPORT,
+        releaseMetadataStatus: "live",
+        release: {
+          ...RELEASE,
+          notes: ["A limit", "A custom entry"],
+          noteSections: [
+            { title: "Known limits", bullets: ["A limit"] },
+            { title: "Credits", bullets: ["A custom entry"] },
+          ],
+        },
+      },
+      "de",
+    );
+    fireEvent.click(await screen.findByText("Versionshinweise"));
+    expect(screen.getByRole("button", { name: /Bekannte Einschränkungen/u })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Credits/u })).toBeVisible();
+  });
+
+  it("closes every group again for another release", async () => {
+    const reportFor = (tag: string): UpdatePreflightReport => ({
+      ...REPORT,
+      releaseMetadataStatus: "live",
+      release: { ...RELEASE, tag, noteSections: [{ title: "Fixed", bullets: ["An update"] }] },
+    });
+    showReleaseNotes(reportFor("v1.10.0"));
+    fireEvent.click(await screen.findByText("Patch notes"));
+    fireEvent.click(screen.getByRole("button", { name: /Fixed/u }));
+    vi.mocked(checkUpdatePreflight).mockResolvedValue(reportFor("v1.10.1"));
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Fixed/u })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+    });
   });
 
   it("offers no version link for a target version that is no product version", async () => {

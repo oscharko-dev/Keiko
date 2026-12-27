@@ -1145,6 +1145,18 @@ describe("scanRuntimeState memory key beside a copy of the database", () => {
     },
   );
 
+  it("claims the key when what stays lies outside the memory folder", () => {
+    const stateDir = seedRuntimeState(makeRoot());
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "notes.txt"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained.map(({ relPath }) => relPath)).toContain("notes.txt");
+    expect(scan.files.map(({ relPath }) => relPath)).toContain("memory/vault.key");
+  });
+
   it("claims no key when a folder of the database's name stays without it being Keiko's", () => {
     const stateDir = join(makeRoot(), ".keiko");
     mkdirSync(join(stateDir, "memory", "keiko-memory.db"), { recursive: true });

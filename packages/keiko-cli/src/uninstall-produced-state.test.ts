@@ -355,3 +355,42 @@ it("leaves an overlapping control path unopened during repair dry-run", async ()
   expect(names()).toEqual(before);
   expect(existsSync(control)).toBe(false);
 });
+
+describe("which launch-order files are Keiko's", () => {
+  it("claims the staging name of a publication and keeps a look-alike with a valid order", () => {
+    const { stateDir } = isolatedState();
+    const staging = "ui.launch-order.0123456789abcdef.tmp";
+    for (const name of ["state-id", staging, "ui.launch-order.backup"]) {
+      writeFileSync(join(stateDir, name), name === "state-id" ? "a".repeat(64) : "12\n");
+    }
+    const scan = scanRuntimeState(stateDir);
+    expect(scan.files.map(({ relPath }) => relPath)).toContain(staging);
+    expect(scan.retained.map(({ relPath }) => relPath)).toEqual(["ui.launch-order.backup"]);
+  });
+
+  it.each([
+    ["state-id", "state-id", "a".repeat(64)],
+    ["the UI database", "keiko-ui.db", ""],
+    ["the UI database in its folder", "ui/keiko-ui.db", ""],
+    ["a PID record", "ui.pid", `${String(PID)}\n`],
+  ])("claims the launch order beside %s alone", (_source, relPath, content) => {
+    const { stateDir } = isolatedState();
+    mkdirSync(dirname(join(stateDir, relPath)), { recursive: true });
+    writeFileSync(join(stateDir, relPath), content);
+    writeFileSync(join(stateDir, "ui.launch-order"), "12\n");
+
+    expect(scanRuntimeState(stateDir).files.map((file) => file.relPath)).toContain(
+      "ui.launch-order",
+    );
+  });
+
+  it("claims neither the launch order nor an empty workspace folder without any of them", () => {
+    const { stateDir } = isolatedState();
+    mkdirSync(join(stateDir, "ui", "task-workspaces"), { recursive: true });
+    writeFileSync(join(stateDir, "ui.launch-order"), "12\n");
+
+    const scan = scanRuntimeState(stateDir);
+    expect(scan.files.map(({ relPath }) => relPath)).not.toContain("ui.launch-order");
+    expect(scan.directories.map(({ relPath }) => relPath)).not.toContain("ui/task-workspaces");
+  });
+});

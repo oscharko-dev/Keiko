@@ -803,6 +803,20 @@ describe("portable native registration policy", () => {
 // the real `keiko portable setup` installation-detection path (portable-install.ts's
 // windowsRegisteredLauncherTargets), behind a bare `catch { return undefined }` that used to
 // swallow the rethrow right back into the same silent "absent" signal it exists to avoid.
+describe("parseWindowsStartMenuRegistration read failures", () => {
+  it("reports a shortcut it could not read, but not a missing one", () => {
+    const failures: unknown[] = [];
+    const options = {
+      onAttestationError: (error: unknown): void => void failures.push(error),
+    };
+    const unreadable = join(tmpdir(), "k".repeat(300));
+    expect(parseWindowsStartMenuRegistration(unreadable, {}, options)).toBeUndefined();
+    const missing = join(tmpdir(), "keiko-no-such-folder", "Keiko.lnk");
+    expect(parseWindowsStartMenuRegistration(missing, {}, options)).toBeUndefined();
+    expect(failures).toEqual([expect.objectContaining({ code: "ENAMETOOLONG" })]);
+  });
+});
+
 describe("parseWindowsStartMenuRegistration propagates a trust-boundary refusal", () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
 

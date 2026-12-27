@@ -233,6 +233,55 @@ describe("install inventory activity log proof", () => {
     ).toBe(6);
   });
 
+  it("counts each kind and status into its own field", () => {
+    const template = INVENTORY.entries[0];
+    if (template === undefined) throw new Error("missing template entry");
+    // Every count differs from every other, so two swapped fields cannot both be right.
+    const times = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value);
+    const kinds = [
+      ...times(1, "running-entry" as const),
+      ...times(2, "project-build" as const),
+      ...times(3, "project-package" as const),
+      ...times(4, "path-shim" as const),
+      ...times(5, "portable-registration" as const),
+      ...times(6, "launcher-record" as const),
+    ];
+    const statuses = [
+      ...times(1, "current" as const),
+      ...times(2, "stale" as const),
+      ...times(3, "unsupported" as const),
+      ...times(4, "ambiguous" as const),
+      ...times(11, "repair-required" as const),
+    ];
+    const entries = kinds.map((kind, index) => ({
+      ...template,
+      kind,
+      status: statuses[index] ?? "current",
+      pathRole: index < 7 ? ("shadowed" as const) : undefined,
+    }));
+
+    expect(
+      doctorInventoryActivityLogEvent(
+        { ...INVENTORY, entries },
+        "00000000-0000-4000-8000-000000000361",
+      ).extra,
+    ).toMatchObject({
+      entryCount: 21,
+      runningEntryCount: 1,
+      projectBuildCount: 2,
+      projectPackageCount: 3,
+      pathShimCount: 4,
+      portableRegistrationCount: 5,
+      launcherRecordCount: 6,
+      currentCount: 1,
+      staleCount: 2,
+      unsupportedCount: 3,
+      ambiguousCount: 4,
+      repairRequiredCount: 11,
+      shadowedCount: 7,
+    });
+  });
+
   it("writes nothing and creates nothing without a state folder", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-doctor-log-"));
     tempRoots.push(root);
@@ -313,13 +362,21 @@ describe("install inventory activity log proof", () => {
   });
 
   it("treats an empty KEIKO_STATE_DIR as unset, as the process logger does", async () => {
-    const outcome = await writeDoctorInventoryActivityLog(INVENTORY, {
-      cwd: stateRoot(),
-      env: { KEIKO_STATE_DIR: "" },
-      notice: silent,
-      loadSink: () => Promise.resolve({ write: (): void => undefined }),
-    });
-    expect(outcome).toBe("submitted");
+    // The working folder exists but holds no `.keiko`: read as a folder name, "" would be found.
+    const bare = mkdtempSync(join(tmpdir(), "keiko-doctor-log-"));
+    tempRoots.push(bare);
+    for (const [cwd, expected] of [
+      [bare, "no-state-dir"],
+      [stateRoot(), "submitted"],
+    ] as const) {
+      const outcome = await writeDoctorInventoryActivityLog(INVENTORY, {
+        cwd,
+        env: { KEIKO_STATE_DIR: "" },
+        notice: silent,
+        loadSink: () => Promise.resolve({ write: (): void => undefined }),
+      });
+      expect(outcome).toBe(expected);
+    }
   });
 
   it("follows KEIKO_STATE_DIR like the process logger", async () => {

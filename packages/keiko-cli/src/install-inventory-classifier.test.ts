@@ -481,6 +481,17 @@ describe("classifyInstallFolder", () => {
     });
   });
 
+  it.skipIf(process.platform === "win32")(
+    "does not resolve parent segments by spelling when the filesystem cannot",
+    () => {
+      const root = makeRoot();
+      writeGlobalPrefix(root, "1.7.2");
+      expect(classifyInstallFolder("missing/../bin", context(root))).toMatchObject({
+        layout: "unrecognized",
+      });
+    },
+  );
+
   const hostTarget = targetForHost(process.platform, arch());
 
   it.skipIf(hostTarget === undefined)(
@@ -489,6 +500,10 @@ describe("classifyInstallFolder", () => {
       const root = makeRoot();
       const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
       writePackage(layout.appRoot, "1.7.2");
+      // A folder that would also pass for a shim folder: only the order makes it portable.
+      const entry = join("node_modules", "@oscharko-dev", "keiko");
+      writePackage(join(layout.installRoot, entry), "1.0.0");
+      writeNpmCommand(layout.installRoot, join(entry, "dist", "cli", "index.js"));
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         kind: "portable-registration",
         layout: "portable",
@@ -614,6 +629,22 @@ describe("classifyInstallFolder", () => {
     },
   );
 
+  it.skipIf(hostTarget === undefined || process.platform === "win32")(
+    "does not call a portable build it cannot look into a missing build",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST);
+      writePackage(layout.appRoot, "1.7.2", false);
+      // A link to itself cannot be looked into (ELOOP), and needs no permission change.
+      const dist = join(layout.appRoot, "dist");
+      symlinkSync(dist, dist);
+      expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
+        layout: "portable",
+        reason: "version-unreadable",
+      });
+    },
+  );
+
   it.skipIf(hostTarget === undefined)(
     "does not take another program in a portable app folder for Keiko",
     () => {
@@ -649,6 +680,12 @@ describe("classifyInstallFolder", () => {
       expect(result.readFailures).toEqual([
         { step: "portable-setup-manifest", errorKind: "validation-failed" },
       ]);
+      // A damaged manifest still vouches only for the app folder's position, not for any folder.
+      const other = join(layout.installRoot, "other");
+      mkdirSync(other);
+      expect(classifyInstallFolder(other, context(root))).toMatchObject({
+        layout: "unrecognized",
+      });
     },
   );
 
@@ -667,12 +704,86 @@ describe("classifyInstallFolder", () => {
       expect(oversized.readFailures).toEqual([]);
       rmSync(layout.setupManifestPath);
       mkdirSync(layout.setupManifestPath);
+      // Not a file, so it is not read at all: no failed read, only no version.
       expect(classifyInstallFolder(layout.installRoot, context(root))).toMatchObject({
         layout: "portable",
+        reason: "version-unreadable",
+        readFailures: [],
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "takes the macOS app folder of a damaged portable bundle for that portable install",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, "{ broken", "macos-arm64");
+      writePackage(layout.appRoot, "1.7.2");
+      expect(
+        classifyInstallFolder(layout.appRoot, {
+          ...context(root),
+          platform: "darwin",
+          arch: "arm64",
+        }),
+      ).toMatchObject({
+        layout: "portable",
+        location: layout.installRoot,
         reason: "version-unreadable",
       });
     },
   );
+
+  // Needs a case-sensitive file system: the lower-case link sits beside the real app folder.
+  it.skipIf(process.platform !== "linux")(
+    "does not take another folder spelled like the app folder for a portable app without a version",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, LEGACY_SETUP_MANIFEST, "macos-arm64");
+      writePackage(layout.appRoot, "not a version");
+      const elsewhere = join(root, "elsewhere");
+      mkdirSync(elsewhere);
+      mkdirSync(join(layout.installRoot, "contents", "resources"), { recursive: true });
+      const spelled = join(layout.installRoot, "contents", "resources", "app");
+      symlinkSync(elsewhere, spelled, "dir");
+      expect(
+        classifyInstallFolder(spelled, { ...context(root), platform: "darwin", arch: "arm64" }),
+      ).toMatchObject({ layout: "unrecognized" });
+    },
+  );
+
+  it.skipIf(hostTarget === undefined)(
+    "does not take another folder of a damaged portable root for its app folder",
+    () => {
+      const root = makeRoot();
+      const layout = writePortableRoot(root, "{ broken");
+      const other = join(layout.installRoot, "other");
+      mkdirSync(other, { recursive: true });
+      expect(classifyInstallFolder(other, context(root))).toMatchObject({
+        layout: "unrecognized",
+      });
+    },
+  );
+
+  it("does not take another program's folder with the checkout layout for a Keiko checkout", () => {
+    const root = writeCheckout(join(makeRoot(), "other"), "1.7.2");
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "other-program", version: "1.7.2" }),
+      "utf8",
+    );
+    expect(classifyInstallFolder(root, context(root))).toMatchObject({ layout: "unrecognized" });
+  });
+
+  it("asks to check a folder it could not read instead of asking for another folder", () => {
+    const root = makeRoot();
+    writeFileSync(join(root, "package.json"), "{ broken", "utf8");
+    expect(classifyInstallFolder(root, context(root))).toMatchObject({
+      layout: "unrecognized",
+      reason: "version-unreadable",
+      recommendation:
+        "Keiko could not read or check this folder. Check the install and your access to it, then try again.",
+    });
+  });
 
   it.skipIf(process.platform === "win32")(
     "calls a project with a stray keiko file a project, not an unrecognized shim folder",

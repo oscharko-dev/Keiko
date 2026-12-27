@@ -8,8 +8,20 @@ import { runLifecycleCli } from "./lifecycle.js";
 import { resolveCliControlStateDir } from "./cli-control-state.js";
 import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 
+const beforeGuard = vi.hoisted(() => ({ run: (): void => undefined }));
+vi.mock("@oscharko-dev/keiko-security/sqlite-file-guard", async (importOriginal) => {
+  type Guard = typeof import("@oscharko-dev/keiko-security/sqlite-file-guard");
+  const real = await importOriginal<Guard>();
+  const acquireSqliteFileGuard: Guard["acquireSqliteFileGuard"] = (...args) => {
+    beforeGuard.run();
+    return real.acquireSqliteFileGuard(...args);
+  };
+  return { ...real, acquireSqliteFileGuard };
+});
+
 const roots: string[] = [];
 afterEach(() => {
+  beforeGuard.run = (): void => undefined;
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -119,4 +131,18 @@ it("fails on a state folder it may not look at instead of calling it absent", as
   await expect(
     withUiLifecycleGuard(loop, false, (): Promise<number> => Promise.resolve(1), root),
   ).rejects.toThrow("ELOOP");
+});
+
+it("does not run on state removed between the first look and the guard", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-ui-guard-"));
+  roots.push(root);
+  const state = join(root, "state");
+  mkdirSync(state);
+  beforeGuard.run = (): void => {
+    rmSync(state, { recursive: true });
+  };
+  const operation = vi.fn((): Promise<number> => Promise.resolve(1));
+
+  expect(await withUiLifecycleGuard(state, false, operation, root)).toEqual({ kind: "absent" });
+  expect(operation).not.toHaveBeenCalled();
 });

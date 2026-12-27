@@ -31,6 +31,7 @@ import {
   packageForShimFolder,
   packageInstallType,
   parsePathValue,
+  resolvePathFolder,
   regularFileProbe,
   splitWindowsPath,
 } from "./install-inventory-path.js";
@@ -152,6 +153,12 @@ describe("parsePathValue on Windows", () => {
     ]);
   });
 
+  it("trims padded entries and ignores blank ones", () => {
+    const { folders, skipped } = parsePathValue("  C:\\Tools  ;   ;\tC:\\Other\t", "win32");
+    expect(folders.map(({ folder }) => folder)).toEqual(["C:\\Tools", "C:\\Other"]);
+    expect(skipped).toEqual([]);
+  });
+
   it("keeps a semicolon inside a quoted entry, as cmd.exe does", () => {
     expect(splitWindowsPath('"C:\\a;b";C:\\c')).toEqual(['"C:\\a;b"', "C:\\c"]);
     const parsed = parsePathValue('"C:\\a;b";C:\\c', "win32");
@@ -212,7 +219,7 @@ describe("parsePathValue on POSIX", () => {
 
   it("reads at most the bounded number of entries and says so", () => {
     const entries = Array.from(
-      { length: MAX_PATH_ENTRIES + 5 },
+      { length: MAX_PATH_ENTRIES + 1 },
       (_, index) => `/p/${String(index)}`,
     );
     const parsed = parsePathValue(entries.join(":"), "linux");
@@ -324,6 +331,7 @@ describe("hasShim", () => {
 
   it("sees the three npm shims of one Windows folder as one install, on every host", () => {
     expect(hasShim(folder, "win32", existing("keiko", "keiko.cmd", "keiko.ps1"))).toBe(true);
+    expect(hasShim(folder, "win32", existing("keiko.cmd"))).toBe(true);
     expect(hasShim(folder, "win32", existing("keiko.ps1"))).toBe(true);
     expect(hasShim(folder, "win32", existing("keiko.exe"))).toBe(true);
     expect(hasShim(folder, "win32", existing("keiko.bat"))).toBe(true);
@@ -461,6 +469,10 @@ describe("npmPackage", () => {
     expect(
       npmPackage(join(root, "other", "@oscharko-dev", "keiko"), process.platform, noFailures),
     ).toBeUndefined();
+    // Another scope's `keiko` in node_modules is not Keiko's package.
+    expect(
+      npmPackage(join(root, "node_modules", "@other", "keiko"), process.platform, noFailures),
+    ).toBeUndefined();
   });
 });
 
@@ -512,6 +524,23 @@ function mkdirAll(folder: string): string {
   return folder;
 }
 
+describe("resolvePathFolder", () => {
+  it.skipIf(process.platform === "win32")(
+    "records why a `..` entry cannot be resolved, but not that it is missing",
+    () => {
+      const root = makeRoot();
+      symlinkSync(join(root, "loop"), join(root, "loop"));
+      const scope = contextWithPath(root, "");
+      expect(resolvePathFolder(`${root}/missing/..`, scope)).toBeUndefined();
+      expect(scope.readFailureLog.failures()).toEqual([]);
+      expect(resolvePathFolder(`${root}/loop/..`, scope)).toBeUndefined();
+      expect(scope.readFailureLog.failures()).toEqual([
+        { step: "real-path", errorKind: "unavailable" },
+      ]);
+    },
+  );
+});
+
 describe("collectPathCandidates", () => {
   it("recognizes the Windows portable layout when doctor is running on ARM64", () => {
     const root = makeRoot();
@@ -557,8 +586,14 @@ describe("collectPathCandidates", () => {
     expect(label(["relative-bin", global].join(delimiter))).toBe(
       "Keiko on PATH, the first one found in the folders checked",
     );
+    expect(label([join(root, "missing"), global].join(delimiter))).toBe(
+      "Keiko on PATH, the first one found in the folders checked",
+    );
     expect(label([global, "relative-bin"].join(delimiter))).toBe(
       "Keiko on PATH, the first one found",
+    );
+    expect(label([join(root, "missing"), global].join(delimiter))).toBe(
+      "Keiko on PATH, the first one found in the folders checked",
     );
   });
 
@@ -859,6 +894,48 @@ describe("collectPathCandidates", () => {
         location: folder,
         pathRole: "winner",
       }),
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not name a package behind a node_modules/.bin shim that has none",
+    () => {
+      const root = makeRoot();
+      const bin = join(root, "node_modules", ".bin");
+      writeShims(bin, ["keiko"]);
+      expect(collectPathCandidates(contextWithPath(root, bin)).candidates).toEqual([
+        expect.objectContaining({ finding: "layout-unrecognized", location: bin }),
+      ]);
+    },
+  );
+
+  // A link to itself cannot be resolved (ELOOP), and needs no permission change.
+  it.skipIf(process.platform === "win32")(
+    "records a folder whose real path cannot be read, on both routes",
+    () => {
+      const loop = join(makeRoot(), "loop");
+      symlinkSync(loop, loop);
+      const shim = createInstallReadFailureLog();
+      expect(packageForShimFolder(loop, "linux", shim)).toBeUndefined();
+      expect(shim.failures()).toEqual([{ step: "real-path", errorKind: "unavailable" }]);
+      const scope = contextWithPath(makeRoot(), "");
+      expect(resolvePathFolder(`${loop}/..`, { ...scope, platform: "linux" })).toBeUndefined();
+      expect(scope.readFailureLog.failures()).toEqual([
+        { step: "real-path", errorKind: "unavailable" },
+      ]);
+    },
+  );
+
+  it("looks PATH up under its Windows spelling `Path` for a Windows host", () => {
+    const context = defaultInstallInventoryContext({
+      cwd: makeRoot(),
+      env: { Path: "C:\\keiko-no-such-folder" },
+      argv: [process.execPath],
+      platform: "win32",
+      nodeVersion: "v26.13.1",
+    });
+    expect(collectPathCandidates(scopeOf(context)).skipped).toEqual([
+      { source: "path", reason: "path-entry-missing", location: "C:\\keiko-no-such-folder" },
     ]);
   });
 

@@ -680,6 +680,35 @@ describe("runRepairCli — launcher records", () => {
       },
     ]);
   });
+
+  it("logs a refused record and its verdict under one correlation", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    installLauncher(root);
+    const stateDir = join(root, ".keiko");
+    const state = loadState(stateDir, { homedir: root });
+    // A record outside the shortcut folder is refused: one line per destination of the run.
+    const outside = state.entries.map((entry) => ({ ...entry, path: join(root, "outside") }));
+    saveState(stateDir, { ...state, entries: outside });
+    const events: SecurityLogEvent[] = [];
+
+    await runRepairCli(
+      ["--dry-run"],
+      makeIo().io,
+      {},
+      {
+        ...healthyDeps(root),
+        securityLogSinkFactory: (): SecurityLogSink => ({
+          write: (event): void => void events.push(event),
+        }),
+      },
+    );
+
+    const refusal = events.find(({ op }) => op === "security.state-file.path-refused");
+    const verdict = events.find(({ op }) => op === "cli.repair.records");
+    expect(typeof refusal?.correlationId).toBe("string");
+    expect(verdict?.correlationId).toBe(refusal?.correlationId);
+  });
 });
 
 describe("runRepairCli — portable managed install", () => {

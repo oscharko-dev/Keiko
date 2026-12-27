@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkProperty } from "../../../tests/support/property-testing.js";
 import {
   INSTALL_INVENTORY_REASONS,
   INSTALL_INVENTORY_REASON_STATUS,
@@ -277,6 +278,79 @@ describe("text for people", () => {
     expect(lines.map((line) => printableText(line))).toEqual(lines);
     expect(text).toContain("location: ~/a?status: current?[31m");
     expect(text).toContain("(/x?]0;t?)");
+  });
+
+  // The characters a terminal acts on: C0, DEL and C1, then the direction and separator controls.
+  const STEERING = [
+    [0x00, 0x1f],
+    [0x7f, 0x9f],
+    [0x061c, 0x061c],
+    [0x200e, 0x200f],
+    [0x2028, 0x202e],
+    [0x2066, 0x2069],
+  ] as const;
+  const steers = (codePoint: number): boolean =>
+    STEERING.some(([first, last]) => codePoint >= first && codePoint <= last);
+  const shown = (codePoint: number): string =>
+    steers(codePoint) ? "?" : String.fromCodePoint(codePoint);
+
+  it.each(STEERING)("replaces the range %i to %i and keeps its neighbours", (first, last) => {
+    for (const codePoint of [first - 1, first, last, last + 1].filter((point) => point >= 0)) {
+      expect(printableText(String.fromCodePoint(codePoint))).toBe(shown(codePoint));
+    }
+  });
+
+  it("replaces exactly the steering characters, wherever they stand", async () => {
+    await checkProperty({
+      name: "printableText replaces steering characters one for one",
+      generate: (random) =>
+        Array.from({ length: random.integer(0, 24) }, () => {
+          const [first, last] = random.pick(STEERING);
+          return random.chance(0.5)
+            ? random.integer(Math.max(0, first - 2), last + 2)
+            : random.integer(0, 0x10ffff);
+        }),
+      property: (codePoints) => {
+        const value = codePoints.map((point) => String.fromCodePoint(point)).join("");
+        expect(printableText(value)).toBe(codePoints.map(shown).join(""));
+      },
+    });
+  });
+
+  it("names the status of an unsupported and of a broken install", () => {
+    const found = { newestVersion: "1.7.2", newestReleaseVersion: "1.7.2" };
+    expect(statusText(entry({ status: "unsupported" }), found)).toBe("unsupported");
+    expect(statusText(entry({ status: "repair-required" }), found)).toBe("needs repair");
+  });
+
+  it("keeps skips apart that differ in reason or place, or repeat a source", () => {
+    const text = renderInstallInventory(
+      inventory(
+        [],
+        [
+          { source: "running-entry", reason: "running-entry-unavailable", location: undefined },
+          { source: "path", reason: "path-unset", location: undefined },
+          { source: "portable-registration", reason: "state-dir-absent", location: "/a" },
+          { source: "launcher-records", reason: "state-dir-absent", location: "/b" },
+          { source: "path", reason: "path-entry-missing", location: "/c" },
+          { source: "path", reason: "path-entry-missing", location: "/c" },
+        ],
+      ),
+      { home: "/home/dev", platform: "linux" },
+    );
+    const missing = "  PATH (/c): the folder does not exist or Keiko cannot open it";
+    expect(text).toContain(
+      [
+        "Not checked:",
+        "  Running entry: the running entry is not known",
+        "  PATH: PATH is empty",
+        "  Portable registration (/a): there is no runtime state folder yet",
+        "  Launcher records (/b): there is no runtime state folder yet",
+        missing,
+        missing,
+        "",
+      ].join("\n"),
+    );
   });
 
   it("labels PATH roles", () => {

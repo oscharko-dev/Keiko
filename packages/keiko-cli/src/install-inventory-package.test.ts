@@ -1,8 +1,9 @@
 // The read-failure branches of the shared package readers (#3618): a folder Keiko may not look
 // into, an entry whose real path cannot be resolved and a manifest that cannot be read. File
 // systems cannot refuse these portably, so `node:fs` refuses them here.
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyInstallFolder } from "./install-inventory-classifier.js";
 import { collectInstallInventory, defaultInstallInventoryContext } from "./install-inventory.js";
@@ -112,6 +113,18 @@ describe("shared package readers", () => {
     const log = createInstallReadFailureLog();
     expect(readPackageManifest("/home/dev/app", "linux", log)).toEqual({ kind: "unreadable" });
     expect(log.failures()).toEqual([{ step: "package-manifest", errorKind: "read-failed" }]);
+  });
+
+  it("calls a package.json that is a folder damaged, not unreadable", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-manifest-folder-"));
+    try {
+      mkdirSync(join(root, "package.json"));
+      const log = createInstallReadFailureLog();
+      expect(readPackageManifest(root, process.platform, log)).toEqual({ kind: "damaged" });
+      expect(log.failures()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("records nothing when every read succeeds", () => {

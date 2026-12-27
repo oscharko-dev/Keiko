@@ -156,16 +156,62 @@ describe("the running Keiko's lifecycle address", () => {
     expect(output.join("")).not.toContain("Diagnostic evidence: degraded");
   });
 
-  it("reports no address when the launch is replaced while its health is read", async () => {
-    let pidFile = "";
+  it.each([
+    {
+      health: "answers",
+      answer: (): Promise<Response> => Promise.resolve(healthResponse(LAUNCH_ID)),
+      line: "Diagnostic evidence: unknown (the health answer did not come from the tracked Keiko).",
+    },
+    {
+      health: "is unreachable",
+      answer: (): Promise<Response> => Promise.reject(new Error("not listening")),
+      line: "Diagnostic evidence: unknown (health check unavailable).",
+    },
+  ])(
+    "reports no address when the launch is replaced while its health $health",
+    async ({ answer, line }) => {
+      let pidFile = "";
+      const fixture = statusFixture({
+        fetchImpl: () => {
+          rmSync(pidFile);
+          writeExclusivePidFile(pidFile, 12346, "cd".repeat(16), true);
+          return answer();
+        },
+      });
+      pidFile = join(fixture.root, ".keiko", "ui.pid");
+      expect(await fixture.run("status", ["--port", OWN_PORT])).toBe(0);
+      expect(fixture.output.join("")).toContain("Keiko UI address could not be confirmed");
+      expect(fixture.output.join("")).toContain(line);
+    },
+  );
+
+  it.each([
+    { answerer: "an equally old Keiko", launchId: undefined, line: "Keiko UI is running on" },
+    { answerer: "a newer launch", launchId: LAUNCH_ID, line: "address could not be confirmed" },
+  ])("matches a record without a launch id against $answerer", async ({ launchId, line }) => {
     const fixture = statusFixture({
+      fetchImpl: () =>
+        Promise.resolve(Response.json({ status: "ok", version: KEIKO_PRODUCT_VERSION, launchId })),
+    });
+    const pidFile = join(fixture.root, ".keiko", "ui.pid");
+    rmSync(pidFile);
+    writeExclusivePidFile(pidFile, 12345);
+    expect(await fixture.run("status", ["--port", OWN_PORT])).toBe(0);
+    expect(fixture.output.join("")).toContain(line);
+  });
+
+  it("reports no address when a native app exits while its health is read", async () => {
+    let alive = true;
+    const fixture = statusFixture({
+      isProcessAlive: () => alive,
       fetchImpl: () => {
-        rmSync(pidFile);
-        writeExclusivePidFile(pidFile, 12346, "cd".repeat(16), true);
+        alive = false;
         return Promise.resolve(healthResponse(LAUNCH_ID));
       },
     });
-    pidFile = join(fixture.root, ".keiko", "ui.pid");
+    const pidFile = join(fixture.root, ".keiko", "ui.pid");
+    rmSync(pidFile);
+    writeExclusivePidFile(pidFile, 12345, LAUNCH_ID, true, true);
     expect(await fixture.run("status", ["--port", OWN_PORT])).toBe(0);
     expect(fixture.output.join("")).toContain("Keiko UI address could not be confirmed");
   });
