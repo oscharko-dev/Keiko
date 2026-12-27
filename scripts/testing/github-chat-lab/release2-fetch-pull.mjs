@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { pushDestinationText } from "../../../packages/keiko-server/dist/gitDelivery/chatGitWritePlans.js";
+import { pushDestinationText } from "../../../packages/keiko-server/dist/gitDelivery/gitDestinationReview.js";
 import { withLabLock } from "./lab-lock.mjs";
 import { withResourceGuard } from "./resources.mjs";
 import { gitChatTurn, withGitChat } from "./release2-git-chat.mjs";
