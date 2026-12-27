@@ -157,9 +157,16 @@ redaction-before-persist, and deterministic bounded retention. See
 `keiko repair` and `keiko uninstall --state` operate on an allowlisted manifest of the
 Keiko-owned artifacts above, resolved relative to the configured state directory
 (`packages/keiko-cli/src/state-paths.ts`). The manifest covers lifecycle and launcher files,
-the UI / Memory / Local-Knowledge databases and their `-wal`/`-shm` sidecars, Evidence and
+the UI / Memory / Local-Knowledge databases and their `-wal`/`-shm` sidecars, the Memory Vault's
+keyfile, the launch-order record, empty managed task-workspace and secure-reader directories, Evidence and
 Quality-Intelligence records, update recovery manifests/audit logs, the gateway config, and the sealed credential vaults
-(`credentials/*.vault` + keyfile, `evidence/figma/*.vault` + keyfile).
+(`credentials/*.vault` + keyfile, `evidence/figma/*.vault` + keyfile). The Memory Vault keyfile and the
+launch order are recognized by their writer's exact format and corroborating Keiko state. A managed worktree
+root that contains files or worktrees is left intact. A candidate that vanishes during
+inspection is skipped. Repair reports unreadable candidates individually and leaves their files
+untouched. It records these failures in CLI control state when that destination is disjoint from the
+selected tree. An ownership-read error stops the uninstall manifest file-removal phase and uses its
+structured failure path.
 
 - **Repair** normalizes POSIX permissions to `0o700` for Keiko-owned directories and `0o600`
   for Keiko-owned files, reports lingering plaintext credentials, and is content-free

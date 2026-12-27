@@ -319,6 +319,7 @@ const LAUNCH_DIRECTORY_SEEDED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["registered", "kept"],
     },
+    unreadableFolderCount: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -335,12 +336,13 @@ export function logLaunchDirectorySeeded(
   sink: ServerLogSink,
   correlationId: string,
   outcome: "registered" | "kept",
+  unreadableFolderCount: number,
 ): void {
   sink.write(
     activityLogEvent(
       LAUNCH_DIRECTORY_SEEDED_OPERATION,
       { correlationId: correlationIdOrUnknown(correlationId) },
-      { outcome, completeness: "complete", loss: "none" },
+      { outcome, unreadableFolderCount, completeness: "complete", loss: "none" },
     ),
   );
 }

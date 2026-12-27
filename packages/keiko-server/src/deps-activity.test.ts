@@ -47,14 +47,19 @@ describe("logLaunchDirectorySeeded — Activity Log proof", () => {
   it("records whether a start counted as opening its launch folder", () => {
     const sink = createBufferedServerLogSink();
 
-    logLaunchDirectorySeeded(sink, "req-launch-seed-0001", "kept");
+    logLaunchDirectorySeeded(sink, "req-launch-seed-0001", "kept", 1);
 
     const [line] = sink.events;
     expect(line).toMatchObject({
       category: "process",
       op: "project.launch-directory.seeded",
       correlationId: "req-launch-seed-0001",
-      extra: { outcome: "kept", completeness: "complete", loss: "none" },
+      extra: {
+        outcome: "kept",
+        unreadableFolderCount: 1,
+        completeness: "complete",
+        loss: "none",
+      },
     });
     const proven = expectActivityLogProof(
       "project.launch-directory.seeded.outcome",

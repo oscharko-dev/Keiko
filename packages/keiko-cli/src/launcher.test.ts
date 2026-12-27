@@ -1,4 +1,5 @@
 import {
+  renameSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -26,6 +27,7 @@ import {
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
 import { hashContent, loadState, saveState, upsertEntry } from "./launcher-state.js";
+import { MAX_SMALL_STATE_BYTES } from "./small-state-file.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
 
 function withEnvVar<T>(key: string, value: string | undefined, run: () => T): T {
@@ -681,6 +683,78 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     expect(c.err()).toBe("");
   });
 
+  it.each(["status", "remove"] as const)(
+    "%s refuses an oversized recorded shortcut whose contents match its record",
+    (command) => {
+      const h = makeHarness();
+      expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+      const content = "x".repeat(MAX_SMALL_STATE_BYTES + 1);
+      writeFileSync(h.targetPath, content);
+      const state = loadState(h.stateDir);
+      saveState(h.stateDir, {
+        ...state,
+        entries: state.entries.map((entry) => ({ ...entry, contentSha256: hashContent(content) })),
+      });
+
+      const c = makeIo();
+      const events: SecurityLogEvent[] = [];
+      const code = runLauncherCli(
+        [command],
+        c.io,
+        {},
+        {
+          ...h.deps,
+          securityLogSinkFactory: (): SecurityLogSink => ({
+            write(event): void {
+              events.push(event);
+            },
+          }),
+        },
+      );
+      expect(code).toBe(command === "remove" ? 1 : 0);
+      expect(c.out() + c.err()).toContain("unreadable");
+      expect(statSync(h.targetPath).size).toBe(content.length);
+      expect(loadState(h.stateDir).entries).toHaveLength(1);
+      expect(events.filter(({ op }) => op === "security.state-file.path-refused")).toMatchObject([
+        {
+          errorKind: "unavailable",
+          extra: { stateFile: "launcher-records", refusedCount: 1 },
+        },
+      ]);
+    },
+  );
+
+  it("reports an oversized existing shortcut as unreadable during install", () => {
+    const h = makeHarness();
+    mkdirSync(h.approvedDir, { recursive: true });
+    const size = MAX_SMALL_STATE_BYTES + 1;
+    writeFileSync(h.targetPath, "x".repeat(size));
+    const c = makeIo();
+    const events: SecurityLogEvent[] = [];
+    expect(
+      runLauncherCli(
+        ["install"],
+        c.io,
+        {},
+        {
+          ...h.deps,
+          securityLogSinkFactory: (): SecurityLogSink => ({
+            write(event): void {
+              events.push(event);
+            },
+          }),
+        },
+      ),
+    ).toBe(1);
+    expect(c.err()).toContain("cannot read the existing file");
+    expect(c.err()).toContain("not readable as a small regular file");
+    expect(statSync(h.targetPath).size).toBe(size);
+    expect(loadState(h.stateDir).entries).toEqual([]);
+    expect(events.filter(({ op }) => op === "security.state-file.path-refused")).toMatchObject([
+      { errorKind: "unavailable", extra: { stateFile: "launcher-records", refusedCount: 1 } },
+    ]);
+  });
+
   // KEIKO-0795: `install` used to let a raw ErrnoException escape when the shortcut path
   // was a directory or otherwise unreadable. The handleExistingTarget catch converts that
   // into a typed LauncherError("TARGET_UNREADABLE") that runLauncherCli's own catch
@@ -697,6 +771,23 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     expect(c.err()).toContain("keiko launcher");
     expect(c.err()).toContain(h.targetPath);
   });
+
+  it.skipIf(osPlatform() === "win32").each(["status", "remove"] as const)(
+    "%s does not follow a recorded shortcut that became a link to the same content",
+    (command) => {
+      const h = makeHarness();
+      expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+      const moved = join(h.approvedDir, "moved.desktop");
+      renameSync(h.targetPath, moved);
+      symlinkSync(moved, h.targetPath);
+      const c = makeIo();
+      expect(runLauncherCli([command], c.io, {}, h.deps)).toBe(command === "remove" ? 1 : 0);
+      expect(c.out() + c.err()).toContain("unreadable");
+      expect(lstatSync(h.targetPath).isSymbolicLink()).toBe(true);
+      expect(existsSync(moved)).toBe(true);
+      expect(loadState(h.stateDir).entries).toHaveLength(1);
+    },
+  );
 
   // KEIKO-0795: `remove` used to throw mid-iteration on the first unreadable shortcut
   // and abort every remaining entry. processRemoveEntry's catch now converts that into
@@ -818,5 +909,34 @@ describe("runLauncherCli status", () => {
     const c = makeIo();
     expect(runLauncherCli(["status"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain("missing");
+  });
+});
+
+describe("runLauncherCli status log lines", () => {
+  it("writes the refused record and the unreadable shortcut under one correlation", (ctx) => {
+    if (osPlatform() === "win32") ctx.skip();
+    const h = makeHarness();
+    expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+    rmSync(h.targetPath);
+    mkdirSync(h.targetPath);
+    const state = loadState(h.stateDir);
+    saveState(h.stateDir, {
+      ...state,
+      entries: [...state.entries, ...state.entries.map((e) => ({ ...e, path: "/etc/outside" }))],
+    });
+    const events: SecurityLogEvent[] = [];
+
+    runLauncherCli(
+      ["status"],
+      makeIo().io,
+      {},
+      {
+        ...h.deps,
+        securityLogSinkFactory: () => ({ write: (event): void => void events.push(event) }),
+      },
+    );
+
+    expect(events.length).toBeGreaterThan(1);
+    expect(new Set(events.map((event) => event.correlationId)).size).toBe(1);
   });
 });

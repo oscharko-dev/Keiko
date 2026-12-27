@@ -93,8 +93,8 @@ Keiko's reviewed release-impact catalog.
   affected by the update and the required carry-forward action, if any.
 - `patchNotes` records concise human-readable bullets: the list lines of the release's
   `CHANGELOG.md` entry, which the release cut writes from the reviewed structured metadata, and the
-  reviewed catalog bullets (amended 2026-12-25, #4871). An installed updater shows at most the first
-  12 list lines of the entry, so later lines are hidden. Where the entry has headings, its
+  reviewed catalog bullets (amended 2026-12-25, #4871). An updater of an earlier
+  version shows only the first 12 list lines of the entry; the current one shows up to 512. Where the entry has headings, its
   sections show the headed lines only and no catalog bullet.
 
 GitHub Release notes or catalog copy are human-readable compatibility inputs only. They are not an
@@ -107,6 +107,13 @@ document (`/-/package/<name>/dist-tags`), whose size does not grow with the numb
 versions. The abbreviated packument it read before outgrew its response cap at 1.3.2, and every
 check then reported an unreachable registry (#3904). Each check records `update.registry.checked`
 with its closed status, failure class, HTTP status and update decision.
+
+The Update window projects the published release's user-facing changes as closed, counted sections
+and links to that version's release page. The GitHub metadata response stays capped at 256,000 bytes.
+The in-app list shows at most 512 changes. When the list is partial, it links to the version page
+for omissions from the published release or to release history when the omitted entries can span
+versions. Preflight records the source, section and entry counts, and whether the list was truncated in
+`update.release-notes.projected` under the request correlation id.
 
 The release-impact catalog is the structured v1 source of truth for non-packument fields. It is
 source-controlled, append-only for published entries, bundled into the root package, and may be

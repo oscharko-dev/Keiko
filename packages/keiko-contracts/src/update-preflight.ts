@@ -108,6 +108,7 @@ export interface UpdatePreflightReleaseSummary {
   readonly summary: string;
   readonly notes: readonly string[];
   readonly noteSections?: readonly UpdatePreflightPatchNoteSection[];
+  readonly notesTruncated?: true;
   readonly url?: string;
   readonly publishedAt?: string;
 }
@@ -147,6 +148,7 @@ export interface UpdatePreflightPatchNoteSection {
 
 export interface UpdatePreflightPatchNotes {
   readonly collapsed: true;
+  readonly truncated?: true;
   readonly summary: string;
   readonly bullets: readonly string[];
   readonly sections?: readonly UpdatePreflightPatchNoteSection[];

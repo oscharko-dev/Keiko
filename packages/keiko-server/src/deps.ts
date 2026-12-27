@@ -275,7 +275,10 @@ import {
   type ActivationRemovalReason,
   type ModelActivationMemory,
 } from "./model-activation-memory.js";
-import { inspectWorkspaceRootIdentity } from "./workspace-root-identity.js";
+import {
+  findAmbientLaunchProject,
+  inspectWorkspaceRootIdentity,
+} from "./workspace-root-identity.js";
 import type { WorkspaceRootIdentity } from "./workspace-root-identity.js";
 import {
   logChatContentPolicyResolved,
@@ -4076,13 +4079,19 @@ function seedLaunchProject(
   explicit: boolean,
   correlationId: string,
 ): ReturnType<UiStore["createProject"]> {
-  const known = store.listProjects().find((entry) => entry.path === path);
-  const registers = known === undefined || explicit;
+  let unreadable = 0;
+  const known = explicit
+    ? undefined
+    : findAmbientLaunchProject(store, path, () => {
+        unreadable += 1;
+      });
+  const registers = known === undefined;
   const project = registers ? store.createProject(path, undefined, correlationId) : known;
   logLaunchDirectorySeeded(
     processServerLogSink(),
     correlationId,
     registers ? "registered" : "kept",
+    unreadable,
   );
   return project;
 }

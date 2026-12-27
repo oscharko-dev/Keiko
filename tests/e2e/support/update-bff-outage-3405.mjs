@@ -96,7 +96,13 @@ function metadataFetch(targetVersion) {
           name: `Keiko ${targetVersion}`,
           html_url: `https://github.com/oscharko-dev/keiko/releases/tag/v${targetVersion}`,
           published_at: "2026-09-05T00:00:00.000Z",
-          body: "- Exercises a real BFF outage without mutating an installation",
+          body:
+            "### Before you update\n- Keep a copy of your database.\n" +
+            "### New\n- Exercises a real BFF outage without mutating an installation.\n" +
+            Array.from({ length: 14 }, (_, index) => `- Improvement ${String(index + 1)}`).join(
+              "\n",
+            ) +
+            "\n### Known limits\n- The release page lists all supported platforms.",
         }),
       );
     }

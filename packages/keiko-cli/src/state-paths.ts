@@ -47,7 +47,7 @@ import {
 } from "node:fs";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import {
   SUPPORT_INCIDENT_DIRECTORY_NAME,
@@ -123,7 +123,7 @@ export const STATE_ID_PATTERN = /^[0-9a-f]{64}$/u;
 // The profile's list of the folders Keiko remembers.
 export const TRUSTED_FOLDERS_FILE = "trusted-folders";
 
-export const KEIKO_STATE_FILES = [
+const LIFECYCLE_FILE_NAMES = [
   STATE_ID_FILE,
   STATE_IGNORE_FILE,
   TRUSTED_FOLDERS_FILE,
@@ -134,10 +134,31 @@ export const KEIKO_STATE_FILES = [
   UI_STARTUP_PROGRESS_STATE_FILE,
   UI_OPEN_PROGRAMS_FILE,
   UI_LAUNCH_ORDER_FILE,
+] as const;
+const LAUNCHER_FILE_NAMES = [
   "launcher-state.json",
   "portable-install-state.json",
   UNINSTALL_JOURNAL_FILE,
 ] as const;
+export const KEIKO_STATE_FILES = [...LIFECYCLE_FILE_NAMES, ...LAUNCHER_FILE_NAMES] as const;
+
+const LAUNCH_ORDER_PATTERN = /^\d{1,16}$/u;
+const LAUNCH_ORDER_STAGING_SUFFIX = /^\.[0-9a-f]{16}\.tmp$/u;
+
+/** A launch order or fence as the launcher passes it: whole milliseconds, a safe integer. */
+export function parseLaunchOrder(raw: string): number | null {
+  if (!LAUNCH_ORDER_PATTERN.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function isLaunchOrderArtifact(name: string): boolean {
+  if (name === UI_LAUNCH_ORDER_FILE) return true;
+  return (
+    name.startsWith(UI_LAUNCH_ORDER_FILE) &&
+    LAUNCH_ORDER_STAGING_SUFFIX.test(name.slice(UI_LAUNCH_ORDER_FILE.length))
+  );
+}
 
 // `launcher-state.ts` writes ephemeral mkdtemp dirs with this prefix during atomic
 // state saves; a crash can leave one behind, so uninstall/repair sweep them by prefix.
@@ -1233,6 +1254,8 @@ interface OwnedSubtree {
   readonly whole: boolean;
   readonly ownsFile: (name: string) => boolean;
   readonly childSubtree: (name: string, absPath: string) => OwnedSubtree | undefined;
+  /** Own the container only after its recognized children can all be removed. */
+  readonly onlyWhenEmpty?: true;
 }
 
 const figmaSnapshotRunSubtree: OwnedSubtree = {
@@ -1337,6 +1360,25 @@ const browserHandoffSubtree: OwnedSubtree = {
   childSubtree: NO_CHILD,
 };
 
+const TASK_WORKSPACES_SUBDIR = "task-workspaces"; // keiko-server/src/deps.ts (resolveManagedWorktreeRoot)
+const CODING_RUNTIME_SUBDIR = "coding-runtime"; // keiko-server/src/coding-runtime/productionOpenCodeActivation.ts
+const SECURE_READ_SUBDIR = "secure-read";
+
+// The BFF creates this root at boot. Its worktrees can hold a person's project changes,
+// so only the empty container may be removed.
+const emptyUiRuntimeSubtree: OwnedSubtree = {
+  category: "ui-database",
+  whole: false,
+  ownsFile: OWNS_NO_FILE,
+  childSubtree: NO_CHILD,
+  onlyWhenEmpty: true,
+};
+
+const codingRuntimeSubtree: OwnedSubtree = {
+  ...emptyUiRuntimeSubtree,
+  childSubtree: (name) => (name === SECURE_READ_SUBDIR ? emptyUiRuntimeSubtree : undefined),
+};
+
 const uiDataSubtree: OwnedSubtree = {
   category: "ui-database",
   whole: false,
@@ -1346,6 +1388,8 @@ const uiDataSubtree: OwnedSubtree = {
     isSqliteFamily(UI_DB_FILENAME, name),
   childSubtree: (name) => {
     if (name === CREDENTIALS_SUBDIR) return credentialsSubtree;
+    if (name === TASK_WORKSPACES_SUBDIR) return emptyUiRuntimeSubtree;
+    if (name === CODING_RUNTIME_SUBDIR) return codingRuntimeSubtree;
     return name === BROWSER_HANDOFF_DIRECTORY_NAME ? browserHandoffSubtree : undefined;
   },
 };
@@ -1357,10 +1401,11 @@ const editorHotExitSubtree: OwnedSubtree = {
   childSubtree: NO_CHILD,
 };
 
+const MEMORY_KEY_FILE = "vault.key"; // keiko-memory-vault/src/cipher.ts (KEYFILE_NAME)
 const memorySubtree: OwnedSubtree = {
   category: "memory-vault",
   whole: false,
-  ownsFile: (name) => isSqliteFamily(MEMORY_DB_FILENAME, name),
+  ownsFile: (name) => name === MEMORY_KEY_FILE || isSqliteFamily(MEMORY_DB_FILENAME, name),
   childSubtree: NO_CHILD,
 };
 
@@ -1443,17 +1488,8 @@ const activityLogManifestsSubtree: OwnedSubtree = {
 // removes them; a UI process that was ended while it started (a tree kill on Windows) leaves them
 // behind, and an uninstall that kept them would call Keiko's own file "not a recognized Keiko
 // artifact" and leave the state directory standing (#4358).
-const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
-  "ui.pid",
-  "ui.log",
-  UI_SHUTDOWN_REQUEST_FILE,
-  UI_BROWSER_OPEN_REQUEST_FILE,
-  UI_STARTUP_PROGRESS_STATE_FILE,
-  UI_OPEN_PROGRAMS_FILE,
-  STATE_ID_FILE,
-  STATE_IGNORE_FILE,
-  TRUSTED_FOLDERS_FILE,
-]);
+const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set(LIFECYCLE_FILE_NAMES);
+const LAUNCHER_STATE_FILES: ReadonlySet<string> = new Set(LAUNCHER_FILE_NAMES);
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
   // The UI's per-port operator capability (#4673) is a lifecycle record too: an ungraceful exit
@@ -1462,18 +1498,13 @@ function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
   // the launch's pairing-secret file, which an interrupted launch leaves behind.
   if (
     LIFECYCLE_STATE_FILES.has(name) ||
+    isLaunchOrderArtifact(name) ||
     isOperatorCapabilityFileName(name) ||
     isLauncherSecretFileName(name)
   ) {
     return "lifecycle";
   }
-  if (
-    name === "launcher-state.json" ||
-    name === "portable-install-state.json" ||
-    name === UNINSTALL_JOURNAL_FILE
-  ) {
-    return "launcher";
-  }
+  if (LAUNCHER_STATE_FILES.has(name)) return "launcher";
   if (name === GATEWAY_CONFIG_FILENAME) return "gateway-config";
   if (isSqliteFamily(UI_DB_FILENAME, name)) return "ui-database";
   return undefined;
@@ -1565,7 +1596,8 @@ export interface RuntimeStateNode {
 export interface RetainedNode {
   readonly relPath: string;
   readonly absPath: string;
-  readonly reason: "unknown" | "symlink" | "hardlink";
+  // "database-key" is Keiko's key kept for what stays in the memory folder; repair narrows it.
+  readonly reason: "unknown" | "symlink" | "hardlink" | "database-key";
   readonly owned: boolean;
 }
 
@@ -1597,10 +1629,13 @@ export function inspectStateRoot(stateDir: string): StateRootInspection {
   }
 }
 
+type UnreadableRuntimeArtifact = (artifact: RuntimeStateNode, error: unknown) => void;
+
 interface ScanAccumulator {
   readonly files: RuntimeStateNode[];
   readonly directories: RuntimeStateNode[];
   readonly retained: RetainedNode[];
+  readonly onUnreadableArtifact: UnreadableRuntimeArtifact | undefined;
 }
 
 function childRelPath(relDir: string, name: string): string {
@@ -1662,6 +1697,45 @@ export function isForeignMark(name: string, absPath: string): boolean {
   }
 }
 
+function isLaunchOrderText(text: string): boolean {
+  const order = parseLaunchOrder(text.trim());
+  return order !== null && text === `${String(order)}\n`;
+}
+
+function isMemoryKeyfileText(text: string): boolean {
+  if (text.length !== 44) return false;
+  const decoded = Buffer.from(text, "base64");
+  return decoded.byteLength === 32 && decoded.toString("base64") === text;
+}
+
+function runtimeArtifactValidator(
+  scope: ScanScope,
+  name: string,
+): ((text: string) => boolean) | undefined {
+  if (scope === "root" && isLaunchOrderArtifact(name)) return isLaunchOrderText;
+  if (scope === memorySubtree && name === MEMORY_KEY_FILE) return isMemoryKeyfileText;
+  return undefined;
+}
+
+function readRuntimeArtifactContents(
+  scope: ScanScope,
+  name: string,
+  artifact: RuntimeStateNode,
+  onUnreadableArtifact: UnreadableRuntimeArtifact | undefined,
+): "recognized" | "unrecognized" | "missing" {
+  const predicate = runtimeArtifactValidator(scope, name);
+  if (predicate === undefined) return "recognized";
+  try {
+    const text = readLifecycleStateText(artifact.absPath, false);
+    return text !== undefined && predicate(text) ? "recognized" : "unrecognized";
+  } catch (error) {
+    if (isFsCode(error, "ENOENT")) return "missing";
+    if (onUnreadableArtifact === undefined) throw error;
+    onUnreadableArtifact(artifact, error);
+    return "unrecognized";
+  }
+}
+
 function classifyFileEntry(
   relPath: string,
   absPath: string,
@@ -1674,11 +1748,41 @@ function classifyFileEntry(
   const category = foreign ? undefined : ownedFileCategory(scope, name);
   if (category === undefined) {
     acc.retained.push({ relPath, absPath, reason: "unknown", owned: false });
-  } else if (nlink > 1) {
-    acc.retained.push({ relPath, absPath, reason: "hardlink", owned: true });
-  } else {
-    acc.files.push({ relPath, absPath, category });
+    return;
   }
+  if (nlink > 1) {
+    acc.retained.push({ relPath, absPath, reason: "hardlink", owned: true });
+    return;
+  }
+  const artifact = { relPath, absPath, category };
+  const contents = readRuntimeArtifactContents(scope, name, artifact, acc.onUnreadableArtifact);
+  if (contents === "recognized") acc.files.push(artifact);
+  if (contents === "unrecognized")
+    acc.retained.push({ relPath, absPath, reason: "unknown", owned: false });
+}
+
+function classifyDirectoryEntry(
+  absPath: string,
+  relPath: string,
+  child: OwnedSubtree | undefined,
+  acc: ScanAccumulator,
+): void {
+  if (child === undefined) {
+    acc.retained.push({ relPath, absPath, reason: "unknown", owned: false });
+    return;
+  }
+  const node = { relPath, absPath, category: child.category };
+  if (child.onlyWhenEmpty) {
+    const retainedBefore = acc.retained.length;
+    const parentIndex = acc.directories.length;
+    const read = walkOwnedDir(absPath, relPath, child, acc);
+    if (read && acc.retained.length === retainedBefore) {
+      acc.directories.splice(parentIndex, 0, node);
+    }
+    return;
+  }
+  acc.directories.push(node);
+  walkOwnedDir(absPath, relPath, child, acc);
 }
 
 function classifyEntry(
@@ -1702,13 +1806,7 @@ function classifyEntry(
     return;
   }
   if (stat.isDirectory()) {
-    const child = ownedChildSubtree(scope, name, absPath);
-    if (child === undefined) {
-      acc.retained.push({ relPath, absPath, reason: "unknown", owned: false });
-      return;
-    }
-    acc.directories.push({ relPath, absPath, category: child.category });
-    walkOwnedDir(absPath, relPath, child, acc);
+    classifyDirectoryEntry(absPath, relPath, ownedChildSubtree(scope, name, absPath), acc);
     return;
   }
   if (stat.isFile()) {
@@ -1724,7 +1822,7 @@ function walkOwnedDir(
   relDir: string,
   scope: ScanScope,
   acc: ScanAccumulator,
-): void {
+): boolean {
   // PR-review follow-up on KEIKO-0301: an owned subtree that vanishes between the parent's
   // successful lstatSync and this readdirSync (a concurrent uninstall/rm) yields ENOENT for
   // the whole subtree — a race, not an error state. Skip it so the surrounding repair /
@@ -1734,19 +1832,95 @@ function walkOwnedDir(
     entries = readdirSync(absDir);
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return;
+      return false;
     }
     throw error;
   }
   for (const name of entries) {
     classifyEntry(absDir, relDir, name, scope, acc);
   }
+  return true;
 }
+
+function retainUnconfirmedNodes(
+  nodes: readonly RuntimeStateNode[],
+  retained: RetainedNode[],
+  isUnconfirmed: (node: RuntimeStateNode) => boolean,
+): readonly RuntimeStateNode[] {
+  return nodes.filter((node) => {
+    if (!isUnconfirmed(node)) return true;
+    retained.push({
+      relPath: node.relPath,
+      absPath: node.absPath,
+      reason: "unknown",
+      owned: false,
+    });
+    return false;
+  });
+}
+
+function retainDatabaseKey(
+  files: readonly RuntimeStateNode[],
+  retained: RetainedNode[],
+  keyPath: string,
+): readonly RuntimeStateNode[] {
+  return files.filter(({ relPath, absPath }) => {
+    if (relPath !== keyPath) return true;
+    retained.push({ relPath, absPath, reason: "database-key", owned: true });
+    return false;
+  });
+}
+
+// The paths and serializations of these artifacts are also plausible personal files. A separate
+// runtime artifact must corroborate them before repair or uninstall claims them.
+function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanParts {
+  const paths = new Set(acc.files.map(({ relPath }) => relPath));
+  const runtime =
+    paths.has(STATE_ID_FILE) ||
+    paths.has(UI_DB_FILENAME) ||
+    paths.has(`${DEFAULT_UI_STATE_SUBDIR}/${UI_DB_FILENAME}`) ||
+    acc.files.some(
+      ({ relPath, absPath }) => relPath === "ui.pid" && readPidRecord(absPath) !== undefined,
+    );
+  const memory = runtime || paths.has(`${MEMORY_SUBDIR}/${MEMORY_DB_FILENAME}`);
+  // A database that stays behind (a link, a second name) keeps the key that decrypts it.
+  // In a folder proven to be Keiko's, anything that stays beside the database may be a person's copy
+  // of it, under any name, and need this key. Without that proof, only the database itself claims it.
+  const databaseRetained = acc.retained.some(
+    ({ relPath, owned }) =>
+      relPath.startsWith(`${MEMORY_SUBDIR}/`) &&
+      (memory || (owned && isSqliteFamily(MEMORY_DB_FILENAME, basename(relPath)))),
+  );
+  const keyPath = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;
+  const confirmed = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>
+    isLaunchOrderArtifact(relPath) ? !runtime : relPath === keyPath && !memory && !databaseRetained,
+  );
+  const files = databaseRetained ? retainDatabaseKey(confirmed, acc.retained, keyPath) : confirmed;
+  const codingRuntime = `${DEFAULT_UI_STATE_SUBDIR}/${CODING_RUNTIME_SUBDIR}`;
+  const emptyUiPaths = new Set([
+    `${DEFAULT_UI_STATE_SUBDIR}/${TASK_WORKSPACES_SUBDIR}`,
+    codingRuntime,
+    `${codingRuntime}/${SECURE_READ_SUBDIR}`,
+  ]);
+  const directories = retainUnconfirmedNodes(
+    acc.directories,
+    acc.retained,
+    ({ relPath }) => !runtime && emptyUiPaths.has(relPath),
+  );
+  return { files, directories, retained: acc.retained };
+}
+
+type RuntimeStateScanParts = Pick<RuntimeStateScan, "files" | "directories" | "retained">;
 
 // Classifies every entry under `stateDir` against the runtime-state manifest. Pure
 // read-only traversal (lstat-based, never follows symlinks); the directories list is
 // ordered shallowest-first so callers can reverse it to remove leaves before parents.
-export function scanRuntimeState(stateDir: string): RuntimeStateScan {
+// A caller that can continue may report an unreadable candidate through the callback.
+// Without a callback, an ownership read error aborts the scan.
+export function scanRuntimeState(
+  stateDir: string,
+  onUnreadableArtifact?: UnreadableRuntimeArtifact,
+): RuntimeStateScan {
   const root = inspectStateRoot(stateDir);
   if (root.status === "absent") {
     return { root, present: false, files: [], directories: [], retained: [] };
@@ -1754,14 +1928,12 @@ export function scanRuntimeState(stateDir: string): RuntimeStateScan {
   if (root.status !== "directory") {
     return { root, present: true, files: [], directories: [], retained: [] };
   }
-  const acc: ScanAccumulator = { files: [], directories: [], retained: [] };
+  const acc: ScanAccumulator = { files: [], directories: [], retained: [], onUnreadableArtifact };
   walkOwnedDir(stateDir, "", "root", acc);
   return {
     root,
     present: true,
-    files: acc.files,
-    directories: acc.directories,
-    retained: acc.retained,
+    ...corroborateRuntimeArtifacts(acc),
   };
 }
 

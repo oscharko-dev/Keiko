@@ -699,6 +699,16 @@ describe("a portable registration whose root must not be looked at", () => {
     );
   });
 
+  it("reports a legacy locator once across the corruption check and read", () => {
+    writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] });
+    const { events, sink } = recordingSink();
+    expect(isPortableInstallRegistrationCorrupt(stateDir, sink)).toBe(false);
+    expect(readPortableInstallRegistration(stateDir, sink)?.status).toBe("managed");
+    expect(events.filter((event) => event.op === "security.state-file.path-refused")).toHaveLength(
+      1,
+    );
+  });
+
   it("leaves one line when the record itself is refused as corrupt", () => {
     // The Windows format holds the locator to its rule, so a share makes the whole record corrupt.
     writeRegistration({ kind: "absolute-local", path: NETWORK_SPELLINGS[0] }, 2);

@@ -55,7 +55,7 @@ it.each([
       </I18nProvider>,
     );
     const button = await screen.findByRole("button", { name: "Create error report" });
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
     const body: unknown = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
     expect(body).toMatchObject({
       correlationId: "server-health-response",
@@ -65,6 +65,13 @@ it.each([
     });
     expect(body).not.toHaveProperty("errorEvidence");
     expect(JSON.stringify(body)).not.toMatch(/private-|TypeError/u);
+    const presentation: unknown = JSON.parse(String(fetch.mock.calls[2]?.[1]?.body));
+    expect(presentation).toMatchObject({
+      correlationId: expect.any(String),
+      stage: "diagnostic readiness notice",
+      phase: "started",
+    });
+    expect(presentation).not.toHaveProperty("errorKind");
     fireEvent.click(button);
     await screen.findByRole("link", { name: "Download report" });
     expect(create).toHaveBeenCalledExactlyOnceWith(

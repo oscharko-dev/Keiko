@@ -10,7 +10,11 @@ import type {
 import { UPDATE_PORTABLE_TARGET_ASSET_NAMES } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import type { UiHandlerDeps } from "./deps.js";
 import type { RouteContext, RouteResult } from "./routes.js";
-import { recordRegistryCheck, recordUpdateInstallMode } from "./update-preflight-activity.js";
+import {
+  recordRegistryCheck,
+  recordReleaseNotesProjection,
+  recordUpdateInstallMode,
+} from "./update-preflight-activity.js";
 import { detectUpdateInstallMode, productionUpdateFacts } from "./update-install-mode.js";
 import { fetchPortableGitHubReleaseAssets } from "./update-preflight-portable-assets.js";
 import {
@@ -331,6 +335,7 @@ export async function runUpdatePreflight(
       base,
       currentVersion,
     ));
+  recordReleaseNotesProjection(deps.activityLog, report, correlationId);
   const candidate = options.candidateAuthority?.issue(report, mode, correlationId);
   return candidate === undefined ? report : { ...report, candidate };
 }

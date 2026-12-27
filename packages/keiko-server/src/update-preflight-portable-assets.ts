@@ -20,6 +20,7 @@ import {
 } from "./update-preflight-portable-shared.js";
 import {
   compareSemver,
+  githubReleaseSummary,
   isRecord,
   isStableVersion,
   validateGitHubRelease,
@@ -116,24 +117,6 @@ function targetVersionFromTag(tag: unknown): string | undefined {
   return isStableVersion(version) ? version : undefined;
 }
 
-function releaseSummary(
-  raw: unknown,
-  targetVersion: string,
-): UpdatePreflightReleaseSummary | undefined {
-  const validated = validateGitHubRelease(raw, targetVersion);
-  if (validated === undefined) return undefined;
-  return {
-    source: "github-release",
-    tag: validated.tag,
-    title: validated.title,
-    summary: validated.summary,
-    notes: validated.notes,
-    ...(validated.noteSections.length > 0 ? { noteSections: validated.noteSections } : {}),
-    ...(validated.url !== undefined ? { url: validated.url } : {}),
-    ...(validated.publishedAt !== undefined ? { publishedAt: validated.publishedAt } : {}),
-  };
-}
-
 function validateRelease(raw: unknown): PortableReleaseMetadata | undefined {
   if (!isRecord(raw)) return undefined;
   if (raw.draft === true || raw.prerelease === true) return undefined;
@@ -141,10 +124,10 @@ function validateRelease(raw: unknown): PortableReleaseMetadata | undefined {
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return undefined;
   const targetVersion = targetVersionFromTag(raw.tag_name);
   if (targetVersion === undefined) return undefined;
-  const release = releaseSummary(raw, targetVersion);
+  const release = validateGitHubRelease(raw, targetVersion);
   const assets = parseAssets(raw.assets);
   if (release === undefined || assets === undefined) return undefined;
-  return { id, targetVersion, release, assets };
+  return { id, targetVersion, release: githubReleaseSummary(release), assets };
 }
 
 function unavailableOutcome(): PortableGitHubReleaseOutcome {

@@ -101,7 +101,7 @@ Release-impact metadata is governed by the [release-impact runbook](release-impa
 validated from [`release-impact.catalog.json`](../../release-impact.catalog.json). Publish metadata
 must be reviewed by a release owner before it is used for a stable package release. The text of the
 GitHub Release is the version's `CHANGELOG.md` entry, written from that catalog. The updater shows
-the first 12 list lines of that text as its patch notes and takes update decisions from the
+up to 512 list lines of that text as its patch notes (earlier versions show the first 12) and takes update decisions from the
 structured metadata only.
 
 Portable archive layout, launcher, and manifest rules are documented in

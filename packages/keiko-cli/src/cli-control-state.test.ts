@@ -29,6 +29,15 @@ describe("cliDirectoryIsWithin", () => {
   });
 });
 
+it.skipIf(process.platform === "win32")("compares the parents of a name that is too long", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-control-long-"));
+  try {
+    expect(cliDirectoryIsWithin(join(root, "a".repeat(300)), root)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("resolveCliControlStateDir", () => {
   it("uses fixed per-user platform locations without environment input", () => {
     expect(resolveCliControlStateDir("linux", "/home/alice")).toBe(
@@ -54,6 +63,17 @@ describe("cliControlStateConflictsWithTarget", () => {
       expect(cliControlStateConflictsWithTarget(join(target, "control"), target)).toBe(true);
       expect(cliControlStateConflictsWithTarget(join(alias, "control"), target)).toBe(true);
       expect(cliControlStateConflictsWithTarget(join(root, "control"), target)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("answers for a state folder that links to itself", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-control-loop-"));
+    const loop = join(root, "loop");
+    symlinkSync(loop, loop);
+    try {
+      expect(cliControlStateConflictsWithTarget(join(root, "control"), loop)).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

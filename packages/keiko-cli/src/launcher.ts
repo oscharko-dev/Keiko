@@ -27,6 +27,7 @@
 // `keiko start --open` as a subprocess. This keeps the launcher independent of the
 // lifecycle handler's runtime.
 
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -35,7 +36,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -56,6 +56,7 @@ import {
 } from "./launcher-platforms.js";
 import { assertRealpathContained } from "./launcher-paths.js";
 import {
+  classifyLauncherEntry,
   hashContent,
   loadState,
   removeEntry,
@@ -70,10 +71,13 @@ import {
 import { resolveContainedStateDir } from "./state-paths.js";
 import {
   createCliSecurityLogSink,
+  createIndependentCliControlLogSink,
   emitCliWindowsSystemFailure,
+  emitStatePathRefusal,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
 import { safeForTerminal } from "./terminal-text.js";
+import { readSmallStateFile } from "./small-state-file.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 
 type LauncherSubcommand = "install" | "remove" | "status";
@@ -359,18 +363,17 @@ function handleExistingTarget(
   homedir: string,
   io: CliIo,
   securityLogSink: SecurityLogSink | undefined,
+  inspectionSink: SecurityLogSink | undefined,
 ): number {
-  // KEIKO-0795: mirror cmdStatus's try/catch — a directory or unreadable file at the
-  // shortcut path used to let a raw ErrnoException escape as an uncaught throw. Convert
-  // it into a typed LauncherError so runLauncherCli's existing catch (568-573) surfaces a
-  // launcher-prefixed exit-1 message instead of a stack trace.
-  let existing: string;
+  let existing: string | undefined;
   try {
-    existing = readFileSync(plan.targetPath, "utf8");
+    existing = readSmallStateFile(plan.targetPath);
+    if (existing === undefined) throw new Error("shortcut disappeared before the read");
   } catch (error) {
+    emitStatePathRefusal(inspectionSink, "launcher-records", 1, "unavailable");
     throw new LauncherError(
       "TARGET_UNREADABLE",
-      `keiko launcher: cannot read the existing file at ${plan.targetPath} to compare content — ${errorCodeOf(error)}. Move or remove it manually before re-running.`,
+      `keiko launcher: cannot read the existing file at ${plan.targetPath} to compare content — ${errorCodeOf(error)}. Check that the shortcut is a small regular local file with read access before retrying.`,
     );
   }
   if (existing !== plan.content) {
@@ -392,7 +395,7 @@ function errorCodeOf(error: unknown): string {
     const code = (error as { readonly code?: unknown }).code;
     if (typeof code === "string" && code.length > 0) return code;
   }
-  return "unreadable";
+  return "not readable as a small regular file";
 }
 
 function cmdInstall(
@@ -404,6 +407,7 @@ function cmdInstall(
     readonly resolveWindowsPowerShell: (env: EnvSource) => string;
     readonly stateDir: string;
     readonly securityLogSink?: SecurityLogSink | undefined;
+    readonly inspectionSink?: SecurityLogSink | undefined;
   },
 ): number {
   const launcher = launcherFor(deps.platform());
@@ -420,7 +424,14 @@ function cmdInstall(
   assertApprovedDirNotSymlink(plan.approvedDir);
   assertTargetNotSymlink(plan.targetPath);
   if (existsSync(plan.targetPath)) {
-    return handleExistingTarget(plan, deps.stateDir, home, io, deps.securityLogSink);
+    return handleExistingTarget(
+      plan,
+      deps.stateDir,
+      home,
+      io,
+      deps.securityLogSink,
+      deps.inspectionSink,
+    );
   }
   writeAtomicExcl(plan.targetPath, plan.content, plan.fileMode);
   const loadOpts = { homedir: home, onWarn: ioWarn(io), securityLogSink: deps.securityLogSink };
@@ -436,31 +447,30 @@ type RemoveOutcome = "missing" | "refused" | "would-delete" | "removed";
 // time, we repeat the containment check here so a state row that bypassed the parser
 // (e.g. via a future call site without homedir context) cannot reach `unlinkSync` with
 // an attacker-controlled path. The throw is caught by `runLauncherCli` and surfaced as
-// a non-zero exit; we never delete or even probe `existsSync` on an out-of-bounds path.
+// a non-zero exit before the command opens or deletes an out-of-bounds path.
 function processRemoveEntry(
   entry: LauncherStateEntry,
   args: RemoveArgs,
   io: CliIo,
   homedir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): RemoveOutcome {
   assertRealpathContained(launcherFor(entry.platform).installDirFor(homedir), entry.path);
-  if (!existsSync(entry.path)) {
-    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — state cleared)\n`);
-    return "missing";
-  }
-  // KEIKO-0795: an unreadable recorded shortcut (directory, permissions, EIO) used to
-  // throw mid-iteration and abort every remaining entry. Convert into a "refused" outcome
-  // so removeLauncherShortcuts's loop counts it and continues processing.
-  let existing: string;
+  let health: ReturnType<typeof classifyLauncherEntry>;
   try {
-    existing = readFileSync(entry.path, "utf8");
+    health = classifyLauncherEntry(entry);
   } catch (error) {
+    emitStatePathRefusal(securityLogSink, "launcher-records", 1, "unavailable");
     io.err(
       `refusing: ${safeForTerminal(entry.path)} (unreadable — ${errorCodeOf(error)}; not deleted)\n`,
     );
     return "refused";
   }
-  if (hashContent(existing) !== entry.contentSha256) {
+  if (health === "missing") {
+    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — state cleared)\n`);
+    return "missing";
+  }
+  if (health === "modified") {
     io.err(
       `refusing: ${safeForTerminal(entry.path)} (content does not match the launcher Keiko generated; not deleted)\n`,
     );
@@ -494,6 +504,7 @@ export function removeLauncherShortcuts(
     readonly homedir: string;
     readonly dryRun: boolean;
     readonly securityLogSink?: SecurityLogSink | undefined;
+    readonly inspectionSink?: SecurityLogSink | undefined;
   },
 ): RemoveLauncherResult {
   const state = loadState(deps.stateDir, {
@@ -511,7 +522,13 @@ export function removeLauncherShortcuts(
   let refused = 0;
   let missing = 0;
   for (const entry of state.entries) {
-    const outcome = processRemoveEntry(entry, removeArgs, io, deps.homedir);
+    const outcome = processRemoveEntry(
+      entry,
+      removeArgs,
+      io,
+      deps.homedir,
+      deps.inspectionSink ?? deps.securityLogSink,
+    );
     if (outcome === "missing" || outcome === "removed")
       nextState = removeEntry(nextState, entry.path);
     if (outcome === "removed") removed += 1;
@@ -529,6 +546,7 @@ interface RecordedLaunchersContext {
   readonly stateDir: string;
   readonly homedir: string;
   readonly securityLogSink?: SecurityLogSink | undefined;
+  readonly inspectionSink?: SecurityLogSink | undefined;
 }
 
 function cmdRemove(args: RemoveArgs, io: CliIo, deps: RecordedLaunchersContext): number {
@@ -537,16 +555,13 @@ function cmdRemove(args: RemoveArgs, io: CliIo, deps: RecordedLaunchersContext):
     homedir: deps.homedir,
     dryRun: args.dryRun || args.explain,
     securityLogSink: deps.securityLogSink,
+    inspectionSink: deps.inspectionSink,
   });
   return result.refused > 0 ? 1 : 0;
 }
 
 function cmdStatus(io: CliIo, deps: RecordedLaunchersContext): number {
-  // F2 — parse-time containment in `loadState` already filters out-of-bounds entries
-  // before we reach `existsSync`/`readFileSync`, so a tampered state file cannot turn
-  // `status` into an arbitrary-file-existence/content probe. We additionally wrap the
-  // read in try/catch so an unreadable/EISDIR target classifies as `unreadable` instead
-  // of leaking the OS error (and its stack) onto stderr.
+  // F2 — loadState filters out-of-bounds entries before the shortcut check.
   const state = loadState(deps.stateDir, {
     homedir: deps.homedir,
     onWarn: ioWarn(io),
@@ -557,19 +572,15 @@ function cmdStatus(io: CliIo, deps: RecordedLaunchersContext): number {
     return 0;
   }
   for (const entry of state.entries) {
-    if (!existsSync(entry.path)) {
-      io.out(`${safeForTerminal(entry.path)}\tmissing\n`);
-      continue;
-    }
-    let existing: string;
+    let status: "ok" | "missing" | "modified" | "unreadable";
     try {
-      existing = readFileSync(entry.path, "utf8");
+      const health = classifyLauncherEntry(entry);
+      status = health === "intact" ? "ok" : health;
     } catch {
-      io.out(`${safeForTerminal(entry.path)}\tunreadable\n`);
-      continue;
+      emitStatePathRefusal(deps.inspectionSink, "launcher-records", 1, "unavailable");
+      status = "unreadable";
     }
-    const matches = hashContent(existing) === entry.contentSha256;
-    io.out(`${safeForTerminal(entry.path)}\t${matches ? "ok" : "modified"}\n`);
+    io.out(`${safeForTerminal(entry.path)}\t${status}\n`);
   }
   return 0;
 }
@@ -631,6 +642,7 @@ export function runLauncherCli(
     return 2;
   }
   const rest = args.slice(1);
+  const factory = deps.securityLogSinkFactory;
   let resolved: ResolvedDeps | undefined;
   try {
     // `resolveDeps` may throw `STATE_DIR_ESCAPE` (F4) when KEIKO_STATE_DIR resolves
@@ -638,12 +650,19 @@ export function runLauncherCli(
     // is converted to a `1` exit instead of an uncaught throw.
     const r = resolveDeps(env, deps);
     resolved = r;
-    writeInstallLayoutOverrideEvidenceWithFactory(deps.securityLogSinkFactory, r.stateDir, env);
+    writeInstallLayoutOverrideEvidenceWithFactory(factory, r.stateDir, env);
     const home = r.homedir();
-    const securityLogSink = createCliSecurityLogSink(r.stateDir, deps.securityLogSinkFactory);
-    const records = { stateDir: r.stateDir, homedir: home, securityLogSink };
+    const correlationId = randomUUID();
+    const securityLogSink = createCliSecurityLogSink(r.stateDir, factory, correlationId);
+    const inspectionSink = createIndependentCliControlLogSink(
+      r.stateDir,
+      home,
+      factory,
+      correlationId,
+    );
+    const records = { stateDir: r.stateDir, homedir: home, securityLogSink, inspectionSink };
     const handlers: Readonly<Record<LauncherSubcommand, () => number>> = {
-      install: () => dispatchInstall(rest, io, env, { ...r, securityLogSink }),
+      install: () => dispatchInstall(rest, io, env, { ...r, securityLogSink, inspectionSink }),
       remove: () => dispatchRemove(rest, io, records),
       status: () => cmdStatus(io, records),
     };
@@ -653,12 +672,7 @@ export function runLauncherCli(
       io.err(`${e.message}\n`);
       return 1;
     }
-    const systemFailure = windowsSystemFailureExit(
-      e,
-      io,
-      resolved?.stateDir,
-      deps.securityLogSinkFactory,
-    );
+    const systemFailure = windowsSystemFailureExit(e, io, resolved?.stateDir, factory);
     if (systemFailure !== undefined) return systemFailure;
     throw e;
   }
@@ -673,6 +687,7 @@ function dispatchInstall(
     readonly resolveWindowsPowerShell: (env: EnvSource) => string;
     readonly stateDir: string;
     readonly securityLogSink?: SecurityLogSink | undefined;
+    readonly inspectionSink?: SecurityLogSink | undefined;
   },
 ): number {
   const parsed = parseInstallArgs(rest);

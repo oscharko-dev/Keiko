@@ -46,6 +46,7 @@ import {
   resolveLaunchInstallLayout,
   installLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidence,
+  writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
 import { unsupportedNodeNotice } from "./node-support.js";
 import { LauncherError } from "./launcher-platforms.js";
@@ -59,7 +60,11 @@ import {
   parseLaunchOrder,
   recordLaunchOrder,
 } from "./launch-order.js";
-import { emitLifecycleHealth, type LifecycleHealthOutcome } from "./lifecycle-health-activity.js";
+import {
+  emitLifecycleHealth,
+  emitLifecycleStatus,
+  type LifecycleHealthOutcome,
+} from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
 import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-secret-file.js";
 import {
@@ -80,6 +85,7 @@ import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-laun
 import type { CliIo } from "./runner.js";
 import {
   createCliSecurityLogSink,
+  createIndependentCliControlLogSink,
   emitCliWindowsSystemFailure,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
@@ -271,6 +277,8 @@ export interface LifecycleCliDeps {
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   readonly securityLogSink?: SecurityLogSink | undefined;
   readonly securityLogSinkFactory?: CliSecurityLogSinkFactory | undefined;
+  /** Settles the deferred status log before the lifecycle guard releases the state directory. */
+  readonly settleStatusEvidence?: (() => Promise<boolean>) | undefined;
   readonly verifyLaunchIdentity?: ((pid: number, launchId: string) => boolean) | undefined;
   readonly launchWitnessHeld?: ((address: string) => Promise<boolean>) | undefined;
   /** Test seam: the process command line the tracked UI's own endpoint is read from. */
@@ -299,6 +307,7 @@ interface LifecycleRuntimeDeps {
   readonly killWindowsTree?: WindowsTreeKill | undefined;
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   readonly securityLogSink?: SecurityLogSink | undefined;
+  readonly settleStatusEvidence?: (() => Promise<boolean>) | undefined;
   readonly verifyLaunchIdentity?: ((pid: number, launchId: string) => boolean) | undefined;
   readonly launchWitnessHeld?: ((address: string) => Promise<boolean>) | undefined;
   readonly readCommandLine?: ((pid: number) => string | undefined) | undefined;
@@ -482,11 +491,11 @@ function activityLogHint(options: LifecycleOptions): string {
 }
 
 function healthUrl(options: LifecycleOptions): string {
-  return `http://${options.host}:${String(options.port)}/api/health`;
+  return `${lifecycleBaseUrl(options)}/api/health`;
 }
 
 function lifecycleBaseUrl(options: LifecycleOptions): string {
-  return healthUrl(options).replace("/api/health", "");
+  return `http://${options.host}:${String(options.port)}`;
 }
 
 function healthVersion(payload: unknown): string | undefined {
@@ -680,14 +689,6 @@ function trackedUiRecord(
     return undefined;
   }
   throw new UiLifecycleTrackingError();
-}
-
-function runningPid(
-  options: LifecycleOptions,
-  isAlive: (pid: number) => boolean,
-  sink?: SecurityLogSink,
-): number | undefined {
-  return runningPidRecord(options, isAlive, sink)?.pid;
 }
 
 // #2478 (ADR-0141 W1.5): `keiko start` is the trusted launcher of the UI process. It provisions a
@@ -1320,8 +1321,6 @@ function keepAlreadyRunningUi(
 // --keiko-launch-id ID` (`uiProcessArguments`). Its live command line is therefore the record's own
 // endpoint, read only when it also carries the record's launch id so another process cannot
 // supply it. Anything else falls back to the requested endpoint.
-const LOOPBACK_UI_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
-
 function commandLineFlagValue(commandLine: string, flag: string): string | undefined {
   const tokens = commandLine.split(/[\s\0]+/u);
   const index = tokens.indexOf(flag);
@@ -1331,12 +1330,10 @@ function commandLineFlagValue(commandLine: string, flag: string): string | undef
 function commandLineEndpoint(
   commandLine: string,
 ): { readonly host: string; readonly port: number } | undefined {
-  const rawPort = commandLineFlagValue(commandLine, "--port");
+  const port = commandLineFlagValue(commandLine, "--port");
   const host = commandLineFlagValue(commandLine, "--host");
-  if (rawPort === undefined || !/^\d{1,5}$/u.test(rawPort)) return undefined;
-  const port = Number(rawPort);
-  if (port < 1 || port > 65_535) return undefined;
-  return host !== undefined && LOOPBACK_UI_HOSTS.has(host) ? { host, port } : undefined;
+  if (host === undefined || port === undefined) return undefined;
+  return resolveLoopbackEndpoint({ host, port }, {}) ?? undefined;
 }
 
 function trackedCommandLine(deps: LifecycleRuntimeDeps, pid: number): string | undefined {
@@ -2194,21 +2191,97 @@ function credentialCustodyStatusLine(health: HealthProbeResult): string {
     : `Credential custody: ${CREDENTIAL_CUSTODY_STATUS[custody]}.\n`;
 }
 
-async function cmdStatus(
+function statusHealthMatches(record: PidRecord, health: HealthProbeResult): boolean {
+  if (record.launchId !== undefined) return health.launchId === record.launchId;
+  return health.version !== undefined && health.launchId === undefined;
+}
+
+function stoppedStatus(io: CliIo): number {
+  io.out("Keiko UI is not running.\n");
+  return 0;
+}
+
+async function guardedStatus(
   options: LifecycleOptions,
   io: CliIo,
-  deps: Pick<LifecycleRuntimeDeps, "healthProbe" | "isProcessAlive" | "securityLogSink">,
+  deps: LifecycleRuntimeDeps,
 ): Promise<number> {
-  const pid = runningPid(options, deps.isProcessAlive, deps.securityLogSink);
-  if (pid === undefined) {
-    io.out("Keiko UI is not running.\n");
-    return 0;
+  try {
+    return await cmdStatus(options, io, deps);
+  } finally {
+    await deps.settleStatusEvidence?.();
   }
-  io.out(`Keiko UI is running on ${lifecycleBaseUrl(options)} (pid ${String(pid)}).\n`);
-  const health = await deps.healthProbe(healthUrl(options));
-  io.out(readinessStatusLine(health));
-  io.out(credentialCustodyStatusLine(health));
+}
+
+async function cmdStatus(
+  requested: LifecycleOptions,
+  io: CliIo,
+  deps: LifecycleRuntimeDeps,
+): Promise<number> {
+  const record = runningPidRecord(requested, deps.isProcessAlive, deps.securityLogSink);
+  if (record === undefined) return stoppedStatus(io);
+  const endpoint = trackedEndpointOptions(requested, deps, record);
+  const health = await deps.healthProbe(healthUrl(endpoint));
+  const current = runningPidRecord(requested, deps.isProcessAlive, deps.securityLogSink);
+  if (current === undefined) return stoppedStatus(io);
+  const sameLaunch = statusStillTracksLaunch(current, record, deps.isProcessAlive);
+  const fromTrackedProcess = endpoint !== requested;
+  const observed = describeTrackedStatus(record, health, sameLaunch, fromTrackedProcess);
+  if (observed.addressKnown) {
+    io.out(`Keiko UI is running on ${lifecycleBaseUrl(endpoint)} (pid ${String(current.pid)}).\n`);
+  } else {
+    io.out(`Keiko UI address could not be confirmed for tracked pid ${String(current.pid)}.\n`);
+  }
+  io.out(
+    observed.outcome === "identity-unverified" && health.reachable
+      ? "Diagnostic evidence: unknown (the health answer did not come from the tracked Keiko).\n"
+      : readinessStatusLine(observed.health),
+  );
+  io.out(credentialCustodyStatusLine(observed.health));
+  emitLifecycleStatus(deps.securityLogSink, {
+    outcome: observed.outcome,
+    endpointSource: fromTrackedProcess ? "tracked-process" : "requested",
+  });
   return 0;
+}
+
+function statusStillTracksLaunch(
+  current: PidRecord,
+  record: PidRecord,
+  isAlive: LifecycleRuntimeDeps["isProcessAlive"],
+): boolean {
+  return (
+    sameTrackedUiRecord(current, record) &&
+    (current.nativeAppRuntime !== true || isAlive(current.pid))
+  );
+}
+
+function describeTrackedStatus(
+  record: PidRecord,
+  health: HealthProbeResult,
+  sameLaunch: boolean,
+  fromTrackedProcess: boolean,
+): {
+  readonly addressKnown: boolean;
+  readonly health: HealthProbeResult;
+  readonly outcome: "reported" | "health-unavailable" | "identity-unverified";
+} {
+  const matched = sameLaunch && statusHealthMatches(record, health);
+  const identityUnverified = !sameLaunch || (health.reachable && !matched);
+  const ownedHealth = matched ? health : { reachable: false, version: undefined };
+  return {
+    addressKnown: matched || (sameLaunch && fromTrackedProcess && !health.reachable),
+    health: ownedHealth,
+    outcome: statusOutcome(identityUnverified, ownedHealth),
+  };
+}
+
+function statusOutcome(
+  identityUnverified: boolean,
+  health: HealthProbeResult,
+): "reported" | "health-unavailable" | "identity-unverified" {
+  if (identityUnverified) return "identity-unverified";
+  return health.diagnostics === undefined ? "health-unavailable" : "reported";
 }
 
 async function cmdRestart(
@@ -2260,6 +2333,7 @@ function runtimeDeps(
     killWindowsTree: deps.killWindowsTree,
     processEnv: deps.processEnv,
     securityLogSink,
+    settleStatusEvidence: deps.settleStatusEvidence,
     verifyLaunchIdentity: deps.verifyLaunchIdentity,
     launchWitnessHeld: deps.launchWitnessHeld,
     readCommandLine: deps.readCommandLine,
@@ -2351,6 +2425,31 @@ export async function runLifecycleCli(
   return code !== 0 && noted.launchedNothing ? NOTHING_LAUNCHED_EXIT_CODE : code;
 }
 
+function lifecycleLogContext(
+  command: LifecycleCommand,
+  stateDir: string,
+  home: string,
+  env: EnvSource,
+  deps: LifecycleCliDeps,
+): {
+  readonly correlationId: string;
+  readonly securityLogSink: SecurityLogSink | undefined;
+  readonly reservationLogSink: SecurityLogSink | undefined;
+} {
+  const correlationId = lifecycleInvocationCorrelationId(env);
+  const factory = deps.securityLogSinkFactory;
+  const injected = bindSecurityLogCorrelation(deps.securityLogSink, correlationId);
+  const securityLogSink = injected ?? createCliSecurityLogSink(stateDir, factory, correlationId);
+  if (command === "status") {
+    // Layout and reservation evidence must survive even when status cannot own its target state.
+    const controlSink = createIndependentCliControlLogSink(stateDir, home, factory, correlationId);
+    writeInstallLayoutOverrideEvidence(controlSink, env);
+    return { correlationId, securityLogSink, reservationLogSink: controlSink ?? injected };
+  }
+  writeInstallLayoutOverrideEvidenceWithFactory(factory, stateDir, env);
+  return { correlationId, securityLogSink, reservationLogSink: securityLogSink };
+}
+
 async function runLifecycle(
   command: LifecycleCommand,
   args: readonly string[],
@@ -2378,21 +2477,21 @@ async function runLifecycle(
     io.err(USAGE);
     return 2;
   }
-  const correlationId = lifecycleInvocationCorrelationId(env);
-  writeInstallLayoutOverrideEvidence(deps.securityLogSinkFactory?.(options.stateDir), env);
-  const securityLogSink =
-    bindSecurityLogCorrelation(deps.securityLogSink, correlationId) ??
-    createCliSecurityLogSink(options.stateDir, deps.securityLogSinkFactory, correlationId);
+  const { correlationId, securityLogSink, reservationLogSink } = lifecycleLogContext(
+    command,
+    options.stateDir,
+    home,
+    env,
+    deps,
+  );
   const fullDeps = runtimeDeps(deps, env, securityLogSink, correlationId);
 
   const result = await guardedLifecycleInvocation(
     command,
     options.stateDir,
     io,
-    securityLogSink,
     lifecycleHandlers(options, io, env, fullDeps, cwd)[command],
-    home,
-    deps.recordFailure,
+    { home, recordFailure: deps.recordFailure, securityLogSink: reservationLogSink },
   );
   return finishedOrSwitched(result, {
     args,
@@ -2414,7 +2513,7 @@ function lifecycleHandlers(
   return {
     start: () => cmdStart(options, io, env, deps, cwd),
     stop: () => cmdStop(options, io, deps),
-    status: () => cmdStatus(options, io, deps),
+    status: () => guardedStatus(options, io, deps),
     restart: () => cmdRestart(options, io, env, deps, cwd),
   };
 }
@@ -2432,26 +2531,25 @@ async function guardedLifecycleInvocation(
   command: LifecycleCommand,
   stateDir: string,
   io: CliIo,
-  securityLogSink: SecurityLogSink | undefined,
   operation: () => Promise<LifecycleResult>,
-  home: string,
-  recordFailure: ((reason: LaunchFailureReason) => void) | undefined,
+  deps: Pick<LifecycleRuntimeDeps, "home" | "recordFailure" | "securityLogSink">,
 ): Promise<LifecycleResult> {
   try {
-    const result = await withUiLifecycleGuard(stateDir, command !== "status", operation, home);
+    const result = await withUiLifecycleGuard(stateDir, command !== "status", operation, deps.home);
     if (result.kind === "complete") return result.value;
+    if (result.kind === "absent") return stoppedStatus(io);
   } catch (error) {
     const reason =
       error instanceof UiLifecycleTrackingError
         ? "UI lifecycle ownership remains uncertain"
         : `UI lifecycle operation failed (${securityErrorKind(error)})`;
     io.err(`keiko: ${reason}; tracking retained.\n`);
-    emitNativeUiOwnership(securityLogSink, "reservation", "held", error);
-    recordFailure?.("native-ownership");
+    emitNativeUiOwnership(deps.securityLogSink, "reservation", "held", error);
+    deps.recordFailure?.("native-ownership");
     return 1;
   }
   io.err("keiko: another UI lifecycle operation is still in progress.\n");
-  emitNativeUiOwnership(securityLogSink, "reservation", "held");
-  recordFailure?.("lifecycle-busy");
+  emitNativeUiOwnership(deps.securityLogSink, "reservation", "held");
+  deps.recordFailure?.("lifecycle-busy");
   return 1;
 }

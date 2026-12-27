@@ -3,6 +3,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -40,6 +41,25 @@ import {
   windowsLegacyStartMenuRegistrationPath,
   windowsStartMenuRegistrationPath,
 } from "./portable-maintenance.js";
+
+// Fails the reader's second lstat of one path with a named code, so a test chooses the error on
+// every system. With no path set, every call reaches the file system.
+const secondRead = vi.hoisted(() => ({ path: undefined as string | undefined, code: "ENOENT" }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    lstatSync: (
+      ...args: Parameters<typeof actual.lstatSync>
+    ): ReturnType<typeof actual.lstatSync> => {
+      if (args[0] === secondRead.path && args[1] === undefined) {
+        throw Object.assign(new Error("second read"), { code: secondRead.code });
+      }
+      return actual.lstatSync(...args);
+    },
+  };
+});
 
 const TRUSTED_WINDOWS_POWERSHELL = String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
 
@@ -260,6 +280,12 @@ function recordingCliSink(stateDir: string): {
   }));
   if (sink === undefined) throw new Error("test security log sink was not created");
   return { sink, events };
+}
+
+// The real path: on macOS tmpdir() lies below a link, so the reader would refuse the ancestor
+// before it ever reaches the case a test is about.
+function realTempFolder(prefix: string): string {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
 describe("portable native registration policy", () => {
@@ -782,7 +808,7 @@ describe("portable native registration policy", () => {
   });
 
   it("refuses shortcut registrations outside the size bounds", () => {
-    const root = mkdtempSync(join(tmpdir(), "keiko-shortcut-bounds-"));
+    const root = realTempFolder("keiko-shortcut-bounds-");
     try {
       const empty = join(root, "Keiko.lnk");
       writeFileSync(empty, "");
@@ -794,6 +820,57 @@ describe("portable native registration policy", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("parseWindowsStartMenuRegistration read failures", () => {
+  it("reports a shortcut it could not read, but not a missing one", () => {
+    const failures: unknown[] = [];
+    const options = {
+      onAttestationError: (error: unknown): void => void failures.push(error),
+    };
+    const missing = join(realpathSync(tmpdir()), "keiko-no-such-folder", "Keiko.lnk");
+    expect(parseWindowsStartMenuRegistration(missing, {}, options)).toBeUndefined();
+    // Refused to this account. Simulated: a name that is too long, say, reads as missing on Windows.
+    // A path below a regular file (ENOTDIR) or through a link to itself (ELOOP) names nothing.
+    const root = realTempFolder("keiko-shortcut-absent-");
+    try {
+      const refused = join(root, "Keiko.lnk");
+      writeFileSync(refused, "x");
+      Object.assign(secondRead, { path: refused, code: "EACCES" });
+      expect(parseWindowsStartMenuRegistration(refused, {}, options)).toBeUndefined();
+      secondRead.path = undefined;
+      writeFileSync(join(root, "file"), "");
+      const belowFile = join(root, "file", "Keiko.lnk");
+      expect(parseWindowsStartMenuRegistration(belowFile, {}, options)).toBeUndefined();
+      if (process.platform !== "win32") {
+        symlinkSync(join(root, "loop"), join(root, "loop"));
+        const looped = join(root, "loop", "Keiko.lnk");
+        expect(parseWindowsStartMenuRegistration(looped, {}, options)).toBeUndefined();
+      }
+    } finally {
+      secondRead.path = undefined;
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(failures).toEqual([expect.objectContaining({ code: "EACCES" })]);
+  });
+
+  it("does not report a shortcut that disappears while it is being read", () => {
+    const root = realTempFolder("keiko-shortcut-vanishes-");
+    const failures: unknown[] = [];
+    const options = {
+      onAttestationError: (error: unknown): void => void failures.push(error),
+    };
+    try {
+      const shortcut = join(root, "Keiko.lnk");
+      writeFileSync(shortcut, "x");
+      Object.assign(secondRead, { path: shortcut, code: "ENOENT" });
+      expect(parseWindowsStartMenuRegistration(shortcut, {}, options)).toBeUndefined();
+    } finally {
+      secondRead.path = undefined;
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(failures).toEqual([]);
   });
 });
 

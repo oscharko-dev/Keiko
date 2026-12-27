@@ -317,6 +317,15 @@ recording of this evidence.
 - Security review sign-off from a designated reviewer confirming the D7 local-secret boundary
   is intact.
 
+### Status of a tracked UI process
+
+The status command and a repeated start resolve the tracked launch's own loopback address from its
+launch-bound command line. A status probe at the requested address can confirm an address when that
+command line is unavailable. For a launch-ID record, `keiko status` counts health evidence as the tracked process's
+only when the reply carries the same launch ID; a repeated start also accepts a reply without a
+launch ID from another version, only to replace the verified process. If the address cannot be confirmed, status reports
+that uncertainty and does not attribute another launch's evidence to it.
+
 ## Consequences
 
 ### Positive

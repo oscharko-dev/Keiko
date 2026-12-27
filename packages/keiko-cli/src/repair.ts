@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 // `keiko repair` — an offline, deterministic remediation pass that fixes a broken or
@@ -39,24 +40,39 @@ import {
   isSafeAtlassianConnectorBaseUrl,
   isSafeAtlassianDisplayName,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+  type ActivityLogErrorKind,
+  type ActivityLogEventFields,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { CliIo } from "./runner.js";
 import { collectDoctorReport } from "./doctor.js";
+import {
+  createInstallReadFailureLog,
+  installReadFailureKindOf,
+  type InstallReadFailureKind,
+} from "./install-inventory-failures.js";
 import {
   resolvePreferredInstallLayout,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
 import { resolveConfigPathFromArgs } from "./gateway-config.js";
+import { firstLinkOn } from "./launcher-paths.js";
 import { safeForTerminal } from "./terminal-text.js";
 import {
-  hashContent,
-  loadState,
-  removeEntry,
+  classifyLauncherEntry,
+  inspectLauncherState,
   saveState,
   type LauncherState,
   type LauncherStateEntry,
 } from "./launcher-state.js";
-import { attestedPortableInstallRecord } from "./portable-install.js";
+import { attestPortableInstallRegistration } from "./portable-install.js";
+import {
+  holdsPortableRegistration,
+  readPortableRegistrationSnapshot,
+} from "./portable-registration.js";
 import {
   inspectPortableManagedInstall,
   portableRegistrationHealth,
@@ -77,6 +93,7 @@ import {
   type RetainedNode,
   type RuntimeStateCategory,
   type RuntimeStateNode,
+  type RuntimeStateScan,
   type StateRootInspection,
   isInsidePath,
 } from "./state-paths.js";
@@ -84,8 +101,17 @@ import {
   SecretVaultStoreError,
   readLocalVaultReferences,
 } from "@oscharko-dev/keiko-security/secret-vault";
-import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
-import { createCliSecurityLogSink, type CliSecurityLogSinkFactory } from "./security-log.js";
+import {
+  emitSecurityLogEvent,
+  securityErrorKind,
+  type SecurityLogSink,
+} from "@oscharko-dev/keiko-security";
+import {
+  createCliSecurityLogSink,
+  createIndependentCliControlLogSink,
+  emitStatePathRefusal,
+  type CliSecurityLogSinkFactory,
+} from "./security-log.js";
 import { loadCredentialVault } from "./lazy-modules.js";
 
 // The credential vault helpers load only when a repair pass runs. A static import would put a
@@ -120,6 +146,74 @@ needs manual action (with --dry-run, also when a fixable item is found).
 `;
 
 type CheckStatus = "ok" | "fixed" | "fixable" | "action-required";
+
+const REPAIR_RECORDS_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "cli.repair.records",
+  category: "diagnostic",
+  owner: "keiko-cli",
+  emitter: "repair.emitRepairRecordsVerdict",
+  fields: {
+    records: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["launcher-records", "portable-registration"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "damaged",
+        "unreadable",
+        "modified",
+        "shortcut-unreadable",
+        "prune-planned",
+        "pruned",
+        "prune-failed",
+      ],
+    },
+    missingCount: { type: "integer", dataClass: "count", required: false },
+    modifiedCount: { type: "integer", dataClass: "count", required: false },
+    unreadableCount: { type: "integer", dataClass: "count", required: false },
+    prunedCount: { type: "integer", dataClass: "count", required: false },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["cli-repair-records"],
+  proofIds: ["cli.repair.records.verdict"],
+  releaseImpact: "patch",
+});
+
+const RECORD_ERROR_KINDS = {
+  damaged: "validation-failed",
+  unreadable: "read-failed",
+  modified: "conflict",
+  "shortcut-unreadable": "read-failed",
+  "prune-planned": undefined,
+  pruned: undefined,
+  "prune-failed": "write-failed",
+} as const;
+
+type RepairRecordsFields = ActivityLogEventFields<typeof REPAIR_RECORDS_OPERATION>;
+
+function emitRepairRecordsVerdict(
+  sink: SecurityLogSink | undefined,
+  fields: RepairRecordsFields,
+  errorKind: ActivityLogErrorKind | undefined = RECORD_ERROR_KINDS[fields.outcome],
+): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      REPAIR_RECORDS_OPERATION,
+      errorKind === undefined ? { level: "info" } : { level: "warn", errorKind },
+      fields,
+    ),
+  );
+}
 
 interface CheckResult {
   readonly name: string;
@@ -428,7 +522,18 @@ function collectRuntimeStateFindings(
   }
 }
 
-function checkRuntimeStateArtifacts(stateDir: string, dryRun: boolean): CheckResult[] {
+// A key that stays with its database is still a secret on disk.
+function keptDatabaseKeys(scan: RuntimeStateScan): readonly RuntimeStateNode[] {
+  return scan.retained
+    .filter(({ reason }) => reason === "database-key")
+    .map(({ relPath, absPath }) => ({ relPath, absPath, category: "memory-vault" }));
+}
+
+function checkRuntimeStateArtifacts(
+  stateDir: string,
+  dryRun: boolean,
+  securityLogSink: SecurityLogSink | undefined,
+): CheckResult[] {
   if (process.platform === "win32") {
     return [
       ok(
@@ -437,25 +542,33 @@ function checkRuntimeStateArtifacts(stateDir: string, dryRun: boolean): CheckRes
       ),
     ];
   }
-  const scan = scanRuntimeState(stateDir);
+  const unreadable: LoosePermFinding[] = [];
+  const scan = scanRuntimeState(stateDir, (artifact, error) => {
+    unreadable.push({
+      category: artifact.category,
+      relPath: artifact.relPath,
+      observed: "unreadable",
+    });
+    const kind = securityErrorKind(error);
+    const errorKind = kind === "EACCES" || kind === "EPERM" ? "permission-denied" : "unavailable";
+    emitStatePathRefusal(securityLogSink, "runtime-artifact", 1, errorKind);
+  });
   if (!scan.present) return [ok("Runtime state artifacts", "state directory not present")];
   const ownedCount = scan.files.length + scan.directories.length;
   const refusedOwned = scan.retained.filter(
     (r) => r.owned && (r.reason === "symlink" || r.reason === "hardlink"),
   );
-  if (ownedCount === 0 && refusedOwned.length === 0) {
+  if (ownedCount === 0 && refusedOwned.length === 0 && unreadable.length === 0) {
     return [ok("Runtime state artifacts", "no Keiko-owned artifacts present")];
   }
 
   const findings: LoosePermFinding[] = [];
-  const unreadable: LoosePermFinding[] = [];
   tightenNodes(scan.directories, RUNTIME_STATE_DIR_MODE, dryRun, findings, unreadable);
   tightenNodes(scan.files, RUNTIME_STATE_FILE_MODE, dryRun, findings, unreadable);
+  tightenNodes(keptDatabaseKeys(scan), RUNTIME_STATE_FILE_MODE, dryRun, findings, unreadable);
 
-  const results: CheckResult[] = [];
-  for (const category of new Set(findings.map((f) => f.category))) {
-    results.push(summarizeLooseCategory(category, findings, dryRun));
-  }
+  const categories = [...new Set(findings.map((f) => f.category))];
+  const results = categories.map((category) => summarizeLooseCategory(category, findings, dryRun));
   collectRuntimeStateFindings(unreadable, refusedOwned, results);
   if (results.length === 0) {
     results.push(
@@ -468,45 +581,123 @@ function checkRuntimeStateArtifacts(stateDir: string, dryRun: boolean): CheckRes
   return results;
 }
 
-type EntryHealth = "missing" | "modified" | "ok";
-
-function classifyLauncherEntry(entry: LauncherStateEntry): EntryHealth {
-  if (!existsSync(entry.path)) return "missing";
-  try {
-    return hashContent(readFileSync(entry.path, "utf8")) === entry.contentSha256
-      ? "ok"
-      : "modified";
-  } catch {
-    return "modified";
+function inspectLauncherShortcuts(shortcuts: readonly LauncherStateEntry[]): {
+  readonly missing: ReadonlySet<string>;
+  readonly modifiedCount: number;
+  readonly unreadableCount: number;
+  readonly readFailureKind: InstallReadFailureKind | undefined;
+} {
+  const missing = new Set<string>();
+  let modifiedCount = 0;
+  const readFailureLog = createInstallReadFailureLog();
+  for (const entry of shortcuts) {
+    try {
+      const health = classifyLauncherEntry(entry);
+      if (health === "missing") missing.add(entry.path);
+      else if (health === "modified") modifiedCount += 1;
+    } catch (error) {
+      readFailureLog.record("launcher-shortcut", error, entry.path);
+    }
   }
+  const failures = readFailureLog.failures();
+  return {
+    missing,
+    modifiedCount,
+    unreadableCount: failures.length,
+    readFailureKind: failures[0]?.errorKind,
+  };
 }
 
-function summarizeLauncher(state: LauncherState, stateDir: string, dryRun: boolean): CheckResult {
-  let missing = 0;
-  let modified = 0;
-  let healthy = 0;
-  let next = state;
-  for (const entry of state.entries) {
-    const health = classifyLauncherEntry(entry);
-    if (health === "missing") {
-      missing += 1;
-      next = removeEntry(next, entry.path);
-    } else if (health === "modified") modified += 1;
-    else healthy += 1;
+interface LauncherPruneCounts {
+  readonly missingCount: number;
+  readonly modifiedCount: number;
+  readonly unreadableCount: number;
+}
+
+function recordsOutcome(
+  unreadableCount: number,
+  modifiedCount: number,
+): "shortcut-unreadable" | "modified" | undefined {
+  if (unreadableCount > 0) return "shortcut-unreadable";
+  return modifiedCount > 0 ? "modified" : undefined;
+}
+
+function launcherPruneResult(
+  counts: LauncherPruneCounts,
+  dryRun: boolean,
+  inspectionSink: SecurityLogSink | undefined,
+  readFailureKind: InstallReadFailureKind | undefined,
+): CheckResult {
+  const { missingCount, modifiedCount, unreadableCount } = counts;
+  const dangling = `${String(missingCount)} dangling record(s) for deleted shortcut(s)`;
+  const pruning = dryRun
+    ? {
+        outcome: "prune-planned" as const,
+        count: 0,
+        detail: `${dangling} can be pruned`,
+        result: fixable,
+      }
+    : {
+        outcome: "pruned" as const,
+        count: missingCount,
+        detail: `pruned ${dangling}`,
+        result: fixed,
+      };
+  const outcome = recordsOutcome(unreadableCount, modifiedCount) ?? pruning.outcome;
+  emitRepairRecordsVerdict(
+    inspectionSink,
+    { records: "launcher-records", outcome, ...counts, prunedCount: pruning.count },
+    readFailureKind,
+  );
+  const steps: string[] = [];
+  if (modifiedCount > 0)
+    steps.push(
+      `${String(modifiedCount)} shortcut(s) modified — review and move the modified shortcut(s) aside before reinstalling.`,
+    );
+  if (unreadableCount > 0)
+    steps.push(
+      `${String(unreadableCount)} shortcut(s) could not be read safely — check that each is a small regular local file with read access.`,
+    );
+  if (steps.length > 0) {
+    if (missingCount > 0) steps.push(`(${pruning.detail})`);
+    return action("Launcher records", steps.join(" "));
   }
-  if (modified > 0)
-    return action(
-      "Launcher records",
-      `${String(modified)} shortcut(s) modified — run \`keiko launcher remove\` then re-install`,
-    );
-  if (missing === 0) return ok("Launcher records", `${String(healthy)} shortcut(s) verified`);
-  if (dryRun)
-    return fixable(
-      "Launcher records",
-      `${String(missing)} dangling record(s) for deleted shortcut(s)`,
-    );
-  saveState(stateDir, next);
-  return fixed("Launcher records", `pruned ${String(missing)} dangling record(s)`);
+  return pruning.result("Launcher records", pruning.detail);
+}
+
+function summarizeLauncher(
+  state: LauncherState,
+  shortcuts: readonly LauncherStateEntry[],
+  stateDir: string,
+  dryRun: boolean,
+  inspectionSink: SecurityLogSink | undefined,
+): CheckResult {
+  const { missing, modifiedCount, unreadableCount, readFailureKind } =
+    inspectLauncherShortcuts(shortcuts);
+  if (missing.size === 0 && modifiedCount === 0 && unreadableCount === 0)
+    return ok("Launcher records", `${String(shortcuts.length)} shortcut(s) verified`);
+  const entries = state.entries.filter((entry) => !missing.has(entry.path));
+  const counts = {
+    missingCount: state.entries.length - entries.length,
+    modifiedCount,
+    unreadableCount,
+  };
+  if (!dryRun && missing.size > 0) {
+    try {
+      saveState(stateDir, { ...state, entries });
+    } catch {
+      emitRepairRecordsVerdict(inspectionSink, {
+        records: "launcher-records",
+        outcome: "prune-failed",
+        ...counts,
+      });
+      return action(
+        "Launcher records",
+        "could not confirm the launcher-state.json update — check access and repeat the same repair command with --dry-run added to see which records remain.",
+      );
+    }
+  }
+  return launcherPruneResult(counts, dryRun, inspectionSink, readFailureKind);
 }
 
 function checkLauncherRecords(
@@ -515,16 +706,34 @@ function checkLauncherRecords(
   io: CliIo,
   dryRun: boolean,
   securityLogSink: SecurityLogSink | undefined,
+  inspectionSink: SecurityLogSink | undefined,
 ): CheckResult {
-  const state = loadState(stateDir, {
+  let readFailureKind: InstallReadFailureKind | undefined;
+  const { state, shortcuts, issue } = inspectLauncherState(stateDir, {
     homedir,
     securityLogSink,
+    onReadIssue: ({ kind, error }): void => {
+      if (kind === "unreadable") readFailureKind ??= installReadFailureKindOf(error);
+    },
     onWarn: (msg: string): void => {
       io.err(msg);
     },
   });
+  if (issue !== undefined) {
+    emitRepairRecordsVerdict(
+      inspectionSink,
+      { records: "launcher-records", outcome: issue },
+      readFailureKind,
+    );
+    return action(
+      "Launcher records",
+      issue === "damaged"
+        ? "launcher-state.json is damaged — restore a valid copy, or move this file aside before reinstalling shortcuts."
+        : "launcher-state.json or a recorded shortcut could not be read safely — check access before retrying.",
+    );
+  }
   if (state.entries.length === 0) return ok("Launcher records", "no shortcuts recorded");
-  return summarizeLauncher(state, stateDir, dryRun);
+  return summarizeLauncher(state, shortcuts, stateDir, dryRun, inspectionSink);
 }
 
 function checkInstallLayout(cwd: string, env: EnvSource): CheckResult {
@@ -682,7 +891,10 @@ function checkPortableManagedInstall(recordResult: PortableRecordResult): CheckR
     return ok("Portable managed install", "no portable-managed install recorded");
   if (record.registration.status === "setup-failed") {
     const reason = record.registration.failureReason ?? "setup-failed";
-    return action("Portable managed install", `previous portable setup failed (${reason})`);
+    return action(
+      "Portable managed install",
+      `previous portable setup failed (${safeForTerminal(reason)})`,
+    );
   }
   if (
     record.managedRoot === undefined ||
@@ -776,27 +988,60 @@ function portableRegistrationStatus(
 }
 
 type PortableRecordResult =
-  | { readonly kind: "ok"; readonly record: ReturnType<typeof attestedPortableInstallRecord> }
+  | {
+      readonly kind: "ok";
+      readonly record: ReturnType<typeof attestPortableInstallRegistration> | undefined;
+    }
   | { readonly kind: "error"; readonly message: string };
+
+function portableReadFailureMessage(stateDir: string): string {
+  const link = firstLinkOn(stateDir);
+  return link === undefined
+    ? "could not check the portable registration safely — verify that portable-install-state.json is a small regular local file and that you can read it and the installed files."
+    : `could not check the portable registration: the state folder is reached through a link (${safeForTerminal(link)}) — name the real folder with --state-dir.`;
+}
 
 // Read once for both portable checks, so that a refused path leaves one line.
 function readPortableRecordForRepair(
   stateDir: string,
   env: EnvSource,
   homedir: string,
-  securityLogSink?: SecurityLogSink,
+  securityLogSink: SecurityLogSink | undefined,
+  inspectionSink: SecurityLogSink | undefined,
 ): PortableRecordResult {
   try {
+    // Without a registration there is nothing to read, also behind a linked folder.
+    if (!holdsPortableRegistration(stateDir)) return { kind: "ok", record: undefined };
+    const snapshot = readPortableRegistrationSnapshot(stateDir);
+    if (snapshot.refusedNetworkRoot)
+      emitStatePathRefusal(securityLogSink, "portable-registration", 1);
+    if (snapshot.kind === "damaged") {
+      emitRepairRecordsVerdict(inspectionSink, {
+        records: "portable-registration",
+        outcome: "damaged",
+      });
+      return {
+        kind: "error",
+        message:
+          "portable-install-state.json is damaged — restore a valid copy or move it aside before recovering the install with portable setup.",
+      };
+    }
     return {
       kind: "ok",
-      record: attestedPortableInstallRecord(stateDir, env, homedir, { securityLogSink }),
+      record:
+        snapshot.kind === "readable"
+          ? attestPortableInstallRegistration(snapshot.registration, stateDir, env, homedir, {
+              securityLogSink,
+            })
+          : undefined,
     };
   } catch (error) {
-    return {
-      kind: "error",
-      message:
-        error instanceof Error ? error.message : "portable-managed install record is unreadable",
-    };
+    emitRepairRecordsVerdict(
+      inspectionSink,
+      { records: "portable-registration", outcome: "unreadable" },
+      installReadFailureKindOf(error),
+    );
+    return { kind: "error", message: portableReadFailureMessage(stateDir) };
   }
 }
 
@@ -989,15 +1234,33 @@ function checkStateDir(
   resolved: ResolvedRepairDeps,
 ): readonly CheckResult[] {
   writeInstallLayoutOverrideEvidenceWithFactory(resolved.securityLogSinkFactory, stateDir, env);
-  const securityLogSink = createCliSecurityLogSink(stateDir, resolved.securityLogSinkFactory);
+  const correlationId = randomUUID();
+  const securityLogSink = createCliSecurityLogSink(
+    stateDir,
+    resolved.securityLogSinkFactory,
+    correlationId,
+  );
   const home = resolved.homedir();
+  // A read-only repair can inspect a target while uninstall removes it.
+  const inspectionSink = createIndependentCliControlLogSink(
+    stateDir,
+    home,
+    resolved.securityLogSinkFactory,
+    correlationId,
+  );
   const checksBeforePortable = [
     checkStalePid(stateDir, resolved.isProcessAlive, parsed.dryRun),
     checkStateDirPerms(stateDir, parsed.dryRun),
-    ...checkRuntimeStateArtifacts(stateDir, parsed.dryRun),
-    checkLauncherRecords(stateDir, home, io, parsed.dryRun, securityLogSink),
+    ...checkRuntimeStateArtifacts(stateDir, parsed.dryRun, inspectionSink),
+    checkLauncherRecords(stateDir, home, io, parsed.dryRun, securityLogSink, inspectionSink),
   ];
-  const portable = readPortableRecordForRepair(stateDir, env, home, securityLogSink);
+  const portable = readPortableRecordForRepair(
+    stateDir,
+    env,
+    home,
+    securityLogSink,
+    inspectionSink,
+  );
   return [
     ...checksBeforePortable,
     checkPortableManagedInstall(portable),

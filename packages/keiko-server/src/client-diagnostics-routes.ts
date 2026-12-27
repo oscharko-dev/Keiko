@@ -683,6 +683,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "chat-window-limit",
   "workbench-window-limit",
   "workbench-pane-resize",
+  "diagnostic-readiness-notice",
 ] as const;
 
 type ClientStageActivityLogId = (typeof CLIENT_STAGE_ACTIVITY_LOG_IDS)[number];

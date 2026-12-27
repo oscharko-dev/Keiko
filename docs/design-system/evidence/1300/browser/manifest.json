@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "f1626a595144dcf890fc55ac56524fc7a48a3500ff1b31092eeae605592b51d9"
+      "sha256": "8cec770e2d10c00e1fd3971598844bc6aece42e4f89b23e72fe6bcd3e9664aec"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
@@ -132,8 +132,8 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "4b517593d0428d58fa5cdaa5270ce0929d6d91b1600f1f7622071cc17ffb7447",
-  "renderedCssBundleSha256": "0910c9df05ec39d04d97a8963dddcb2ae19863d47bec9634a4796f06dd95855d",
+  "postCssSha256": "a78d1b090270f24ac6847e61e97686b5180db311b959540c862bbb5fe903d144",
+  "renderedCssBundleSha256": "f11b2161360489fdc6f7fef8407ceb76253e92c7d28892171ff0763d3c172023",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

@@ -4068,36 +4068,6 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   line-height: 1.45;
 }
 
-.upd-note-sections {
-  display: grid;
-  gap: 12px;
-}
-
-.upd-note-section {
-  border: 1px solid color-mix(in oklch, var(--accent-line) 20%, var(--border-default));
-  border-radius: var(--radius-surface);
-  padding: 12px 14px;
-  background: linear-gradient(
-    135deg,
-    color-mix(in oklch, var(--surface-elevated) 82%, transparent),
-    color-mix(in oklch, var(--surface-secondary) 82%, transparent)
-  );
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent-line) 5%, transparent);
-}
-
-.upd-note-section h3 {
-  margin: 0 0 8px;
-  color: var(--text-accent);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.upd-note-section ul {
-  margin: 0;
-}
-
 .upd-tech {
   display: grid;
   gap: 10px;

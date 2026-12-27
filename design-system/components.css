@@ -1116,6 +1116,24 @@ output > .c-msg-tx {
   flex: 1;
   min-width: 0;
 }
+/* The app notice row allows the action to wrap below the message. */
+.c-banner--notice-row {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--message-border);
+  border-radius: var(--radius-control);
+}
+.c-banner--notice-row .c-banner-content {
+  display: flex;
+  flex: 1 1 max-content;
+  align-items: center;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+.c-banner--notice-row > :not(.c-banner-content) {
+  margin-inline-start: auto;
+}
 /* a state of the whole application, in the header's free middle (messages.html#banners) */
 .c-banner--in-header {
   gap: 9px;

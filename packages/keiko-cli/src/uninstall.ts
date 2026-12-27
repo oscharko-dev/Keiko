@@ -529,6 +529,7 @@ function removeOwnedFiles(
 function retainedReasonLabel(reason: RetainedNode["reason"]): string {
   if (reason === "symlink") return "symlink — not followed";
   if (reason === "hardlink") return "hardlink — not modified or removed";
+  if (reason === "database-key") return "the key for what stays in the memory folder";
   return "not a recognized Keiko artifact";
 }
 
@@ -584,7 +585,7 @@ function finalizeStateDir(
   );
   const count = topLevel.size;
   io.out(
-    `kept: ${stateDir} (still contains ${String(count)} non-Keiko entr${count === 1 ? "y" : "ies"})\n`,
+    `kept: ${stateDir} (still contains ${String(count)} entr${count === 1 ? "y" : "ies"} Keiko left in place)\n`,
   );
 }
 
@@ -601,7 +602,7 @@ interface StateRemovalOutcome {
   readonly disposition: StateRemovalDisposition;
   readonly ownedFileCount: number;
   readonly retainedCount: number;
-  /** The top-level names of what stays because it is not Keiko's, for the closing line. */
+  /** The top-level names of what stays in place, for the closing line. */
   readonly retainedNames: readonly string[];
 }
 
@@ -1287,7 +1288,7 @@ function printKeptSummary(
     const more = state.retainedNames.length - MAX_KEPT_NAMES;
     const moreText = more > 0 ? `, and ${String(more)} more` : "";
     kept.push(
-      `${String(state.retainedNames.length)} entries in ${stateDir} that are not Keiko's artifacts (${shown}${moreText})`,
+      `${String(state.retainedNames.length)} entries in ${stateDir} that Keiko left in place (${shown}${moreText})`,
     );
   }
   if (activity.sink !== undefined) {

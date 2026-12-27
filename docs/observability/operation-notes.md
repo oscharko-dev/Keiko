@@ -1021,6 +1021,28 @@ Windows one.
 turns waiting in the Chats it read (at most one page each), and `oldestBacklogAgeMs`, how long the
 oldest of them had waited. See [learning passes](../memory/memoria-viva-learning-passes.md).
 
+`cli.doctor.inventory` records one `keiko doctor` run's install inventory (#3618) under its own
+correlation: the number of installs per kind (running entry, project build, project package, PATH
+shim, portable registration, launcher record) and per status (`current`, `stale`, `unsupported`,
+`ambiguous`, `repair-required`), the shadowed PATH installs and the running install's
+`runningPathRole` (`winner`, `shadowed` or `not-on-path`). A merged install counts under its first
+source. The line also records the number of places not checked
+(`skippedCount`), the distinct reason and skip-reason codes, and the failed reads as a count,
+closed read steps (`readFailureSteps`) and closed error kinds
+(`readFailureKinds`). Never an install's location or version, a PATH entry, an error message or a
+user name; the terminal shows the locations. The line
+is written only when the runtime state folder already exists, so doctor never creates `.keiko`,
+and only after the report is printed and the exit code fixed: a log helper that cannot be loaded
+neither hides the report nor changes the exit code, and doctor says so on stderr with the closed
+kind.
+
+`cli.repair.records` records a damaged or unreadable launcher-state or portable-registration
+verdict from `keiko repair`. It also records launcher record pruning and modified shortcuts.
+The repair inspection correlation binds each line in the independent CLI control log. The line
+contains the record kind, outcome and any closed error kind. Shortcut checks add the count of
+records for missing shortcuts and the counts of modified and unreadable shortcuts. The line
+includes the pruned record count when confirmed. A dry run records zero pruned.
+
 ## Chat citations
 
 `client.citation.activated` records a citation click and its source selection under the
@@ -1912,7 +1934,9 @@ checks first and asks unless the supervisor starts; after the two others Keiko r
 and the next start asks without starting the supervisor again, until the Workbench is opened anew.
 
 `project.launch-directory.seeded` records whether a start counted as opening its launch folder
-(`registered`) or left a known project as it was (`kept`).
+(`registered`) or left a known project as it was (`kept`). `unreadableFolderCount` counts stored
+folders of projects without a workspace record that the system refused to resolve while the start
+looked for a known one; they are passed over, and no path is recorded.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
 The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
@@ -3153,11 +3177,15 @@ a file listing that is too long to read, a detached HEAD, and a commit that HEAD
 of another owner, a broken configuration, lost worktree data) does write its line, although the exit
 code is the same.
 
-## Paths refused from a state file
+## State paths Keiko could not inspect
 
-`security.state-file.path-refused` says that a state file named a path Keiko does not look at, with
-the file (`stateFile`) and the number of paths (`refusedCount`), never a path. For launcher records
-this is a path outside the launcher folder; for the portable registration it is a network share.
+`security.state-file.path-refused` records the file kind (`stateFile`) and count (`refusedCount`).
+For launcher records, `unsafe-target` covers paths outside the launcher folder and `unavailable`
+covers an unreadable shortcut during launcher install, status or removal. Shortcut read refusals
+stay in the CLI control log. For portable registration the path is a network share. Repair uses
+`runtime-artifact` when a candidate's ownership could not be read,
+with `permission-denied` or `unavailable`. That event stays in the CLI control log. The event
+carries no path or file contents.
 
 ## A state folder Keiko does not recognise
 
@@ -3171,3 +3199,23 @@ that ran project code holds more than records).
 `security.state-folder.remember` says why a folder is now used without a question: `reason` is
 `created` (Keiko made it), `named` (it was named with `--state-dir` and served from),
 `answered` or `flagged` (`--trust-folder`).
+
+## Release notes in the Update window
+
+`update.release-notes.projected` links the preflight request to the release source, projected note
+and section counts, and whether the in-app list was truncated. A partial list directs the reader
+to that version's release page or to release history when the omitted entries can span versions.
+
+## Status of a tracked Keiko UI
+
+`cli.lifecycle.status-projected` identifies whether `keiko status` probed a launch-bound process
+address or the address supplied to the command. Its outcome distinguishes reported diagnostic
+readiness, missing health evidence, and an unverified launch identity. The Activity Log keeps
+the correlation id without the process address.
+
+## Browser diagnostic readiness notice
+
+The `diagnostic-readiness-notice` stage starts when the browser shows the informational banner
+about incomplete support reports. It settles when the message leaves the row. The stage carries
+its correlation id and display duration. The health diagnostics and report creation retain their
+own evidence.

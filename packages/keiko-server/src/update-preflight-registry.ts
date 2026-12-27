@@ -56,7 +56,8 @@ const RELEASE_REPO = "keiko";
 const MAX_METADATA_BYTES = 256_000;
 const UPDATE_PREFLIGHT_TIMEOUT_MS = 8_000;
 const DEFAULT_RELEASE_TITLE_PREFIX = "Keiko";
-export const BULLET_LIMIT = 12;
+// The existing metadata byte cap bounds text. Also bound the number of rows the UI can render.
+const MAX_RELEASE_NOTE_ENTRIES = 512;
 
 /** Why a registry check produced no usable latest version; closed, body-free. */
 export type RegistryCheckFailure =
@@ -94,6 +95,7 @@ export interface ValidatedGitHubRelease {
   readonly summary: string;
   readonly notes: readonly string[];
   readonly noteSections: readonly UpdatePreflightPatchNoteSection[];
+  readonly notesTruncated?: true;
   readonly url?: string;
   readonly publishedAt?: string;
 }
@@ -126,20 +128,26 @@ export function uniqueStrings(values: readonly string[]): readonly string[] {
   return out;
 }
 
+export function boundedReleaseNotes(entries: readonly string[]): {
+  readonly notes: readonly string[];
+  readonly truncated: boolean;
+} {
+  const notes: string[] = [];
+  let size = 0;
+  for (const note of entries) {
+    size += Buffer.byteLength(note);
+    if (notes.length === MAX_RELEASE_NOTE_ENTRIES || size > MAX_METADATA_BYTES) break;
+    notes.push(note);
+  }
+  return { notes, truncated: notes.length < entries.length };
+}
+
 function extractNotes(body: string): readonly string[] {
   const bullets = body
     .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => /^[*-]\s+/u.test(line))
-    .map((line) => normalizeText(line.replace(/^[*-]\s+/u, "")));
-  if (bullets.length > 0) {
-    return uniqueStrings(bullets).slice(0, BULLET_LIMIT);
-  }
-  const paragraphs = body
-    .split(/\r?\n\r?\n/u)
-    .map((paragraph) => normalizeText(paragraph))
-    .filter((paragraph) => paragraph.length > 0);
-  return paragraphs.slice(0, Math.min(paragraphs.length, BULLET_LIMIT));
+    .map((line) => BULLET_PATTERN.exec(line.trim())?.[1])
+    .filter((bullet) => bullet !== undefined);
+  return uniqueStrings(bullets.length > 0 ? bullets : body.split(/\r?\n\r?\n/u));
 }
 
 // The original /^#{2,6}\s+(.+?)\s*#*$/u chained a lazy wildcard capture into a trailing \s*#*
@@ -182,11 +190,17 @@ function normalizeHeading(line: string): string | undefined {
   return normalizeText(stripped.length === 0 ? body.charAt(0) : stripped);
 }
 
-function extractNoteSections(body: string): readonly UpdatePreflightPatchNoteSection[] {
+// A bullet starts with a non-whitespace character after its marker, so the separator and
+// content cannot backtrack over the same space.
+const BULLET_PATTERN = /^[*-]\s+(\S[\s\S]*)$/u;
+
+function extractNoteSections(
+  body: string,
+  notes: readonly string[],
+): readonly UpdatePreflightPatchNoteSection[] {
   const sections: { title: string; bullets: string[] }[] = [];
-  const seen = new Set<string>();
+  const remaining = new Set(notes.map((note) => note.toLowerCase()));
   let current: { title: string; bullets: string[] } | undefined;
-  let total = 0;
 
   for (const rawLine of body.split(/\r?\n/u)) {
     const line = rawLine.trim();
@@ -196,20 +210,10 @@ function extractNoteSections(body: string): readonly UpdatePreflightPatchNoteSec
       sections.push(current);
       continue;
     }
-    // \s+ immediately followed by (.+)$ overlaps ("." matches whitespace too), which is the
-    // shape SonarCloud's S8786 flags; requiring the captured content to start with a non-
-    // whitespace character (\S) removes the overlap deterministically. Every line reaching this
-    // point is already trimmed (see `rawLine.trim()` above), so \s+ can never consume all the
-    // way to the end of `line` — the one input shape where this would differ from the original
-    // (a bullet marker followed only by whitespace) cannot occur here.
-    const bulletMatch = /^[*-]\s+(\S.*)$/u.exec(line);
-    if (bulletMatch === null || current === undefined || total >= BULLET_LIMIT) continue;
-    const bullet = normalizeText(bulletMatch[1] ?? "");
-    const key = bullet.toLowerCase();
-    if (bullet.length === 0 || seen.has(key)) continue;
-    seen.add(key);
-    current.bullets.push(bullet);
-    total += 1;
+    const match = BULLET_PATTERN.exec(line);
+    if (current === undefined || match?.[1] === undefined) continue;
+    const bullet = normalizeText(match[1]);
+    if (remaining.delete(bullet.toLowerCase())) current.bullets.push(bullet);
   }
 
   return sections.filter((section) => section.bullets.length > 0);
@@ -241,8 +245,8 @@ export function validateGitHubRelease(
   if (tag !== `v${targetVersion}`) return undefined;
   const title = releaseName(raw, targetVersion);
   const body = visibleReleaseBody(typeof raw.body === "string" ? raw.body : "");
-  const notes = extractNotes(body);
-  const noteSections = extractNoteSections(body);
+  const { notes, truncated } = boundedReleaseNotes(extractNotes(body));
+  const noteSections = extractNoteSections(body, notes);
   const summary = notes[0] ?? title;
   if (summary.length === 0) return undefined;
   const url = optionalGithubUrl(raw.html_url);
@@ -253,6 +257,7 @@ export function validateGitHubRelease(
     summary,
     notes,
     noteSections,
+    ...(truncated ? { notesTruncated: true } : {}),
     ...(url !== undefined ? { url } : {}),
     ...(publishedAt !== undefined ? { publishedAt } : {}),
   };
@@ -272,19 +277,14 @@ function githubReleaseMalformed(): GitHubReleaseOutcome {
   };
 }
 
-function liveGithubRelease(release: ValidatedGitHubRelease): GitHubReleaseOutcome {
+export function githubReleaseSummary(
+  release: ValidatedGitHubRelease,
+): UpdatePreflightReleaseSummary {
+  const { noteSections, ...projection } = release;
   return {
-    status: "live",
-    release: {
-      source: "github-release",
-      tag: release.tag,
-      title: release.title,
-      summary: release.summary,
-      notes: release.notes,
-      ...(release.noteSections.length > 0 ? { noteSections: release.noteSections } : {}),
-      ...(release.url !== undefined ? { url: release.url } : {}),
-      ...(release.publishedAt !== undefined ? { publishedAt: release.publishedAt } : {}),
-    },
+    source: "github-release",
+    ...projection,
+    ...(noteSections.length > 0 ? { noteSections } : {}),
   };
 }
 
@@ -475,7 +475,7 @@ export async function fetchGitHubRelease(
     if (validated === undefined) {
       return githubReleaseMalformed();
     }
-    return liveGithubRelease(validated);
+    return { status: "live", release: githubReleaseSummary(validated) };
   } catch {
     return githubReleaseUnavailable();
   }
@@ -489,11 +489,15 @@ export function fallbackReleaseFromImpact(
     impact?.entries.filter((entry) => entry.packageVersion === targetVersion) ?? [];
   const latest = targetEntries.at(-1);
   if (latest === undefined) return undefined;
+  const { notes, truncated } = boundedReleaseNotes(
+    uniqueStrings(targetEntries.flatMap((entry) => entry.releaseNoteBullets)),
+  );
   return {
     source: "bundled-catalog",
     tag: latest.releaseTag,
     title: `${DEFAULT_RELEASE_TITLE_PREFIX} ${targetVersion}`,
     summary: latest.summary,
-    notes: uniqueStrings(targetEntries.flatMap((entry) => entry.releaseNoteBullets)),
+    notes,
+    ...(truncated ? { notesTruncated: true } : {}),
   };
 }

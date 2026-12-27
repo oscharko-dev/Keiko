@@ -5,10 +5,28 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 import type { CliIo } from "./runner.js";
 import {
+  collectInstallInventory,
+  defaultInstallInventoryContext,
+  type InstallInventoryContext,
+} from "./install-inventory.js";
+import {
+  writeDoctorInventoryActivityLog,
+  type DoctorInventoryLogDeps,
+} from "./install-inventory-activity-log.js";
+import { renderInstallInventory } from "./install-inventory-render.js";
+import { printableText } from "./install-inventory-text.js";
+import { cliActivityLogSink } from "./cli-activity-log.js";
+import {
   hasBuiltKeikoLayout,
   localPackageRoot,
   resolvePreferredInstallLayout,
 } from "./install-layout.js";
+
+const USAGE = `Usage:
+  keiko doctor
+
+Shows which Keiko runs and which other installs on this computer are stale.
+`;
 
 interface PackageJsonLike {
   readonly version?: unknown;
@@ -32,13 +50,18 @@ interface DoctorReport {
 export interface DoctorCliDeps {
   readonly cwd?: string | undefined;
   readonly argv?: readonly string[] | undefined;
+  // Test seam for the install inventory (home folder, platform, versions); defaults to this process.
+  readonly inventory?: Partial<InstallInventoryContext> | undefined;
+  // Test seam for the Activity Log line; defaults to the CLI's log helper and this process.
+  readonly activityLog?: Partial<DoctorInventoryLogDeps> | undefined;
 }
 
 function readVersion(packageJsonPath: string): string | undefined {
   if (!existsSync(packageJsonPath)) return undefined;
   try {
     const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as PackageJsonLike;
-    return typeof parsed.version === "string" ? parsed.version : undefined;
+    // The manifest is workspace input and its version is printed: no character may steer the terminal.
+    return typeof parsed.version === "string" ? printableText(parsed.version) : undefined;
   } catch {
     return undefined;
   }
@@ -92,8 +115,8 @@ function staleBinaryWarning(report: DoctorReport): string | undefined {
   if (report.localBuildBin !== undefined && isOtherEntry(runningEntry, report.localBuildBin)) {
     return (
       "You are running Keiko from a different binary than this checkout's built CLI entry.\n" +
-      `  running: ${runningEntry}\n` +
-      `  local build: ${report.localBuildBin}\n` +
+      `  running: ${printableText(runningEntry)}\n` +
+      `  local build: ${printableText(report.localBuildBin)}\n` +
       "Use `npm run keiko:start` or `node ./dist/cli/index.js start` from this checkout."
     );
   }
@@ -101,8 +124,8 @@ function staleBinaryWarning(report: DoctorReport): string | undefined {
   if (localInstall !== undefined && isOtherEntry(runningEntry, localInstall.cliEntry)) {
     return (
       "You are running a different Keiko binary than the package installed in this workspace.\n" +
-      `  running: ${report.runningVersion} (${runningEntry})\n` +
-      `  local install: ${localInstall.version} (${localInstall.cliEntry})\n` +
+      `  running: ${report.runningVersion} (${printableText(runningEntry)})\n` +
+      `  local install: ${localInstall.version} (${printableText(localInstall.cliEntry)})\n` +
       "Use the local package script (`npm run keiko:start`) or remove the stale global install."
     );
   }
@@ -130,7 +153,8 @@ function windowsRemediation(): string {
     "Windows remediation:",
     "  1. Run `where.exe keiko` to see which global shim wins on PATH.",
     "  2. Prefer `npm run keiko:start` from the project checkout.",
-    "  3. If a stale global install is found, run `npm uninstall -g @oscharko-dev/keiko`.",
+    "  3. If a stale install is listed above, follow its next step: a global one is removed with its own",
+    "     npm folder as `--prefix`, since a plain `npm uninstall -g` acts on the active npm folder.",
     "  4. For a direct local launch, run `node .\\dist\\cli\\index.js start`.",
   ].join("\n");
 }
@@ -140,7 +164,8 @@ function posixRemediation(): string {
     "macOS/Linux remediation:",
     "  1. Run `which keiko` to see which global binary wins on PATH.",
     "  2. Prefer `npm run keiko:start` from the project checkout.",
-    "  3. If a stale global install is found, run `npm uninstall -g @oscharko-dev/keiko`.",
+    "  3. If a stale install is listed above, follow its next step: a global one is removed with its own",
+    "     npm folder as `--prefix`, since a plain `npm uninstall -g` acts on the active npm folder.",
     "  4. For a direct local launch, run `node ./dist/cli/index.js start`.",
   ].join("\n");
 }
@@ -151,25 +176,65 @@ export function emitDoctorWarning(io: CliIo, deps: DoctorCliDeps = {}): void {
   io.err(`keiko warning: stale launch path detected.\n${report.warning}\n`);
 }
 
-export function runDoctorCli(
-  _args: readonly string[],
-  io: CliIo,
-  _env: EnvSource,
-  deps: DoctorCliDeps = {},
-): number {
-  const report = collectDoctorReport(deps);
+function inventoryContext(env: EnvSource, deps: DoctorCliDeps): InstallInventoryContext {
+  return defaultInstallInventoryContext({
+    env,
+    ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
+    ...(deps.argv === undefined ? {} : { argv: deps.argv }),
+    ...deps.inventory,
+  });
+}
+
+// A location comes from the computer: like every other value doctor prints from it, it passes
+// `printableText`, so a folder name cannot steer the terminal or fake a line of the report.
+function shownLocation(location: string | undefined, absent: string): string {
+  return location === undefined ? absent : printableText(location);
+}
+
+function printLaunchReport(io: CliIo, report: DoctorReport): void {
   io.out(`Keiko doctor\n`);
-  io.out(`  cwd: ${report.cwd}\n`);
+  io.out(`  cwd: ${printableText(report.cwd)}\n`);
   io.out(`  running version: ${report.runningVersion}\n`);
-  io.out(`  running entry: ${report.runningEntry ?? "(unavailable)"}\n`);
-  io.out(`  local built CLI: ${report.localBuildBin ?? "(not found)"}\n`);
-  io.out(`  local installed package: ${report.localPackageInstall?.cliEntry ?? "(not found)"}\n`);
+  io.out(`  running entry: ${shownLocation(report.runningEntry, "(unavailable)")}\n`);
+  io.out(`  local built CLI: ${shownLocation(report.localBuildBin, "(not found)")}\n`);
+  io.out(
+    `  local installed package: ${shownLocation(report.localPackageInstall?.cliEntry, "(not found)")}\n`,
+  );
   io.out(`  local installed version: ${report.localPackageInstall?.version ?? "(not found)"}\n`);
   if (report.warning !== undefined) {
     io.out(`\nDiagnosis:\n${report.warning}\n\n`);
   } else {
     io.out("\nDiagnosis:\nNo stale-launch mismatch detected.\n\n");
   }
+}
+
+// Doctor has to work on a damaged install, and the log helper loads the server module, which may be
+// exactly what is broken. So the whole report is printed and the exit code fixed first; the log
+// line comes last, and a log that cannot be written changes neither.
+export async function runDoctorCli(
+  args: readonly string[],
+  io: CliIo,
+  env: EnvSource,
+  deps: DoctorCliDeps = {},
+): Promise<number> {
+  if (args.includes("--help") || args.includes("-h")) {
+    io.out(USAGE);
+    return 0;
+  }
+  printLaunchReport(io, collectDoctorReport(deps));
+  const context = inventoryContext(env, deps);
+  const inventory = collectInstallInventory(context);
+  io.out(`${renderInstallInventory(inventory, context)}\n`);
   io.out(`${process.platform === "win32" ? windowsRemediation() : posixRemediation()}\n`);
-  return 0;
+  const exitCode = 0;
+  await writeDoctorInventoryActivityLog(inventory, {
+    loadSink: cliActivityLogSink,
+    env,
+    cwd: context.cwd,
+    notice: (text): void => {
+      io.err(text);
+    },
+    ...deps.activityLog,
+  });
+  return exitCode;
 }

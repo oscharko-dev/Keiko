@@ -39,12 +39,13 @@ import {
   UI_LAUNCH_ORDER_FILE,
   assertRegularSingleLinkFile,
   openPidFileNoFollow,
+  parseLaunchOrder,
 } from "./state-paths.js";
 
 /** Exit code of a fenced stop that left Keiko open because a start came after the fence. */
 export const STOP_SUPERSEDED_EXIT_CODE = 3;
 
-const ORDER_PATTERN = /^\d{1,16}$/u;
+export { parseLaunchOrder } from "./state-paths.js";
 const RECORD_MAX_BYTES = 64;
 
 export type LaunchOrderOutcome =
@@ -117,13 +118,6 @@ export function emitLaunchOrder(
       { command, outcome, ...(failureKind === undefined ? {} : { failureKind }) },
     ),
   );
-}
-
-/** A launch order or fence as the launcher passes it: whole milliseconds, a safe integer. */
-export function parseLaunchOrder(raw: string): number | null {
-  if (!ORDER_PATTERN.test(raw)) return null;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) ? value : null;
 }
 
 /**

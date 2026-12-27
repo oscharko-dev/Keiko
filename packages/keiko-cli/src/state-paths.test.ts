@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
 import { writeLauncherSecretFile } from "./launcher-secret-file.js";
 import {
@@ -1090,5 +1091,94 @@ describe("the start-folder placement follows the UI process's containment (#4491
     expect(stateDirInsideStartFolder("/", "/.keiko/x", "linux")).toBe(false);
     expect(stateDirInsideStartFolder("/", "/.keiko/x", "darwin")).toBe(false);
     expect(stateDirInsideStartFolder("/", "/.KEIKO/x", "darwin")).toBe(true);
+  });
+});
+
+describe("scanRuntimeState memory key", () => {
+  it("keeps the key of a memory database that stays behind", (ctx) => {
+    const stateDir = seedRuntimeState(makeRoot());
+    const database = join(stateDir, "memory", "keiko-memory.db");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    rmSync(database, { force: true });
+    plantSymlinkOrSkip(ctx, join(stateDir, "outside.db"), database);
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "database-key" }),
+    );
+  });
+});
+
+describe("scanRuntimeState memory key beside a look-alike file", () => {
+  it("does not take a key for a file that only resembles the database", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "keiko-memory.db.bak"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "unknown", owned: false }),
+    );
+  });
+});
+
+describe("scanRuntimeState memory key beside a copy of the database", () => {
+  it.each(["keiko-memory.db.bak", "keiko-memory copy.db", "notes.txt"])(
+    "keeps the key with %s that stays",
+    (name) => {
+      const stateDir = seedRuntimeState(makeRoot());
+      mkdirSync(join(stateDir, "memory"), { recursive: true });
+      writeFileSync(join(stateDir, "memory", name), "x", "utf8");
+      writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+      const scan = scanRuntimeState(stateDir);
+
+      expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
+      expect(scan.retained).toContainEqual(
+        expect.objectContaining({ relPath: "memory/vault.key", reason: "database-key" }),
+      );
+    },
+  );
+
+  it("claims the key when what stays lies outside the memory folder", () => {
+    const stateDir = seedRuntimeState(makeRoot());
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "notes.txt"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained.map(({ relPath }) => relPath)).toContain("notes.txt");
+    expect(scan.files.map(({ relPath }) => relPath)).toContain("memory/vault.key");
+  });
+
+  it("claims no key when a folder of the database's name stays without it being Keiko's", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory", "keiko-memory.db"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "unknown" }),
+    );
+  });
+});
+
+describe("scanRuntimeState memory key beside only its database", () => {
+  it("claims the key, since the database is Keiko's own proof for it", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "keiko-memory.db"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.files.map(({ relPath }) => relPath)).toContain("memory/vault.key");
   });
 });

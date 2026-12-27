@@ -221,7 +221,7 @@ records were kept.
 
 ## Reproduce
 
-Use the supported Node 24 runtime and the checkout's own dependencies:
+Use the repository's supported Node runtime and the checkout's own dependencies:
 
 ```bash
 KEIKO_WRITE_TRACKED_EVIDENCE=1 npm run test:e2e:update-ui-1696
@@ -1456,9 +1456,39 @@ passed on Linux x64 with Node 26.15.1, and the three records bind the new source
 kept; the committed captures stay. The nine cases ran again after `globals.css` lost the rules of the old
 Chat History, with the same result.
 
+## Update release-note sections — 2026-12-26 (#5002)
+
+The Update window makes every projected release-note section available through a keyboard-operated
+disclosure. The real BFF outage journey opens a section and verifies an entry past the former
+preview boundary before accepting the update. The original producer passed all nine Chromium
+cases on macOS arm64 with Node 26.13.1 and Playwright 1.64.1. All 14 captures and three evidence
+records were regenerated against the integrated Update view and current Chat History catalogs.
+
 ## Git client reads and merge form — 2026-12-26 (#5002)
 
 `api.ts` recognises a Git read whose repository cannot be read, and the optional message catalogs gained
 the texts for a difference that is not available and for the merge strategies. No updater text or layout
 changed. All nine Chromium cases passed on Linux x64 with Node 26.13.1, and the three records bind the
 new sources. The captures were not kept; the committed captures stay.
+
+## Merged sources of the Git client reads and the release-note sections — 2026-12-26 (#5002)
+
+The evidence was produced again on the merged sources. The producing case passed on Linux x64 with
+Node 26 and Chromium, and the three records bind the merged sources. The captures it changed are the
+committed ones.
+
+The records were produced once more after the evidence path helper accepted Windows separators. All
+nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced (04, 11 and
+13) are the committed ones.
+
+The records were produced again after `globals.css` lost the unused `.upd-note-section` rules. All nine
+Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced are the committed
+ones.
+
+The records were produced again on the sources merged with `dev`'s failed-check and dialog changes.
+All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced are the
+committed ones.
+
+The records were produced again on the sources merged with `dev`'s typed chat text and Jira and GitHub
+outcomes. All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced
+are the committed ones.

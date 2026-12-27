@@ -1,4 +1,8 @@
-import type { UpdateInstallMode, UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
+import type {
+  UpdateInstallMode,
+  UpdatePortableTarget,
+  UpdatePreflightReport,
+} from "@oscharko-dev/keiko-contracts";
 import type { PortableReleaseTrustFailureReason } from "@oscharko-dev/keiko-security/portable-release-trust";
 import {
   activityLogEvent,
@@ -489,6 +493,55 @@ export function recordRegistryCheck(
         durationMs,
         completeness: "complete",
         loss: "none",
+      },
+    ),
+  );
+}
+
+const UPDATE_RELEASE_NOTES_PROJECTED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "update.release-notes.projected",
+  category: "diagnostic",
+  owner: "keiko-server",
+  emitter: "update-preflight-activity.recordReleaseNotesProjection",
+  fields: {
+    source: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["github-release", "bundled-catalog"],
+    },
+    noteCount: { type: "integer", dataClass: "count", required: true },
+    sectionCount: { type: "integer", dataClass: "count", required: true },
+    truncated: { type: "boolean", dataClass: "closed-enum", required: true },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["update-runtime"],
+  proofIds: ["update.release-notes.projected.body-free"],
+  releaseImpact: "patch",
+});
+
+export function recordReleaseNotesProjection(
+  sink: ServerLogSink | undefined,
+  report: Pick<UpdatePreflightReport, "release" | "patchNotes">,
+  correlationId?: string,
+): void {
+  const { release } = report;
+  if (release === undefined) return;
+  sink?.write(
+    activityLogEvent(
+      UPDATE_RELEASE_NOTES_PROJECTED_OPERATION,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      {
+        source: release.source,
+        noteCount: release.notes.length,
+        sectionCount: release.noteSections?.length ?? 0,
+        truncated: report.patchNotes?.truncated === true,
       },
     ),
   );

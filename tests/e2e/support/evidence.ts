@@ -12,7 +12,11 @@ export function evidenceArtifactPath(trackedRelPath: string): string {
     mkdirSync(dirname(trackedRelPath), { recursive: true });
     return trackedRelPath;
   }
-  const redirected = join("test-results", "e2e-evidence", trackedRelPath.replace(/^docs\//u, ""));
+  const redirected = join(
+    "test-results",
+    "e2e-evidence",
+    trackedRelPath.replace(/^docs[\\/]/u, ""),
+  );
   mkdirSync(dirname(redirected), { recursive: true });
   return redirected;
 }
