@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 // rejects non-loopback Host/Origin headers, dispatches API routes through injected handlers,
 // and serves the static export from a contained root.
 
+import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { releaseWindowsProgramProbes } from "./coding-runtime/windowsProgramProbe.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { OperatorCapability } from "./operator-capability.js";
@@ -834,6 +835,16 @@ function uiSurface(deps: UiServerDeps): ListenerSurface {
   return { port: () => deps.port, runtimeOnly: false };
 }
 
+// Closing ends the process shortly after. Aborting the indexing runs here, before anything else is
+// closed, lets each one take back the start it noted: a quit is not a crash.
+function abortIndexingOnClose(server: Server): void {
+  const close = server.close.bind(server);
+  server.close = (callback?: (error?: Error) => void): Server => {
+    localKnowledgeIndexingRegistry.reset();
+    return close(callback);
+  };
+}
+
 // The Windows start checks take their time once per Keiko start: begin them before anyone asks.
 function warmWindowsStartChecks(server: Server, deps: UiHandlerDeps): Server {
   return server
@@ -884,6 +895,7 @@ export function createUiServer(deps: UiServerDeps): Server {
     liveDictation.closeAll();
   });
   bindOperatorCapability(server, handlerDeps.operatorCapability);
+  abortIndexingOnClose(server);
   server.on("listening", () => {
     // #4213: what was left unlearned before the last stop is learned once this server is idle.
     memoryLearningRuntime(handlerDeps).start();

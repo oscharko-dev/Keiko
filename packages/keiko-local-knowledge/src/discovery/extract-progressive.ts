@@ -1273,7 +1273,8 @@ function publishProgressiveReading(
 
 // The one limit on reads that end the process, for a new document and for a replacement. The live
 // store notes each start against the bytes and the reader. A read that ends by itself drops the
-// note, a pause keeps what was counted before, and above the limit nothing is read and the note stays.
+// note. An aborted one (a pause, or Keiko closing) keeps what was counted before, at once, because
+// the process may end before the read has unwound. Above the limit nothing is read; the note stays.
 function readNoteId(sinkDeps: SinkDeps): string {
   return `${String(sinkDeps.documentId)}#read-start`;
 }
@@ -1325,14 +1326,18 @@ async function runCountedRead(
     return refuse(parserFailure(retryLimitDiagnostic(sinkDeps.documentId)));
   }
   noteReadStart(sinkDeps, reading, earlier + 1);
+  const uncount = (): void => {
+    if (earlier > 0) noteReadStart(sinkDeps, reading, earlier);
+    else clearReadNote(sinkDeps);
+  };
+  const signal = params.parserOptions?.signal;
+  signal?.addEventListener("abort", uncount, { once: true });
   try {
     return await read();
   } finally {
-    if (params.parserOptions?.signal?.aborted === true && earlier > 0) {
-      noteReadStart(sinkDeps, reading, earlier);
-    } else {
-      clearReadNote(sinkDeps);
-    }
+    signal?.removeEventListener("abort", uncount);
+    if (signal?.aborted === true) uncount();
+    else clearReadNote(sinkDeps);
   }
 }
 

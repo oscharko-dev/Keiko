@@ -149,6 +149,7 @@ async function readUntilProcessEnds(
   content: Uint8Array,
   ending: "after a window" | "before a window" = "after a window",
   base: ProgressiveExtractor = createProgressivePdfExtractor(),
+  closing?: AbortController,
 ): Promise<string> {
   let ended: () => void = () => undefined;
   const processEnd = new Promise<string>((resolve) => {
@@ -161,12 +162,13 @@ async function readUntilProcessEnds(
     async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
       for await (const window of base.extractWindows(input, options)) {
         if (ending === "after a window") yield window;
+        closing?.abort();
         ended();
         await new Promise<never>(() => undefined);
       }
     },
   };
-  const read = readPdfInWindows(content, dying).then((result) =>
+  const read = readPdfInWindows(content, dying, closing?.signal).then((result) =>
     result.outcome.kind === "failed" ? result.outcome.error.message : result.outcome.kind,
   );
   return Promise.race([read, processEnd]);
@@ -278,6 +280,26 @@ describe("extractDocument — progressive large-document path", () => {
         const newer = { ...createProgressivePdfExtractor(), parserVersion: "next" };
 
         expect((await readPdfInWindows(crashing, newer)).outcome.kind).toBe("persisted");
+      },
+    );
+
+    // Closing Keiko aborts the running read; the process may be gone before it has unwound.
+    it.each(["a new document", "a replacement"])(
+      "does not count a read of %s that closing Keiko aborted",
+      async (kind) => {
+        if (kind === "a replacement") await published();
+        for (let run = 0; run <= LIMIT + 1; run += 1) {
+          expect(
+            await readUntilProcessEnds(
+              crashing,
+              "before a window",
+              undefined,
+              new AbortController(),
+            ),
+          ).toBe("process ended");
+        }
+
+        expect((await readPdfInWindows(crashing)).outcome.kind).toBe("persisted");
       },
     );
 
