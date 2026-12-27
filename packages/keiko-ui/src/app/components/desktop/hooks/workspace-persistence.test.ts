@@ -2,6 +2,16 @@ import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import * as diagnostics from "@/lib/client-diagnostics";
+import { createHash } from "node:crypto";
+import {
+  FOLDER_WORKSPACE_ID_PREFIX,
+  LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
+  TASK_WORKSPACE_ID_DIGEST_LENGTH,
+  TASK_WORKSPACE_ID_PREFIX,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
+import type { PendingTaskPlace } from "./pendingTaskPlace";
+import { secureRandomId } from "@/lib/secure-random";
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { ConnectorPickerWidget } from "../widgets/cards/ConnectorPickerWidget";
@@ -354,30 +364,69 @@ describe("workspace-persistence", () => {
     }
   });
 
-  it("retains a new task's held worktree and drops one that is not whole (N153)", () => {
-    const held = {
-      request: { root: "/repos/a", baseBranch: "main", taskId: "coding-task-1" },
-      previous: "ws-a",
-      correlationId: "correlation-1",
-    };
-    const kept = (value: unknown): unknown =>
-      sanitizePersistedWindows([
-        win({ id: "coding-1", type: "coding", cfg: { pendingTaskPlace: value as string } }),
-      ])[0]?.cfg.pendingTaskPlace;
+  // Every way a window can stand when New task asks for a worktree, with the ids made the way the
+  // product makes them. The hold must survive each of them, or a reload frees Start.
+  const digest = (seed: string): string => createHash("sha256").update(seed).digest("hex");
+  const workspaceIds = [
+    `${TASK_WORKSPACE_ID_PREFIX}${digest("worktree").slice(0, TASK_WORKSPACE_ID_DIGEST_LENGTH)}`,
+    `${LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX}${digest("local")}`,
+    `${FOLDER_WORKSPACE_ID_PREFIX}${digest("folder")}`,
+  ];
+  const heldAgainst = (previous: string): Required<PendingTaskPlace> => ({
+    request: {
+      root: "/repos/a",
+      baseBranch: "main",
+      taskId: `coding-${secureRandomId("task")}`,
+    },
+    previous,
+    correlationId: newClientCorrelationId(),
+  });
+  const kept = (value: unknown): unknown =>
+    sanitizePersistedWindows([
+      win({ id: "coding-1", type: "coding", cfg: { pendingTaskPlace: value as string } }),
+    ])[0]?.cfg.pendingTaskPlace;
 
-    expect(kept(JSON.stringify(held))).toBe(JSON.stringify(held));
-    // A random UUID that the secret heuristic takes for a card number.
-    const digits = {
+  it.each(workspaceIds)("retains a held worktree asked for from %s (N153)", (previous) => {
+    for (const withUuid of [true, false]) {
+      if (!withUuid)
+        vi.stubGlobal("crypto", {
+          getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+        });
+      const held = JSON.stringify(heldAgainst(previous));
+      expect(kept(held)).toBe(held);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains a held worktree whose random id reads like a card number (N153)", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const digits = JSON.stringify({
       ...held,
       request: { ...held.request, taskId: "coding-19711960-5630-4842-ae64-85824ef5b354" },
-    };
-    expect(kept(JSON.stringify(digits))).toBe(JSON.stringify(digits));
-    // New task from the Local checkout or a folder: their workspace ids carry a prefix.
-    for (const prefix of ["local:", "folder:"]) {
-      const inPlace = JSON.stringify({ ...held, previous: `${prefix}${"0a".repeat(32)}` });
-      expect(kept(inPlace)).toBe(inPlace);
+    });
+    expect(kept(digits)).toBe(digits);
+  });
+
+  it("keeps the hold without its retry when the layout refuses a part of the request", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    for (const request of [
+      { ...held.request, root: "relative/path" },
+      { ...held.request, baseBranch: "-main" },
+      { ...held.request, taskId: "a b" },
+    ]) {
+      expect(kept(JSON.stringify({ ...held, request }))).toBe(
+        JSON.stringify({ previous: held.previous, correlationId: held.correlationId }),
+      );
     }
-    expect(kept(JSON.stringify({ ...held, extra: true }))).toBe(JSON.stringify(held));
+    expect(report.mock.calls.map(([note]) => note)).toContain(
+      "[keiko] coding task held workspace saved without retry",
+    );
+    report.mockRestore();
+  });
+
+  it("drops a held entry that is not whole, and says so (N153)", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
     const quiet = vi.spyOn(diagnostics, "reportClientDiagnostic");
     expect(kept(undefined)).toBeUndefined();
     expect(quiet).not.toHaveBeenCalled();
@@ -389,13 +438,11 @@ describe("workspace-persistence", () => {
       42,
       JSON.stringify({ ...held, previous: "" }),
       JSON.stringify({ ...held, previous: "ws a" }),
-      JSON.stringify({ ...held, request: { ...held.request, root: "relative/path" } }),
-      JSON.stringify({ ...held, request: { ...held.request, baseBranch: "-main" } }),
+      JSON.stringify({ ...held, correlationId: "a b" }),
       JSON.stringify({ ...held, request: { root: "/repos/a", baseBranch: "main" } }),
     ]) {
       const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
       expect(kept(damaged)).toBeUndefined();
-      // Dropping it frees Start where the window stands, so it is never silent.
       expect(report.mock.calls.map(([note]) => note)).toContain(
         "[keiko] coding task held workspace entry unreadable",
       );

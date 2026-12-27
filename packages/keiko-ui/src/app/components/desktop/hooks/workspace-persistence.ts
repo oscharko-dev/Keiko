@@ -1,6 +1,11 @@
 "use client";
 
-import { pendingTaskPlaceOf, reportUnreadableTaskPlace } from "./pendingTaskPlace";
+import { isWorkspaceId } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import {
+  pendingTaskPlaceOf,
+  reportUnreadableTaskPlace,
+  type PendingTaskPlace,
+} from "./pendingTaskPlace";
 import {
   isLiveConnectorKind,
   isLocalKnowledgeConnectorKind,
@@ -284,28 +289,40 @@ function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] 
   return typeof value === "string" && isSafeOpaqueReference(value) ? value : undefined;
 }
 
-// These ids are made by Keiko itself. The secret heuristic read some random UUIDs as card numbers and
-// dropped the held place, so they are held to their shape instead.
-// The workspace ids of the Local checkout and of a folder carry a "local:" or "folder:" prefix.
-const HELD_PLACE_ID = /^[A-Za-z0-9_:-]{1,128}$/u;
+// The held place keeps Start shut after a reload, so it is saved whenever it can name the workspace it
+// holds against. These ids are made by Keiko and held to their shape: the secret heuristic reads some
+// random ids as card numbers.
+const HELD_PLACE_ID = /^[A-Za-z0-9-]{1,128}$/u;
+
+// The retry request follows the layout's own rules for a repository and a branch. What they refuse is
+// not saved; the hold is, without its retry.
+function savedRequest(request: PendingTaskPlace["request"]): PendingTaskPlace["request"] {
+  if (request === undefined) return undefined;
+  const safe =
+    sanitizeCodingRoot(request.root) === request.root &&
+    sanitizeCodingBranch(request.baseBranch) === request.baseBranch &&
+    HELD_PLACE_ID.test(request.taskId);
+  if (!safe) reportClientDiagnostic("[keiko] coding task held workspace saved without retry");
+  return safe ? request : undefined;
+}
 
 function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
   if (value === undefined) return undefined;
-  if (typeof value !== "string") {
+  const place = typeof value === "string" ? pendingTaskPlaceOf(value) : undefined;
+  if (place === undefined || !isWorkspaceId(place.previous)) {
     reportUnreadableTaskPlace();
     return undefined;
   }
-  const place = pendingTaskPlaceOf(value);
-  if (place === undefined) return undefined;
-  const root = sanitizeCodingRoot(place.request.root);
-  const branch = sanitizeCodingBranch(place.request.baseBranch);
-  const identifiers = [place.request.taskId, place.previous, place.correlationId];
-  const safe =
-    root === place.request.root &&
-    branch === place.request.baseBranch &&
-    identifiers.every((id) => HELD_PLACE_ID.test(id));
-  if (!safe) reportUnreadableTaskPlace();
-  return safe ? JSON.stringify(place) : undefined;
+  if (!HELD_PLACE_ID.test(place.correlationId)) {
+    reportUnreadableTaskPlace();
+    return undefined;
+  }
+  const request = savedRequest(place.request);
+  return JSON.stringify({
+    ...(request === undefined ? {} : { request }),
+    previous: place.previous,
+    correlationId: place.correlationId,
+  });
 }
 
 function sanitizeSha256Digest(value: unknown): AppWindow["cfg"][string] {

@@ -11,7 +11,8 @@ import { pendingTaskPlaceOf, type PendingTaskPlace } from "../../hooks/pendingTa
 export interface UnreadyTaskPlace {
   /** Which answer of the server is awaited: the new task's own, or a retry's. */
   readonly busy: "first" | "retry" | undefined;
-  readonly retry: () => void;
+  /** Absent when the saved entry lost what a retry would ask. */
+  readonly retry: (() => void) | undefined;
   /** The person's own word that the next task works where the window still is. */
   readonly keepPrevious: () => void;
 }
@@ -33,7 +34,8 @@ export interface NewTaskPlace {
   readonly unready: UnreadyTaskPlace | undefined;
 }
 
-type Bind = (api: ActiveWorkspaceApi, next: PendingTaskPlace, busy: Busy) => Promise<void>;
+type Retryable = PendingTaskPlace & Required<Pick<PendingTaskPlace, "request">>;
+type Bind = (api: ActiveWorkspaceApi, next: Retryable, busy: Busy) => Promise<void>;
 type Busy = NonNullable<UnreadyTaskPlace["busy"]>;
 
 async function openPlace(current: NewTaskPlaceInput, bind: Bind): Promise<boolean | undefined> {
@@ -103,12 +105,16 @@ function answers(
   held: PendingTaskPlace,
   { busy, bind, forget }: HeldPlace,
 ): UnreadyTaskPlace {
+  const { request } = held;
   return {
     busy,
-    retry: (): void => {
-      // The same request again: it completes the worktree that may already be there.
-      if (workspace !== null) void bind(workspace, held, "retry");
-    },
+    // The same request again: it completes the worktree that may already be there.
+    retry:
+      request === undefined
+        ? undefined
+        : (): void => {
+            if (workspace !== null) void bind(workspace, { ...held, request }, "retry");
+          },
     keepPrevious: (): void => {
       reportClientDiagnostic("[keiko] coding task previous workspace kept", {
         correlationId: held.correlationId,
@@ -121,7 +127,7 @@ function answers(
 // Another repository or the person's own folder is not where the held Start would run.
 function concerns(input: NewTaskPlaceInput, held: PendingTaskPlace): boolean {
   if (input.location === "local") return false;
-  return input.root === undefined || input.root === held.request.root;
+  return input.root === undefined || (held.request?.root ?? input.root) === input.root;
 }
 
 /**

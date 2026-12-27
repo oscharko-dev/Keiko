@@ -636,6 +636,7 @@ const BODY_FREE_CLIENT_NOTES: ReadonlySet<string> = new Set([
   "[keiko] coding task new workspace not ready",
   "[keiko] coding task previous workspace kept",
   "[keiko] coding task held workspace ended",
+  "[keiko] coding task held workspace saved without retry",
   "[keiko] coding task held workspace entry unreadable",
   "[keiko] journey initial refresh failed",
   "[keiko] memory correction predecessor response rejected (kind=invalid-response)",

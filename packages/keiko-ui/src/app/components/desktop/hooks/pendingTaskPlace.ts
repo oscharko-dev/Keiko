@@ -5,7 +5,11 @@ import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
 export interface PendingTaskPlace {
-  readonly request: {
+  /**
+   * What a retry asks again. Absent after a reload when the layout refused to save a part of it:
+   * Start stays held, and only the person's own choice frees it.
+   */
+  readonly request?: {
     readonly root: string;
     readonly baseBranch: string;
     readonly taskId: string;
@@ -44,7 +48,7 @@ function parsed(saved: string): unknown {
   }
 }
 
-function requestOf(value: unknown): PendingTaskPlace["request"] | undefined {
+function requestOf(value: unknown): PendingTaskPlace["request"] {
   const source = record(value);
   const root = text(source?.root);
   const baseBranch = text(source?.baseBranch);
@@ -57,13 +61,19 @@ function requestOf(value: unknown): PendingTaskPlace["request"] | undefined {
 export function pendingTaskPlaceOf(saved: string | undefined): PendingTaskPlace | undefined {
   const entry = saved === undefined ? undefined : parsed(saved);
   if (entry === undefined) return undefined;
-  const source = record(entry);
-  const request = requestOf(source?.request);
+  const place = placeOf(record(entry));
+  if (place === undefined) reportUnreadableTaskPlace();
+  return place;
+}
+
+/** A request may be absent, never damaged. */
+function placeOf(
+  source: Readonly<Record<string, unknown>> | undefined,
+): PendingTaskPlace | undefined {
   const previous = text(source?.previous);
   const correlationId = text(source?.correlationId);
-  if (request === undefined || previous === undefined || correlationId === undefined) {
-    reportUnreadableTaskPlace();
-    return undefined;
-  }
-  return { request, previous, correlationId };
+  if (previous === undefined || correlationId === undefined) return undefined;
+  if (source?.request === undefined) return { previous, correlationId };
+  const request = requestOf(source.request);
+  return request === undefined ? undefined : { request, previous, correlationId };
 }

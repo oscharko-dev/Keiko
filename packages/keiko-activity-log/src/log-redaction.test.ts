@@ -1329,6 +1329,7 @@ describe("code-owned client diagnostic notes (F29)", () => {
     "[keiko] coding task new workspace not ready",
     "[keiko] coding task previous workspace kept",
     "[keiko] coding task held workspace ended",
+    "[keiko] coding task held workspace saved without retry",
     "[keiko] coding task held workspace entry unreadable",
     "[keiko] journey action: refresh failed (reason=provider-failed)",
     "[keiko] memory correction predecessor response rejected (kind=invalid-response)",

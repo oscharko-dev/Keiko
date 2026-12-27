@@ -199,9 +199,11 @@ export function NewTaskPlaceNotice({
       body={t("codingWorkbench.repository.newPlaceBody")}
       actions={
         <>
-          <Button onClick={place.retry} disabled={retrying} aria-busy={retrying}>
-            {t("codingWorkbench.repository.retryLoad")}
-          </Button>
+          {place.retry === undefined ? null : (
+            <Button onClick={place.retry} disabled={retrying} aria-busy={retrying}>
+              {t("codingWorkbench.repository.retryLoad")}
+            </Button>
+          )}
           <Button variant="ghost" onClick={place.keepPrevious} disabled={retrying}>
             {t("codingWorkbench.repository.newPlaceKeepPrevious")}
           </Button>

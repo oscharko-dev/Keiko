@@ -334,6 +334,17 @@ describe("the hold on a new task's place (N153)", () => {
     await act(() => newer.fail());
   });
 
+  it("holds without a retry when the saved entry kept no request", async () => {
+    windowCfg.newPlace = '{"previous":"ws-a","correlationId":"correlation-1"}';
+    const hook = renderSession("worktree", "/other");
+    await ready(hook);
+
+    expect(hook.result.current.session.newPlace).toBeDefined();
+    expect(hook.result.current.session.newPlace?.retry).toBeUndefined();
+    act(() => hook.result.current.session.newPlace?.keepPrevious());
+    expect(hook.result.current.session.newPlace).toBeUndefined();
+  });
+
   it("does not hold another repository", async () => {
     (await refusedNewTask()).unmount();
 
