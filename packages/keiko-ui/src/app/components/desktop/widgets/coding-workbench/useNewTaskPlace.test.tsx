@@ -355,9 +355,9 @@ describe("the hold on a new task's place (N153)", () => {
     expect(local.result.current.session.newPlace).toBeUndefined();
   });
 
-  it("holds nothing for a damaged entry, and says so in the log", async () => {
+  it.each(["{", '{"previous":"ws-a"}'])("holds nothing for a damaged entry: %s", async (saved) => {
     const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
-    windowCfg.newPlace = '{"previous":"ws-a"}';
+    windowCfg.newPlace = saved;
     const hook = renderSession();
     await ready(hook);
 

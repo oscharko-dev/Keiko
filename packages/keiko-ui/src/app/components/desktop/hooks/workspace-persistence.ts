@@ -285,7 +285,12 @@ function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] 
 }
 
 function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
-  const place = typeof value === "string" ? pendingTaskPlaceOf(value) : undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    reportUnreadableTaskPlace();
+    return undefined;
+  }
+  const place = pendingTaskPlaceOf(value);
   if (place === undefined) return undefined;
   const root = sanitizeCodingRoot(place.request.root);
   const branch = sanitizeCodingBranch(place.request.baseBranch);

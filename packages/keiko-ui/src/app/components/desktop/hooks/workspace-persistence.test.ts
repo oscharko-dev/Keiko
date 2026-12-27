@@ -378,7 +378,13 @@ describe("workspace-persistence", () => {
       JSON.stringify({ ...held, request: { ...held.request, baseBranch: "-main" } }),
       JSON.stringify({ ...held, request: { root: "/repos/a", baseBranch: "main" } }),
     ]) {
+      const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
       expect(kept(damaged)).toBeUndefined();
+      // Dropping it frees Start where the window stands, so it is never silent.
+      expect(report.mock.calls.map(([note]) => note)).toContain(
+        "[keiko] coding task held workspace entry unreadable",
+      );
+      report.mockRestore();
     }
   });
 
