@@ -1,0 +1,68 @@
+{
+  "schema": 2,
+  "check": "mac-arm64-secure-read",
+  "tree": "83ba61385d450379d7e7b08538e7f3382bbd8198",
+  "head": "c845111da3dfc5a6d86f0cb38d6f5ba7cfa0299e",
+  "base": "224a3ed210afe869ac5877cbc0522ef885e2321e",
+  "definition": "e9c61bd3cc7a16621f94e9612cad3fd62a94f1eaf2a6c0ba29eced10fd52c343",
+  "guest": {
+    "macos": "27.3.1",
+    "clt": "Apple clang version 21.0.0 (clang-2100.5.3.3)"
+  },
+  "result": "success",
+  "steps": [
+    {
+      "name": "Proven for this exact tree",
+      "outcome": "skipped"
+    },
+    {
+      "name": "actions/checkout",
+      "outcome": "success"
+    },
+    {
+      "name": "Require the signed proof of our Mac",
+      "outcome": "skipped"
+    },
+    {
+      "name": "actions/setup-node",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify pull-request merge candidate consistency",
+      "outcome": "success"
+    },
+    {
+      "name": "Verify governed Node.js and npm toolchain",
+      "outcome": "success"
+    },
+    {
+      "name": "Install dependencies",
+      "outcome": "success"
+    },
+    {
+      "name": "Install the pinned Windows runtime toolchain",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Compile and functionally qualify the real secure-read helper",
+      "outcome": "success"
+    },
+    {
+      "name": "Typecheck the complete package graph",
+      "outcome": "success"
+    },
+    {
+      "name": "Build the packages the native quality gate loads",
+      "outcome": "skipped"
+    },
+    {
+      "name": "actions/setup-dotnet",
+      "outcome": "skipped"
+    },
+    {
+      "name": "Verify productive native sources on Windows",
+      "outcome": "skipped"
+    }
+  ],
+  "at": "2026-12-27T15:48:35.737Z"
+}
