@@ -136,17 +136,19 @@
     </li>`;
   }
 
-  const steps = (id, { open, state, focus }) =>
-    `<ol class="hw-steps">${GUIDE.steps
-      .map((entry, n) =>
-        step(`${id}-${n + 1}`, entry, {
-          number: n + 1,
-          open: open === n + 1,
-          read: state === "reading" && open === n + 1,
-          focus: focus === n + 1,
-        }),
-      )
-      .join("")}${step(`${id}-note`, GUIDE.note, {})}</ol>`;
+  function steps(id, { open, state, focus }) {
+    const lines = GUIDE.steps.map((entry, n) => {
+      const number = n + 1;
+      return step(`${id}-${number}`, entry, {
+        number,
+        open: open === number,
+        read: state === "reading" && open === number,
+        focus: focus === number,
+      });
+    });
+    lines.push(step(`${id}-note`, GUIDE.note, {}));
+    return `<ol class="hw-steps">${lines.join("")}</ol>`;
+  }
 
   const further = `<div class="hw-further">
       <div role="group" aria-label="${esc(["Other guides", "Weitere Anleitungen"])}">
