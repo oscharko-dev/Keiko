@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { withoutHtmlComments } from "./html-comments.js";
 
 const root = resolve(import.meta.dirname, "../../design-system");
 const titleAttribute = /<([a-z][\w-]*)\b[^<>]*?\stitle\s*=/giu;
@@ -83,7 +84,7 @@ function titleSite(source: string, match: RegExpMatchArray, script?: ts.SourceFi
 }
 
 function nativeTitleSites(name: string, source: string): string[] {
-  const clean = source.replace(/<!--[\s\S]*?-->/gu, "");
+  const clean = withoutHtmlComments(source);
   const authored = [...clean.matchAll(titleAttribute)].filter(
     (match) => match[1]?.toLowerCase() !== "iframe",
   );

@@ -1,17 +1,23 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { withoutHtmlComments } from "./html-comments.js";
 
 const root = resolve(import.meta.dirname, "../../design-system");
 const markupSelect = /<\s*select(?=[\s/>])/iu;
 const createdSelect = /\bcreateElement(?:NS)?\s*\(\s*(?:[^,)]+,\s*)?["'`]select["'`]/iu;
 
 function hasNativeSelect(source: string): boolean {
-  const uncommented = source.replace(/<!--[\s\S]*?-->/gu, "");
+  const uncommented = withoutHtmlComments(source);
   return markupSelect.test(uncommented) || createdSelect.test(uncommented);
 }
 
 describe("reference control source", () => {
+  it("does not join the text around a removed comment into a new comment", () => {
+    expect(withoutHtmlComments("<!<!---->-- kept -->")).not.toContain("<!--");
+    expect(withoutHtmlComments("a<!-- one\ntwo -->b")).toBe("a b");
+  });
+
   it("recognises native markup, template literals and DOM construction", () => {
     expect(hasNativeSelect('<template><SELECT id="view"></SELECT></template>')).toBe(true);
     expect(hasNativeSelect("const markup = `<select><option>List</option></select>`;")).toBe(true);
@@ -90,7 +96,7 @@ function hasReferenceInputSurface(tag: string, name: string, type: string | unde
 }
 
 function unpaintedMarkup(source: string, name: string): string[] {
-  const content = source.replace(/<!--[\s\S]*?-->/gu, "");
+  const content = withoutHtmlComments(source);
   const constructed =
     /\bcreateElement(?:NS)?\s*\(\s*(?:[^,)]+,\s*)?["'`](meter|datalist|progress|summary)["'`]/giu;
   const typeChange =
