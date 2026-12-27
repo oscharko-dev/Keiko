@@ -16,6 +16,8 @@
 // regression (`reranker-reversed`, `embedding-flat`) provably drops the metrics BELOW the floors —
 // so the gate turns red on a real regression in this grounded-answer path.
 
+import { relative, resolve, sep } from "node:path";
+
 import {
   EMBEDDING_INSTRUCTION_VERSION,
   verifyEmbeddingCapability,
@@ -73,7 +75,8 @@ const EMBEDDING_MODEL = "eval-embedding";
 const RERANK_MODEL = "eval-reranker";
 const EVAL_K = 3;
 const TOP_N = 4;
-const EVAL_REPOSITORY_ROOT = "/eval-repository";
+// Resolved, so the corpus answers the paths the product asks for on every host (`D:\eval-repository\…`).
+const EVAL_REPOSITORY_ROOT = resolve("/eval-repository");
 const EVAL_CAPSULE_ID = "grounded-retrieval-eval" as KnowledgeCapsuleId;
 const EVAL_SOURCE_ID = "grounded-retrieval-eval-source" as KnowledgeSourceId;
 
@@ -318,10 +321,7 @@ function evalFileMap(): Readonly<Record<string, string>> {
 }
 
 function evalRelativePath(absolutePath: string): string {
-  if (absolutePath === EVAL_REPOSITORY_ROOT) return "";
-  return absolutePath.startsWith(`${EVAL_REPOSITORY_ROOT}/`)
-    ? absolutePath.slice(EVAL_REPOSITORY_ROOT.length + 1)
-    : absolutePath;
+  return relative(EVAL_REPOSITORY_ROOT, absolutePath).replaceAll(sep, "/");
 }
 
 function evalDirectoryEntries(
@@ -690,6 +690,7 @@ function observeEvalRetrieval(
 export async function runGroundedRetrievalQualityEval(
   mode: GroundedRetrievalEvalMode = "baseline",
   stores: GroundedRetrievalEvalStores = openGroundedRetrievalEvalStores(),
+  onBoundary?: (boundary: "fixtureReady" | "requestsComplete") => void,
 ): Promise<GroundedRetrievalScorecard> {
   const { uiStore, knowledgeStore } = stores;
   try {
@@ -704,6 +705,7 @@ export async function runGroundedRetrievalQualityEval(
     });
     if (provider === undefined) throw new Error("expected a configured semantic search provider");
     runtime.audit.askPhase = true;
+    onBoundary?.("fixtureReady");
     const perCase = await Promise.all(
       CASES.map(async (evalCase) => {
         const paths = rankedPaths(await rankCase(deps, provider, evalCase, mode));
@@ -718,6 +720,7 @@ export async function runGroundedRetrievalQualityEval(
         };
       }),
     );
+    onBoundary?.("requestsComplete");
     return {
       ...scorecardFor(mode, perCase),
       semanticProviderName: provider.name,

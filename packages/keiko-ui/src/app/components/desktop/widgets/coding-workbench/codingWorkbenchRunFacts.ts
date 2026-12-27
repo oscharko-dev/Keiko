@@ -1,10 +1,10 @@
 import type { CodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import type {
   AvailableCodingSafeActivityFeed,
-  CodingSafeActivityFeed,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
+  CodingWorkbenchVerificationGap,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 
@@ -28,6 +28,28 @@ export interface CodingWorkbenchRunPhaseInput {
   readonly pendingDecision: boolean;
 }
 
+/** The turn stays in its first-step wait until it has an assistant message or a tool call. */
+export function awaitedFirstStep(
+  feed: AvailableCodingSafeActivityFeed | null,
+  generating: boolean,
+): string | undefined {
+  if (!generating) return undefined;
+  const turn = feed?.turns.at(-1);
+  if (turn === undefined) return "run-start";
+  const answered =
+    turn.tools.length > 0 || turn.messages.some((message) => message.role === "assistant");
+  return answered ? undefined : turn.turnId;
+}
+
+/** Before the first step, the transcript owns the more specific model or MCP wait. */
+export function runDockPhase(
+  phase: CodingWorkbenchRunPhase | null,
+  feed: AvailableCodingSafeActivityFeed | null,
+): CodingWorkbenchRunPhase | null {
+  const firstStepPhase = phase === "model" || phase === "mcp";
+  return firstStepPhase && awaitedFirstStep(feed, true) !== undefined ? null : phase;
+}
+
 // The vetted verifier tool (opencodeToolSchemas.ts); any other tool is ordinary tool work.
 const VERIFIER_TOOL = "keiko_verification";
 const UNSETTLED_TOOL_STATES: ReadonlySet<string> = new Set(["pending", "running"]);
@@ -43,9 +65,63 @@ export function settledRunState(state: CodingWorkbenchRuntimeStateName): boolean
   return TERMINAL_RUN_STATES.has(state);
 }
 
+const UNCHECKED_GAPS: ReadonlySet<CodingWorkbenchVerificationGap> = new Set([
+  "check-not-started",
+  "no-check-run",
+  "budget-exhausted",
+]);
+
+/**
+ * A run that did its work but whose last change no check covered. The server settles it `failed`,
+ * because nothing evidences the change; for the person it is done and unchecked, never a failure
+ * (#4878). A check that ran and failed stays one.
+ */
+export function runEndedUnchecked(
+  status: Pick<CodingWorkbenchRuntimeSnapshot, "state" | "failureCode" | "verificationGap"> | null,
+): boolean {
+  return (
+    status?.state === "failed" &&
+    status.failureCode === "verification-not-evidenced" &&
+    status.verificationGap !== undefined &&
+    UNCHECKED_GAPS.has(status.verificationGap)
+  );
+}
+
+/**
+ * A run that did its work but reached for a commit and has none. The server settles it `failed`,
+ * because nothing evidences the delivery; where a missed step says which one and why, the run is
+ * done with a step open. Without one the settlement stays what it is.
+ */
+export function runLacksDelivery(
+  status: Pick<CodingWorkbenchRuntimeSnapshot, "state" | "failureCode"> | null,
+  missedStepCount: number,
+): boolean {
+  return (
+    missedStepCount > 0 &&
+    status?.state === "failed" &&
+    status.failureCode === "delivery-not-evidenced"
+  );
+}
+
+export function verificationCounts(
+  summary: NonNullable<
+    Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>["verificationSummary"]
+  >,
+): {
+  readonly failed: number;
+  readonly unrun: number;
+} {
+  const unrun = summary.notRunCount ?? summary.deniedCount ?? 0;
+  return { failed: summary.failedCount - unrun, unrun };
+}
+
+export function runCanAwaitDecision(state: CodingWorkbenchRuntimeStateName | undefined): boolean {
+  return state === "running" || state === "paused" || state === "awaiting-approval";
+}
+
 function awaitsDecision(input: CodingWorkbenchRunPhaseInput): boolean {
   const snapshot = input.snapshot;
-  if (snapshot === null) return false;
+  if (snapshot === null || !runCanAwaitDecision(snapshot.state)) return false;
   if (input.pendingDecision || snapshot.pendingPermission !== undefined) return true;
   if (snapshot.state === "awaiting-approval") return true;
   return snapshot.state === "paused" && snapshot.pauseReason !== undefined;
@@ -143,31 +219,13 @@ export function runStartingMcpServers(
 }
 
 /**
- * True for a Build run that settled successfully although the model never used a tool: the feed of
- * the run is whole and holds no tool call and no plan, so no file was edited and no command ran. A
- * display fact over counts the run already has, never a change to its outcome. The agent is the
- * run's own, never the picker for the next turn, and an unreported agent counts as not Build. A
- * Plan or custom agent is excluded: answering without edits is what a planning turn does. A feed
- * that lost turns or dropped signals proves nothing, and a plan tool becomes a plan, not a tool.
- * The runtime status and the activity feed arrive separately, so a feed still held from before the
- * settlement can predate a tool call: only a feed read after the run settled (`finalConfirmed`)
- * proves the absence.
+ * True for a Build run that settled successfully although the model never used a tool: no file was
+ * edited and no command ran. The server proves it at settlement and stores it with the run
+ * (`noToolsUsed`, FU-1221-08.1), so a reload or restart says the same.
  */
-export function answeredWithoutTools(
-  state: CodingWorkbenchRuntimeState,
-  feed: CodingSafeActivityFeed | null,
-  finalConfirmed: boolean,
-): boolean {
+export function answeredWithoutTools(state: CodingWorkbenchRuntimeState): boolean {
   const run = state.run.value;
-  if (!finalConfirmed || run?.state !== "succeeded" || run.agent !== "build") return false;
-  if (feed?.availability !== "available" || feed.runId !== run.runId) return false;
-  return feedProvesNoTools(feed);
-}
-
-// A whole feed (no evicted turn, no dropped signal) with turns, no plan and no tool in any turn.
-function feedProvesNoTools(feed: AvailableCodingSafeActivityFeed): boolean {
-  if (feed.truncated || feed.droppedEventCount !== 0 || feed.plan !== undefined) return false;
-  return feed.turns.length > 0 && feed.turns.every((turn) => turn.tools.length === 0);
+  return run?.state === "succeeded" && run.noToolsUsed === true;
 }
 
 /** The current phase of the run, or null when the run is not live or its phase is not known. */
@@ -230,7 +288,10 @@ export function runStartedAt(
   return start === undefined ? null : instant(start.occurredAt);
 }
 
-/** When a settled run settled: its terminal status event, else the settled snapshot's update. */
+/**
+ * When a settled run settled: its terminal status event, else the time the snapshot names. An undo
+ * after the run moves `updatedAt`, so a snapshot changed since carries its own `settledAt`.
+ */
 export function runSettledAt(
   snapshot: CodingWorkbenchRuntimeSnapshot | null,
   events: readonly CodingWorkbenchRuntimeSseEvent[],
@@ -239,7 +300,7 @@ export function runSettledAt(
   const terminal = runEvents(events, snapshot.runId).find(
     (event) => event.kind === "status" && TERMINAL_RUN_STATES.has(event.state),
   );
-  return instant(terminal?.occurredAt ?? snapshot.updatedAt);
+  return instant(terminal?.occurredAt ?? snapshot.settledAt ?? snapshot.updatedAt);
 }
 
 /** A run duration in the operator's language: "45 s", "2 min 14 s", "1 h 3 min". */

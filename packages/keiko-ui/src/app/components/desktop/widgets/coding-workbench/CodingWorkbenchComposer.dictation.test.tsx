@@ -102,7 +102,7 @@ function actions(): TaskComposerActions {
   };
 }
 
-function renderComposer(taskIntent: string, runId?: string): void {
+function renderComposer(taskIntent: string, runId?: string, draftHeld = false): void {
   render(
     <TaskStartSection
       taskIntent={taskIntent}
@@ -133,6 +133,7 @@ function renderComposer(taskIntent: string, runId?: string): void {
       agent="build"
       agentLocked={false}
       onAgentChange={vi.fn()}
+      draftHeld={draftHeld}
       {...(runId === undefined ? {} : { runId })}
     />,
   );
@@ -164,6 +165,13 @@ afterEach(() => {
 });
 
 describe("Coding Workbench composer dictation", () => {
+  // Review of #4923: dictated words went into a draft that belongs to a task not on screen.
+  it("offers no dictation into a held draft and ends a capture of the shown run", () => {
+    renderComposer("Another task's draft", "run-1", true);
+    expect(screen.queryByRole("button", { name: /dictate/i })).toBeNull();
+    expect(lastOptions().contextKey).not.toBe("run-1");
+  });
+
   it("inserts the completed transcript like Chat, within the task's own draft limit", async () => {
     renderComposer("Fix the parser", "run-1");
     await screen.findByRole("button", { name: /dictate/i });

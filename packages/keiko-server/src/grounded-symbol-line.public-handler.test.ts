@@ -162,7 +162,7 @@ describe("physical-line lookup through the actual public grounded handler", () =
     const elapsed = performance.now() - started;
     expect(prompt.includes(`File: ${TARGET_PATH}`)).toBe(true);
     expect(prompt.includes(FACT)).toBe(true);
-    // The mandatory local fast-suite runner enforces this same case and coverage configuration.
+    // `npm run gates:local:performance` enforces this same case and coverage configuration.
     // Required shared runners always execute the content, admission and work assertions above.
     if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1") expect(elapsed).toBeLessThan(5_000);
   }, 60_000);

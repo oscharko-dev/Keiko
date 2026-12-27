@@ -694,7 +694,6 @@ describe("entry derivation", () => {
     ["run-starting", "locked", "recovery-required", false],
     ["retained-undo", "locked", "recovery-required", false],
     ["runtime-slot-held", "locked", "recovery-required", false],
-    ["recovery-unacknowledged", "recovery-required", "recovery-required", true],
   ] as const)(
     "projects the %s hold from the live observation",
     (reason, status, restoration, operatorActionRequired) => {

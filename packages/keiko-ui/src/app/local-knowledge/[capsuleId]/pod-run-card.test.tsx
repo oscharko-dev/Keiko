@@ -34,8 +34,12 @@ function doc(overrides: Partial<LargeDocumentJobProgress> = {}): LargeDocumentJo
 function detail(
   progress: readonly LargeDocumentJobProgress[],
   documents: { readonly total: number; readonly processed: number } = { total: 5, processed: 2 },
+  health: Partial<CapsuleDetail["health"]> = {},
+  lifecycleState: CapsuleDetail["capsule"]["lifecycleState"] = "indexing",
 ): CapsuleDetail {
   return {
+    capsule: { lifecycleState },
+    health,
     indexingJobs: [
       {
         id: "job-1",
@@ -93,6 +97,27 @@ describe("PodRunCard (knowledge-pods.html#mock-long)", () => {
   it("shows no running time before the run's own start is read, never a guess", () => {
     render(<PodRunCard detail={null} now={NOW} />);
     expect(screen.queryByTestId("pod-run-time")).not.toBeInTheDocument();
+    // Nor whether the pod answers meanwhile.
+    expect(screen.queryByText(/You can close this window/)).not.toBeInTheDocument();
+  });
+
+  it("says that a pod which is processed again keeps answering", () => {
+    render(<PodRunCard detail={detail([], undefined, { answersWhileIndexing: true })} now={NOW} />);
+    expect(screen.getByText(/this pod keeps answering/)).toBeInTheDocument();
+    expect(screen.queryByText(/answers once it is ready/)).not.toBeInTheDocument();
+  });
+
+  it("says both for a large document of a pod that keeps answering", () => {
+    const again = detail([doc()], undefined, { answersWhileIndexing: true });
+    render(<PodRunCard detail={again} now={NOW} />);
+    const note = screen.getByText(/this pod keeps answering/);
+    expect(note).toHaveTextContent(/you continue from this point next time/);
+  });
+
+  // The run checks its model, or waits for another run on the pod, before it touches the index.
+  it("says that a pod keeps answering while its admitted run has not begun", () => {
+    render(<PodRunCard detail={detail([], undefined, {}, "ready")} now={NOW} />);
+    expect(screen.getByText(/this pod keeps answering/)).toBeInTheDocument();
   });
 });
 

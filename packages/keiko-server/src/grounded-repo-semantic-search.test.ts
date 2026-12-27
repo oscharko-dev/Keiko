@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { type KnowledgeCapsuleId, type KnowledgeSourceId } from "@oscharko-dev/k
 import {
   createDefaultParserRegistry,
   createRepositoryPodShell,
+  holdPodForIndexing,
   listRepositoryChunkLineRanges,
   listCapsules,
   updateCapsuleEmbeddingModelIdentity,
@@ -16,6 +18,7 @@ import {
   scoreVector,
   shapeEmbeddingQuery,
   updateCapsuleState,
+  type KnowledgeLogSink,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
@@ -53,6 +56,7 @@ import {
   createExplorationPlan,
   createGovernor,
 } from "@oscharko-dev/keiko-workflows";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   QUALIFICATION_SPEND_BUDGET_USD_ENV,
@@ -322,8 +326,9 @@ async function seedRepositoryPod(
   tracked = true,
   dbPath = ":memory:",
   repositoryRoot = ROOT,
+  logSink?: KnowledgeLogSink,
 ): Promise<SeededRepositoryPod> {
-  const store = openKnowledgeStore({ dbPath });
+  const store = openKnowledgeStore({ dbPath, ...(logSink === undefined ? {} : { logSink }) });
   const request = deps.localKnowledgeEmbeddingRequest;
   if (request === undefined) throw new Error("expected embedding request stub");
   const adapter: OpenAIEmbeddingAdapter = {
@@ -973,9 +978,11 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
       },
     );
     const authFile = output.pack.files.find((file) => file.scopePath === "src/auth.ts");
-    const semanticAtom = authFile?.excerpts.find((excerpt) =>
-      excerpt.atom.provenance.tool.includes("configured-repo-semantic-search"),
-    );
+    // The semantic lane ran for the orchestrator, not only for the direct calls below.
+    expect(embeddingRequest).toHaveBeenCalled();
+    // Two equally scored atoms: the earlier line comes first and its window takes in the other,
+    // whatever ids the chat gave them.
+    const passage = authFile?.excerpts.find((excerpt) => excerpt.atom.score === 1);
 
     expect(authFile).toBeDefined();
     const rawMatches = await provider.search({
@@ -996,8 +1003,14 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
     );
     // Search owns the precise matched line; assembly owns the subsequently read source window.
     expect(searchAtom?.lineRange).toEqual({ startLine: 2, endLine: 2 });
-    expect(semanticAtom?.atom.lineRange).toEqual({ startLine: 1, endLine: 4 });
-    expect(semanticAtom?.content).toBe(files["src/auth.ts"]);
+    expect(passage?.atom.provenance.tool).toBe("symbol-graph");
+    expect(passage?.atom.lineRange).toEqual({ startLine: 1, endLine: 4 });
+    expect(passage?.content).toBe(files["src/auth.ts"]);
+    // A semantic result still reaches the pack.
+    const billing = output.pack.files.find((file) => file.scopePath === "src/billing.ts");
+    expect(billing?.excerpts.map((excerpt) => excerpt.atom.provenance.tool).join()).toContain(
+      "configured-repo-semantic-search",
+    );
     expect(embeddingRequest.mock.calls.some(([request]) => request.input.startsWith("Path:"))).toBe(
       false,
     );
@@ -1552,6 +1565,76 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
     }
   });
 
+  it("searches a pod that is processed again, and not one whose index is incomplete", async () => {
+    const files: Record<string, string> = {
+      "src/auth.ts": "export function renewSession() {\n  return refresh token rotation;\n}\n",
+    };
+    const deps = depsWith(config(true), (request) =>
+      Promise.resolve({
+        ok: true,
+        value: { vector: vectorFor(request.input), modelId: request.modelId },
+      }),
+    );
+    const fs = testFs(files);
+    const pod = await seedRepositoryPod(deps, fs, Object.keys(files));
+    updateCapsuleState(pod.store, POD_CAPSULE_ID, "indexing");
+    const search = (): ReturnType<typeof configuredRepoSemanticSearchProviderFor> =>
+      configuredRepoSemanticSearchProviderFor(deps, undefined, {
+        fs,
+        maxCandidates: 8,
+        repositoryPod: { store: pod.store, repositoryRoot: ROOT },
+      });
+    let complete = true;
+    const release = holdPodForIndexing(POD_CAPSULE_ID, () => complete);
+    try {
+      const hits = await search()?.search({
+        query: QUERY,
+        documents: [{ scopePath: "src/auth.ts", text: files["src/auth.ts"] ?? "" }],
+      });
+      expect(hits?.map((hit) => hit.scopePath)).toEqual(["src/auth.ts"]);
+      complete = false;
+      expect(search()).toBeUndefined();
+    } finally {
+      release();
+      pod.store.close();
+      deps.store.close();
+    }
+  });
+
+  it("closes the store it opened and says the pod is unavailable when the lease fails", async () => {
+    const { fixture, deps, close } = await leaseFixture();
+    const observePodRetrieval = vi.fn();
+    const diagnostics = vi.fn<(record: ServerDiagnosticRecord) => void>();
+    const closed = vi.spyOn(DatabaseSync.prototype, "close");
+    try {
+      const observed = { ...deps, diagnostics: { record: diagnostics } };
+      const lease = configuredRepoSemanticSearchProviderLeaseFor(observed, undefined, ROOT, {
+        fs: fixture.fs,
+        correlationId: "corr-lease-failed",
+        observePodRetrieval,
+        observePodIdentity: () => {
+          throw new Error("synthetic failure after the store was opened");
+        },
+      });
+      expect(lease.provider).toBeUndefined();
+      expect(closed).toHaveBeenCalledOnce();
+      expect(observePodRetrieval).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: "pod-unavailable" }),
+      );
+      // Production wires no observer: the diagnostic is what an operator can find.
+      expect(diagnostics.mock.calls.map(([record]) => record)).toEqual([
+        expect.objectContaining({
+          correlationId: "corr-lease-failed",
+          source: "repository.semantic-search.pod-unavailable",
+        }),
+      ]);
+      expect(JSON.stringify(diagnostics.mock.calls)).not.toContain("synthetic failure");
+    } finally {
+      closed.mockRestore();
+      close();
+    }
+  });
+
   it("reuses one validated request query for fresh pod hits and live refresh", async () => {
     const { fixture, deps, close } = await leaseFixture();
     const grant = vi.fn(refreshBudgetGrant().reserve);
@@ -2068,6 +2151,36 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
         size: Buffer.byteLength(liveText),
       }),
     );
+    pod.store.close();
+    deps.store.close();
+  });
+
+  it("records the pod's ranking under the correlation of the repository search", async () => {
+    const text = "export const sessionState = 'indexed-value';\n";
+    const deps = depsWith(config(true), (request) =>
+      Promise.resolve({
+        ok: true,
+        value: { vector: vectorFor(request.input), modelId: request.modelId },
+      }),
+    );
+    const fs = testFs({ "src/auth.ts": text });
+    const ranked: unknown[] = [];
+    const sink: KnowledgeLogSink = {
+      write: ({ op, correlationId }) => {
+        if (op === "search.knowledge-pod.ranked") ranked.push(correlationId);
+      },
+    };
+    const pod = await seedRepositoryPod(deps, fs, ["src/auth.ts"], true, ":memory:", ROOT, sink);
+    const provider = configuredRepoSemanticSearchProviderFor(deps, undefined, {
+      fs,
+      repositoryPod: { store: pod.store, repositoryRoot: ROOT },
+      correlationId: "repository-search",
+    });
+    if (provider === undefined) throw new Error("expected semantic provider");
+
+    await provider.search({ query: QUERY, documents: [{ scopePath: "src/auth.ts", text }] });
+
+    expect(ranked).toEqual(["repository-search"]);
     pod.store.close();
     deps.store.close();
   });

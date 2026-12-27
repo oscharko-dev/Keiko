@@ -181,7 +181,9 @@ describe("Issue #12 docs drift", () => {
     const uiRunbook = readText("docs/ui-runbook.md");
 
     expect(readme).toContain("The UI can create a local runtime config during first-run setup.");
-    expect(readme).toContain("Keiko calls the gateway model list endpoint");
+    expect(readme).toContain(
+      "uses the configured credential to authenticate requests to your gateway, including requests to list its models",
+    );
     expect(uiRunbook).toContain(
       "They are not a standalone UI configuration source when the UI needs to discover models",
     );

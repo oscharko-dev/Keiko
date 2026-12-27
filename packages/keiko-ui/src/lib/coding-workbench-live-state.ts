@@ -4,6 +4,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
 import {
   DEFAULT_CODING_WORKBENCH_AGENT,
+  type CodingWorkbenchSlotHold,
+  type CodingWorkbenchUnprotectedReason,
   isCodingWorkbenchAgent,
   isCodingWorkbenchBuiltInAgent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -15,6 +17,7 @@ import type {
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
   CodingWorkbenchRetryWidenedField,
+  CodingWorkbenchRevertRefusalReason,
   CodingWorkbenchModelSource,
   CodingWorkbenchRuntimePreference,
   CodingWorkbenchRuntimePromptInputs,
@@ -29,6 +32,7 @@ import type {
   ModelReasoningEffort,
   TaskWorkspaceHealth,
 } from "@oscharko-dev/keiko-contracts";
+import type { ClientCodingWorkbenchStartBlocker } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { RestoredWorkspaceRunHold } from "./verified-task-workspace-restore";
 import { retainCodingWorkbenchRuntimeEvents } from "./coding-workbench-event-retention";
 
@@ -41,7 +45,7 @@ export type CodingWorkbenchResourceStatus =
  * client-side. Every runtime mutation needs this session authority, so both `unknown` (boot, or
  * the read failed) and `unpaired` block start fail-closed.
  */
-export type CodingWorkbenchPairingState = "unknown" | "paired" | "unpaired";
+export type CodingWorkbenchPairingState = "failed" | "unknown" | "paired" | "unpaired";
 
 export interface CodingWorkbenchClientError {
   readonly code: string;
@@ -51,8 +55,10 @@ export interface CodingWorkbenchClientError {
   readonly correlationId?: string;
   /** Why a refused start refused the chosen model, when the server named it (#3603). */
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
   /** The selection field a refused recovery Retry would have widened (#4698). */
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+  readonly slotHold?: CodingWorkbenchSlotHold;
 }
 
 export interface CodingWorkbenchResourceState<T> {
@@ -120,7 +126,6 @@ export type CodingWorkbenchMutationKind =
   | "stop"
   | "takeover"
   | "retry"
-  | "recovery-ack"
   | "pause"
   | "resume"
   | "follow-up"
@@ -156,6 +161,11 @@ export interface CodingWorkbenchMutationState {
    */
   readonly acknowledgedRunId?: string;
   /**
+   * The server holds this pending start back until the person has said whether it may work without
+   * the Windows sandbox, and why it would have to.
+   */
+  readonly unprotectedReason?: CodingWorkbenchUnprotectedReason;
+  /**
    * A newer snapshot superseded this failed action: the mutation is idle again without having
    * succeeded. Like `cancelled`, it must never read as "pending → idle" success, and it keeps the
    * refused kind and code, so a window that never rendered the failure (the re-read came back
@@ -164,6 +174,8 @@ export interface CodingWorkbenchMutationState {
   readonly supersededFailure?: {
     readonly kind: CodingWorkbenchMutationKind | null;
     readonly code: string;
+    readonly slotHold?: CodingWorkbenchSlotHold;
+    readonly correlationId?: string;
   };
 }
 
@@ -197,9 +209,9 @@ export interface CodingWorkbenchRuntimeState {
   readonly toolProfile: CodingWorkbenchRuntimeToolProfile | null;
   /**
    * Whether the server's last readiness read said its runtime serves Pods (#4698 review); null until
-   * one did. Only `true` offers Pods: the start would refuse them anywhere else.
+   * one did. A mapped runtime can offer Knowledge alone.
    */
-  readonly podTools: boolean | null;
+  readonly podTools: boolean | "knowledge" | null;
   /** The last readiness selection policy, kept while readiness is re-read. */
   readonly configuredMcpSelection: CodingWorkbenchMcpSelectionPolicy;
   /** The run whose identity this window already adopted, so later snapshots cannot undo a choice. */
@@ -213,6 +225,8 @@ export interface CodingWorkbenchRuntimeState {
   readonly promptInputs: CodingWorkbenchRuntimePromptInputs;
   readonly runtimePreference: CodingWorkbenchRuntimePreference;
   readonly selectedModelId: string | null;
+  /** The selected model whose tool check the person requested in this window. */
+  readonly checkingToolsFor: string | null;
   readonly reasoningEffort: ModelReasoningEffort | null;
   readonly profile: CodingWorkbenchResourceState<CodingWorkbenchCodexSubscriptionProfile>;
   readonly codexSetup: CodingWorkbenchResourceState<CodingWorkbenchCodexAuthSetupPlan>;
@@ -220,6 +234,12 @@ export interface CodingWorkbenchRuntimeState {
   readonly runtime: CodingWorkbenchResourceState<CodingWorkbenchRuntimeReadiness>;
   readonly workspace: CodingWorkbenchResourceState<CodingWorkbenchWorkspaceProjection>;
   readonly run: CodingWorkbenchResourceState<CodingWorkbenchRuntimeSnapshot>;
+  /**
+   * The run this window holds but does not show, because it belongs to no task on screen. Start is
+   * still decided against it, so its reason must be too: without it a hidden run reads as one that
+   * was never fetched (#4630).
+   */
+  readonly hiddenRun?: CodingWorkbenchRuntimeSnapshot | null;
   readonly stream: CodingWorkbenchResourceState<CodingWorkbenchStreamProjection>;
   /**
    * The run stream is still waiting for a free browser connection another Keiko tab holds. Set by
@@ -252,6 +272,7 @@ export type CodingWorkbenchRuntimeStateAction =
       readonly preference: CodingWorkbenchRuntimePreference;
     }
   | { readonly kind: "select-model"; readonly modelId: string | null }
+  | { readonly kind: "tool-check-started"; readonly modelId: string }
   | { readonly kind: "select-reasoning-effort"; readonly effort: ModelReasoningEffort | null }
   | { readonly kind: "resource-loading"; readonly resource: CodingWorkbenchResourceKey }
   | { readonly kind: "profile-set"; readonly profile: CodingWorkbenchCodexSubscriptionProfile }
@@ -285,6 +306,12 @@ export type CodingWorkbenchRuntimeStateAction =
       readonly kind: "mutation-start";
       readonly mutation: CodingWorkbenchMutationKind;
       readonly requestId: string;
+    }
+  | {
+      /** The pending start asks the person; without a reason they have answered and it goes on. */
+      readonly kind: "mutation-unprotected";
+      readonly requestId: string;
+      readonly reason?: CodingWorkbenchUnprotectedReason;
     }
   | { readonly kind: "mutation-complete"; readonly acknowledgedRunId?: string }
   | { readonly kind: "session-renewed" }
@@ -320,7 +347,16 @@ const IDLE_MUTATION: CodingWorkbenchMutationState = {
 
 function supersededMutation(failed: CodingWorkbenchMutationState): CodingWorkbenchMutationState {
   if (failed.error === null) return IDLE_MUTATION;
-  return { ...IDLE_MUTATION, supersededFailure: { kind: failed.kind, code: failed.error.code } };
+  const { code, slotHold, correlationId } = failed.error;
+  return {
+    ...IDLE_MUTATION,
+    supersededFailure: {
+      kind: failed.kind,
+      code,
+      ...(slotHold === undefined ? {} : { slotHold }),
+      ...(correlationId === undefined ? {} : { correlationId }),
+    },
+  };
 }
 
 const CANCELLED_MUTATION: CodingWorkbenchMutationState = { ...IDLE_MUTATION, cancelled: true };
@@ -340,6 +376,7 @@ export function createInitialCodingWorkbenchRuntimeState(
     promptInputs: NO_CODING_WORKBENCH_PROMPT_INPUTS,
     runtimePreference,
     selectedModelId: null,
+    checkingToolsFor: null,
     reasoningEffort: null,
     profile: emptyResource(),
     codexSetup: emptyResource(),
@@ -369,18 +406,12 @@ const STARTABLE_RUN_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> = new S
   "failed",
   "cancelled",
   "taken-over",
+  // An interrupted run is over; its note informs and holds nothing back.
+  "recovery-required",
 ]);
 
 export const STREAMABLE_CODING_WORKBENCH_RUNTIME_STATES: ReadonlySet<CodingWorkbenchRuntimeStateName> =
-  new Set([
-    "starting",
-    "ready",
-    "running",
-    "paused",
-    "awaiting-approval",
-    "stopping",
-    "recovery-required",
-  ]);
+  new Set(["starting", "ready", "running", "paused", "awaiting-approval", "stopping"]);
 
 function isConcreteTerminalState(state: CodingWorkbenchRuntimeStateName): boolean {
   return state !== "idle" && STARTABLE_RUN_STATES.has(state);
@@ -418,7 +449,21 @@ function acceptStatusRead(
   if (state.mutation.kind !== "retry") return acceptSnapshot(state, snapshot);
 
   // Retry is run-addressed and can use another admission lane. Its status poll only updates the
-  // wait on the local predecessor. The mutation response acknowledges the durable successor.
+  // wait on the local predecessor. The mutation response acknowledges the durable successor. The
+  // read is over either way, so it must not leave the run "loading" behind a Retry that then fails.
+  return settledRunRead(withRetryMemoryWait(state, snapshot));
+}
+
+function settledRunRead(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
+  return state.run.status === "loading" && state.run.value !== null
+    ? { ...state, run: ready(state.run.value) }
+    : state;
+}
+
+function withRetryMemoryWait(
+  state: CodingWorkbenchRuntimeState,
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): CodingWorkbenchRuntimeState {
   const predecessor = state.run.value;
   if (predecessor?.state !== "recovery-required") return state;
   const memoryWait = snapshot.startupMemoryWait;
@@ -481,20 +526,6 @@ function markStreamReconnecting(state: CodingWorkbenchRuntimeState): CodingWorkb
       error: null,
     },
   };
-}
-
-/**
- * #3390 recovery-ack-restart: once the operator has explicitly acknowledged a `recovery-required`
- * predecessor, the server treats that acknowledgement as the reconciliation ADR-0137 D5 requires
- * before a replacement run may start (`CodingRuntimeOrchestrator.start` auto-detects it). The
- * client-side start guard must agree, or the composer's single "Start coding run" action stays
- * disabled forever after a restart and the operator has no way to launch a replacement run short
- * of wiping local state.
- */
-function isAcknowledgedRecoveryRequired(state: CodingWorkbenchRuntimeState): boolean {
-  return (
-    state.run.value?.state === "recovery-required" && state.run.value.recoveryAcknowledged === true
-  );
 }
 
 function withoutMutationError(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
@@ -564,58 +595,124 @@ function failedMutation(
   });
 }
 
-function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
-  const runtime = state.runtime.value;
+/** A condition of the runtime state that withholds Start; the window adds the ones it owns. */
+export type CodingWorkbenchStartBlocker = Exclude<
+  ClientCodingWorkbenchStartBlocker,
+  // `run-recovery` is what earlier versions logged; an interrupted run holds nothing back any more.
+  "location-unavailable" | "task-branch-moved" | "run-recovery" | "unclassified"
+>;
+
+/** Whether the selected model waits for its explicit tool-calling check. */
+export function toolCheckOffered(state: CodingWorkbenchRuntimeState): boolean {
+  return (
+    state.runtimePreference === "managed-gateway" &&
+    state.selectedModelId !== null &&
+    state.source.value?.unavailableReason === "tool-calling-unverified"
+  );
+}
+
+function pairingBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  // A confirmed unpaired browser cannot mutate the runtime: the server correctly refuses every
+  // such request. Keep the draft editable, but do not present a Start or Retry action that is
+  // guaranteed to fail authority resolution.
+  if (state.pairing === "paired") return null;
+  if (state.pairing === "failed") return "pairing-failed";
+  return state.pairing === "unpaired" ? "unpaired" : "pairing-checking";
+}
+
+function unavailableSourceBlocker(reason: string | undefined): CodingWorkbenchStartBlocker {
+  if (reason === "model-verification-pending") return "source-checking";
+  return reason === "tool-calling-unverified" ? "source-unverified" : "source-unavailable";
+}
+
+// A read that settled as a failure checks nothing any more, whichever failure status it carries.
+function readFailed(resource: CodingWorkbenchResourceState<unknown>): boolean {
+  return resource.status === "error" || resource.status === "unavailable";
+}
+
+function sourceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (readFailed(state.source)) return "source-read-failed";
+  const source = state.source.value;
+  if (state.source.status !== "ready" || source?.runtimePreference !== state.runtimePreference)
+    return "source-checking";
+  if (!source.available) return unavailableSourceBlocker(source.unavailableReason);
   // F-01: `available` is stored-config truth. A probe that ran and could not reach the gateway
   // contradicts it, so the source stops counting as ready — starting a run against a source the
   // product just failed to reach is the "green claim not backed by a probe" this closes. A source
   // nobody has probed stays startable and is labelled unverified instead: withholding the start
   // button on an absence of evidence would gate the whole product behind an optional check.
-  const sourceReady =
-    state.source.status === "ready" &&
-    state.source.value?.runtimePreference === state.runtimePreference &&
-    state.source.value.available === true &&
-    !gatewayVerificationContradictsReadiness(state.source.value.verification);
-  const workspaceReady =
-    state.workspace.status === "ready" &&
-    state.workspace.value?.health === "healthy" &&
-    state.workspace.value.switching !== true &&
-    state.workspace.value.runHold === undefined;
-  const authorityReady =
-    state.runtime.status === "ready" &&
-    runtime?.runtimeAvailable === true &&
-    runtime.requestedMode === state.requestedMode;
-  const runState = state.run.value?.state;
-  const runReady =
-    state.run.status === "ready" &&
-    runState !== undefined &&
-    (STARTABLE_RUN_STATES.has(runState) || isAcknowledgedRecoveryRequired(state));
-  const mutationIdle = state.mutation.status !== "pending";
-  // A confirmed unpaired browser cannot mutate the runtime: the server correctly refuses every
-  // such request. Keep the draft editable, but do not present a Start or Retry action that is
-  // guaranteed to fail authority resolution.
-  const pairingReady = state.pairing === "paired";
-  const modelSelected =
-    state.runtimePreference !== "managed-gateway" || state.selectedModelId !== null;
+  return gatewayVerificationContradictsReadiness(source.verification) ? "source-unreachable" : null;
+}
+
+function workspaceBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (state.workspace.status === "empty") return "workspace-unbound";
+  if (readFailed(state.workspace)) return "workspace-read-failed";
+  const workspace = state.workspace.value;
+  if (state.workspace.status !== "ready" || workspace === null || workspace.switching)
+    return "workspace-checking";
+  if (workspace.runHold !== undefined) return "workspace-held";
+  return workspace.health === "healthy" ? null : "workspace-unhealthy";
+}
+
+function runtimeBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (readFailed(state.runtime)) return "runtime-read-failed";
+  const runtime = state.runtime.value;
+  if (state.runtime.status !== "ready" || runtime?.requestedMode !== state.requestedMode)
+    return "runtime-checking";
+  return runtime.runtimeAvailable ? null : "runtime-unavailable";
+}
+
+function runBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (readFailed(state.run)) return "run-read-failed";
+  const run = state.run.value ?? state.hiddenRun ?? null;
+  if (state.run.status !== "ready" || run === null) return "run-checking";
+  if (STARTABLE_RUN_STATES.has(run.state)) return null;
+  return run.state === "awaiting-approval" ? "run-decision" : "run-active";
+}
+
+// What a Start and a Retry need alike.
+function sharedBlocker(state: CodingWorkbenchRuntimeState): CodingWorkbenchStartBlocker | null {
+  if (state.mutation.status === "pending") return "action-pending";
+  return (
+    pairingBlocker(state) ??
+    sourceBlocker(state) ??
+    workspaceBlocker(state) ??
+    runtimeBlocker(state)
+  );
+}
+
+/**
+ * The first condition that withholds Start, or null when a run can start (#4630). `canStart` is this
+ * answer and the composer's sentence is chosen from it, so Start is never withheld for a condition
+ * nobody names: a condition added here has no sentence until the composer's closed table gives it one.
+ */
+export function codingWorkbenchStartBlocker(
+  state: CodingWorkbenchRuntimeState,
+): CodingWorkbenchStartBlocker | null {
+  const blocker = sharedBlocker(state) ?? runBlocker(state);
+  if (blocker !== null) return blocker;
+  return state.runtimePreference === "managed-gateway" && state.selectedModelId === null
+    ? "model-selection"
+    : null;
+}
+
+function projectReadiness(state: CodingWorkbenchRuntimeState): CodingWorkbenchRuntimeState {
+  // The gateway can answer "pending" before the proof settles. Passive reads may follow that
+  // check, but cannot start one or carry it over to another selection.
+  const checking =
+    state.checkingToolsFor === state.selectedModelId &&
+    (state.source.status === "loading" ||
+      state.source.value?.unavailableReason === "model-verification-pending");
   return {
     ...state,
-    canStart:
-      sourceReady &&
-      workspaceReady &&
-      authorityReady &&
-      runReady &&
-      mutationIdle &&
-      pairingReady &&
-      modelSelected,
+    checkingToolsFor: checking ? state.checkingToolsFor : null,
+    canStart: codingWorkbenchStartBlocker(state) === null,
     canRetry:
-      sourceReady &&
-      workspaceReady &&
-      authorityReady &&
-      pairingReady &&
-      isAcknowledgedRecoveryRequired(state) &&
+      sharedBlocker(state) === null &&
+      state.run.status === "ready" &&
+      state.run.value?.state === "recovery-required" &&
       // A run whose start selection cannot be read has nothing to inherit (#4698 review).
-      state.run.value?.retryUnavailable === undefined &&
-      mutationIdle,
+      state.run.value.retryUnavailable === undefined,
   };
 }
 
@@ -660,8 +757,15 @@ export function offeredCodingWorkbenchPromptInputs(
  */
 export function offeredCodingWorkbenchPodTools(
   state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "podTools">,
-): boolean | null {
+): CodingWorkbenchRuntimeState["podTools"] {
   return state.runtimePreference === "managed-gateway" ? state.podTools : false;
+}
+
+function reportedPodTools(
+  readiness: CodingWorkbenchRuntimeReadiness,
+): CodingWorkbenchRuntimeState["podTools"] {
+  if (readiness.podTools === true) return true;
+  return readiness.runtimeAvailable && readiness.knowledgePodTools === true ? "knowledge" : false;
 }
 
 /** Configured MCP selection follows the managed runtime's advertised policy. */
@@ -673,16 +777,20 @@ export function offeredCodingWorkbenchMcpSelection(
 
 /**
  * Whether the browser may offer `agent` right now: a built-in the server lists, or a custom primary
- * agent (#3903 AC1) where the server's profile runs OpenCode's own agents, the one that offers
- * `plan`. Which custom agents exist is the run's own listing; the server confirms the one chosen.
+ * agent (#3903 AC1) from a native run's listing. The Windows Plan offer grants only the built-in.
  */
 export function isOfferedCodingWorkbenchAgent(
-  state: Pick<CodingWorkbenchRuntimeState, "runtimePreference" | "selectableAgents">,
+  state: Pick<
+    CodingWorkbenchRuntimeState,
+    "runtimePreference" | "selectableAgents" | "toolProfile"
+  >,
   agent: CodingWorkbenchAgent,
 ): boolean {
   const offered = offeredCodingWorkbenchAgents(state);
   if (isCodingWorkbenchBuiltInAgent(agent)) return offered.includes(agent);
-  return isCodingWorkbenchAgent(agent) && offered.includes("plan");
+  return (
+    state.toolProfile === "native" && isCodingWorkbenchAgent(agent) && offered.includes("plan")
+  );
 }
 
 // The selection never outlives its offer: whatever narrows the offer returns it to the default.
@@ -835,7 +943,7 @@ function terminalSnapshotFromEvents(
     if (latest === undefined || event.revision >= latest.revision) latest = event;
   }
   if (latest === undefined) return null;
-  const terminal = {
+  return {
     ...current,
     state: latest.state,
     revision: latest.revision,
@@ -844,8 +952,6 @@ function terminalSnapshotFromEvents(
     failureCode: latest.failureCode,
     pendingPermission: undefined,
   };
-  delete terminal.recoveryAcknowledged;
-  return terminal;
 }
 
 function acceptEvents(
@@ -880,6 +986,10 @@ const runtimeActionHandlers = {
         confirmedSourceAdmitted: false,
       }),
     ),
+  "tool-check-started": (state, action): CodingWorkbenchRuntimeState => ({
+    ...state,
+    checkingToolsFor: action.modelId,
+  }),
   "select-reasoning-effort": (state, action): CodingWorkbenchRuntimeState => ({
     ...state,
     reasoningEffort: action.effort,
@@ -916,7 +1026,7 @@ const runtimeActionHandlers = {
           runtime: ready(action.readiness),
           selectableAgents: action.readiness.selectableAgents,
           toolProfile: action.readiness.toolProfile ?? null,
-          podTools: action.readiness.podTools ?? false,
+          podTools: reportedPodTools(action.readiness),
           configuredMcpSelection: action.readiness.runtimeAvailable
             ? (action.readiness.configuredMcpSelection ?? "implicit")
             : "pending",
@@ -958,6 +1068,16 @@ const runtimeActionHandlers = {
         error: null,
       },
     }),
+  "mutation-unprotected": (state, action): CodingWorkbenchRuntimeState => {
+    if (state.mutation.status !== "pending" || state.mutation.requestId !== action.requestId)
+      return state;
+    const { unprotectedReason: _answered, ...mutation } = state.mutation;
+    return {
+      ...state,
+      mutation:
+        action.reason === undefined ? mutation : { ...mutation, unprotectedReason: action.reason },
+    };
+  },
   "mutation-complete": (state, action): CodingWorkbenchRuntimeState =>
     projectReadiness({
       ...state,
@@ -969,7 +1089,7 @@ const runtimeActionHandlers = {
   // A refusal belongs to the session it was given under; a new session shows the present instead.
   "session-renewed": (state): CodingWorkbenchRuntimeState => withoutMutationError(state),
   // Leaving a task ends the alert of its refused start, never the failure of a run that is still
-  // live (a failed stop, approval or recovery acknowledgement): that failure still applies (U-42).
+  // live (a failed stop or approval): that failure still applies (U-42).
   "refusal-dismissed": (state): CodingWorkbenchRuntimeState =>
     failedAgainstLiveRun(state) ? state : withoutMutationError(state),
   // The person left the task whose Start is still in flight: the Start stays pending (a second one

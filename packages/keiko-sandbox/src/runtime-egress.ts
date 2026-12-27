@@ -54,12 +54,8 @@ export interface LongLivedRuntimeSandboxAttestation {
   readonly proxyIdentityDigest?: string | undefined;
   readonly caIdentityDigest?: string | undefined;
   readonly noProxyIdentityDigest?: string | undefined;
-  /**
-   * #4931 (ADR-0043 D21): present when the planned backend could not start and the tree runs as a
-   * plain process. The policy above is then applied only through the runtime's environment and
-   * Keiko's own controls; the operating system enforces none of it.
-   */
-  readonly isolation?: "process-guard-unavailable" | undefined;
+  /** A launch plan must never present an observed fallback as enforcing. */
+  readonly isolation?: undefined;
 }
 
 export type LongLivedRuntimeSandboxDecision =
@@ -170,7 +166,7 @@ function optionalAttestationFieldsValid(
 ): boolean {
   return (
     isOptionalDirectEgress(value.directEgress) &&
-    (value.isolation === undefined || value.isolation === "process-guard-unavailable") &&
+    value.isolation === undefined &&
     optionalStrings.every(isOptionalString)
   );
 }

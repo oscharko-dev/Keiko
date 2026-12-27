@@ -11,6 +11,10 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { UpdatePreflightReport } from "@/lib/types";
 import { hasStartupUpdateSignal, startupUpdateNoticeKind } from "./update-copy";
 import noticeStyles from "./UpdateStartupNotice.module.css";
+import { Icons } from "../Icons";
+
+const InfoIcon = Icons.info;
+const WarningIcon = Icons.warning;
 
 const NoticeContent = dynamic(
   () =>
@@ -37,12 +41,19 @@ function NoticeLoadFailure({
   return (
     <output
       className={`update-notice ${noticeStyles.cmpNotice}`}
+      data-severity={report.severity === "critical" ? "critical" : "normal"}
       aria-label={t("window.type.updates.title")}
     >
-      <span className="update-notice-body">
+      <span
+        className={`update-notice-icon ${noticeStyles.cmpNoticeIcon} ${noticeStyles.cmpNoticeText}`}
+        aria-hidden="true"
+      >
+        {report.severity === "critical" ? <WarningIcon size={17} /> : <InfoIcon size={17} />}
+      </span>
+      <span className={`update-notice-body ${noticeStyles.cmpNoticeBody}`}>
         <span className={noticeStyles.cmpNoticeText}>{t("updates.notice.loadFailed")}</span>
       </span>
-      <span className="update-notice-actions">
+      <span className={`update-notice-actions ${noticeStyles.cmpNoticeActions}`}>
         <button
           type="button"
           className={`update-notice-primary ${noticeStyles.cmpNoticeAction}`}

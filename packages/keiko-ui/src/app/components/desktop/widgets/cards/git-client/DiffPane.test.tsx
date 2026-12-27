@@ -2,7 +2,7 @@
 // Covers the staged/worktree scope toggle and the empty / loading / error / truncated / binary /
 // no-diff states the issue requires the diff surface to represent clearly.
 
-import { ApiError } from "@/lib/api";
+import { ApiError, fetchGitStructuredDiff } from "@/lib/api";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
@@ -138,6 +138,8 @@ function renderPane(props: Partial<Parameters<typeof DiffPane>[0]> = {}): {
 }
 
 afterEach(() => {
+  resetClientDiagnosticWriter();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -164,10 +166,17 @@ describe("DiffPane — states", () => {
       .mockRejectedValueOnce(new ApiError("GIT_READ_TIMEOUT", "server detail", 504))
       .mockResolvedValueOnce(makeDiffResponse());
     renderPane({ client: makeSeam({ getStructuredDiff }) });
-    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      (await screen.findByText("Git took too long, so Keiko stopped.")).closest("output"),
+    ).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Retry/ }));
     expect(await screen.findByText("No diff content for this change.")).toBeInTheDocument();
-    expect(getStructuredDiff.mock.calls[1]).toEqual(getStructuredDiff.mock.calls[0]);
+    // The retry asks for the same diff and sends its own id with the request.
+    expect(getStructuredDiff.mock.calls[1]).toEqual([
+      ...(getStructuredDiff.mock.calls[0] ?? []),
+      undefined,
+      expect.any(String),
+    ]);
   });
 
   it("shows an error state when the diff request rejects", async () => {
@@ -179,6 +188,76 @@ describe("DiffPane — states", () => {
       }),
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("diff failed");
+  });
+
+  // FU-1222-06.3 and FU-1222-02.3: a rejected diff read can be repeated without losing the focus.
+  it("offers Retry after a rejected diff read and keeps it focused while reading", async () => {
+    const getStructuredDiff = vi
+      .fn<GitClientSeam["getStructuredDiff"]>()
+      .mockRejectedValueOnce(new Error("diff failed"))
+      .mockImplementation(() => new Promise(() => undefined));
+    renderPane({ client: makeSeam({ getStructuredDiff }) });
+    const retry = await screen.findByRole("button", { name: "Retry: Compare changes" });
+    retry.focus();
+
+    fireEvent.click(retry);
+
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent("diff failed");
+    fireEvent.click(retry);
+    expect(getStructuredDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { marked: true, outcome: "retry-failed", shown: "This diff is unavailable" },
+    {
+      marked: false,
+      outcome: "retry-recovered",
+      shown: "No diff content for this change.",
+    },
+  ])("records a repeated diff marked unavailable: $marked as $outcome", async (example) => {
+    const recorded = vi.fn();
+    setClientDiagnosticWriter(recorded);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(makeDiffResponse(), {
+          headers: example.marked ? { "X-Keiko-Git-Read-Unavailable": "1" } : {},
+        }),
+      ),
+    );
+    const getStructuredDiff = vi
+      .fn<GitClientSeam["getStructuredDiff"]>()
+      .mockRejectedValueOnce(new Error("diff failed"))
+      .mockImplementation(fetchGitStructuredDiff);
+    renderPane({ client: makeSeam({ getStructuredDiff }) });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry: Compare changes" }));
+
+    expect(await screen.findByText(example.shown)).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Retry: Compare changes" })).toHaveLength(
+      example.marked ? 1 : 0,
+    );
+    expect(recorded).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        gitClientOperation: { operation: "diff-read", outcome: example.outcome },
+      }),
+    );
+    if (example.marked) {
+      const again = screen.getByRole("button", { name: "Retry: Compare changes" });
+      getStructuredDiff.mockReturnValueOnce(new Promise(() => undefined));
+      again.focus();
+      fireEvent.click(again);
+      expect(again).toHaveFocus();
+      expect(again).toHaveAttribute("aria-busy", "true");
+      const notice = screen.getByText(example.shown).closest("section");
+      expect(notice).toHaveTextContent("This repository cannot be read at the moment.");
+      // Nothing failed, so it is not red (design-system/git-window.html#reads).
+      expect(notice).toHaveAttribute("data-tone", "info");
+      expect(screen.getByText(example.shown).closest("output")).not.toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
   });
 
   it("shows the no-diff state for an empty diff", async () => {

@@ -12,9 +12,12 @@ import type {
   JiraReportDeviation,
   JiraReportIssue,
 } from "./jira-report-types.js";
+import type { JiraReportEstimateScreens } from "./jira-report-estimate.js";
 import type { JiraMutationRequest } from "./jira-managed-mutation-metadata.js";
+import { jiraReportSprintTrace, type JiraReportSprintPlan } from "./jira-report-sprints.js";
 
 /** Everything the parser needs from the instance and the request; derived once per report. */
+
 export interface JiraReportFieldPlan {
   /** Custom fields that may name the issue's parent: discovered by schema shape or caller-named. */
   readonly parentFieldIds: readonly string[];
@@ -42,10 +45,17 @@ export interface JiraReportFieldPlan {
    * has no estimate, not a field Jira withheld.
    */
   readonly estimateNotApplicableTypes: ReadonlySet<string>;
+  readonly estimateScreens: JiraReportEstimateScreens;
+  /** Per project: whether Jira delivers the estimate field, seen on a hit or asked once. */
+  readonly estimateDelivery: Map<string, boolean>;
+  /** Project and type pairs whose hits have carried the estimate field. */
+  readonly estimateCarriers: Set<string>;
   readonly requirementIds: ReadonlySet<string>;
   readonly requiredByType: ReadonlyMap<string, readonly string[]>;
   readonly checker: JiraReportComplianceChecker | undefined;
   readonly includeDescription: boolean;
+  /** Set for a sprint history report: the search then also reads each issue's change history. */
+  readonly sprint?: JiraReportSprintPlan;
 }
 
 /** One discovered field's claim that an issue has the given parent. */
@@ -147,18 +157,39 @@ function linkedKeysOf(fields: Record<string, unknown>): readonly string[] {
   }
   return [...keys].sort(compareCodePoints);
 }
+/** The project an issue key names. */
+export function jiraReportProjectOf(key: string): string {
+  return key.slice(0, key.lastIndexOf("-"));
+}
+/** A field's context is per project and issue type, so that pair is what a carrying hit vouches for. */
+export function jiraReportCarrierOf(key: string, typeId: unknown): string {
+  return `${jiraReportProjectOf(key)}/${String(typeId)}`;
+}
+/**
+ * Jira omits a field from every hit of a type outside the field's context (by default Story Points
+ * on a Bug or Task), whether or not a create screen lists it: that issue has no estimate. A value is
+ * hidden where the type's screen lists the field, the metadata read failed or a hit of the same
+ * project and type has carried it. Otherwise a type the metadata says lacks it does not have it,
+ * and any other omission is hidden unless Jira delivers the field in the issue's project.
+ */
+function omissionHidesValue(plan: JiraReportFieldPlan, typeId: string, key: string): boolean {
+  const { failed, types } = plan.estimateScreens;
+  if (failed || types.has(typeId)) return true;
+  if (plan.estimateCarriers.has(jiraReportCarrierOf(key, typeId))) return true;
+  if (plan.estimateNotApplicableTypes.has(typeId)) return false;
+  return plan.estimateDelivery.get(jiraReportProjectOf(key)) !== true;
+}
 function estimateOf(
   fields: Record<string, unknown>,
   plan: JiraReportFieldPlan,
   typeId: string,
+  key: string,
 ): number | undefined {
   // An explicit null is unestimated; a requested field Jira withholds is unreadable evidence. A
   // field the issue's type does not have at all is neither: that issue is simply unestimated.
   if (plan.estimateFieldId === undefined) return undefined;
-  if (!Object.hasOwn(fields, plan.estimateFieldId)) {
-    if (plan.estimateNotApplicableTypes.has(typeId)) return undefined;
+  if (!Object.hasOwn(fields, plan.estimateFieldId) && omissionHidesValue(plan, typeId, key))
     plan.omittedFields.add(plan.estimateFieldId);
-  }
   const value = fields[plan.estimateFieldId];
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -221,6 +252,29 @@ function requiredDeviations(
 function assignedOf(fields: Record<string, unknown>, plan: JiraReportFieldPlan): boolean {
   if (!Object.hasOwn(fields, "assignee")) plan.omittedFields.add("assignee");
   return fields.assignee !== null && fields.assignee !== undefined;
+}
+function assigneeOf(fields: Record<string, unknown>): Pick<JiraReportIssue, "assignee"> {
+  const raw = asRecord(fields.assignee);
+  if (raw === undefined) return {};
+  // An account Jira names without any handle is still somebody: never counted as unassigned.
+  const id = stringOf(raw.name, 255) ?? stringOf(raw.key, 255) ?? stringOf(raw.accountId, 255);
+  if (id === undefined) {
+    const name = stringOf(raw.displayName, 255) ?? "(name not stated)";
+    return { assignee: { id: `?${name}`, name } };
+  }
+  return { assignee: { id, name: stringOf(raw.displayName, 255) ?? id } };
+}
+/** Absent, null or unusable: not stated. A time the account may not see is never read as zero. */
+function secondsOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+function timeOf(fields: Record<string, unknown>): Pick<JiraReportIssue, "remaining" | "spent"> {
+  const remaining = secondsOf(fields.timeestimate);
+  const spent = secondsOf(fields.timespent);
+  return {
+    ...(remaining === undefined ? {} : { remaining }),
+    ...(spent === undefined ? {} : { spent }),
+  };
 }
 async function checkerDeviations(
   facts: Parameters<JiraReportComplianceChecker["check"]>[0],
@@ -369,6 +423,15 @@ function identityOf(value: unknown): IssueIdentity | undefined {
   return { key, fields, typeName: type.name, typeId: type.id, subtask: type.subtask };
 }
 
+function sprintTraceOf(
+  value: unknown,
+  plan: JiraReportFieldPlan,
+): Pick<JiraReportIssue, "sprintTrace"> {
+  return plan.sprint === undefined
+    ? {}
+    : { sprintTrace: jiraReportSprintTrace(value, plan.sprint) };
+}
+
 /** Project one Jira search hit onto the compact record. A hit without key and type is refused. */
 export async function parseJiraReportIssue(
   value: unknown,
@@ -378,7 +441,7 @@ export async function parseJiraReportIssue(
   const identity = identityOf(value);
   if (identity === undefined) return undefined;
   const { key, fields, typeName, typeId, subtask } = identity;
-  const estimate = estimateOf(fields, plan, typeId);
+  const estimate = estimateOf(fields, plan, typeId, key);
   if (unusableEstimate(fields, plan.estimateFieldId, estimate)) return undefined;
   const status = reference(fields.status);
   const statusCategory = category(status);
@@ -397,6 +460,8 @@ export async function parseJiraReportIssue(
     parentKey: parentKeyOf(key, fields, plan),
     linkedKeys: linkedKeysOf(fields),
     assigned: assignedOf(fields, plan),
+    ...assigneeOf(fields),
+    ...timeOf(fields),
     dueDate: stringOf(fields.duedate, 32),
     estimate,
     ...(notCarried(fields, plan, typeId) ? { estimateNotCarried: true as const } : {}),
@@ -409,6 +474,7 @@ export async function parseJiraReportIssue(
     requiredJudged: (plan.requiredByType.get(typeId)?.length ?? 0) > 0,
     requirementIds: referencedRequirements(summary, labels, fields, plan),
     labels,
+    ...sprintTraceOf(value, plan),
   };
   return { issue, checkerUnavailable };
 }

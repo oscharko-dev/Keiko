@@ -234,6 +234,48 @@ it("counts how many of the person's messages state a word, across chats, from th
   expect(after.documentsStating("für")).toBe(1);
 });
 
+// #4842: the word index also holds attached documents, which are not how the person writes.
+it("counts only what the person typed, not the text of an attached document", () => {
+  const { store, chatId } = fixture();
+  const attached = (content: string, text: string, timestamp: number): NewChatMessage => ({
+    ...message(chatId, "user", content, timestamp),
+    documentContext: [
+      {
+        id: `report-${String(timestamp)}`,
+        displayName: "report.txt",
+        mimeType: "text/plain",
+        sizeBytes: text.length,
+        extractedBytes: text.length,
+        truncated: false,
+        text,
+      },
+    ],
+  });
+  store.createMessage(attached("Please summarise this", "Quarterly liability report", 1));
+  store.createMessage(attached("Is the liability clear?", "Quarterly liability report", 2));
+  store.createMessage(message(chatId, "user", "What is a liability?", 3));
+
+  const counts = store.messageWordCounts();
+
+  expect(counts.documentsStating("liability")).toBe(2);
+  expect(counts.documentsStating("quarterly")).toBe(0);
+  expect(counts.documentsStating("summarise")).toBe(1);
+});
+
+it("counts a word written with combining marks as the whole word", () => {
+  const { store, chatId } = fixture();
+  store.createMessage(message(chatId, "user", "नमस्ते दुनिया", 1));
+  store.createMessage(message(chatId, "user", "नमस्ता कहो", 2));
+  store.createMessage(message(chatId, "user", "การค้นหา ภาษาไทย", 3));
+
+  const counts = store.messageWordCounts();
+
+  expect(counts.documentsStating("नमस्ते")).toBe(1);
+  expect(counts.documentsStating("नमस्त")).toBe(0);
+  expect(counts.documentsStating("การค้นหา")).toBe(1);
+  expect(counts.documentsStating("ค้นหา")).toBe(0);
+});
+
 it("counts a word that is not one run of letters and digits as unseen, never as a query", () => {
   const { store, chatId } = fixture();
   store.createMessage(message(chatId, "user", "needle OR haystack", 1));

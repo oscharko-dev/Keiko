@@ -291,6 +291,8 @@ function observedBody(
   attempt: ReadAttempt & { readonly view: View },
   { status, body }: Awaited<ReturnType<typeof readGitStatus>>,
 ): ManagedMcpToolResult {
+  // A read that ran out of time is answered with 504, or as unavailable with that reason.
+  if (status === 504 || ranOutOfTime(body)) return gitReadResult(attempt, "timed-out");
   if (status !== 200 || body === undefined || unavailable(body))
     return gitReadResult(attempt, "unavailable");
   const content = readBodyProjection(attempt.view, body);
@@ -319,6 +321,8 @@ async function observeAdmitted(
     activityLog: deps.activityLog,
     abortSignal: signal,
     timeoutMs: MAX_DURATION_MS,
+    // A whole-read deadline also refuses the part a timed-out Git wrote before it closed.
+    readDeadlineMs: MAX_DURATION_MS,
     // Git's own output keeps the routes' bound: a branch or remote list longer than one answer is
     // shortened by the answer's projection, not ended as unavailable when Git is stopped mid-list.
     maxDiffBytes: 16_000,
@@ -477,6 +481,10 @@ function unavailable(value: unknown): boolean {
   return (
     value !== null && typeof value === "object" && "available" in value && value.available === false
   );
+}
+
+function ranOutOfTime(value: unknown): boolean {
+  return unavailable(value) && (value as { readonly reason?: unknown }).reason === "timeout";
 }
 
 let descriptor: ToolDescriptor | undefined;

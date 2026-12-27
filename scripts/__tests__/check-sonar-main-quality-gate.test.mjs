@@ -26,7 +26,7 @@ const newMeasures = {
   new_security_hotspots_reviewed: 100,
   new_violations: 0,
 };
-const overallMeasures = { security_hotspots: 0, security_hotspots_reviewed: 100 };
+const overallMeasures = { security_hotspots: 0, security_hotspots_reviewed: 100, violations: 0 };
 const customGate = {
   conditions: KEIKO_GATE_CONDITIONS,
   id: Number(KEIKO_GATE_ID),
@@ -96,6 +96,47 @@ describe("Sonar main-branch quality gate", () => {
       path.includes("issues/search") ? { total: null } : passingLoad(path);
     await expect(runSonarMainGate({ headSha, load })).rejects.toThrow(
       "SonarCloud issue total is missing",
+    );
+  });
+
+  // The real case of 2026-12-24: old files read for the first time. New code is clean, `dev` is not.
+  it.each([
+    ["the issue list", { total: 27 }, 0],
+    ["the stored count, while the list is still filling", { total: 0 }, 27],
+  ])("is red when %s shows an open issue outside the new code", async (_name, listed, stored) => {
+    const load = async (path) => {
+      if (path.includes("issues/search")) {
+        return path.includes("sinceLeakPeriod") ? { total: 0 } : listed;
+      }
+      if (path.includes("metricKeys=security_hotspots")) {
+        return measurePayload({ ...overallMeasures, violations: stored }, false);
+      }
+      return passingLoad(path);
+    };
+    await expect(runSonarMainGate({ headSha, load })).rejects.toThrow(
+      "dev has 27 open issues in the whole project, not 0.",
+    );
+  });
+
+  it("fails closed when the whole-project count is missing", async () => {
+    const load = async (path) => {
+      if (path.includes("issues/search") && !path.includes("sinceLeakPeriod")) return {};
+      return passingLoad(path);
+    };
+    await expect(runSonarMainGate({ headSha, load })).rejects.toThrow(
+      "whole-project issue count is missing",
+    );
+  });
+
+  it("fails closed when the stored whole-project count is missing", async () => {
+    const { violations, ...stored } = overallMeasures;
+    expect(violations).toBeDefined();
+    const load = async (path) =>
+      path.includes("metricKeys=security_hotspots")
+        ? measurePayload(stored, false)
+        : passingLoad(path);
+    await expect(runSonarMainGate({ headSha, load })).rejects.toThrow(
+      "whole-project issue count is missing",
     );
   });
 

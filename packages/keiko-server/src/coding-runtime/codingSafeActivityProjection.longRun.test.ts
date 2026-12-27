@@ -2,7 +2,7 @@
 // evicted the earliest model output of every ordinary run of more than 16 steps ("Activity
 // truncated."). The count caps now sit far above what the byte bounds admit; the byte bounds are
 // the memory guard, and a bound that is really reached still shows the truncation notice.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_MAX_MESSAGES_PER_TURN,
   CODING_SAFE_ACTIVITY_MAX_TOOLS_PER_TURN,
@@ -13,6 +13,7 @@ import {
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   createCodingSafeActivityProjection,
+  type CodingSafeActivityContent,
   type CodingSafeActivitySignal,
 } from "./codingSafeActivityProjection.js";
 
@@ -338,5 +339,24 @@ describe("a long run's activity within the byte bounds", () => {
     expect(feed.turns[0]?.messages.at(-1)?.messageId).toBe("msg_step_599");
     expect(feed.turns[0]?.tools.at(-1)?.state).toBe("running");
     expect(validateCodingSafeActivityFeed(feed).ok).toBe(true);
+  });
+
+  it("copies no feed while nobody reads, and a later reader gets only what is new", () => {
+    const { projection } = open();
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    runSteps(projection, 3);
+    expect(clone).not.toHaveBeenCalled();
+    clone.mockRestore();
+    const updates: (CodingSafeActivityContent | null)[] = [];
+    projection.subscribeContent((content) => updates.push(content));
+    projection.ingest(RUN_ID, {
+      kind: "text",
+      messageId: "msg_step_2",
+      text: " More.",
+      occurredAt: "2026-07-18T17:00:00.001Z",
+    });
+    expect(updates.at(-1)).toMatchObject({
+      textDeltas: [{ messageId: "msg_step_2", offset: "Step 2 done.".length, text: " More." }],
+    });
   });
 });

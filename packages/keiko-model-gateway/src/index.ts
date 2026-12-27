@@ -12,7 +12,7 @@
 // routing invariant is preserved.
 
 export { KEIKO_MODEL_GATEWAY_VERSION } from "./version.js";
-export { ReasoningHistoryUnavailableError } from "./reasoning-history.js";
+export type { ReasoningDemandStore } from "./reasoning-history.js";
 // The one projection every tool definition passes on its way to an OpenAI-compatible provider.
 
 export type {
@@ -41,6 +41,7 @@ export type {
   RealtimeAuthMode,
   NormalizedResponse,
   NormalizedToolCall,
+  HostCertificate,
   OutboundHttpEgressConfig,
   ProviderAdapter,
   ResponseFormat,
@@ -137,6 +138,7 @@ export {
   normalizeApiKeyHeaderName,
   parseGatewayConfig,
   resolveOutboundHttpEgressConfig,
+  withHostCertificates,
   resolvePrDescriptionBrandingFromConfig,
   toolCallingConfigurationFingerprint,
   toSafeObject,
@@ -316,8 +318,10 @@ export {
   MalformedToolCallError,
   ModelRefusalError,
   ProviderError,
+  ProviderOutputExhaustedError,
   RateLimitError,
   TimeoutError,
+  CallerDeadlineError,
   TransportError,
   UnknownModelError,
   type ErrorCode,
@@ -354,8 +358,13 @@ export type {
 export * as PromptEnhancer from "./promptEnhancer/index.js";
 export * as PrDescription from "./prDescription/index.js";
 
-export { createGatewayToolCatalogBridge, GatewayToolCatalogError } from "./toolCatalogBridge.js";
-export { ProviderResponseInvalidError, ResponseRedactionError } from "./openai-adapter.js";
+export {
+  createGatewayToolCatalogBridge,
+  GatewayToolCatalogError,
+  toolCallCorrector,
+} from "./toolCatalogBridge.js";
+export { ProviderResponseInvalidError } from "@oscharko-dev/keiko-security/errors/gateway";
+export { ResponseRedactionError } from "./openai-adapter.js";
 export type { GatewayToolCatalogBridge } from "./toolCatalogBridge.js";
 
 export { cancellableDelay } from "./resilience.js";

@@ -49,6 +49,7 @@ describe("repository items through the production dev-lane helper", () => {
       });
       expect(discovery.outcome).toBe("activated");
       if (discovery.outcome !== "activated") return;
+      if (!discovery.runtime.secureRead) throw new Error("Missing required reader");
       expect(discovery.runtime.secureRead.artifact.nativeProtocol).toBe("KSR3/KSS3");
 
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-dev-lane-items-")));

@@ -57,11 +57,13 @@ export function codingSafeActivityContentSource(
         subscribeContent: (listener) =>
           projection.subscribeContent((content) => {
             listener(present(content));
-          }),
+          }, listener),
         answerPageFor: ({ runId, ...request }) =>
           request.part === "reasoning" && !visible() ? null : projection.answerPage(runId, request),
         toolDetailFor: ({ runId, callId }) =>
           presentToolDetail(projection.toolDetail(runId, callId), secrets()),
+        sentPictureFor: ({ runId, messageId, index }) =>
+          projection.sentPicture(runId, messageId, index),
       };
 }
 

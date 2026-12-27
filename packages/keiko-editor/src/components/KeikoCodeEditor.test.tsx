@@ -17,6 +17,7 @@ import type {
 } from "../index.js";
 import { KeikoCodeEditor, countLines } from "./KeikoCodeEditor.js";
 import { MONACO_BUILTIN_ACTION_IDS } from "./command-actions.js";
+import { createFileModel } from "../index.js";
 import { baseProps, buildBuffer, buildFileModel, dirtyFileModel } from "./test-harness.js";
 import type { KeikoCodeEditorProps } from "./types.js";
 
@@ -32,6 +33,9 @@ interface CapturedEditor {
     empty: boolean;
   }) => void;
   runSaveAction: () => void;
+  /** A key press: the model changes and reports it, and the host has not re-rendered yet. */
+  typeAheadOfHost: (text: string) => void;
+  modelText: () => string;
   runAction: (id: string, editor: unknown) => void;
   actionLookups: () => readonly string[];
   formatRuns: () => number;
@@ -143,10 +147,12 @@ vi.mock("@monaco-editor/react", () => {
     isEmpty: () => boolean;
   }
   interface MockProps {
+    defaultValue?: string;
     value?: string;
     language?: string;
     options?: { ariaLabel?: string; readOnly?: boolean } & Record<string, unknown>;
     keepCurrentModel?: boolean;
+    wrapperProps?: Record<string, string>;
     onChange?: (value: string | undefined) => void;
     onMount?: (editor: unknown, monaco: unknown) => void;
   }
@@ -441,6 +447,12 @@ vi.mock("@monaco-editor/react", () => {
       runSaveAction: (): void => {
         s.saveRun();
       },
+      modelText: (): string => s.modelText,
+      typeAheadOfHost: (text): void => {
+        s.modelText = text;
+        s.modelVersion += 1;
+        s.onChange?.(text);
+      },
       runAction: (id, editor): void => {
         const run = s.actionRuns.get(id);
         if (run === undefined) throw new Error(`missing editor action ${id}`);
@@ -493,7 +505,9 @@ vi.mock("@monaco-editor/react", () => {
     captured.language = props.language ?? null;
     captured.options = props.options ?? null;
     captured.keepCurrentModel = props.keepCurrentModel ?? null;
-    if (!state.mounted) state.modelText = props.value ?? "";
+    if (!state.mounted) state.modelText = props.defaultValue ?? "";
+    // The library writes a controlled `value` back into the model whenever the two differ.
+    if (props.value !== undefined) state.modelText = props.value;
     state.modelLanguage = props.language ?? "plaintext";
     state.onChange = props.onChange ?? null;
     scheduleMountOnce(state, props.onMount);
@@ -508,11 +522,12 @@ vi.mock("@monaco-editor/react", () => {
         ref={(node): void => {
           props.state.container.current = node;
         }}
+        {...props.editorProps.wrapperProps}
       >
         <textarea
           aria-label={props.editorProps.options?.ariaLabel ?? "Editor"}
           readOnly={props.editorProps.options?.readOnly ?? false}
-          value={props.editorProps.value ?? ""}
+          value={props.state.modelText}
           onChange={(event): void => {
             props.editorProps.onChange?.(event.target.value);
           }}
@@ -556,6 +571,15 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+
+describe("KeikoCodeEditor host mark", () => {
+  it("marks the element that holds Monaco", async () => {
+    render(<KeikoCodeEditor {...baseProps()} />);
+    const textbox = await screen.findByRole("textbox");
+
+    expect(textbox.closest("[data-code-editor]")).not.toBeNull();
+  });
 });
 
 describe("KeikoCodeEditor — controlled editing", () => {
@@ -963,6 +987,122 @@ describe("KeikoCodeEditor — save command", () => {
     expect(request.content.text).toBe("const a = 2;\n");
     expect(request.content.sizeBytes).toBe(new TextEncoder().encode("const a = 2;\n").length);
     expect(request.expectedSavedVersion).toBe(fileModel.savedVersion);
+  });
+
+  it("saves what is on screen when the host's buffer has not caught up with the last key", async () => {
+    // Cmd/Ctrl+S can land between a key press and the host's re-render. Saving the buffer of the
+    // last render wrote one letter less than the screen showed and then called that saved.
+    const onSaveRequested = vi.fn();
+    render(<KeikoCodeEditor {...baseProps({ onSaveRequested, fileModel: buildFileModel() })} />);
+    await flushMount();
+    captured.editor?.typeAheadOfHost("const a = 12;\n");
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe("const a = 12;\n");
+    expect(request.content.sizeBytes).toBe(new TextEncoder().encode("const a = 12;\n").length);
+  });
+
+  it("goes back to the host's buffer once that has moved on from the last key", async () => {
+    const onSaveRequested = vi.fn();
+    const fileModel = buildFileModel();
+    const props = { onSaveRequested, fileModel };
+    const { rerender } = render(<KeikoCodeEditor {...baseProps(props)} />);
+    await flushMount();
+    captured.editor?.typeAheadOfHost("const a = 12;\n");
+    rerender(
+      <KeikoCodeEditor
+        {...baseProps({ ...props, buffer: buildBuffer({ text: "const b = 3;\n" }) })}
+      />,
+    );
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe("const b = 3;\n");
+  });
+
+  it("never writes a render that is older than the last key press back into the editor", async () => {
+    const fileModel = buildFileModel();
+    const { rerender } = render(<KeikoCodeEditor {...baseProps({ fileModel })} />);
+    await flushMount();
+    captured.editor?.typeAheadOfHost("const a = 12;\n");
+    captured.editor?.typeAheadOfHost("const a = 123;\n");
+    rerender(
+      <KeikoCodeEditor
+        {...baseProps({ fileModel, buffer: buildBuffer({ text: "const a = 12;\n" }) })}
+      />,
+    );
+    expect(captured.editor?.modelText()).toBe("const a = 123;\n");
+    // A text the person never typed is the host's own change, and it is applied.
+    rerender(
+      <KeikoCodeEditor
+        {...baseProps({ fileModel, buffer: buildBuffer({ text: "const b = 3;\n" }) })}
+      />,
+    );
+    expect(captured.editor?.modelText()).toBe("const b = 3;\n");
+  });
+
+  it("applies a later host change after two key presses cancelled out unrendered", async () => {
+    const fileModel = buildFileModel();
+    const onSaveRequested = vi.fn();
+    const props = { fileModel, onSaveRequested };
+    const { rerender } = render(<KeikoCodeEditor {...baseProps(props)} />);
+    await flushMount();
+    captured.editor?.typeAheadOfHost("const a = 12;\n");
+    captured.editor?.typeAheadOfHost("const a = 1;\n");
+    rerender(<KeikoCodeEditor {...baseProps(props)} />);
+    rerender(
+      <KeikoCodeEditor
+        {...baseProps({ ...props, buffer: buildBuffer({ text: "const a = 12;\n" }) })}
+      />,
+    );
+    expect(captured.editor?.modelText()).toBe("const a = 12;\n");
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe("const a = 12;\n");
+  });
+
+  it("forgets what was typed once another document is shown", async () => {
+    // Both documents hold the same text, and the model of the second one is behind its buffer.
+    const onSaveRequested = vi.fn();
+    const props = { onSaveRequested, fileModel: buildFileModel() };
+    const { rerender } = render(<KeikoCodeEditor {...baseProps(props)} />);
+    await flushMount();
+    rerender(<KeikoCodeEditor {...baseProps(props)} />);
+    captured.editor?.typeAheadOfHost("const a = 12;\n");
+    const other = createFileModel(
+      { uri: "keiko://doc/b", language: "typescript", version: 1 },
+      { readOnly: false },
+    );
+    rerender(
+      <KeikoCodeEditor {...baseProps({ ...props, fileModel: other, buffer: buildBuffer() })} />,
+    );
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe("const a = 1;\n");
+    expect(captured.editor?.modelText()).toBe("const a = 1;\n");
+  });
+
+  it("saves a host edit that arrives together with another document", async () => {
+    const onSaveRequested = vi.fn();
+    const props = { onSaveRequested, fileModel: buildFileModel() };
+    const { rerender } = render(<KeikoCodeEditor {...baseProps(props)} />);
+    await flushMount();
+    const other = createFileModel(
+      { uri: "keiko://doc/b", language: "typescript", version: 1 },
+      { readOnly: false },
+    );
+    const text = "const renamed = 1;\n";
+    rerender(
+      <KeikoCodeEditor
+        {...baseProps({
+          ...props,
+          fileModel: other,
+          hostEditRequest: { id: "switch-1", text, origin: "applied-patch" },
+        })}
+      />,
+    );
+    captured.editor?.runSaveAction();
+    const request = onSaveRequested.mock.calls.at(-1)?.[0] as EditorSaveRequest;
+    expect(request.content.text).toBe(text);
   });
 
   it("does not save a read-only buffer", async () => {

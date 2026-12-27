@@ -55,7 +55,8 @@ describe("real outbound sockets use the normalized address policy", () => {
         res.setHeader("connection", "close");
         res.end("synthetic");
       });
-      const port = await listen(origin, "::");
+      // The IPv4 case needs no IPv6 stack on the machine; the other two connect over one.
+      const port = await listen(origin, host === "127.0.0.1" ? host : "::");
       const prepareHeaders = vi.fn(() => new Headers({ authorization: "Bearer synthetic-only" }));
       const response = await unloggedGatewayFetch(`http://${host}:${String(port)}/probe`, {
         timeoutMs: 1000,

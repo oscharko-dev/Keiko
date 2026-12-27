@@ -239,7 +239,8 @@ async function runOneQuery(
   const retrievalQuery = buildRetrievalQuery(query, query.text);
   const start = now();
   const result = await runLocalKnowledgeRetrieval(
-    { store, embeddingAdapter: adapter, vectorIndex },
+    // An offline evaluation embeds with its own scripted adapter; no central model exists.
+    { store, embeddingAdapter: adapter, vectorIndex, centralEmbeddingModel: undefined },
     retrievalQuery,
   );
   const references = transformReferences?.(result.references, query) ?? result.references;

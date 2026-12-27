@@ -797,3 +797,123 @@ describe("native OpenCode retry replay", () => {
     expect(first?.kind === "runtime-event" && Object.isFrozen(first.nativeRetry)).toBe(true);
   });
 });
+
+describe("CodingRuntimeEventHub once-per-run facts", () => {
+  const fact = (runId: string): CodingRuntimeEventHubInput => ({
+    ...status(runId, 1),
+    kind: "runtime-event",
+    eventKind: "native-agent-models-refused",
+    refusedAgentModelCount: 0,
+    replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+  });
+  const kinds = (hub: CodingRuntimeEventHub): readonly string[] => {
+    const replay = hub.replay("run-a");
+    if (!replay.ok) return [replay.reason];
+    return replay.events.map((event) =>
+      event.kind === "runtime-event" ? event.eventKind : event.state,
+    );
+  };
+
+  it("outlive ordinary frames, never a critical one", () => {
+    const hub = new CodingRuntimeEventHub({ maxEvents: 3 });
+    expect(hub.publish(fact("run-a")).ok).toBe(true);
+    for (let revision = 2; revision < 12; revision += 1) hub.publish(status("run-a", revision));
+    expect(kinds(hub)[0]).toBe("native-agent-models-refused");
+
+    expect(hub.publish(approval("run-a", 12)).ok).toBe(true);
+    expect(hub.publish(approval("run-a", 13)).ok).toBe(true);
+    expect(hub.publish(terminal("run-a", 14)).ok).toBe(true);
+    expect(kinds(hub)).not.toContain("native-agent-models-refused");
+  });
+
+  it("stay told after the run ended, until its row is pruned", () => {
+    const hub = new CodingRuntimeEventHub();
+    const refusedProjectAgents = [{ name: "bench", reason: "unsupported" }] as const;
+    hub.publish(fact("run-a"));
+    hub.publish({
+      ...status("run-a", 1),
+      kind: "runtime-event",
+      eventKind: "native-project-agents-refused",
+      refusedProjectAgents,
+    });
+    hub.publish(terminal("run-a", 2));
+
+    expect(kinds(hub)).not.toContain("native-project-agents-refused");
+    expect(hub.agentFactsOf("run-a")).toEqual({
+      refusedProjectAgents,
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
+    });
+    expect(hub.agentFactsOf("run-b")).toEqual({});
+    hub.deleteRuns(["run-a"]);
+    expect(hub.agentFactsOf("run-a")).toEqual({});
+  });
+
+  it("never let a reader resume across the gap behind them", () => {
+    const hub = new CodingRuntimeEventHub({ maxEvents: 3 });
+    hub.publish(fact("run-a"));
+    hub.publish(status("run-a", 2));
+    expect(hub.replay("run-a", "run-a:0")).toMatchObject({ ok: true, events: [{ sequence: 1 }] });
+
+    for (let revision = 3; revision < 8; revision += 1) hub.publish(status("run-a", revision));
+    // Retained now: the fact (0) and the frames 5 and 6. Nothing after frame 4 is missing.
+    for (const sequence of [0, 2, 3])
+      expect(hub.replay("run-a", `run-a:${String(sequence)}`)).toMatchObject({
+        ok: false,
+        reason: "cursor-evicted",
+      });
+    expect(hub.replay("run-a", "run-a:5")).toMatchObject({ ok: true, events: [{ sequence: 6 }] });
+  });
+
+  // Every cursor either resumes with all frames after it, or is refused: no silent gap.
+  function expectNoSilentGap(hub: CodingRuntimeEventHub, last: number): void {
+    for (let cursor = 0; cursor <= last; cursor += 1) {
+      const replay = hub.replay("run-a", `run-a:${String(cursor)}`);
+      if (!replay.ok) continue;
+      expect(replay.events.map((event) => event.sequence)).toEqual(
+        Array.from({ length: last - cursor }, (_, index) => cursor + 1 + index),
+      );
+    }
+    expect(hub.replay("run-a", `run-a:${String(last)}`)).toMatchObject({ ok: true, events: [] });
+  }
+
+  it.each(["demoted failure", "approval behind the fact", "second fact evicted"] as const)(
+    "leave no silent gap with other kept frames: %s",
+    (scenario) => {
+      const hub = new CodingRuntimeEventHub({ maxEvents: 6 });
+      let published = 0;
+      const publish = (input: CodingRuntimeEventHubInput): void => {
+        if (hub.publish(input).ok) published += 1;
+        expectNoSilentGap(hub, published - 1);
+      };
+      const ordinary = (count: number): void => {
+        for (let index = 0; index < count; index += 1) publish(status("run-a", 2));
+      };
+      const failure = (): void => {
+        if (hub.publishTurnFailure("run-a", "running", 2, "provider-failed").ok) published += 1;
+        expectNoSilentGap(hub, published - 1);
+      };
+      publish(fact("run-a"));
+      if (scenario === "second fact evicted") publish(fact("run-a"));
+      if (scenario === "approval behind the fact") publish(approval("run-a", 1));
+      ordinary(3);
+      if (scenario === "demoted failure") failure();
+      ordinary(9);
+      if (scenario === "demoted failure") failure();
+      for (let index = 0; index < 4; index += 1) publish(approval("run-a", 3));
+      ordinary(3);
+    },
+  );
+
+  it.each([
+    ["recovery", recovery],
+    ["terminal", terminal],
+  ] as const)("leave no silent gap when a %s frame clears the ordinary ones", (_name, last) => {
+    const hub = new CodingRuntimeEventHub();
+    hub.publish(approval("run-a", 1));
+    hub.publish(fact("run-a"));
+    hub.publish(status("run-a", 2));
+    hub.publish(last("run-a", 3));
+    expectNoSilentGap(hub, 3);
+    expect(hub.replay("run-a", "run-a:0")).toMatchObject({ ok: false, reason: "cursor-evicted" });
+  });
+});

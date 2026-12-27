@@ -1,6 +1,14 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { execPath, platform } from "node:process";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { DEFAULT_SANDBOX_POLICY, runCommand } from "@oscharko-dev/keiko-tools";
+import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
+import { detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
+import { verificationSweepHandler } from "../editor/verificationExecution.js";
 
 import {
   expectActivityLogProof,
@@ -9,6 +17,7 @@ import {
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import type { ProcessRecord, ProcessTable } from "@oscharko-dev/keiko-sandbox";
 import {
+  recordDescendantSweep,
   RuntimeDescendantTracker,
   sweepProvesEnd,
   tablesProveNoMember,
@@ -132,6 +141,75 @@ function line(event: ServerLogEvent | undefined): Readonly<Record<string, unknow
 }
 
 describe("macOS runtime descendants (#3899 AC2, #3901 AC3)", () => {
+  it.each(["lookup-failed", "attestation-failed", "attested", "fallback-attested"] as const)(
+    "keeps a closed %s Git decision separate from the sweep outcome",
+    (gitAdmission) => {
+      const activityLog = createBufferedServerLogSink();
+      recordDescendantSweep(
+        { activityLog, runId: RUN_ID },
+        {
+          outcome: "clean",
+          roundCount: 0,
+          checkCount: 1,
+          identityProofCount: 0,
+          memberCount: 0,
+          gitAdmission,
+        },
+        1,
+      );
+      expect(line(activityLog.events[0])).toMatchObject({
+        correlationId: RUN_ID,
+        outcome: "clean",
+        gitAdmission,
+      });
+    },
+  );
+
+  it.runIf(platform === "darwin")(
+    "persists Git admission on ordinary verification completion",
+    async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-step-")));
+      const sink = createBufferedServerLogSink();
+      try {
+        const result = await runCommand(
+          {
+            command: "node",
+            args: ["-e", "process.exit(0)"],
+            cwd: undefined,
+            timeoutMs: undefined,
+            signal: new AbortController().signal,
+          },
+          {
+            workspace: detectWorkspaceAt(root),
+            commandRules: [{ executable: "node" }],
+            policy: { ...DEFAULT_SANDBOX_POLICY, network: "none", filesystem: "execution-root" },
+            spawn: nodeSpawnFn,
+            processEnv: { PATH: `${dirname(execPath)}:/usr/bin:/bin` },
+            now: Date.now,
+            sandboxAvailability: {
+              seatbelt: true,
+              seatbeltDescendantOwner: true,
+              bubblewrap: false,
+              unshare: false,
+              docker: false,
+              podman: false,
+            },
+            onDescendantsSwept: verificationSweepHandler(sink, RUN_ID),
+          },
+        );
+        expect(result.exitCode).toBe(0);
+        expect(line(sink.events[0])).toMatchObject({
+          op: "coding-runtime.descendants.swept",
+          correlationId: RUN_ID,
+          outcome: "clean",
+          gitAdmission: "no-checkout",
+        });
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
   it("proves a clean end when the kernel's broadcast check reaches nothing, and signals nothing", async () => {
     const state = host([]);
     const membership = member(state);

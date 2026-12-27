@@ -67,6 +67,15 @@ export function startKnowledgeLogTimer(): () => number {
   return (): number => Math.round((performance.now() - startedAt) * 1000) / 1000;
 }
 
+const LOG_DIGEST_LENGTH = 16;
+
+// A truncated sha-256. 16 hex characters is 64 bits: collision-free across every capsule and
+// document a single log file can hold, short enough to read at the start of a line, and — being
+// a one-way digest of the whole value — carries nothing back about the name it stands for.
+export function logDigest(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, LOG_DIGEST_LENGTH);
+}
+
 const ACTIVITY_CORRELATION_ID = /^[A-Za-z0-9._-]{8,128}$/u;
 
 // Injected test and embedding-job id sources predate the v2 envelope bound. The job-owning

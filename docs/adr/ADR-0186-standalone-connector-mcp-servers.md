@@ -75,6 +75,8 @@ can read and stage the same text and the person can publish it directly in GitHu
 
 Each process acquires the exclusive writer lock for its owner-private state directory and uses
 the existing Activity Log writer. A directory belongs to a single provider database.
+The directory check, the exclusive guard and the private configuration read live in
+`keiko-security` (`owner-private-state`), so a further standalone server can share them.
 On shutdown the stdio host closes admission and waits for started provider work to settle
 before releasing the journal and writer lock. The invocation deadline bounds the client
 response. The provider can still record a late result. Shutdown cancels the shared GitHub

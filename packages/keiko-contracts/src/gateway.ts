@@ -437,8 +437,8 @@ export function codingWorkbenchModelEligibility(
  * its tool-call proof. The server says so on the models wire (`toolCallingRenewalPending`); the
  * rest is structural, so a flagged model that is not a chat model, that was refuted, that never
  * claimed tool calling, that was observed unready, or that is already eligible is not "renewing".
- * A human choice of a renewing model is kept pending with Start withheld; a choice that is not
- * renewing falls back to a usable alternative (#3905).
+ * A renewing choice waits with Start withheld (#3905). The Workbench can separately hold an
+ * expired selection for a person to recheck without treating it as an ongoing renewal (#4630).
  */
 export function isCodingWorkbenchProofRenewing(capability: ModelCapability): boolean {
   return (
@@ -902,6 +902,12 @@ export interface NormalizedToolCall {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  /**
+   * Only on a call the gateway hands back to the coding runtime because its arguments are no JSON
+   * object: text that no JSON parser accepts, sent in place of `arguments` (then empty), so the
+   * runtime answers the model with the mistake and never runs the call with empty arguments.
+   */
+  readonly unparsedArguments?: string | undefined;
 }
 
 // ─── Usage metadata (first-class, non-optional on every response) ─────────────

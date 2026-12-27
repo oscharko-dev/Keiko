@@ -12,6 +12,7 @@ import {
 } from "./useCodingWorkbenchSkills";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
+  notifyCodingAppSessionActive,
   redeemCodingAppSessionPairingNavigation,
   type CodingAppSessionPairingSeams,
 } from "./coding-app-session-client";
@@ -179,5 +180,91 @@ describe("useCodingWorkbenchSkills after a re-pair without a page load (F65)", (
     });
 
     await waitFor(() => expect(getSkillsMock.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+// #4947: the failed read stands in the Workbench. A re-read must not blank it and announce it again.
+describe("useCodingWorkbenchSkills after a failed read", () => {
+  it("keeps the failure while the same run is read again, not for another run", async () => {
+    setClientDiagnosticWriter(() => undefined);
+    getSkillsMock.mockRejectedValue(new Error("offline"));
+    // Every rendered frame counts: the one before the effect runs would announce the failure again.
+    const seen: string[] = [];
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchSkillsInput) => {
+        const state = useCodingWorkbenchSkills(input);
+        seen.push(state.status);
+        return state;
+      },
+      { initialProps: RUN },
+    );
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+    const failedAt = seen.length;
+
+    getSkillsMock.mockReturnValue(new Promise(() => undefined));
+    rerender({ runId: "run-1", revision: 5 });
+    expect(result.current.status).toBe("unavailable");
+    act(() => result.current.retry());
+    expect(result.current.status).toBe("unavailable");
+    expect(seen.slice(failedAt)).not.toContain("loading");
+
+    rerender({ runId: "run-2", revision: 5 });
+    expect(result.current.status).toBe("loading");
+    resetClientDiagnosticWriter();
+  });
+});
+
+describe("useCodingWorkbenchSkills after a re-pair that followed a failed read", () => {
+  it("waits for a browser that has to connect again instead of calling it a failure", async () => {
+    setClientDiagnosticWriter(() => undefined);
+    getSkillsMock.mockRejectedValue(new ApiError("BROWSER_SESSION_REQUIRED", "connect again", 401));
+    const { result } = renderHook(() => useCodingWorkbenchSkills(RUN));
+    await waitFor(() => expect(getSkillsMock).toHaveBeenCalled());
+    await act(async () => Promise.resolve());
+    expect(result.current.status).toBe("loading");
+
+    getSkillsMock.mockResolvedValue(active());
+    await act(async () => {
+      await redeemCodingAppSessionPairingNavigation(REPAIR_SEAMS);
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    resetClientDiagnosticWriter();
+  });
+
+  it("does not keep the unpaired failure while the paired read is under way", async () => {
+    getSkillsMock.mockResolvedValue({ session: "unpaired" });
+    const { result } = renderHook(() => useCodingWorkbenchSkills(RUN));
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+
+    getSkillsMock.mockReturnValue(new Promise(() => undefined));
+    await act(async () => {
+      await redeemCodingAppSessionPairingNavigation(REPAIR_SEAMS);
+    });
+
+    expect(result.current.status).toBe("loading");
+  });
+
+  // The frame before the effect runs counts too: it is read out like any other.
+  it("starts over when a new session and a new revision arrive together", async () => {
+    getSkillsMock.mockResolvedValue({ session: "unpaired" });
+    const seen: string[] = [];
+    const { result, rerender } = renderHook(
+      (input: UseCodingWorkbenchSkillsInput) => {
+        const state = useCodingWorkbenchSkills(input);
+        seen.push(state.status);
+        return state;
+      },
+      { initialProps: RUN },
+    );
+    await waitFor(() => expect(result.current.status).toBe("unavailable"));
+    const failedAt = seen.length;
+
+    getSkillsMock.mockReturnValue(new Promise(() => undefined));
+    act(() => {
+      notifyCodingAppSessionActive();
+      rerender({ ...RUN, revision: 5 });
+    });
+
+    expect(seen.slice(failedAt)).not.toContain("unavailable");
   });
 });

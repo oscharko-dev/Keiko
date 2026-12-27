@@ -55,7 +55,7 @@ const PRODUCTION_RUNTIME_SUPERVISOR = "scripts/build-runtime-supervisor.mjs";
 
 it("runs both shipped helper analyses through the pinned Windows compiler", () => {
   const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
-  const steps = workflow.jobs["cross-platform-smoke"].steps;
+  const steps = workflow.jobs["portable-secure-read"].steps;
   const quality = steps.find((step) => step.name === "Verify productive native sources on Windows");
   const installation = steps.findIndex(
     (step) => step.name === "Install the pinned Windows runtime toolchain",

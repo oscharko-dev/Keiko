@@ -37,6 +37,7 @@ export {
 export {
   GITHUB_REST_API_VERSION,
   githubResponseFailure,
+  githubTargetFailure,
   verifyGitHubConnection,
   type GitHubConnectionFailure,
   type GitHubConnectionProbe,
@@ -243,6 +244,7 @@ export {
 } from "./plain-text-to-storage-format.js";
 export {
   ATLASSIAN_WRITE_ACTION_TIMEOUT_MS,
+  ATLASSIAN_READ_RESPONSE_MAX_BYTES,
   ATLASSIAN_WRITE_RESPONSE_MAX_BYTES,
   executeAtlassianWriteRequest,
   type AtlassianWriteHttpDeps,
@@ -392,6 +394,7 @@ export {
   jiraTemplateValueText,
   matchingJiraIssueTemplates,
   resolveJiraTemplateFieldIds,
+  jiraTemplateViolationData,
   jiraTemplateViolationGuidance,
   jiraTemplateGuidanceVariants,
   jiraNoGoverningTemplateGuidance,
@@ -467,6 +470,7 @@ export {
   type JiraDraftReadCounts,
 } from "./jira-draft-read-memo.js";
 export { exportJiraReport, jiraReportCommentText } from "./jira-report-export.js";
+export { jiraReportSpreadsheetCsv } from "./jira-report-spreadsheet.js";
 export { connectionFingerprint } from "./jira-report-tool.js";
 export type {
   JiraReportActivity,

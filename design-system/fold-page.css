@@ -1,0 +1,37 @@
+/* Layout of the reference pages that show folded results (patterns.html#depth). */
+.ds-fold-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+.ds-fold-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.ds-fold-cap {
+  margin: 0 6px 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.ds-fold-you {
+  margin-bottom: 4px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--card-2);
+  font-size: 13px;
+}
+.ds-fold-answer {
+  margin: 4px 6px 8px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ds-fold-panel > .wf-row {
+  padding-inline: 6px;
+  font-size: 13px;
+}

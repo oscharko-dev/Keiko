@@ -74,7 +74,8 @@ export const ACTIVITY_LOG_GATE_CHECKS = Object.freeze([
     id: "release-impact",
     script: "check:release-impact",
     proves: "reviewed release-impact ownership for the current package version",
-    remediation: "Add or repair the reviewed entry in release-impact.catalog.json.",
+    remediation:
+      "Add or repair the reviewed entry in release-impact.catalog.json, or the version's entry in CHANGELOG.md.",
   }),
 ]);
 

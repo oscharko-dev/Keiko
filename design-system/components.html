@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       .sp-tiles {
         display: grid;
@@ -133,6 +134,8 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -166,6 +169,7 @@
             <button class="c-btn c-btn--accent">Accent soft</button>
             <button class="c-btn c-btn--ghost">Ghost</button>
             <button class="c-btn c-btn--danger">Delete</button>
+            <button class="c-btn c-btn--quiet-destructive">Quiet delete</button>
           </div>
           <div class="demo-label">Sizes &amp; icon buttons</div>
           <div class="demo-row">
@@ -186,7 +190,8 @@
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-btn</span> · <span class="cls">.c-btn--primary</span> /
             <span class="cls">--accent</span> / <span class="cls">--ghost</span> /
-            <span class="cls">--danger</span> · <span class="cls">.c-iconbtn</span>
+            <span class="cls">--danger</span> / <span class="cls">--quiet-destructive</span> ·
+            <span class="cls">.c-iconbtn</span>
           </p>
         </div>
       </section>
@@ -357,12 +362,7 @@
                   border-bottom: 1px solid var(--line-soft);
                 "
               >
-                <span
-                  class="ico"
-                  data-licon="terminal"
-                  data-size="18"
-                  style="color: var(--fg-dim)"
-                ></span>
+                <span data-mark="chat" data-size="18"></span>
                 <span style="font-size: 13.5px; font-weight: 650">Chat</span>
                 <span
                   style="
@@ -440,8 +440,8 @@
               <button class="c-rail-btn" aria-label="Search">
                 <span class="ico" data-licon="search" data-size="20"></span>
               </button>
-              <button class="c-rail-btn" aria-label="Layers">
-                <span class="ico" data-licon="layers" data-size="20"></span>
+              <button class="c-rail-btn" aria-label="Knowledge Pods">
+                <span data-mark="podSet" data-size="20"></span>
               </button>
               <button class="c-rail-btn" aria-label="Settings">
                 <span class="ico" data-licon="settings" data-size="20"></span>
@@ -456,13 +456,12 @@
                   ><span class="ico" data-licon="folder" data-size="17"></span>src
                 </button>
                 <button class="c-tree-row c-tree-indent" aria-current="true">
-                  <span class="ico" data-licon="files" data-size="16"></span>index.ts<span
-                    class="sz"
+                  <span data-file="index.ts" data-size="16"></span>index.ts<span class="sz"
                     >5.4 KB</span
                   >
                 </button>
                 <button class="c-tree-row c-tree-indent">
-                  <span class="ico" data-licon="files" data-size="16"></span>app.tsx<span class="sz"
+                  <span data-file="app.tsx" data-size="16"></span>app.tsx<span class="sz"
                     >12 KB</span
                   >
                 </button>
@@ -471,8 +470,7 @@
                   ><span class="ico" data-licon="folder" data-size="17"></span>packages
                 </button>
                 <button class="c-tree-row">
-                  <span class="ico" data-licon="files" data-size="16"></span>README.md<span
-                    class="sz"
+                  <span data-file="README.md" data-size="16"></span>README.md<span class="sz"
                     >29 KB</span
                   >
                 </button>
@@ -564,15 +562,15 @@
             blocked, busy and failed sends.
           </p>
           <p>
-            One composer for Chat and the Coding Workbench — a focusable card with the send action
-            as the only filled control. Both surfaces share the same card, type, bar and notices;
-            Chat may add controls, never a second look.
+            Chat and the Coding Workbench share one focusable composer card, with one line of input
+            at rest and a row for controls. The input grows as the draft grows. Both use the same
+            spacing, type, controls and notices. Send is the only filled control.
           </p>
         </div>
         <div class="card demo-card">
           <div class="c-composer" style="max-width: 620px">
             <textarea
-              rows="2"
+              rows="1"
               placeholder="Ask Keiko about your code…"
               aria-label="Ask Keiko about your code"
             ></textarea>
@@ -582,19 +580,7 @@
                   <span class="ico" data-licon="plus" data-size="18" aria-hidden="true"></span>
                 </button>
                 <button class="c-pill cmpModelChip" type="button" title="Local model">
-                  <svg
-                    class="ico"
-                    aria-hidden="true"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                    <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                  <span class="ico" data-licon="model" data-size="14"></span
                   ><span class="cmp-name">Local model</span>
                 </button>
               </div>
@@ -666,10 +652,14 @@
               <td>Notices</td>
               <td>
                 Hints, warnings and errors (a model check, a skill that needs a connection, a
-                rejected attachment) go <b>under the input as a caption</b>, one per notice (it may
-                wrap) (<span class="cls">cmpComposerNotice</span>), never inside the bar. Each takes
-                its level from the <a href="messages.html#mapping">severity mapping</a>: only the
-                glyph carries the tone, a hint stays calm, and an error is announced with
+                rejected attachment) go <b>under the input</b>, one per notice, never inside the
+                bar. A short note that asks for nothing is a caption (<span class="cls"
+                  >cmpComposerNotice</span
+                >); a state that needs an action is a
+                <span class="cls">.c-msg--compact</span>
+                (<a href="messages.html#composer">messages, under the input</a>). Each takes its
+                level from the <a href="messages.html#mapping">severity mapping</a>: only the glyph
+                carries the tone, a hint stays calm, and an error is announced with
                 <span class="cls">role="alert"</span>.
               </td>
             </tr>
@@ -847,28 +837,16 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="fast"
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Fast, about 23 tokens per second."
+                      aria-label="Model speed: Fast, about 23 tokens per second. First output after 1.2 s."
                       data-copy-label="sp.aria.fast"
-                      aria-describedby="sp-t1"
+                      aria-describedby="sp-t1-foot"
                     >
                       <svg
                         width="20"
@@ -895,9 +873,9 @@
                         >23<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.fast.first"
                         >First output after 1.2 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                      ><span id="sp-t1-foot" class="ft" style="display: block" data-copy="sp.ft"
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -945,28 +923,16 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="moderate"
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Moderate, about 11 tokens per second."
+                      aria-label="Model speed: Moderate, about 11 tokens per second. First output after 2.4 s."
                       data-copy-label="sp.aria.moderate"
-                      aria-describedby="sp-t2"
+                      aria-describedby="sp-t2-foot"
                     >
                       <svg
                         width="20"
@@ -993,9 +959,9 @@
                         >11<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.moderate.first"
                         >First output after 2.4 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                      ><span id="sp-t2-foot" class="ft" style="display: block" data-copy="sp.ft"
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -1023,28 +989,16 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed" data-level="slow"
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed: Slow, about 3 tokens per second."
+                      aria-label="Model speed: Slow, about 3 tokens per second. First output after 9.8 s."
                       data-copy-label="sp.aria.slow"
-                      aria-describedby="sp-t3"
+                      aria-describedby="sp-t3-foot"
                     >
                       <svg
                         width="20"
@@ -1071,9 +1025,9 @@
                         >3<small data-copy="sp.unit">tokens/s</small></span
                       ><span class="row" style="display: block" data-copy="sp.slow.first"
                         >First output after 9.8 s</span
-                      ><span class="ft" style="display: block" data-copy="sp.ft"
-                        >Fast from 20 tokens/s, moderate from 5, slow below 5. Estimated from the
-                        text the model streams.</span
+                      ><span id="sp-t3-foot" class="ft" style="display: block" data-copy="sp.ft"
+                        >Green from 20 tokens/s, amber from 5, red below 5. Estimated from the text
+                        the model streams.</span
                       ></span
                     >
                   </span>
@@ -1121,28 +1075,16 @@
                     <span class="ico" data-licon="plus" data-size="18"></span>
                   </button>
                   <span class="c-pill cmpModelChip"
-                    ><svg
-                      class="ico"
-                      aria-hidden="true"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-                      <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg
+                    ><span class="ico" data-licon="model" data-size="14"></span
                     ><span class="cmp-name">gpt-4o</span></span
                   >
                   <span class="c-speed"
                     ><button
                       type="button"
                       class="c-speed-face"
-                      aria-label="Model speed. Last answer: about 31 tokens per second."
+                      aria-label="Model speed. Last measured speed: about 31 tokens per second."
                       data-copy-label="sp.aria.rest"
-                      aria-describedby="sp-t4"
+                      aria-describedby="sp-t4-foot"
                     >
                       <svg
                         width="20"
@@ -1167,9 +1109,14 @@
                         class="row"
                         style="display: block; margin-top: 6px"
                         data-copy="sp.rest.last"
-                        >Last answer: 31 tokens/s</span
-                      ><span class="ft" style="display: block" data-copy="sp.rest.ft"
-                        >Shown live while the model answers.</span
+                        >Last measured speed: 31 tokens/s</span
+                      ><span
+                        id="sp-t4-foot"
+                        class="ft"
+                        style="display: block"
+                        data-copy="sp.rest.ft"
+                        >Shown live while the model answers. Green from 20 tokens/s, amber from 5,
+                        red below 5. Estimated from the text the model streams.</span
                       ></span
                     >
                   </span>
@@ -1240,8 +1187,10 @@
                 <th scope="row" class="fgw">At rest</th>
                 <td>
                   While no answer runs, the dial is grey with the needle at the start. The details
-                  show the last answer's rate in this window, or “No answer measured yet”. The
-                  window keeps that rate in memory only and clears it when the model changes.
+                  show the last measured rate in this window. Until then they say “No answer
+                  measured yet” before any output, or “Output received. Too few samples to estimate
+                  speed.” for short or intermittent streams. The window keeps the reading in memory
+                  only and clears it when the model changes.
                 </td>
               </tr>
               <tr>
@@ -1249,19 +1198,25 @@
                 <td>
                   The rate is estimated from the text the model streams (about four characters per
                   token), per model step, eased with hysteresis so it never flickers at a bound. A
-                  tool call or a thinking pause holds the needle still; the dial never reads a pause
-                  as a slow model. Until the first text arrives, the dial stays at rest.
+                  tool call or a thinking pause holds the needle still. A gap counts as a pause only
+                  when it is longer than 2 s and more than three times as long as the usual interval
+                  between updates; a model that delivers its text in large blocks keeps that rhythm
+                  and is measured, and with it a shorter stall lowers the rate. Until the first text
+                  arrives, the dial stays at rest.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Details</th>
                 <td>
                   Level as a word, the rate with its unit, the time to the first output, and the
-                  bounds. Opens on hover and on keyboard focus, closes on leave, blur or Escape with
-                  focus kept; the pointer can move onto the details. Opens above the composer,
-                  aligned to the gauge's start. Place it below when space above runs out. Keep the
-                  entire reading in the viewport. On touch, a tap opens and a second tap or a tap
-                  elsewhere closes. Never opens by itself.
+                  bounds. While measuring, the accessible name says the level, the rate and the
+                  first output, and the description adds only the bounds, so nothing is read twice.
+                  At rest the name says the last measured rate, or why there is none, and the
+                  description is the live hint and the bounds. Opens on hover and on keyboard focus,
+                  closes on leave, blur or Escape with focus kept; the pointer can move onto the
+                  details. Opens above the composer, aligned to the gauge's start. Place it below
+                  when space above runs out. Keep the entire reading in the viewport. On touch, a
+                  tap opens and a second tap or a tap elsewhere closes. Never opens by itself.
                 </td>
               </tr>
               <tr>
@@ -1277,8 +1232,10 @@
               <tr>
                 <th scope="row" class="fgw">Accessible name</th>
                 <td>
-                  A button that only reveals the details: its name gives level and rate (“Model
-                  speed: Fast, about 23 tokens per second”), the details are tied by
+                  A button that only reveals the details. While measuring, its name gives level,
+                  rate and first output (“Model speed: Fast, about 23 tokens per second. First
+                  output after 1.2 s.”); at rest it gives no level (see Details). The details are
+                  tied by
                   <span class="cls">aria-describedby</span>. It runs no action. Under forced colours
                   the needle position still carries the level.
                 </td>
@@ -1385,17 +1342,21 @@
           "sp.moderate.first": "Erste Ausgabe nach 2,4 s",
           "sp.slow.first": "Erste Ausgabe nach 9,8 s",
           "sp.ft":
-            "Schnell ab 20 Token/s, mäßig ab 5, langsam unter 5. Geschätzt aus dem Text, den das Modell streamt.",
-          "sp.rest.last": "Letzte Antwort: 31 Token/s",
-          "sp.rest.ft": "Live, während das Modell antwortet.",
+            "Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
+          "sp.rest.last": "Zuletzt gemessen: 31 Token/s",
+          "sp.rest.ft":
+            "Live, während das Modell antwortet. Grün ab 20 Token/s, Gelb ab 5, Rot unter 5. Geschätzt aus dem Text, den das Modell streamt.",
           "sp.cap.rest": "In Ruhe",
           "sp.cap.fast": "Zügig",
           "sp.cap.moderate": "Mäßig",
           "sp.cap.slow": "Langsam",
-          "sp.aria.rest": "Modellgeschwindigkeit. Letzte Antwort: etwa 31 Token pro Sekunde.",
-          "sp.aria.fast": "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde.",
-          "sp.aria.moderate": "Modellgeschwindigkeit: Mäßig, etwa 11 Token pro Sekunde.",
-          "sp.aria.slow": "Modellgeschwindigkeit: Langsam, etwa 3 Token pro Sekunde.",
+          "sp.aria.rest": "Modellgeschwindigkeit. Zuletzt gemessen: etwa 31 Token pro Sekunde.",
+          "sp.aria.fast":
+            "Modellgeschwindigkeit: Zügig, etwa 23 Token pro Sekunde. Erste Ausgabe nach 1,2 s.",
+          "sp.aria.moderate":
+            "Modellgeschwindigkeit: Mäßig, etwa 11 Token pro Sekunde. Erste Ausgabe nach 2,4 s.",
+          "sp.aria.slow":
+            "Modellgeschwindigkeit: Langsam, etwa 3 Token pro Sekunde. Erste Ausgabe nach 9,8 s.",
         };
         var scope = document.getElementById("speed");
         if (!scope) return;

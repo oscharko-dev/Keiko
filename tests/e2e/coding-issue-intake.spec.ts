@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -13,8 +14,10 @@ import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contr
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
+import { settleAnimations } from "./support/settle-animations.js";
 import { assertWorkbenchTrustLayout } from "./support/coding-issue-commit-evidence.js";
 import { selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import {
@@ -70,6 +73,8 @@ function workbench(page: Page): Locator {
 }
 
 async function openWorkbench(page: Page): Promise<void> {
+  // The workspace storage identity and model activation require a paired browser session.
+  await pairBrowserPage(page, ISSUE_INTAKE_LAUNCHER_SECRET);
   // The composer that only appears once a workspace is bound (Task instructions, model/authority
   // selectors, "Start coding run") sits well below the fixed 1100px config viewport within the
   // seeded 1400px-tall window -- unlike the retired Code setup card's own controls, which sat near
@@ -147,8 +152,8 @@ function workInCombobox(page: Page): Locator {
 // exact repository+branch+"Work in" pattern against a different fixture). PR #3659 (2026-09-27)
 // then made the Workbench bind the selected checkout itself (useWorkbenchExecutionLocation.ts) and
 // keep the "Code setup" card for the no-repository case only, so a managed worktree is requested
-// through the same "Work in" control a person uses. This fixture wires managed worktrees rather
-// than local checkout provisioning, and the journey reads the run's edit from that worktree.
+// through the same "Work in" control a person uses, and the journey reads the run's edit from that
+// worktree.
 // The fixture checkout has exactly one branch, "main" (coding-runtime-server-shared.mts's
 // `git init -q -b main`), which is also what `resolveGitHubIssue`'s local default-branch read
 // reports for every issue this fixture serves -- selecting it here is what keeps the later
@@ -401,7 +406,10 @@ async function nonGithubUrlRefusedAndNeverBound(page: Page, url: string): Promis
   let runStartBody: string | undefined;
   await page.route(`**${RUNS_ENDPOINT}`, async (route) => {
     runStartBody = route.request().postData() ?? "";
-    await route.fulfill({ status: 409, contentType: "application/json", body: "{}" });
+    await route.fulfill({
+      status: 400,
+      json: { error: { code: "BAD_REQUEST", message: "The fixture captured the start request." } },
+    });
   });
   await page.getByLabel("Task instructions").fill(taskPrompt(url));
   await page.getByRole("button", { name: "Start coding run", exact: true }).click();
@@ -480,11 +488,7 @@ async function captureIssueAlertModes(page: Page): Promise<void> {
   for (const mode of MODES) {
     await applyMode(page, mode);
     await alert.scrollIntoViewIfNeeded();
-    await workbench(page).evaluate(async (element) => {
-      await Promise.allSettled(
-        element.getAnimations({ subtree: true }).map((animation) => animation.finished),
-      );
-    });
+    await settleAnimations(workbench(page));
     const violations = await runAxe(page, SURFACE);
     expect(seriousOrCritical(violations), formatViolations(violations)).toEqual([]);
     const overflow = await workbench(page).evaluate(
@@ -727,8 +731,10 @@ test("#3385 @coding-issue-intake prompt-resolved issue: refusal, managed workspa
   // the retired flow's composer chip, no surface names the issue after a reload any more; what
   // must still hold is that the SAME run survived the reload, never duplicated.
   expect((await snapshot(page)).runId).toBe(activeRun.runId);
-  const information = page.getByRole("button", { name: "Open Coding Workbench information" });
-  await information.click();
+  await selectWorkbenchAction(
+    page.locator(`section.window[data-window-id="${WINDOW_ID}"]`),
+    "information",
+  );
   const dialog = page.getByRole("dialog", { name: "Coding Workbench information" });
   await expect(dialog).toBeVisible();
   await expect(dialog).not.toContainText("Issue intake fixture");

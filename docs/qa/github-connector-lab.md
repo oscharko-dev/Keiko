@@ -884,7 +884,7 @@ GitHub Pod, reads a review thread, edits the fixture and runs its repository tes
 stages and signs the reviewed file, then pushes the single verified commit to the fixture branch.
 A loopback Git transport checks the repository path, branch, old head, parent and changed file
 before forwarding the push with the synthetic credential. The browser starts a new human turn
-for each subsequent action. The operator chooses **Publish reply**, then **Approve once** for the
+for each subsequent action. The operator chooses **Publish reply**, then **Allow once** for the
 resolution after the reply appears on GitHub. Independent GitHub reads verify the new head, file,
 exact reply with its disclosure, and resolved state. The receipt contains a commit digest and
 the result.

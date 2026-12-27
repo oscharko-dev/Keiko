@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { stubFetchWithoutChatPage } from "@/test-utils/chat-page-fixture";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserApprovalManagementResult } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -11,6 +12,7 @@ vi.mock("@/lib/launcher-browser-client", () => ({ openLauncherBrowser: vi.fn() }
 import {
   codingAppSessionPairingSettled,
   ensureLocalCodingAppSession,
+  notifyCodingAppSessionEstablished,
   useCodingAppSessionRedemptions,
   type CodingAppSessionPairingSeams,
 } from "@/lib/coding-app-session-client";
@@ -104,7 +106,7 @@ describe("browser notice authentication lifecycle", () => {
             { status: 404, headers: { "Content-Type": "application/json" } },
           ),
       );
-      vi.stubGlobal("fetch", fetchMock);
+      stubFetchWithoutChatPage(fetchMock);
       await act(async () => {
         const pending =
           surface === "grounded"
@@ -219,6 +221,7 @@ describe("browser notice authentication lifecycle", () => {
     active = false;
     vi.mocked(openLauncherBrowser).mockImplementation(async () => {
       active = true;
+      return "opened";
     });
     render(<BrowserApprovalNotice compact />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
@@ -243,11 +246,15 @@ describe("browser notice authentication lifecycle", () => {
 
   it("does not treat a launcher acknowledgement as authenticated access and offers a retry", async () => {
     active = false;
-    vi.mocked(openLauncherBrowser).mockResolvedValue(undefined);
+    vi.mocked(openLauncherBrowser).mockResolvedValue("opened");
     render(<BrowserApprovalNotice compact />);
     const button = await screen.findByRole("button", { name: "Connect browser" });
     vi.useFakeTimers();
     fireEvent.click(button);
+    // The answer "opened" arrives first; the wait for the connection starts with it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
@@ -262,6 +269,184 @@ describe("browser notice authentication lifecycle", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("keeps waiting while a slow opener has not answered yet", async () => {
+    active = false;
+    let answer: () => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = (): void => resolve("opened");
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    const button = await screen.findByRole("button", { name: "Connect browser" });
+    vi.useFakeTimers();
+    fireEvent.click(button);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    // A cold script host on a managed computer is slow, not failed.
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("opened the connection in a new browser");
+  });
+
+  it("forgets an opener failure that arrives after the browser was connected", async () => {
+    active = false;
+    let fail: (error: Error) => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    active = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    await act(async () => fail(new TypeError("late")));
+    // A later, unrelated loss of the session offers the connection, not the old failure.
+    active = false;
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("forgets an opener failure that arrives after the connection came and was lost", async () => {
+    active = false;
+    let fail: (error: Error) => void = () => undefined;
+    vi.mocked(openLauncherBrowser).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    active = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    active = false;
+    fireEvent.focus(window);
+    await screen.findByRole("button", { name: "Connect browser" });
+    await act(async () => fail(new TypeError("late")));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect browser" })).toBeEnabled();
+  });
+
+  it("waits calmly while an earlier request is still opening the browser", async () => {
+    active = false;
+    vi.mocked(openLauncherBrowser).mockResolvedValueOnce("busy");
+    render(<BrowserApprovalNotice compact />);
+    const button = await screen.findByRole("button", { name: "Connect browser" });
+    vi.useFakeTimers();
+    fireEvent.click(button);
+    // The wait for the connection starts with the answer.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(14_000);
+    });
+    expect(screen.getByRole("button", { name: "Connecting…" })).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    // Nothing failed: the button is offered again, without a claim about the other window.
+    expect(screen.getByRole("button", { name: "Connect browser" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("forgets a failure on screen once the browser was connected", async () => {
+    active = false;
+    vi.mocked(openLauncherBrowser).mockRejectedValueOnce(new TypeError("unavailable"));
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    await screen.findByRole("alert");
+    active = true;
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    active = false;
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still says that the window opened elsewhere when a retry finds the server busy", async () => {
+    active = false;
+    vi.mocked(openLauncherBrowser).mockResolvedValueOnce("opened").mockResolvedValueOnce("busy");
+    render(<BrowserApprovalNotice compact />);
+    const button = await screen.findByRole("button", { name: "Connect browser" });
+    vi.useFakeTimers();
+    const settle = (ms: number): Promise<void> =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    fireEvent.click(button);
+    await settle(0);
+    await settle(15_000);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await settle(0);
+    expect(openLauncherBrowser).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("opened the connection in a new browser");
+  });
+
+  it("keeps a failure on screen when the retry comes too early", async () => {
+    active = false;
+    vi.mocked(openLauncherBrowser)
+      .mockRejectedValueOnce(new TypeError("unavailable"))
+      .mockResolvedValueOnce("busy");
+    render(<BrowserApprovalNotice compact />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(openLauncherBrowser).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toHaveTextContent("reopen Keiko from its launcher");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it.each(["fails", "opens"] as const)(
+    "does not apply the late answer of an earlier attempt that %s to the running one",
+    async (late) => {
+      active = false;
+      const answers: { resolve: () => void; reject: (error: Error) => void }[] = [];
+      vi.mocked(openLauncherBrowser).mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            answers.push({ resolve: (): void => resolve("opened"), reject });
+          }),
+      );
+      render(<BrowserApprovalNotice compact />);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+      // Connected another way, then lost again, then a second attempt.
+      active = true;
+      fireEvent.focus(window);
+      await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+      active = false;
+      fireEvent.focus(window);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
+      await waitFor(() => expect(answers).toHaveLength(2));
+      vi.useFakeTimers();
+      await act(async () => {
+        if (late === "fails") answers[0]?.reject(new TypeError("late"));
+        else answers[0]?.resolve();
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+      // The second attempt's own answer still counts.
+      await act(async () => {
+        answers[1]?.reject(new TypeError("unavailable"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent("reopen Keiko from its launcher");
+    },
+  );
 
   it("keeps the launcher text when the opener itself failed, and names no browser", async () => {
     active = false;
@@ -355,6 +540,81 @@ describe("browser notice authentication lifecycle", () => {
     );
     expect(screen.getByLabelText("Session refresh revision").textContent).toBe(after);
   });
+
+  it("tells dependent readers of one session once, and of the next one again", async () => {
+    let clock = inspectionClock;
+    vi.spyOn(performance, "now").mockImplementation(() => (clock += 1));
+    active = false;
+    render(
+      <>
+        <BrowserApprovalNotice />
+        <BrowserApprovalNotice compact />
+        <RefreshCounter />
+      </>,
+    );
+    const revision = (): number =>
+      Number(screen.getByLabelText("Session refresh revision").textContent);
+    const connected = (): Promise<void> =>
+      waitFor(() => expect(screen.queryByRole("button", { name: "Connect browser" })).toBeNull());
+    expect(await screen.findAllByRole("button", { name: "Connect browser" })).toHaveLength(2);
+    const before = revision();
+
+    // The pairing announces its session; the notices then find it active on their own read.
+    active = true;
+    act(() => notifyCodingAppSessionEstablished());
+    await connected();
+    expect(revision()).toBe(before + 1);
+
+    // The next session comes from another tab: only the notices' read finds it.
+    active = false;
+    fireEvent.focus(window);
+    await screen.findAllByRole("button", { name: "Connect browser" });
+    // Both notices say that the session changed, after they are drawn.
+    await waitFor(() => expect(revision()).toBe(before + 3));
+    const lost = revision();
+    active = true;
+    fireEvent.focus(window);
+    await connected();
+    await waitFor(() => expect(revision()).toBe(lost + 1));
+  });
+
+  // The windows' own reads can be lost in the same gap, so what was announced before it is void.
+  it.each(["failed", "found no session"])(
+    "tells dependent readers again when a read after the announcement %s",
+    async (outcome) => {
+      let clock = inspectionClock;
+      vi.spyOn(performance, "now").mockImplementation(() => (clock += 1));
+      active = false;
+      render(
+        <>
+          <BrowserApprovalNotice />
+          <RefreshCounter />
+        </>,
+      );
+      const revision = (): number =>
+        Number(screen.getByLabelText("Session refresh revision").textContent);
+      const inspect = vi.mocked(api.inspectBrowserApprovals);
+      const readAgain = async (act_: () => void): Promise<void> => {
+        const reads = inspect.mock.calls.length;
+        act(act_);
+        await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(reads));
+        await act(async () => Promise.resolve());
+      };
+      await screen.findByRole("button", { name: "Connect browser" });
+      if (outcome === "failed") {
+        inspect.mockRejectedValue(new TypeError("offline"));
+        // Already failing before the announcement: the next failure changes no state.
+        await readAgain(() => fireEvent.focus(window));
+      }
+      await readAgain(() => notifyCodingAppSessionEstablished());
+      const announced = revision();
+
+      active = true;
+      inspect.mockImplementation(async () => inspection());
+      fireEvent.focus(window);
+      await waitFor(() => expect(revision()).toBe(announced + 1));
+    },
+  );
 
   it("ignores an obsolete active response delivered after a newer unavailable inspection", async () => {
     let deliver: ((value: BrowserApprovalManagementResult) => void) | undefined;

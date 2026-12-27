@@ -5,6 +5,7 @@
 // redact() here so nothing the report carries can leak a secret — defence in depth on top of the
 // redaction already applied upstream. Pure: no IO, no clock; the caller injects durationMs and counters.
 
+import { verificationVerdictText } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { redact } from "@oscharko-dev/keiko-security";
 import type { PatchFileChange } from "@oscharko-dev/keiko-tools";
 import type { VerificationAuditSummary } from "@oscharko-dev/keiko-verification";
@@ -101,7 +102,11 @@ function fileLines(report: UnitTestWorkflowReport): readonly string[] {
 
 function verificationLine(report: UnitTestWorkflowReport): readonly string[] {
   if (report.verificationSummary !== undefined) {
-    return [`## Verification`, `Status: ${report.verificationSummary.overallStatus}`, ""];
+    return [
+      `## Verification`,
+      `Status: ${verificationVerdictText(report.verificationSummary)}`,
+      "",
+    ];
   }
   if (report.verificationSkipReason !== undefined) {
     return [`## Verification`, report.verificationSkipReason, ""];

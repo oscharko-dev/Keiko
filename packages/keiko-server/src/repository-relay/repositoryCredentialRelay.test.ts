@@ -147,6 +147,7 @@ async function startRelay(
 
 interface Reply {
   readonly status: number;
+  readonly statusMessage: string;
   readonly headers: IncomingMessage["headers"];
   readonly body: Buffer;
   readonly aborted: boolean;
@@ -167,6 +168,7 @@ function send(
         const done = (aborted: boolean): void => {
           resolve({
             status: response.statusCode ?? 0,
+            statusMessage: response.statusMessage ?? "",
             headers: response.headers,
             body: Buffer.concat(chunks),
             aborted,
@@ -185,7 +187,13 @@ function send(
       },
     );
     request.on("error", () => {
-      resolve({ status: 0, headers: {}, body: Buffer.concat(chunks), aborted: true });
+      resolve({
+        status: 0,
+        statusMessage: "",
+        headers: {},
+        body: Buffer.concat(chunks),
+        aborted: true,
+      });
     });
     request.end();
   });
@@ -1793,5 +1801,26 @@ describe("the production upstream", () => {
     ).rejects.toThrow();
     expect(records.length).toBeGreaterThan(0);
     expect(new Set(records.map((record) => record.correlationId))).toEqual(new Set([RUN_ID]));
+  });
+});
+
+describe("a binding whose login cannot be used", () => {
+  it("answers 401 with the reason and never reaches the repository", async () => {
+    const upstream = vi.fn(fetchUpstream);
+    const { origin, path, capability, records } = await fixture({
+      transport: upstream,
+      target: { credential: undefined, unusableCredential: "credential-too-short" },
+    });
+
+    const reply = await send(origin, path(JAR), { headers: mavenAuth(capability) });
+
+    expect(reply.status).toBe(401);
+    expect(reply.statusMessage).toBe(
+      "Keiko cannot use your repository password, it is too short; ask IT for an access token",
+    );
+    expect(upstream).not.toHaveBeenCalled();
+    expect(lines(records)).toContainEqual(
+      expect.objectContaining({ outcome: "refused", reason: "credential-unusable" }),
+    );
   });
 });

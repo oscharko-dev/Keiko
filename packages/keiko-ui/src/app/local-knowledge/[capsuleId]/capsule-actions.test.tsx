@@ -2,7 +2,7 @@
 // Covers: confirmation modal opens, typed-name gate for delete, focus trap,
 // all three actions call the correct injectable impl, and jest-axe on every state.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import {
   resetClientDiagnosticWriter,
   setClientDiagnosticWriter,
@@ -638,6 +638,75 @@ describe("CapsuleActions — refresh action", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  // A refused pause paused nothing: the run's own failure is still a failure.
+  it("shows how the run ended after a refused pause", async () => {
+    const user = userEvent.setup();
+    let failRefresh: ((error: Error) => void) | undefined;
+    const refreshCapsuleImpl = vi.fn(
+      () =>
+        new Promise<CapsuleActionResponse>((_resolve, reject) => {
+          failRefresh = reject;
+        }),
+    );
+    const cancelIndexingImpl = vi.fn().mockRejectedValue(new Error("not accepted"));
+    const fetchCapsuleDetailImpl = vi.fn().mockResolvedValue(progressDetail());
+
+    render(
+      <CapsuleActions
+        {...defaultProps({ fetchCapsuleDetailImpl, refreshCapsuleImpl, cancelIndexingImpl })}
+      />,
+    );
+
+    await openRefresh(user);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+    );
+    await user.click(await screen.findByRole("button", { name: /^pause$/i }));
+    expect(await screen.findByRole("alert", { name: "Could not pause processing" })).toBeVisible();
+
+    failRefresh?.(new Error("Capsule refresh failed."));
+    expect(await screen.findByRole("alert", { name: "Processing failed" })).toHaveTextContent(
+      "Capsule refresh failed.",
+    );
+    expect(screen.queryByRole("alert", { name: "Could not pause processing" })).toBeNull();
+  });
+
+  it("keeps a late pause answer away from the next run", async () => {
+    const user = userEvent.setup();
+    let failRefresh: ((error: Error) => void) | undefined;
+    const refreshCapsuleImpl = vi.fn(
+      () =>
+        new Promise<CapsuleActionResponse>((_resolve, reject) => {
+          failRefresh = reject;
+        }),
+    );
+    let failPause: ((error: Error) => void) | undefined;
+    const cancelIndexingImpl = vi.fn(
+      () =>
+        new Promise<CapsuleActionResponse>((_resolve, reject) => {
+          failPause = reject;
+        }),
+    );
+    const fetchCapsuleDetailImpl = vi.fn().mockResolvedValue(progressDetail());
+    const props = defaultProps({ fetchCapsuleDetailImpl, refreshCapsuleImpl, cancelIndexingImpl });
+    const { rerender } = render(<CapsuleActions {...props} />);
+
+    await openRefresh(user);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+    );
+    await user.click(await screen.findByRole("button", { name: /^pause$/i }));
+    failRefresh?.(new Error("Capsule refresh failed."));
+    await waitFor(() => {
+      expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
+    });
+    await act(async () => failPause?.(new Error("not accepted")));
+
+    rerender(<CapsuleActions {...props} lifecycleState="indexing" />);
+    expect(await screen.findByTestId("pod-run")).toBeVisible();
+    expect(screen.queryByRole("alert", { name: "Could not pause processing" })).toBeNull();
+  });
+
   it("shows a failed maintenance run as an error on the page and records it", async () => {
     const user = userEvent.setup();
     const diagnostic = vi.fn<ClientDiagnosticWriter>();
@@ -970,6 +1039,22 @@ describe("CapsuleActions — adding documents", () => {
     await user.click(await screen.findByRole("button", { name: /pause/i }));
 
     await waitFor(() => expect(cancelIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
+  });
+
+  it("says that pausing did not work and keeps the run on screen", async () => {
+    const user = userEvent.setup();
+    const cancelIndexingImpl = vi.fn().mockRejectedValue(new Error("not accepted"));
+    render(
+      <CapsuleActions
+        {...defaultProps({ lifecycleState: "indexing", cancelIndexingImpl, pollIntervalMs: 25 })}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /pause/i }));
+
+    expect(await screen.findByRole("alert", { name: "Could not pause processing" })).toBeVisible();
+    expect(screen.queryByRole("alert", { name: "Processing failed" })).toBeNull();
+    expect(screen.getByRole("button", { name: /pause/i })).toBeEnabled();
   });
 });
 

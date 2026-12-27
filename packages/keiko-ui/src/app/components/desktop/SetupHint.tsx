@@ -1,13 +1,15 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
+import { useOptionalAnnouncer } from "./context/AnnouncerContext";
 import { Icons } from "./Icons";
 import styles from "./SetupHint.module.css";
 
 // Issue #4848: the one calm hint for a first-run setup step, shared by Chat and the Coding Workbench.
-// It names what to do next and offers the direct action. The title and sentence are a polite status,
-// never an alert; a real failure keeps the surface's own alert (`lib/setup-condition.ts`).
+// It names what to do next and offers the direct action. The title and sentence are announced
+// politely, never as an alert, through the shell's always-mounted live region: a region that mounts
+// together with its text is not announced by every screen reader. A real failure keeps the surface's own alert (`lib/setup-condition.ts`).
 
 export interface SetupHintAction {
   readonly label: string;
@@ -21,15 +23,14 @@ const MARKS = {
   repository: Icons.folder,
 } as const;
 
-export function SetupHint({
-  id,
-  mark,
-  title,
-  body,
-  actions,
-  testId,
-  flush = false,
-}: {
+function useAnnouncedStep(title: string, body: string): void {
+  const { announce } = useOptionalAnnouncer();
+  useEffect(() => {
+    announce(`${title}. ${body}`);
+  }, [announce, title, body]);
+}
+
+interface SetupHintProps {
   readonly id?: string;
   readonly mark: keyof typeof MARKS;
   readonly title: string;
@@ -38,7 +39,18 @@ export function SetupHint({
   readonly testId?: string;
   /** True where the surrounding layout already insets its content (Chat's notice row). */
   readonly flush?: boolean;
-}): ReactNode {
+}
+
+export function SetupHint({
+  id,
+  mark,
+  title,
+  body,
+  actions,
+  testId,
+  flush = false,
+}: SetupHintProps): ReactNode {
+  useAnnouncedStep(title, body);
   const Mark = MARKS[mark];
   return (
     <div
@@ -48,7 +60,7 @@ export function SetupHint({
       <span className={styles.cmpSetupHintMark} aria-hidden="true">
         <Mark size={16} />
       </span>
-      <div id={id} className={styles.cmpSetupHintText} role="status" aria-live="polite">
+      <div id={id} className={styles.cmpSetupHintText}>
         <p className={styles.cmpSetupHintTitle}>{title}</p>
         <p className={styles.cmpSetupHintBody}>{body}</p>
       </div>

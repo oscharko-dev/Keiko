@@ -272,11 +272,24 @@ export function lexicalQueryTermGroups(terms: readonly string[]): readonly Lexic
 // `rollout.config` is one index term but two tokens there, and keyword search matches both.
 const FTS_SEPARATOR = /[^\p{L}\p{N}]+/u;
 
+/** Whether the keyword index can hold the term at all: `===` has no letter or digit to index. */
+export function hasFtsToken(term: string): boolean {
+  return /[\p{L}\p{N}]/u.test(term);
+}
+
+/** The term as one keyword-index phrase: its tokens in this order, next to each other. */
+export function ftsPhrase(term: string): string {
+  return `"${term.replaceAll('"', '""')}"`;
+}
+
 // Two terms keyword search treats as one also count as one here. The `unicode61` tokenizer folds
-// case one code point at a time, so it makes Greek final sigma `ς` and `σ` the same letter, which
-// JavaScript's context-sensitive lower-casing keeps apart (`ΜΑΙΟΣ` becomes `μαιος`).
+// case one code point at a time and so writes these letter forms as the letter they stand for, where
+// JavaScript's lower-casing keeps them apart: `ΜΑΙΟΣ` becomes `μαιος`, and the micro sign of `µm`
+// stays another letter than the Greek mu of `μm`. A test compares every letter with the index.
+const LETTER_FORMS = /[µſςϐϑϕϖϰϱϵẛ]/gu;
+
 function ftsCaseFold(term: string): string {
-  return term.replaceAll("ς", "σ");
+  return term.replace(LETTER_FORMS, (letter) => letter.toUpperCase().toLowerCase());
 }
 
 function ftsTokens(text: string): readonly string[] {
@@ -322,32 +335,89 @@ export interface LexicalCoverageWeights {
 export interface LexicalGroupMatch {
   readonly coverage: number;
   readonly heldShare: number;
+  /** The plain share of the groups the passage holds, before any weight. */
+  readonly share: number;
 }
 
+// The start of a term, spelled so that a word and every index term made from it start alike: a stem
+// is the front of its word, at least four letters long, with or without its umlauts.
+const TERM_START_LENGTH = 3;
+
+function termStart(foldedTerm: string): string {
+  return deUmlautStemVariant(foldedTerm).slice(0, TERM_START_LENGTH);
+}
+
+interface WantedTerms {
+  readonly terms: ReadonlySet<string>;
+  readonly starts: ReadonlySet<string>;
+}
+
+// A search measures every candidate passage against the same groups.
+const WANTED_TERMS = new WeakMap<readonly LexicalQueryTermGroup[], WantedTerms>();
+
+function wantedTerms(groups: readonly LexicalQueryTermGroup[]): WantedTerms {
+  const known = WANTED_TERMS.get(groups);
+  if (known !== undefined) return known;
+  const terms = new Set(groups.flatMap((group) => group.terms.map(ftsCaseFold)));
+  const wanted = { terms, starts: new Set([...terms].map(termStart)) };
+  WANTED_TERMS.set(groups, wanted);
+  return wanted;
+}
+
+// The wanted terms a passage holds: its index terms and the tokens the keyword index makes of its
+// text. Making every index term of a long passage costs far more than the search itself, so only a
+// word that starts like a wanted term is taken apart; an unsegmented CJK run always is.
+function heldWantedTerms(
+  text: string,
+  groups: readonly LexicalQueryTermGroup[],
+): ReadonlySet<string> {
+  const { terms, starts } = wantedTerms(groups);
+  const held = new Set<string>();
+  const hold = (term: string): void => {
+    const folded = ftsCaseFold(term);
+    if (terms.has(folded)) held.add(folded);
+  };
+  ftsTokens(text).forEach(hold);
+  for (const token of new Set(rawTokens(text))) {
+    if (held.size === terms.size) break;
+    if (!starts.has(termStart(ftsCaseFold(token))) && !CJK_OR_KANA_OR_HANGUL_PATTERN.test(token)) {
+      continue;
+    }
+    tokenIndexTerms(token, "index").forEach(hold);
+  }
+  return held;
+}
+
+/**
+ * `verified` names the groups, by position, that another reader already found in the passage: an
+ * exact term checked on word boundaries is held whatever tokens the passage's text splits into.
+ */
 export function lexicalGroupMatch(
   text: string,
   groups: readonly LexicalQueryTermGroup[],
   weights?: LexicalCoverageWeights,
+  verified: ReadonlySet<number> = new Set(),
 ): LexicalGroupMatch {
-  if (groups.length === 0) return { coverage: 1, heldShare: 1 };
-  const terms = new Set([...indexTermsForText(text), ...ftsTokens(text)].map(ftsCaseFold));
+  if (groups.length === 0) return { coverage: 1, heldShare: 1, share: 1 };
+  const held = heldWantedTerms(text, groups);
   let matchedGroups = 0;
   let matchedWeight = 0;
   let totalWeight = 0;
   groups.forEach((group, index) => {
     const weight = weights?.groups[index] ?? 1;
     totalWeight += weight;
-    if (!group.terms.some((term) => terms.has(ftsCaseFold(term)))) return;
+    if (!verified.has(index) && !group.terms.some((term) => held.has(ftsCaseFold(term)))) return;
     matchedGroups += 1;
     matchedWeight += weight;
   });
   const share = matchedGroups / groups.length;
-  if (weights === undefined || totalWeight <= 0) return { coverage: share, heldShare: share };
+  if (weights === undefined || totalWeight <= 0)
+    return { coverage: share, heldShare: share, share };
   const heldShare = matchedWeight / totalWeight;
   const expressible = Math.max(0, 1 - weights.absent / totalWeight);
   const identified =
     weights.identifying > 0 ? Math.min(1, matchedWeight / weights.identifying) * expressible : 0;
-  return { coverage: Math.max(share, heldShare, identified), heldShare };
+  return { coverage: Math.max(share, heldShare, identified), heldShare, share };
 }
 
 export function lexicalGroupCoverage(

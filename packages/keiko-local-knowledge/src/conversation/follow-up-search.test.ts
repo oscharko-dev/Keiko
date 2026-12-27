@@ -16,6 +16,7 @@ import { DEFAULT_RETRIEVAL_TOP_K, type RetrievalResult } from "../retrieval/type
 import {
   FOLLOW_UP_SEARCH_QUERY_MAX_CHARS,
   FOLLOW_UP_SEARCH_SPENT_INSTRUCTION,
+  FOLLOW_UP_SEARCH_SPENT_UNCITED_INSTRUCTION,
   followUpSearchInstruction,
   answerWithFollowUpSearch,
   mergeFollowUpReferences,
@@ -120,11 +121,8 @@ describe("parseFollowUpSearchRequest", () => {
 });
 
 describe("mergeFollowUpReferences", () => {
-  it("puts new passages first and drops ones already shown", () => {
-    const merged = mergeFollowUpReferences(
-      ["a", "b"].map(reference),
-      ["b", "c", "d"].map(reference),
-    );
+  it("puts new passages first", () => {
+    const merged = mergeFollowUpReferences(["a", "b"].map(reference), ["c", "d"].map(reference));
     expect(merged.added).toBe(2);
     expect(merged.references.map((entry) => entry.chunkId)).toEqual(["c", "d", "a", "b"]);
   });
@@ -143,6 +141,103 @@ describe("mergeFollowUpReferences", () => {
 });
 
 describe("answerWithFollowUpSearch", () => {
+  const SIXTEEN = Array.from({ length: 16 }, (_v, i) => `old-${String(i)}`);
+
+  it("orders new passages against the model's words before the window takes its half", async () => {
+    // The search ranks the answering passage last, behind more passages than half a window takes.
+    const found = [...Array.from({ length: 9 }, (_v, i) => `near-${String(i)}`), "answering"];
+    const reranked: [string, readonly string[]][] = [];
+    const ports = {
+      ...scripted(["SEARCH: words", "Answer [1]."], { words: ["old-0", ...found] }, 1),
+      windowSize: 16,
+      rerank: async (
+        text: string,
+        references: readonly RetrievalReference[],
+      ): Promise<readonly RetrievalReference[]> => {
+        reranked.push([text, references.map((entry) => entry.chunkId)]);
+        return Promise.resolve([...references].reverse());
+      },
+    };
+
+    const settled = await answerWithFollowUpSearch(ports, initialInput(SIXTEEN));
+
+    // Only passages the model has not been sent are worth a reranker's time.
+    expect(reranked).toEqual([["words", found]]);
+    expect(chunksOf(settled.answerInput)[0]).toBe("answering");
+    expect(settled.summary.addedReferenceCount).toBe(8);
+  });
+
+  it("keeps the whole window the answer may carry when the question itself found little", async () => {
+    const found = Array.from({ length: 20 }, (_v, i) => `new-${String(i)}`);
+    const ports = {
+      ...scripted(["SEARCH: words", "Answer [1]."], { words: found }, 1),
+      windowSize: 16,
+    };
+
+    const settled = await answerWithFollowUpSearch(ports, initialInput(["a", "b"]));
+
+    expect(chunksOf(settled.answerInput)).toEqual([...found.slice(0, 8), "a", "b"]);
+  });
+
+  it("drops the weakest passages of a full window, not the question's best ones", async () => {
+    const first = Array.from({ length: 8 }, (_v, i) => `one-${String(i)}`);
+    const second = Array.from({ length: 8 }, (_v, i) => `two-${String(i)}`);
+    const ports = {
+      ...scripted(["SEARCH: one", "SEARCH: two", "Answer [1]."], { one: first, two: second }),
+      windowSize: 16,
+    };
+
+    const settled = await answerWithFollowUpSearch(ports, initialInput(SIXTEEN));
+
+    // Four of each earlier search remain: its best, in the order they were shown.
+    expect(chunksOf(settled.answerInput)).toEqual([
+      ...second,
+      ...first.slice(0, 4),
+      ...SIXTEEN.slice(0, 4),
+    ]);
+  });
+
+  it("keeps the earlier search's passage where an uneven cut meets two equal places", async () => {
+    const ports = {
+      ...scripted(["SEARCH: one", "SEARCH: two", "Answer [1]."], {
+        one: ["one-0", "one-1"],
+        two: ["two-0"],
+      }),
+      windowSize: 4,
+    };
+
+    const settled = await answerWithFollowUpSearch(ports, initialInput(["a", "b", "c", "d"]));
+
+    // After the first search: one-0, one-1, a, b. One of the two second places has to go.
+    expect(chunksOf(settled.answerInput)).toEqual(["two-0", "one-0", "a", "b"]);
+  });
+
+  it("answers from the passages it has when the new ones cannot be ordered", async () => {
+    const ports: ScriptedPorts = {
+      ...scripted(["SEARCH: term", "From what I have [1]."], { term: ["new"] }),
+      rerank: () => Promise.reject(new Error("reranker unavailable")),
+    };
+    const settled = await answerWithFollowUpSearch(ports, initialInput(["a"]));
+    expect(chunksOf(settled.answerInput)).toEqual(["a"]);
+    expect(settled.summary.outcome).toBe("search-failed");
+  });
+
+  it("offers a search without passages and names no citations then", async () => {
+    const ports = scripted(["SEARCH: words", "Nothing in the documents."], {}, 1);
+
+    const settled = await answerWithFollowUpSearch(ports, initialInput([]));
+
+    expect(ports.searched).toEqual(["words"]);
+    expect(ports.generated.map((input) => input.followUpSearchInstruction)).toEqual([
+      followUpSearchInstruction(1, false),
+      FOLLOW_UP_SEARCH_SPENT_UNCITED_INSTRUCTION,
+    ]);
+    for (const input of ports.generated) {
+      expect(input.followUpSearchInstruction).not.toContain("citations above");
+    }
+    expect(settled.summary.outcome).toBe("stopped-no-new-evidence");
+  });
+
   it("answers at once when the model does not ask, and offers the search in that request", async () => {
     const ports = scripted(["The period is three months [1]."], {});
     const settled = await answerWithFollowUpSearch(ports, initialInput(["a"]));

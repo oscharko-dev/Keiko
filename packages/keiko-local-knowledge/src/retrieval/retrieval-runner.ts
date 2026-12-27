@@ -64,8 +64,9 @@ export interface RetrievalDependencies {
   readonly logContext?: ModelGatewayLogContext;
   readonly queryTransformer?: QueryTransformer;
   readonly vectorIndex?: VectorIndexOptions;
-  // The central embedding model (#4821): pods indexed with another model are refused.
-  readonly centralEmbeddingModel?: CentralEmbeddingModel;
+  // The central embedding model (#4821): pods indexed with another model are refused. Stated by
+  // every caller; `undefined` means none exists, see `SearchOptions.centralEmbeddingModel`.
+  readonly centralEmbeddingModel: CentralEmbeddingModel | undefined;
   // Optional cancellation. Honoured by the embedding adapter; the store reads are
   // synchronous so they cannot be interrupted, only the model call.
   readonly signal?: AbortSignal;
@@ -77,15 +78,13 @@ function searchOptionsFromDependencies(
   deps: RetrievalDependencies,
 ): Omit<SearchOptions, "topK" | "minScore" | "strategy"> {
   const { queryTransformer, vectorIndex, centralEmbeddingModel, signal, logContext } = deps;
-  return Object.fromEntries(
-    Object.entries({
-      queryTransformer,
-      vectorIndex,
-      centralEmbeddingModel,
-      signal,
-      logContext,
-    }).filter(([, value]) => value !== undefined),
-  );
+  return {
+    centralEmbeddingModel,
+    ...(queryTransformer === undefined ? {} : { queryTransformer }),
+    ...(vectorIndex === undefined ? {} : { vectorIndex }),
+    ...(signal === undefined ? {} : { signal }),
+    ...(logContext === undefined ? {} : { logContext }),
+  };
 }
 
 export async function runLocalKnowledgeRetrieval(

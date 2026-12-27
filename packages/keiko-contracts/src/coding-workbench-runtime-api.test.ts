@@ -3,6 +3,8 @@ import { GITHUB_ISSUE_REFERENCE_MAX_CHARS } from "./github-issue-reference.js";
 import { CODING_WORKBENCH_RUNTIME_EVENT_KINDS } from "./coding-workbench.js";
 import { CODING_WORKBENCH_RUNTIME_FAILURE_CODES } from "./coding-workbench-runtime-constants.js";
 import {
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
+  CODING_SESSION_READ_FAILURE_CODES,
   CODING_WORKBENCH_AGENTS,
   CODING_WORKBENCH_BUILT_IN_COMMAND_NAMES,
   CODING_WORKBENCH_COMMAND_DESCRIPTION_MAX_CHARS,
@@ -38,7 +40,6 @@ import {
   parseCodingWorkbenchRuntimeFollowUpRequest,
   parseCodingWorkbenchRuntimeInboxRequest,
   parseCodingWorkbenchRuntimeReadinessRequest,
-  parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest,
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
   parseCodingWorkbenchRuntimeRetryRequest,
@@ -60,14 +61,14 @@ import {
 
 const AT = "2026-07-13T12:00:00.000Z";
 
-// F9 (#3873): the closed causes a failed run settles with instead of `runtime-failed` (an internal
-// error): its own bounds, a repeated output exhaustion, an unreachable provider, a failed model call.
+// Closed terminal causes for the run's bounds, model calls and session resumption.
 const TERMINAL_RUN_CAUSES = [
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
   "output-exhausted-repeated",
   "provider-unavailable",
   "model-turn-failed",
+  ...CODING_SESSION_READ_FAILURE_CODES,
 ] as const;
 
 // A retry states the person's Project Memory choice, as the Workbench's composer does.
@@ -518,29 +519,6 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("accepts only a literal recovery acknowledgement", () => {
-    const acknowledgement = {
-      requestId: "request-4",
-      acknowledged: true,
-    };
-    expect(parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(acknowledgement)).toEqual({
-      ok: true,
-      value: acknowledgement,
-    });
-    expect(
-      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({
-        ...acknowledgement,
-        acknowledged: false,
-      }),
-    ).toMatchObject({ ok: false });
-    expect(
-      parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest({
-        ...acknowledgement,
-        processId: 123,
-      }),
-    ).toMatchObject({ ok: false });
-  });
-
   it("accepts only a content-free requested mode for runtime readiness", () => {
     const request = { requestedMode: "supervised-coding" };
     expect(parseCodingWorkbenchRuntimeReadinessRequest(request)).toEqual({
@@ -763,6 +741,78 @@ describe("Coding Workbench runtime API contracts", () => {
     }
   });
 
+  it("binds Windows process tracking to a run with the missing guard marker", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+      processGuardUnavailable: true,
+      windowsProcessTracking: true,
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, processGuardUnanswered: true }).ok,
+    ).toBe(true);
+    for (const invalid of [
+      { state: "idle" },
+      { processGuardUnavailable: undefined },
+      { windowsProcessTracking: false },
+      { windowsProcessTracking: 1 },
+      { processGuardUnanswered: false },
+      { processGuardUnanswered: true, processGuardUnavailable: undefined },
+    ]) {
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
+    }
+  });
+
+  it("admits the open question about unprotected checks only with a known reason on a run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+    };
+    for (const unprotectedCheck of CODING_WORKBENCH_UNPROTECTED_REASONS)
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, unprotectedCheck }).ok).toBe(
+        true,
+      );
+    for (const unprotectedCheck of [true, "", "missing", null])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, unprotectedCheck }).ok).toBe(
+        false,
+      );
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({
+        ...snapshot,
+        state: "idle",
+        runId: undefined,
+        unprotectedCheck: "blocked",
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("admits only a true incomplete-restoration marker on an identified run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      state: "running",
+      revision: 2,
+      updatedAt: AT,
+      runId: "run-1",
+      rollbackIncomplete: true,
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const rollbackIncomplete of [false, 1, null, "true"]) {
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, rollbackIncomplete }).ok).toBe(
+        false,
+      );
+    }
+    expect(
+      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "idle", runId: undefined }).ok,
+    ).toBe(false);
+  });
+
   it("admits a run's own model and agent on its snapshot and refuses malformed ones (#4068 W12)", () => {
     const snapshot = {
       schemaVersion: "1",
@@ -804,6 +854,16 @@ describe("Coding Workbench runtime API contracts", () => {
     }
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
+    ).toMatchObject({ ok: false });
+    for (const knowledgePodTools of [true, false]) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools }),
+      ).toMatchObject({
+        ok: true,
+      });
+    }
+    expect(
+      validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools: "yes" }),
     ).toMatchObject({ ok: false });
     for (const podTools of [true, false]) {
       expect(validateCodingWorkbenchRuntimeReadiness({ ...readiness, podTools })).toMatchObject({
@@ -1092,6 +1152,27 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("admits a recovery cause only on a run that requires recovery (#4944)", () => {
+    const recovery = {
+      schemaVersion: "1",
+      state: "recovery-required",
+      revision: 5,
+      updatedAt: AT,
+      runId: "run-1",
+      failureCode: "recovery-required",
+      recoveryCause: "model-turn-failed",
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(recovery)).toEqual({ ok: true, value: recovery });
+    for (const change of [
+      { recoveryCause: "recovery-required" },
+      { recoveryCause: "free text" },
+      { state: "failed", failureCode: "model-turn-failed" },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...recovery, ...change })).toMatchObject({
+        ok: false,
+      });
+  });
+
   // U-38: the detail refines the check-failed gap alone.
   it("admits the verification gap detail only beside the check-failed gap", () => {
     const failed = {
@@ -1184,27 +1265,36 @@ describe("Coding Workbench runtime API contracts", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("projects recovery acknowledgement only as durable recovery-required server truth", () => {
-    const recovery = {
-      schemaVersion: "1",
-      state: "recovery-required",
-      revision: 4,
-      updatedAt: AT,
-      runId: "run-1",
-      failureCode: "recovery-required",
-      recoveryAcknowledged: true,
-    };
-    expect(validateCodingWorkbenchRuntimeSnapshot(recovery)).toEqual({
-      ok: true,
-      value: recovery,
-    });
-    expect(
-      validateCodingWorkbenchRuntimeSnapshot({ ...recovery, recoveryAcknowledged: false }),
-    ).toMatchObject({ ok: false });
-    expect(validateCodingWorkbenchRuntimeSnapshot({ ...recovery, state: "running" })).toMatchObject(
-      { ok: false },
-    );
-  });
+  it.each(["recovery-required", "succeeded", "failed", "cancelled", "taken-over"] as const)(
+    "accepts an unproven process end as a note on an ended run (%s)",
+    (state) => {
+      const row = {
+        schemaVersion: "1",
+        state,
+        revision: 4,
+        updatedAt: AT,
+        runId: "run-1",
+        ...(state === "recovery-required" ? { failureCode: "recovery-required" } : {}),
+        ...(state === "failed" ? { failureCode: "runtime-failed" } : {}),
+        processEnd: "unconfirmed",
+      };
+      expect(validateCodingWorkbenchRuntimeSnapshot(row)).toEqual({ ok: true, value: row });
+      const closed = { ...row, noteClosed: true };
+      expect(validateCodingWorkbenchRuntimeSnapshot(closed)).toEqual({ ok: true, value: closed });
+      for (const noteClosed of [false, "true", 1, null])
+        expect(validateCodingWorkbenchRuntimeSnapshot({ ...row, noteClosed }).ok).toBe(false);
+      for (const change of [
+        { state: "running" },
+        { processEnd: "done" },
+        { processEnd: "pending" },
+      ])
+        expect(
+          validateCodingWorkbenchRuntimeSnapshot({ ...row, failureCode: undefined, ...change }).ok,
+        ).toBe(false);
+      for (const change of [{ pid: 23 }, { createdAt: "135000" }, { recoveryAcknowledged: true }])
+        expect(validateCodingWorkbenchRuntimeSnapshot({ ...row, ...change }).ok).toBe(false);
+    },
+  );
 
   it("bounds SSE projections and permits no model, process, or workspace content", () => {
     expect(CODING_WORKBENCH_RUNTIME_SSE_EVENT_KINDS).toEqual(["status", "runtime-event"]);
@@ -1475,11 +1565,10 @@ describe("Coding Workbench runtime API failure branches", () => {
     if (!failed.ok) expect(failed.errors).toContain("failureCode is invalid");
   });
 
-  // F9 (#3873): a run that ended on one of its bounds or on a failed model call settles under the
-  // closed cause that names it. Each cause is a durable run failure on the snapshot and on the terminal status
-  // frame, while the per-turn gateway vocabulary stays SSE-only and never becomes a run state.
+  // Each cause survives on the snapshot and the terminal status frame. Per-turn gateway codes
+  // stay SSE-only.
   it.each(TERMINAL_RUN_CAUSES)(
-    "carries the %s terminal model-call cause on a failed snapshot and its status frame",
+    "carries the %s terminal cause on a failed snapshot and its status frame",
     (failureCode) => {
       expect(
         validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "failed", failureCode }).ok,
@@ -1922,6 +2011,61 @@ describe("body-free Workbench verifier metadata", () => {
     revision: 3,
     eventKind: "verification-summarized",
   };
+
+  it("admits only distinct body-free latest checks on a completed run", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      runId: "run-1",
+      state: "succeeded",
+      updatedAt: AT,
+      revision: 3,
+      latestChecks: [verificationSummary, { ...verificationSummary, verifierId: "lint" }],
+    };
+    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
+    for (const invalid of [
+      { runId: undefined },
+      { state: "running" },
+      { state: "cancelled" },
+      { rollbackIncomplete: true },
+      { latestChecks: [] },
+      { latestChecks: null },
+      { latestChecks: verificationSummary },
+      { latestChecks: [verificationSummary, verificationSummary] },
+      { latestChecks: Array.from({ length: 6 }, () => verificationSummary) },
+      { latestChecks: [{ ...verificationSummary, body: "private" }] },
+      { latestChecks: [{ ...verificationSummary, deniedCount: 2 }] },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, ...invalid }).ok).toBe(false);
+  });
+
+  it("carries the facts about the project's agents in any state of a run, validated as in the stream", () => {
+    const snapshot = {
+      schemaVersion: "1",
+      updatedAt: AT,
+      runId: "run-1",
+      revision: 3,
+      refusedProjectAgents: [{ name: "bench", reason: "unsupported" }],
+      replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone" }],
+    };
+    for (const state of ["running", "succeeded", "failed", "recovery-required"])
+      expect(
+        validateCodingWorkbenchRuntimeSnapshot({
+          ...snapshot,
+          state,
+          ...(state === "failed" ? { failureCode: "model-turn-failed" } : {}),
+        }),
+      ).toMatchObject({ ok: true });
+    for (const invalid of [
+      { runId: undefined },
+      { refusedProjectAgents: [] },
+      { refusedProjectAgents: [{ name: "a b", reason: "unsupported" }] },
+      { refusedProjectAgents: [{ name: "bench", reason: "unsupported", text: "private" }] },
+      { replacedAgentModels: [{ agent: "reviewer", wanted: "a model\nwith text" }] },
+    ])
+      expect(
+        validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, state: "succeeded", ...invalid }).ok,
+      ).toBe(false);
+  });
 
   it("accepts measured verifier metadata and preserves old frames without invented values", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(event)).toEqual({ ok: true, value: event });
@@ -2813,6 +2957,7 @@ describe("the refused agent model count fact (U-53)", () => {
     revision: 4,
     eventKind: "native-agent-models-refused",
     refusedAgentModelCount: 2,
+    replacedAgentModels: [{ agent: "reviewer", wanted: "lab/gone", used: "gemma-large" }],
   };
 
   it("admits a positive count on its own kind only", () => {
@@ -2828,6 +2973,42 @@ describe("the refused agent model count fact (U-53)", () => {
     expect(
       validateCodingWorkbenchRuntimeSseEvent({ ...fact, eventKind: "runtime-health" }).ok,
     ).toBe(false);
+  });
+});
+
+describe("the replaced agent models fact", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:3",
+    sequence: 3,
+    occurredAt: "2026-12-24T05:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-agent-models-refused",
+    refusedAgentModelCount: 0,
+  };
+  const ok = (replacedAgentModels: unknown): boolean =>
+    validateCodingWorkbenchRuntimeSseEvent({ ...fact, replacedAgentModels }).ok;
+
+  it("admits named agents with an optional wish and used model, and an empty list", () => {
+    expect(ok([])).toBe(true);
+    expect(ok([{ agent: "reviewer" }, { agent: "bench", wanted: "a/b:c", used: "d" }])).toBe(true);
+  });
+
+  it.each([
+    [undefined],
+    ["reviewer"],
+    [[null]],
+    [[{ wanted: "a" }]],
+    [[{ agent: "two words" }]],
+    [[{ agent: "x", wanted: "line\nbreak" }]],
+    [[{ agent: "x", used: "a".repeat(129) }]],
+    [[{ agent: "x", note: "more" }]],
+    [Array.from({ length: 33 }, () => ({ agent: "x" }))],
+  ])("refuses %j", (value) => {
+    expect(ok(value)).toBe(false);
   });
 });
 
@@ -3062,5 +3243,50 @@ describe("parseCodingWorkbenchRunMemoriesChannelPayload", () => {
       { session: "unpaired", unavailable: true },
     ])
       expect(parseCodingWorkbenchRunMemoriesChannelPayload(payload)).toBeUndefined();
+  });
+});
+
+describe("the refused project agents fact", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:4",
+    sequence: 4,
+    occurredAt: "2026-11-28T05:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-project-agents-refused",
+    refusedProjectAgents: [{ name: "guarded", reason: "restriction" }],
+  };
+  const check = (patch: Record<string, unknown>): boolean =>
+    validateCodingWorkbenchRuntimeSseEvent({ ...fact, ...patch }).ok;
+
+  it("admits names with a closed cause on its own kind only", () => {
+    expect(check({})).toBe(true);
+    const unsupported = [undefined, "command", "skill"].flatMap((kind) =>
+      Array.from({ length: 32 }, (_, index) => ({
+        name: `n${String(index)}`,
+        reason: "unsupported",
+        ...(kind === undefined ? {} : { kind }),
+      })),
+    );
+    expect(check({ refusedProjectAgents: unsupported })).toBe(true);
+    expect(check({ eventKind: "runtime-health" })).toBe(false);
+    expect(check({ refusedProjectAgents: undefined })).toBe(false);
+  });
+
+  it.each([
+    [[]],
+    [[{ name: "guarded", reason: "because" }]],
+    [[{ name: "two words", reason: "restriction" }]],
+    [[{ name: "ship", reason: "restriction", kind: "command" }]],
+    [[{ name: "ship", reason: "unsupported", kind: "plugin" }]],
+    [Array.from({ length: 33 }, () => ({ name: "a", reason: "unsupported", kind: "skill" }))],
+    [[{ name: "a".repeat(81), reason: "restriction" }]],
+    [[{ name: "guarded", reason: "restriction", prompt: "text of the file" }]],
+    [Array.from({ length: 33 }, () => ({ name: "a", reason: "restriction" }))],
+  ])("refuses %j", (agents) => {
+    expect(check({ refusedProjectAgents: agents })).toBe(false);
   });
 });

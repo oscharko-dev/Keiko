@@ -203,6 +203,30 @@ describe("local knowledge BFF boundary helpers", () => {
     ).toBe("Knowledge Pod Set");
   });
 
+  it("passes on that a pod keeps answering while it is processed again, and only then", () => {
+    const capsuleId = "cap-again" as KnowledgeCapsuleId;
+    const listed = (answering: boolean): CapsuleListEntry | undefined =>
+      capsulesForKnowledgePodUi({
+        capsules: [
+          {
+            id: capsuleId,
+            displayName: "A",
+            lifecycleState: "indexing",
+            sourceCount: 1,
+            updatedAt: 1,
+          },
+        ],
+        knowledgePods: [
+          {
+            ...podSummary(capsuleId, "pod", "A"),
+            ...(answering ? { answersWhileIndexing: true as const } : {}),
+          },
+        ],
+      })[0];
+    expect(listed(true)?.knowledgePod?.answersWhileIndexing).toBe(true);
+    expect(listed(false)?.knowledgePod).not.toHaveProperty("answersWhileIndexing");
+  });
+
   it("gives a collection its member pods' ids and a single pod none", () => {
     const setId = "set-members" as CapsuleSetId;
     const members = ["cap-a", "cap-b"] as KnowledgeCapsuleId[];
@@ -453,9 +477,9 @@ describe("local knowledge BFF boundary helpers", () => {
     );
     expect(capsules[1]?.knowledgePod?.guidance).toMatchObject({
       code: "embedding-mismatch",
-      tone: "danger",
+      tone: "warning",
     });
-    expect(englishGuidance(capsules[1]?.knowledgePod?.guidance).label).toBe("Embedding mismatch");
+    expect(englishGuidance(capsules[1]?.knowledgePod?.guidance).label).toBe("Needs processing");
   });
 
   it("maps sealed Knowledge Pod policy guidance and denied operation metadata", () => {
@@ -577,7 +601,7 @@ describe("local knowledge BFF boundary helpers", () => {
       scope: "pod-set",
     });
     expect(englishGuidance(capsuleSet?.knowledgePod?.guidance)).toMatchObject({
-      label: "Embedding mismatch",
+      label: "Needs processing",
       description:
         "Semantic retrieval is disabled for affected set members until they are processed again locally.",
     });

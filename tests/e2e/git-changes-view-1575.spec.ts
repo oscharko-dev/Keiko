@@ -457,9 +457,19 @@ async function interceptGitRoutes(
 // REAL WindowsRegistry renders GitClientWindow with cfg.projectPath = fixtureRoot. The
 // persistence strategy for governedGit is "fs-reference" (not "evidence-reference"), so
 // slash-bearing absolute filesystem paths survive sanitizeCfgForPersistence unchanged.
-async function seedGitClientWindow(page: Page, fixtureRoot: string): Promise<void> {
+async function seedGitClientWindow(
+  page: Page,
+  fixtureRoot: string,
+  // Maximized by default, so the sidebar (file list + commit composer) and the diff pane are all
+  // within the tall viewport; no scrolling is required to reach any assertion target.
+  size: { readonly w: number; readonly h: number; readonly max: boolean } = {
+    w: 1200,
+    h: 900,
+    max: true,
+  },
+): Promise<void> {
   await page.addInitScript(
-    ({ argument: projectPath, storageKeys }) => {
+    ({ argument: { projectPath, windowSize }, storageKeys }) => {
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
@@ -468,19 +478,15 @@ async function seedGitClientWindow(page: Page, fixtureRoot: string): Promise<voi
             type: "governedGit",
             x: 24,
             y: 24,
-            w: 1200,
-            h: 900,
+            ...windowSize,
             z: 20,
             cfg: { projectPath },
-            // Maximized so the sidebar (file list + commit composer) and the diff pane are all
-            // within the tall viewport; no scrolling required to reach any assertion target.
-            max: true,
           },
         ]),
       );
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, fixtureRoot),
+    await workspaceStorageArgs(page, { projectPath: fixtureRoot, windowSize: size }),
   );
 }
 
@@ -774,4 +780,57 @@ test("Issue #1575 — Switching diff scope from Worktree to Staged changes aria-
   await stagedBtn.click();
   await expect(stagedBtn).toHaveAttribute("aria-pressed", "true");
   await expect(worktreeBtn).toHaveAttribute("aria-pressed", "false");
+});
+
+// #4967: at the smallest size a person can drag the window to, the columns stack, the long change
+// list stays in its width, and no control paints over another.
+test("Issue #4967 — the smallest Git window stacks its columns without cut-off or overlap", async ({
+  page,
+}) => {
+  const fixtureRoot = buildGitFixture();
+  await interceptGitRoutes(page, EVIDENCE_PROJECT_PATH);
+  await seedGitClientWindow(page, EVIDENCE_PROJECT_PATH, { w: 720, h: 460, max: false });
+  await page.goto("/");
+
+  const gitWindow = page.locator('[data-window-id="issue-1575-git-changes"]');
+  await expect(gitWindow).not.toContainText(fixtureRoot);
+  const nav = gitWindow.getByRole("navigation", { name: "Changed files" });
+  await expect(nav).toBeVisible();
+  await expect(gitWindow.getByRole("slider", { name: "Resize changes column" })).toBeHidden();
+
+  // Nothing but a name that ends with an ellipsis is wider than its place.
+  const overflowing = await gitWindow.evaluate((root) =>
+    Array.from(root.querySelectorAll<HTMLElement>("div, nav, ul, header, form, section"))
+      .filter((element) => element.clientWidth > 1 && element.scrollWidth > element.clientWidth + 2)
+      .filter((element) =>
+        ["auto", "scroll", "hidden"].includes(getComputedStyle(element).overflowX),
+      )
+      .filter((element) => !element.matches(".win-zoom, .win-content-zoom, [data-viewer-scroll]"))
+      .map((element) => `${element.tagName} ${element.textContent.slice(0, 40)}`),
+  );
+  expect(overflowing).toEqual([]);
+
+  // No two toolbar controls share a place.
+  const toolbar = gitWindow
+    .locator("header")
+    .filter({ has: page.getByRole("button", { name: "New branch" }) });
+  const overlapping = await toolbar.evaluate((row) => {
+    const boxes = Array.from(row.querySelectorAll("button"), (button) => ({
+      name: button.getAttribute("aria-label") ?? button.textContent,
+      box: button.getBoundingClientRect(),
+    })).filter(({ box }) => box.width > 0);
+    return boxes.flatMap((first, index) =>
+      boxes
+        .slice(index + 1)
+        .filter(
+          ({ box }) =>
+            box.left < first.box.right - 1 &&
+            box.right > first.box.left + 1 &&
+            box.top < first.box.bottom - 1 &&
+            box.bottom > first.box.top + 1,
+        )
+        .map(({ name }) => `${first.name} / ${name}`),
+    );
+  });
+  expect(overlapping).toEqual([]);
 });

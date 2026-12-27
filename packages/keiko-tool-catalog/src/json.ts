@@ -13,7 +13,9 @@ import { GATEWAY_NATIVE_ADVERTISEMENT_CAPTURE_BYTES } from "@oscharko-dev/keiko-
 /** A whole native tool advertisement is captured with its own budget, never a call's (#3897). */
 const MAX_ADVERTISEMENT_COPY_BYTES = GATEWAY_NATIVE_ADVERTISEMENT_CAPTURE_BYTES;
 
-const ENCODER = new TextEncoder();
+// Counts without encoding: every captured string is charged, and allocating its bytes to read their
+// number was the largest single cost of building the tool descriptors.
+const utf8Length = (text: string): number => Buffer.byteLength(text, "utf8");
 const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 /** What a bounded copy of a value charges: bytes, deepest level (the root is 1), longest string. */
 export interface CatalogFootprint {
@@ -35,11 +37,11 @@ interface CopyBudget {
 }
 
 export function catalogBytes(value: CatalogJsonValue): number {
-  return ENCODER.encode(JSON.stringify(value)).length;
+  return utf8Length(JSON.stringify(value));
 }
 
 function charge(budget: CopyBudget, text: string): void {
-  budget.bytes += ENCODER.encode(text).length;
+  budget.bytes += utf8Length(text);
   requireCatalog(budget.bytes <= budget.maxBytes, "input-bound");
 }
 
@@ -53,7 +55,7 @@ function scalar(value: unknown, budget: CopyBudget): CatalogJsonValue {
   );
   if (typeof value === "number") requireCatalog(Number.isFinite(value), "invalid-shape");
   if (typeof value === "string") {
-    const length = ENCODER.encode(value).length;
+    const length = utf8Length(value);
     requireCatalog(length <= budget.maxStringBytes, "input-bound");
     budget.longestString = Math.max(budget.longestString, length);
   }

@@ -94,8 +94,10 @@ describe("connector-labels — verify status distinct copy and tones", () => {
 
   it("marks ok positive and every failure actionable", () => {
     expect(verifyStatusTone("ok")).toBe("ok");
-    expect(verifyStatusTone("auth-failed")).toBe("danger");
-    expect(verifyStatusTone("forbidden")).toBe("danger");
+    // Each is a to-do for the person, amber like the design system's "Renew access".
+    expect(verifyStatusTone("auth-failed")).toBe("warning");
+    expect(verifyStatusTone("forbidden")).toBe("warning");
+    expect(verifyStatusTone("redirect-refused")).toBe("warning");
     expect(verifyStatusTone("unreachable")).toBe("warning");
     expect(verifyStatusTone("timeout")).toBe("warning");
   });

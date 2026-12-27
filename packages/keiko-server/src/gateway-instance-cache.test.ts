@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Gateway, parseGatewayConfig, type GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import {
+  configureReasoningDemands,
   gatewayForConfig,
   gatewayForRuntimeConfig,
   resetGatewayInstanceCacheForTests,
@@ -73,6 +74,25 @@ function configResolvedEvent(): Record<string, unknown> {
 }
 
 describe("gateway instance cache", () => {
+  it("gives its gateways the configured reasoning demand store", async () => {
+    const asked: string[] = [];
+    configureReasoningDemands({
+      has: (deployment) => (asked.push(deployment), false),
+      add: () => undefined,
+      delete: () => undefined,
+    });
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await gatewayForConfig(config())
+      .chat({
+        modelId: "test-chat",
+        messages: [{ role: "user", content: "hi" }],
+        cancellationSignal: cancelled.signal,
+      })
+      .catch(() => undefined);
+    expect(asked).not.toHaveLength(0);
+  });
+
   it("correlates the initial runtime binding and configuration snapshot to bootstrap", () => {
     const current = config();
     const sink = capture("info");

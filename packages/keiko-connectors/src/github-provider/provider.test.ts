@@ -1119,7 +1119,7 @@ describe("GitHub managed read refusals", () => {
     ],
     ["github.pull-request", 401, {}, "invalid-or-expired-token", {}],
     ["github.pull-request", 403, {}, "access-forbidden", {}],
-    ["github.pull-request", 404, {}, "repository-unavailable", {}],
+    ["github.pull-request", 404, {}, "github-target-not-found", {}],
     [
       "github.pull-request",
       403,
@@ -1153,9 +1153,11 @@ describe("GitHub managed read refusals", () => {
     "projects %s HTTP %i with its closed reason and rule",
     async (name, status, headers, reason, facts) => {
       const f = fixture();
-      f.request.mockResolvedValueOnce(
-        response({ message: "Synthetic upstream detail" }, status, { ...headers }),
-      );
+      f.request.mockResolvedValueOnce({
+        ...response({ message: "Synthetic upstream detail" }, status, { ...headers }),
+        // Each of these reads names one item, which the transport records on its answer.
+        insideRepository: true,
+      });
       await expect(tool(f, name).execute({ number: 42 }, context)).resolves.toEqual({
         isError: true,
         data: {
@@ -1174,6 +1176,56 @@ describe("GitHub managed read refusals", () => {
       });
     },
   );
+
+  // A missing pull request was reported as a repository the token cannot reach.
+  it.each([
+    ["github.pull-request", { number: 999 }],
+    ["github.pull-request-files", { number: 999 }],
+    ["github.issue", { number: 999 }],
+    ["github.release-by-tag", { tag: "v9.9.9" }],
+    ["github.check-failures", { number: 999 }],
+  ] as const)(
+    "does not call the repository unreachable when %s finds nothing",
+    async (name, args) => {
+      const f = fixture();
+      f.snapshot.at = undefined;
+      f.request.mockResolvedValueOnce({ ...response({}, 404), insideRepository: true });
+      const result = await tool(f, name).execute(args, context);
+      expect(result.data).toMatchObject({
+        outcome: "refused",
+        reason: "github-target-not-found",
+        rule: GITHUB_READ_REFUSAL_RULES["github-target-not-found"],
+      });
+      expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(
+        context.correlationId,
+        name,
+        expect.objectContaining({ outcome: "refused", reason: "github-target-not-found" }),
+      );
+    },
+  );
+
+  it.each([
+    "github.pull-requests",
+    "github.branches",
+    "github.releases",
+    "github.commits",
+  ] as const)("names the repository when the list %s is not found", async (name) => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response({}, 404));
+    const result = await tool(f, name).execute({}, context);
+    expect(result.data).toMatchObject({
+      outcome: "refused",
+      reason: "repository-unavailable",
+      rule: GITHUB_READ_REFUSAL_RULES["repository-unavailable"],
+    });
+  });
+
+  // GitHub's 404 does not show whether the target or the repository is missing.
+  it("tells the model that a missing target leaves the repository undecided", () => {
+    expect(GITHUB_READ_REFUSAL_RULES["github-target-not-found"]).toContain(
+      "Do not claim that the repository is unreachable: GitHub's answer does not show which it is.",
+    );
+  });
 
   it.each(Object.keys(GITHUB_READ_REFUSAL_RULES) as (keyof typeof GITHUB_READ_REFUSAL_RULES)[])(
     "keeps %s in the fixed outcome contract",

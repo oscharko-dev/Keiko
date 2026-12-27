@@ -1,4 +1,8 @@
-import { openCodingIssueWorkbench, selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import {
+  expectUnpairedApprovalReview,
+  openCodingIssueWorkbench,
+  selectCodingIssueMode,
+} from "./support/coding-issue-browser.js";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +27,7 @@ import {
   commitStateDir,
   type CommitFixtureOperation,
 } from "./support/coding-issue-commit.js";
+import type { CommitCheckOperation } from "./support/coding-issue-commit-checks.js";
 // ADR-0124 D6: a declined step answers with this exact result; imported from the server source
 // rather than restated (AGENTS.md #7).
 import { humanDecisionToolResult } from "../../packages/keiko-server/src/coding-runtime/codingToolFacade.js";
@@ -53,13 +58,13 @@ function observe(): Observation {
   return JSON.parse(readFileSync(commitObservationPath(stateDir), "utf8")) as Observation;
 }
 async function control(
-  operation: CommitFixtureOperation,
+  operation: CommitFixtureOperation | CommitCheckOperation,
   proposalId?: string,
 ): Promise<Observation> {
   return waitControl(await startControl(operation, proposalId));
 }
 async function startControl(
-  operation: CommitFixtureOperation,
+  operation: CommitFixtureOperation | CommitCheckOperation,
   proposalId?: string,
 ): Promise<number> {
   const id = observe().lastControl + 1;
@@ -116,7 +121,7 @@ async function readyCommitProposal(
     if (proposalId === undefined) throw new Error("Expected ready commit proposal");
     expect(proposed.result).toHaveProperty("approvalDisposition", "ready");
     expect((await snapshot(page)).pendingPermission).toBeUndefined();
-    await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
     return { proposed, proposalId };
   }
   const pending = await startPendingCommit(page);
@@ -125,8 +130,8 @@ async function readyCommitProposal(
   await expect(message.locator("pre")).toHaveText(COMMIT_MESSAGE, { useInnerText: false });
   await expect(message.locator("script")).toHaveCount(0);
   await beforeApproval?.();
-  await page.getByRole("button", { name: "Approve once", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   const proposed = await waitControl(pending.controlId);
   expect(proposed.result).toHaveProperty("approvalDisposition", "ready");
   return { proposed, proposalId: pending.proposalId };
@@ -248,7 +253,7 @@ async function startVerified(
           current.pendingPermission !== undefined &&
           current.pendingPermission.actionKind !== "commit"
         ) {
-          const approve = page.getByRole("button", { name: "Approve once", exact: true });
+          const approve = page.getByRole("button", { name: "Allow once", exact: true });
           await expect(approve).toBeEnabled();
           await approve.click();
           approvedKinds.add(current.pendingPermission.actionKind ?? "missing");
@@ -357,10 +362,7 @@ for (const mode of ["autonomous-delivery", "supervised-coding", "governed-assist
         : undefined,
     );
     expect(proposed.result?.verifiedCommit?.status).toBe("approval-required");
-    const unpaired = await request.get(
-      `/api/coding-workbench/runtime/runs/${proposed.runId ?? ""}/approval-review`,
-    );
-    expect(await unpaired.json()).toEqual({ session: "unpaired" });
+    await expectUnpairedApprovalReview(request, proposed.runId);
     expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
     expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
     const executed = await control("execute", proposalId);
@@ -402,7 +404,7 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   await expect(page.getByRole("region", { name: "Commit result" })).toContainText(
     "Commit proposal changed",
   );
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
   await finishUndelivered(page);
   completedCases.push("dirty-worktree-refused");
@@ -418,7 +420,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
   const proposalId = proposed.result?.verifiedCommit?.proposalId;
   if (proposalId === undefined) throw new Error("Expected ready commit proposal");
   expect((await snapshot(page)).pendingPermission).toBeUndefined();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   writeFileSync(join(root, COMMIT_TARGET), "export const value = 'DRIFTED_COMMIT_3386';\n");
   git(root, ["add", "--", COMMIT_TARGET]);
   const executed = await control("execute", proposalId);
@@ -431,7 +433,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
   await expect(page.getByRole("region", { name: "Commit result" })).toContainText(
     "Commit proposal changed",
   );
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   await finishUndelivered(page);
   completedCases.push("staged-drift-refused");
 });
@@ -453,4 +455,38 @@ test("#3386 @coding-issue-commit actual UI denial rejects only that step", async
   expect(approvalDecisionsFor(pending.proposalId, "denied").length).toBeGreaterThan(0);
   await finish(page);
   completedCases.push("explicit-ui-denial-rejects-step-only");
+});
+
+// The tests were red before the change and nobody fixed them. Another check passing afterwards is
+// no proof of the change: the window names the red check, and the same check turning green lifts it.
+test("#3386 @coding-issue-commit a red check holds the commit until it passes", async ({
+  page,
+}) => {
+  await openWorkbench(page);
+  const root = await startVerified(page, "supervised-coding", "red-tests");
+  const before = git(root, ["rev-parse", "HEAD"]);
+  expect((await control("verify-tests")).result?.status).toBe("failed");
+  await control("verify-typecheck");
+  const refused = await control("propose");
+  expect(refused.result?.verifiedCommit).toMatchObject({
+    status: "verification-failed",
+    reason: "earlier-check-failed",
+    failedChecks: ["test"],
+  });
+  await page.reload();
+  const card = page.getByRole("region", { name: "Commit result" });
+  await expect(card.getByTestId("cwb-commit-red-check")).toContainText("Tests");
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await card.screenshot({ path: join(stateDir, `red-check-refusal-${theme}.png`) });
+  }
+  expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
+  expect((await control("verify-tests")).result?.status).toBe("completed");
+  const { proposalId } = await readyCommitProposal(page, "supervised-coding");
+  const executed = await control("execute", proposalId);
+  expect(executed.result?.verifiedCommit?.status).toBe("succeeded");
+  expect(git(root, ["rev-list", "--count", `${before}..HEAD`])).toBe("1");
+  await finish(page);
 });

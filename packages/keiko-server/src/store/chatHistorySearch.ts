@@ -88,21 +88,50 @@ export function searchGatewayMessageUnits(
   };
 }
 
-const COUNTABLE_WORD = /^[\p{L}\p{N}]{1,256}$/u;
+const COUNTABLE_WORD = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}]{0,255}$/u;
+const COMBINING_MARK = /\p{M}/u;
+const WORD_SEPARATOR = /[^\p{L}\p{N}\p{M}]+/u;
+
+function statesWord(content: string, word: string): boolean {
+  return content.normalize("NFC").toLocaleLowerCase("und").split(WORD_SEPARATOR).includes(word);
+}
 
 // Memory recall's background (#4841): how many of the person's own messages the word index holds,
 // and how many of them state a word. Assistant answers are not how the person writes, so only user
-// messages count. Only counts leave the database; a word outside the index's word form counts as
-// unseen, and each word is counted once per read.
+// messages count, and of those only what the person typed: the index also holds the text of attached
+// documents, which other people wrote (#4842). A hit in a message with an attachment is therefore
+// checked against the typed text. So is every hit for a word with combining marks (Devanagari, Thai,
+// Hebrew points): the index splits such a word at its marks and also finds words that only share its
+// letters. Only counts leave the database; a word outside the index's word form counts as unseen, and
+// each word is counted once per read.
 export function messageWordCounts(db: DatabaseSync): MessageWordCounts {
   const total = db.prepare("SELECT count(*) AS n FROM chat_messages WHERE role = 'user'").get() as {
     n: number;
   };
-  const stating = db.prepare(
-    `SELECT count(*) AS n FROM chat_history_words
+  const hitsOf = (columns: string, attached: string): string =>
+    `SELECT ${columns} FROM chat_history_words
        JOIN chat_messages ON chat_messages.rowid = chat_history_words.rowid
-      WHERE chat_history_words MATCH ? AND chat_messages.role = 'user'`,
+      WHERE chat_history_words MATCH ? AND chat_messages.role = 'user' ${attached}`;
+  const withoutAttachment = db.prepare(
+    hitsOf("count(*) AS n", "AND chat_messages.document_context_json IS NULL"),
   );
+  const contents = "chat_messages.content AS content";
+  const withAttachment = db.prepare(
+    hitsOf(contents, "AND chat_messages.document_context_json IS NOT NULL"),
+  );
+  const all = db.prepare(hitsOf(contents, ""));
+  const typed = (statement: typeof all, word: string): number => {
+    let count = 0;
+    for (const row of statement.iterate(`"${word}"`)) {
+      if (statesWord(String(row.content), word)) count += 1;
+    }
+    return count;
+  };
+  const countOf = (word: string): number => {
+    if (COMBINING_MARK.test(word)) return typed(all, word);
+    const { n } = withoutAttachment.get(`"${word}"`) as { n: number };
+    return n + typed(withAttachment, word);
+  };
   const seen = new Map<string, number>();
   return {
     documentCount: total.n,
@@ -110,8 +139,7 @@ export function messageWordCounts(db: DatabaseSync): MessageWordCounts {
       if (!COUNTABLE_WORD.test(word)) return 0;
       const known = seen.get(word);
       if (known !== undefined) return known;
-      const row = stating.get(`"${word}"`) as { n: number };
-      const count = row.n;
+      const count = countOf(word);
       seen.set(word, count);
       return count;
     },

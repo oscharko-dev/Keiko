@@ -1,12 +1,15 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "../../hooks/useAskAgainOnSessionReturn";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { SupportReportButton } from "../../SupportReportButton";
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -21,7 +24,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
-import { FileIcon } from "../shared/projectTree";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { highlightLines, langOf, type Token } from "./shared/syntaxHighlight";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { ViewerDialog, viewerActionClassName } from "../../modals/ViewerDialog";
@@ -144,6 +147,8 @@ function searchableDocumentMessage(label: string, t: I18nTranslate): string {
 
 interface PreviewError {
   readonly denied: boolean;
+  /** Refused only because the browser has to connect again; read again once it has. */
+  readonly sessionWait?: boolean;
   readonly correlationId: string;
 }
 
@@ -161,7 +166,7 @@ function classifyError(error: unknown, requestCorrelationId: string): PreviewErr
     errorKind: bffRequestErrorKind(error),
     errorEvidence: clientErrorEvidence(error),
   });
-  return { denied: false, correlationId };
+  return { denied: false, sessionWait: isBrowserSessionWait(error), correlationId };
 }
 
 // Strips trailing "/" and "\" characters from a root path. Plain string scan from the end
@@ -279,7 +284,10 @@ function previewHeaderName(
 ): string {
   if (error?.denied === true) return t("filePreview.hiddenFile");
   if (preview !== null) return preview.name;
-  return error === null ? t("filePreview.headerLoading") : t("filePreview.previewUnavailable");
+  if (error === null) return t("filePreview.headerLoading");
+  return error.sessionWait === true
+    ? t("filePreview.headerWaiting")
+    : t("filePreview.previewUnavailable");
 }
 
 function previewLanguageLabel(
@@ -289,7 +297,8 @@ function previewLanguageLabel(
 ): string {
   if (preview !== null) return previewKindLabel(preview, t);
   if (error?.denied === true) return t("filePreview.lang.denied");
-  return error === null ? t("filePreview.lang.loading") : t("filePreview.lang.error");
+  if (error === null) return t("filePreview.lang.loading");
+  return error.sessionWait === true ? t("filePreview.lang.waiting") : t("filePreview.lang.error");
 }
 
 function refreshStatusLabel(status: PreviewRefreshStatus, t: I18nTranslate): string {
@@ -638,7 +647,7 @@ function BinaryFilePreview({
       label={t("filePreview.previewRegionLabel", { name: preview.name })}
     >
       <div className="fpv-meta-card">
-        <FileIcon name={preview.name} />
+        <FileTypeIcon name={preview.name} />
         <h3>{preview.name}</h3>
         <p>{binaryPreviewMessage(preview, t)}</p>
         <div className="fpv-meta">
@@ -761,6 +770,7 @@ function PreviewFailure({
   readonly t: I18nTranslate;
 }): ReactNode {
   if (error === null) return null;
+  if (error.sessionWait === true) return <BrowserSessionWait holds />;
   return (
     <div className="fpv-state fpv-error" role="alert">
       <span>{error.denied ? deniedPreviewMessage(t) : t("filePreview.error.unreadable")}</span>
@@ -818,7 +828,7 @@ function ViewerPreviewFrame({
   return (
     <ViewerDialog
       title={chrome.headerName}
-      icon={<FileIcon name={chrome.fileName} />}
+      icon={<FileTypeIcon name={chrome.fileName} />}
       meta={
         <>
           <span>{chrome.meta}</span>
@@ -947,7 +957,7 @@ function PanelPreviewFrame({
         >
           <BackIcon size={15} />
         </button>
-        <FileIcon name={chrome.fileName} />
+        <FileTypeIcon name={chrome.fileName} />
         <span className="fpv-name" title={chrome.headerName}>
           {chrome.headerName}
         </span>
@@ -1000,6 +1010,11 @@ export function FilePreview({
     onClose();
   };
 
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const noteSessionRefusal = useAskAgainOnSessionReturn(() => {
+    setSessionAttempt((attempt) => attempt + 1);
+  });
+
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -1031,9 +1046,13 @@ export function FilePreview({
       .catch((err: unknown) => {
         if (cancelled) return;
         settle(undefined, "failed");
+        noteSessionRefusal(err);
         if (previewFailureInvalidatesResponse(err)) setPreview(null);
-        setError(classifyError(err, correlationId));
-        updateManualRefreshStatus(isManualRefresh, "failed", setRefreshStatus);
+        const failure = classifyError(err, correlationId);
+        setError(failure);
+        // A refresh that waits for a connected browser did not fail: the card in the body says so.
+        const status = failure.sessionWait === true ? "idle" : "failed";
+        updateManualRefreshStatus(isManualRefresh, status, setRefreshStatus);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -1043,7 +1062,7 @@ export function FilePreview({
       controller.abort();
       settle(undefined, "cancelled");
     };
-  }, [path, root, refreshKey, parentCorrelationId]);
+  }, [path, root, refreshKey, parentCorrelationId, sessionAttempt, noteSessionRefusal]);
 
   useEffect(() => {
     if (refreshStatus !== "refreshed") return undefined;

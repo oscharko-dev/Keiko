@@ -1,9 +1,10 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
+import { awaitInitialWorkspaceBinding } from "./support/workbench-initial-binding.js";
 
 // Owner decision 2026-12-12: at peak hours a gateway answers anywhere between very fast and
 // extremely slow, and Keiko keeps waiting. This journey drives the real stack (browser -> BFF ->
@@ -26,16 +27,21 @@ test.afterEach(() => {
   for (const root of tempProjects.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
-  const projectPath = mkdtempSync(join(tmpdir(), "keiko-e2e-slow-gateway-"));
+async function registerProject(request: APIRequestContext, name: string): Promise<string> {
+  const projectPath = realpathSync(mkdtempSync(join(tmpdir(), "keiko-e2e-slow-gateway-")));
   tempProjects.push(projectPath);
   mkdirSync(join(projectPath, "docs"), { recursive: true });
   writeFileSync(join(projectPath, "README.md"), "# Slow gateway fixture\n", "utf8");
   const project = await request.post("/api/projects", {
     headers: MUTATION_HEADERS,
-    data: { path: projectPath, name: "Slow gateway E2E" },
+    data: { path: projectPath, name },
   });
   expect(project.ok(), await project.text()).toBe(true);
+  return projectPath;
+}
+
+async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
+  const projectPath = await registerProject(request, "Slow gateway E2E");
   const created = await request.post("/api/chats", {
     headers: MUTATION_HEADERS,
     data: { projectPath, title, selectedModel: E2E_CHAT_MODEL_ID },
@@ -92,7 +98,8 @@ function speedButton(chat: Locator): Locator {
 
 async function keepHoverScreenshot(chat: Locator, name: string): Promise<void> {
   await speedButton(chat).hover();
-  await expect(speedGauge(chat).getByRole("tooltip")).toBeVisible();
+  // The open tooltip hangs on the page, not in the gauge, so that no window clips it.
+  await expect(chat.page().getByRole("tooltip")).toBeVisible();
   await keepScreenshot(chat, name);
   await chat.page().mouse.move(0, 0);
 }
@@ -127,7 +134,7 @@ test("waits calmly for a slow first token, then shows the slow model's speed", a
   await expect(gauge).toBeVisible();
   await expect(speedButton(chat)).toHaveAttribute(
     "aria-label",
-    /Last answer: about (2\.9|3|3\.1) tokens per second/u,
+    /Last measured speed: about (2\.9|3|3\.1) tokens per second/u,
   );
   await keepHoverScreenshot(chat, "chat-gauge-rest-last");
 });
@@ -145,7 +152,7 @@ test("shows a fast model's speed in green", async ({ page, request }) => {
   await expect(gauge).not.toHaveAttribute("data-level", { timeout: 30_000 });
   await expect(speedButton(chat)).toHaveAttribute(
     "aria-label",
-    /Last answer: about (3[89]|4[0-2]) tokens per second/u,
+    /Last measured speed: about (3[89]|4[0-2]) tokens per second/u,
   );
 });
 
@@ -202,12 +209,32 @@ test("says at once that Keiko keeps trying while the gateway is overloaded", asy
 
 // The Coding Workbench composer carries the same quiet gauge right of its model chip, grey at rest,
 // with its explanation on hover (owner decision 2026-12-18, one look for Chat and Workbench).
-test("shows the same speed gauge at rest in the Coding Workbench composer", async ({ page }) => {
+test("shows the same speed gauge at rest in the Coding Workbench composer", async ({
+  page,
+  request,
+}) => {
+  // The server keeps the projects of earlier runs, so each run names its own.
+  const name = `Workbench speed gauge ${String(test.info().repeatEachIndex)}.${String(test.info().retry)}`;
+  const projectPath = await registerProject(request, name);
   await page.goto("/");
   await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible();
-  const gauge = page.locator("[data-model-speed]").first();
+  // An unbound window shows Code setup. The composer belongs to the chosen repository.
+  const workbench = page.getByRole("region", { name: "Coding Workbench", exact: true });
+  await awaitInitialWorkspaceBinding(page, workbench, projectPath);
+  await page.getByRole("combobox", { name: "Choose coding repository" }).click();
+  await page
+    .getByRole("listbox", { name: "Choose coding repository" })
+    .getByText(name, { exact: true })
+    .click();
+  await expect(workbench.getByRole("textbox", { name: "Task instructions" })).toBeVisible();
+  const gauge = workbench.locator("[data-model-speed]");
   await expect(gauge).toBeVisible();
-  await gauge.getByRole("button").hover();
-  await expect(gauge.getByRole("tooltip")).toBeVisible();
+  const rest = gauge.getByRole("button", {
+    name: "Model speed. No answer measured yet.",
+    exact: true,
+  });
+  await expect(rest).toBeVisible();
+  await rest.hover();
+  await expect(page.getByRole("tooltip")).toBeVisible();
 });

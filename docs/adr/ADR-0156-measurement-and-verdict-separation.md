@@ -50,7 +50,9 @@ tracking issue on failure, naming the consequence: while it is down, no pull req
 measurement toolchain has a route to green.
 
 **D4 — Gates that can be reproduced without CI should be, before pushing.** `docker/gates/` commits
-the Linux gate environment so contributors and agents run the common failure classes locally.
+the Linux environments: one for work by hand, and one that follows GitHub's runner, in which
+`npm run ci:local` runs the pull request's own workflow jobs (`docs/qa/local-ci.md`). Contributors and
+agents see a failure before they push.
 Hosted analysis, other operating systems and build attestations stay CI-owned; D12 wall-clock
 measurement is the opposite case — it is owned by the developer-machine reference container (D6), not
 by CI. `docs/qa/local-gates.md` records which is which.

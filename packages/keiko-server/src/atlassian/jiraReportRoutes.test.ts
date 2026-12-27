@@ -65,9 +65,11 @@ function seeded(owner = "chat-1", now = Date.now): JiraReportStore {
         noCategory: 0,
         donePercent: 0,
         estimate: { total: 0, done: 0, remaining: 0, unestimated: 1 },
+        time: null,
       },
       byType: [{ typeName: "Task", total: 1, done: 0, estimated: 0, unestimated: 1 }],
       byStatus: [{ typeName: "Task", statusName: "Open", category: "new", total: 1 }],
+      byAssignee: [],
       unassigned: 1,
       overdue: 0,
     },
@@ -82,6 +84,7 @@ function seeded(owner = "chat-1", now = Date.now): JiraReportStore {
       issuesWithDeviations: 0,
       deviationCount: 0,
       byRule: [],
+      byDetail: [],
       deviations: [],
     },
     coverage: {
@@ -319,8 +322,20 @@ describe("Jira report export route", () => {
     expect(analyzeLogText(line).timelines).toHaveLength(1);
   });
 
+  it("writes the CSV for a German spreadsheet when the browser asks for German", () => {
+    const logs = createBufferedServerLogSink();
+    const result = exportJiraReportRoute(
+      context("chatId=chat-1&format=csv&locale=de"),
+      deps(seeded(), logs),
+    );
+    const body = (result as { body: { content: string; byteCount: number } }).body;
+    expect(body.content.startsWith("\uFEFFrecordKind;key;")).toBe(true);
+    expect(body.byteCount).toBe(Buffer.byteLength(body.content));
+    expect(onlyLine(logs)).toContain(`"byteCount":${String(body.byteCount)}`);
+  });
+
   it.each([
-    ["another Chat", "chatId=chat-2&format=csv", 404, "export-unavailable"],
+    ["another Chat", "chatId=chat-2&format=csv&locale=de", 404, "export-unavailable"],
     ["an unknown report format", "chatId=chat-1&format=pdf", 400, "invalid-format"],
     ["a missing Chat", "format=csv", 400, "invalid-format"],
   ] as const)("refuses %s with a logged, closed reason", (_name, query, status, refusal) => {
@@ -368,6 +383,7 @@ describe("Jira report activity", () => {
         ruleIds: [],
         requirementCount: 0,
         durationMs: 1,
+        estimateProbeCount: 2,
         estimateSource,
         ...(estimateSource === "unavailable"
           ? { estimateUnavailableReason: "field-not-found" as const }
@@ -377,6 +393,7 @@ describe("Jira report activity", () => {
       expect(expectActivityLogProof("atlassian.jira-report.line", line)).toMatchObject({
         op: "atlassian.jira-report",
         correlationId: "correlation-estimate",
+        estimateProbeCount: 2,
         estimateSource,
         ...(estimateSource === "unavailable"
           ? { estimateUnavailableReason: "field-not-found" }

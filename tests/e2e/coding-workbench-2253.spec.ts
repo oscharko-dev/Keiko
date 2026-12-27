@@ -1,3 +1,4 @@
+import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { validateCodingWorkbenchCodexSubscriptionProfile } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-codex-auth";
@@ -315,6 +316,7 @@ function readinessDisclosure(surface: Locator): Locator {
 }
 
 async function expectReadinessDisclosure(surface: Locator): Promise<void> {
+  await selectWorkbenchAction(surface, "information");
   const disclosure = readinessDisclosure(surface);
   const facts = readinessFacts(surface);
   await expect(disclosure).toBeVisible();
@@ -329,6 +331,7 @@ async function expectReadinessDisclosure(surface: Locator): Promise<void> {
   // Collapsed again: every capture of this matrix shows the Workbench as a reader first meets it.
   await disclosure.getByText(READINESS_SUMMARY, { exact: true }).click();
   await expect(disclosure).not.toHaveAttribute("open", "");
+  await surface.page().keyboard.press("Escape");
 }
 
 async function expectUnapprovedProfile(page: Page): Promise<void> {
@@ -680,6 +683,110 @@ test("Issue #2253 the readiness facts are in the accessibility tree once their d
   await expect(surface).toBeVisible();
   await expectReadinessDisclosure(surface);
 });
+
+// The panel is sized by its window, never by the screen: a person resizes the Workbench, and what the
+// window clips can be neither read nor clicked. The header row above it grows with a long task title
+// or a status line, so the sizes are measured with the row as it is and with a tall one.
+const INFORMATION_FRAMES = [302, 360, 420, 520, 720, 940].flatMap((width) =>
+  [420, 720].flatMap((height) => [0, 160].map((row) => ({ width, height, row }))),
+);
+
+const READABLE_PANEL = { width: 240, height: 120 };
+// What the window's own title bar may take from the height of the Workbench.
+const WINDOW_FRAME_PX = 80;
+
+async function informationProblems(panel: Locator): Promise<readonly string[]> {
+  return panel.evaluate((dialog, smallest) => {
+    const surface = dialog.closest("section[aria-label][data-state]");
+    if (surface === null) throw new Error("the information panel is not inside a Workbench");
+    const shell = surface.getBoundingClientRect();
+    const outside = (box: DOMRect): readonly string[] =>
+      (
+        [
+          ["left", shell.left - box.left],
+          ["right", box.right - shell.right],
+          ["top", shell.top - box.top],
+          ["bottom", box.bottom - shell.bottom],
+        ] as const
+      )
+        .filter(([, pixels]) => pixels > 0.5)
+        .map(([side, pixels]) => `${side} by ${String(Math.round(pixels))}px`);
+    const end = dialog.lastElementChild;
+    if (end === null) throw new Error("the information panel is empty");
+    dialog.scrollTop = dialog.scrollHeight;
+    const endBox = end.getBoundingClientRect();
+    const box = dialog.getBoundingClientRect();
+    return [
+      ...outside(box),
+      ...(endBox.bottom > box.bottom ? ["end out of reach"] : []),
+      // A panel squeezed to a strip stays inside its window too, and nobody can read it.
+      ...(box.width < smallest.width ? [`only ${String(Math.round(box.width))}px wide`] : []),
+      ...(box.height < smallest.height ? [`only ${String(Math.round(box.height))}px high`] : []),
+      ...(dialog.scrollWidth > dialog.clientWidth ? ["content wider than the panel"] : []),
+    ];
+  }, READABLE_PANEL);
+}
+
+// Sizes the window and its header row, and answers the size the Workbench really took.
+async function sizeWorkbench(
+  page: Page,
+  panel: Locator,
+  size: (typeof INFORMATION_FRAMES)[number],
+): Promise<{ readonly width: number; readonly height: number }> {
+  await outerWindow(page).evaluate((element, { width, height }) => {
+    element.style.width = `${String(width)}px`;
+    element.style.height = `${String(height)}px`;
+  }, size);
+  return panel.evaluate((dialog, row) => {
+    const bar = dialog.parentElement;
+    if (bar === null) throw new Error("the information panel hangs from no row");
+    bar.style.minHeight = row === 0 ? "" : `${String(row)}px`;
+    const surface = dialog.closest("section[aria-label][data-state]");
+    if (surface === null) throw new Error("the information panel is not inside a Workbench");
+    const { width, height } = surface.getBoundingClientRect();
+    return { width, height };
+  }, size.row);
+}
+
+for (const { locale, title, theme } of [
+  { locale: "en", title: "Coding Workbench information", theme: "dark" },
+  { locale: "de", title: "Informationen zur Coding Workbench", theme: "light" },
+] as const) {
+  test(`the information panel stays inside its window at every size (${locale}, ${theme})`, async ({
+    page,
+  }) => {
+    const mode = MODES.find((candidate) => candidate.theme === theme);
+    if (mode === undefined) throw new Error("the Issue #2253 matrix has no such theme");
+    await page.addInitScript((value) => {
+      window.localStorage.setItem("keiko.locale", value);
+    }, locale);
+    await openMode(page, mode);
+    const surface = outerWindow(page).locator("section[aria-label][data-state]");
+    await selectWorkbenchAction(surface, "information", locale);
+    const panel = surface.getByRole("dialog", { name: title });
+    await expect(panel).toBeVisible();
+    const opened = await panel.evaluate((dialog) => {
+      const disclosures = [...dialog.querySelectorAll("details")];
+      for (const details of disclosures) details.open = true;
+      return disclosures.length;
+    });
+    expect(opened).toBeGreaterThanOrEqual(2);
+    const cutOff: string[] = [];
+    for (const size of INFORMATION_FRAMES) {
+      const taken = await sizeWorkbench(page, panel, size);
+      expect(Math.abs(taken.width - size.width)).toBeLessThanOrEqual(
+        HORIZONTAL_OVERFLOW_TOLERANCE_PX,
+      );
+      expect(taken.height).toBeLessThanOrEqual(size.height);
+      expect(taken.height).toBeGreaterThan(size.height - WINDOW_FRAME_PX);
+      for (const problem of await informationProblems(panel))
+        cutOff.push(
+          `${String(size.width)}x${String(size.height)}, row ${String(size.row)}: ${problem}`,
+        );
+    }
+    expect(cutOff).toEqual([]);
+  });
+}
 
 test("Issue #2253 unapproved Codex redistribution stays absent from the Workbench", async ({
   browser,

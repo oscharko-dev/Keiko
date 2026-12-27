@@ -13,17 +13,19 @@ import { spanText } from "./run-span-text";
 
 function processingMeta(
   run: LocalKnowledgeCapsuleRunSummary,
-  remainingMs: number | undefined,
+  input: Pick<RowMetaInput, "answering" | "remainingMs">,
   t: I18nTranslate,
 ): string | undefined {
   if (run.status !== "running" || run.totalDocuments <= 0) return undefined;
   const current = currentDocumentNumber(finishedDocuments(run), run.totalDocuments);
   const line = t("localKnowledge.pod.meta.runDocument", { current, total: run.totalDocuments });
-  if (remainingMs === undefined) return line;
-  const left = t("localKnowledge.pod.meta.timeLeft", {
-    duration: spanText(roundRemaining(remainingMs), t),
-  });
-  return `${line} · ${left}`;
+  const parts = [line];
+  if (input.remainingMs !== undefined) {
+    const duration = spanText(roundRemaining(input.remainingMs), t);
+    parts.push(t("localKnowledge.pod.meta.timeLeft", { duration }));
+  }
+  if (input.answering === true) parts.push(t("localKnowledge.pod.meta.keepsAnswering"));
+  return parts.join(" · ");
 }
 
 function pausedMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate): string {
@@ -73,6 +75,8 @@ export interface RowMetaInput {
   /** What the pod holds ("5 documents"); the line when the state has nothing more to say. */
   readonly documents: string;
   readonly remainingMs: number | undefined;
+  /** The pod is processed again and keeps answering meanwhile. */
+  readonly answering?: boolean;
   /** The clock and locale the ready row names its last processing time with. */
   readonly now: number;
   readonly locale: string;
@@ -85,7 +89,7 @@ function runMeta(
 ): string | undefined {
   switch (input.kind) {
     case "processing":
-      return processingMeta(run, input.remainingMs, t);
+      return processingMeta(run, input, t);
     case "paused":
       return pausedMeta(run, t);
     case "partly-read":

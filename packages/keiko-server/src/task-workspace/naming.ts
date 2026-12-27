@@ -7,9 +7,12 @@
 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import {
+  TASK_WORKSPACE_ID_DIGEST_LENGTH,
+  TASK_WORKSPACE_ID_PREFIX,
+} from "@oscharko-dev/keiko-contracts/task-workspace";
 
 const REPOSITORY_ID_PREFIX = "repo_";
-const WORKSPACE_ID_PREFIX = "ws_";
 const TASK_BRANCH_PREFIX = "keiko/task/";
 
 // The separator between the two id fields when deriving the workspace id. The repository id is a
@@ -38,8 +41,11 @@ export function deriveWorkspaceId(input: {
   readonly taskId: string;
 }): string {
   return (
-    WORKSPACE_ID_PREFIX +
-    sha256Hex(`${input.repositoryId}${ID_FIELD_SEPARATOR}${input.taskId}`).slice(0, 24)
+    TASK_WORKSPACE_ID_PREFIX +
+    sha256Hex(`${input.repositoryId}${ID_FIELD_SEPARATOR}${input.taskId}`).slice(
+      0,
+      TASK_WORKSPACE_ID_DIGEST_LENGTH,
+    )
   );
 }
 

@@ -59,10 +59,14 @@ describe("diagnostic retrieval uses references without injecting toolchain metad
     expect(pack.files.map((file) => file.scopePath)).toEqual(
       expect.arrayContaining([TEST_PATH, SOURCE_PATH]),
     );
-    const excerpt = pack.files.find((file) => file.scopePath === TEST_PATH)?.excerpts[0];
+    // Equally scored ranges of one file come in line order, so the frame's range is found by line.
+    const excerpt = pack.files
+      .find((file) => file.scopePath === TEST_PATH)
+      ?.excerpts.find(
+        ({ atom }) =>
+          (atom.lineRange?.startLine ?? 27) <= 26 && (atom.lineRange?.endLine ?? 0) >= 26,
+      );
     expect(excerpt?.content).toContain("expect(computedFact).toBe(73)");
-    expect(excerpt?.atom.lineRange?.startLine).toBeLessThanOrEqual(26);
-    expect(excerpt?.atom.lineRange?.endLine).toBeGreaterThanOrEqual(26);
     expect(
       log.events.find((event) => event.op === "search.connected-context.source-details")?.extra,
     ).toMatchObject({

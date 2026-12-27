@@ -5,6 +5,7 @@ import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import type { ChatToolReadGrantView, ChatToolWriteApprovalView } from "./chat-tool-authority.js";
 import type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
+import type { CodingWorkbenchRuntimeFailureCode } from "./coding-workbench-runtime-constants.js";
 export type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
 // Wire-safe entity types for the BFF (Back-For-Frontend) layer (ADR-0013 D4). These types
 // travel over the HTTP wire between the BFF and the React UI. The DI port interfaces
@@ -429,6 +430,10 @@ export interface CodingHistoryTask {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly latestRunId?: string | undefined;
+  /** Only the latest run's own restoration receipt, never imported transcript content. */
+  readonly rollbackIncomplete?: true | undefined;
+  /** The task's newest runs that left a note nobody has closed yet, newest first. */
+  readonly runNotes?: readonly CodingHistoryRunNote[] | undefined;
   /**
    * `imported` marks a task created from a saved file (#3904 AC4). It has no run of its own, so the
    * next message continues it as a new task (a fork) that carries its conversation as context.
@@ -436,10 +441,24 @@ export interface CodingHistoryTask {
   readonly origin?: "imported" | undefined;
 }
 
+/**
+ * What an ended run leaves to say: it was interrupted, or its programs were not proven to be gone.
+ * It informs only; no run, window or task waits for it.
+ */
+export interface CodingHistoryRunNote {
+  readonly runId: string;
+  readonly interrupted?: true | undefined;
+  /** What ended an interrupted run first, when that is known. */
+  readonly cause?: CodingWorkbenchRuntimeFailureCode | undefined;
+  readonly processEnd?: "unconfirmed" | undefined;
+}
+
 export interface CodingHistoryDetail {
   readonly task: CodingHistoryTask;
   readonly messages: readonly ChatMessage[];
   readonly truncated: boolean;
+  /** Opaque message id for the next earlier page, scoped to this task. */
+  readonly before?: string;
 }
 
 /**
@@ -455,9 +474,18 @@ export function isCodingTaskExportFormat(value: unknown): value is CodingTaskExp
 }
 
 export const CODING_TASK_EXPORT_SCHEMA = "keiko-coding-task-export";
-export const CODING_TASK_EXPORT_SCHEMA_VERSION = 1;
+export const CODING_TASK_EXPORT_SCHEMA_VERSION = 2;
 /** Hard ceiling of one exported file; older messages are omitted, explicitly, to stay below it. */
 export const CODING_TASK_EXPORT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** A historical prompt written by Keiko or issued by a scheduled continuation. */
+export type CodingTaskAutomaticMessageType = "keiko-continuation" | "scheduled-continuation";
+
+export function isCodingTaskAutomaticMessageType(
+  value: unknown,
+): value is CodingTaskAutomaticMessageType {
+  return value === "keiko-continuation" || value === "scheduled-continuation";
+}
 
 export interface CodingTaskExportMessage {
   /**
@@ -466,6 +494,7 @@ export interface CodingTaskExportMessage {
    */
   readonly index: number;
   readonly role: ChatRole;
+  readonly taskType?: CodingTaskAutomaticMessageType;
   /** Redacted again at the export boundary; absolute host paths are workspace-relative or masked. */
   readonly text: string;
   /** ISO-8601 instant the message was stored. */
@@ -521,13 +550,18 @@ export interface CodingTaskExportResponse {
 
 /**
  * The user-controlled import of a saved coding task (#3904 AC4): a Keiko task export
- * (`keiko-coding-task-export` v1, JSON) or a session transcript saved by the original OpenCode
+ * (`keiko-coding-task-export` v1 or v2, JSON) or a session transcript saved by the original OpenCode
  * (`opencode export`). The file becomes a new Coding History task of the active workspace. Read
  * back, it is untrusted historical data: it grants no permission and no authority.
  */
 export const CODING_TASK_IMPORT_MAX_BYTES = 16 * 1024 * 1024;
-/** Coding History lists the newest 200 messages of a task; an import keeps no more than that. */
-export const CODING_TASK_IMPORT_MAX_MESSAGES = 200;
+/**
+ * The most messages one imported file may hold. Every message is stored as a row of its own, so the
+ * size of the file alone does not bound the work. A message of Keiko's own export takes more than
+ * 64 bytes, so no file within `CODING_TASK_EXPORT_MAX_BYTES` can hold more: what Keiko exported can
+ * always be imported again.
+ */
+export const CODING_TASK_IMPORT_MAX_MESSAGES = CODING_TASK_EXPORT_MAX_BYTES / 64;
 export const CODING_TASK_IMPORT_SOURCES = ["keiko-task-export", "opencode-session"] as const;
 export type CodingTaskImportSource = (typeof CODING_TASK_IMPORT_SOURCES)[number];
 
@@ -536,7 +570,7 @@ export interface CodingTaskImportResponse {
   readonly source: CodingTaskImportSource;
   /** Messages the new task holds. */
   readonly messageCount: number;
-  /** Older messages left out to stay within `CODING_TASK_IMPORT_MAX_MESSAGES`. */
+  /** Older messages omitted by the source export before the file was saved. */
   readonly omittedMessageCount: number;
   /** Entries that carried no conversation text: system messages, tool-only or empty turns. */
   readonly skippedMessageCount: number;
@@ -811,6 +845,51 @@ export function isChatToolTurnEnd(value: unknown): value is ChatToolTurnEnd {
   );
 }
 
+/** Why an answer that was kept is not a finished one. */
+export const CHAT_CUT_ANSWER_REASONS = ["length"] as const;
+export type ChatCutAnswerReason = (typeof CHAT_CUT_ANSWER_REASONS)[number];
+/** At most one record per response version of one turn. */
+export const CHAT_CUT_ANSWERS_MAX = 50;
+/**
+ * One answer of this turn that the model did not finish, bound to its exact text by
+ * {@link chatTurnEndAnswerFingerprint}. The text itself is kept; whoever hands it on reads this
+ * record: the Chat, the coding handoff, the model history, summaries and recalled excerpts, the
+ * Git change description and memory learning. Grounded answers do not carry it.
+ */
+export interface ChatCutAnswer {
+  readonly reason: ChatCutAnswerReason;
+  readonly answer: string;
+}
+
+export function isChatCutAnswer(value: unknown): value is ChatCutAnswer {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry).length === 2 &&
+    (CHAT_CUT_ANSWER_REASONS as readonly unknown[]).includes(entry.reason) &&
+    typeof entry.answer === "string" &&
+    CHAT_TURN_END_ANSWER_PATTERN.test(entry.answer)
+  );
+}
+
+/**
+ * The fingerprint of an answer as the store keeps it: a lone surrogate, as a cut can leave one, is
+ * stored as U+FFFD, so both sides of the comparison read it that way.
+ */
+export function chatCutAnswerFingerprint(text: string): string {
+  return chatTurnEndAnswerFingerprint(text.replace(/\p{Cs}/gu, "\uFFFD"));
+}
+
+/** The reason `text` was cut, when the turn's records say this exact text was. */
+export function chatCutAnswerReason(
+  cutAnswers: readonly ChatCutAnswer[] | undefined,
+  text: string,
+): ChatCutAnswerReason | undefined {
+  if (cutAnswers === undefined) return undefined;
+  const fingerprint = chatCutAnswerFingerprint(text);
+  return cutAnswers.find((entry) => entry.answer === fingerprint)?.reason;
+}
+
 export interface ChatToolTranscript {
   readonly schemaVersion: 1;
   readonly exchanges: readonly ChatToolExchange[];
@@ -818,6 +897,8 @@ export interface ChatToolTranscript {
   readonly claimNotice?: ChatClaimNotice | undefined;
   /** Absent unless the turn ended early; the stored answer is then its English rendering. */
   readonly turnEnd?: ChatToolTurnEnd | undefined;
+  /** Absent unless an answer of this turn is stored unfinished. */
+  readonly cutAnswers?: readonly ChatCutAnswer[] | undefined;
   /** Absent unless older tool results reached the model only as a summary. */
   readonly contextElision?: ChatToolContextElision | undefined;
   /** Latest update retained for older clients and the existing consent event. */
@@ -826,7 +907,20 @@ export interface ChatToolTranscript {
   readonly readGrants?: readonly ChatToolReadGrantView[] | undefined;
 }
 
+/** One file the person sent with a question, as the conversation shows it: never its bytes. */
+export interface ChatMessageAttachmentWire {
+  readonly id: string;
+  readonly kind: "image" | "document";
+  /** Absent for an image sent before names were kept. */
+  readonly name?: string | undefined;
+  readonly sizeBytes: number;
+  /** The document's text was cut when it was read. */
+  readonly truncated?: true | undefined;
+}
+
 export interface ChatMessage {
+  /** What the person sent with this question, in the order pictures, documents. */
+  readonly attachments?: readonly ChatMessageAttachmentWire[] | undefined;
   /** Private stored prompt metadata. Browser response projections omit it; content is the draft. */
   readonly documentContext?: readonly ConversationDocumentContextWire[] | undefined;
   readonly toolTranscript?: ChatToolTranscript | undefined;
@@ -868,6 +962,8 @@ export interface DesktopChatCreateRequestWire {
   readonly projectPath?: string | undefined;
   readonly title?: string | undefined;
   readonly modelId?: string | undefined;
+  /** `modelId` is the model of the Chat that was open, not a model the person picked for this one. */
+  readonly modelCarriedOver?: true | undefined;
   readonly creationRequestId?: string | undefined;
 }
 
@@ -1156,7 +1252,9 @@ export interface PurgeChatRequest {
 
 export interface MessagesResponse {
   readonly messages: readonly ChatMessage[];
-  readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd">;
+  /** Present while the conversation has rows before this page; read them with `before`. */
+  readonly earlierCursor?: string;
+  readonly handoffTurn?: Pick<ChatToolTranscript, "claimNotice" | "turnEnd" | "cutAnswers">;
 }
 
 export interface MessageResponse {
@@ -1489,7 +1587,20 @@ export interface DesktopChatSendResponse {
   readonly usage?: DesktopChatSendUsage;
   readonly memory?: ConversationMemoryResultWire;
   readonly attachmentDeliveries?: readonly ConversationImageDeliveryWire[];
+  /**
+   * What the prompt the model answered really carried of this turn's documents, in request order.
+   * Absent when the turn had none, or when the server no longer knows (a replayed turn).
+   */
+  readonly documentDeliveries?: readonly ConversationDocumentDeliveryWire[];
 }
+
+/** The turn routes a page can carry; each may stay open for as long as its model works. */
+export const CHAT_TURN_CARRIED_PATHS = [
+  "/api/chats/messages/grounded",
+  "/api/desktop/chat",
+  "/api/desktop/chat/regenerate",
+  "/api/desktop/chat/stream",
+] as const;
 
 export const DESKTOP_CHAT_STREAM_EVENT_TYPES = [
   "token",
@@ -1548,6 +1659,28 @@ export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STAT
  */
 export interface DesktopChatModelStatusView {
   readonly state: "retrying" | "waiting";
+  /** What the sources of a grounded request delivered so far; absent while nothing did. */
+  readonly deliveries?: readonly DesktopChatSourceDelivery[];
+}
+
+/**
+ * One delivery from a connected source into an open buffered Chat request: the search of that
+ * source returned `passages`. A file source is named by its connected root and paths, a knowledge
+ * source by its pod or pod set. The window animates the connection it belongs to.
+ */
+export type DesktopChatSourceRef =
+  | {
+      readonly kind: "folder";
+      readonly root: string;
+      readonly relativePaths: readonly string[];
+    }
+  | { readonly kind: "capsule" | "capsule-set"; readonly id: string };
+
+export interface DesktopChatSourceDelivery {
+  /** Counts up per request, so a reader takes every delivery once. */
+  readonly sequence: number;
+  readonly source: DesktopChatSourceRef;
+  readonly passages: number;
 }
 
 export interface DesktopChatStreamModelStatusEvent {
@@ -1691,6 +1824,16 @@ export interface ConversationAttachmentUploadResponseWire {
 export interface ConversationImageDeliveryWire {
   readonly id: string;
   readonly status: "delivered";
+}
+
+/** `omitted`: the document did not fit the model's input budget, so the model never saw it. */
+export interface ConversationDocumentDeliveryWire {
+  readonly id: string;
+  /** Names the document also to a page that did not submit it, such as one opened after a reload. */
+  readonly displayName: string;
+  /** Its text was cut when it was read. */
+  readonly truncated: boolean;
+  readonly status: "delivered" | "omitted";
 }
 
 // The loopback endpoint every Keiko surface binds/dials (ADR-0011): one host and one
@@ -2066,8 +2209,20 @@ export interface GatewayModelsResponseWire {
   readonly models: ModelCapability[];
   /** The embedding model every Knowledge Pod, repository search and memory binds (#4821). */
   readonly embeddingModelId?: string;
+  /** The model a new Chat starts with when none is named (#4842). */
+  readonly newChatModelId?: string;
   readonly startupReadinessPending?: true;
 }
+
+/**
+ * The coding model the person chose last (`GET /api/coding-workbench/model-choice`, #4849).
+ * `choiceId` tells one stored choice from another without naming its model.
+ */
+export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } & (
+  | { readonly modelId: string | null; readonly removed?: never }
+  /** A choice is stored, but its model is not configured now, so the server cannot name it. */
+  | { readonly modelId: null; readonly removed: true }
+);
 
 export interface SafeGatewayConfig {
   readonly providers: readonly SafeProviderConfig[];
@@ -2737,6 +2892,7 @@ export type BffErrorCode =
   | "CONVERSATION_UNSUPPORTED_MODALITY"
   | "CONVERSATION_UNSUPPORTED_FILE_TYPE"
   | "CONVERSATION_OVERSIZED_CONTEXT"
+  | "CONVERSATION_IMAGE_UNAVAILABLE"
   // A GitHub-issue operation on a repository the workspace has not opened (409): the issue preview
   // and the GitHub issue reader authorization routes answer it, and the Coding Workbench names it.
   | "UNKNOWN_REPOSITORY"
@@ -2801,6 +2957,7 @@ export const CHAT_PATH_ERROR_CODES = [
   "GATEWAY_ATTEMPT_ADMISSION_DENIED",
   "GATEWAY_RATE_LIMIT",
   "GATEWAY_TIMEOUT",
+  "GATEWAY_CALLER_DEADLINE",
   "GATEWAY_CANCELLED",
   "GATEWAY_CIRCUIT_OPEN",
   "GATEWAY_PROVIDER_ERROR",
@@ -2844,6 +3001,7 @@ export const CHAT_PATH_ERROR_CODES = [
   "CONVERSATION_UNSUPPORTED_MODALITY",
   "CONVERSATION_UNSUPPORTED_FILE_TYPE",
   "CONVERSATION_OVERSIZED_CONTEXT",
+  "CONVERSATION_IMAGE_UNAVAILABLE",
   "CONVERSATION_UNAVAILABLE_MODEL",
   "CONVERSATION_MODEL_NOT_READY",
   // Pods and the Jira connection.
@@ -3387,6 +3545,8 @@ export type GatewayReadinessProbeStatus = "passed" | "failed" | "unsupported" | 
 // browser's activation read them back through `isInconclusiveReadinessProbe`, so neither can drift.
 export const PROBE_TIMED_OUT_WARNING = "The probe timed out before the provider answered.";
 export const PROBE_UNREACHABLE_WARNING = "The provider could not be reached for this probe.";
+// Keiko itself ended the check (a person left, a live run took over, its own time limit ran out).
+export const PROBE_STOPPED_WARNING = "The check was stopped before the provider answered.";
 // 408 and every other 5xx but 501 (not implemented) count the same way (#3591 review).
 export const PROBE_GATEWAY_BUSY_WARNING =
   "The gateway answered with a transient overload or timeout status.";
@@ -3394,6 +3554,7 @@ export const PROBE_GATEWAY_BUSY_WARNING =
 const INCONCLUSIVE_PROBE_WARNINGS: ReadonlySet<string> = new Set([
   PROBE_TIMED_OUT_WARNING,
   PROBE_UNREACHABLE_WARNING,
+  PROBE_STOPPED_WARNING,
   PROBE_GATEWAY_BUSY_WARNING,
 ]);
 

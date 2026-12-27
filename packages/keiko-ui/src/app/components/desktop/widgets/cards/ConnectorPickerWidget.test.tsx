@@ -107,6 +107,12 @@ const READY_CAPSULE: CapsulesResponse["capsules"][number] = {
   updatedAt: 1000,
 };
 
+const CURRENT_CAPSULE: CapsulesResponse["capsules"][number] = {
+  ...READY_CAPSULE,
+  id: "cap-current" as CapsulesResponse["capsules"][number]["id"],
+  displayName: "Current Docs",
+};
+
 const CAPSULE_SET: CapsuleSetsResponse["capsuleSets"][number] = {
   id: "set-xyz" as CapsuleSetsResponse["capsuleSets"][number]["id"],
   displayName: "All Sources",
@@ -203,7 +209,7 @@ describe("ConnectorPickerWidget", () => {
     expect(badge).not.toBeUndefined();
   });
 
-  it("surfaces Knowledge Pod embedding guidance in selected and option states", async () => {
+  it("names a selected pod on an earlier search model and does not offer it", async () => {
     const guidedCapsule: CapsuleListEntry = {
       ...READY_CAPSULE,
       knowledgePod: {
@@ -212,10 +218,10 @@ describe("ConnectorPickerWidget", () => {
         embeddingCompatibilityReason: "fingerprint-mismatch",
         reindexRecommended: true,
         queryEmbeddingAllowed: false,
-        guidance: { code: "embedding-mismatch", scope: "pod", tone: "danger" },
+        guidance: { code: "embedding-mismatch", scope: "pod", tone: "warning" },
       },
     };
-    mockFetchCapsules.mockResolvedValue({ capsules: [guidedCapsule] });
+    mockFetchCapsules.mockResolvedValue({ capsules: [guidedCapsule, CURRENT_CAPSULE] });
     mockFetchCapsuleSets.mockResolvedValue({ capsuleSets: [] });
     const user = userEvent.setup();
     render(
@@ -225,17 +231,19 @@ describe("ConnectorPickerWidget", () => {
     expect(await screen.findByRole("combobox")).toBeInTheDocument();
     const selectedStatuses = screen.getAllByRole("status");
     const selectedBadge = selectedStatuses.find((el) =>
-      el.textContent?.includes("Embedding mismatch"),
+      el.textContent?.includes("Needs processing"),
     );
     expect(selectedBadge).not.toBeUndefined();
     expect(
       screen.getAllByText(
         "Semantic retrieval is disabled for this pod until it is processed again locally.",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(screen.getByText("My Docs (Needs processing)")).toBeInTheDocument();
 
     await user.click(screen.getByRole("combobox"));
-    expect(screen.getByRole("option", { name: /Embedding mismatch/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Current Docs/u })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /My Docs/u })).toBeNull();
   });
 
   it("surfaces Knowledge Pod Set readiness guidance in selected and option states", async () => {
@@ -628,7 +636,7 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
     expect(screen.queryByText(/set-gone/u)).toBeNull();
   });
 
-  it("renders the selected guidance and the option badge in German", async () => {
+  it("renders the selected guidance in German", async () => {
     window.localStorage.setItem(I18N_STORAGE_KEY, "de");
     const guidedCapsule: CapsuleListEntry = {
       ...READY_CAPSULE,
@@ -637,10 +645,10 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
         embeddingCompatibilityStatus: "incompatible",
         reindexRecommended: true,
         queryEmbeddingAllowed: false,
-        guidance: { code: "embedding-mismatch", scope: "pod", tone: "danger" },
+        guidance: { code: "embedding-mismatch", scope: "pod", tone: "warning" },
       },
     };
-    mockFetchCapsules.mockResolvedValue({ capsules: [guidedCapsule] });
+    mockFetchCapsules.mockResolvedValue({ capsules: [guidedCapsule, CURRENT_CAPSULE] });
     mockFetchCapsuleSets.mockResolvedValue({ capsuleSets: [] });
     const user = userEvent.setup();
     render(
@@ -654,9 +662,9 @@ describe("ConnectorPickerWidget — selected Knowledge Pod that is not ready", (
       await screen.findAllByText(
         "Die semantische Suche ist für diesen Pod deaktiviert, bis er lokal neu eingelesen wird.",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(screen.getByText("My Docs (Neu einlesen nötig)")).toBeInTheDocument();
     await user.click(screen.getByRole("combobox"));
-    expect(screen.getByRole("option", { name: /Embedding-Abweichung/u })).toBeInTheDocument();
     expect(screen.getByText("Knowledge Pods")).toBeInTheDocument();
   });
 });

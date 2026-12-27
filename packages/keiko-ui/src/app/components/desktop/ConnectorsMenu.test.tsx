@@ -97,6 +97,12 @@ function MappedWorkbenchConnectors(): ReactNode {
   return <ConnectorsMenu {...menu} busy={false} />;
 }
 
+// A row that waits (a change being saved, a list being checked again) does nothing but keeps focus.
+function expectWaiting(control: HTMLElement): void {
+  expect(control).toHaveAttribute("aria-disabled", "true");
+  expect(control).toBeEnabled();
+}
+
 describe("mapped configured MCP choices from Settings", () => {
   it.each([
     ["automatic", "Add named tools in MCP Settings."],
@@ -147,12 +153,15 @@ describe("mapped configured MCP choices from Settings", () => {
     expect(mcp.getByRole("status")).toHaveTextContent(
       "Checking which MCP servers this runtime can use…",
     );
-    expect(mcp.getByRole("switch", { name: "docs" })).toBeDisabled();
-    expect(mcp.getByRole("switch", { name: "wiki" })).toBeEnabled();
+    const waiting = mcp.getByRole("switch", { name: /^docs/u });
+    expectWaiting(waiting);
+    await user.click(waiting);
+    expect(waiting).not.toBeChecked();
+    expect(mcp.getByRole("switch", { name: /^wiki/u })).not.toHaveAttribute("aria-disabled");
     expect(mcp.queryByText("Check whether this server is enabled in MCP Settings.")).toBeNull();
 
     failRead(new Error("synthetic Settings read failure"));
-    const retry = await mcp.findByRole("button", { name: "Load again" });
+    const retry = await mcp.findByRole("button", { name: /: Load again$/ });
     expect(mcp.getByRole("switch", { name: "docs" })).toBeDisabled();
     const held = mcp.getByRole("switch", { name: "wiki" });
     await user.click(held);
@@ -161,7 +170,10 @@ describe("mapped configured MCP choices from Settings", () => {
 
     outcome = "ready";
     await user.click(retry);
-    await waitFor(() => expect(mcp.getByRole("switch", { name: "docs" })).toBeEnabled());
+    await waitFor(() =>
+      expect(mcp.getByRole("switch", { name: "docs" })).not.toHaveAttribute("aria-disabled"),
+    );
+    expect(mcp.getByRole("switch", { name: "docs" })).toBeEnabled();
   });
 
   it.each(["ineligible", "unlisted"] as const)(
@@ -471,7 +483,6 @@ describe("ConnectorsMenu", () => {
     );
     expect(screen.queryByText("No MCP servers set up")).toBeNull();
     expect(screen.queryByText("No Jira Pods yet")).toBeNull();
-    expect(screen.getByRole("region", { name: "Connectors" })).toHaveAttribute("aria-busy", "true");
   });
 
   it("binds a ready pod, unbinds the bound one and disables a not-ready unbound pod", async () => {
@@ -537,11 +548,22 @@ describe("ConnectorsMenu", () => {
     expect(onPodChange).toHaveBeenLastCalledWith(null);
   });
 
-  it("disables every switch while busy", async () => {
+  it("changes nothing while a change is being saved, on any switch", async () => {
     const user = userEvent.setup();
-    render(<ConnectorsMenu {...props({ busy: true, boundPodId: "pod-two" })} />);
+    const onServersChange = vi.fn();
+    const onPodChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({ busy: true, boundPodId: "pod-two", onServersChange, onPodChange })}
+      />,
+    );
     const panel = await openMenu(user);
-    for (const row of within(panel).getAllByRole("switch")) expect(row).toBeDisabled();
+    for (const row of within(panel).getAllByRole("switch")) {
+      expectWaiting(row);
+      await user.click(row);
+    }
+    expect(onServersChange).not.toHaveBeenCalled();
+    expect(onPodChange).not.toHaveBeenCalled();
   });
 
   it("shows the failure alert only after a failed save", async () => {
@@ -584,7 +606,7 @@ describe("ConnectorsMenu", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith("autonomous-delivery");
   });
 
-  it("disables modes above the ceiling and every mode while busy", async () => {
+  it("disables modes above the ceiling and changes no mode while busy", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const mode = { value: "supervised-coding", ceiling: "supervised-coding", onChange } as const;
@@ -595,7 +617,11 @@ describe("ConnectorsMenu", () => {
     await user.click(within(panel).getByRole("radio", { name: "Full access" }));
     expect(onChange).not.toHaveBeenCalled();
     rerender(<ConnectorsMenu {...props({ mode, busy: true })} />);
-    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
+    expect(within(panel).getByRole("radio", { name: "Full access" })).toBeDisabled();
+    const ask = within(panel).getByRole("radio", { name: "Ask for approval" });
+    expectWaiting(ask);
+    await user.click(ask);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("renders a Manage button per section only when its handler is given", async () => {
@@ -775,11 +801,12 @@ describe("ConnectorsMenu Knowledge Pods", () => {
 
   it("names a Pod whose policy keeps models from reading it", async () => {
     const user = userEvent.setup();
-    render(
+    const view = (failed: boolean): ReactNode => (
       <ConnectorsMenu
         {...props({
           servers: [],
           knowledge: knowledge({
+            failed,
             pods: [
               {
                 id: "capsule:sealed",
@@ -790,12 +817,16 @@ describe("ConnectorsMenu Knowledge Pods", () => {
             ],
           }),
         })}
-      />,
+      />
     );
+    const { rerender } = render(view(false));
     const panel = await openMenu(user);
     const sealed = within(panel).getByRole("switch", { name: /Sealed specs/ });
     expect(sealed).toBeDisabled();
     expect(sealed).toHaveTextContent("Its policy keeps models from reading it");
+    // The rows of the last good read stay after a failed one; what they said then may be outdated.
+    rerender(view(true));
+    expect(sealed).toHaveTextContent(/^Sealed specs$/u);
   });
 
   it("says when there are no Pods, and disables every switch when the list failed", async () => {
@@ -818,6 +849,91 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     expect(within(section).queryByText("No Knowledge Pods yet")).toBeNull();
   });
 
+  it("admits no new server from a list that could not be read, and says nothing about its health", async () => {
+    const user = userEvent.setup();
+    const onServersChange = vi.fn();
+    const view = (overrides: Partial<ConnectorsMenuProps>): ReactNode => (
+      <ConnectorsMenu {...props({ selectedServers: ["wiki"], onServersChange, ...overrides })} />
+    );
+    const { rerender } = render(view({ serversFailed: true, onRetryServers: vi.fn() }));
+    const panel = await openMenu(user);
+    const server = (name: string): HTMLElement =>
+      within(panel).getByRole("switch", { name: new RegExp(`^${name}`, "u") });
+    const tones = (): readonly (string | undefined)[] =>
+      ["wiki", "build"].map(
+        (name) => server(name).querySelector<HTMLElement>("[data-tone]")?.dataset["tone"],
+      );
+    expect(server("build")).toBeDisabled();
+    expect(tones()).toEqual(["idle", "idle"]);
+    expect(server("wiki")).toHaveTextContent(/^wiki$/u);
+    await user.click(server("wiki"));
+    expect(onServersChange).toHaveBeenCalledExactlyOnceWith([]);
+    // Read again after the failure: a press waits, and keeps the focus.
+    rerender(view({ loading: true, onRetryServers: vi.fn() }));
+    expect(server("build")).toHaveAttribute("aria-disabled", "true");
+    expect(tones()).toEqual(["idle", "idle"]);
+    await user.click(server("build"));
+    expect(onServersChange).toHaveBeenCalledOnce();
+    rerender(view({}));
+    await user.click(within(panel).getByRole("switch", { name: /^build/u }));
+    expect(onServersChange).toHaveBeenLastCalledWith(["build", "wiki"]);
+  });
+
+  it("shows no green administration dot for a Jira Pod that is not ready", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          pods: [{ id: "pod-one", name: "Lab Jira", ready: false }],
+          boundPodId: "pod-one",
+          jiraAdministrationEnabled: false,
+          onJiraAdministrationChange: vi.fn(),
+        })}
+      />,
+    );
+    const dots = (await openMenu(user)).querySelectorAll<HTMLElement>("[data-tone]");
+    expect([...dots].map((dot) => dot.dataset["tone"])).toEqual(["attention", "attention"]);
+  });
+
+  it.each([
+    ["is read again", { podsLoading: true }],
+    ["could not be read", { podsFailed: true }],
+  ] as const)("shows no Jira health while the Pod list %s", async (_when, list) => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          boundPodId: "pod-one",
+          jiraAdministrationEnabled: true,
+          onJiraAdministrationChange: vi.fn(),
+          ...list,
+        })}
+      />,
+    );
+    const panel = await openMenu(user);
+    const dots = panel.querySelectorAll<HTMLElement>("[data-tone]");
+    expect([...dots].map((dot) => dot.dataset["tone"])).toEqual(["idle", "idle", "idle"]);
+  });
+
+  it("says that a Pod needs attention only while its list could be read", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<ConnectorsMenu {...props({ knowledge: knowledge() })} />);
+    const panel = await openMenu(user);
+    const rows = (): readonly HTMLElement[] => [
+      within(panel).getByRole("switch", { name: /Staging Jira/u }),
+      within(panel).getByRole("switch", { name: /New uploads/u }),
+    ];
+    const hinted = rows().map((row) => row.textContent);
+    rerender(
+      <ConnectorsMenu {...props({ podsFailed: true, knowledge: knowledge({ failed: true }) })} />,
+    );
+    expect(rows().map((row) => row.textContent)).toEqual(["Staging Jira", "New uploads"]);
+    expect(hinted).not.toContain("Staging Jira");
+    expect(hinted).not.toContain("New uploads");
+  });
+
   // #4698: a chosen Pod stays chosen while its list cannot be read, shown and removable.
   it("shows a chosen Pod the failed list cannot name as unavailable and lets it be removed", async () => {
     const user = userEvent.setup();
@@ -835,6 +951,45 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     expect(row).toBeEnabled();
     await user.click(row);
     expect(onToggle).toHaveBeenCalledWith("capsule:gone", false);
+  });
+
+  it("lets chosen Pods the list cannot name wait, focusable, while a change is saved", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    const held = ["capsule:gone", "capsule:lost"];
+    const view = (busy: boolean): ReactNode => (
+      <ConnectorsMenu {...props({ busy, knowledge: knowledge({ pods: [], held, onToggle }) })} />
+    );
+    const { rerender } = render(view(true));
+    const panel = await openMenu(user);
+    const row = within(panel).getByRole("switch", { name: "Knowledge Pod unavailable 1" });
+    const clear = within(panel).getByRole("button", { name: "Clear unavailable choices" });
+    for (const control of [row, clear]) {
+      expectWaiting(control);
+      control.focus();
+      await user.keyboard("[Enter]");
+      expect(control).toHaveFocus();
+    }
+    expect(onToggle).not.toHaveBeenCalled();
+    rerender(view(false));
+    await user.click(clear);
+    expect(onToggle.mock.calls).toEqual(held.map((id) => [id, false]));
+  });
+
+  it("says of every Pod that its list is being read", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({
+          knowledge: knowledge({
+            loading: true,
+            pods: [{ id: "capsule:x", name: "Denied", ready: false, unavailable: "policy-denied" }],
+          }),
+        })}
+      />,
+    );
+    const row = within(await openMenu(user)).getByRole("switch", { name: /Denied/ });
+    expect(row).toHaveTextContent("Checking…");
   });
 
   it("lets a held GitHub Pod be removed while its list failed, but takes no new pick", async () => {
@@ -901,6 +1056,64 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     ...overrides,
   });
 
+  it.each(["GitHub", "Knowledge"] as const)(
+    "keeps focus on a %s switch through a refresh and blocks its activation until confirmed",
+    async (provider) => {
+      const user = userEvent.setup();
+      const pick = vi.fn();
+      const choices = (loading: boolean, failed = false): ConnectorsMenuProps =>
+        props({
+          github: {
+            pods: [{ id: "github-pod", name: "App repo", ready: true }],
+            boundPodId: undefined,
+            loading,
+            failed,
+            onChange: pick,
+            onRetry: vi.fn(),
+          },
+          knowledge: knowledgeMenu({ loading, failed, onToggle: pick, onRetry: vi.fn() }),
+        });
+      const { rerender } = render(<ConnectorsMenu {...choices(false)} />);
+      const panel = await openMenu(user);
+      const toggle = within(panel).getByRole("switch", {
+        name: provider === "GitHub" ? /App repo/ : /Product specs/,
+      });
+      toggle.focus();
+      rerender(<ConnectorsMenu {...choices(true)} />);
+      expect(toggle).toHaveFocus();
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      await user.keyboard("[Space]");
+      expect(pick).not.toHaveBeenCalled();
+      rerender(<ConnectorsMenu {...choices(false)} />);
+      expect(toggle).toHaveFocus();
+      expect(toggle).not.toHaveAttribute("aria-disabled");
+      await user.keyboard("[Space]");
+      expect(pick).toHaveBeenCalledTimes(1);
+      rerender(<ConnectorsMenu {...choices(true)} />);
+      rerender(<ConnectorsMenu {...choices(false, true)} />);
+      const section = within(panel).getByRole("region", { name: `${provider} Pods` });
+      expect(within(section).getByRole("button", { name: /: Load again$/ })).toHaveFocus();
+    },
+  );
+
+  it("moves focus to Manage when the last Knowledge row leaves after a reload", async () => {
+    const user = userEvent.setup();
+    const onManagePods = vi.fn();
+    const { rerender } = render(
+      <ConnectorsMenu {...props({ knowledge: knowledgeMenu(), onManagePods })} />,
+    );
+    const panel = await openMenu(user);
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    within(section).getByRole("switch", { name: "Product specs" }).focus();
+    rerender(
+      <ConnectorsMenu {...props({ knowledge: knowledgeMenu({ loading: true }), onManagePods })} />,
+    );
+    rerender(
+      <ConnectorsMenu {...props({ knowledge: knowledgeMenu({ pods: [] }), onManagePods })} />,
+    );
+    expect(within(section).getByRole("button", { name: "Knowledge Pods: Manage" })).toHaveFocus();
+  });
+
   it("names a failed GitHub read beside the rows it kept, offers a new read and blocks new picks", async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();
@@ -930,7 +1143,7 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(within(section).getByRole("switch", { name: /App repo/ })).toBeDisabled();
     const held = within(section).getByRole("switch", { name: /Docs repo/ });
     expect(held).toBeEnabled();
-    await user.click(within(section).getByRole("button", { name: "Load again" }));
+    await user.click(within(section).getByRole("button", { name: /: Load again$/ }));
     expect(onRetry).toHaveBeenCalledOnce();
     await user.click(held);
     expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
@@ -960,7 +1173,7 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(within(section).getByRole("switch", { name: /Ops Jira/ })).toBeDisabled();
     await user.click(within(section).getByRole("switch", { name: /Lab Jira/ }));
     expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
-    await user.click(within(section).getByRole("button", { name: "Load again" }));
+    await user.click(within(section).getByRole("button", { name: /: Load again$/ }));
     expect(onRetryPods).toHaveBeenCalledOnce();
   });
 
@@ -978,12 +1191,14 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     const { rerender } = render(<ConnectorsMenu {...props({ ...choices, podsLoading: true })} />);
     const section = within(await openMenu(user)).getByRole("region", { name: "Jira Pods" });
     const newPick = within(section).getByRole("switch", { name: /Ops Jira/ });
-    expect(newPick).toBeDisabled();
+    expectWaiting(newPick);
+    await user.click(newPick);
+    expect(onPodChange).not.toHaveBeenCalled();
     await user.click(within(section).getByRole("switch", { name: /Lab Jira/ }));
     expect(onPodChange).toHaveBeenCalledExactlyOnceWith(null);
 
     rerender(<ConnectorsMenu {...props(choices)} />);
-    expect(newPick).toBeEnabled();
+    expect(newPick).not.toHaveAttribute("aria-disabled");
     await user.click(newPick);
     expect(onPodChange).toHaveBeenLastCalledWith("pod-three");
   });
@@ -1107,16 +1322,28 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     },
   );
 
+  it("shows only the Knowledge Pod picker when the mapped runtime offers it", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({ knowledgeOnly: true, knowledge: knowledgeMenu({ onToggle }) })}
+      />,
+    );
+    const panel = await openMenu(user);
+    expect(within(panel).queryByRole("region", { name: "Jira Pods" })).toBeNull();
+    expect(within(panel).queryByRole("region", { name: "GitHub Pods" })).toBeNull();
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    await user.click(within(section).getByRole("switch", { name: /Product specs/ }));
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith("capsule:specs", true);
+  });
+
   // #4698 review: a runtime without Pod tools shows one line in place of every Pod list.
   it("says why no Pod is offered on a runtime that cannot serve Pods", async () => {
     const user = userEvent.setup();
     render(<ConnectorsMenu {...props({ podsUnsupported: true, pods: [] })} />);
     const panel = await openMenu(user);
-    expect(
-      within(panel).getByText(
-        "Pods need OpenCode's own tools, which this coding runtime does not run.",
-      ),
-    ).toBeInTheDocument();
+    expect(within(panel).getByText("This coding runtime does not offer Pods.")).toBeInTheDocument();
     expect(within(panel).getByRole("region", { name: "Pods" })).toBeInTheDocument();
     expect(within(panel).queryByRole("region", { name: "Jira Pods" })).toBeNull();
     expect(within(panel).queryByRole("region", { name: "Knowledge Pods" })).toBeNull();
@@ -1216,6 +1443,46 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(within(panel).queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the administration switch focusable while the Jira list is read again", async () => {
+    const user = userEvent.setup();
+    const onJiraAdministrationChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({ boundPodId: "pod-one", podsLoading: true, onJiraAdministrationChange })}
+      />,
+    );
+    const grant = within(await openMenu(user)).getByRole("switch", {
+      name: /Administer the Jira instance/,
+    });
+    expectWaiting(grant);
+    grant.focus();
+    await user.keyboard("[Space]");
+    expect(grant).toHaveFocus();
+    expect(onJiraAdministrationChange).not.toHaveBeenCalled();
+  });
+
+  it("lets a mapped server wait, focusable, while Settings are checked quietly", async () => {
+    const user = userEvent.setup();
+    const onServersChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          configuredMcpSelection: "explicit",
+          selectedServers: [],
+          mappedCatalogStatus: "checking",
+          servers: [{ name: "wiki", state: "connected", mappedEligibility: "eligible" }],
+          onServersChange,
+        })}
+      />,
+    );
+    const row = within(await openMenu(user)).getByRole("switch", { name: /wiki/ });
+    expectWaiting(row);
+    row.focus();
+    await user.keyboard("[Space]");
+    expect(row).toHaveFocus();
+    expect(onServersChange).not.toHaveBeenCalled();
+  });
+
   it("shows Checking… on a held Jira row only while the Jira list loads", async () => {
     const user = userEvent.setup();
     const { rerender } = render(
@@ -1230,5 +1497,203 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
       />,
     );
     expect(row).toHaveTextContent("Checking…");
+  });
+});
+
+// FU-1214-03.2, FU-1214-03.3: every provider's list says the same way that it is read, could not be
+// read or is empty, and none of these changes takes the keyboard out of its section.
+describe("ConnectorsMenu list states, one rule for every provider", () => {
+  interface ListState {
+    readonly loading?: boolean;
+    readonly failed?: boolean;
+    readonly rows?: boolean;
+  }
+  interface Handlers {
+    readonly onRetry: () => void;
+    readonly onPick: () => void;
+    readonly onManage?: (() => void) | undefined;
+    readonly busy?: boolean;
+  }
+  const READY = { id: "one", name: "First", ready: true };
+  const section = (
+    provider: string,
+    { loading = false, failed = false, rows = false }: ListState,
+    { onRetry, onPick, onManage, busy = false }: Handlers,
+  ): ConnectorsMenuProps => {
+    const list = { loading, failed, onRetry };
+    const pods = rows ? [READY] : [];
+    const base = props({
+      servers: [],
+      pods: [],
+      busy,
+      onManageServers: onManage,
+      onManagePods: onManage,
+    });
+    if (provider === "MCP servers")
+      return {
+        ...base,
+        servers: rows ? [{ name: "First", state: "connected" }] : [],
+        selectedServers: [],
+        loading,
+        serversFailed: failed,
+        onRetryServers: onRetry,
+        onServersChange: onPick,
+      };
+    if (provider === "Jira Pods")
+      return {
+        ...base,
+        pods,
+        podsLoading: loading,
+        podsFailed: failed,
+        onRetryPods: onRetry,
+        onPodChange: onPick,
+      };
+    if (provider === "GitHub Pods")
+      return { ...base, github: { ...list, pods, boundPodId: undefined, onChange: onPick } };
+    return { ...base, knowledge: { ...list, pods, selected: [], limit: 16, onToggle: onPick } };
+  };
+  const PROVIDERS = [
+    ["MCP servers", "No MCP servers set up"],
+    ["Jira Pods", "No Jira Pods yet"],
+    ["GitHub Pods", "No GitHub Pods yet"],
+    ["Knowledge Pods", "No Knowledge Pods yet"],
+  ] as const;
+
+  it.each(PROVIDERS)("%s: says that a first read runs, then what it found", async (name, empty) => {
+    const user = userEvent.setup();
+    const handlers = { onRetry: vi.fn(), onPick: vi.fn() };
+    const { rerender } = render(<ConnectorsMenu {...section(name, { loading: true }, handlers)} />);
+    const region = within(await openMenu(user)).getByRole("region", { name });
+    const status = within(region).getByRole("status");
+    expect(status).toHaveTextContent("Loading…");
+    expect(within(region).queryByText(empty)).toBeNull();
+    expect(await axe(document.body)).toHaveNoViolations();
+    rerender(<ConnectorsMenu {...section(name, {}, handlers)} />);
+    expect(status).toHaveTextContent(empty);
+    rerender(<ConnectorsMenu {...section(name, { rows: true }, handlers)} />);
+    // The same live line stays for the next change, without text and without taking a place.
+    expect(within(region).getByRole("status")).toBe(status);
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it.each(PROVIDERS)(
+    "%s: keeps focus reachable when Retry leaves with the failure",
+    async (name) => {
+      const user = userEvent.setup();
+      const onRetry = vi.fn();
+      const onManage = vi.fn();
+      const view = (state: ListState, manage?: () => void): ReactNode => (
+        <ConnectorsMenu {...section(name, state, { onRetry, onPick: vi.fn(), onManage: manage })} />
+      );
+      const { rerender } = render(view({ failed: true }, onManage));
+      const region = within(await openMenu(user)).getByRole("region", { name });
+      within(region)
+        .getByRole("button", { name: /: Load again$/ })
+        .focus();
+      await user.keyboard("[Enter]");
+      expect(onRetry).toHaveBeenCalledOnce();
+      // Retry stays in place, inert, while its read runs, and works again if that read fails too.
+      const retry = within(region).getByRole("button", { name: `${name}: Load again` });
+      rerender(view({ loading: true }, onManage));
+      expect(retry).toHaveFocus();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+      expect(within(region).getByRole("status")).toHaveTextContent("Loading…");
+      await user.keyboard("[Enter]");
+      expect(onRetry).toHaveBeenCalledOnce();
+      rerender(view({ failed: true }, onManage));
+      expect(retry).toHaveFocus();
+      expect(retry).not.toHaveAttribute("aria-disabled");
+      rerender(view({ loading: true }, onManage));
+      rerender(view({}, onManage));
+      expect(retry).not.toBeInTheDocument();
+      expect(within(region).getByRole("button", { name: `${name}: Manage` })).toHaveFocus();
+      // A later read the person did not ask for brings no Retry back.
+      rerender(view({ loading: true }, onManage));
+      expect(within(region).queryByRole("button", { name: /: Load again$/ })).toBeNull();
+      // Without any control left, the section itself holds the focus and names itself.
+      rerender(view({ failed: true }));
+      within(region)
+        .getByRole("button", { name: /: Load again$/ })
+        .focus();
+      rerender(view({ loading: true }));
+      rerender(view({}));
+      expect(region).toHaveFocus();
+      if (name === PROVIDERS[0][0]) {
+        await user.tab({ shift: true });
+        expect(screen.getByRole("button", { name: /^Connectors/ })).toHaveFocus();
+      }
+    },
+  );
+
+  it.each(PROVIDERS)("%s: says over the rows it kept that Retry reads again", async (name) => {
+    const user = userEvent.setup();
+    const handlers = { onRetry: vi.fn(), onPick: vi.fn() };
+    const view = (state: ListState): ReactNode => (
+      <ConnectorsMenu {...section(name, { rows: true, ...state }, handlers)} />
+    );
+    // A refresh nobody asked for stays quiet in this line: the rows say themselves that they wait.
+    const { rerender } = render(view({ loading: true }));
+    const region = within(await openMenu(user)).getByRole("region", { name });
+    const status = within(region).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    const row = within(region).getByRole("switch", { name: /First/u });
+    expect(row).toHaveTextContent("Checking…");
+    // The rows are busy, never what surrounds the status: a reader may hold back what is said there.
+    expect(row).toHaveAttribute("aria-busy", "true");
+    expect(status.closest("[aria-busy]")).toBeNull();
+    rerender(view({ failed: true }));
+    expect(status).not.toBeEmptyDOMElement();
+    rerender(view({ loading: true }));
+    expect(status).toHaveTextContent("Loading…");
+  });
+
+  it.each(PROVIDERS)("%s: keeps focus on the switch while its change is saved", async (name) => {
+    const user = userEvent.setup();
+    const onPick = vi.fn();
+    const view = (busy: boolean): ReactNode => (
+      <ConnectorsMenu
+        {...section(name, { rows: true }, { onRetry: vi.fn(), onPick, onManage: vi.fn(), busy })}
+      />
+    );
+    const { rerender } = render(view(false));
+    const region = within(await openMenu(user)).getByRole("region", { name });
+    const row = within(region).getByRole("switch", { name: /First/ });
+    row.focus();
+    await user.keyboard("[Space]");
+    expect(onPick).toHaveBeenCalledOnce();
+    rerender(view(true));
+    expect(row).toHaveFocus();
+    expectWaiting(row);
+    // A run may hold its connectors for hours: such a row waits, but nothing in it is being read.
+    expect(row).not.toHaveAttribute("aria-busy");
+    await user.keyboard("[Space]");
+    expect(onPick).toHaveBeenCalledOnce();
+    rerender(view(false));
+    expect(row).toHaveFocus();
+    expect(row).not.toHaveAttribute("aria-disabled");
+  });
+
+  it.each(PROVIDERS)("%s: hands focus on when a new read drops the focused row", async (name) => {
+    const user = userEvent.setup();
+    const handlers = { onRetry: vi.fn(), onPick: vi.fn() };
+    const { rerender } = render(<ConnectorsMenu {...section(name, { rows: true }, handlers)} />);
+    const region = within(await openMenu(user)).getByRole("region", { name });
+    within(region).getByRole("switch", { name: /First/ }).focus();
+    rerender(<ConnectorsMenu {...section(name, {}, handlers)} />);
+    expect(region).toHaveFocus();
+  });
+
+  it("never pulls focus back once the person dropped it", async () => {
+    const user = userEvent.setup();
+    const handlers = { onRetry: vi.fn(), onPick: vi.fn(), onManage: vi.fn() };
+    const { rerender } = render(
+      <ConnectorsMenu {...section("Jira Pods", { rows: true }, handlers)} />,
+    );
+    const region = within(await openMenu(user)).getByRole("region", { name: "Jira Pods" });
+    const row = within(region).getByRole("switch", { name: /First/ });
+    row.focus();
+    row.blur();
+    rerender(<ConnectorsMenu {...section("Jira Pods", {}, handlers)} />);
+    expect(document.body).toHaveFocus();
   });
 });

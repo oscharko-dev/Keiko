@@ -46,6 +46,10 @@ import {
   type HealthEndpointRef,
   type HealthResult,
 } from "../../../../relationships/api";
+import styles from "./RelationshipValues.module.css";
+
+const ROW = `rb-row ${styles.cmpRow}`;
+const VALUE = `rb-row-v mono ${styles.cmpValue}`;
 
 // UI-side render cap per category (the server already bounds the query). Stated to the user.
 const UI_RENDER_CAP = 50;
@@ -200,7 +204,7 @@ function CategoryItems({
               <span className="mono" style={{ color: "var(--fg)" }}>
                 {ref.type}
               </span>
-              <span style={{ color: "var(--fg-muted)" }}>
+              <span className={styles.cmpValue} style={{ color: "var(--fg-muted)" }}>
                 {endpointLabel(ref.source)} → {endpointLabel(ref.target)}
               </span>
               <span className="mono" style={{ marginLeft: "auto", color: "var(--fg-muted)" }}>
@@ -295,8 +299,8 @@ function OrphanedEndpointList({
       </p>
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {shown.map((ref) => (
-          <li key={`${ref.kind}:${ref.id}`} className="rb-row" style={{ fontSize: 12 }}>
-            <span className="mono">{endpointLabel(ref)}</span>
+          <li key={`${ref.kind}:${ref.id}`} className={ROW} style={{ fontSize: 12 }}>
+            <span className={`mono ${styles.cmpValue}`}>{endpointLabel(ref)}</span>
           </li>
         ))}
       </ul>
@@ -361,9 +365,9 @@ function LifecycleTotals({
         {RELATIONSHIP_LIFECYCLE_STATES.filter(
           (s: RelationshipLifecycleState) => (totals[s] ?? 0) > 0,
         ).map((s: RelationshipLifecycleState) => (
-          <div key={s} className="rb-row">
+          <div key={s} className={ROW}>
             <span className="rb-row-k">{s}</span>
-            <span className="rb-row-v mono">{String(totals[s] ?? 0)}</span>
+            <span className={VALUE}>{String(totals[s] ?? 0)}</span>
           </div>
         ))}
       </div>

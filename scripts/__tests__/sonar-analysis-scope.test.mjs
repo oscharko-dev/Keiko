@@ -1,3 +1,4 @@
+// quick-check: guard
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -91,6 +92,10 @@ function propertyPatterns(properties, key) {
 }
 
 describe("Sonar analysis scope", () => {
+  it("analyses hand-written browser scripts that open with a comment and a function call", () => {
+    expect(repositorySonarProperties).toMatch(/^sonar\.javascript\.detectBundles=false$/mu);
+  });
+
   it("classifies tests, generated artifacts, native sources, and product sources disjointly", () => {
     expect(isTestPath("tests/support/tool.ts")).toBe(true);
     expect(isTestPath("packages/a/src/a.test.ts")).toBe(true);

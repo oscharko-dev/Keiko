@@ -74,6 +74,7 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn(),
     openProject: vi.fn(),
@@ -143,6 +144,45 @@ describe("conversation retention and audit-leak regression (#154)", () => {
     });
     renderWindow(session);
     expect(screen.getByRole("alert").textContent).toContain("Gateway returned 502.");
+  });
+
+  it("shows a file warning at the composer, never as an alert", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        messages: [makeUserMessage("hello")],
+        attachmentWarning: { kind: "text", text: "scan.pdf holds no readable text." },
+      }),
+    );
+
+    const notice = screen.getByText("scan.pdf holds no readable text.").closest("output");
+    expect(notice).toHaveAttribute("data-tone", "warning");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["a file is staged on a grounded chat", true, true, true],
+    ["the file was removed", false, true, false],
+    ["the source was disconnected", true, false, false],
+  ] as const)("keeps a refusal only while %s", (_state, staged, grounded, shown) => {
+    renderWindow(
+      makeSession({
+        activeChat: {
+          ...makeChat(),
+          connectedScopes: grounded
+            ? [{ kind: "files", relativePaths: ["README.md"], connectedAtMs: 1 }]
+            : [],
+        },
+        messages: [makeUserMessage("hello")],
+        attachmentWarning: { kind: "grounded-refused" },
+        pendingAttachments: staged
+          ? [{ id: "a", name: "notes.txt", mimeType: "text/plain", sizeBytes: 5, kind: "document" }]
+          : [],
+      }),
+    );
+
+    const warning = screen.queryByText(/Attachments are not supported for grounded chats/u);
+    expect(warning !== null).toBe(shown);
   });
 
   it("renders clarification responses as an actionable structured alert", () => {

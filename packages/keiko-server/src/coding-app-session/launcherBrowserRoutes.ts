@@ -2,12 +2,17 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { securityErrorKind } from "@oscharko-dev/keiko-security";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import { readPairingBody } from "./codingAppSessionRoutes.js";
-import type { LauncherBrowserTarget, LauncherBrowserOutcome } from "./launcherBrowser.js";
+import {
+  LauncherBrowserError,
+  type LauncherBrowserOutcome,
+  type LauncherBrowserTarget,
+} from "./launcherBrowser.js";
 
 const OPEN_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -23,6 +28,7 @@ const OPEN_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["opened", "busy", "unavailable", "failed"],
     },
+    failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -66,10 +72,16 @@ export async function handleLauncherBrowserOpen(
       ? ((await deps.launcherBrowser?.open(
           browserTarget(ctx.req.headers["user-agent"]),
           body.origin,
+          ctx.correlationId,
         )) ?? "unavailable")
       : "unavailable";
-  } catch {
-    recordBrowserOpenOutcome(ctx, deps, "failed");
+  } catch (error) {
+    recordBrowserOpenOutcome(
+      ctx,
+      deps,
+      "failed",
+      error instanceof LauncherBrowserError ? error.failureKind : securityErrorKind(error),
+    );
     return { status: 200, body: { state: "failed" }, headers: { "Cache-Control": "no-store" } };
   }
   recordBrowserOpenOutcome(ctx, deps, outcome);
@@ -80,6 +92,7 @@ function recordBrowserOpenOutcome(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   outcome: LauncherBrowserOutcome,
+  failureKind?: string,
 ): void {
   (deps.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
@@ -88,7 +101,7 @@ function recordBrowserOpenOutcome(
         level: outcome === "failed" ? "warn" : "info",
         correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
       },
-      { outcome },
+      { outcome, ...(failureKind === undefined ? {} : { failureKind }) },
     ),
   );
 }

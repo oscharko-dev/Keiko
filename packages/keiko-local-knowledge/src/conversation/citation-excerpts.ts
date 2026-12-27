@@ -1,9 +1,15 @@
 import type { CitationReference, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import { redactContent } from "@oscharko-dev/keiko-security";
 
-import { readDocumentTextSpan } from "../discovery/persist.js";
+import { readDocumentTextRange, readDocumentTextSpan } from "../discovery/persist.js";
 import type { KnowledgeStore } from "../store.js";
+import { heldPart } from "./held-part.js";
 
 const DEFAULT_MAX_EXCERPT_CHARS = 900;
+// What is read around a passage on each side: longer than a private key block, the longest
+// credential a rule recognises.
+const REDACTION_CONTEXT_CHARS = 8_192;
 
 interface DocumentTextRow {
   readonly normalized_text?: string;
@@ -70,4 +76,68 @@ export function readCitationExcerpt(
   const text = readDocumentText(store, capsuleId, citation);
   if (text === undefined) return "";
   return sliceExcerpt(text, characterStart, characterEnd, maxChars);
+}
+
+/** How a provider's copy of a passage is masked, with the deployment's own secrets beside it. */
+export type ExcerptRedactor = ((text: string) => string) & {
+  readonly secrets?: readonly string[];
+};
+
+// Without unsafe format characters (GRD-001) and with every credential of the floor masked.
+function withoutCredentials(text: string, secrets: readonly string[]): string {
+  return redactContent(stripUnsafeFormatChars(text), "preserve", secrets);
+}
+
+// The passage and the text around it, as stored.
+function readPassageInView(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  citation: CitationReference,
+): { readonly passage: string; readonly view: string } | undefined {
+  const { characterStart: start, characterEnd: end } = citation;
+  if (start === undefined || end === undefined) {
+    const view = readDocumentText(store, capsuleId, citation);
+    return view === undefined ? undefined : { passage: view.slice(start ?? 0, end), view };
+  }
+  const range = readDocumentTextRange(
+    store._internal.db,
+    store._internal.contentCipher,
+    capsuleId,
+    citation.documentId,
+    Math.max(0, start - REDACTION_CONTEXT_CHARS),
+    end + REDACTION_CONTEXT_CHARS,
+  );
+  if (range === undefined) return undefined;
+  return { passage: range.text.slice(start - range.from, end - range.from), view: range.text };
+}
+
+// The cut that made a passage may have split a credential into halves no rule recognises. Such a
+// passage is limited to what stays whole when the text around it is masked; any other is left as it
+// is written, for the deployment's redactor to read.
+function readWholePassage(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  citation: CitationReference,
+  secrets: readonly string[],
+): string | undefined {
+  const read = readPassageInView(store, capsuleId, citation);
+  if (read === undefined) return undefined;
+  const alone = withoutCredentials(read.passage, secrets);
+  const held = heldPart(alone, withoutCredentials(read.view, secrets));
+  return held === alone ? stripUnsafeFormatChars(read.passage) : held;
+}
+
+/**
+ * A citation's excerpt for a provider: a credential split by the passage's edges is kept out, then
+ * the deployment's redactor reads the passage, and only then is it cut to `maxChars`.
+ */
+export function readRedactedCitationExcerpt(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  citation: CitationReference,
+  redact: ExcerptRedactor,
+  maxChars = DEFAULT_MAX_EXCERPT_CHARS,
+): string {
+  const passage = readWholePassage(store, capsuleId, citation, redact.secrets ?? []);
+  return passage === undefined ? "" : capExcerpt(redact(passage), maxChars);
 }

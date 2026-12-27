@@ -11,6 +11,10 @@ import {
 import { providerErrorDetail } from "@oscharko-dev/keiko-model-gateway";
 
 import { isValidCorrelationId } from "./correlation.js";
+import {
+  ROLLBACK_INCOMPLETE_MESSAGE,
+  WRITE_ROLLED_BACK_MESSAGE,
+} from "./editor/changesetWriteFailure.js";
 
 import {
   contentFreeErrorClass,
@@ -691,6 +695,8 @@ const DIAGNOSTIC_CODE_KIND_RULES: readonly Readonly<{
 function closedDiagnosticErrorKind(errorClass: string, code?: string): ActivityLogErrorKind {
   if (code === "JIRA_AUTHENTICATION_FAILED") return "authority-denied";
   if (errorClass === "CallerAttemptAdmissionError") return "authority-denied";
+  // By code, so every subclass of Keiko's own time limit is classified alike.
+  if (code === "GATEWAY_CALLER_DEADLINE") return "timeout";
   const registered = activityLogErrorKindOr(errorClass, "internal");
   if (registered !== "internal" || errorClass === "internal") return registered;
   const byClass = DIAGNOSTIC_CLASS_KIND_RULES.find(({ pattern }) => pattern.test(errorClass));
@@ -820,6 +826,21 @@ function appendDiagnosticToActivityLog(record: ServerDiagnosticRecord): void {
 
 export const DEFAULT_SERVER_DIAGNOSTIC_SUMMARY = "server-operation-failed";
 
+const WORKBENCH_DIAGNOSTIC_SUMMARIES = [
+  WRITE_ROLLED_BACK_MESSAGE,
+  ROLLBACK_INCOMPLETE_MESSAGE,
+  // The Workbench uses the workspace package's contained descriptor. The closed error class
+  // distinguishes a known absence from an OS refusal without recording a path or process text.
+  "secure-read-contained",
+  "windows-program-probe",
+  // A file an edit ask names could not be read, so nobody can tell whether it is still the one the
+  // edit was computed from; the edit is refused. The closed error class says why it was unreadable.
+  "native-edit-base-unreadable",
+  // The waiting changes filled their room: the new ask kept its facts without its change, and its
+  // card can only be denied.
+  "approval-change-over-budget",
+] as const;
+
 // Compatibility summaries are accepted only by exact match. Existing producers may still supply
 // the historical `redact` callback, but it receives only DEFAULT_SERVER_DIAGNOSTIC_SUMMARY; it is
 // never handed foreign error text. A callback that returns request/provider content therefore
@@ -837,6 +858,7 @@ export const DEFAULT_SERVER_DIAGNOSTIC_SUMMARY = "server-operation-failed";
 // `allowlistedSummary`, so a record whose `message` fails the runtime check does not leak — it
 // silently loses its summary on the log line instead of ever being echoed as-is.
 const SERVER_DIAGNOSTIC_SUMMARIES = [
+  ...WORKBENCH_DIAGNOSTIC_SUMMARIES,
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
   "jira-private-input-activity-log-failed",
   "jira-private-input-cleanup-failed",
@@ -1014,6 +1036,8 @@ const SERVER_DIAGNOSTIC_SUMMARIES = [
   "Network isolation probe failed; verification enforcement defaults to fail-closed.",
   "SSE stream destroyed because the client stopped draining.",
   "grounded-preview-citations-row-dropped",
+  "turn-image-name-withheld",
+  "turn-images-row-dropped",
   "release-impact-bundled-catalog-corrupted",
   "memory-consolidation-scheduled-job-failed",
   "functional-workspace-read-not-found",

@@ -3,20 +3,9 @@
   border-radius: 8px;
 }
 
-.cmpRoot:has([data-keyboard-focus="true"]:focus-visible) {
-  outline: 1px solid var(--fg-muted);
-  outline-offset: 4px;
-}
-
-@media (forced-colors: active) {
-  .cmpRoot:has([data-keyboard-focus="true"]:focus-visible) {
-    outline-color: Highlight;
-  }
-}
-
 .cmpEditor {
-  min-height: 64px;
-  max-height: min(420px, 45dvh);
+  min-height: var(--composer-input-min-height, 64px);
+  max-height: var(--composer-limit, 45dvh);
   overflow: auto;
   overscroll-behavior: contain;
   outline: none;
@@ -24,15 +13,15 @@
   overflow-wrap: anywhere;
   /* The same type and inset as the plain composer input (.cmp-input), so Chat and the Coding
      Workbench start their text at the same place in the same size. */
-  font: 400 15px/1.5 var(--font-ui);
-  color: var(--fg);
-  padding: 3px 4px;
+  font: var(--weight-regular) var(--text-body-lg) / var(--leading-normal) var(--font-ui);
+  color: var(--input-text);
+  padding: calc(var(--space-3) / 2) var(--space-2);
   cursor: text;
 }
 
 .cmpEditor > p:first-child:last-child:empty::before {
   content: attr(data-placeholder);
-  color: var(--fg-dim);
+  color: var(--input-placeholder);
   pointer-events: none;
 }
 
@@ -42,6 +31,9 @@
 /* The first line starts where the Workbench composer's first line starts. */
 .cmpEditor > p:first-child {
   margin-top: 0;
+}
+.cmpEditor > p:last-child {
+  margin-bottom: 0;
 }
 .cmpEditor h1 {
   font-size: 24px;

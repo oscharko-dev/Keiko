@@ -724,6 +724,7 @@ describe("pinned native OpenCode undo semantics", () => {
           fileCount: 1,
           additions: 1,
           deletions: 1,
+          files: [{ path: FIXTURE_FILE, additions: 1, deletions: 1 }],
         });
         expect(await port.revertTurn("run", "undo")).toMatchObject({ ok: true, fileCount: 1 });
         expect(workspaceFile(run)).toBe(ORIGINAL_CONTENT);
@@ -780,6 +781,7 @@ describe("pinned native OpenCode undo semantics", () => {
           fileCount: 1,
           additions: 3,
           deletions: 1,
+          files: [{ path: FIXTURE_FILE, additions: 3, deletions: 1 }],
         });
         // The undo reports the direction it restores: the turn's net change, reversed.
         expect(await port.revertTurn("run", "undo")).toMatchObject({
@@ -806,6 +808,7 @@ describe("pinned native OpenCode undo semantics", () => {
           fileCount: 1,
           additions: 1,
           deletions: 1,
+          files: [{ path: FIXTURE_FILE, additions: 1, deletions: 1 }],
         });
         expect(await port.revertTurn("run", "undo")).toEqual({
           ok: true,

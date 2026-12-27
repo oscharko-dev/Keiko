@@ -84,30 +84,45 @@ export function workbenchRunsInCheckout(deps: UiHandlerDeps, repositoryRoot: str
   return deps.workbenchCheckoutInUse?.(repositoryRoot) ?? registeredRunsInCheckout(repositoryRoot);
 }
 
-/** A start reserves its immutable workspace before any gateway or native admission await. */
-export function createWorkbenchStartingCheckouts(): {
-  readonly reserve: (runId: string, workspace: WorkspaceInstance) => (() => void) | undefined;
+/** The folders runs keep for themselves, each with the run that keeps it. */
+export function createWorkbenchWorkspaceHolds(): {
+  readonly has: (runId: string) => boolean;
+  readonly hold: (runId: string, workspace: WorkspaceInstance) => () => void;
   readonly owner: (
     holds: (workspace: WorkspaceInstance) => boolean,
     exceptRunId?: string,
   ) => string | undefined;
 } {
-  const starting = new Map<string, WorkspaceInstance>();
+  const held = new Map<string, WorkspaceInstance>();
   return {
-    reserve: (runId, workspace): (() => void) | undefined => {
-      if (starting.has(runId) || workbenchCheckoutHeld(workspace.managedWorktreePath))
-        return undefined;
-      starting.set(runId, workspace);
+    has: (runId) => held.has(runId),
+    hold: (runId, workspace): (() => void) => {
+      held.set(runId, workspace);
       return (): void => {
-        if (starting.get(runId) === workspace) starting.delete(runId);
+        if (held.get(runId) === workspace) held.delete(runId);
       };
     },
     owner: (holds, exceptRunId): string | undefined => {
-      for (const [runId, workspace] of starting) {
+      for (const [runId, workspace] of held) {
         if (runId !== exceptRunId && holds(workspace)) return runId;
       }
       return undefined;
     },
+  };
+}
+
+/** A start reserves its immutable workspace before any gateway or native admission await. */
+export function createWorkbenchStartingCheckouts(): {
+  readonly reserve: (runId: string, workspace: WorkspaceInstance) => (() => void) | undefined;
+  readonly owner: ReturnType<typeof createWorkbenchWorkspaceHolds>["owner"];
+} {
+  const starting = createWorkbenchWorkspaceHolds();
+  return {
+    reserve: (runId, workspace) =>
+      starting.has(runId) || workbenchCheckoutHeld(workspace.managedWorktreePath)
+        ? undefined
+        : starting.hold(runId, workspace),
+    owner: starting.owner,
   };
 }
 

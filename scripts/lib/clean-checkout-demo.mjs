@@ -414,7 +414,7 @@ async function runDemoGroundedAnswer({
 }) {
   return runGroundedAnswer(
     {
-      retrieval: { store, embeddingAdapter, vectorIndex },
+      retrieval: { store, embeddingAdapter, vectorIndex, centralEmbeddingModel: undefined },
       answerGenerator,
       ...(referenceReranker === undefined ? {} : { referenceReranker }),
     },

@@ -766,6 +766,37 @@ describe("governed updater integration", () => {
     },
   );
 
+  // Built like the shipped server: without this wiring every npm installation is refused again.
+  it("asks for the new version's own description in the default composition", async () => {
+    const targetVersion = nextPatchVersion(SDK_VERSION);
+    const metadata = createMetadataFetch(targetVersion);
+    const prefix = join(staticRoot, "global");
+    const packageRoot =
+      process.platform === "win32"
+        ? join(prefix, "node_modules", PACKAGE_NAME)
+        : join(prefix, "lib", "node_modules", PACKAGE_NAME);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: join(staticRoot, "evidence"),
+      env: { KEIKO_STATE_DIR: join(staticRoot, "state") },
+      uiDbPath: join(staticRoot, "ui.db"),
+      modelPortFactory: (): undefined => undefined,
+      updateRuntimeFacts: () => ({
+        packageRoot,
+        packageName: PACKAGE_NAME,
+        packageManagerHint: "npm",
+        installScope: "global",
+      }),
+    });
+    await buildServer({ ...deps, gatewayReadinessFetch: metadata.fetchImpl });
+    const offered = await readJson<UpdatePreflightReport>(
+      await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`),
+    );
+    expect(offered.blockers.map(({ code }) => code)).toEqual(["release-impact-not-loaded"]);
+    expect(deps.updateSession?.restart).toBeTypeOf("function");
+    expect(deps.updateSession?.settleAfterRestart).toBeTypeOf("function");
+  });
+
   it.skipIf(CURRENT_IS_PRERELEASE).each([
     ["package manager", "package-manager"],
     ["global install root", "install-root"],

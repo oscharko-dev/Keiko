@@ -6,7 +6,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages, translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import {
   VOICE_PROFILE_LABEL_ID,
   VoiceDialogControls,
@@ -14,7 +17,7 @@ import {
   VoiceDialogSessionStatus,
   VoiceDialogTurnControls,
   VoiceProfileSelect,
-  personaLabel,
+  PERSONA_KEYS,
   type VoiceDialogTurnControlsProps,
 } from "./VoiceDialogMode";
 import type { VoiceDialogState } from "./hooks/voice-dialog-state";
@@ -32,11 +35,64 @@ const ALL_STATES: readonly VoiceDialogState[] = [
 
 // ─── personaLabel ────────────────────────────────────────────────────────────────
 
-describe("personaLabel", () => {
-  it("returns distinct, non-empty English labels for each canonical persona", () => {
-    const labels = (["male", "female", "neutral"] as const).map(personaLabel);
-    expect(new Set(labels).size).toBe(3);
-    labels.forEach((l) => expect(l.length).toBeGreaterThan(0));
+describe("PERSONA_KEYS", () => {
+  it.each([
+    ["en", ["Male voice", "Female voice", "Neutral voice"]],
+    ["de", ["Männliche Stimme", "Weibliche Stimme", "Neutrale Stimme"]],
+  ] as const)("names each canonical persona in %s", async (locale, names) => {
+    await loadOptionalWidgetMessages(locale);
+    expect(
+      (["male", "female", "neutral"] as const).map((persona) =>
+        translateOptionalWidget(locale, PERSONA_KEYS[persona]),
+      ),
+    ).toEqual(names);
+  });
+});
+
+describe("VoiceDialogMode in German", () => {
+  it("leaves no control with an English name", async () => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      const turn = (listening: boolean): ReactNode => (
+        <I18nProvider>
+          <VoiceDialogModeSwitch active={false} onToggle={vi.fn()} />
+          <VoiceDialogTurnControls
+            listening={listening}
+            speaking={false}
+            canInterrupt={false}
+            onListen={vi.fn()}
+            onInterrupt={vi.fn()}
+          />
+        </I18nProvider>
+      );
+      const { rerender } = render(turn(false));
+      expect(screen.getByRole("switch", { name: "Sprachdialogmodus" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sprechen starten" })).toHaveTextContent(
+        "Sprechen",
+      );
+      rerender(turn(true));
+      expect(screen.getByRole("button", { name: "Sprechen beenden und senden" })).toHaveTextContent(
+        "Stopp",
+      );
+      expect(screen.getByRole("button", { name: "Assistenten unterbrechen" })).toBeInTheDocument();
+      rerender(
+        <I18nProvider>
+          <VoiceProfileSelect
+            personas={["male", "female", "neutral"]}
+            selected="male"
+            onSelect={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await userEvent.click(screen.getByRole("combobox"));
+      expect(
+        screen.getByText(translateOptionalWidget("de", "voiceDialog.ui.voiceProfileTitle")),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Weibliche Stimme" })).toBeInTheDocument();
+    } finally {
+      localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
 });
 

@@ -354,6 +354,7 @@ async function verificationPreflightOutcome(
     realRoot: ctx.realRoot,
     fs: ctx.fs,
     appliedTestFiles: verifiableValidationFiles(validation.files),
+    correlationId: ctx.correlationId,
   });
   if (preflight.ok) {
     return undefined;

@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -203,7 +204,7 @@ const branchOwners = [
   "the only run",
   "a live peer",
   "a pending peer",
-  "an acknowledged peer",
+  "an interrupted peer",
   "a refused adoption",
 ] as const;
 
@@ -214,11 +215,10 @@ function recordBranchPeers(
   ledger: CodingRuntimeRunStore,
   owner: CodingRuntimeSnapshot,
 ): void {
-  if (ownerState !== "a live peer" && ownerState !== "an acknowledged peer") return;
-  ledger.create({ ...owner, runId: "run-peer" }, undefined, 1);
-  if (ownerState === "an acknowledged peer") {
-    ledger.forWorkbench(1).markNonterminalRecoveryRequired(owner.updatedAt);
-    ledger.acknowledgeRecovery("run-peer", owner.updatedAt);
+  if (ownerState !== "a live peer" && ownerState !== "an interrupted peer") return;
+  ledger.create({ ...owner, runId: "run-peer" }, 1);
+  if (ownerState === "an interrupted peer") {
+    ledger.forWorkbench(1).closeInterruptedRuns(owner.updatedAt);
   }
 }
 
@@ -314,7 +314,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       updatedAt: "2026-10-31T00:00:00.000Z",
       taskDigest: workspaceDigest,
       workspaceDigest,
-      workspaceId: selected.instance.workspaceId,
+      workspaceId: privateWorkspaceId(selected.instance.workspaceId),
       operatorDigest: workspaceDigest,
       authorityDigest: workspaceDigest,
       bindingDigest: workspaceDigest,

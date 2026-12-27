@@ -23,12 +23,14 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="keiko-editor-views.css" />
+    <link rel="stylesheet" href="file-types.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -107,17 +109,17 @@
               </div>
               <div class="ev-row on">
                 <span class="ev-ind"></span><span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">client.ts</span>
               </div>
               <div class="ev-row mod">
                 <span class="ev-ind"></span><span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">agent.ts</span>
               </div>
               <div class="ev-row add">
                 <span class="ev-ind"></span><span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">runtime.ts</span>
               </div>
               <div class="ev-row">
@@ -129,14 +131,16 @@
               </div>
               <div class="ev-row ign">
                 <span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft cfg">{}</span></span
+                ><span class="fi"><span data-file="tsconfig.json" data-size="16"></span></span
                 ><span class="nm">tsconfig.json</span>
               </div>
             </div>
           </div>
           <div class="ev-source">
             <div class="ev-tabs">
-              <div class="ev-tab on"><span class="ev-ft ts">TS</span>client.ts</div>
+              <div class="ev-tab on">
+                <span data-file="client.ts" data-size="16"></span>client.ts
+              </div>
               <span class="grow"></span>
             </div>
             <div class="ev-code" style="padding: 10px 0">
@@ -182,12 +186,16 @@
             <div class="ev-console">
               <span class="dim">$ vitest run client</span>
               <span
-                ><span class="ok">✓</span> client &gt; fetches agents
-                <span class="dim">(12ms)</span></span
+                ><span class="ok"
+                  ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span
+                ></span>
+                client &gt; fetches agents <span class="dim">(12ms)</span></span
               >
               <span
-                ><span class="ok">✓</span> client &gt; builds URL
-                <span class="dim">(3ms)</span></span
+                ><span class="ok"
+                  ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span
+                ></span>
+                client &gt; builds URL <span class="dim">(3ms)</span></span
               >
               <span class="ok">1 file passed · 2 tests passed</span>
             </div>
@@ -292,10 +300,10 @@
           <div class="num">03 — PROJECT TREE</div>
           <h2>File tree &amp; states</h2>
           <p>
-            The tree is mono-typed for path legibility. File and folder icons are the actual
-            <b style="color: var(--fg)">Material Icon Theme / Atom Material Icons</b> set (the
-            open-source standard developers already recognise), so a file's type registers before
-            you read its name. A filename's <em>text</em> colour stays reserved for its VCS state.
+            The tree is mono-typed for path legibility. File icons are Keiko's one family from
+            <a href="files.html">Files</a>, in each format's known colour and with its own sign, so
+            a file's type registers before you read its name. A filename's <em>text</em> colour
+            stays reserved for its VCS state.
           </p>
         </div>
         <div class="ev-grid2">
@@ -315,24 +323,24 @@
               </div>
               <div class="ev-row on">
                 <span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">client.ts</span>
               </div>
               <div class="ev-row mod">
                 <span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">agent.ts</span
                 ><span class="tag" style="color: var(--ed-vcs-modified)">M</span>
               </div>
               <div class="ev-row add">
                 <span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span
                 ><span class="nm">runtime.ts</span
                 ><span class="tag" style="color: var(--ed-vcs-added)">A</span>
               </div>
               <div class="ev-row">
                 <span class="ev-ind"></span><span class="tw"></span
-                ><span class="fi"><span class="ev-ft md">MD</span></span
+                ><span class="fi"><span data-file="a.md" data-size="16"></span></span
                 ><span class="nm">README.md</span>
               </div>
               <div class="ev-row">
@@ -342,7 +350,8 @@
                 ><span class="nm">tests</span>
               </div>
               <div class="ev-row ign">
-                <span class="tw"></span><span class="fi"><span class="ev-ft cfg">{}</span></span
+                <span class="tw"></span
+                ><span class="fi"><span data-file="tsconfig.json" data-size="16"></span></span
                 ><span class="nm">tsconfig.json</span>
               </div>
               <div class="ev-row ign">
@@ -389,11 +398,10 @@
             <div class="note flag">
               <span class="tag">Library</span>
               <div>
-                File and folder glyphs are the real <b>Material Icon Theme</b> /
-                <b>Atom Material Icons</b> SVGs (MIT-licensed) — the standard set, not bespoke marks
-                — so types are recognised instantly. It is the editor's one polychrome system, like
-                syntax; everything else in the shell stays monochrome and a filename's text colour
-                is reserved for VCS state.
+                File icons come from <span class="cls">file-types.js</span>, the same drawing in the
+                tree, the tabs, the chat and the Workbench. It is the editor's one polychrome
+                system, like syntax; everything else in the shell stays monochrome and a filename's
+                text colour is reserved for VCS state.
               </div>
             </div>
             <div
@@ -413,7 +421,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft ts">TS</span>ts/tsx</span
+                ><span data-file="a.ts" data-size="16"></span>ts/tsx</span
               >
               <span
                 style="
@@ -423,7 +431,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft js">JS</span>js</span
+                ><span data-file="a.js" data-size="16"></span>js</span
               >
               <span
                 style="
@@ -433,7 +441,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft json">{}</span>json</span
+                ><span data-file="a.json" data-size="16"></span>json</span
               >
               <span
                 style="
@@ -443,7 +451,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft md">MD</span>md</span
+                ><span data-file="a.md" data-size="16"></span>md</span
               >
               <span
                 style="
@@ -453,7 +461,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft css">CSS</span>css</span
+                ><span data-file="a.css" data-size="16"></span>css</span
               >
               <span
                 style="
@@ -463,7 +471,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft html">&lt;&gt;</span>html</span
+                ><span data-file="a.html" data-size="16"></span>html</span
               >
               <span
                 style="
@@ -473,7 +481,7 @@
                   font: 500 11.5px var(--font-mono);
                   color: var(--fg-faint);
                 "
-                ><span class="ev-ft yaml">YML</span>yaml</span
+                ><span data-file="a.yaml" data-size="16"></span>yaml</span
               >
             </div>
           </div>
@@ -506,8 +514,18 @@
             <div class="ev-console">
               <span class="dim">$ npm test</span>
               <span>Running client tests</span>
-              <span><span class="ok">✓</span> builds URL</span>
-              <span><span class="er">✗</span> fetches agents · request timed out</span>
+              <span
+                ><span class="ok"
+                  ><span class="ico" data-licon="check" data-size="12" aria-hidden="true"></span
+                ></span>
+                builds URL</span
+              >
+              <span
+                ><span class="er"
+                  ><span class="ico" data-licon="close" data-size="12" aria-hidden="true"></span
+                ></span>
+                fetches agents · request timed out</span
+              >
               <span class="dim">1 test failed · exit code 1</span>
             </div>
           </div>
@@ -523,8 +541,9 @@
             <div class="ev-plist" style="padding: 6px 0">
               <div class="ev-pgroup">
                 <span class="tw"><span class="ico" data-licon="chevron" data-size="12"></span></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
-                >client.ts<span class="tag" style="margin-left: 8px; color: var(--fg-faint)"
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span>client.ts<span
+                  class="tag"
+                  style="margin-left: 8px; color: var(--fg-faint)"
                   >2</span
                 >
               </div>
@@ -542,8 +561,11 @@
               </div>
               <div class="ev-pgroup">
                 <span class="tw"><span class="ico" data-licon="chevron" data-size="12"></span></span
-                ><span class="fi"><span class="ev-ft ts">TS</span></span
-                >agent.ts<span class="tag" style="margin-left: 8px; color: var(--fg-faint)">1</span>
+                ><span class="fi"><span data-file="a.ts" data-size="16"></span></span>agent.ts<span
+                  class="tag"
+                  style="margin-left: 8px; color: var(--fg-faint)"
+                  >1</span
+                >
               </div>
               <div class="ev-prob">
                 <span class="sev e"

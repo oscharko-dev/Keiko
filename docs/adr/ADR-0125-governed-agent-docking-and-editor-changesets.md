@@ -341,12 +341,44 @@ Coding Workbench `applyChangeset` with an exact registered runtime lease whose s
 It needs no mounted Workbench, session-discovery wait, or browser acknowledgement. The transaction
 rechecks the matching run, envelope digest, workspace identity/root digest, action id, idempotency
 key, live authority guard, current granted root capability, target containment, dirty state and
-content preconditions before claiming the one-use lease and writing. Cancellation prevents forward
-effects; multi-file failures use the existing rollback. A successful tool outcome waits for this
+content preconditions before claiming the one-use lease and writing. For both reviewed and
+pre-authorized runtime changesets, the server rechecks the claimed lease before each forward
+effect. Cancellation, revoked authority or expiry prevents further edits. Restoration of effects
+already applied stays available after expiry. A successful tool outcome waits for this
 exact lease's terminal result. The internal transaction context is never published as an Editor
 agent session. An absent or `true` review requirement continues to require the actual human review
 channel; neither a model hint nor browser disconnection grants approval. Existing activity-log
 settled/refused operations record the body-free execution path (`server` or `browser`).
+
+The runtime projects the workspace key and hashes the canonical root once per authority
+binding. The lease carries those values with the run, envelope, action, idempotency key and
+session. Only the saved private workspace key may select a checkout. For a Local edit the
+server reopens it for that run and verifies both digests before each transaction. The internal
+server transaction uses the run's private edit session. A browser decision requires the exact
+Workbench review session for the run and its selected root, even when another Workbench has
+the same checkout open. For a headless review in a multi-root manifest, the server derives the
+session binding only from the live runtime authority, the run's retained workspace and the current
+root grant and manifest identity. Only a matching review lease can use that server-bound snapshot
+to supply a missing changeset binding. Supplied bindings and target paths still pass the root
+checks at admission and again before commit. Native OpenCode sessions have their own run and
+parent checks.
+
+The server returns the cause of a refused edit to the tool and the person via a closed reason
+code. A failed editor session lookup reports that no edit was submitted. A lost action response
+requires checking the files when the server cannot confirm the outcome.
+A typed refusal before claim or a person's rejection leaves the prior mutation outcome
+unchanged. A browser review that fails to load or returns an invalid result counts as a failure
+even before claim (#3625). A claimed edit reports whether Keiko wrote no file, restored the files,
+or could not confirm restoration. A lost permission and a cancellation each retain their own
+reason after restoration. A successful claim receipt counts the applied edit once even when
+cancellation wins the tool response. A committed code change invalidates earlier verification
+before the reply arrives. The run never infers a write from a discarded response.
+Incomplete rollback blocks further edits even when another in-flight
+edit succeeds. Neither a missing result nor a lost connection authorizes a repeat write.
+
+An incomplete restoration stays on the run independently of its terminal reason, including a
+receipt arriving after Stop or Takeover. Reopening the run or its latest task shows the instruction
+to inspect the workspace. A later run or an imported transcript cannot inherit this receipt.
 
 The ordinary Editor remains a human-operated editor and its safety-only publications never make
 it discoverable or executable by agents. Pane-scoped sessions retained by active browser consumers

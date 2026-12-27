@@ -132,9 +132,11 @@ amendment carry no `rg`; they stay active and report `missing`.
 The lane's trust anchor is the review-approved redistribution catalog
 (`portable-runtime-approvals.json`): the staged executable's tree digest, license digest, and the
 freshly generated SBOM digest are compared against the catalog during staging and on every
-discovery. The secure-read helper is built locally, digest-pinned in a dev-lane manifest at
+discovery. A staged secure-read helper is built locally, digest-pinned in a dev-lane manifest at
 staging time, re-verified at discovery (including source-tree freshness) and at every admitted
-read. On macOS the dev-lane backend terminates a POSIX process group best-effort and proves exit
+read. The Workbench can also use the contained text reader under ADR-0163 D5 when that optional
+helper is known to be absent or its launch is refused. A mismatched pin remains a refusal.
+On macOS the dev-lane backend terminates a POSIX process group best-effort and proves exit
 only for the direct child; Windows uses its native Job Object supervisor. Neither platform carries
 a platform signature chain (digest pinning replaces Developer ID/notarization or Authenticode
 evidence).

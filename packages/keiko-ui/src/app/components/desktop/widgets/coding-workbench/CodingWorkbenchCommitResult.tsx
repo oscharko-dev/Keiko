@@ -6,24 +6,27 @@ import { isVerifiedCommitResult } from "@oscharko-dev/keiko-contracts/runtime/ve
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { Icons } from "../../Icons";
+import { InlineMessage } from "../shared/InlineMessage";
 import { CodingWorkbenchCommitBinding } from "./CodingWorkbenchCommitReview";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { checkName } from "./codingWorkbenchCheckName";
+
+const WarningIcon = Icons.warning;
 
 /** A final receipt explains the completed attempt; it cannot mint or reuse approval authority. */
 export function CodingWorkbenchCommitResult({
   result,
   runId,
+  statedInCard = false,
 }: {
   readonly result: VerifiedCommitResult | undefined;
   readonly runId: string | undefined;
+  /** The result card says that this commit did not happen, and why. */
+  readonly statedInCard?: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const receipt =
-    isVerifiedCommitResult(result) &&
-    result.runId === runId &&
-    result.status !== "approval-required"
-      ? result
-      : null;
+  const receipt = shownReceipt(result, runId, statedInCard);
   const shown = receipt?.status;
   useEffect(() => {
     if (shown === undefined || shown === "approval-required") return;
@@ -44,9 +47,7 @@ export function CodingWorkbenchCommitResult({
       >
         {t(`codingWorkbench.commitResult.status.${receipt.status}`)}
       </output>
-      <p className={styles.helpText}>
-        {t(`codingWorkbench.commitResult.reason.${receipt.reason}`)}
-      </p>
+      <CommitReason result={receipt} />
       {receipt.headSha === undefined ? null : (
         <dl className={styles.approvalFacts}>
           <div className={styles.approvalFact} data-fact="headSha">
@@ -61,15 +62,58 @@ export function CodingWorkbenchCommitResult({
   );
 }
 
+function shownReceipt(
+  result: VerifiedCommitResult | undefined,
+  runId: string | undefined,
+  statedInCard: boolean,
+): VerifiedCommitResult | null {
+  if (!isVerifiedCommitResult(result) || result.runId !== runId) return null;
+  if (result.status === "approval-required") return null;
+  // The receipt of a commit that happened stays, whatever a later try in the same request came to.
+  const says = hasFindings(result) || result.failedChecks !== undefined;
+  return statedInCard && result.status !== "succeeded" && !says ? null : result;
+}
+
+/** What the project's own rules found: more than the one sentence the result card has. */
+function hasFindings(result: VerifiedCommitResult): boolean {
+  return (
+    result.blockReason !== undefined ||
+    result.preflightFindings !== undefined ||
+    result.violations !== undefined
+  );
+}
+
+// A refusal the person has to act on is a warning message (design-system/messages.html#mapping);
+// every other reason is the receipt's plain line.
+function CommitReason({ result }: { readonly result: VerifiedCommitResult }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (result.reason !== "earlier-check-failed")
+    return (
+      <p className={styles.helpText}>{t(`codingWorkbench.commitResult.reason.${result.reason}`)}</p>
+    );
+  const checks = (result.failedChecks ?? [])
+    .flatMap((kind) => {
+      const ran = (result.failedCheckPackages ?? []).filter((entry) => entry.kind === kind);
+      return (ran.length === 0 ? [{ kind }] : ran).map((entry) => checkName(t, entry));
+    })
+    .join(", ");
+  return (
+    <InlineMessage
+      tone="warn"
+      compact
+      announce
+      data-testid="cwb-commit-red-check"
+      icon={<WarningIcon size={18} />}
+      title={t("codingWorkbench.commitResult.redCheck.title", { checks })}
+      body={t("codingWorkbench.commitResult.reason.earlier-check-failed")}
+    />
+  );
+}
+
 function CommitKernelFindings({ result }: { readonly result: VerifiedCommitResult }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const git = useOptionalWidgetTranslate();
-  if (
-    result.blockReason === undefined &&
-    result.preflightFindings === undefined &&
-    result.violations === undefined
-  )
-    return null;
+  if (!hasFindings(result)) return null;
   return (
     <section
       className={styles.approvalResearch}

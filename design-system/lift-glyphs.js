@@ -146,7 +146,7 @@
     }
     return "M " + o.join(" L ") + " Z";
   }
-  function gearPath(cx, cy, rOut, rIn, teeth, half, slope, gapHalf) {
+  function gearPath({ cx, cy, rOut, rIn, teeth, half, slope, gapHalf }) {
     var start = 270 + gapHalf,
       end = 270 + 360 - gapHalf,
       nodes = [],
@@ -240,7 +240,23 @@
       P("M13.4 4.55 L19.6 8 L12 12.2 L4.4 8 L10.6 4.55") +
       P("M4.4 12 L12 16.2 L19.6 12") +
       P("M4.4 16 L12 20.2 L19.6 16"),
-    settings: P(gearPath(12, 12, 8.7, 6.4, 8, 8, 7, 6.7)) + '<circle cx="12" cy="12" r="2.7"/>',
+    settings:
+      P(
+        gearPath({
+          cx: 12,
+          cy: 12,
+          rOut: 8.7,
+          rIn: 6.4,
+          teeth: 8,
+          half: 8,
+          slope: 7,
+          gapHalf: 6.7,
+        }),
+      ) + '<circle cx="12" cy="12" r="2.7"/>',
+    comment:
+      P(box(3.5, 4.5, 17, 12, 3.2)) +
+      P("M8.4 16.5 L6.3 19.8 L11.1 16.5") +
+      P("M8 9 H16 M8 12.4 H13"),
     llm:
       P(box(3.5, 4.5, 17, 12, 3.2)) +
       P("M8.4 16.5 L6.3 19.8 L11.1 16.5") +
@@ -279,9 +295,12 @@
       P("M9 9 V8 a2 2 0 0 1 2 -2 h6 a2 2 0 0 1 2 2 v6 a2 2 0 0 1 -2 2 h-1") +
       P(box(5, 9, 10, 10, 2, 3)),
     close:
-      P("M7 7 L10.4 10.4") + P("M17 7 L13.6 10.4") + P("M7 17 L10.4 13.6") + P("M17 17 L13.6 13.6"),
+      P("M6.2 6.2 L11 11") + P("M17.8 6.2 L13 11") + P("M6.2 17.8 L11 13") + P("M17.8 17.8 L13 13"),
 
     /* — AI · models · reasoning — */
+    model:
+      P("M12 3 L20 7.5 L20 16.5 L12 21 L4 16.5 L4 7.5 Z") +
+      P("M12 12 L20 7.5 M12 12 L12 21 M12 12 L4 7.5"),
     brain:
       P(
         "M12 5.4 C 11.4 4.2 9.8 4 8.8 4.9 C 7.6 3.9 5.7 4.4 5.3 6.1 C 3.7 6.4 3 8.4 4 9.8 C 2.9 11 3 13 4.4 13.8 C 3.9 15.6 5.1 17.6 7 17.7 C 7.8 19.4 10.4 19.8 12 18.6",
@@ -568,16 +587,22 @@
       P("M10.6 6.4 L8.2 8.5 L10.6 10.6"),
   };
 
+  // Any empty size (none, 0, NaN from a bad data-size) draws at the library's 22 px.
+  function pixelSize(size) {
+    if (size) return size;
+    return 22;
+  }
+
   function svg(name, size) {
-    size = size || 22;
-    if (!Object.prototype.hasOwnProperty.call(G, name)) {
+    var px = pixelSize(size);
+    if (!Object.hasOwn(G, name)) {
       window.console.warn('[LiftGlyph] unknown data-licon name: "' + name + '"');
     }
     return (
       '<svg width="' +
-      size +
+      px +
       '" height="' +
-      size +
+      px +
       '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
       'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
       (G[name] || "") +
@@ -587,10 +612,7 @@
   function render(root) {
     (root || document).querySelectorAll("[data-licon]").forEach(function (el) {
       if (el.dataset.liconDone) return;
-      el.innerHTML = svg(
-        el.getAttribute("data-licon"),
-        parseInt(el.getAttribute("data-size") || "22", 10),
-      );
+      el.innerHTML = svg(el.dataset.licon, Number.parseInt(el.dataset.size || "22", 10));
       el.dataset.liconDone = "1";
     });
   }

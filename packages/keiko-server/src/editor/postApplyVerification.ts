@@ -65,6 +65,7 @@ export interface PostApplyVerificationPreflightArgs {
   readonly fs: WorkspaceFs;
   // Workspace-relative paths that would be verified if the patch is written.
   readonly appliedTestFiles: readonly string[];
+  readonly correlationId?: string | undefined;
 }
 
 export type PostApplyVerificationPreflightResult =
@@ -169,7 +170,9 @@ function outcomeFor(
   report: VerificationReport,
 ): EditorPatchVerificationSummary["outcome"] {
   if (denied) return "denied";
-  return report.overallStatus === "passed" ? "passed" : "failed";
+  if (report.overallStatus === "passed") return "passed";
+  // Every step was skipped: nothing ran, so nothing failed and nothing is to be reverted.
+  return report.overallStatus === "skipped" ? "not-run" : "failed";
 }
 
 // Maps the orchestrator report onto the content-free verification summary. A `denied` step (egress could
@@ -206,6 +209,9 @@ function detailFor(outcome: EditorPatchVerificationSummary["outcome"]): string {
   }
   if (outcome === "failed") {
     return "The applied test did not pass under enforced isolation. Review the change and the revert proposal.";
+  }
+  if (outcome === "not-run") {
+    return "The applied test was not executed; verification did not run.";
   }
   return "The applied test passed under enforced isolation.";
 }
@@ -267,7 +273,7 @@ export const defaultPostApplyVerificationPreflight: PostApplyVerificationPreflig
   if (!requiresPostApplyVerificationPreflight(workspace, args.appliedTestFiles)) {
     return { ok: true };
   }
-  const probe = await probeNetworkIsolationServed(args.realRoot);
+  const probe = await probeNetworkIsolationServed(args.realRoot, undefined, args.correlationId);
   if (probe.available) {
     return { ok: true };
   }

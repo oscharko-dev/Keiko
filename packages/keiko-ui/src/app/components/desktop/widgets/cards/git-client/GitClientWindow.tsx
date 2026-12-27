@@ -23,18 +23,13 @@ import type {
 } from "react";
 import type { GitBranchListEntry, GitBranchListResponse } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { clientErrorEvidence } from "@/lib/client-error-evidence";
-import { bffRequestErrorKind, isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
+import { isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type {
   GitSyncExecuteResponse,
   GitSyncPreview,
 } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
-import {
-  isGitWireUnavailableReason,
-  type GitWireUnavailableReason,
-} from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 
 import type { OptionalWidgetMessageKey } from "@/lib/i18n-messages.optional.en";
 import {
@@ -76,15 +71,18 @@ import {
   useRepositoryStatusRefresh,
 } from "./useRepositoryStatusRefresh";
 import type { GitClientSeam, GitMutationOutcome } from "./git-client-seam";
+import { isFailedHistory } from "./HistoryPane";
+import { scrollToStacked, useNarrowWindow, useShowRequested } from "./useNarrowWindow";
 import {
   type BranchReadFailure,
-  GitReadTimeout,
+  GitReadNotice,
   hasRepositoryConflicts,
   MutationOutcome,
 } from "./git-client-ui";
 import {
-  reportGitClientOperationDiagnostic,
-  reportGitClientRetryAttempt,
+  beginGitReadRetry,
+  settleGitReadRetry,
+  type GitReadRetryReport,
 } from "./git-client-operation-diagnostics";
 import { GovernedMergeCard } from "../GovernedMergeCard";
 import { GovernedPullRequestCard } from "../GovernedPullRequestCard";
@@ -117,6 +115,9 @@ import { subscribeProjectRemoved } from "../../../hooks/useChatSession";
 import { useCommitDraftRevision } from "./commitDraftRevision";
 import {
   BODY_STYLE,
+  STACKED_BODY_STYLE,
+  STACKED_RIGHT_STYLE,
+  STACKED_SIDEBAR_STYLE,
   COMMIT_WORKSPACE_PANE_STYLE,
   DIFF_HEADER_STYLE,
   PANE_STYLE,
@@ -134,6 +135,27 @@ const SIDEBAR_MAX_WIDTH = 620;
 const RIGHT_PANE_MIN_WIDTH = 360;
 const SIDEBAR_RESIZE_STEP = 24;
 const ChevronRightIcon = Icons.chevronR;
+const HIDDEN_STYLE = { display: "none" } as const;
+const WIDE_RIGHT_STYLE = { display: "contents" } as const;
+
+type PaneStyles = Readonly<Record<"body" | "sidebar" | "resizer" | "right", CSSProperties>>;
+
+// A narrow window stacks its panes, a wide one sets them side by side.
+const STACKED_PANE_STYLES: PaneStyles = {
+  body: STACKED_BODY_STYLE,
+  sidebar: STACKED_SIDEBAR_STYLE,
+  resizer: HIDDEN_STYLE,
+  right: STACKED_RIGHT_STYLE,
+};
+
+function widePaneStyles(sidebarWidth: number): PaneStyles {
+  return {
+    body: BODY_STYLE,
+    sidebar: sidebarStyle(sidebarWidth),
+    resizer: SIDEBAR_RESIZER_STYLE,
+    right: WIDE_RIGHT_STYLE,
+  };
+}
 
 interface RepositoryCommitDraft {
   readonly repositoryPath: string | null;
@@ -881,7 +903,7 @@ function readFailureForDisplay(
   status: GitRepositoryStatusResponse | null,
 ): BranchReadFailure | null {
   const message = readErrorForDisplay(read.error, status);
-  return message === null ? null : { message, timedOut: read.timedOut };
+  return message === null ? null : { message, timedOut: read.timedOut, busy: read.loading };
 }
 
 function sidebarMaxWidth(bodyWidth: number): number {
@@ -1056,19 +1078,7 @@ interface GitReadSpec<T> {
   // that read join the retry's attempt and settlement lines; an automatic read passes none.
   readonly fetch: (client: GitClientSeam, path: string, options: GitReadFetchOptions) => Promise<T>;
   readonly failureKey: (response: T) => OptionalWidgetMessageKey | null;
-  readonly reason: (response: T) => GitWireUnavailableReason | undefined;
-}
-
-// A closed, validated reason from a response field this file's own local types leave as a bare
-// `string` (`GitBranchListResponse.reason`, api.ts) — never trusted onto the wire unchecked; an
-// unrecognized value is silently dropped rather than sent and rejected by the server's own guard.
-function safeGitWireUnavailableReason(
-  reason: string | undefined,
-): GitWireUnavailableReason | undefined {
-  // Retry diagnostics use the existing coarse failure class. The correlated
-  // git.process.failed event records the precise timeout and readDeadlineSpent.
-  if (reason === "timeout") return "git-error";
-  return isGitWireUnavailableReason(reason) ? reason : undefined;
+  readonly reason: (response: T) => string | undefined;
 }
 
 // A status read used to treat every RESOLVED response as success — `for-each-ref`/`git status`
@@ -1082,21 +1092,21 @@ const STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
     isFailedGitRead(response.reason)
       ? readFailureKey(response, "gitClientWindow.status.loadFailed")
       : null,
-  reason: (response) => safeGitWireUnavailableReason(response.reason),
+  reason: (response) => response.reason,
 };
 
 const BRANCHES_READ: GitReadSpec<GitBranchListResponse> = {
   operation: "branches-read",
   fetch: (client, path, options) => client.listBranches(path, options),
   failureKey: (response) => readFailureKey(response, "gitClientWindow.branch.loadFailed"),
-  reason: (response) => safeGitWireUnavailableReason(response.reason),
+  reason: (response) => response.reason,
 };
 
 const SUMMARY_READ: GitReadSpec<GitRepositorySummary> = {
   operation: "summary-read",
   fetch: (client, path, options) => client.getSummary(path, options),
   failureKey: (response) => readFailureKey(response, "gitClientWindow.sync.summaryUnavailable"),
-  reason: (response) => safeGitWireUnavailableReason(response.reason),
+  reason: (response) => response.reason,
 };
 
 // Structural refusals stay with the changes pane, like the status read; an unavailable answer that
@@ -1108,7 +1118,7 @@ const REMOTES_READ: GitReadSpec<GitRemotesResponse> = {
     isFailedGitRead(response.reason)
       ? readFailureKey(response, "gitClientWindow.remotes.loadFailed")
       : null,
-  reason: (response) => safeGitWireUnavailableReason(response.reason),
+  reason: (response) => response.reason,
 };
 
 const NO_REMOTES: readonly GitRemoteSummary[] = [];
@@ -1153,104 +1163,15 @@ const IDLE_READ: GitReadState<never> = {
   timedOut: false,
 };
 
-// A recovered manual retry is routine evidence — no error kind, just the id its attempt line
-// already minted, so the two join on one timeline (PR #3625 review).
-function reportReadRetryRecovered(operation: GitReadOperation, correlationId: string): void {
-  reportGitClientOperationDiagnostic(
-    `git-client: manual ${operation} retry-recovered`,
-    { operation, outcome: "retry-recovered" },
-    { correlationId },
-  );
-}
-
-// A retry answered with a RESOLVED unavailable response (HTTP 200, `available: false`) carries the
-// response's own closed reason — never a message — alongside the fixed `unavailable` error kind a
-// resolved-but-failed read always is; `reason` is a body-free field, never sent when the response
-// carried none the guard recognizes (PR #3625 review).
-function reportReadRetryUnavailable(
-  operation: GitReadOperation,
-  reason: GitWireUnavailableReason | undefined,
-  correlationId: string,
-): void {
-  reportGitClientOperationDiagnostic(
-    `git-client: manual ${operation} retry-failed (unavailable)`,
-    { operation, outcome: "retry-failed", ...(reason === undefined ? {} : { reason }) },
-    { correlationId, errorKind: "unavailable" },
-  );
-}
-
-// A retry whose request itself rejected carries the thrown error's closed kind and body-free
-// evidence (class, dist-anchored frames, cause chain — never its message), same as a discarded
-// add-repository failure (PR #3625 review).
-function reportReadRetryRejected(
-  operation: GitReadOperation,
-  error: unknown,
-  correlationId: string,
-): void {
-  reportGitClientOperationDiagnostic(
-    `git-client: manual ${operation} retry-failed`,
-    { operation, outcome: "retry-failed" },
-    {
-      correlationId,
-      errorKind: bffRequestErrorKind(error),
-      errorEvidence: clientErrorEvidence(error),
-    },
-  );
-}
-
-// A manual retry's response (or rejection) arrived after a newer read — a redemption, a mutation's
-// revision bump — already superseded it: neither a recovery nor a failure of the read itself, just
-// discarded evidence, reported under the SAME id its attempt line minted (PR #3625 review). Before
-// this fix the settlement returned silently here, leaving no trace the operator ever retried.
-function reportReadRetrySuperseded(operation: GitReadOperation, correlationId: string): void {
-  reportGitClientOperationDiagnostic(
-    `git-client: manual ${operation} retry-superseded`,
-    { operation, outcome: "retry-superseded" },
-    { correlationId },
-  );
-}
-
-// Removes and returns this sequence's minted retry id, if any — present only when `manualRetry`
-// requested this load. Consuming it here (rather than merely reading it) means a duplicate settle
-// of the same sequence can never report twice.
-function takeRetryCorrelationId(
-  retryAttempts: Map<number, string>,
+// Removes and returns this sequence's retry, if `manualRetry` requested the load. Consuming it
+// means a duplicate settle of the same sequence can never report twice.
+function takeRetry(
+  retryAttempts: Map<number, GitReadRetryReport>,
   sequence: number,
-): string | undefined {
-  const id = retryAttempts.get(sequence);
+): GitReadRetryReport | undefined {
+  const retried = retryAttempts.get(sequence);
   retryAttempts.delete(sequence);
-  return id;
-}
-
-function reportIfSuperseded(
-  operation: GitReadOperation,
-  retryCorrelationId: string | undefined,
-): void {
-  if (retryCorrelationId !== undefined) reportReadRetrySuperseded(operation, retryCorrelationId);
-}
-
-// The stale guard keeps an older answer from landing over a newer one, whether the newer load came
-// from a revision bump or a manual Retry (#3651, #3653). A manual retry additionally mints its own
-// correlation id up front (`retryAttemptsRef`) and reports an attempt line before the request even
-// starts, so a settlement that arrives after this same load was superseded is still reportable
-// (PR #3625 review).
-// Mints this attempt's own correlation id up front, records it against the load's sequence so its
-// eventual settlement (however it settles) can find and consume it, and reports the attempt line —
-// all BEFORE the request goes out. The request itself carries the same id, so the attempt, the
-// server's lines for the read and the settlement join on one timeline (PR #3625 review).
-function mintGitReadRetryAttempt(
-  operation: GitReadOperation,
-  sequence: number,
-  retryAttempts: Map<number, string>,
-): string {
-  const retryCorrelationId = newClientCorrelationId();
-  retryAttempts.set(sequence, retryCorrelationId);
-  reportGitClientRetryAttempt(
-    `git-client: manual ${operation} attempted`,
-    operation,
-    retryCorrelationId,
-  );
-  return retryCorrelationId;
+  return retried;
 }
 
 // Everything one load's settlement needs, carried as one value so the resolve/reject handlers below
@@ -1261,16 +1182,16 @@ interface GitReadSettleArgs<T> {
   readonly selectedPath: string;
   readonly sequence: number;
   readonly sequenceRef: RefObject<number>;
-  readonly retryAttempts: Map<number, string>;
+  readonly retryAttempts: Map<number, GitReadRetryReport>;
   readonly optionalT: OptionalWidgetTranslate;
   readonly setState: Dispatch<SetStateAction<GitReadState<T>>>;
   readonly onLoaded: ((response: T) => void) | undefined;
 }
 
 function settleGitReadResponse<T>(args: GitReadSettleArgs<T>, response: T): void {
-  const retryCorrelationId = takeRetryCorrelationId(args.retryAttempts, args.sequence);
+  const retried = takeRetry(args.retryAttempts, args.sequence);
   if (args.sequenceRef.current !== args.sequence) {
-    reportIfSuperseded(args.spec.operation, retryCorrelationId);
+    retried?.superseded();
     return;
   }
   const failureKey = args.spec.failureKey(response);
@@ -1278,11 +1199,8 @@ function settleGitReadResponse<T>(args: GitReadSettleArgs<T>, response: T): void
   const timedOut = isGitReadTimeout(response);
   args.setState({ response, projectKey: args.selectedPath, loading: false, error, timedOut });
   args.onLoaded?.(response);
-  if (retryCorrelationId === undefined) return;
-  if (error === null) reportReadRetryRecovered(args.spec.operation, retryCorrelationId);
-  else {
-    reportReadRetryUnavailable(args.spec.operation, args.spec.reason(response), retryCorrelationId);
-  }
+  if (error === null) retried?.recovered();
+  else retried?.failed(undefined, args.spec.reason(response));
 }
 
 // A newer read of the window aborts the older read's request; the rejection that follows is that
@@ -1294,18 +1212,16 @@ function isCancelledRead(error: unknown): boolean {
 }
 
 function settleGitReadFailure<T>(args: GitReadSettleArgs<T>, error: unknown): void {
-  const retryCorrelationId = takeRetryCorrelationId(args.retryAttempts, args.sequence);
+  const retried = takeRetry(args.retryAttempts, args.sequence);
   if (args.sequenceRef.current !== args.sequence) {
     if (isCancelledRead(error)) {
-      reportIfSuperseded(args.spec.operation, retryCorrelationId);
+      retried?.superseded();
       return;
     }
     // The newer read keeps owning the window, but a superseded retry whose request itself rejected
     // is still a failed request: one that failed in the browser reached no server line that could
     // recover its kind, frames or cause, so it reports as a failed retry (PR #3625 review).
-    if (retryCorrelationId !== undefined) {
-      reportReadRetryRejected(args.spec.operation, error, retryCorrelationId);
-    }
+    retried?.failed(error);
     return;
   }
   const timedOut = isGitReadTimeout(error);
@@ -1316,9 +1232,7 @@ function settleGitReadFailure<T>(args: GitReadSettleArgs<T>, error: unknown): vo
     error: timedOut ? args.optionalT("chat.git.reason.timedOut") : formatGitError(error),
     timedOut,
   });
-  if (retryCorrelationId !== undefined) {
-    reportReadRetryRejected(args.spec.operation, error, retryCorrelationId);
-  }
+  retried?.failed(error);
 }
 
 // A probed status waits at most this long for the refresh it triggered; a later one reads again.
@@ -1338,11 +1252,21 @@ function supersedeGitRead(ref: RefObject<AbortController | null>): AbortSignal {
   return controller.signal;
 }
 
-// A refresh keeps the last good answer on screen, never a failed one: without its error that would
-// read as a settled "unavailable" while Keiko is reading again.
-function readAgain<T>(current: GitReadState<T>): GitReadState<T> {
-  const response = current.error === null ? current.response : null;
-  return { ...current, response, loading: true, error: null, timedOut: false };
+// A refresh keeps the last good answer on screen, never a failed one: that would read as a settled
+// "unavailable" while Keiko is reading again. The failure itself stays, with its Retry busy, until
+// the new read settled; only a read of another repository starts without it.
+function readAgain<T>(selectedPath: string) {
+  return (current: GitReadState<T>): GitReadState<T> => {
+    const failed = current.error !== null && current.projectKey === selectedPath;
+    const response = current.error === null ? current.response : null;
+    return {
+      ...current,
+      response,
+      loading: true,
+      error: failed ? current.error : null,
+      timedOut: failed && current.timedOut,
+    };
+  };
 }
 
 function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
@@ -1350,7 +1274,7 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
   const { takePrefetched } = input;
   const [state, setState] = useState<GitReadState<T>>(IDLE_READ);
   const sequenceRef = useRef(0);
-  const retryAttemptsRef = useRef(new Map<number, string>());
+  const retryAttemptsRef = useRef(new Map<number, GitReadRetryReport>());
   const inFlightRef = useRef<AbortController | null>(null);
   const load = useCallback(
     (manualRetry: boolean): void => {
@@ -1361,10 +1285,10 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
         setState(IDLE_READ);
         return;
       }
-      const retryCorrelationId = manualRetry
-        ? mintGitReadRetryAttempt(spec.operation, sequence, retryAttemptsRef.current)
-        : undefined;
-      setState(readAgain);
+      // The attempt is recorded before the request goes out, and the request carries its id.
+      const retried = manualRetry ? beginGitReadRetry(spec.operation) : undefined;
+      if (retried !== undefined) retryAttemptsRef.current.set(sequence, retried);
+      setState(readAgain<T>(selectedPath));
       const args: GitReadSettleArgs<T> = {
         spec,
         selectedPath,
@@ -1378,7 +1302,7 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
       const prefetched = manualRetry ? null : (takePrefetched?.(selectedPath) ?? null);
       const read =
         prefetched === null
-          ? spec.fetch(client, selectedPath, { correlationId: retryCorrelationId, signal })
+          ? spec.fetch(client, selectedPath, { correlationId: retried?.correlationId, signal })
           : Promise.resolve(prefetched);
       void read.then(
         (response) => settleGitReadResponse(args, response),
@@ -1409,14 +1333,13 @@ function RemotesReadNotice({
   if (failure === null) return null;
   return (
     <div style={{ padding: "10px 18px" }}>
-      {failure.timedOut ? (
-        <GitReadTimeout label={optionalT("chat.processing.gitRemotes")} onRetry={onRetry} />
-      ) : (
-        <RepositoryErrorNotice
-          error={optionalT("gitClientWindow.remotes.loadFailed")}
-          onRetry={onRetry}
-        />
-      )}
+      <GitReadNotice
+        read="gitRemotes"
+        message={optionalT("gitClientWindow.remotes.loadFailed")}
+        timedOut={failure.timedOut}
+        busy={failure.busy}
+        onRetry={onRetry}
+      />
     </div>
   );
 }
@@ -1461,17 +1384,19 @@ function ConnectedRepositoryError({
   lockedToActiveRoot,
   selectedPath,
   error,
+  busy,
   onRetry,
 }: {
   readonly lockedToActiveRoot: boolean;
   readonly selectedPath: string | null;
   readonly error: string | null;
+  readonly busy: boolean;
   readonly onRetry: () => void;
 }): ReactNode {
   if (lockedToActiveRoot || selectedPath === null || error === null) return null;
   return (
     <div style={{ padding: "10px 18px" }}>
-      <RepositoryErrorNotice error={error} onRetry={onRetry} />
+      <RepositoryErrorNotice error={error} busy={busy} onRetry={onRetry} />
     </div>
   );
 }
@@ -1490,6 +1415,8 @@ type RepositoryRetry =
 interface RepositoryFailure {
   readonly message: string;
   readonly retry: RepositoryRetry;
+  /** Its Retry loaded the list again. The notice stays until the selection is decided on it. */
+  readonly reread?: true;
 }
 
 const RELOAD_LIST: RepositoryRetry = { kind: "reload-list" };
@@ -1507,15 +1434,48 @@ interface RepositoryRetryActions {
   readonly reloadList: () => void;
 }
 
-// A list read after another surface removed a repository says nothing about a failed switch to, or
-// hand-off of, a different repository: that failure and its Retry stay. One about the removed
-// repository goes with it, and a list failure goes because the list is read again (#4667).
-function survivesRemoval(failure: RepositoryFailure, removedPath: string): boolean {
-  return failure.retry.kind !== "reload-list" && failure.retry.path !== removedPath;
-}
-
 function repositoryFailureMessage(failure: RepositoryFailure | null): string | null {
   return failure === null ? null : failure.message;
+}
+
+// While its reloaded list is being decided, a notice does not hold that decision back.
+function undecidedFailureMessage(failure: RepositoryFailure | null): string | null {
+  return failure?.reread === true ? null : repositoryFailureMessage(failure);
+}
+
+// A repeated refusal replaces the notice in place, so its Retry keeps the focus. A hand-off that now
+// connects takes the notice over until it settles. Any other decision on the reloaded list ends it.
+function failureAfterDecision(
+  failure: RepositoryFailure | null,
+  decision: ReturnType<typeof decideRepositorySelection>,
+  listLoading: boolean,
+): RepositoryFailure | null {
+  if (failure?.reread !== true || decision.kind === "refuse" || listLoading) return failure;
+  return decision.kind === "connect-hand-off"
+    ? repositoryFailure(failure.message, { kind: "hand-off", path: decision.path })
+    : null;
+}
+
+function retriesRepository(failure: RepositoryFailure | null, path: string | null): boolean {
+  const retry = failure?.retry;
+  return retry !== undefined && retry.kind !== "reload-list" && retry.path === path;
+}
+
+// While Retry owns the notice, a background read of the list cannot drop it. Removing the
+// notice's own target still invalidates it. An unrelated removal preserves a switch or hand-off
+// failure even when its Retry has not started yet (#4667).
+function keepsFailureDuringListRefresh(
+  failure: RepositoryFailure | null,
+  listRetry: RepositoryFailure | undefined,
+  connectingPath: string | null,
+  removedPath: string | undefined,
+): boolean {
+  if (failure === null || retriesRepository(failure, removedPath ?? null)) return false;
+  return (
+    failure === listRetry ||
+    retriesRepository(failure, connectingPath) ||
+    (removedPath !== undefined && failure.retry.kind !== "reload-list")
+  );
 }
 
 /**
@@ -1544,6 +1504,20 @@ const INDEX_MAY_HAVE_CHANGED: ReadonlySet<GitMutationOutcome["status"]> = new Se
   "failed",
   "recovery-required",
 ]);
+
+function failedHistoryPath(history: GitHistoryResponse, path: string): string | null {
+  return isFailedHistory(history) ? path : null;
+}
+
+// A manual retry's id goes with its request, so the server's lines join its attempt.
+function readHistoryPage(
+  client: GitClientSeam,
+  input: Parameters<GitClientSeam["getHistory"]>[0],
+  retried: GitReadRetryReport | null,
+): ReturnType<GitClientSeam["getHistory"]> {
+  if (retried === null) return client.getHistory(input);
+  return client.getHistory(input, { correlationId: retried.correlationId });
+}
 
 // A deadline reached in the browser reads the same as one the server reported.
 function timedOutHistory(root: string): GitHistoryResponse {
@@ -1603,7 +1577,9 @@ export function GitClientWindow({
   const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const [repositories, setRepositories] = useState<readonly ProjectWithAvailability[]>([]);
-  const [reposLoading, setReposLoading] = useState(true);
+  const [reposListLoading, setReposListLoading] = useState(true);
+  const [reposConnectionLoading, setReposConnectionLoading] = useState(false);
+  const reposLoading = reposListLoading || reposConnectionLoading;
   const [reposFailure, setReposFailure] = useState<RepositoryFailure | null>(null);
   const reposError = repositoryFailureMessage(reposFailure);
   const [reposListFailed, setReposListFailed] = useState(false);
@@ -1623,6 +1599,13 @@ export function GitClientWindow({
   const [historyProjectKey, setHistoryProjectKey] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyFailedPathRef = useRef<string | null>(null);
+  const historyRetryRef = useRef<GitReadRetryReport | null>(null);
+  const retryHistory = useCallback((): void => {
+    historyRetryRef.current?.superseded();
+    historyRetryRef.current = beginGitReadRetry("history-read");
+    setHistoryRevision((value) => value + 1);
+  }, []);
   const [historyNextSkip, setHistoryNextSkip] = useState(0);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [historyLoadMoreError, setHistoryLoadMoreError] = useState<"timeout" | "failed" | null>(
@@ -1677,11 +1660,14 @@ export function GitClientWindow({
   // the SAME sequence guard the history and sync reads use keeps the older answer from landing.
   const reposRequestSequenceRef = useRef(0);
   const repositoryConnectSeqRef = useRef(0);
+  const pendingRepositoryListRetryRef = useRef<RepositoryFailure | undefined>(undefined);
+  const pendingRepositoryConnectionRef = useRef<string | null>(null);
   const newBranchReturnFocusRef = useRef<HTMLElement | null>(null);
   const worktreeConfirmationReturnFocusRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const rightPaneRef = useRef<HTMLDivElement | null>(null);
   const diffPaneRef = useRef<HTMLDivElement | null>(null);
+  const stackedRightRef = useRef<HTMLDivElement | null>(null);
   const landedPathRef = useRef<string | null>(null);
   const landedCommitRef = useRef<string | null>(null);
   const completedCommitLandingRef = useRef<string | null>(null);
@@ -1788,34 +1774,54 @@ export function GitClientWindow({
   // workspace are answered only for a paired browser (PR #3452 review).
 
   const readRepositoryList = useCallback(
-    (keep: (failure: RepositoryFailure) => boolean): void => {
+    (removedPath?: string, retrying = pendingRepositoryListRetryRef.current): void => {
       reposRequestSequenceRef.current += 1;
       const requestSequence = reposRequestSequenceRef.current;
-      setReposLoading(true);
-      setReposFailure((current) => (current !== null && keep(current) ? current : null));
+      pendingRepositoryListRetryRef.current = retrying;
+      const connectingPath = pendingRepositoryConnectionRef.current;
+      setReposListLoading(true);
+      setReposFailure((current) =>
+        keepsFailureDuringListRefresh(current, retrying, connectingPath, removedPath)
+          ? current
+          : null,
+      );
       setReposListFailed(false);
       void client.listRepositories().then(
         (res) => {
           if (reposRequestSequenceRef.current !== requestSequence) return;
+          pendingRepositoryListRetryRef.current = undefined;
           // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
           // view. An inaccessible repository stays listed, so it never vanishes without a word: it
           // reads as unavailable and names the Coding Workbench's list it is removed from (#4667).
           setRepositories(res.projects.filter(listedRegistration));
-          setReposLoading(false);
+          setReposListLoading(false);
+          // A hand-off may still need registration and reconnection after the list returns.
+          if (retrying !== undefined && retrying.retry.kind !== "hand-off") {
+            setReposFailure((current) =>
+              current === retrying ? { ...retrying, reread: true } : current,
+            );
+          }
         },
         (err: unknown) => {
           if (reposRequestSequenceRef.current !== requestSequence) return;
+          pendingRepositoryListRetryRef.current = undefined;
+          const connectingPath = pendingRepositoryConnectionRef.current;
+          const listFailure = repositoryFailure(formatGitError(err));
           setRepositories([]);
-          setReposLoading(false);
+          setReposListLoading(false);
           setReposListFailed(true);
-          setReposFailure(repositoryFailure(formatGitError(err)));
+          setReposFailure((current) =>
+            connectingPath !== removedPath && retriesRepository(current, connectingPath)
+              ? current
+              : listFailure,
+          );
         },
       );
     },
     [client],
   );
   const loadRepositories = useCallback((): void => {
-    readRepositoryList(() => false);
+    readRepositoryList();
   }, [readRepositoryList]);
 
   useEffect(() => {
@@ -1826,7 +1832,7 @@ export function GitClientWindow({
   useEffect(
     () =>
       subscribeProjectRemoved((removedPath) => {
-        readRepositoryList((failure) => survivesRemoval(failure, removedPath));
+        readRepositoryList(removedPath);
       }),
     [readRepositoryList],
   );
@@ -1883,17 +1889,33 @@ export function GitClientWindow({
       return;
     }
     let cancelled = false;
-    setHistory(null);
-    setHistoryProjectKey(null);
+    const isStale = (): boolean =>
+      cancelled || historyRequestSequenceRef.current !== requestSequence;
+    const retried = historyRetryRef.current;
+    historyRetryRef.current = null;
+    // A failed read of this repository keeps saying so while it is read again.
+    const rereading = historyFailedPathRef.current === selectedPath;
+    setHistory((current) => (rereading && isFailedHistory(current) ? current : null));
+    if (!rereading) setHistoryProjectKey(null);
     setHistoryLoading(true);
-    setHistoryError(null);
+    if (!rereading) setHistoryError(null);
     setHistoryNextSkip(0);
     setHistoryLoadingMore(false);
     setHistoryLoadMoreError(null);
     setHistoryLimitReached(false);
-    void client.getHistory({ root: selectedPath, limit: HISTORY_PAGE_SIZE, skip: 0 }).then(
+    void readHistoryPage(
+      client,
+      { root: selectedPath, limit: HISTORY_PAGE_SIZE, skip: 0 },
+      retried,
+    ).then(
       (res) => {
-        if (cancelled || historyRequestSequenceRef.current !== requestSequence) return;
+        if (isStale()) {
+          retried?.superseded();
+          return;
+        }
+        settleGitReadRetry(retried, res);
+        historyFailedPathRef.current = failedHistoryPath(res, selectedPath);
+        setHistoryError(null);
         setHistory(res);
         setHistoryProjectKey(selectedPath);
         setHistoryLoading(false);
@@ -1917,9 +1939,12 @@ export function GitClientWindow({
         );
       },
       (error: unknown) => {
-        if (cancelled || historyRequestSequenceRef.current !== requestSequence) return;
+        retried?.failed(error);
+        if (isStale()) return;
         setHistoryLoading(false);
+        historyFailedPathRef.current = selectedPath;
         if (isGitReadTimeout(error)) {
+          setHistoryError(null);
           setHistory(timedOutHistory(selectedPath));
           setHistoryProjectKey(selectedPath);
           return;
@@ -1958,16 +1983,26 @@ export function GitClientWindow({
     }
     const requestSequence = historyRequestSequenceRef.current;
     const skip = historyNextSkip;
+    // Asking again after a failed page is a manual retry; the failure stays until it settled.
+    const retried = historyLoadMoreError === null ? null : beginGitReadRetry("history-read");
     setHistoryLoadingMore(true);
-    setHistoryLoadMoreError(null);
-    void client.getHistory({ root: selectedPath, limit: HISTORY_PAGE_SIZE, skip }).then(
+    void readHistoryPage(
+      client,
+      { root: selectedPath, limit: HISTORY_PAGE_SIZE, skip },
+      retried,
+    ).then(
       (page) => {
-        if (historyRequestSequenceRef.current !== requestSequence) return;
+        if (historyRequestSequenceRef.current !== requestSequence) {
+          retried?.superseded();
+          return;
+        }
+        settleGitReadRetry(retried, page);
         if (!page.available) {
           setHistoryLoadingMore(false);
           setHistoryLoadMoreError(isGitReadTimeout(page) ? "timeout" : "failed");
           return;
         }
+        setHistoryLoadMoreError(null);
         // #3650: the server clamps `skip` to its bounded ceiling (gitRepositoryReads.ts
         // HISTORY_SKIP_MAX) and echoes the skip it actually used in `page.skip`. A clamp means
         // this is the same final page as the previous request — appending it is a costly no-op
@@ -1983,12 +2018,21 @@ export function GitClientWindow({
         setHistoryLoadingMore(false);
       },
       (error: unknown) => {
+        retried?.failed(error);
         if (historyRequestSequenceRef.current !== requestSequence) return;
         setHistoryLoadingMore(false);
         setHistoryLoadMoreError(isGitReadTimeout(error) ? "timeout" : "failed");
       },
     );
-  }, [client, history, historyLimitReached, historyLoadingMore, historyNextSkip, selectedPath]);
+  }, [
+    client,
+    history,
+    historyLimitReached,
+    historyLoadMoreError,
+    historyLoadingMore,
+    historyNextSkip,
+    selectedPath,
+  ]);
 
   const refreshStatus = useCallback((): void => {
     setStatusRevision((revision): number => revision + 1);
@@ -1998,6 +2042,8 @@ export function GitClientWindow({
   const shownStatusRef = useRef<GitRepositoryStatusResponse | null>(null);
   const windowBusyRef = useRef(false);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const narrow = useNarrowWindow(workspaceRef);
+  const panes = narrow ? STACKED_PANE_STYLES : widePaneStyles(sidebarWidth);
   const windowBusy =
     statusRead.loading ||
     staging.flow.busy ||
@@ -2084,7 +2130,6 @@ export function GitClientWindow({
   const applyConnectedRepository = useCallback(
     (project: ProjectWithAvailability, switchPath: string): boolean => {
       if (project.available !== true) {
-        setReposLoading(false);
         setReposFailure(
           repositoryFailure(optionalT("gitClientWindow.repository.unavailable"), {
             kind: "switch",
@@ -2094,7 +2139,6 @@ export function GitClientWindow({
         return false;
       }
       if (project.workspaceAvailable !== true) {
-        setReposLoading(false);
         setReposFailure(
           repositoryFailure(optionalT("gitClientWindow.repository.workspaceUnavailable"), {
             kind: "switch",
@@ -2111,6 +2155,16 @@ export function GitClientWindow({
     [applyRepositorySelection, onRepositoryConnected, optionalT],
   );
 
+  const startRepositoryConnection = useCallback((path: string | null): void => {
+    pendingRepositoryConnectionRef.current = path;
+    setReposConnectionLoading(true);
+    setReposFailure((current) => (retriesRepository(current, path) ? current : null));
+  }, []);
+  const finishRepositoryConnection = useCallback((): void => {
+    pendingRepositoryConnectionRef.current = null;
+    setReposConnectionLoading(false);
+  }, []);
+
   const reconnectRepository = useCallback(
     (path: string): void => {
       const requestSequence = repositoryConnectSeqRef.current + 1;
@@ -2119,11 +2173,11 @@ export function GitClientWindow({
       // A replaced window (keyed remount) or a newer switch owns the outcome instead.
       const isLive = (): boolean =>
         mountedRef.current && requestSequence === repositoryConnectSeqRef.current;
-      setReposLoading(true);
-      setReposFailure(null);
+      startRepositoryConnection(path);
       void client.reconnectRepository(path).then(
         (response): void => {
           if (!isLive()) return;
+          finishRepositoryConnection();
           if (supersededByNewerHandOff(handOffAtStart, pendingHandOffRef.current, path)) {
             // The newer hand-off proceeds once the list is read again (#4103 F2).
             loadRepositories();
@@ -2133,7 +2187,7 @@ export function GitClientWindow({
         },
         (error: unknown): void => {
           if (!isLive()) return;
-          setReposLoading(false);
+          finishRepositoryConnection();
           setReposFailure(
             repositoryFailure(
               optionalT("gitClientWindow.repository.reconnectFailed", {
@@ -2145,7 +2199,16 @@ export function GitClientWindow({
         },
       );
     },
-    [applyConnectedRepository, client, loadRepositories, mountedRef, optionalT, pendingHandOffRef],
+    [
+      applyConnectedRepository,
+      client,
+      finishRepositoryConnection,
+      loadRepositories,
+      mountedRef,
+      optionalT,
+      pendingHandOffRef,
+      startRepositoryConnection,
+    ],
   );
 
   // Arms the hand-off of `path` again; the decision then connects, selects or refuses it as before.
@@ -2156,12 +2219,22 @@ export function GitClientWindow({
     [updateCfg],
   );
   const retryRepositoryError = useCallback((): void => {
+    if (reposLoading) return;
     retryRepositoryFailure(reposFailure, reposListFailed, {
       reconnect: reconnectRepository,
       handOffAgain,
-      reloadList: loadRepositories,
+      reloadList: () => {
+        readRepositoryList(undefined, reposFailure ?? undefined);
+      },
     });
-  }, [handOffAgain, loadRepositories, reconnectRepository, reposFailure, reposListFailed]);
+  }, [
+    handOffAgain,
+    readRepositoryList,
+    reconnectRepository,
+    reposFailure,
+    reposListFailed,
+    reposLoading,
+  ]);
 
   const onRepositoryAdded = useCallback(
     (project: ProjectWithAvailability): void => {
@@ -2184,12 +2257,11 @@ export function GitClientWindow({
   // by its root, so clearing it would replace the window and drop the failure it shows.
   const startHandedOffConnection = useCallback((): void => {
     setSelectedPath(null);
-    setReposLoading(true);
-    setReposFailure(null);
-  }, []);
+    startRepositoryConnection(handOffPath);
+  }, [handOffPath, startRepositoryConnection]);
   const failHandedOffConnection = useCallback(
     (error: unknown, path: string): void => {
-      setReposLoading(false);
+      finishRepositoryConnection();
       setReposFailure(
         repositoryFailure(
           optionalT("gitClientWindow.repository.reconnectFailed", {
@@ -2199,20 +2271,37 @@ export function GitClientWindow({
         ),
       );
     },
-    [optionalT],
+    [finishRepositoryConnection, optionalT],
   );
   const settleHandedOffConnection = useCallback((): void => {
     updateCfg?.({ connectRepository: undefined });
   }, [updateCfg]);
+  const addHandedOffRepository = useCallback(
+    (project: ProjectWithAvailability): void => {
+      finishRepositoryConnection();
+      // The server may spell the folder differently. The notice follows it, so its Retry stays.
+      setReposFailure((current) =>
+        current !== null && retriesRepository(current, handOffPath)
+          ? { ...current, retry: { kind: "switch", path: project.path } }
+          : current,
+      );
+      onRepositoryAdded(project);
+    },
+    [finishRepositoryConnection, handOffPath, onRepositoryAdded],
+  );
+  const reloadAfterSupersededHandOff = useCallback((): void => {
+    finishRepositoryConnection();
+    loadRepositories();
+  }, [finishRepositoryConnection, loadRepositories]);
   const connectHandedOffFolder = useHandedOffRepositoryConnection({
     handOffPath,
     client,
     actionSequence: repositoryConnectSeqRef,
     onStarted: startHandedOffConnection,
-    onAdded: onRepositoryAdded,
+    onAdded: addHandedOffRepository,
     onFailed: failHandedOffConnection,
     onSettled: settleHandedOffConnection,
-    onSuperseded: loadRepositories,
+    onSuperseded: reloadAfterSupersededHandOff,
   });
 
   const refuseRepository = useCallback(
@@ -2236,6 +2325,8 @@ export function GitClientWindow({
     [optionalT, updateCfg],
   );
 
+  // The effect reads the text, not the failure: a refusal sets a new failure and must not rerun it.
+  const decidingError = undecidedFailureMessage(reposFailure);
   useEffect((): void => {
     const decision = decideRepositorySelection({
       lockedToActiveRoot,
@@ -2244,9 +2335,10 @@ export function GitClientWindow({
       selectedPath,
       reposLoading,
       reposListFailed,
-      reposError,
+      reposError: decidingError,
       repositories,
     });
+    setReposFailure((current) => failureAfterDecision(current, decision, reposLoading));
     switch (decision.kind) {
       case "wait":
         return;
@@ -2275,7 +2367,7 @@ export function GitClientWindow({
     lockedToActiveRoot,
     refuseRepository,
     repositories,
-    reposError,
+    decidingError,
     reposListFailed,
     reposLoading,
     selectedPath,
@@ -2333,14 +2425,31 @@ export function GitClientWindow({
     setSelectedCommitSha,
   });
 
+  // Stacked, what was chosen opens below the list: bring it into sight.
+  const showStackedRight = useCallback((): void => {
+    if (narrow) scrollToStacked(bodyRef.current, stackedRightRef.current);
+  }, [narrow]);
+  useShowRequested(showStackedRight, narrow, [
+    [initialPath, selectedChangePath],
+    [initialCommit, selectedCommitSha],
+  ]);
+  const selectCommit = useCallback(
+    (entry: GitHistoryEntry): void => {
+      setSelectedCommitSha(entry.sha);
+      showStackedRight();
+    },
+    [showStackedRight],
+  );
+
   const selectChange = useCallback(
     (path: string): void => {
       setSelectedChangePath(path);
       setRevealRequestId((value) => value + 1);
       const change = activeStatus?.changes.find((c) => c.path === path);
       if (change !== undefined) setDiffScope(preferredDiffScopeForChange(change));
+      showStackedRight();
     },
-    [activeStatus],
+    [activeStatus, showStackedRight],
   );
 
   const revealEditorFile = useCallback(
@@ -2686,6 +2795,7 @@ export function GitClientWindow({
       previewDraft={commit.previewDraft}
       previewRequestRevision={commit.previewRequestRevision}
       previewError={commit.previewError}
+      previewBusy={commit.previewBusy}
       previewRevision={commitPreviewRevision}
       draftController={draftController}
       layout={useCommitWorkspace ? "workspace" : "sidebar"}
@@ -2729,6 +2839,7 @@ export function GitClientWindow({
         syncOutcome={syncOutcome}
         syncError={syncError}
         summaryError={visibleSummaryError}
+        summaryBusy={summaryRead.loading}
         onSelectRepository={reconnectRepository}
         onSwitchBranch={switchBranch}
         onCreateBranch={openNewBranchDialog}
@@ -2752,6 +2863,7 @@ export function GitClientWindow({
         lockedToActiveRoot={lockedToActiveRoot}
         selectedPath={selectedPath}
         error={reposError}
+        busy={reposLoading}
         onRetry={retryRepositoryError}
       />
       {showBranchOutcome ? (
@@ -2761,7 +2873,7 @@ export function GitClientWindow({
           optionalT={optionalT}
         />
       ) : null}
-      <div ref={bodyRef} style={BODY_STYLE}>
+      <div ref={bodyRef} style={panes.body}>
         {selectedPath === null ? (
           <ConnectPanel
             repositories={repositories}
@@ -2774,7 +2886,7 @@ export function GitClientWindow({
           />
         ) : (
           <>
-            <div style={sidebarStyle(sidebarWidth)}>
+            <div style={panes.sidebar}>
               <ChangesPane
                 tab={tab}
                 onTabChange={setTab}
@@ -2800,7 +2912,7 @@ export function GitClientWindow({
                 stagingError={staging.flow.error}
                 history={{
                   response: activeHistory,
-                  retry: () => setHistoryRevision((value) => value + 1),
+                  retry: retryHistory,
                 }}
                 historyLoading={historyLoading}
                 historyError={historyError}
@@ -2809,7 +2921,7 @@ export function GitClientWindow({
                 historyLimitReached={historyLimitReached}
                 onLoadMoreHistory={loadMoreHistory}
                 selectedCommitSha={selectedCommitSha}
-                onSelectCommit={(entry) => setSelectedCommitSha(entry.sha)}
+                onSelectCommit={selectCommit}
                 commitComposer={useCommitWorkspace ? null : commitComposer}
               />
             </div>
@@ -2819,56 +2931,58 @@ export function GitClientWindow({
               min={SIDEBAR_MIN_WIDTH}
               max={SIDEBAR_MAX_WIDTH}
               value={Math.round(sidebarWidth)}
-              style={SIDEBAR_RESIZER_STYLE}
+              style={panes.resizer}
               onChange={(event) => resizeSidebar(event.currentTarget.valueAsNumber)}
               onPointerDown={beginSidebarResize}
               onKeyDown={resizeSidebarByKey}
             />
-            <GitRightPaneContent
-              mode={rightPaneMode}
-              rightPaneRef={rightPaneRef}
-              returnToDiff={returnToDiff}
-              t={t}
-              diffPane={
-                <div ref={diffPaneRef} style={{ minWidth: 0, minHeight: 0, display: "contents" }}>
-                  {useCommitWorkspace ? (
-                    <CommitWorkspacePane label={optionalT("commitComposer.draft.title")}>
-                      {commitComposer}
-                    </CommitWorkspacePane>
-                  ) : (
-                    <DiffPane
-                      client={client}
-                      repositoryRoot={selectedPath}
-                      selectedChangePath={selectedChangePath}
-                      selectedCommit={tab === "history" ? selectedCommit : null}
-                      scope={diffScope}
-                      onScopeChange={setDiffScope}
-                      revealRequestId={revealRequestId}
-                      onRevealFile={revealEditorFile}
-                      revision={statusRevision + diffRevision}
-                    />
-                  )}
-                </div>
-              }
-              pullRequestPane={
-                <GovernedPullRequestCard
-                  projectId={selectedPath}
-                  headBranchName={currentBranch}
-                  ownerAndRepo={inferredOwnerAndRepo}
-                  baseBranchName={inferredBaseBranch}
-                  client={client}
-                />
-              }
-              mergePane={
-                <GovernedMergeCard
-                  projectId={selectedPath}
-                  headBranchName={currentBranch}
-                  ownerAndRepo={inferredOwnerAndRepo}
-                  baseBranchName={inferredBaseBranch}
-                  client={client}
-                />
-              }
-            />
+            <div ref={stackedRightRef} style={panes.right}>
+              <GitRightPaneContent
+                mode={rightPaneMode}
+                rightPaneRef={rightPaneRef}
+                returnToDiff={returnToDiff}
+                t={t}
+                diffPane={
+                  <div ref={diffPaneRef} style={{ minWidth: 0, minHeight: 0, display: "contents" }}>
+                    {useCommitWorkspace ? (
+                      <CommitWorkspacePane label={optionalT("commitComposer.draft.title")}>
+                        {commitComposer}
+                      </CommitWorkspacePane>
+                    ) : (
+                      <DiffPane
+                        client={client}
+                        repositoryRoot={selectedPath}
+                        selectedChangePath={selectedChangePath}
+                        selectedCommit={tab === "history" ? selectedCommit : null}
+                        scope={diffScope}
+                        onScopeChange={setDiffScope}
+                        revealRequestId={revealRequestId}
+                        onRevealFile={revealEditorFile}
+                        revision={statusRevision + diffRevision}
+                      />
+                    )}
+                  </div>
+                }
+                pullRequestPane={
+                  <GovernedPullRequestCard
+                    projectId={selectedPath}
+                    headBranchName={currentBranch}
+                    ownerAndRepo={inferredOwnerAndRepo}
+                    baseBranchName={inferredBaseBranch}
+                    client={client}
+                  />
+                }
+                mergePane={
+                  <GovernedMergeCard
+                    projectId={selectedPath}
+                    headBranchName={currentBranch}
+                    ownerAndRepo={inferredOwnerAndRepo}
+                    baseBranchName={inferredBaseBranch}
+                    client={client}
+                  />
+                }
+              />
+            </div>
           </>
         )}
       </div>

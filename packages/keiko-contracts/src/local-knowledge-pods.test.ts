@@ -154,6 +154,21 @@ describe("validateKnowledgePodSummary", () => {
     }
   });
 
+  it("carries the answering state of a pod processed again only as true", () => {
+    const answering = validateKnowledgePodSummary({
+      ...happySummary(),
+      answersWhileIndexing: true,
+    });
+    expect(answering).toMatchObject({ ok: true, value: { answersWhileIndexing: true } });
+    for (const value of [false, "true", 1, null]) {
+      expect(
+        invalidErrors(
+          validateKnowledgePodSummary({ ...happySummary(), answersWhileIndexing: value }),
+        ),
+      ).toContain("summary.answersWhileIndexing must be true when present");
+    }
+  });
+
   it("accepts a body-free Knowledge Pod summary over existing Local Knowledge state", () => {
     const result = validateKnowledgePodSummary(happySummary());
     expect(result.ok).toBe(true);

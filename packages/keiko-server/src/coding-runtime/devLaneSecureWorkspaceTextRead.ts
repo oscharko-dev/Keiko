@@ -17,6 +17,7 @@ import { createNodeSecureWorkspaceReadProcessFactory } from "./secureWorkspaceTe
 export interface DevLaneSecureWorkspaceTextReadInput {
   readonly binding: DevLaneSecureReadBinding;
   readonly resolveWorkspaceRoot: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"];
+  readonly allowContainedReadOnLaunchRefusal?: boolean | undefined;
   /** Fixed server-owned working directory for the one-shot helper, never the workspace root. */
   readonly safeCwd: string;
   /** Test seam mirroring `SecureWorkspaceTextReadDeps.platform`; production omits it. */
@@ -35,6 +36,7 @@ export function createDevLaneSecureWorkspaceTextReadPort(
 ): SecureWorkspaceTextReadPort {
   return createSecureWorkspaceTextReadPort({
     resolveWorkspaceRoot: input.resolveWorkspaceRoot,
+    allowContainedReadOnLaunchRefusal: input.allowContainedReadOnLaunchRefusal,
     artifact: input.binding.artifact,
     artifactVerifier: devLaneArtifactVerifier(input.binding),
     processFactory: createNodeSecureWorkspaceReadProcessFactory({
@@ -42,7 +44,7 @@ export function createDevLaneSecureWorkspaceTextReadPort(
         artifact: input.binding.artifact,
         executable: input.binding.helperPath,
         helperSizeBytes: input.binding.helperSizeBytes,
-        resourceRoot: dirname(input.binding.helperPath),
+        resourceRoot: dirname(dirname(input.binding.helperPath)),
       },
       safeCwd: input.safeCwd,
     }),

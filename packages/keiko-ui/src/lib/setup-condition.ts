@@ -7,7 +7,8 @@ import { isConversationEligibleModel } from "./types";
 // shown as a calm hint, or a real failure (a check that ran and failed), shown as today's alert.
 
 /** The next thing a person does to set Keiko up. */
-export type SetupStep = "choose-model" | "activate-model" | "choose-repository";
+export type SetupStep =
+  "choose-model" | "activate-model" | "choose-another-model" | "choose-repository";
 
 /** The setup steps that concern the model. */
 export type ModelSetupStep = Exclude<SetupStep, "choose-repository">;
@@ -42,12 +43,16 @@ export interface SetupFacts {
 /** Chat's blocker: it knows only that no activated conversation model exists. */
 export const NO_READY_MODEL_BLOCKER = "no-ready-model";
 
+/** The Workbench's blocker: the model the person chose is gone from the gateway's list. */
+export const CHOSEN_MODEL_REMOVED_BLOCKER = "chosen-model-removed";
+
 // Nothing is configured that could answer: the person sets up a gateway or a model.
 const CHOOSE_MODEL_BLOCKERS: ReadonlySet<string> = new Set([
   "missing-config",
   "missing-provider",
   "missing-credentials",
   "non-chat",
+  "model-context-window-insufficient",
 ]);
 
 // Reasons that are a verdict only once a model was checked. Before any model is activated nothing
@@ -86,13 +91,17 @@ export function chatModelBlocker(capabilities: readonly ModelCapability[] | unde
   return NO_READY_MODEL_BLOCKER;
 }
 
-// Activating is the step only while no model has a verdict yet and one is waiting for it.
+// Activating is the step only while no model has a verdict and one is waiting for it. One failed
+// check is a verdict: it stays visible beside the models nobody activated yet. Where a surface knows
+// the readiness of the one model it would use, `modelReadiness` decides before this is asked.
 function unprobedStep(catalog: CatalogVerdicts | null): ModelSetupStep | "failure" {
-  if (catalog === null || catalog.activated > 0 || catalog.awaiting === 0) return "failure";
-  return "activate-model";
+  if (catalog === null || catalog.awaiting === 0) return "failure";
+  return catalog.awaiting === catalog.configured ? "activate-model" : "failure";
 }
 
 function modelOutcome(facts: SetupFacts): ModelSetupStep | "failure" | null {
+  // First of all: what the source says is about another model than the one the person chose.
+  if (facts.modelBlocker === CHOSEN_MODEL_REMOVED_BLOCKER) return "choose-another-model";
   if (facts.modelReadiness === "not-activated") return "activate-model";
   if (facts.modelReadiness !== null) return "failure";
   const blocker = facts.modelBlocker;

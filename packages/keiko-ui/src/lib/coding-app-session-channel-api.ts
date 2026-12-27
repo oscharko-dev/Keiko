@@ -3,6 +3,7 @@
 import type {
   CodingAppSessionAnswerResponse,
   CodingAppSessionChannelSnapshot,
+  CodingAppSessionSentPictureResponse,
   CodingAppSessionToolDetailResponse,
   CodingSafeActivityTextPart,
   CodingWorkbenchValidationResult,
@@ -11,6 +12,7 @@ import {
   CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES,
   validateCodingAppSessionAnswerResponse,
   validateCodingAppSessionChannelSnapshot,
+  validateCodingAppSessionSentPictureResponse,
   validateCodingAppSessionToolDetailResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 
@@ -30,6 +32,7 @@ const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
 const CHANNEL_ANSWER_PATH = `${CHANNEL_PATH}/answer`;
 const CHANNEL_TOOL_DETAIL_PATH = `${CHANNEL_PATH}/tool-detail`;
+const CHANNEL_SENT_PICTURE_PATH = `${CHANNEL_PATH}/sent-picture`;
 const MAX_STREAM_BUFFER_CHARS = CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES * 2;
 
 // KEIKO-0308 — the server heartbeats this stream every 15s even when it has nothing to deliver
@@ -42,16 +45,22 @@ const MAX_STREAM_BUFFER_CHARS = CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES * 2;
 // of restating it (AGENTS.md: a fixture derives from the production entry point, never restates it).
 export const STREAM_INACTIVITY_TIMEOUT_MS = 45_000;
 
-function channelValidator(path: string, value: unknown): CodingAppSessionChannelSnapshot {
-  const result: CodingWorkbenchValidationResult<CodingAppSessionChannelSnapshot> =
-    validateCodingAppSessionChannelSnapshot(value);
-  if (result.ok) return result.value;
-  throw new ApiError(
-    "CONTRACT_VALIDATION_FAILED",
-    `BFF response for ${path} failed contract validation.`,
-    502,
-  );
+/** Turn a contract's validator into the check of one BFF response: its value, or one closed error. */
+function responseValidator<T>(
+  validate: (value: unknown) => CodingWorkbenchValidationResult<T>,
+): (path: string, value: unknown) => T {
+  return (path, value) => {
+    const result = validate(value);
+    if (result.ok) return result.value;
+    throw new ApiError(
+      "CONTRACT_VALIDATION_FAILED",
+      `BFF response for ${path} failed contract validation.`,
+      502,
+    );
+  };
 }
+
+const channelValidator = responseValidator(validateCodingAppSessionChannelSnapshot);
 
 /** Read the latest authenticated activity projection without putting authority in a URL. */
 export function getCodingAppSessionChannelSnapshot(
@@ -68,16 +77,7 @@ export function getCodingAppSessionChannelSnapshot(
   );
 }
 
-function answerValidator(path: string, value: unknown): CodingAppSessionAnswerResponse {
-  const result: CodingWorkbenchValidationResult<CodingAppSessionAnswerResponse> =
-    validateCodingAppSessionAnswerResponse(value);
-  if (result.ok) return result.value;
-  throw new ApiError(
-    "CONTRACT_VALIDATION_FAILED",
-    `BFF response for ${path} failed contract validation.`,
-    502,
-  );
-}
+const answerValidator = responseValidator(validateCodingAppSessionAnswerResponse);
 
 /** Which page of which retained answer to read; ids and offset only, never content. */
 export interface CodingAppSessionAnswerPageRequest {
@@ -109,16 +109,7 @@ export function getCodingAppSessionAnswerPage(
   );
 }
 
-function toolDetailValidator(path: string, value: unknown): CodingAppSessionToolDetailResponse {
-  const result: CodingWorkbenchValidationResult<CodingAppSessionToolDetailResponse> =
-    validateCodingAppSessionToolDetailResponse(value);
-  if (result.ok) return result.value;
-  throw new ApiError(
-    "CONTRACT_VALIDATION_FAILED",
-    `BFF response for ${path} failed contract validation.`,
-    502,
-  );
-}
+const toolDetailValidator = responseValidator(validateCodingAppSessionToolDetailResponse);
 
 /**
  * Read the command, output and error text of a call whose row the feed shed (`detailOmitted`). The
@@ -133,6 +124,28 @@ export function getCodingAppSessionToolDetail(
     `${CHANNEL_TOOL_DETAIL_PATH}?${query.toString()}`,
     { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
     { validator: toolDetailValidator },
+  );
+}
+
+const sentPictureValidator = responseValidator(validateCodingAppSessionSentPictureResponse);
+
+/**
+ * Read a picture the person sent with a message. The authority is the app-session cookie; the query
+ * names only the run, the message and the picture's place among its files.
+ */
+export function getCodingAppSessionSentPicture(
+  request: { readonly runId: string; readonly messageId: string; readonly index: number },
+  signal?: AbortSignal,
+): Promise<CodingAppSessionSentPictureResponse> {
+  const query = new URLSearchParams({
+    runId: request.runId,
+    messageId: request.messageId,
+    index: request.index.toString(),
+  });
+  return bffFetchJson(
+    `${CHANNEL_SENT_PICTURE_PATH}?${query.toString()}`,
+    { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    { validator: sentPictureValidator },
   );
 }
 

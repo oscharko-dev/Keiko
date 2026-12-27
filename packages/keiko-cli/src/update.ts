@@ -40,7 +40,9 @@ and remediation concepts for headless or support workflows.
 `;
 
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
-const DEFAULT_MAX_WAIT_MS = 5 * 60_000;
+// The update ends by itself, at the latest at its own limit. Giving up earlier would end npm in the
+// middle of a slow download and call that a failure.
+const DEFAULT_MAX_WAIT_MS = Number.POSITIVE_INFINITY;
 
 type UpdateSubcommand = "status" | "check" | "apply";
 type SleepFn = (ms: number) => Promise<void>;
@@ -156,7 +158,11 @@ async function createRuntime(env: EnvSource, deps: UpdateCliDeps): Promise<Updat
     const candidateAuthority = server.createUpdateCandidateAuthority({ activityLog });
     const localState = server.createUpdateLocalStateManager({ stateDir, activityLog });
     const processEnv = processEnvFrom(env);
-    const service = server.createUpdatePreflightService({ candidateAuthority });
+    const packageUpdates = server.createPackageUpdates({ env: processEnv, activityLog });
+    const service = server.createUpdatePreflightService({
+      candidateAuthority,
+      packageImpact: packageUpdates.impact,
+    });
     return {
       preflight: deps.preflight ?? bindPreflight(service, handlerDeps),
       session:
@@ -168,6 +174,7 @@ async function createRuntime(env: EnvSource, deps: UpdateCliDeps): Promise<Updat
           candidateAuthority,
           localState,
           activityLog,
+          packageStager: packageUpdates.stager,
         }),
       remediation: deps.remediation ?? server.createUpdateRemediationManager({ localState }),
       server,

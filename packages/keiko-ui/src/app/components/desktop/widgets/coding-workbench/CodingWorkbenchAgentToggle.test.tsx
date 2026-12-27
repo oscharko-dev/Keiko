@@ -72,7 +72,7 @@ describe("Coding Workbench agent toggle", () => {
       "The agent changes files and runs commands within the selected mode.",
     );
     expect(screen.getByRole("button", { name: "Plan" })).toHaveAccessibleDescription(
-      "The agent analyzes and writes a plan without changing workspace files.",
+      "The agent is instructed to analyze the project and propose a plan. The selected permissions still apply.",
     );
   });
 
@@ -133,7 +133,7 @@ describe("Coding Workbench agent toggle", () => {
     );
     expect(screen.getByRole("button", { name: "Planen" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Planen" })).toHaveAccessibleDescription(
-      "Der Agent analysiert und erstellt einen Plan, ohne Arbeitsbereichsdateien zu ändern.",
+      "Der Agent soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
     );
     expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();
   });

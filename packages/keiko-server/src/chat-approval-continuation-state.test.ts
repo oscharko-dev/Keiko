@@ -3,6 +3,7 @@ import { createNodeUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { defaultServerDiagnosticSink } from "./diagnostics-log.js";
 import {
+  bindChatReviewDecider,
   entriesFor,
   validateChatApprovalContinuation,
 } from "./chat-approval-continuation-state.js";
@@ -60,4 +61,27 @@ it("aborts revoked continuation authority even when the activity sink throws, wi
   } finally {
     store.close();
   }
+});
+
+it("binds only another session to the turn that holds the approval, and only once", () => {
+  const store = {
+    findMessageById: () => ({
+      toolTranscript: { exchanges: [{ approval: { approvalId: "approval-held" } }] },
+    }),
+  } as unknown as ReturnType<typeof createNodeUiStore>;
+  const entry = {
+    message: { id: "message-held", canonicalTurnRef: "a".repeat(64) } as never,
+    controller: new AbortController(),
+    sessionId: "sess_111111111111111111111111",
+    live: (): boolean => true,
+    correlationId: "decider-binding",
+  };
+  entriesFor(store).set("a".repeat(64), entry);
+  const bind = vi.fn(() => ({ live: (): boolean => true, release: (): void => undefined }));
+  bindChatReviewDecider(store, "approval-held", "sess_111111111111111111111111", bind);
+  bindChatReviewDecider(store, "approval-other", "sess_222222222222222222222222", bind);
+  expect(bind).not.toHaveBeenCalled();
+  bindChatReviewDecider(store, "approval-held", "sess_222222222222222222222222", bind);
+  bindChatReviewDecider(store, "approval-held", "sess_222222222222222222222222", bind);
+  expect(bind).toHaveBeenCalledOnce();
 });

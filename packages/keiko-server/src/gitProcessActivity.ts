@@ -362,10 +362,11 @@ export function isCapTerminatedTruncation(result: GitProcessResult): boolean {
 
 /**
  * Whether git's error output holds nothing but notices that do not change its answer. Git writes
- * those with the `warning: ` prefix (a line ending it will convert, common on Windows; a directory
- * it could not open) and still exits 0, and Keiko's Git runs pin `LC_ALL=C`, so the prefix is
- * always English. A run the byte cap ended is a bounded read only then: an `error:` or `fatal:`
- * line, a hint or anything unprefixed is a failure git was reporting when the cap cut it.
+ * those with the `warning: ` prefix (a directory it could not open; a line ending it will convert,
+ * where the read did not turn that notice off) and still exits 0, and Keiko's Git runs pin
+ * `LC_ALL=C`, so the prefix is always English. A run the byte cap ended is a bounded read only then:
+ * an `error:` or `fatal:` line, a hint or anything unprefixed is a failure git was reporting when the
+ * cap cut it.
  */
 export function stderrHoldsOnlyGitWarnings(stderr: string): boolean {
   return stderr.split(/\r?\n/u).every((line) => line.length === 0 || line.startsWith("warning: "));

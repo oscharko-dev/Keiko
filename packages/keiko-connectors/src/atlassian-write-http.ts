@@ -60,6 +60,10 @@ export const ATLASSIAN_WRITE_ACTION_TOTAL_TIMEOUT_MS = 90_000;
 // Write responses are minimal (created ids/keys, version numbers, transition lists); the cap is
 // generous for those payloads and small enough that a hostile upstream cannot flood the lane.
 export const ATLASSIAN_WRITE_RESPONSE_MAX_BYTES = 262_144;
+// A read is as large as the instance: the unpaged project list, a field catalog or a full search
+// page runs to several MiB on a big Jira. What reaches a model or the UI is still projected and
+// paged; this only bounds the memory one answer may take.
+export const ATLASSIAN_READ_RESPONSE_MAX_BYTES = 8_388_608;
 
 export type AtlassianWriteHttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -274,6 +278,16 @@ function classifyArchive(
   return { ok: true, status: result.status, body: undefined, bytes };
 }
 
+/** A request without effect: every GET, and Jira's search resource, which takes its query by POST. */
+function isRead(request: AtlassianWriteHttpRequest): boolean {
+  if (request.method === "GET") return true;
+  return request.method === "POST" && new URL(request.url).pathname.endsWith("/rest/api/2/search");
+}
+function responseCap(request: AtlassianWriteHttpRequest): number {
+  if (request.expect === "jira-email-template-zip") return JIRA_ATTACHMENT_MAX_BYTES;
+  return isRead(request) ? ATLASSIAN_READ_RESPONSE_MAX_BYTES : ATLASSIAN_WRITE_RESPONSE_MAX_BYTES;
+}
+
 async function issueOnce(
   deps: AtlassianWriteHttpDeps,
   request: AtlassianWriteHttpRequest,
@@ -283,10 +297,7 @@ async function issueOnce(
     method: request.method,
     url: request.url,
     timeoutMs,
-    maxBodyBytes:
-      request.expect === "jira-email-template-zip"
-        ? JIRA_ATTACHMENT_MAX_BYTES
-        : ATLASSIAN_WRITE_RESPONSE_MAX_BYTES,
+    maxBodyBytes: responseCap(request),
     // Cancellation reaches the transport so an abort tears down the in-flight request.
     ...(deps.signal === undefined ? {} : { signal: deps.signal }),
   };

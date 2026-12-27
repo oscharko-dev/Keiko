@@ -12,6 +12,7 @@ import { URL } from "node:url";
 import { parseArgs } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { isMainModule } from "../../lib/is-main-module.mjs";
+import { retainedChatStateDatabase } from "./chat-state-database.mjs";
 
 const DETECTOR = new URL(
   "../../../packages/keiko-server/dist/chat-tool-announced-create.js",
@@ -24,7 +25,7 @@ const KIND = /"correctionKind":"([a-z-]+)"/u;
 
 /** The stored turns of one retained Chat state: each user message's exchanges and its chat's final answer. */
 function storedTurns(statePath) {
-  const database = new DatabaseSync(join(statePath, "ui.db"), { readOnly: true });
+  const database = new DatabaseSync(retainedChatStateDatabase(statePath), { readOnly: true });
   try {
     const known = database
       .prepare("select name from sqlite_master where type = 'table' and name = 'chat_messages'")

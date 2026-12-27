@@ -1,3 +1,50 @@
+/* The update notice is a banner of the notice row (design-system/messages.html#placement and
+   #banners): a neutral card as wide as the row, its glyph alone carrying the level. The doubled
+   class with [data-severity] outranks the older card rules in globals.css. */
+.cmpNotice.cmpNotice[data-severity] {
+  /* A wrapping line, not columns: the actions stand beside the words while there is room and go
+     below them when there is none, so they can never be painted over the title. */
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-primary);
+  box-shadow: none;
+}
+
+.cmpNotice.cmpNotice[data-severity] .cmpNoticeIcon {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: transparent;
+}
+
+.cmpNotice.cmpNotice[data-severity] .cmpNoticeActions {
+  margin-inline-start: auto;
+}
+
+.cmpNotice.cmpNotice[data-severity] .cmpNoticeBody {
+  flex: 1 1 10rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-4);
+}
+
+/* A low screen has no line to spare: the body under a title goes, the window keeps the rest. A
+   notice without a title, the load failure, keeps its one sentence. */
+@media (max-height: 560px) {
+  .cmpNotice.cmpNotice[data-severity] {
+    padding: 4px 8px;
+  }
+
+  .cmpNotice.cmpNotice[data-severity] .cmpNoticeBody > strong + span {
+    display: none;
+  }
+}
+
 /* Forced colours: the notice's gradient and its buttons' mixed tints are authored colours the UA
    only partly replaces. In a dark theme the buttons and the notice text kept their light colour over
    a forced white face (1.08:1). Defer the notice, its text and its buttons to system colours. The

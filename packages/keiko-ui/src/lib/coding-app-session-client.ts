@@ -31,6 +31,16 @@ import {
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { bffFetchJson, bffRequestErrorKind } from "./http";
+import {
+  appSessionAnnouncedAt,
+  markAppSessionAnnounced,
+  markAppSessionChanged,
+  trackAppSessionBoot,
+  waitForSharedSessionWork,
+} from "./app-session-state";
+import { loadSessionReadRecovery } from "./session-read-gate";
+
+export { waitForSharedSessionWork } from "./app-session-state";
 
 const PAIR_PATH = "/api/coding-workbench/app-session/pair";
 export const LOCAL_SESSION_TIMEOUT_MS = 15_000;
@@ -51,12 +61,62 @@ export interface CodingAppSessionPairingSeams {
     correlationId: string,
   ) => Promise<unknown>;
   // `correlationId` is the id the local-session request carries. The caller mints it, so a failure
-  // that never reached the server still names its request.
+  // that never reached the server still names its request. The answer's `active` says whether the
+  // server then confirmed a live session; the acknowledgement alone never does.
   readonly postLocalSession?: (correlationId: string) => Promise<unknown>;
   readonly postPairingFailure?: (
     errorKind: ActivityLogErrorKind,
     correlationId: string,
   ) => Promise<unknown>;
+}
+
+function sendPairing(
+  body: CodingAppSessionPairingAttestation & { readonly windowKey?: unknown },
+  correlationId: string,
+): Promise<unknown> {
+  return bffFetchJson(
+    PAIR_PATH,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(LOCAL_SESSION_TIMEOUT_MS),
+    },
+    { ...WITHOUT_SESSION_REPAIR, correlationId },
+  );
+}
+
+// The window adds its own key beside the launcher's attestation, so it can renew after a break.
+// Without key storage there is nothing to keep, and the attestation goes out at once.
+function postPairing(
+  attestation: CodingAppSessionPairingAttestation,
+  correlationId: string,
+): Promise<unknown> {
+  if (globalThis.indexedDB === undefined) return sendPairing(attestation, correlationId);
+  return pairWithWindowKey(attestation, correlationId);
+}
+
+// Loaded only when a pairing link is redeemed, so the key code is no part of the first load. A
+// module that cannot load leaves the pairing without the key, which only renewal needs.
+async function pairWithWindowKey(
+  attestation: CodingAppSessionPairingAttestation,
+  correlationId: string,
+): Promise<unknown> {
+  const key = await import("./window-renewal-key")
+    .then(({ preparePairingWindowKey }) => preparePairingWindowKey(correlationId))
+    .catch((error: unknown) => {
+      // i18n-exempt: body-free diagnostic message for the activity log, never rendered
+      reportClientDiagnostic("Window renewal key is unavailable.", {
+        correlationId,
+        errorKind: bffRequestErrorKind(error),
+        errorEvidence: clientErrorEvidence(error),
+      });
+      return undefined;
+    });
+  const windowKey = key === undefined ? {} : { windowKey: key.publicKey };
+  const answer = await sendPairing({ ...attestation, ...windowKey }, correlationId);
+  await key?.keep();
+  return answer;
 }
 
 function defaultSeams(): CodingAppSessionPairingSeams | undefined {
@@ -66,20 +126,10 @@ function defaultSeams(): CodingAppSessionPairingSeams | undefined {
     stripFragment: (): void => {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     },
-    postPairing: (attestation, correlationId): Promise<unknown> =>
-      bffFetchJson(
-        PAIR_PATH,
-        {
-          method: "POST",
-          cache: "no-store",
-          body: JSON.stringify(attestation),
-          signal: AbortSignal.timeout(LOCAL_SESSION_TIMEOUT_MS),
-        },
-        { ...WITHOUT_SESSION_REPAIR, correlationId },
-      ),
+    postPairing,
     postLocalSession: async (correlationId: string): Promise<unknown> => {
       const signal = AbortSignal.timeout(LOCAL_SESSION_TIMEOUT_MS);
-      const response = await bffFetchJson(
+      await bffFetchJson(
         LOCAL_SESSION_PATH,
         {
           method: "POST",
@@ -88,8 +138,7 @@ function defaultSeams(): CodingAppSessionPairingSeams | undefined {
         },
         { ...WITHOUT_SESSION_REPAIR, correlationId },
       );
-      await restoreRememberedBrowserSession(correlationId, signal);
-      return response;
+      return { active: await restoreRememberedBrowserSession(correlationId, signal) };
     },
     postPairingFailure: (errorKind, correlationId): Promise<unknown> =>
       bffFetchJson<undefined>(
@@ -126,13 +175,16 @@ async function reportPairingFailure(
 async function restoreRememberedBrowserSession(
   correlationId: string,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const { createLocalBrowserApprovalClient } = await waitForSharedSessionWork(
       import("./browser-approval-client"),
       signal,
     );
-    await waitForSharedSessionWork(createLocalBrowserApprovalClient().restore(signal), signal);
+    return await waitForSharedSessionWork(
+      createLocalBrowserApprovalClient().restore(signal),
+      signal,
+    );
   } catch (error) {
     // i18n-exempt: body-free diagnostic; an optional restore failure does not change acknowledgement semantics.
     reportClientDiagnostic(`Browser session restoration failed: ${clientErrorSummary(error)}`, {
@@ -140,6 +192,7 @@ async function restoreRememberedBrowserSession(
       errorKind: bffRequestErrorKind(error),
       errorEvidence: clientErrorEvidence(error),
     });
+    return false;
   }
 }
 
@@ -183,8 +236,14 @@ export async function redeemCodingAppSessionPairingFragment(
  * the cookie projections. Subsequent channel reads still establish their own authority.
  */
 type LocalSessionOutcome =
-  | { readonly repaired: true }
+  | { readonly repaired: true; readonly confirmed: boolean }
   | { readonly repaired: false; readonly errorKind: ActivityLogErrorKind };
+
+function isActiveSession(answer: unknown): boolean {
+  return (
+    typeof answer === "object" && answer !== null && "active" in answer && answer.active === true
+  );
+}
 
 // The ensure request's outcome with the closed class of a failure, for the repair's evidence. The
 // endpoint refuses unavailable authority, so a thrown error is a failed repair
@@ -196,8 +255,9 @@ async function localSessionOutcome(
 ): Promise<LocalSessionOutcome> {
   if (seams?.postLocalSession === undefined) return { repaired: false, errorKind: "unavailable" };
   try {
-    await seams.postLocalSession(correlationId);
-    return { repaired: true };
+    const confirmed = isActiveSession(await seams.postLocalSession(correlationId));
+    if (confirmed) markAppSessionChanged();
+    return { repaired: true, confirmed };
   } catch (error) {
     const errorKind = bffRequestErrorKind(error);
     // i18n-exempt: body-free diagnostic message for the activity log, never rendered
@@ -223,38 +283,14 @@ export async function ensureLocalCodingAppSession(
 /** One shared repair attempt: whether it succeeded, and the id its local-session request carried. */
 export interface LocalCodingAppSessionRepair {
   readonly repaired: boolean;
+  /** The server confirmed a live session after the request; `repaired` is only its acknowledgement. */
+  readonly confirmed?: boolean | undefined;
   readonly correlationId: string;
   // The closed class of the failed local-session request, when the repair failed.
   readonly errorKind?: ActivityLogErrorKind | undefined;
 }
 
 let localSessionRepair: Promise<LocalCodingAppSessionRepair> | undefined;
-
-export function waitForSharedSessionWork<T>(
-  repair: Promise<T>,
-  signal: AbortSignal | undefined,
-): Promise<T> {
-  if (signal === undefined) return repair;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject): void => {
-    const abort = (): void => {
-      signal.removeEventListener("abort", abort);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", abort, { once: true });
-    void repair.then(
-      (outcome): void => {
-        signal.removeEventListener("abort", abort);
-        if (signal.aborted) reject(signal.reason);
-        else resolve(outcome);
-      },
-      (error: unknown): void => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
-  });
-}
 
 /**
  * Confirms the current app session once for concurrent denied surfaces (ADR-0141 D5). An invalid
@@ -272,7 +308,7 @@ export function repairLocalCodingAppSessionWithEvidence(
     localSessionRepair = localSessionOutcome(defaultSeams(), correlationId)
       .then((outcome): LocalCodingAppSessionRepair =>
         outcome.repaired
-          ? { repaired: true, correlationId }
+          ? { repaired: true, confirmed: outcome.confirmed, correlationId }
           : { repaired: false, correlationId, errorKind: outcome.errorKind },
       )
       .finally(() => {
@@ -358,7 +394,11 @@ let bootRedemption: Promise<boolean> | undefined;
  * second invocation joins the same promise) and remembers it so data surfaces can order behind it.
  */
 export function redeemCodingAppSessionPairingOnBoot(): Promise<boolean> {
-  bootRedemption ??= bootCodingAppSession();
+  if (bootRedemption === undefined) {
+    bootRedemption = bootCodingAppSession();
+    trackAppSessionBoot(bootRedemption);
+    void loadSessionReadRecovery();
+  }
   return bootRedemption;
 }
 
@@ -461,6 +501,7 @@ const establishedListeners = new Set<() => void>();
 
 function publishSessionEstablished(): void {
   establishedSessions += 1;
+  markAppSessionAnnounced();
   for (const listener of establishedListeners) listener();
   publishSessionRefresh();
 }
@@ -479,9 +520,27 @@ export function useCodingAppSessionEstablishments(): number {
   );
 }
 
-/** Notify readers that the browser session changed without a page load; it re-inspects only. */
+/**
+ * Notify readers that the browser session changed without a page load; it re-inspects only. The
+ * change may be a loss, so it proves no session ({@link notifyCodingAppSessionActive} does).
+ */
 export function notifyCodingAppSessionChanged(): void {
   publishSessionRefresh();
+}
+
+/** Notify readers that the server named this browser's session live. */
+export function notifyCodingAppSessionActive(): void {
+  markAppSessionAnnounced();
+  publishSessionRefresh();
+}
+
+/**
+ * The same, from an owner that finds a session active and could not rely on it at `missingAt`
+ * (`performance.now()`): when it was told since then, a second telling would make all windows read
+ * again and hold back their controls.
+ */
+export function notifyCodingAppSessionActiveSince(missingAt: number): void {
+  if (appSessionAnnouncedAt() <= missingAt) notifyCodingAppSessionActive();
 }
 
 /** Notify readers that this window received a NEW app session; a refusal given before it is stale. */

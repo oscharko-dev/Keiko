@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Run Viewer · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted; the dark fallback is
+        // the complete handling on a static page without a logging sink.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="keiko-editor-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-nav.css" />
+    <link rel="stylesheet" href="keiko-ai.css" />
+    <link rel="stylesheet" href="file-types.css" />
+    <link rel="stylesheet" href="workbench-frame.css" />
+    <link rel="stylesheet" href="workbench-run.css" />
+    <link rel="stylesheet" href="run-viewer.css" />
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
+    <script src="specimen.js"></script>
+    <main class="main rv-page" id="main">
+      <header class="phero">
+        <div class="ey">Patterns · Coding Workbench</div>
+        <h1>What changed, <span class="dim">and why.</span></h1>
+        <p class="lead">
+          A click on a changed file opens the shared
+          <a href="patterns.html#viewer">Viewer</a>. It shows old against new, says which step wrote
+          it, and lets a person ask about it. <a href="?lang=de">Deutsch</a> ·
+          <a href="?">English</a>.
+        </p>
+      </header>
+      <section class="sec" id="status">
+        <div class="sec-head">
+          <div class="num">00 — DRAFT</div>
+          <h2>What this page would change</h2>
+          <p>
+            This page is a proposal and is not built. It extends
+            <a href="coding-workbench-frame.html#review">Review</a>, which stays the approved spec
+            until the owner accepts this one, and it adds no second viewer. Its switch between this
+            request and the whole task stays above the list, "Revert file" with its confirmation is
+            in the menu of the item, and a new, deleted or renamed file says so in words instead of
+            a letter.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Today's rule</th>
+                <th>Here</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>The review lists changed files</td>
+                <td>It lists everything the run touched, by kind; changed files stay on top</td>
+                <td>A person who checks a change also needs the passage it rests on</td>
+              </tr>
+              <tr>
+                <td>A diff is cut into hunks</td>
+                <td>Each block carries the step that wrote it</td>
+                <td>"Why?" is the first question about a change somebody else made</td>
+              </tr>
+              <tr>
+                <td>The viewer's header names one item</td>
+                <td>For a run it names the task; the item has its own line above its content</td>
+                <td>The list, not the header, says what is open</td>
+              </tr>
+              <tr>
+                <td>Opening a file marks it as viewed</td>
+                <td>The person marks it as seen</td>
+                <td>Opened is not read</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="why">
+        <div class="sec-head">
+          <div class="num">01 — ONE CHANGE</div>
+          <h2>What changed, why, and a question about it</h2>
+          <p>
+            The viewer floats above the Workbench, with the
+            <a href="patterns.html#viewer">same space on every side</a>. It opens with two things:
+            the list and the change.
+          </p>
+          <p>
+            <b>Reason</b> on a block opens the right column. It says which step wrote the block,
+            what the model gave as its reason, and what stood before and after it. The order is the
+            recorded time, never a claim about cause. Keiko remembers whether the column was open.
+          </p>
+        </div>
+        <div class="rv-room" data-rv="first"></div>
+        <div class="rv-room" data-rv="why"></div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Why</h3>
+            <ul>
+              <li>
+                A block names one step only when Keiko recorded that step writing these lines. Lines
+                written by several steps name the last one and how many came before. Lines a command
+                wrote say so: "Changed by a command", with that command.
+              </li>
+              <li>
+                The reasoning is the model's own text, always labelled as such. If the model gave
+                none, the block says "There is no thought for this action".
+              </li>
+              <li>
+                The trail holds the person's own words, delivered sources, this change and the next
+                check. Each entry opens its item or its step.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Ask or change</h3>
+            <ul>
+              <li>
+                A question goes to the chat. File, lines and run go along as chips the person can
+                take off. The chat reads, it changes nothing.
+              </li>
+              <li>A comment on a line goes back to the Workbench as an order.</li>
+              <li>
+                These are two places on purpose. Neither turns into the other without a click.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="files">
+        <div class="sec-head">
+          <div class="num">02 — OLD AND NEW</div>
+          <h2>Read it, mark it, comment on it</h2>
+          <p>
+            Old and new stand one below the other or side by side; the choice is remembered. A line
+            number is the way to a comment on this line.
+          </p>
+        </div>
+        <div class="rv-room" data-rv="files"></div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Comments and the commit</h3>
+            <ul>
+              <li>Kept comments wait until the person sends them, all together.</li>
+              <li>
+                Prepare commit never sends and never drops them. The commit step then shows one calm
+                line: "1 comment is not sent yet", with "Send first" beside it.
+              </li>
+              <li>A comment that is still being written survives closing the viewer.</li>
+              <li>
+                One button is green: Prepare commit, until the person writes a comment or a
+                question. Then sending that is the next step.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Seen</h3>
+            <ul>
+              <li>The person marks a file as seen; the list counts "2 of 3 seen".</li>
+              <li>
+                The mark falls when the content of this file changes, not when another file does.
+              </li>
+              <li>It is a help for the reader. It is no approval and no condition for a commit.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="source">
+        <div class="sec-head">
+          <div class="num">03 — ONE SOURCE</div>
+          <h2>From a source to what came after it</h2>
+          <p>
+            The same window the other way round: the passage the model received, and the files
+            changed after it.
+          </p>
+        </div>
+        <div class="rv-room" data-rv="source"></div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Only what is recorded</h3>
+            <ul>
+              <li>
+                The words are "delivered", "opened" and "changed after". Never "used" and never
+                "decisive".
+              </li>
+              <li>
+                Sources come from the run: Knowledge Pods, linked Jira tickets, links the person
+                gave, files the run only read. A kind without an entry is not shown.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>One list, two depths</h3>
+            <ul>
+              <li>
+                The <a href="coding-workbench-frame.html#project">Overview</a> is the short form of
+                this list. Both use the same names and the same order, and an entry there opens
+                here.
+              </li>
+              <li>The step above the quote leads back into the run, to the same step.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="small">
+        <div class="sec-head">
+          <div class="num">04 — LESS ROOM</div>
+          <h2>The change alone, the rest on demand</h2>
+          <p>
+            Below 1080 px the reasons lie over the change when they are opened. Below 880 px the
+            list becomes the selector at the top of the change. Below 700 px old and new stand one
+            below the other, and the reasons fill the window.
+          </p>
+        </div>
+        <div class="rv-room small" data-rv="small"></div>
+        <div class="rv-room small" data-rv="smallwhy"></div>
+      </section>
+
+      <section class="sec" id="states">
+        <div class="sec-head">
+          <div class="num">05 — STATES</div>
+          <h2>Not every change is a few lines</h2>
+          <p>The list and the right column stay the same. The middle adapts to what the file is.</p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>What it is</th>
+                <th>What the middle shows</th>
+                <th>Also</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>New file</td>
+                <td>Everything is added; the name carries "new"</td>
+                <td>One column only</td>
+              </tr>
+              <tr>
+                <td>Deleted file</td>
+                <td>The name carries "deleted", the old content is shown</td>
+                <td>No "Open in Editor"</td>
+              </tr>
+              <tr>
+                <td>Renamed</td>
+                <td>Old name → new name in the item line, then the changed lines</td>
+                <td>A pure rename says "Renamed, content unchanged"</td>
+              </tr>
+              <tr>
+                <td>Picture</td>
+                <td>Before and after side by side, same scale</td>
+                <td>New or deleted: one picture</td>
+              </tr>
+              <tr>
+                <td>Binary file</td>
+                <td>"No text to compare", with old and new size</td>
+                <td>"Open in Editor" is absent</td>
+              </tr>
+              <tr>
+                <td>Very large change</td>
+                <td>
+                  The first part, then a line that says how much is missing, with "Whole file"
+                </td>
+                <td>Nothing is cut without a word</td>
+              </tr>
+              <tr>
+                <td>File changed again since</td>
+                <td>"Changed after this run" above the diff, with "Show the latest"</td>
+                <td>Seen falls</td>
+              </tr>
+              <tr>
+                <td>Run too old for its steps</td>
+                <td>The change is shown, "Why?" says that the steps are no longer kept</td>
+                <td>No empty column</td>
+              </tr>
+              <tr>
+                <td>Run stopped or failed</td>
+                <td>
+                  The header says "stopped at 14:12" or "ended with an error"; the changes made
+                  until then are all here
+                </td>
+                <td>Prepare commit stays, and is not green</td>
+              </tr>
+              <tr>
+                <td>Changed by the person or an agent</td>
+                <td>
+                  The reason names "you" or the agent's task instead of a step of the main run
+                </td>
+                <td>No model reasoning is shown for the person's own lines</td>
+              </tr>
+              <tr>
+                <td>More than twelve files</td>
+                <td>
+                  The first twelve and "28 more", with a search field above; sources and checks stay
+                  in view
+                </td>
+                <td>The count of seen files covers all</td>
+              </tr>
+              <tr>
+                <td>Very long name</td>
+                <td>Cut in the middle, so that the ending stays; the full path is the tooltip</td>
+                <td>Copy path gives all of it</td>
+              </tr>
+              <tr>
+                <td>Loading and failure</td>
+                <td>At the top of the item, with "Try again"; the list stays usable</td>
+                <td>Never a stale diff</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="keys">
+        <div class="sec-head">
+          <div class="num">06 — KEYBOARD</div>
+          <h2>Everything without a mouse</h2>
+          <p>
+            Tab goes from the header to the list, the item, its content and the right column. Added
+            and removed lines say so in words. Closing puts the focus back on the file in the result
+            card.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="sev-table map-table wr-table">
+            <thead>
+              <tr>
+                <th>Key</th>
+                <th>What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>↑ ↓ in the list</td>
+                <td>Previous and next entry, the middle follows</td>
+              </tr>
+              <tr>
+                <td>Enter</td>
+                <td>Into the content</td>
+              </tr>
+              <tr>
+                <td>Enter on a line number</td>
+                <td>Comment on this line</td>
+              </tr>
+              <tr>
+                <td>Esc</td>
+                <td>
+                  Closes the comment, then the right column when it lies over the change, then the
+                  viewer
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script src="run-viewer.js"></script>
+    <script src="workbench-run.js"></script>
+    <script src="theme-control.js"></script>
+  </body>
+</html>

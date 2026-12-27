@@ -411,6 +411,57 @@ describe("scripts/keiko.sh", () => {
     }, 30_000);
   });
 
+  describe("the state folder the server is told about", () => {
+    // A substitute server records what it was given and ends at once, so `start` fails fast.
+    function startFromFakeRoot(cwdOf: (fakeRoot: string) => string): {
+      readonly named: string;
+      readonly fakeRoot: string;
+    } {
+      const fakeRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-fake-root-")));
+      mkdirSync(join(fakeRoot, "scripts"), { recursive: true });
+      cpSync(SCRIPT, join(fakeRoot, "scripts", "keiko.sh"));
+      mkdirSync(join(fakeRoot, "dist", "cli"), { recursive: true });
+      mkdirSync(join(fakeRoot, "dist", "ui", "static"), { recursive: true });
+      writeFileSync(join(fakeRoot, "dist", "ui", "csp-hashes.json"), "{}");
+      const record = join(fakeRoot, "named.txt");
+      writeFileSync(
+        join(fakeRoot, "dist", "cli", "index.js"),
+        `require("node:fs").writeFileSync(${JSON.stringify(record)}, String(process.env.KEIKO_STATE_DIR));\n`,
+      );
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        KEIKO_UI_PORT: String(lifecyclePort),
+        KEIKO_START_TIMEOUT_SECS: "2",
+      };
+      delete env.KEIKO_STATE_DIR;
+      spawnSync("bash", [join(fakeRoot, "scripts", "keiko.sh"), "start"], {
+        encoding: "utf8",
+        timeout: 45_000,
+        cwd: cwdOf(fakeRoot),
+        env,
+      });
+      return { named: existsSync(record) ? readFileSync(record, "utf8") : "", fakeRoot };
+    }
+
+    it("names the repository's own folder when started inside the repository", () => {
+      const { named, fakeRoot } = startFromFakeRoot((root) => root);
+      try {
+        expect(named).toBe(join(fakeRoot, ".keiko"));
+      } finally {
+        rmSync(fakeRoot, { recursive: true, force: true });
+      }
+    });
+
+    it("names no folder when started from somewhere else", () => {
+      const { named, fakeRoot } = startFromFakeRoot(() => tmpdir());
+      try {
+        expect(named).toBe("undefined");
+      } finally {
+        rmSync(fakeRoot, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe("cmd_start health-poll deadline (KfQ #3156, scripts/keiko.sh)", () => {
     // A real port collision does not exercise this: the spawned `node dist/cli/index.js` crashes
     // on EADDRINUSE via an unhandled rejection well under a second after the attempt, so `kill -0`

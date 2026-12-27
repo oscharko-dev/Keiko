@@ -30,10 +30,10 @@ describe("the figures a weaker model quotes instead of computing (#4181)", () =>
     const lines = text.split("\n");
     for (const item of report.progress.byStatus)
       expect(lines).toContain(`${item.typeName};${item.statusName};${String(item.total)}`);
-    for (const epic of report.epics.filter((item) => !item.external))
-      expect(lines).toContain(
-        `${epic.key};${epic.typeName};${String(epic.members.total)};${String(epic.members.done)}`,
-      );
+    for (const epic of report.epics.filter((item) => !item.external)) {
+      const counts = `${epic.key};${epic.typeName};${String(epic.members.total)};${String(epic.members.done)}`;
+      expect(lines.filter((text) => text.startsWith(`${counts};`))).toHaveLength(1);
+    }
     const { estimate } = report.progress.project;
     if (estimate === null) throw new TypeError("Expected an available estimate");
     expect(lines).toContain(

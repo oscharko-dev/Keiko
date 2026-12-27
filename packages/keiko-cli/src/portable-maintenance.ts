@@ -40,6 +40,7 @@ export type ManagedRootMode = "default" | "custom";
 export type NativeRegistrationKind = "windows-start-menu" | "macos-system-applications";
 
 export interface PortableRegistrationOptions {
+  readonly onAttestationError?: ((error: unknown) => void) | undefined;
   readonly securityLogSink?: SecurityLogSink | undefined;
   readonly resolveWindowsPowerShell?: ((env: EnvSource) => string) | undefined;
 }
@@ -200,14 +201,20 @@ export function windowsLegacyStartMenuRegistrationPath(env: EnvSource, home: str
 // error. Current callers then surface it through their existing nonzero/error path
 // (`launchPortable`/`setupPortable`'s own `io.err`, `uninstall.ts`'s top-level catch, and repair's
 // action result). Split out so `parseWindowsStartMenuRegistration` stays inside the complexity bar.
-function reraiseShortcutHostFailure(error: unknown): undefined {
+function shortcutRegistrationReadFailure(
+  error: unknown,
+  options: PortableRegistrationOptions | undefined,
+): void {
   if (
     error instanceof WindowsSystemDirectoryError ||
     error instanceof WindowsSystemBinaryMissingError
   ) {
     throw error;
   }
-  return undefined;
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code !== undefined && code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
+    options?.onAttestationError?.(error);
+  }
 }
 
 export function parseWindowsStartMenuRegistration(
@@ -215,8 +222,9 @@ export function parseWindowsStartMenuRegistration(
   env: EnvSource = process.env,
   options?: PortableRegistrationOptions,
 ): string | undefined {
-  if (!existsSync(path)) return undefined;
   try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (entry === undefined) return undefined;
     assertNoSymlinkAncestor(path);
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1) return undefined;
@@ -233,7 +241,7 @@ export function parseWindowsStartMenuRegistration(
       windowsLauncherParseOptions(env, options),
     );
   } catch (error) {
-    reraiseShortcutHostFailure(error);
+    shortcutRegistrationReadFailure(error, options);
     return undefined;
   }
 }

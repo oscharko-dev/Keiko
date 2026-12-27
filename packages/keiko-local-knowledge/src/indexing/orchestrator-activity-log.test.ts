@@ -145,6 +145,20 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).not.toHaveProperty("documentStatus");
   });
 
+  it("resolves indexing.pod.model-replaced.outcome", () => {
+    const events = emitAndCapture({
+      op: "indexing.pod.model-replaced",
+      context: JOB_CONTEXT,
+      outcome: "reembedded",
+      movedVectorCount: 12,
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.pod.model-replaced.outcome",
+      persistedLineFor("indexing.pod.model-replaced", events),
+    );
+    expect(persisted).toMatchObject({ outcome: "reembedded", movedVectorCount: 12 });
+  });
+
   it("resolves indexing.document.extraction-failed.kind", () => {
     const events = emitAndCapture({
       op: "indexing.document.extraction-failed",

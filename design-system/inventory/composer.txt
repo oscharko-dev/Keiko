@@ -2,8 +2,7 @@ Source index · 6d0c959fa · composer
 Key and migration rules in ../AUDIT.md
 
 packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx
-components AttachmentChip AttachmentStrip AttachDropZone AttachButton AttachRejectionAlert SentDocumentsNoteImpl SentImagesNote
-173 style {NATIVE_LIST_KEEP_PADDING_STYLE}
+components AttachmentStrip AttachDropZone AttachButton AttachRejectionAlert AttachRejectionNotice OmittedDocumentsNote
 
 packages/keiko-ui/src/app/components/desktop/ChatDraftStatus.tsx
 components ChatDraftStatus

@@ -6,6 +6,7 @@
 // IO is auditable in one place (ADR-0005 D2, ADR-0006 D2). The read path (discovery.ts) and the
 // write/cwd paths (tools/patch.ts, tools/exec.ts) share this single primitive — no duplicated logic.
 
+import { memoizeByStringKey } from "./boundedMemo.js";
 import { dirname, isAbsolute, resolve, win32 } from "node:path";
 import {
   type WorkspaceEntryAvailability,
@@ -58,7 +59,20 @@ function toRelative(root: string, absolutePath: string): string {
   return absolutePath.slice(root.length).replace(/^[/\\]/, "");
 }
 
-function deniedLocusSuffixes(path: string): ReadonlySet<string> {
+// A walk asks both questions below about the same few roots once per entry. Both are pure in the
+// path and the platform, so the answer is kept; only the classification is, never a resolved path.
+const ROOT_MEMO_MAX_ENTRIES = 256;
+function memoizeByRootPath<V>(compute: (path: string) => V): (path: string) => V {
+  const memo = memoizeByStringKey(ROOT_MEMO_MAX_ENTRIES, (key) =>
+    compute(key.slice(key.indexOf("\u0000") + 1)),
+  );
+  return (path) => memo(`${process.platform}\u0000${path}`);
+}
+
+const deniedLocusSuffixes = memoizeByRootPath(computeDeniedLocusSuffixes);
+const deniedWorkspaceRootPath = memoizeByRootPath(computeDeniedWorkspaceRootPath);
+
+function computeDeniedLocusSuffixes(path: string): ReadonlySet<string> {
   const segments = absolutePathSegments(path);
   const loci = new Set<string>();
   for (const [index, segment] of segments.entries()) {
@@ -111,7 +125,7 @@ function isAllowedAgentWorktreeRoot(
   );
 }
 
-function deniedWorkspaceRootPath(path: string): boolean {
+function computeDeniedWorkspaceRootPath(path: string): boolean {
   const segments = absolutePathSegments(path);
   const deniedIndexes = deniedSegmentIndexes(segments);
   return deniedIndexes.length > 0 && !isAllowedAgentWorktreeRoot(segments, deniedIndexes);

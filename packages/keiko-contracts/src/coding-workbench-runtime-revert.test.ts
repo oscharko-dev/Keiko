@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   CODING_WORKBENCH_RUNTIME_REVERT_ACTIONS,
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT,
+  CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
+  CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS,
   isCodingWorkbenchRuntimeRevertAction,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeRevertChannelPayload,
 } from "./coding-workbench-runtime-api.js";
 
+const FILE = { path: "src/format/duration.ts", additions: 4, deletions: 2 };
 const STATE = { staged: false, fileCount: 2, additions: 12, deletions: 4 };
 
 describe("turn revert contract (B3, S04)", () => {
@@ -31,6 +34,19 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active", revert: { ...STATE, fileCount: 0, unsettled: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
       { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
+      { session: "active", revert: { ...STATE, files: [] } },
+      { session: "active", revert: { ...STATE, files: [FILE, { ...FILE, path: "Über uns.md" }] } },
+      {
+        session: "active",
+        revert: {
+          ...STATE,
+          fileCount: 500,
+          files: Array.from({ length: CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES }, () => ({
+            ...FILE,
+            path: "a".repeat(CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS),
+          })),
+        },
+      },
       {
         session: "active",
         revert: { ...STATE, fileCount: CODING_WORKBENCH_RUNTIME_REVERT_MAX_COUNT },
@@ -62,6 +78,38 @@ describe("turn revert contract (B3, S04)", () => {
       "a non-boolean incomplete-index flag",
       { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
     ],
+    ["files that are no list", { session: "active", revert: { ...STATE, files: FILE } }],
+    [
+      "more files than counted",
+      { session: "active", revert: { ...STATE, files: [FILE, FILE, FILE] } },
+    ],
+    [
+      "more files than the bound",
+      {
+        session: "active",
+        revert: {
+          ...STATE,
+          fileCount: 500,
+          files: Array.from({ length: CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES + 1 }, () => FILE),
+        },
+      },
+    ],
+    ...[
+      { ...FILE, patch: "+secret" },
+      { ...FILE, additions: -1 },
+      { ...FILE, deletions: 0.5 },
+      { ...FILE, path: "" },
+      { ...FILE, path: "a\nb.ts" },
+      { ...FILE, path: "cod\u202eexe.ts" },
+      { ...FILE, path: "pay\u00adload.ts" },
+      { ...FILE, path: "readme\u{e0041}.md" },
+      { ...FILE, path: "a".repeat(CODING_WORKBENCH_RUNTIME_REVERT_MAX_PATH_CHARS + 1) },
+      { path: FILE.path, additions: 1 },
+      null,
+    ].map((file): [string, unknown] => [
+      `a file entry ${JSON.stringify(file).slice(0, 60)}`,
+      { session: "active", revert: { ...STATE, files: [file] } },
+    ]),
     ["a string count", { session: "active", revert: { ...STATE, fileCount: "2" } }],
     [
       "a count above the bound",
@@ -72,5 +120,77 @@ describe("turn revert contract (B3, S04)", () => {
     ],
   ])("rejects %s", (_name, payload) => {
     expect(validateCodingWorkbenchRuntimeRevertChannelPayload(payload).ok).toBe(false);
+  });
+});
+
+describe("turn Git outcome on the revert channel", () => {
+  const READ = { state: "read", changed: true, uncommittedCount: 3, uncommittedBeforeCount: 1 };
+
+  it.each([
+    ["a turn without a commit", READ],
+    ["a commit on a branch", { ...READ, commit: { sha: "0123456789ab", branch: "feat/x" } }],
+    ["a commit on a detached head", { ...READ, commit: { sha: "0123456789ab" } }],
+    ["a Git that did not answer", { state: "unreadable" }],
+    ["too many files to count", { state: "uncounted" }],
+    ["a commit beside them", { state: "uncounted", commit: { sha: "0123456789ab" } }],
+    ["a seven-digit commit id", { ...READ, commit: { sha: "a".repeat(7) } }],
+    ["a 64-digit commit id", { ...READ, commit: { sha: "a".repeat(64) } }],
+    [
+      "a 255-character branch",
+      { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(255) } },
+    ],
+  ])("accepts %s", (_name, git) => {
+    expect(validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", git }).ok).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["a foreign state", { state: "clean" }],
+    ["a commit beside unreadable", { state: "unreadable", commit: { sha: "0123456789ab" } }],
+    ["counts beside uncounted", { state: "uncounted", uncommittedCount: 0 }],
+    ["a malformed commit beside uncounted", { state: "uncounted", commit: { sha: "HEAD" } }],
+    ["counts beside unreadable", { state: "unreadable", uncommittedCount: 0 }],
+    ["a missing count", { state: "read", changed: true, uncommittedCount: 1 }],
+    ["a missing change flag", { state: "read", uncommittedCount: 1, uncommittedBeforeCount: 0 }],
+    ["a negative count", { ...READ, uncommittedCount: -1 }],
+    ["a fractional count", { ...READ, uncommittedBeforeCount: 0.5 }],
+    ["a commit id that is not hex", { ...READ, commit: { sha: "HEAD~1~~" } }],
+    ["an empty branch", { ...READ, commit: { sha: "0123456789ab", branch: "" } }],
+    ["a six-digit commit id", { ...READ, commit: { sha: "a".repeat(6) } }],
+    ["a 65-digit commit id", { ...READ, commit: { sha: "a".repeat(65) } }],
+    [
+      "a 256-character branch",
+      { ...READ, commit: { sha: "a".repeat(7), branch: "b".repeat(256) } },
+    ],
+    ["an extra commit field", { ...READ, commit: { sha: "0123456789ab", message: "x" } }],
+    ["an extra field", { ...READ, files: ["a.ts"] }],
+  ])("rejects %s", (_name, git) => {
+    expect(validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", git }).ok).toBe(
+      false,
+    );
+  });
+
+  it("never states Git to an unpaired caller", () => {
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "unpaired", git: READ }).ok,
+    ).toBe(false);
+  });
+});
+
+describe("revert channel payload where the system has no Undo", () => {
+  it("accepts the closed reason and refuses any other", () => {
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({
+        session: "active",
+        unavailable: "windows",
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({
+        session: "active",
+        unavailable: "C:/somewhere",
+      }).ok,
+    ).toBe(false);
   });
 });

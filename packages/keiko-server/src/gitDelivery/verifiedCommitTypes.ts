@@ -1,4 +1,5 @@
 import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
+import type { OpenFailedChecks, VerificationCheckScope } from "./openFailedChecks.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   VerificationReport,
@@ -65,6 +66,16 @@ export interface VerifiedCommitProposal {
   readonly command: GitCommitCommand;
   readonly context: VerifiedCommitRunContext;
   readonly expiresAtMs: number;
+  /** The state whose red checks the commit is judged on, up to the ref update. */
+  readonly checked: {
+    readonly runId: string;
+    readonly candidate: VerifiedCommitFacts;
+    readonly editRevision: number | undefined;
+  };
+  /** The red checks the bound evidence names as failed. */
+  readonly namedTargets: readonly string[];
+  /** The verification the proposal rests on did not itself pass. */
+  readonly ownRunFailed?: true;
   /** Full access admitted this candidate although its verification ran and failed (#3907). */
   readonly verificationFailed?: true;
   readonly review: import("@oscharko-dev/keiko-contracts").CodingWorkbenchRuntimePendingApprovalReview;
@@ -77,6 +88,8 @@ export type VerifiedCommitMessageVerdict = GitCommitMessageValidation & {
 };
 
 export interface VerifiedCommitServiceOptions {
+  /** The red checks every run of this server still owes; absent, only this service's own. */
+  readonly openFailures?: OpenFailedChecks | undefined;
   readonly context: () => VerifiedCommitRunContext | undefined;
   /** Holds this run's physical checkout until its HEAD effect and receipt have settled. */
   readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;
@@ -138,18 +151,27 @@ export interface VerifiedCommitService {
     ticket: object,
     report: VerificationReport,
     guard?: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined },
+    scope?: VerificationCheckScope,
   ): Promise<boolean>;
+  /** Whether the latest passing verification proves nothing because an earlier check is red. */
+  heldByEarlierFailure?(): boolean;
+  /** Holds the red results of a check whose caller lost its authority before completing it. */
+  recordRefusedRun?(
+    ticket: object | undefined,
+    report: VerificationReport,
+    scope?: VerificationCheckScope,
+  ): void;
   /**
    * Keeps a completed verification that could not become a commit proof (the work was not fully
    * staged) in the run's verification history, for the pull request's check list (F57).
    */
-  observeVerification(report: VerificationReport): void;
+  observeVerification(report: VerificationReport, scope?: VerificationCheckScope): void;
   /**
    * In Full access, the untracked paths the latest verification ran beside: the staged candidate
    * may be committed without them, and the verification is recorded as not proving it (#3907).
    */
   unprovenAdmission?(): VerifiedCommitBlockingPaths | undefined;
-  propose(message: string): Promise<VerifiedCommitResult | undefined>;
+  propose(message: string, signal?: AbortSignal): Promise<VerifiedCommitResult | undefined>;
   approve(proposalId: string): Promise<GitDeliveryApprovalClaim | undefined>;
   /** Synchronous human-decision surface; execution still rechecks every live candidate fact. */
   issueApproval(proposalId: string): GitDeliveryIssuedApproval | undefined;

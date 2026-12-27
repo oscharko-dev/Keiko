@@ -1,3 +1,4 @@
+import { carryApprovalRequest } from "./approvalRequest.js";
 import { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type {
@@ -9,6 +10,7 @@ import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { isGitZeroObjectId } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { createVerifiedCommitService } from "../gitDelivery/verifiedCommitService.js";
+import { OpenFailedChecks } from "../gitDelivery/openFailedChecks.js";
 import type {
   VerifiedCommitRunContext,
   VerifiedCommitService,
@@ -22,7 +24,7 @@ import type { CodingWorkbenchCodeTaskDeliveryAction } from "@oscharko-dev/keiko-
 
 export interface VerifiedCommitRuntimeDependencies extends Omit<
   VerifiedCommitServiceOptions,
-  "context" | "policyAllowsWithoutApproval" | "reserveCheckoutMutation"
+  "context" | "policyAllowsWithoutApproval" | "reserveCheckoutMutation" | "openFailures"
 > {
   readonly resolveWorkspace: (root: string) => WorkspaceInfo | undefined;
   readonly buffersClean: (root: string, runId: string) => boolean;
@@ -42,6 +44,15 @@ export interface VerifiedCommitRuntimeBinding {
     ((action: CodingWorkbenchCodeTaskDeliveryAction) => boolean) | undefined;
   readonly signal: AbortSignal;
 }
+// One record per server: a follow-up run on the same files still owes a check that ran red.
+const openFailuresByServer = new WeakMap<VerifiedCommitRuntimeDependencies, OpenFailedChecks>();
+
+function openFailuresOf(deps: VerifiedCommitRuntimeDependencies): OpenFailedChecks {
+  const known = openFailuresByServer.get(deps) ?? new OpenFailedChecks();
+  openFailuresByServer.set(deps, known);
+  return known;
+}
+
 export function createProductionVerifiedCommitService(
   deps: VerifiedCommitRuntimeDependencies | undefined,
   binding: VerifiedCommitRuntimeBinding,
@@ -50,6 +61,7 @@ export function createProductionVerifiedCommitService(
     ? undefined
     : createVerifiedCommitService({
         ...deps,
+        openFailures: openFailuresOf(deps),
         context: () => resolveVerifiedCommitContext(deps, binding),
         reserveCheckoutMutation: binding.reserveCheckoutMutation,
         policyAllowsWithoutApproval: binding.policyAllowsWithoutApproval ?? ((): boolean => false),
@@ -141,6 +153,8 @@ export function requestVerifiedCommitApproval(
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok)
     throw new Error("verified-commit-permission-invalid");
+  if (event.permissionRequest !== undefined)
+    carryApprovalRequest(proposal.binding, event.permissionRequest);
   onEvent(event);
 }
 
@@ -198,5 +212,7 @@ export function requestRuntimeStageApproval(
   };
   if (!validateCodingWorkbenchRuntimeEvent(event).ok)
     throw new Error("git-stage-permission-invalid");
+  if (event.permissionRequest !== undefined)
+    carryApprovalRequest(proposal.binding, event.permissionRequest);
   onEvent(event);
 }

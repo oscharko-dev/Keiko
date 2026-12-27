@@ -318,6 +318,11 @@ segment, or a strong secret word anywhere unless a non-secret suffix such as `fi
 the name, marks the value for masking; `Bearer`/`Basic` scheme values and statement separators are
 handled so a separator after a masked value stays visible.
 
+The card deadline is checked when the server redeems the approval for its exact call. A
+redeemed approval does not interrupt that call when the card's deadline passes. The original
+request's cancellation signal and the run's authority, scope and budgets still govern its
+effects and the acceptance of its result.
+
 The shown plan is bound to the approval, not to the child's claim. The ask carries the digest of
 the shown command lines (command, arguments, folder, script body) and marks that it showed any;
 `observePermission` stores both on the pending record, activation moves them to the approved-action
@@ -385,6 +390,14 @@ reason `denied` at info level. Before this, nothing answered a denied proposal: 
 denial had released the wait by its abort, and with the run going on the call held until the
 approval ceiling (1.1.10 e2e: a denied commit left its call pending and the run silent).
 
+A review remains live only while its server-owned request and the run's authority hold. Cancellation
+or timeout withdraws the review in each window and prevents a late decision from starting work.
+A timely decision for a Git proposal releases at most one execution of that proposal. Its separate
+execution call rechecks the proposal's repository, checkout, candidate and, where applicable, the
+remote and its head before dispatch. A change to the reviewed facts requires a fresh proposal and
+decision. Stop and teardown discard the run's approvals. Workbench approval records are held in
+memory and do not survive restart.
+
 The lifetime of an ask is server-owned: the child's `permissionRequest.expiresAt` must be a valid
 future instant but never sets the lifetime, in either direction. A shorter value is extended to the
 human-decision wait and a longer one is not honored, so the card deadline, the challenge expiry and
@@ -410,6 +423,9 @@ run. Each retirement writes `coding-runtime.approval.retired` with `reason=expir
 is true only when the late ask took the expired one's place (1.1.9 lab: the expired card stayed on
 screen, approving it failed as `invalid-intent`, and the model's next ask expired unseen behind it).
 An approval that is decided, retired, or whose run settles takes its expiry timer with it.
+A change review for which no decision reached Keiko within the editor's review timeout reads the
+same way: the model and the row read an expired approval, not an editor that did not respond. The log keeps the
+closed code `TIMED_OUT` on the refusal line (2026-12-24).
 
 The per-run queue of waiting asks is bounded at 64 (`MAX_QUEUED_APPROVALS_PER_RUN`) to protect
 memory only. The 65th and every later ask is denied through the permission port, like any rejected
@@ -506,7 +522,8 @@ applied in Supervised workspace and Full access); vetted verification commands a
 Supervised workspace while other commands and internet use ask below Full access; the
 mode-independent hard denials refuse the action outright. An ask that reaches the human is the
 same typed, content-free permission request of D6, carrying a closed `native-*` label; the action's
-own command, paths or address ride the authenticated approval-review channel only. A denied or
+own command, paths or address, and the change of an edit, ride the authenticated approval-review
+channel only. A denied or
 expired ask answers the native call with the D6 guidance so the native loop continues without it.
 
 ## Amendment — a Jira Pod the human chose for a run (2026-10-30, #3907)

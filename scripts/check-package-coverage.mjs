@@ -260,6 +260,7 @@ export const UI_COVERAGE_EXCLUDE = [
   "**/test-support.ts",
   "**/test-fixtures.ts",
   "**/testing.ts",
+  "**/*.generated.*",
   "packages/keiko-ui/.next/**",
   "packages/keiko-ui/out/**",
 ];

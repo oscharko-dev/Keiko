@@ -4,6 +4,8 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -16,9 +18,14 @@ import {
 } from "./modelSpeedReading";
 import type { ModelSpeedView } from "./useModelSpeed";
 
-const ModelSpeedReadingContext = createContext<ModelSpeedReadingStore | undefined>(undefined);
+interface ReadingWindow {
+  readonly store: ModelSpeedReadingStore;
+  readonly modelKey: string | null | undefined;
+}
 
-const NO_READING: ModelSpeedGaugeSnapshot = { live: undefined, last: undefined };
+const ModelSpeedReadingContext = createContext<ReadingWindow | undefined>(undefined);
+
+const NO_READING: ModelSpeedGaugeSnapshot = { outputSeen: false, live: undefined, last: undefined };
 const noSubscription = (): (() => void) => (): void => undefined;
 const noReading = (): ModelSpeedGaugeSnapshot => NO_READING;
 
@@ -34,12 +41,12 @@ export function ModelSpeedReadingProvider({
   readonly children: ReactNode;
 }): ReactNode {
   const [store] = useState(createModelSpeedReadingStore);
-  useEffect(
-    () => (): void => {
-      store.dispose();
-    },
-    [store],
-  );
+  const reading = useMemo(() => ({ store, modelKey }), [store, modelKey]);
+  // React can replay effects with the same store. Restore it before the children report again.
+  useLayoutEffect(() => {
+    store.mount();
+    return store.dispose;
+  }, [store]);
   // Only a change resets: on mount a child's first report already ran (child effects run first).
   const shownModel = useRef(modelKey);
   useEffect(() => {
@@ -48,8 +55,27 @@ export function ModelSpeedReadingProvider({
     store.reset();
   }, [store, modelKey]);
   return (
-    <ModelSpeedReadingContext.Provider value={store}>{children}</ModelSpeedReadingContext.Provider>
+    <ModelSpeedReadingContext.Provider value={reading}>
+      {children}
+    </ModelSpeedReadingContext.Provider>
   );
+}
+
+/** A replaced model, slot or run cannot inherit a short step's count-only evidence. */
+export function useWorkbenchOutputScope(
+  runId: string | undefined,
+  slot: number,
+): {
+  readonly runId: string | undefined;
+  readonly slot: number;
+  readonly reading: ReadingWindow | undefined;
+} {
+  const reading = useContext(ModelSpeedReadingContext);
+  const scope = useMemo(() => ({ runId, slot, reading }), [runId, slot, reading]);
+  useLayoutEffect(() => {
+    scope.reading?.store.setOutputSeen(false);
+  }, [scope]);
+  return scope;
 }
 
 /**
@@ -62,7 +88,7 @@ export function useReportModelSpeed(
   view: ModelSpeedView | undefined,
   options: { readonly resting?: boolean } = {},
 ): void {
-  const store = useContext(ModelSpeedReadingContext);
+  const store = useContext(ModelSpeedReadingContext)?.store;
   const reported = options.resting === true ? undefined : view;
   useEffect(() => {
     if (store === undefined || scope === undefined) return;
@@ -78,7 +104,7 @@ export function useReportModelSpeed(
 
 /** What the window's gauge shows; nothing outside a provider. */
 export function useModelSpeedGaugeSnapshot(): ModelSpeedGaugeSnapshot {
-  const store = useContext(ModelSpeedReadingContext);
+  const store = useContext(ModelSpeedReadingContext)?.store;
   return useSyncExternalStore(
     store?.subscribe ?? noSubscription,
     store?.getSnapshot ?? noReading,

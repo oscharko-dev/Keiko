@@ -4,7 +4,6 @@ import {
   type ClientCodingRuntimeCall,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   answerCodingWorkbenchRuntimeQuestion,
   CodingWorkbenchPreemptedError,
   codingWorkbenchRuntimeApiError,
@@ -100,11 +99,6 @@ const TIMEOUT_CASES: readonly TimeoutCase[] = [
     call: "takeover",
     deadlineMs: 60_000,
     invoke: () => takeOverCodingWorkbenchRuntime("run-1", { requestId: "run-1" }),
-  },
-  {
-    call: "recovery-ack",
-    deadlineMs: 60_000,
-    invoke: () => acknowledgeCodingWorkbenchRuntimeRecovery("run-1", OPERATION),
   },
   {
     call: "pause",

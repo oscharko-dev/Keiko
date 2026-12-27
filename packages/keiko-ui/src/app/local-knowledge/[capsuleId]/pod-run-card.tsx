@@ -17,12 +17,14 @@ import type { CapsuleDetail } from "@/lib/local-knowledge-api";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
+  type LocalKnowledgeMessageKey,
 } from "../local-knowledge-i18n";
 import {
   currentLargeDocument,
   estimableStep,
   finishedDocuments,
   isActiveLargeDocument,
+  podKeepsAnswering,
   runSteps,
   share,
   wholePercent,
@@ -192,6 +194,18 @@ function runDocuments(detail: CapsuleDetail | null): RunDocuments {
   return { startedAt: job.startedAt, finished: Math.min(total, finishedDocuments(job)), total };
 }
 
+/**
+ * What a person can do meanwhile. Whether the pod answers is the server's word: a first processing
+ * says that it does not answer yet, a pod that is processed again says that it keeps answering. A
+ * large document keeps its place over a restart, so its note says so either way.
+ */
+function runNote(detail: CapsuleDetail | null, large: boolean): LocalKnowledgeMessageKey {
+  if (detail !== null && podKeepsAnswering(detail.capsule.lifecycleState, detail.health)) {
+    return large ? "localKnowledge.run.noteAnsweringLarge" : "localKnowledge.run.noteAnswering";
+  }
+  return large ? "localKnowledge.run.note" : "localKnowledge.add.runNote";
+}
+
 /** A large document shows its own steps; otherwise the run's time line stands alone. */
 function RunProgressLine({
   doc,
@@ -235,10 +249,9 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
       ) : null}
       <RunProgressLine doc={doc} time={time} />
       {health === undefined ? null : <LargeDocumentList health={health} />}
-      {/* A large document keeps its place over a restart, so its note says so; others are short. */}
-      <p className={styles.cmpHelp}>
-        {t(doc === undefined ? "localKnowledge.add.runNote" : "localKnowledge.run.note")}
-      </p>
+      {detail === null ? null : (
+        <p className={styles.cmpHelp}>{t(runNote(detail, doc !== undefined))}</p>
+      )}
     </section>
   );
 }

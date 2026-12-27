@@ -109,20 +109,30 @@ function optionalFields(raw: Record<string, unknown>): CatalogJsonObject | undef
   const lead = leadFields(raw);
   return lead === undefined ? undefined : { ...result, ...lead };
 }
-/** Shared native component metadata; project identity remains required for every existing caller. */
-export function jiraComponentSummary(value: unknown): ComponentView | undefined {
+/**
+ * A row of Jira's paged component list. Data Center names no project on it, so the key is optional
+ * here and must be a real key when it is sent.
+ */
+export function jiraComponentListing(value: unknown): CatalogJsonObject | undefined {
   const raw = asRecord(value);
-  if (
-    raw === undefined ||
-    !id(raw.id) ||
-    !text(raw.name, 255) ||
-    !isSafeAtlassianIdentifier(raw.project)
-  )
-    return undefined;
+  if (raw === undefined || !id(raw.id) || !text(raw.name, 255)) return undefined;
+  if (raw.project !== undefined && !isSafeAtlassianIdentifier(raw.project)) return undefined;
   const fields = optionalFields(raw);
   return fields === undefined
     ? undefined
-    : { id: raw.id, name: raw.name, project: raw.project, ...fields };
+    : {
+        id: raw.id,
+        name: raw.name,
+        ...(raw.project === undefined ? {} : { project: raw.project }),
+        ...fields,
+      };
+}
+/** Shared native component metadata; project identity remains required for every existing caller. */
+export function jiraComponentSummary(value: unknown): ComponentView | undefined {
+  const listed = jiraComponentListing(value);
+  return listed === undefined || typeof listed.project !== "string"
+    ? undefined
+    : (listed as ComponentView);
 }
 async function readProject(
   request: JiraMutationRequest,

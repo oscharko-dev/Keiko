@@ -35,6 +35,8 @@ import { notifyGitRepositoryStateInvalidated } from "./git-repository-state-even
 import { resetSharedEventSourcesForTests } from "./sharedEventSource";
 import { notifyWorkspaceFileMutated } from "./workspace-file-events";
 import selectableTextStyles from "./shared/selectableText.module.css";
+import { markAppSessionChanged } from "@/lib/app-session-state";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 
 function selectableTextClass(name: keyof typeof selectableTextStyles): string {
   const value = selectableTextStyles[name];
@@ -290,6 +292,7 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn(),
     openProject: vi.fn(),
@@ -515,6 +518,215 @@ describe("FilesWidget", () => {
     expect(onActiveFileChange).not.toHaveBeenCalledWith(null, "/repo-a-real", null);
   });
 
+  // FU-1220-34.1: a read asked for after a change must not be answered by a request sent before it.
+  it("never shows an older root read to a later caller, so retired entries stay gone", async () => {
+    const file = (name: string): Awaited<ReturnType<typeof fetchFilesTree>>["entries"][number] => ({
+      ...treeEntryBase,
+      name,
+      path: name,
+      kind: "file",
+    });
+    const listing = (name: string): Awaited<ReturnType<typeof fetchFilesTree>> => ({
+      root: "/repo",
+      path: "",
+      truncated: false,
+      entries: [file(name)],
+    });
+    const held = deferred<Awaited<ReturnType<typeof fetchFilesTree>>>();
+    vi.mocked(fetchFilesTree).mockResolvedValue(listing("current.txt"));
+    vi.mocked(fetchFilesTree).mockResolvedValueOnce(listing("retired.txt"));
+    vi.mocked(fetchFilesTree).mockImplementationOnce(() => held.promise);
+    render(<FilesWidget root="/repo" />);
+    await screen.findByText("retired.txt");
+    const changed = (): void => {
+      notifyWorkspaceFileMutated("/repo", { relativePath: "retired.txt" });
+    };
+
+    // Each change arrives in a turn of its own, as watch and window events do.
+    await act(async () => changed());
+    await act(async () => changed());
+    await act(async () => {
+      held.resolve(listing("retired.txt"));
+      await held.promise;
+    });
+
+    expect(await screen.findByText("current.txt")).toBeInTheDocument();
+    expect(screen.queryByText("retired.txt")).not.toBeInTheDocument();
+  });
+
+  it("reads Git status again after a running read when something changed meanwhile", async () => {
+    const held = deferred<Awaited<ReturnType<typeof fetchGitStatus>>>();
+    vi.mocked(fetchGitStatus).mockResolvedValue(availableGitStatus([], { branch: "feature/new" }));
+    vi.mocked(fetchGitStatus).mockImplementationOnce(() => held.promise);
+    vi.mocked(fetchFilesTree).mockResolvedValue({
+      root: "/repo",
+      path: "",
+      truncated: false,
+      entries: [],
+    });
+    render(<FilesWidget root="/repo" />);
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(1));
+
+    for (let turn = 0; turn < 2; turn += 1) {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    }
+    expect(fetchGitStatus).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      held.resolve(availableGitStatus([], { branch: "old-branch" }));
+      await held.promise;
+    });
+
+    expect(await screen.findByText(/feature\/new/)).toBeInTheDocument();
+    expect(fetchGitStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows each newer folder answer while further changes keep arriving", async () => {
+    const listing = (name: string): Awaited<ReturnType<typeof fetchFilesTree>> => ({
+      root: "/repo",
+      path: "",
+      truncated: false,
+      entries: [{ ...treeEntryBase, name, path: name, kind: "file" }],
+    });
+    const held = deferred<Awaited<ReturnType<typeof fetchFilesTree>>>();
+    const last = deferred<Awaited<ReturnType<typeof fetchFilesTree>>>();
+    vi.mocked(fetchFilesTree).mockReturnValue(last.promise);
+    vi.mocked(fetchFilesTree).mockResolvedValueOnce(listing("first.txt"));
+    vi.mocked(fetchFilesTree).mockImplementationOnce(() => held.promise);
+    const view = render(<FilesWidget root="/repo" />);
+    await screen.findByText("first.txt");
+    const changed = (): void => {
+      notifyWorkspaceFileMutated("/repo", { relativePath: "first.txt" });
+    };
+
+    await act(async () => changed());
+    await act(async () => changed());
+    await act(async () => {
+      held.resolve(listing("second.txt"));
+      await held.promise;
+    });
+
+    // The third read is still running: the second answer is newer than what was shown.
+    expect(await screen.findByText("second.txt")).toBeInTheDocument();
+    expect(fetchFilesTree).toHaveBeenCalledTimes(3);
+    // No read stays shared with later tests.
+    await act(async () => {
+      last.resolve(listing("third.txt"));
+      await last.promise;
+    });
+    view.unmount();
+  });
+
+  it("reads Git status for a waiting caller when the running read fails", async () => {
+    const held = deferred<Awaited<ReturnType<typeof fetchGitStatus>>>();
+    vi.mocked(fetchGitStatus).mockResolvedValue(availableGitStatus([], { branch: "feature/new" }));
+    vi.mocked(fetchGitStatus).mockImplementationOnce(() => held.promise);
+    vi.mocked(fetchFilesTree).mockResolvedValue({
+      root: "/repo",
+      path: "",
+      truncated: false,
+      entries: [],
+    });
+    render(<FilesWidget root="/repo" />);
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await act(async () => {
+      held.reject(new Error("status failed"));
+    });
+
+    expect(await screen.findByText(/feature\/new/)).toBeInTheDocument();
+    expect(fetchGitStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the focus on the named Retry while a failed Git status is read again", async () => {
+    mockDiffFiles();
+    vi.mocked(fetchGitStatus)
+      .mockResolvedValueOnce({
+        ...availableGitStatus([]),
+        available: false,
+        state: "unavailable",
+        reason: "git-error",
+      })
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    const view = render(<FilesWidget root="/retry-repo" />);
+    const retry = await screen.findByRole("button", { name: "Retry: Check Git status" });
+
+    await userEvent.click(retry);
+
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Git unavailable")).toBeInTheDocument();
+    expect(fetchGitStatus).toHaveBeenLastCalledWith(
+      "/retry-repo",
+      expect.objectContaining({ correlationId: expect.any(String) }),
+    );
+    view.unmount();
+  });
+
+  it("ends the Git status Retry with its own answer while a later read still runs", async () => {
+    mockDiffFiles();
+    const failed = {
+      ...availableGitStatus([]),
+      available: false,
+      state: "unavailable" as const,
+      reason: "git-error" as const,
+    };
+    const again = deferred<Awaited<ReturnType<typeof fetchGitStatus>>>();
+    vi.mocked(fetchGitStatus)
+      .mockResolvedValueOnce(failed)
+      .mockImplementationOnce(() => again.promise)
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    const view = render(<FilesWidget root="/retry-own-answer" />);
+    const retry = await screen.findByRole("button", { name: "Retry: Check Git status" });
+    await userEvent.click(retry);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await act(async () => {
+      again.resolve(failed);
+    });
+
+    expect(retry).not.toHaveAttribute("aria-busy", "true");
+    expect(retry).not.toHaveAttribute("aria-disabled", "true");
+    view.unmount();
+  });
+
+  it("records why a retried Git status is still unavailable", async () => {
+    mockDiffFiles();
+    const failed = {
+      ...availableGitStatus([]),
+      available: false,
+      state: "unavailable" as const,
+      reason: "timeout" as const,
+    };
+    vi.mocked(fetchGitStatus).mockResolvedValue(failed);
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    try {
+      render(<FilesWidget root="/retry-reason" />);
+      await userEvent.click(await screen.findByRole("button", { name: "Retry: Check Git status" }));
+      await waitFor(() =>
+        expect(writer).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            gitClientOperation: {
+              operation: "status-read",
+              outcome: "retry-failed",
+              reason: "git-error",
+            },
+          }),
+        ),
+      );
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
   it("shares identical startup tree and Git status reads across sibling Files windows", async () => {
     vi.mocked(fetchGitStatus).mockResolvedValue({
       schemaVersion: "1",
@@ -593,8 +805,8 @@ describe("FilesWidget", () => {
       reason: "timeout",
     });
     render(<FilesWidget root="/diff-repo" />);
-    expect(await screen.findByText("Reading Git status timed out.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^Retry: / }));
     expect(await findDiffButton("first.ts")).toBeInTheDocument();
   });
 
@@ -617,7 +829,8 @@ describe("FilesWidget", () => {
             }),
         );
       render(<FilesWidget root="/diff-repo" />);
-      const failed = reason === "timeout" ? "Reading Git status timed out." : "Git unavailable";
+      const failed =
+        reason === "timeout" ? "Git took too long, so Keiko stopped." : "Git unavailable";
       expect(await screen.findByText(failed)).toBeInTheDocument();
 
       window.dispatchEvent(new Event("focus"));
@@ -692,9 +905,9 @@ describe("FilesWidget", () => {
         await vi.advanceTimersByTimeAsync(75_000);
       });
       expect(signals[0]?.aborted).toBe(true);
-      expect(screen.getByText("Reading Git status timed out.")).toBeInTheDocument();
+      expect(screen.getByText("Git took too long, so Keiko stopped.")).toBeInTheDocument();
 
-      window.dispatchEvent(new Event("focus"));
+      // The refresh asked for while the read hung starts its own read as soon as that one is given up.
       await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
       expect(signals[1]?.aborted).toBe(false);
       // Settle the second read too, so no stalled request stays shared with later tests.
@@ -1361,15 +1574,24 @@ describe("FilesWidget", () => {
 
   it("retries a timed-out Files diff against the same selection", async () => {
     mockDiffFiles();
+    const again = deferred<Awaited<ReturnType<typeof fetchGitDiff>>>();
     vi.mocked(fetchGitDiff)
       .mockRejectedValueOnce(new ApiError("GIT_READ_TIMEOUT", "server detail", 504))
-      .mockResolvedValueOnce(diffResponse("first.ts", "+recovered"));
+      .mockImplementationOnce(() => again.promise);
     render(<FilesWidget root="/diff-repo" />);
     await userEvent.click(await findDiffButton("first.ts"));
-    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveRole("status");
-    await userEvent.click(
-      within(screen.getByTestId("files-diff-viewer")).getByRole("button", { name: "Retry" }),
-    );
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
+    const retry = within(screen.getByTestId("files-diff-viewer")).getByRole("button", {
+      name: /^Retry: /,
+    });
+    await userEvent.click(retry);
+    // The failure and its button stay, with the focus, while the diff is read again.
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("Loading Git diff…")).toBeNull();
+    await act(async () => {
+      again.resolve(diffResponse("first.ts", "+recovered"));
+    });
     expect(await screen.findByText("+recovered")).toBeInTheDocument();
     expect(vi.mocked(fetchGitDiff).mock.calls.at(-1)?.[0]).toEqual({
       root: "/diff-repo",
@@ -1387,7 +1609,7 @@ describe("FilesWidget", () => {
     });
     render(<FilesWidget root="/diff-repo" />);
     await userEvent.click(await findDiffButton("first.ts"));
-    expect(await screen.findByText("Loading the Git diff timed out.")).toHaveRole("status");
+    expect(await screen.findByText("Git took too long, so Keiko stopped.")).toHaveRole("status");
   });
 
   it("names an unavailable or failed Files diff instead of showing an empty one", async () => {
@@ -1407,11 +1629,11 @@ describe("FilesWidget", () => {
     expect(await viewer.findByText("The Git diff could not be loaded.")).toHaveRole("status");
     expect(viewer.queryByText("No diff available.")).not.toBeInTheDocument();
 
-    await userEvent.click(viewer.getByRole("button", { name: "Retry" }));
+    await userEvent.click(viewer.getByRole("button", { name: /^Retry: / }));
     expect(await viewer.findByRole("alert")).toHaveTextContent("Connection lost");
     expect(viewer.queryByText("The Git diff could not be loaded.")).not.toBeInTheDocument();
 
-    await userEvent.click(viewer.getByRole("button", { name: "Retry" }));
+    await userEvent.click(viewer.getByRole("button", { name: /^Retry: / }));
     expect(await viewer.findByText("+recovered")).toBeInTheDocument();
   });
 
@@ -1545,7 +1767,7 @@ describe("FilesWidget", () => {
 
   it("dims ignored files semantically without removing their interaction", async () => {
     vi.mocked(fetchGitStatus).mockResolvedValue(
-      availableGitStatus([gitChange("ignored.log", "!")]),
+      availableGitStatus([gitChange("ignored.pdf", "!")]),
     );
     vi.mocked(fetchFilesTree).mockResolvedValueOnce({
       root: "/repo",
@@ -1554,10 +1776,10 @@ describe("FilesWidget", () => {
       entries: [
         {
           ...treeEntryBase,
-          name: "ignored.log",
-          path: "ignored.log",
+          name: "ignored.pdf",
+          path: "ignored.pdf",
           kind: "file",
-          extension: "log",
+          extension: "pdf",
         },
       ],
     });
@@ -1565,11 +1787,12 @@ describe("FilesWidget", () => {
 
     render(<FilesWidget root="/repo" openFilesDirectly onOpenFile={onOpenFile} />);
 
-    const row = await screen.findByRole("treeitem", { name: /^ignored\.log .*Ignored by Git/u });
+    const row = await screen.findByRole("treeitem", { name: /^ignored\.pdf .*Ignored by Git/u });
     expect(row).toHaveAttribute("data-git-ignored", "true");
-    expect(screen.queryByTitle(/Git changed: ignored\.log/iu)).toBeNull();
+    expect(row.querySelector("[data-file-type] use")?.getAttribute("class")).toMatch(/slate/u);
+    expect(screen.queryByTitle(/Git changed: ignored\.pdf/iu)).toBeNull();
     await userEvent.click(row);
-    expect(onOpenFile).toHaveBeenCalledWith("/repo", "ignored.log");
+    expect(onOpenFile).toHaveBeenCalledWith("/repo", "ignored.pdf");
   });
 
   // Audit F-12 — the widget requests includeIgnored so it can dim ignored rows, but the header
@@ -2255,7 +2478,7 @@ describe("FilesWidget", () => {
     });
     expect(trackedHidden).toHaveAttribute("data-hidden", "true");
     expect(trackedHidden).toHaveAttribute("data-muted", "false");
-    expect(trackedHidden.querySelector("img.fi-img")).not.toBeNull();
+    expect(trackedHidden.querySelector(".fi-img")).toHaveAttribute("data-file-type", "yaml");
     expect(screen.getByRole("treeitem", { name: /^\.github .*Hidden/u })).toHaveAttribute(
       "data-muted",
       "false",
@@ -4076,5 +4299,106 @@ describe("FilesWidget context-menu and git-decoration helpers", () => {
     expect(gitDirectoryLabelKey({ count: 1, conflicted: true, deleted: true })).toBe(
       "git.folder.conflicted",
     );
+  });
+});
+
+describe("Files reads refused while the session was gone", () => {
+  const refused = new ApiError("BROWSER_SESSION_REQUIRED", "x", 401);
+  const returnSession = async (): Promise<void> => {
+    // The refusal is in hand before the session comes back.
+    await act(async () => undefined);
+    await act(async () => {
+      notifyCodingAppSessionActive();
+    });
+  };
+
+  it("lists the folder once the window has its session", async () => {
+    vi.mocked(fetchFilesTree)
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue({ root: "/repo", path: "", entries: [], truncated: false });
+    vi.mocked(fetchGitStatus).mockRejectedValue(refused);
+    render(<FilesWidget root="/repo" />);
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(1));
+    // The wait is no failure of the folder: one calm notice, without Retry or a report.
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(fetchGitStatus).toHaveBeenCalledTimes(1);
+
+    await returnSession();
+
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(/not connected/u)).not.toBeInTheDocument();
+  });
+
+  it("goes on saying it while the folder is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchFilesTree).mockReset().mockRejectedValue(refused);
+    const { rerender } = render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => {
+      markAppSessionChanged();
+    });
+    rerender(<FilesWidget root="/repo" />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+  });
+
+  it("says the wait once, however many open folders were refused", async () => {
+    const folder = (path: string): FilesTreeEntry => ({
+      name: path,
+      path,
+      kind: "directory",
+      extension: null,
+      readable: true,
+    });
+    vi.mocked(fetchFilesTree)
+      .mockReset()
+      .mockImplementation((_root, path = "") =>
+        path === ""
+          ? Promise.resolve({
+              root: "/repo",
+              path,
+              entries: [folder("docs"), folder("src")],
+              truncated: false,
+            })
+          : Promise.reject(refused),
+      );
+    render(<FilesWidget root="/repo" />);
+    await screen.findByRole("treeitem", { name: /^src$/u });
+    await userEvent.click(caretButton("docs"));
+    await userEvent.click(caretButton("src"));
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(3));
+
+    expect(await screen.findAllByText(/not connected/u)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Connect browser" })).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("forgets the refused folders of a root it left", async () => {
+    vi.mocked(fetchFilesTree)
+      .mockReset()
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue({ root: "/other", path: "", entries: [], truncated: false });
+    const { rerender } = render(<FilesWidget root="/repo" />);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    rerender(<FilesWidget root="/other" />);
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+
+    await returnSession();
+
+    expect(fetchFilesTree).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for its starting folder again", async () => {
+    vi.mocked(fetchProjects).mockReset().mockRejectedValueOnce(refused).mockResolvedValue({
+      projects: [],
+    });
+    render(<FilesWidget />);
+    await waitFor(() => expect(fetchProjects).toHaveBeenCalledTimes(1));
+
+    await returnSession();
+
+    await waitFor(() => expect(fetchProjects).toHaveBeenCalledTimes(2));
   });
 });

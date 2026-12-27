@@ -1,10 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { performance } from "node:perf_hooks";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../tests/support/property-testing.ts";
 import { isWithinPath, runEditorDocLinkCheck } from "../check-editor-doc-links.mjs";
 
 // Every sandbox any test in this file creates, swept after each test by the one module-scope hook
@@ -121,29 +125,19 @@ describe("check-editor-doc-links — bounded regex safety (S8786)", () => {
     });
   });
 
-  // Both guards below assert "no catastrophic backtracking" as a GROWTH RATIO -- the check is timed
-  // on a pathological input of size n and again at 2n, back-to-back and under the same load, and
-  // the larger run must stay under three times the smaller (a linear scan doubles; the superlinear
-  // patterns these guard against grew far faster). The previous absolute 300 ms budget inflated with
-  // the hosted runner's parallel test load (309 ms in the scripts coverage suite of #3394) and so
-  // raced the wall clock instead of measuring the pattern.
-  function checkDurationMs(makeCase, size) {
-    let best = Number.POSITIVE_INFINITY;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const { repoRoot, files } = makeCase(size);
-      const start = performance.now();
-      const result = check({ repoRoot, files });
-      best = Math.min(best, performance.now() - start);
-      expect(result).toMatchObject({ ok: true, failures: [] });
-    }
-    return best;
-  }
-
+  // Both guards below assert "no catastrophic backtracking" as a growth ratio of CPU time through
+  // the shared measurement: a linear scan of four times the text takes about four times as long, the
+  // superlinear patterns these guard against took far longer. An absolute 300 ms budget inflated with
+  // the hosted runner's parallel test load (309 ms in the scripts coverage suite of #3394).
   function expectLinearGrowth(makeCase, size) {
-    const small = checkDurationMs(makeCase, size);
-    const large = checkDurationMs(makeCase, size * 2);
-    // Below ~50 ms a measurement is dominated by timer, I/O and scheduling noise, not by the scan.
-    expect(large).toBeLessThan(3 * Math.max(small, 50));
+    const scaling = measureScaling({
+      build: makeCase,
+      run: (sandbox) => expect(check(sandbox)).toMatchObject({ ok: true, failures: [] }),
+      size,
+      maximumSize: size,
+    });
+    expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+    expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
   }
 
   it("resolves an anchor slugged from a pathologically long heading line without catastrophic backtracking", () => {

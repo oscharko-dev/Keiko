@@ -17,7 +17,7 @@ import {
 } from "react";
 import evidenceStyles from "./RepositoryReferenceEvidence.module.css";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "./hooks/useWorkspace.types";
-import { FileIcon } from "./widgets/shared/projectTree";
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { isPortableWorkspaceRelativePath } from "@oscharko-dev/keiko-contracts/runtime/workspace-contract-primitives";
 import type { ClientDiagnosticCitationActivation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
@@ -1344,7 +1344,7 @@ export function RepositoryReferenceInline({
         onKeyDown={onKeyDown}
       >
         <span className="repo-ref-file-icon" aria-hidden="true">
-          <FileIcon name={reference.path} />
+          <FileTypeIcon name={reference.path} />
         </span>
         <span>{referenceVisibleLabel(reference, displayPath)}</span>
       </button>

@@ -38,7 +38,7 @@ function renderWithFocus(active: AppWindow | null): void {
 
 describe("InspectorPanel — governance section (epic #518 #528 / ADR-0029)", () => {
   it("renders the governance section when a window is focused", () => {
-    renderWithFocus(makeWindow({ id: "w-1", type: "review" }));
+    renderWithFocus(makeWindow({ id: "w-1", type: "agents" }));
     const govContainer = screen.getByTestId("insp-governance");
     expect(govContainer).toBeInTheDocument();
     // Issue #527 — scoping class required for WCAG contrast override in globals.css
@@ -49,10 +49,10 @@ describe("InspectorPanel — governance section (epic #518 #528 / ADR-0029)", ()
     expect(screen.getByText("Lifecycle")).toBeInTheDocument();
   });
 
-  it("surfaces the review descriptor's evidence-reference persistence + evidence trust", () => {
-    renderWithFocus(makeWindow({ id: "w-1", type: "review" }));
+  it("surfaces the agent descriptor's evidence-reference persistence + evidence trust", () => {
+    renderWithFocus(makeWindow({ id: "w-1", type: "agents" }));
     expect(screen.getByText("evidence-reference")).toBeInTheDocument();
-    expect(screen.getByText("ui, evidence")).toBeInTheDocument();
+    expect(screen.getByText("ui, model, tool, evidence")).toBeInTheDocument();
     expect(screen.getByText("user-confirm")).toBeInTheDocument();
   });
 
@@ -63,10 +63,10 @@ describe("InspectorPanel — governance section (epic #518 #528 / ADR-0029)", ()
     expect(screen.getByText("durable.ui")).toBeInTheDocument();
   });
 
-  it("surfaces the terminal descriptor's tool trust + user-confirm authority", () => {
-    renderWithFocus(makeWindow({ id: "w-3", type: "terminal" }));
+  it("surfaces the Git descriptor's tool trust + user-confirm authority", () => {
+    renderWithFocus(makeWindow({ id: "w-3", type: "governedGit" }));
     expect(screen.getByText("user-confirm")).toBeInTheDocument();
-    expect(screen.getByText("ui, tool")).toBeInTheDocument();
+    expect(screen.getByText("ui, fs, tool, evidence")).toBeInTheDocument();
   });
 
   it("surfaces the inspector descriptor's ui-only authority", () => {
@@ -81,8 +81,8 @@ describe("InspectorPanel — governance section (epic #518 #528 / ADR-0029)", ()
   });
 
   it("renders lifecycle states joined with arrow separators (deterministic ordering)", () => {
-    renderWithFocus(makeWindow({ id: "w-5", type: "review" }));
-    const lifecycleRow = screen.getByText(/proposed → needs-review → applied/);
+    renderWithFocus(makeWindow({ id: "w-5", type: "agents" }));
+    const lifecycleRow = screen.getByText(/proposed → running → blocked/);
     expect(lifecycleRow).toBeInTheDocument();
   });
 });
@@ -90,7 +90,7 @@ describe("InspectorPanel — governance section (epic #518 #528 / ADR-0029)", ()
 describe("InspectorPanel — config value truncation affordance (GEN-UI-VISUAL-004)", () => {
   it("truncates a long value with an ellipsis but exposes the full value in a title", () => {
     const longValue = "this-is-a-very-long-config-value-well-over-twenty-chars";
-    renderWithFocus(makeWindow({ id: "w-cfg", type: "review", cfg: { path: longValue } }));
+    renderWithFocus(makeWindow({ id: "w-cfg", type: "agents", cfg: { path: longValue } }));
 
     // The displayed text is truncated to 20 chars plus a single-character ellipsis.
     const valueCell = screen.getByText(`${longValue.slice(0, 20)}…`);
@@ -101,7 +101,7 @@ describe("InspectorPanel — config value truncation affordance (GEN-UI-VISUAL-0
 
   it("does not append an ellipsis to a short value and still carries the full title", () => {
     const shortValue = "short";
-    renderWithFocus(makeWindow({ id: "w-cfg2", type: "review", cfg: { path: shortValue } }));
+    renderWithFocus(makeWindow({ id: "w-cfg2", type: "agents", cfg: { path: shortValue } }));
 
     const valueCell = screen.getByText(shortValue);
     expect(valueCell).toBeInTheDocument();

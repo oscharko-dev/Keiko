@@ -1,3 +1,4 @@
+// quick-check: guard
 // Scans every production source file under src/ (excluding __tests__ directories) and asserts
 // NO denied node:* core-module import is present. Tests are allowed to use node:fs/node:path
 // for fixture loading; production source must not (ADR-0023 D4: keiko-quality-intelligence is

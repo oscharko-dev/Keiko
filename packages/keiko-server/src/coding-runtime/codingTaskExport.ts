@@ -4,7 +4,9 @@ import {
   CODING_TASK_EXPORT_MAX_BYTES,
   CODING_TASK_EXPORT_SCHEMA,
   CODING_TASK_EXPORT_SCHEMA_VERSION,
+  isCodingTaskAutomaticMessageType,
   type CodingHistoryDetail,
+  type CodingTaskAutomaticMessageType,
   type CodingTaskExportDocument,
   type CodingTaskExportFormat,
   type CodingTaskExportMessage,
@@ -226,9 +228,16 @@ const ROLE_LABEL: Readonly<Record<CodingTaskExportMessage["role"], string>> = {
   system: "System",
 };
 
+const AUTOMATIC_AUTHOR: Readonly<Record<CodingTaskAutomaticMessageType, string>> = {
+  "keiko-continuation": "Keiko",
+  "scheduled-continuation": "Scheduled continuation",
+};
+
 function renderMarkdownMessage(message: CodingTaskExportMessage): string {
+  const author =
+    message.taskType === undefined ? ROLE_LABEL[message.role] : AUTOMATIC_AUTHOR[message.taskType];
   const heading = [
-    `## ${String(message.index)}. ${ROLE_LABEL[message.role]}`,
+    `## ${String(message.index)}. ${author}`,
     message.timestamp === undefined ? "" : ` · ${message.timestamp}`,
   ].join("");
   const run = message.runId === undefined ? "" : `Run: ${inlineCode(message.runId)}\n\n`;
@@ -287,12 +296,17 @@ function exportedMessages(
     const text = exportText(message.content);
     if (text !== message.content) redacted += 1;
     const timestamp = isoInstant(message.timestamp);
+    const taskType =
+      message.role === "user" && isCodingTaskAutomaticMessageType(message.taskType)
+        ? message.taskType
+        : undefined;
     return {
       index: position + 1,
       role: message.role,
       text,
       ...(timestamp === undefined ? {} : { timestamp }),
       ...(message.runId === undefined ? {} : { runId: message.runId }),
+      ...(taskType === undefined ? {} : { taskType }),
     };
   });
   return { messages, redacted };
@@ -309,9 +323,9 @@ function newestWithin(
   for (const message of [...messages].reverse()) {
     used += measure(message);
     if (used > budget) break;
-    kept.unshift(message);
+    kept.push(message);
   }
-  return kept;
+  return kept.reverse();
 }
 
 function distinctRunIds(messages: readonly CodingTaskExportMessage[]): readonly string[] {
@@ -383,18 +397,27 @@ function documentFor(
 export function buildCodingTaskExport(
   detail: CodingHistoryDetail,
   options: CodingTaskExportOptions,
+  readEarlier?: ExportHistoryLookup,
+  countMessages?: () => number | undefined,
 ): CodingTaskExportBuild {
   const { format } = options;
   const maxBytes = options.maxBytes ?? CODING_TASK_EXPORT_MAX_BYTES;
   const exportText = createTextExporter(detail.task.projectPath, options.redactText);
-  const all = exportedMessages(detail, exportText);
+  const all = collectExportMessages(detail, options, exportText, readEarlier);
+  const total = all.unread ? (countMessages?.() ?? all.messages.length) : all.messages.length;
+  const firstOffset = total - all.messages.length;
+  const messages = all.messages.map((message, index) => ({
+    ...message,
+    index: firstOffset + index + 1,
+  }));
+  const source = { ...detail, truncated: all.truncated };
   const text = exportedTaskText(detail.task, exportText);
-  const shell = render(format, documentFor(detail, options, text, [], all.messages.length));
-  const kept = newestWithin(all.messages, maxBytes - Buffer.byteLength(shell), (message) =>
+  const shell = render(format, documentFor(source, options, text, [], total));
+  const kept = newestWithin(messages, maxBytes - Buffer.byteLength(shell), (message) =>
     measureMessage(format, message),
   );
-  const omitted = all.messages.length - kept.length;
-  const content = render(format, documentFor(detail, options, text, kept, omitted));
+  const omitted = total - kept.length;
+  const content = render(format, documentFor(source, options, text, kept, omitted));
   const byteCount = Buffer.byteLength(content);
   if (byteCount > maxBytes) return { kind: "too-large" };
   return {
@@ -408,7 +431,7 @@ export function buildCodingTaskExport(
       content,
       messageCount: kept.length,
       byteCount,
-      truncated: detail.truncated || omitted > 0,
+      truncated: all.truncated || omitted > 0,
     },
   };
 }
@@ -424,6 +447,48 @@ export interface CodingTaskExportRequest {
   readonly requestedFormat: string | null;
   /** False when the caller holds no valid app session; the task is then never looked up. */
   readonly authenticated: boolean;
+}
+
+type ExportHistoryLookup = (before?: string) => CodingHistoryDetail | undefined;
+
+interface CollectedExport {
+  readonly messages: readonly CodingTaskExportMessage[];
+  readonly redacted: number;
+  readonly truncated: boolean;
+  readonly unread: boolean;
+}
+
+/** Reuse the history cursor and keep redacted entries. Size the actual portable representation. */
+function collectExportMessages(
+  latest: CodingHistoryDetail,
+  options: CodingTaskExportOptions,
+  exportText: (value: string) => string,
+  lookup: ExportHistoryLookup | undefined,
+): CollectedExport {
+  const pages: (readonly CodingTaskExportMessage[])[] = [];
+  let page = latest;
+  let used = 0;
+  let redacted = 0;
+  const budget = options.maxBytes ?? CODING_TASK_EXPORT_MAX_BYTES;
+  for (;;) {
+    const exported = exportedMessages(page, exportText);
+    pages.push(exported.messages);
+    redacted += exported.redacted;
+    for (const message of exported.messages) used += measureMessage(options.format, message);
+    if (lookup === undefined || page.before === undefined || used >= budget) break;
+    const earlier = lookup(page.before);
+    if (earlier === undefined || earlier.before === page.before) {
+      throw new Error("Export could not read the preceding history page.");
+    }
+    page = earlier;
+  }
+  pages.reverse();
+  return {
+    messages: pages.flat(),
+    redacted,
+    truncated: page.truncated,
+    unread: page.before !== undefined,
+  };
 }
 
 /** The requested format; absent means JSON, and an unknown word is refused rather than guessed. */
@@ -450,8 +515,9 @@ function recordRefusal(
 export function runCodingTaskExport(
   log: ServerLogSink | undefined,
   request: CodingTaskExportRequest,
-  lookup: () => CodingHistoryDetail | undefined,
+  lookup: ExportHistoryLookup,
   options: Omit<CodingTaskExportOptions, "format">,
+  countMessages?: () => number | undefined,
 ): CodingTaskExportResult {
   const format = parseExportFormat(request.requestedFormat);
   recordExport(log, "requested", {
@@ -463,7 +529,7 @@ export function runCodingTaskExport(
   try {
     const detail = lookup();
     if (detail === undefined) return recordRefusal(log, request, "unavailable", { format });
-    const built = buildCodingTaskExport(detail, { ...options, format });
+    const built = buildCodingTaskExport(detail, { ...options, format }, lookup, countMessages);
     if (built.kind === "too-large") {
       return recordRefusal(log, request, "too-large", { format, conversationId: detail.task.id });
     }

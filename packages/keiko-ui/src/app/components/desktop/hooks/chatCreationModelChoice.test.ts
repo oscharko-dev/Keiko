@@ -14,6 +14,11 @@ describe("pending Chat model choice", (): void => {
     });
   });
 
+  it("keeps a carried-over model distinct from a picked one", (): void => {
+    const choice = { kind: "explicit", modelId: "model-open", carried: true } as const;
+    expect(chatCreationModelChoiceOf(chatCreationModelConfig(choice))).toEqual(choice);
+  });
+
   it("preserves the exact explicit model reference at its persisted boundary", (): void => {
     const choice = { kind: "explicit", modelId: "local/model-original:release" } as const;
     expect(chatCreationModelChoiceOf(chatCreationModelConfig(choice))).toEqual(choice);
@@ -25,6 +30,8 @@ describe("pending Chat model choice", (): void => {
     { newChatModelSelection: "unknown" },
     { newChatModelSelection: true },
     { newChatModelSelection: "explicit" },
+    { newChatModelSelection: "carried" },
+    { newChatModelSelection: "other", newChatModelId: "model-open" },
     { newChatModelSelection: "explicit", newChatModelId: "" },
     { newChatModelSelection: "explicit", newChatModelId: "   " },
     { newChatModelSelection: "explicit", newChatModelId: "m".repeat(2_049) },

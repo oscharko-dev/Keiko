@@ -25,6 +25,7 @@ import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "./correlation.js
 import { reserveGatewaySpendForAttempt } from "./gateway-spend-budget.js";
 import { getServerLogger, startLogTimer } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { admitReranker, rerankerAnswers } from "./silent-reranker.js";
 
 export type RerankFallbackMode = "slice-topN" | "identity";
 
@@ -126,6 +127,8 @@ export interface RerankSelectionInput<T> {
   // `null` pins an observed absence; `undefined` asks the facade to capture the live generation.
   readonly gatewayConfig?: GatewayConfig | null | undefined;
   readonly correlationId?: string | undefined;
+  /** The readiness check asks a paused reranker too, and an answer ends the pause. */
+  readonly readinessCheck?: boolean | undefined;
 }
 
 export interface RerankSelection<T> {
@@ -351,6 +354,34 @@ async function requestRerankTransport(
   }
 }
 
+// Asks the reranker unless it left an earlier call unanswered a short while ago.
+async function transportUnlessSilent(
+  input: MaterializedRerankInput,
+  reranker: RerankerConfig,
+  readinessCheck: boolean,
+): Promise<SafeRerankTransportResult> {
+  if (readinessCheck) {
+    const checked = await requestRerankTransport(input, reranker);
+    if (checked.outcome?.ok === true) rerankerAnswers(input.deps, reranker);
+    return checked;
+  }
+  const admission = admitReranker(input.deps, reranker, input.signal, input.correlationId);
+  if (admission === undefined) return { thrownKind: "timeout", latencyMs: 0 };
+  const transport = await requestRerankTransport(input, reranker);
+  admission.settle(howItEnded(transport));
+  return transport;
+}
+
+function cancelledOutcome(outcome: RerankOutcome): boolean {
+  return !outcome.ok && outcome.kind === "cancelled";
+}
+
+function howItEnded(transport: SafeRerankTransportResult): "answered" | "unanswered" | "cancelled" {
+  // Without an outcome nothing was sent or learned, so a pause stays as it was.
+  if (transport.outcome === undefined || cancelledOutcome(transport.outcome)) return "cancelled";
+  return !transport.outcome.ok && transport.outcome.kind === "timeout" ? "unanswered" : "answered";
+}
+
 function withKeptCount(
   diagnostics: GroundedRerankerDiagnostics,
   keptCount: number,
@@ -398,7 +429,11 @@ async function configuredSelection<T>(
     assertEvidenceCurrent: input.assertEvidenceCurrent,
   };
   input.assertEvidenceCurrent?.();
-  const transport = await requestRerankTransport(requestInput, reranker);
+  const transport = await transportUnlessSilent(
+    requestInput,
+    reranker,
+    input.readinessCheck === true,
+  );
   input.assertEvidenceCurrent?.();
   if (transport.outcome?.ok !== true) {
     const kind = transport.outcome?.kind ?? transport.thrownKind ?? "transport";

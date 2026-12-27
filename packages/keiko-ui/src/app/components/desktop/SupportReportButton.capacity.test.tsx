@@ -83,9 +83,12 @@ it("keeps genuine worker-busy 429 separate and does not silently substitute a lo
   render(<ErrorNoticeFromError error={originalFailure()} fallback="Cannot read the file" />);
   await userEvent.click(screen.getByRole("button", { name: "Create error report" }));
   await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Please wait a minute, then retry this report.",
-    ),
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((region) => region.textContent)
+        .filter((text) => text !== ""),
+    ).toEqual(["Please wait a minute, then retry this report."]),
   );
   expect(screen.queryByRole("link", { name: "Download report" })).toBeNull();
   expect(objectUrl).not.toHaveBeenCalled();

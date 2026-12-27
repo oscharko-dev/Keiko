@@ -182,7 +182,7 @@ export function managedIdentityDriftFor(
   outcome: ManagedGitdirIdentityOutcome,
   persisted: string,
 ): ManagedIdentityDrift {
-  if (outcome.kind === "failed") throw proofFailure(outcome.cause);
+  if (outcome.kind === "failed") throw identityProofFailure(outcome.cause);
   if (outcome.kind === "unsupported") return "unsupported";
   if (outcome.kind === "unproven") return "unproven";
   if (outcome.inspection.identity === persisted) return "matches";
@@ -204,7 +204,7 @@ export function isRetiredIdentity(
 // A proof that could not run (EIO, EACCES, a vanished path) leaves here as the classified, retryable
 // IDENTITY_PROOF_FAILED with its cause — one vocabulary for every caller: a read path answers it, a
 // batch path isolates it per instance, a destructive path fails closed on it.
-function proofFailure(cause: unknown): TaskWorkspaceError {
+export function identityProofFailure(cause: unknown): TaskWorkspaceError {
   return new TaskWorkspaceError(
     "IDENTITY_PROOF_FAILED",
     "managed worktree identity proof failed",
@@ -359,10 +359,16 @@ export function inspectManagedGitdirIdentityOutcome(
   try {
     inspection = inspectManagedGitdirIdentityOrThrow(worktreePath, repositoryRoot, witness.fs);
   } catch (cause) {
+    // Files came and went beside the pointer during every attempt of the read: a build or a watcher at
+    // work. That says nothing about the worktree, so it must never mark it damaged; ask again.
+    if (
+      cause instanceof WorkspaceDescriptorReadError &&
+      cause.reason === "directory-membership-changed"
+    )
+      return { kind: "failed", cause };
     // A descriptor-safe read REFUSING a pointer — a symlink, a hard link, an oversized file, a lineage
-    // that changed under the read — is a deterministic verdict about the pointer, not an I/O failure:
-    // the identity is unproven, and retrying will not change that (#3376 review). Only a real I/O
-    // failure is `failed`.
+    // that was replaced under the read — is a deterministic verdict about the pointer, not an I/O
+    // failure: the identity is unproven, and retrying will not change that (#3376 review).
     if (cause instanceof WorkspaceDescriptorReadError) return { kind: "unproven" };
     // Same rule, reached through the port's raw errno: the descriptor-safe read rethrows anything
     // that is not a symlink loop, so an absent pointer arrives here as a plain Node error.

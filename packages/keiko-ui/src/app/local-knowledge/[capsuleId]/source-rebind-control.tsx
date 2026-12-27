@@ -19,6 +19,7 @@ import {
   type I18nTranslate,
 } from "../local-knowledge-i18n";
 import { formatError } from "../format-error";
+import { PodErrorNotice } from "../pod-error-notice";
 
 interface SourceRebindControlProps {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -206,13 +207,10 @@ export function SourceRebindControl({
             busy={busy}
             onConfirm={() => void submit(true)}
             onCancel={() => setBroad(null)}
+            returnFocus={() => inputRef.current}
             t={t}
           />
-          {error !== null ? (
-            <div role="alert" aria-live="assertive" className="lk-alert">
-              {error}
-            </div>
-          ) : null}
+          {error !== null ? <PodErrorNotice failed="reconnect" message={error} /> : null}
         </div>
       )}
     </div>

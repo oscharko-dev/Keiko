@@ -581,9 +581,9 @@ const SQL_LIST_LIMITED =
   "ORDER BY updated_at DESC, rowid DESC LIMIT ?";
 // SQLite's project index ends in rowid. A strict seek survives boundary deletion and edits
 // to unread rows, including a change to updated_at. The client sorts the full history by recency.
-const SQL_HISTORY =
-  `SELECT rowid AS position, ${SELECT_COLUMNS} FROM chats ` +
-  `WHERE project_path = ? AND ${ORDINARY_CHAT} `;
+const SQL_HISTORY_COLUMNS = `SELECT rowid AS position, ${SELECT_COLUMNS} FROM chats `;
+const SQL_HISTORY = `${SQL_HISTORY_COLUMNS}WHERE project_path = ? AND ${ORDINARY_CHAT} `;
+const SQL_HISTORY_ALL = `${SQL_HISTORY_COLUMNS}WHERE ${ORDINARY_CHAT} `;
 const SQL_HISTORY_ORDER = "ORDER BY rowid DESC LIMIT ?";
 // Epic #177 audit: grounded-ask and chat PATCH paths used a project-scan + chat-scan helper that
 // fired O(projects × chats) row fetches per request. The chat id is unique across projects (the
@@ -669,9 +669,18 @@ export function listChatsLimited(
   );
 }
 
+function historyScope(projectPath: string | undefined): {
+  readonly history: string;
+  readonly project: readonly string[];
+} {
+  return projectPath === undefined
+    ? { history: SQL_HISTORY_ALL, project: [] }
+    : { history: SQL_HISTORY, project: [projectPath] };
+}
+
 export function listChatHistory(
   db: DatabaseSync,
-  projectPath: string,
+  projectPath: string | undefined,
   limit: number,
   cursor?: number,
 ): ChatHistoryPage {
@@ -679,11 +688,12 @@ export function listChatHistory(
     throw invalidRequest("History requires a bounded positive page size.");
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0))
     throw invalidRequest("History requires a positive cursor.");
+  const { history, project } = historyScope(projectPath);
   const rows = (cursor === undefined
-    ? db.prepare(SQL_HISTORY + SQL_HISTORY_ORDER).all(projectPath, limit + 1)
+    ? db.prepare(history + SQL_HISTORY_ORDER).all(...project, limit + 1)
     : db
-        .prepare(SQL_HISTORY + "AND rowid < ? " + SQL_HISTORY_ORDER)
-        .all(projectPath, cursor, limit + 1)) as unknown as (ChatRow & { position: number })[];
+        .prepare(history + "AND rowid < ? " + SQL_HISTORY_ORDER)
+        .all(...project, cursor, limit + 1)) as unknown as (ChatRow & { position: number })[];
   const page = rows.slice(0, limit);
   const chats = page.map(rowToChat);
   const last = page.at(-1);

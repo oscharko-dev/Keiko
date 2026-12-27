@@ -24,6 +24,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { answerWithClaimNotice, messageForSelectedResponseVersion } from "../../codingTaskHandoff";
 import { useClaimNoticeText } from "../../ClaimNoticeLine";
 import { useTurnEndText } from "../../turnEndText";
+import { joinAnswerNotes, useCutAnswerText } from "../../CutAnswerNotice";
 import {
   useChatDraftUnloadGuard,
   usePrivateDraft,
@@ -504,15 +505,34 @@ function restoredHandoffText(
   return answerWithClaimNotice({ ...message, content: ending ?? message.content }, claim);
 }
 
+function firstVersionFacts(
+  reference: ChatHandoffReference | undefined,
+  turn: MessagesResponse["handoffTurn"],
+): MessagesResponse["handoffTurn"] {
+  return reference?.version === 1 ? turn : undefined;
+}
+
+/** The restored answer as the Chat shows it: its ending and its notes, or nothing to hand over. */
+function useRestoredHandoffText(
+  reference: ChatHandoffReference | undefined,
+  response: MessagesResponse | null | undefined,
+): string {
+  const message = exactHandoffMessage(reference, response);
+  const content = message?.content ?? "";
+  const turn = response?.handoffTurn;
+  const facts = firstVersionFacts(reference, turn);
+  const claim = useClaimNoticeText(facts?.claimNotice);
+  // A cut record is bound to the text, so it holds for every response version.
+  const cut = useCutAnswerText(turn?.cutAnswers, content);
+  const ending = useTurnEndText(facts?.turnEnd, content);
+  return restoredHandoffText(message, ending, joinAnswerNotes(claim, cut?.note));
+}
+
 function useRestoredChatSeed(
   reference: ChatHandoffReference | undefined,
 ): CodingWorkbenchTaskSeed | undefined {
   const { response, retry } = useChatHandoffRead(reference);
-  const message = exactHandoffMessage(reference, response);
-  const facts = reference?.version === 1 ? response?.handoffTurn : undefined;
-  const claim = useClaimNoticeText(facts?.claimNotice);
-  const ending = useTurnEndText(facts?.turnEnd, message?.content ?? "");
-  const text = restoredHandoffText(message, ending, claim);
+  const text = useRestoredHandoffText(reference, response);
   return reference === undefined
     ? undefined
     : restoredTaskSeed(reference.id, response, text, retry);

@@ -131,6 +131,13 @@ function changedPaths({ base, execute, head, root }) {
   );
 }
 
+// Named when no report holds a record of an analysed source.
+function emptyLcovReport({ makeDirectory, root, write }) {
+  makeDirectory(resolve(root, LCOV_SCOPE_DIRECTORY), { recursive: true });
+  write(resolve(root, LCOV_EMPTY_REPORT), "");
+  return [LCOV_EMPTY_REPORT];
+}
+
 function writeFilteredLcovReports({
   makeDirectory,
   properties,
@@ -152,8 +159,7 @@ function writeFilteredLcovReports({
     reports.push(target);
   }
   if (reports.length > 0) return reports;
-  write(resolve(root, LCOV_EMPTY_REPORT), "");
-  return [LCOV_EMPTY_REPORT];
+  return emptyLcovReport({ makeDirectory, root, write });
 }
 
 function reportOutcome({ githubOutput, log, outcome, write }) {

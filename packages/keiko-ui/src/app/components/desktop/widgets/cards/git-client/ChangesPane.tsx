@@ -17,7 +17,12 @@ import {
 import { Icons } from "../../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { hasRepositoryConflicts, MutationOutcome, type BranchReadFailure } from "./git-client-ui";
+import {
+  GitReadNotice,
+  hasRepositoryConflicts,
+  MutationOutcome,
+  type BranchReadFailure,
+} from "./git-client-ui";
 import { HistoryPane } from "./HistoryPane";
 import {
   CHANGES_COUNT_STYLE,
@@ -29,7 +34,6 @@ import {
   FILE_PATH_STYLE,
   fileRowStyle,
   LOADING_STATE_STYLE,
-  SECONDARY_BTN,
   stageBoxStyle,
   STAGING_SCOPE_HINT_STYLE,
   statusSquareStyle,
@@ -225,6 +229,8 @@ export function ChangesPane({
           flexDirection: "column",
           minHeight: 0,
           flex: 1,
+          // A window too low for both scrolls as a whole instead of hiding the files.
+          overflowY: "auto",
         }}
       >
         <ChangesList
@@ -274,6 +280,10 @@ export function ChangesPane({
   );
 }
 
+function listsChanges(status: GitRepositoryStatusResponse): boolean {
+  return !status.clean && status.changes.length > 0;
+}
+
 function ChangesList({
   status,
   statusLoading,
@@ -318,7 +328,7 @@ function ChangesList({
   if (unavailableState !== null) return unavailableState;
   if (status === null) return null;
 
-  const hasChanges = !status.clean && status.changes.length > 0;
+  const hasChanges = listsChanges(status);
   const hasConflicts = hasRepositoryConflicts(status);
   const stagedCount = status.changes.filter((change) => change.staged && !change.conflicted).length;
   const stagingBlocked = stagingBusy || hasConflicts;
@@ -327,7 +337,16 @@ function ChangesList({
   const hasUnstaged = status.unstagedCount > 0 || status.untrackedCount > 0;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
+    // With changes the column is never lower than what stands above the list plus the list's own
+    // minimum; the tab panel scrolls then.
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        flex: 1,
+        ...(hasChanges ? {} : { minHeight: 0 }),
+      }}
+    >
       <ChangesBanner
         message={
           headStateMessage(status, optionalT) ??
@@ -399,8 +418,8 @@ function ChangesList({
         </output>
       ) : null}
 
-      <div style={FILE_LIST_STYLE}>
-        {status.clean || status.changes.length === 0 ? (
+      <div style={hasChanges ? CHANGED_FILES_STYLE : FILE_LIST_STYLE}>
+        {!hasChanges ? (
           <div className="rv-empty">
             <p className="rv-empty-p">{t("gitClientWindow.ui.noChanges")}</p>
           </div>
@@ -427,37 +446,8 @@ function ChangesList({
   );
 }
 
-// #3653: a rejected status read used to render as a plain, dead-end error paragraph with no way
-// to retry. Extracted so `changesListUnavailableState` stays under the repo's line budget.
-function StatusErrorState({
-  timedOut,
-  statusError,
-  onRetryStatus,
-  t,
-}: {
-  readonly timedOut: boolean;
-  readonly statusError: string;
-  readonly onRetryStatus: () => void;
-  readonly t: ReturnType<typeof useOptionalWidgetTranslate>;
-}): ReactNode {
-  return (
-    <div
-      className="rv-empty"
-      style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}
-    >
-      <output role={timedOut ? undefined : "alert"} style={{ margin: 0 }}>
-        {statusError}
-      </output>
-      <button
-        type="button"
-        style={{ ...SECONDARY_BTN, alignSelf: "flex-start" }}
-        onClick={onRetryStatus}
-      >
-        {t("gitDelivery.action.retry")}
-      </button>
-    </div>
-  );
-}
+// Two rows stay in sight. `contain: size` keeps the rows out of the column's own minimum.
+const CHANGED_FILES_STYLE: CSSProperties = { ...FILE_LIST_STYLE, minHeight: 96, contain: "size" };
 
 // The icon sits on the first line of a message that wraps in the narrow Changes column.
 const BANNER_ICON_STYLE: CSSProperties = { display: "inline-flex", flexShrink: 0, marginTop: 2 };
@@ -520,13 +510,17 @@ function changesListUnavailableState(
   t: ReturnType<typeof useOptionalWidgetTranslate>,
 ): ReactNode | null {
   if (statusFailure !== null) {
+    // #3653: a failed status read always offers a way back.
     return (
-      <StatusErrorState
-        timedOut={statusFailure.timedOut}
-        statusError={statusFailure.message}
-        onRetryStatus={onRetryStatus}
-        t={t}
-      />
+      <div style={{ padding: 14 }}>
+        <GitReadNotice
+          read="gitStatus"
+          message={statusFailure.message}
+          timedOut={statusFailure.timedOut}
+          busy={statusFailure.busy}
+          onRetry={onRetryStatus}
+        />
+      </div>
     );
   }
   if (statusLoading && status === null) {

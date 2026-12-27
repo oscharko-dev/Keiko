@@ -16,6 +16,7 @@ import {
   ERROR_CODES,
   GatewayError,
   GatewayToolCatalogError,
+  TimeoutError,
 } from "@oscharko-dev/keiko-model-gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ServerLogSink } from "./observability/index.js";
@@ -63,7 +64,7 @@ function dispatchReason(error: CatalogDispatchFault): ChatToolTurnEndReason {
 function gatewayReason(error: GatewayError): ChatToolTurnEndReason {
   if (error.code === ERROR_CODES.OUTPUT_EXHAUSTED) return "output-exhausted";
   if (error.code === ERROR_CODES.CONTEXT_OVERFLOW) return "context-overflow";
-  return error.code === ERROR_CODES.TIMEOUT ? "deadline" : "model-failure";
+  return error instanceof TimeoutError ? "deadline" : "model-failure";
 }
 // A human stop stays a cancellation, and a caller attempt/cap refusal keeps its own nonretryable
 // 403 contract (AGENTS.md §8): neither is a turn that merely ran out of room.

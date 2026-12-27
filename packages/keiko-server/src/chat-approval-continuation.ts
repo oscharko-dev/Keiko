@@ -8,9 +8,11 @@ import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionR
 import { isCurrentJiraChatWriteApproval } from "./atlassian/jiraChatWriteApproval.js";
 import { sameWriteAction } from "./atlassian/chatWriteApprovalState.js";
 import {
+  admitsChatReviewCaller,
   continuations,
   entriesFor,
   recordContinuation,
+  recordResumedReview,
   recordStopRequest,
   validateChatApprovalContinuation,
   type Continuation,
@@ -149,6 +151,7 @@ class ApprovalContinuation implements ChatApprovalContinuation {
     this.controller.signal.removeEventListener("abort", this.releaseTimers);
     const entry = this.entry;
     if (entry?.message.canonicalTurnRef === undefined) return;
+    for (const decider of entry.deciders?.values() ?? []) decider.release();
     const entries = continuations.get(this.deps.store);
     if (entries?.get(entry.message.canonicalTurnRef) === entry)
       entries.delete(entry.message.canonicalTurnRef);
@@ -204,9 +207,9 @@ function cancellationIdentity(
 /**
  * Stop targets one existing admitted worker; stale identities cannot cancel another turn. Every
  * authenticated caller receives the same closed answer shape with HTTP 200: `cancelled` is true
- * only when this caller's own session owned the worker and it was still running. An unknown chat,
- * an absent or settled turn and another session's turn are indistinguishable, so Stop is no
- * existence oracle. A missing or invalid session keeps the existence-concealing 404.
+ * only when this caller may steer the worker (`admitsChatReviewCaller`) and it was still running.
+ * An unknown chat, an absent or settled turn and a turn another connected session owns are
+ * indistinguishable, so Stop is no existence oracle. A missing or invalid session keeps the existence-concealing 404.
  */
 export async function handleCancelDesktopChat(
   ctx: RouteContext,
@@ -222,28 +225,35 @@ export async function handleCancelDesktopChat(
   const session = resolveAppSessionReadAuthority(deps, ctx.req);
   if (session === undefined)
     return { status: 404, body: errorBody("NOT_FOUND", "Chat turn not found.") };
-  const cancelled = cancelOwnedEntry(deps, session.sessionId, identity);
+  const cancelled = cancelOwnedEntry(deps, session, identity);
   recordStopRequest(
     ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
     identity.canonicalTurnRef,
     cancelled,
+    session.sessionId,
   );
   return { status: 200, body: { cancelled } };
 }
 function cancelOwnedEntry(
   deps: UiHandlerDeps,
-  sessionId: string,
+  session: Parameters<typeof admitsChatReviewCaller>[1],
   identity: { readonly chatId: string; readonly canonicalTurnRef: string },
 ): boolean {
   const entry = continuations.get(deps.store)?.get(identity.canonicalTurnRef);
-  if (entry?.message.chatId !== identity.chatId || entry.sessionId !== sessionId) return false;
-  return cancelEntry(deps, entry);
+  if (entry?.message.chatId !== identity.chatId || !admitsChatReviewCaller(entry, session))
+    return false;
+  return cancelEntry(deps, entry, session);
 }
-function cancelEntry(deps: UiHandlerDeps, entry: Continuation): boolean {
+function cancelEntry(
+  deps: UiHandlerDeps,
+  entry: Continuation,
+  caller: Parameters<typeof admitsChatReviewCaller>[1],
+): boolean {
   const active =
     deps.store.findMessageById(entry.message.id)?.turnState === "pending" &&
     !entry.controller.signal.aborted;
   if (active) {
+    recordResumedReview(entry, caller);
     entry.controller.abort("human stopped Chat turn");
     recordContinuation(entry, "cancelled");
   }

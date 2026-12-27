@@ -5,7 +5,7 @@
   "sourceFiles": [
     {
       "path": "design-system/keiko-ai.css",
-      "sha256": "182e1bf6a116ae9f2cc94006214a64d3c0b710b495090bd13bc72adc8dd9c2da"
+      "sha256": "ad5f3b05d831e195c37af2cccecf30b8170e88267896522209cb174e1a02bbfe"
     },
     {
       "path": "design-system/keiko-data.css",
@@ -21,11 +21,11 @@
     },
     {
       "path": "design-system/keiko-inputs.css",
-      "sha256": "1051fad455b2a230e130054e6e36bc6f06a8600799a71139bba3a17b13a81408"
+      "sha256": "740fc433aeb501e4028632d3a3464955c6d0301924341f8a5e9b5492da506629"
     },
     {
       "path": "design-system/keiko-nav.css",
-      "sha256": "a84751a5e33b29484e57914c3d13bb9c165e9ea8bf2c2a5192bbb2e6db8be71b"
+      "sha256": "00d067ece7d3b8707f920d18954b6851ea4d69ab1098e6bd70dd45349c8e99c4"
     },
     {
       "path": "design-system/keiko-semantic-tokens.css",
@@ -33,7 +33,7 @@
     },
     {
       "path": "design-system/keiko-tokens.css",
-      "sha256": "ebb2520ea5c85953b5dca237026e917330884b0e4639f68e93f8d82608a1681d"
+      "sha256": "2828e1262d313f177c6fcc1560823b44a05b3f2e305a161be72a4c1a1de3660b"
     },
     {
       "path": "design-system/product-token-bindings.json",
@@ -45,7 +45,7 @@
     },
     {
       "path": "docs/design-system/evidence/1300/browser/capture.mjs",
-      "sha256": "bdd1d8bfe8c3e65b2f0707b6ffbd2e9a5d2605d43a14d24b4916292d2ac7f564"
+      "sha256": "5412a91556c28d394f5cb30a7ca2ea481784b25998a0e434261a53f67e9bf242"
     },
     {
       "path": "docs/design-system/evidence/1300/component-fixture-data.json",
@@ -65,7 +65,7 @@
     },
     {
       "path": "package-lock.json",
-      "sha256": "97576ba94fbfa15b0cf2f9e7ee1bc602b3cb49164a6daf355bc327ccd780b4b3"
+      "sha256": "14e2927a5c55aa1f06f5e0a75b2a96e978fd294dbb50723836dc8125579cef01"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17"
+      "sha256": "8cec770e2d10c00e1fd3971598844bc6aece42e4f89b23e72fe6bcd3e9664aec"
     },
     {
       "path": "packages/keiko-ui/src/app/memoriaviva/components/MemoryEnablementControl.module.css",
@@ -132,20 +132,20 @@
       "sha256": "def885e0621a21a7d998dbedce5c5994c5391a3c8a0c1d1fb4070502d1ff0d7f"
     }
   ],
-  "postCssSha256": "d52ececafab284bdd30038631838e2bcfa3351006cd85ceb307424ea711393fe",
+  "postCssSha256": "a78d1b090270f24ac6847e61e97686b5180db311b959540c862bbb5fe903d144",
   "referenceFiles": [
     "keiko-tokens.css",
     "keiko-semantic-tokens.css",
     "keiko-editor-tokens.css"
   ],
   "referenceFileSha256": {
-    "keiko-tokens.css": "ebb2520ea5c85953b5dca237026e917330884b0e4639f68e93f8d82608a1681d",
+    "keiko-tokens.css": "2828e1262d313f177c6fcc1560823b44a05b3f2e305a161be72a4c1a1de3660b",
     "keiko-semantic-tokens.css": "aaa597a1d3d28309de222ead883f6a83f05d4ae66747e2d474663c718e3fd845",
     "keiko-editor-tokens.css": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
   },
   "run": {
-    "generatedAt": "2026-12-18T18:17:51.617Z",
-    "repoHeadSha": "87173312e8f86477d253f0b375c2f7b9306210ac"
+    "generatedAt": "2026-12-26T22:17:40.003Z",
+    "repoHeadSha": "7ed398cd4db7b1cb0d98dd09248408771c4662a2"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
@@ -667,7 +667,7 @@
       "mode": "dark",
       "title": "Editor Theme · Keiko Design System",
       "theme": "dark",
-      "textLen": 9235
+      "textLen": 8827
     },
     {
       "file": "ref-editor-theme-light.png",
@@ -675,7 +675,7 @@
       "mode": "light",
       "title": "Editor Theme · Keiko Design System",
       "theme": "light",
-      "textLen": 9235
+      "textLen": 8827
     },
     {
       "file": "ref-editor-chrome-dark.png",
@@ -683,7 +683,7 @@
       "mode": "dark",
       "title": "Editor · Chrome & Tabs · Keiko Design System",
       "theme": "dark",
-      "textLen": 6733
+      "textLen": 6991
     },
     {
       "file": "ref-editor-chrome-light.png",
@@ -691,7 +691,7 @@
       "mode": "light",
       "title": "Editor · Chrome & Tabs · Keiko Design System",
       "theme": "light",
-      "textLen": 6733
+      "textLen": 6991
     },
     {
       "file": "ref-editor-gutter-dark.png",
@@ -699,7 +699,7 @@
       "mode": "dark",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "dark",
-      "textLen": 6812
+      "textLen": 6825
     },
     {
       "file": "ref-editor-gutter-light.png",
@@ -707,7 +707,7 @@
       "mode": "light",
       "title": "Editor · Gutter · Keiko Design System",
       "theme": "light",
-      "textLen": 6812
+      "textLen": 6825
     },
     {
       "file": "ref-editor-navigation-dark.png",
@@ -715,7 +715,7 @@
       "mode": "dark",
       "title": "Editor · Navigation & Search · Keiko Design System",
       "theme": "dark",
-      "textLen": 5748
+      "textLen": 5789
     },
     {
       "file": "ref-editor-navigation-light.png",
@@ -723,7 +723,7 @@
       "mode": "light",
       "title": "Editor · Navigation & Search · Keiko Design System",
       "theme": "light",
-      "textLen": 5748
+      "textLen": 5789
     },
     {
       "file": "ref-editor-panels-dark.png",
@@ -731,7 +731,7 @@
       "mode": "dark",
       "title": "Editor · Tool Windows · Keiko Design System",
       "theme": "dark",
-      "textLen": 5498
+      "textLen": 5180
     },
     {
       "file": "ref-editor-panels-light.png",
@@ -739,7 +739,7 @@
       "mode": "light",
       "title": "Editor · Tool Windows · Keiko Design System",
       "theme": "light",
-      "textLen": 5498
+      "textLen": 5180
     },
     {
       "file": "ref-editor-markdown-dark.png",
@@ -747,7 +747,7 @@
       "mode": "dark",
       "title": "Editor · Markdown Views · Keiko Design System",
       "theme": "dark",
-      "textLen": 6111
+      "textLen": 5145
     },
     {
       "file": "ref-editor-markdown-light.png",
@@ -755,7 +755,7 @@
       "mode": "light",
       "title": "Editor · Markdown Views · Keiko Design System",
       "theme": "light",
-      "textLen": 6111
+      "textLen": 5145
     },
     {
       "file": "ref-editor-agent-dark.png",
@@ -763,7 +763,7 @@
       "mode": "dark",
       "title": "Editor · Agent in Editor · Keiko Design System",
       "theme": "dark",
-      "textLen": 6522
+      "textLen": 6330
     },
     {
       "file": "ref-editor-agent-light.png",
@@ -771,7 +771,7 @@
       "mode": "light",
       "title": "Editor · Agent in Editor · Keiko Design System",
       "theme": "light",
-      "textLen": 6522
+      "textLen": 6330
     }
   ],
   "runningEditorEvidence": {

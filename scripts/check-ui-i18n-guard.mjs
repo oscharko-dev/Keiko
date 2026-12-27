@@ -61,6 +61,8 @@ const I18N_USAGE_APIS = [
   // Files and Editor share the existing feature-scoped EN/DE Files catalog.
   { name: "useFilesWidgetTranslate", pattern: /\buseFilesWidgetTranslate\s*\(/ },
   { name: "FilesWidgetTranslate-type", pattern: /\bFilesWidgetTranslate\b/ },
+  // The shared file display has its own matching-key EN/DE catalog (files/file-text.*).
+  { name: "useFileText", pattern: /\buseFileText\s*\(/ },
   { name: "translateFilesWidget", pattern: /\btranslateFilesWidget\s*\(/ },
 ];
 const I18N_USAGE_PATTERNS = I18N_USAGE_APIS.map((api) => api.pattern);

@@ -26,6 +26,7 @@ import {
 } from "./install-layout.js";
 import type { CliIo } from "./runner.js";
 import { createCliSecurityLogSink, type CliSecurityLogSinkFactory } from "./security-log.js";
+import { safeForTerminal } from "./terminal-text.js";
 
 // `keiko audit local-state` — the at-rest self-verification the local-at-rest contract
 // (docs/local-runtime-state-contract.md) names as its compensating control, reachable from a real
@@ -239,21 +240,6 @@ export function parseAuditArgs(argv: readonly string[]): ParsedArgs {
   if (argv[0] === "--help" || argv[0] === "-h") return { kind: "help" };
   if (argv[0] !== "local-state") return { kind: "usage" };
   return parseLocalStateFlags(argv.slice(1));
-}
-
-/** Findings carry filesystem-derived names. A crafted artifact name containing a newline or an
- * ANSI escape could otherwise forge report lines or repaint the verdict in the operator's terminal
- * (review finding on #3159). Control characters are escaped, never passed through. */
-function safeForTerminal(text: string): string {
-  let out = "";
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
-    // C0, DEL and C1: newline and carriage return would forge report lines, ESC would let a
-    // crafted artifact name repaint the verdict in the operator's terminal.
-    const isControl = code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f);
-    out += isControl ? String.raw`\x` + code.toString(16).padStart(2, "0") : ch;
-  }
-  return out;
 }
 
 function renderReport(result: AuditResult, io: CliIo): void {

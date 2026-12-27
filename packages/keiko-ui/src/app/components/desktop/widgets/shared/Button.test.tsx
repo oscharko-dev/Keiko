@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { parse, Rule } from "postcss";
 import { describe, expect, it, vi } from "vitest";
 
 import { Button } from "./Button";
@@ -57,5 +60,42 @@ describe("Button", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  // Red says that something failed or is about to be lost; a delete at rest or switched off is neither.
+  it("shows the quiet delete in red only under the pointer or with keyboard focus", () => {
+    const red: string[] = [];
+    parse(readFileSync(join(import.meta.dirname, "Button.module.css"), "utf8")).walkDecls(
+      /./,
+      (declaration) => {
+        const rule = declaration.parent;
+        if (rule instanceof Rule && declaration.value.includes("--feedback-danger"))
+          red.push(...rule.selectors.filter((selector) => selector.includes("quiet-destructive")));
+      },
+    );
+    expect(new Set(red)).toEqual(
+      new Set([
+        '.cmpButton_quiet-destructive:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"])',
+      ]),
+    );
+    const off: Record<string, string> = {};
+    parse(readFileSync(join(import.meta.dirname, "Button.module.css"), "utf8")).walkRules(
+      (rule) => {
+        if (rule.selector === '.cmpButton_quiet-destructive:is(:disabled, [aria-disabled="true"])')
+          rule.walkDecls((declaration) => {
+            off[declaration.prop] = declaration.value;
+          });
+      },
+    );
+    expect(off).toEqual({
+      "border-style": "dashed",
+      background: "var(--surface-inset)",
+      color: "var(--text-secondary)",
+      opacity: "1",
+    });
+    render(<Button variant="quiet-destructive">Delete</Button>);
+    expect(screen.getByRole("button", { name: "Delete" }).className).toMatch(
+      /cmpButton_quiet-destructive/,
+    );
   });
 });

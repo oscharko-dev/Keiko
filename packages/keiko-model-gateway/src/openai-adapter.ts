@@ -1,4 +1,6 @@
+import { noteReasoningRejection } from "./reasoning-fold.js";
 import type { GatewayCallRequest } from "./gateway.js";
+import { abortError, requestSignal } from "./caller-abort.js";
 import { physicalSendRequest, SendHeldError } from "./gateway-physical-send.js";
 import type { ContentRedactionPolicy } from "@oscharko-dev/keiko-contracts";
 import {
@@ -23,6 +25,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   AuthenticationError,
+  CallerDeadlineError,
   CancelledError,
   ContextOverflowError,
   ERROR_CODES,
@@ -33,6 +36,7 @@ import {
   ProviderEmptyAnswerError,
   ProviderError,
   ProviderOutputExhaustedError,
+  ProviderResponseInvalidError,
   RateLimitError,
   TimeoutError,
   TransportError,
@@ -60,13 +64,16 @@ import {
 } from "./http.js";
 import {
   createGatewayToolCatalogBridge,
+  GatewayToolCatalogError,
   retainMeasuredCatalogFailureUsage,
   type GatewayToolCatalogBridge,
 } from "./toolCatalogBridge.js";
+import { retainHandBack } from "./toolCallHandBack.js";
 import {
   bindNormalizedToolCalls,
   carriedReasoning,
   normalizeChatResponse,
+  normalizeForHandBack,
   normalizedFinishReason,
   normalizedTokenUsage,
   partialUsageFromAnswer,
@@ -76,7 +83,12 @@ import {
   reportedPartialTokenUsage,
   textFromContent,
 } from "./normalize.js";
-import { redact, redactContent, redactSecretLiterals } from "@oscharko-dev/keiko-security";
+import {
+  distinctiveSecrets,
+  redact,
+  redactContent,
+  redactSecretLiterals,
+} from "@oscharko-dev/keiko-security";
 import {
   CODE_REDACTION_REVISION,
   createStreamingRedactor,
@@ -87,8 +99,11 @@ import {
   providerOutputTokenLimit,
   rejectsOutputTokenField,
   rejectsReasoningEffortParameter,
+  rejectsSamplingField,
   requiresNoReasoningWithTools,
+  SAMPLING_FIELDS,
   type OutputTokenField,
+  type SamplingField,
 } from "./output-token-limit.js";
 import {
   countGatewayPromptTokens,
@@ -175,6 +190,18 @@ const CHAT_REQUEST_DISPATCH_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["none", "minimal", "low", "medium", "high", "xhigh"],
     },
+    // Sampling fields left out because the deployment refused them before; absent when none.
+    omittedSamplingFieldCount: { type: "integer", dataClass: "count", required: false },
+    // What became of a preference the server only asked for (`reasoningPreference`): `sent`;
+    // `held-back` ("low" for a deployment not yet seen reasoning); `omitted` (the provider rejected
+    // the value); `overridden` (an explicit effort or the tool-calling rule decided). Absent when
+    // the request preferred nothing.
+    reasoningPreference: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["sent", "held-back", "omitted", "overridden"],
+    },
   },
   causal: "correlation",
   lifecycle: "start",
@@ -195,7 +222,8 @@ const CHAT_REQUEST_COMPATIBILITY_RETRY_OPERATION = defineActivityLogOperation({
     endpointDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     modelId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 256 },
     // The field the retry left out: the optional stream fields, or the output-token field the
-    // deployment rejected in favour of the other one (#3639), or the preferred-off reasoning effort.
+    // deployment rejected in favour of the other one (#3639), or the preferred-off reasoning effort,
+    // or a sampling field the deployment does not support.
     omittedField: {
       type: "string",
       dataClass: "closed-enum",
@@ -206,6 +234,8 @@ const CHAT_REQUEST_COMPATIBILITY_RETRY_OPERATION = defineActivityLogOperation({
         "max_tokens",
         "max_completion_tokens",
         "reasoning_effort",
+        "temperature",
+        "top_p",
       ],
     },
   },
@@ -329,6 +359,27 @@ let reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
 // keep the omission even when the shared memo was not (or could not be) written.
 const reasoningDroppedRequests = new WeakSet();
 
+// Deployments that refused a sampling field (a GPT-5 class model takes no `temperature: 0`), keyed by
+// endpoint URL, model id, reasoning level sent (some models refuse the field only while they reason)
+// and field.
+let samplingOmittedEndpoints = new WeakMap<object, Set<string>>();
+
+function samplingMemoKey(
+  url: string,
+  config: ModelProviderConfig,
+  request: ProviderGatewayRequest,
+  field: SamplingField,
+): string {
+  const effort = reasoningEffortField(request, config).reasoning_effort ?? "default";
+  return `${reasoningEndpointKey(url, config.modelId)}\n${effort}\n${field}`;
+}
+
+function sentSamplingFields(request: GatewayRequest): readonly SamplingField[] {
+  return SAMPLING_FIELDS.filter(
+    (field) => (field === "temperature" ? request.temperature : request.topP) !== undefined,
+  );
+}
+
 function reasoningEndpointKey(url: string, modelId: string): string {
   return `${url}\n${modelId}`;
 }
@@ -374,6 +425,7 @@ function forgetReasoningOmitted(scope: object, key: string): void {
 }
 
 export function resetChatCompatibilityMemoForTests(): void {
+  samplingOmittedEndpoints = new WeakMap<object, Set<string>>();
   reasoningOmittedEndpoints = new WeakMap<object, Set<string>>();
   reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
   chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibilityMemo>>();
@@ -551,7 +603,12 @@ interface ChatDispatchFields {
   // #3640: the reasoning effort actually sent, once reasoningEffortField's tool-calling override
   // is applied — never simply request.reasoningEffort, which can silently disagree with the wire.
   readonly reasoningEffort?: DispatchedReasoningEffort;
+  // Sampling fields the caller asked for and the deployment had refused, so they were not sent.
+  readonly omittedSamplingFieldCount?: number;
+  readonly reasoningPreference?: ReasoningPreferenceOutcome;
 }
+
+type ReasoningPreferenceOutcome = "sent" | "held-back" | "omitted" | "overridden";
 
 // `info`, not `debug`: a line that only appears once the operator has already reproduced the hang
 // under a raised threshold is not evidence of the hang.
@@ -585,6 +642,12 @@ function dispatchedMaxOutputTokens(
   return limit.max_tokens ?? limit.max_completion_tokens;
 }
 
+function omittedSamplingField(
+  count: number,
+): Pick<ChatDispatchFields, "omittedSamplingFieldCount"> {
+  return count === 0 ? {} : { omittedSamplingFieldCount: count };
+}
+
 function chatDispatchFields(
   shape: LateSendShape,
   request: ProviderGatewayRequest,
@@ -605,16 +668,21 @@ function chatDispatchFields(
     toolCount: request.tools?.length ?? 0,
     ...(bounds === undefined ? {} : { readBudgetMs: bounds.budgetMs }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
-    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    ...omittedSamplingField(shape.omittedSampling),
+    ...reasoningDispatchFields(shape, reasoningEffort),
   };
 }
 
-function cancellationWasDeadline(signal: AbortSignal | undefined): boolean {
-  return (
-    signal?.aborted === true &&
-    signal.reason instanceof DOMException &&
-    signal.reason.name === "TimeoutError"
-  );
+function reasoningDispatchFields(
+  shape: LateSendShape,
+  reasoningEffort: DispatchedReasoningEffort | undefined,
+): Pick<ChatDispatchFields, "reasoningEffort" | "reasoningPreference"> {
+  return {
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    ...(shape.reasoningPreference === undefined
+      ? {}
+      : { reasoningPreference: shape.reasoningPreference }),
+  };
 }
 
 function requestAbortError(
@@ -624,9 +692,14 @@ function requestAbortError(
   phase = "",
 ): CancelledError | TimeoutError {
   const suffix = phase.length === 0 ? "" : ` ${phase}`;
-  return cancellationWasDeadline(signal)
-    ? new TimeoutError(`request for '${modelId}' timed out${suffix}`, secrets)
-    : new CancelledError(`request for '${modelId}' cancelled${suffix}`, secrets);
+  return abortError(
+    signal,
+    {
+      timedOut: `request for '${modelId}' timed out${suffix}`,
+      cancelled: `request for '${modelId}' cancelled${suffix}`,
+    },
+    secrets,
+  );
 }
 
 interface ChatRequestBody {
@@ -717,11 +790,9 @@ function requestDeadline(
   bounds: StreamReadBounds | undefined,
   cancel: AbortSignal | undefined,
 ): RequestDeadline {
-  const withCancel = (signals: readonly AbortSignal[]): AbortSignal =>
-    AbortSignal.any(cancel === undefined ? [...signals] : [...signals, cancel]);
   if (bounds === undefined) {
     return {
-      signal: withCancel([AbortSignal.timeout(timeoutMs)]),
+      signal: requestSignal([AbortSignal.timeout(timeoutMs)], cancel),
       responseStarted: noop,
       dispose: noop,
     };
@@ -729,7 +800,7 @@ function requestDeadline(
   const start = timedAbort(bounds.silenceMs, "the provider did not start its response in time");
   const budget = timedAbort(bounds.budgetMs, "the provider response outlasted its budget");
   return {
-    signal: withCancel([start.signal, budget.signal]),
+    signal: requestSignal([start.signal, budget.signal], cancel),
     responseStarted: start.dispose,
     dispose: (): void => {
       start.dispose();
@@ -838,13 +909,10 @@ function buildBody(request: ProviderGatewayRequest, config: ModelProviderConfig)
   assertValidGatewaySamplingParameters(request);
   return {
     model: request.modelId,
+    // The gateway has removed every echo it could not prove, so reasoning that is still here is sent,
+    // also to a deployment without a setting that only showed by a rejection that it wants it back.
     messages: request.messages.map((message) =>
-      openAiCompatiblePromptMessage(
-        message,
-        config.reasoningHistoryField,
-        config.reasoningContinuation === "required-with-tools" ||
-          config.reasoningHistory !== undefined,
-      ),
+      openAiCompatiblePromptMessage(message, config.reasoningHistoryField),
     ),
     ...toolsField(request.tools),
     ...responseFormatField(request),
@@ -1137,26 +1205,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // retrying the identical response can never succeed.
 export class ResponseRedactionError extends MalformedToolCallError {}
 
-// A provider answer the gateway cannot use and that no retry can change: the response exceeded the
-// body size limit, or a complete SSE frame was not JSON. The provider answered (HTTP 200), so this is
-// neither a transport cut (TransportError, retried for the whole outage window) nor an outage; the
-// identical request produces the identical oversized or unparseable answer. Not retried by the
-// gateway, and the coding sidecar answers it as a final rejection instead of a stream interruption.
-// `reason` is the closed validation class, never provider text.
-export class ProviderResponseInvalidError extends ProviderError {
-  override readonly retryable = false;
-  readonly reason: GatewayResponseBodyValidationError["validation"];
-
-  constructor(
-    modelId: string,
-    reason: GatewayResponseBodyValidationError["validation"],
-    secrets: readonly string[] = [],
-  ) {
-    super(`provider response for '${modelId}' was unusable (${reason})`, 200, secrets);
-    this.reason = reason;
-  }
-}
-
 // KEIKO-0778 sibling (see qualityIntelligence/redaction.ts and promptEnhancement/redaction.ts,
 // which already fix the identical defect for their own deepRedact): without a ceiling, a
 // pathologically deep tool-call-arguments or JSON-mode structured-output payload drives this
@@ -1263,11 +1311,16 @@ function redactToolCall(
   exactContent: ValueScrub,
   isExactContentTool: (alias: string) => boolean,
   policy: ContentRedactionPolicy,
+  offered: ReadonlySet<string>,
 ): NormalizedToolCall {
-  const name = redact(call.name, secrets);
+  // The name of an offered tool is Keiko's own: rewritten, the call would match no tool.
+  const name = offered.has(call.name) ? call.name : redact(call.name, secrets);
   const scrub = toolArgumentScrub(name, secrets, exactContent, isExactContentTool, policy);
   return {
     ...call,
+    // The provider's id pairs a call with its result. A real credential in it is still marked, which
+    // every later check refuses; a key that is one of Keiko's words leaves the id usable.
+    id: redact(call.id, distinctiveSecrets(secrets)),
     name,
     arguments: redactUnknown(call.arguments, scrub) as Record<string, unknown>,
   };
@@ -1281,16 +1334,18 @@ interface RedactedResponse {
 function redactResponse(
   response: NormalizedResponse,
   secrets: readonly string[],
-  isExactContentTool: (alias: string) => boolean,
+  catalog: GatewayToolCatalogBridge,
   policy: ContentRedactionPolicy,
   requiredReasoning: boolean,
 ): RedactedResponse {
   const exactContent = literalScrub(secrets);
+  const offered = new Set(catalog.tools.map((tool) => tool.name));
+  const { isExactContentTool } = catalog;
   const redacted: NormalizedResponse = {
     ...response,
     content: redactContent(response.content, policy, secrets),
     toolCalls: response.toolCalls.map((call) =>
-      redactToolCall(call, secrets, exactContent, isExactContentTool, policy),
+      redactToolCall(call, secrets, exactContent, isExactContentTool, policy, offered),
     ),
     structuredOutput: redactRecord(response.structuredOutput, secrets, policy),
     ...(response.reasoning === undefined
@@ -1306,7 +1361,9 @@ function redactResponse(
 
 /** Opaque provider continuation may pass the credential floor only byte for byte. */
 function preserveRequiredReasoning(text: string, secrets: readonly string[]): string {
-  if (redactContent(text, "preserve", secrets) !== text)
+  // It goes back to the model byte for byte; a key that is an everyday word of Keiko's own
+  // ("local") must not end the turn, a real key still does.
+  if (redactContent(text, "preserve", distinctiveSecrets(secrets)) !== text)
     throw new ResponseRedactionError(
       "Required model continuation state failed the credential floor.",
       secrets,
@@ -1335,21 +1392,47 @@ function bindCatalogResponse(
   const { reportedUsage, policy } = options;
   try {
     catalog.assertNativeTransport(response);
-    const redacted = redactResponse(
-      response,
-      secrets,
-      catalog.isExactContentTool,
-      policy,
-      options.requiredReasoning,
-    );
+    const redacted = redactResponse(response, secrets, catalog, policy, options.requiredReasoning);
     if (redacted.toolArgumentsRedacted > 0) {
       onToolArgumentsRedacted(redacted.toolArgumentsRedacted, response.toolCalls.length);
     }
     return bindNormalizedToolCalls(redacted.response, catalog.bindCalls);
   } catch (error) {
     if (reportedUsage !== undefined) retainMeasuredCatalogFailureUsage(error, reportedUsage);
+    if (error instanceof GatewayToolCatalogError)
+      retainHandBack(error, () => handBackResponse(response, secrets, catalog, options));
     throw error;
   }
+}
+
+function normalizedOrHandedBack(
+  normalize: () => NormalizedResponse,
+  handBack: () => NormalizedResponse | undefined,
+): NormalizedResponse {
+  try {
+    return normalize();
+  } catch (error) {
+    retainHandBack(error, handBack);
+    throw error;
+  }
+}
+
+/** The answer for a runtime that answers the model's mistaken calls itself, redacted as ever. */
+function handBackResponse(
+  response: NormalizedResponse,
+  secrets: readonly string[],
+  catalog: GatewayToolCatalogBridge,
+  options: { readonly policy: ContentRedactionPolicy; readonly requiredReasoning: boolean },
+): NormalizedResponse | undefined {
+  const redacted = redactResponse(
+    response,
+    secrets,
+    catalog,
+    options.policy,
+    options.requiredReasoning,
+  ).response;
+  const toolCalls = catalog.handBackCalls(redacted.toolCalls, secrets);
+  return toolCalls === undefined ? undefined : { ...redacted, toolCalls };
 }
 
 function assertUsableAssistantResponse(
@@ -1654,13 +1737,15 @@ function mapProviderFailure(
   const reported = streamed
     ? `reported status ${String(status)} mid-stream`
     : `returned HTTP ${String(status)}`;
-  throw new ProviderError(
+  const failure = new ProviderError(
     `provider ${reported} for '${modelId}'`,
     status,
     secrets,
     retryAfter,
     retryAfterHeader,
   );
+  noteReasoningRejection(failure, payload);
+  throw failure;
 }
 
 // A failure the provider, or a proxy such as LiteLLM, writes into a stream it has already started:
@@ -1717,12 +1802,29 @@ function streamedFailureStatus(chunk: unknown, error: Record<string, unknown>): 
   );
 }
 
+interface WireRequest {
+  readonly request: ProviderGatewayRequest;
+  /** How many sampling fields were left out because the deployment refused them before. */
+  readonly omittedSampling: number;
+  /** What became of the caller's reasoning preference, decided on the request as it came in. */
+  readonly reasoningPreference: ReasoningPreferenceOutcome | undefined;
+}
+
+interface PreparedCall {
+  readonly secrets: readonly string[];
+  readonly start: number;
+  readonly catalog: GatewayToolCatalogBridge;
+  readonly toolRequest: GatewayCallRequest & Pick<ProviderGatewayRequest, "tools">;
+}
+
 interface LateSendShape {
+  readonly omittedSampling: number;
   readonly config: ModelProviderConfig;
   readonly url: string;
   readonly stream: boolean;
   readonly includeUsage: boolean;
   readonly readBounds: ReturnType<typeof dispatchedReadBounds>;
+  readonly reasoningPreference: ReasoningPreferenceOutcome | undefined;
 }
 
 interface LateSend {
@@ -1978,8 +2080,11 @@ function recordDataEvent(report: StreamReport): void {
 
 type StreamReadOutcome = "completed" | "whole-body" | "stalled" | "failed";
 
+// Only the provider's own silence is a stall; a caller that stopped waiting proves nothing about it.
 function streamReadOutcome(error: unknown): StreamReadOutcome {
-  return error instanceof TimeoutError ? "stalled" : "failed";
+  return error instanceof TimeoutError && !(error instanceof CallerDeadlineError)
+    ? "stalled"
+    : "failed";
 }
 
 // What one streamed read needs from its call.
@@ -2088,7 +2193,9 @@ function streamTextLanes(read: StreamRead, report: StreamReport): StreamTextLane
         : project,
       read.secrets,
     ),
-    content: createStreamingRedactor(project, read.secrets),
+    content: createStreamingRedactor(project, read.secrets, {
+      releaseProse: contentPolicy(read.request) === "preserve",
+    }),
   };
   return lanes;
 }
@@ -2119,10 +2226,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     );
   }
 
-  call = async (
-    request: GatewayCallRequest,
-    config: ModelProviderConfig,
-  ): Promise<NormalizedResponse> => {
+  // What both chat paths settle before anything is sent. The sends and the read share one tool
+  // request: what a retry drops is remembered per request object.
+  private preparedCall(request: GatewayCallRequest, config: ModelProviderConfig): PreparedCall {
     const secrets = [
       config.apiKey,
       config.baseUrl,
@@ -2138,10 +2244,15 @@ export class OpenAiAdapter implements ProviderAdapter {
     }
     const start = this.now();
     const catalog = this.toolCatalog(request);
-    const toolRequest = {
-      ...request,
-      tools: catalog.tools.length === 0 ? undefined : catalog.tools,
-    };
+    const tools = catalog.tools.length === 0 ? undefined : catalog.tools;
+    return { secrets, start, catalog, toolRequest: { ...request, tools } };
+  }
+
+  call = async (
+    request: GatewayCallRequest,
+    config: ModelProviderConfig,
+  ): Promise<NormalizedResponse> => {
+    const { secrets, start, catalog, toolRequest } = this.preparedCall(request, config);
     const dispatched = await this.dispatchWithReasoningFallback(toolRequest, config, () =>
       this.dispatchWithOutputTokenFallback(toolRequest, config, (field) =>
         this.dispatch(toolRequest, withOutputTokenField(config, field), secrets),
@@ -2154,8 +2265,10 @@ export class OpenAiAdapter implements ProviderAdapter {
         mapHttpError(response, config.modelId, secrets, errorPayload);
       }
       const payload = await this.readBody(response, config, secrets, dispatched.signal);
-      const answer = this.finishedResponse(payload, request, config, secrets, catalog, start);
+      // Before normalization: an answer that spent its budget reasoning is refused as empty, and
+      // still shows that the model reasons.
       this.noteReasoningOf(toolRequest, config, payload);
+      const answer = this.finishedResponse(payload, request, config, secrets, catalog, start);
       settleCallerAttempt(dispatched.reservation, answer.usage, true);
       return answer;
     } catch (error_) {
@@ -2170,8 +2283,9 @@ export class OpenAiAdapter implements ProviderAdapter {
   // terminal `done` with the assembled, redacted, catalog-bound NormalizedResponse. Tool calls are
   // accumulated from `choices[0].delta.tool_calls` fragments across chunks and bound against the
   // advertised catalog only once fully assembled at `done` — never exposed mid-stream, and never
-  // reaching the caller unbound if the catalog rejects them (catalog.bindCalls throws, so this
-  // generator throws before yielding `done`). With `bounds` it is the read of a buffered attempt
+  // yielded unbound here if the catalog rejects them (catalog.bindCalls throws, so this generator
+  // throws before yielding `done`; `toolCallHandBack.ts` says when the gateway still gives such an
+  // answer to the coding runtime). With `bounds` it is the read of a buffered attempt
   // (ADR-0003): their silence and budget bound the read instead of one `timeoutMs`.
   callStream = async function* (
     this: OpenAiAdapter,
@@ -2179,27 +2293,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     config: ModelProviderConfig,
     bounds?: StreamReadBounds,
   ): AsyncGenerator<GatewayStreamChunk> {
-    const secrets = [
-      config.apiKey,
-      config.baseUrl,
-      ...(requiresReasoningState(request, config) ? (request.reasoningStateSecrets ?? []) : []),
-    ];
-    if (request.cancellationSignal?.aborted === true) {
-      throw requestAbortError(
-        request.cancellationSignal,
-        config.modelId,
-        secrets,
-        "before dispatch",
-      );
-    }
-    const start = this.now();
-    const catalog = this.toolCatalog(request);
-    const dispatched = await this.dispatchCompatibleStream(
-      { ...request, tools: catalog.tools.length === 0 ? undefined : catalog.tools },
-      config,
-      secrets,
-      bounds,
-    );
+    const { secrets, start, catalog, toolRequest } = this.preparedCall(request, config);
+    const dispatched = await this.dispatchCompatibleStream(toolRequest, config, secrets, bounds);
     try {
       const { response } = dispatched;
       if (!response.ok) {
@@ -2207,7 +2302,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         mapHttpError(response, config.modelId, secrets, errorPayload);
       }
       const read: StreamRead = {
-        request,
+        request: toolRequest,
         config,
         secrets,
         signal: dispatched.signal,
@@ -2333,6 +2428,12 @@ export class OpenAiAdapter implements ProviderAdapter {
     outcome: "completed" | "whole-body",
     payload: unknown,
   ): NormalizedResponse {
+    this.noteReasoning(
+      read.request,
+      read.config,
+      report.providerUsage?.reasoningTokens,
+      report.reasoningBytes,
+    );
     let answer: NormalizedResponse;
     try {
       answer = this.finishedResponse(
@@ -2349,12 +2450,6 @@ export class OpenAiAdapter implements ProviderAdapter {
       throw error;
     }
     this.logStreamRead(read, report, outcome);
-    this.noteReasoning(
-      read.request,
-      read.config,
-      report.providerUsage?.reasoningTokens,
-      report.reasoningBytes,
-    );
     return answer;
   }
 
@@ -2372,27 +2467,40 @@ export class OpenAiAdapter implements ProviderAdapter {
       isRecord(payload) ? payload.usage : undefined,
       0,
     );
-    const normalized = normalizeChatResponse(
-      payload,
-      config.modelId,
-      {
-        requestId: this.deps.requestId,
-        latencyMs: this.now() - start,
-        costClass: this.deps.costClass,
-      },
-      request.responseFormat?.type === "json_schema",
-      secrets,
+    const seed = {
+      requestId: this.deps.requestId,
+      latencyMs: this.now() - start,
+      costClass: this.deps.costClass,
+    };
+    const binding = {
+      reportedUsage,
+      policy: contentPolicy(request),
+      requiredReasoning: requiresReasoningState(request, config),
+    };
+    const normalized = normalizedOrHandedBack(
+      (): NormalizedResponse =>
+        normalizeChatResponse(
+          payload,
+          config.modelId,
+          seed,
+          request.responseFormat?.type === "json_schema",
+          secrets,
+        ),
+      // Arguments that are no JSON object: the runtime can answer that call as well.
+      () =>
+        handBackResponse(
+          normalizeForHandBack(payload, config.modelId, seed, secrets),
+          secrets,
+          catalog,
+          binding,
+        ),
     );
     assertUsableAssistantResponse(normalized, config.modelId, secrets, reportedUsage);
     return bindCatalogResponse(
       normalized,
       secrets,
       catalog,
-      {
-        reportedUsage,
-        policy: contentPolicy(request),
-        requiredReasoning: requiresReasoningState(request, config),
-      },
+      binding,
       (redactedStringCount, toolCallCount) => {
         this.logToolArgumentsRedacted(config.modelId, redactedStringCount, toolCallCount);
       },
@@ -2513,12 +2621,119 @@ export class OpenAiAdapter implements ProviderAdapter {
     bounds?: StreamReadBounds,
     includeUsage = true,
   ): Promise<DispatchedResponse> {
+    return await this.withSamplingFallback(
+      request,
+      config,
+      secrets,
+      bounds,
+      (wire, current, currentBounds) =>
+        this.sendHttp(wire, current, secrets, stream, currentBounds, includeUsage),
+    );
+  }
+
+  // Every chat request passes here, whatever its shape. A deployment that refuses a sampling field
+  // by name is asked again without that field, so a caller's `temperature: 0` never costs the whole
+  // call on a model that only samples at its default. Each round drops one field that was sent, and
+  // all rounds share the time budget of the first.
+  private async withSamplingFallback(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+    bounds: StreamReadBounds | undefined,
+    send: (
+      wire: WireRequest,
+      config: ModelProviderConfig,
+      bounds: StreamReadBounds | undefined,
+    ) => Promise<DispatchedResponse>,
+  ): Promise<DispatchedResponse> {
+    const startedAt = Date.now();
     if (request.sendGate?.held() === true) throw new SendHeldError();
-    return await this.sendHttp(request, config, secrets, stream, bounds, includeUsage);
+    let wire = this.wireRequest(request, config);
+    let answer = await send(wire, config, bounds);
+    for (;;) {
+      const refused = await this.refusedSamplingField(answer, wire.request, config, secrets);
+      if (refused === undefined) return answer;
+      answer.dispose();
+      const url = chatCompletionsUrl(config);
+      const scope = this.deps.compatibilityMemoScope ?? config;
+      // Remembered at once: the deployment named the field itself, and a caller whose attempt grant
+      // is used up by the refusal still gets its next call through.
+      rememberBounded(
+        samplingOmittedEndpoints,
+        scope,
+        samplingMemoKey(url, config, wire.request, refused),
+      );
+      this.logChatCompatibilityRetry(url, config, answer.response.status, refused);
+      if (request.sendGate?.held() === true) throw new SendHeldError();
+      wire = this.wireRequest(request, config);
+      const remainingMs = remainingCompatibilityBudgetMs(
+        bounds,
+        startedAt,
+        Date.now,
+        config,
+        secrets,
+      );
+      // Sequential by design: each retry depends on the refusal of the one before.
+      answer = await (bounds === undefined // NOSONAR typescript:S9382
+        ? send(wire, { ...config, timeoutMs: remainingMs }, undefined)
+        : send(wire, config, { ...bounds, budgetMs: remainingMs }));
+    }
+  }
+
+  // The request as this deployment gets it: without a reasoning preference or a sampling field it
+  // refused before.
+  private wireRequest(request: ProviderGatewayRequest, config: ModelProviderConfig): WireRequest {
+    const url = chatCompletionsUrl(config);
+    const current = this.withRememberedReasoningOmission(request, config, url);
+    const reasoningPreference = this.reasoningPreferenceOutcome(request, config, url);
+    const endpoints = samplingOmittedEndpoints.get(this.deps.compatibilityMemoScope ?? config);
+    const omitted = sentSamplingFields(current).filter(
+      (field) => endpoints?.has(samplingMemoKey(url, config, current, field)) === true,
+    );
+    if (omitted.length === 0) return { request: current, omittedSampling: 0, reasoningPreference };
+    return {
+      request: {
+        ...current,
+        ...(omitted.includes("temperature") ? { temperature: undefined } : {}),
+        ...(omitted.includes("top_p") ? { topP: undefined } : {}),
+      },
+      omittedSampling: omitted.length,
+      reasoningPreference,
+    };
+  }
+
+  private async refusedSamplingField(
+    answer: DispatchedResponse,
+    sent: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+  ): Promise<SamplingField | undefined> {
+    const fields = sentSamplingFields(sent);
+    if (fields.length === 0 || !isStrictChatShapeRejection(answer.response.status))
+      return undefined;
+    const payload = await this.rejectionPayload(answer, config, secrets);
+    if (isContextOverflow(answer.response.status, payload)) return undefined;
+    return fields.find((field) => rejectsSamplingField(payload, field));
+  }
+
+  // Reads a rejection a fallback decides on, leaving the answer readable for its caller. When the
+  // read itself fails (a cancel or the deadline while the body stalls) nobody else holds the answer,
+  // so it is settled here.
+  private async rejectionPayload(
+    answer: DispatchedResponse,
+    config: ModelProviderConfig,
+    secrets: readonly string[],
+  ): Promise<unknown> {
+    try {
+      return await this.readErrorBody(answer.response.clone(), config, secrets, answer.signal);
+    } catch (error) {
+      answer.dispose();
+      throw error;
+    }
   }
 
   private async sendHttp(
-    request: ProviderGatewayRequest,
+    wire: WireRequest,
     config: ModelProviderConfig,
     secrets: readonly string[],
     stream: boolean,
@@ -2527,14 +2742,14 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<DispatchedResponse> {
     const url = chatCompletionsUrl(config);
     const readBounds = dispatchedReadBounds(stream, bounds);
-    const late = this.lateSend(this.withRememberedReasoningOmission(request, config, url), {
-      config,
-      url,
-      stream,
-      includeUsage,
-      readBounds,
+    const shape = { config, url, stream, includeUsage, readBounds };
+    const { omittedSampling, reasoningPreference } = wire;
+    const late = this.lateSend(wire.request, {
+      ...shape,
+      omittedSampling,
+      reasoningPreference,
     });
-    const deadline = requestDeadline(config.timeoutMs, readBounds, request.cancellationSignal);
+    const deadline = requestDeadline(config.timeoutMs, readBounds, wire.request.cancellationSignal);
     try {
       const response = await gatewayFetch(url, {
         method: "POST",
@@ -2819,7 +3034,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     const first = await send(field);
     if (!this.mayRetryOutputTokenField(first, field, config)) return first;
     const secrets = [config.apiKey, config.baseUrl];
-    const payload = await this.readErrorBody(first.response.clone(), config, secrets, first.signal);
+    const payload = await this.rejectionPayload(first, config, secrets);
     if (field === undefined || !rejectsOutputTokenField(payload, field)) return first;
     first.dispose();
     const url = chatCompletionsUrl(config);
@@ -2850,7 +3065,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     secrets: readonly string[],
   ): Promise<boolean> {
     if (!isStrictChatShapeRejection(retry.response.status)) return true;
-    const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
+    const payload = await this.rejectionPayload(retry, config, secrets);
     return !rejectsOutputTokenField(payload, field);
   }
 
@@ -2879,6 +3094,23 @@ export class OpenAiAdapter implements ProviderAdapter {
     return (
       preference === "off" || reasoningObserved(scope, reasoningEndpointKey(url, config.modelId))
     );
+  }
+
+  // What the dispatch line says about the request's reasoning preference.
+  private reasoningPreferenceOutcome(
+    request: ProviderGatewayRequest,
+    config: ModelProviderConfig,
+    url: string,
+  ): ReasoningPreferenceOutcome | undefined {
+    const preference = request.reasoningPreference;
+    if (preference === undefined) return undefined;
+    if (!sendsReasoningPreference(request, config)) return "overridden";
+    if (this.mayPreferReasoning(request, preference, config, url)) return "sent";
+    const scope = this.deps.compatibilityMemoScope ?? config;
+    const omitted =
+      reasoningDroppedRequests.has(request) ||
+      reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference));
+    return omitted ? "omitted" : "held-back";
   }
 
   // The preference this request puts on the wire, decided before the call.
@@ -2914,7 +3146,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     return this.mayPreferReasoning(request, preference, config, chatCompletionsUrl(config));
   }
 
-  // Notes a deployment that reasoned in a settled answer to a request that put no reasoning level on
+  // Notes a deployment that reasoned in a completed answer to a request that put no reasoning level on
   // the wire (#4844): only the model's own default counts, so an effort a caller chose (a Workbench
   // turn's "high" that switches a model's reasoning on) never makes "low" look like a reduction.
   private noteReasoning(
@@ -2952,7 +3184,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       return first;
     }
     const secrets = [config.apiKey, config.baseUrl];
-    const payload = await this.readErrorBody(first.response.clone(), config, secrets, first.signal);
+    const payload = await this.rejectionPayload(first, config, secrets);
     if (isContextOverflow(first.response.status, payload)) return first;
     if (!rejectsReasoningEffortParameter(payload)) return first;
     const key = reasoningMemoKey(url, config.modelId, sent);
@@ -2973,7 +3205,7 @@ export class OpenAiAdapter implements ProviderAdapter {
   ): Promise<void> {
     if (!isStrictChatShapeRejection(retry.response.status)) return;
     const secrets = [config.apiKey, config.baseUrl];
-    const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
+    const payload = await this.rejectionPayload(retry, config, secrets);
     if (rejectsReasoningEffortParameter(payload)) forgetReasoningOmitted(scope, key);
   }
 
@@ -2994,7 +3226,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     url: string,
     config: ModelProviderConfig,
     status: number,
-    omittedField: "stream_options" | "stream" | "reasoning_effort" | OutputTokenField,
+    omittedField:
+      "stream_options" | "stream" | "reasoning_effort" | OutputTokenField | SamplingField,
   ): void {
     this.log.write(
       activityLogEvent(

@@ -167,6 +167,7 @@ function dispatchAdmission(
 
 interface RelayObservation {
   dispatched: boolean;
+  rejected?: true;
   retained?: ManagedMcpToolResult;
   localFailure?: true;
 }
@@ -269,9 +270,11 @@ function retainedPreflightFailure(
 ): CallToolResult {
   const retained = observation.retained;
   if (retained === undefined) throw new ManagedMcpError("protocol-error");
-  // Only the actual private transport gate proves no dispatch. isError never proves no effect.
-  if (observation.dispatched) throw new ManagedMcpError("tool-error");
-  permit?.release?.();
+  // Only the actual private transport gate proves no dispatch, and only Keiko's own provider a
+  // refusal that applied nothing. isError never proves no effect.
+  if (observation.rejected === true && permit?.reject !== undefined) permit.reject();
+  else if (observation.dispatched) throw new ManagedMcpError("tool-error");
+  else permit?.release?.();
   return {
     isError: true,
     structuredContent: retained.data,
@@ -292,6 +295,9 @@ function relayInvocationContext(
   return {
     ...context,
     signal,
+    onRejectedWithoutEffect: (): void => {
+      observation.rejected = true;
+    },
     // This call's own receipt queue: a sibling call of the same request never settles it.
     onDelivered: (receipt, possible): void => {
       receipts.push({ receipt, ...(possible === undefined ? {} : { possible }) });

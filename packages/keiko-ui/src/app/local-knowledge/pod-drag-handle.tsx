@@ -18,6 +18,7 @@ import {
   serializeLocalKnowledgeConnectorDrag,
   type LocalKnowledgeConnectorDragPayload,
 } from "./connector-drag";
+import { markPodDropTarget } from "./pod-dock";
 import { PodIcon } from "./pod-icon";
 import styles from "./pod-row.module.css";
 
@@ -45,6 +46,7 @@ function markClass(base: string, kind: LocalKnowledgeConnectorDragPayload["kind"
 
 // Buffer high-frequency pointer moves: one ghost render per frame, last position wins.
 function trackGhost(
+  kind: LocalKnowledgeConnectorDragPayload["kind"],
   start: Position,
   setGhost: (point: Position | null) => void,
 ): {
@@ -66,24 +68,27 @@ function trackGhost(
       frame ??= requestAnimationFrame(() => {
         frame = undefined;
         setGhost(latest);
+        markPodDropTarget(kind, latest);
       });
     },
     clear: (): void => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       document.body.style.cursor = previousCursor;
       setGhost(null);
+      markPodDropTarget(kind, null);
     },
     dragged: (): boolean => dragging,
   };
 }
 
 function listenForDrag(
+  kind: LocalKnowledgeConnectorDragPayload["kind"],
   start: Position,
   setGhost: (point: Position | null) => void,
   onDrop: (point: Position) => void,
   onEnd: (dragged: boolean) => void,
 ): () => void {
-  const tracker = trackGhost(start, setGhost);
+  const tracker = trackGhost(kind, start, setGhost);
   const pointer = "PointerEvent" in window;
   const move = tracker.move;
   const cleanup = (): void => {
@@ -157,14 +162,14 @@ function usePodDrag(props: HandleProps): {
     const now = performance.now();
     if (now - lastDrop.current < 250) return;
     lastDrop.current = now;
-    dispatchConnectorDrop(props.payload, point);
+    dispatchConnectorDrop(props.payload, point, { dragged: true });
   };
   const start = (event: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>): void => {
     if (props.disabled || teardown.current !== undefined || !isPrimaryActivationPointer(event))
       return;
     event.preventDefault();
     event.stopPropagation();
-    teardown.current = listenForDrag(event, setGhost, emit, (dragged) => {
+    teardown.current = listenForDrag(props.payload.kind, event, setGhost, emit, (dragged) => {
       teardown.current = undefined;
       justDragged.current = dragged;
     });

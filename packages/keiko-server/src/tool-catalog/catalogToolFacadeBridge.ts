@@ -50,6 +50,7 @@ import {
   type OpenCodeToolProfile,
 } from "../coding-runtime/opencodeToolSchemas.js";
 import type { OpenCodeOptionalToolName } from "../coding-runtime/opencodeLaunchProfile.js";
+import { WORKSPACE_READ_CLEANUP_PENDING } from "../coding-runtime/codingToolGovernedDelegate.js";
 import { WORKSPACE_DISCOVERY_REFUSAL_CODES } from "../coding-runtime/codingToolReadEditPorts.js";
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -668,10 +669,21 @@ const HANDLER_REFUSALS: ReadonlyMap<string, HandlerRefusal> = new Map<string, Ha
   ),
   // The workspace the run is bound to stopped resolving: the run lost its authority to edit.
   ["WORKSPACE_ACCESS_LOST", ["denied", "workspace-denied"]],
+  ["EDIT_IDENTITY_MISMATCH", ["denied", "workspace-denied"]],
+  ["EDIT_LEASE_REFUSED", ["denied", "workspace-denied"]],
+  ["EDIT_OUTSIDE_WORKSPACE", ["denied", "workspace-denied"]],
+  ["EDIT_WORKSPACE_UNAVAILABLE", ["invalid", "unsupported-capability"]],
+  ["EDIT_REVIEW_REQUIRED", ["denied", "approval-required"]],
+  ["EDIT_VALIDATION_FAILED", ["invalid", "invalid-arguments"]],
+  ["EDIT_WRITE_BUSY", ["busy", "invocation-in-flight"]],
+  ["EDIT_LEASE_ROLLED_BACK", ["denied", "workspace-denied"]],
+  ["EDIT_CANCELLED_ROLLED_BACK", ["cancelled", "explicit-cancellation"]],
   ["workspace-read-denied", ["denied", "workspace-denied"]],
   ["workspace-read-not-found", ["invalid", "invalid-arguments"]],
+  [WORKSPACE_READ_CLEANUP_PENDING, ["busy", "invocation-in-flight"]],
   ["workspace-read-not-text", ["invalid", "invalid-arguments"]],
   ["workspace-read-too-large", ["invalid", "invalid-arguments"]],
+  ["workspace-read-changed", ["invalid", "workspace-stale"]],
   // A discovery refused for the model's own request: a path outside the run, invalid arguments, or
   // a walk past its deadline. A handler fault would open a support incident for each (#4130 lab).
   [WORKSPACE_DISCOVERY_REFUSAL_CODES.SCOPE_DENIED, ["denied", "workspace-denied"]],

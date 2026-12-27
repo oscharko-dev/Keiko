@@ -5,6 +5,7 @@
 #   ./docker/gates/run-sonar.sh              # findings on files changed against origin/dev
 #   ./docker/gates/run-sonar.sh --all        # every finding in the project
 #   ./docker/gates/run-sonar.sh --base main  # diff against a different base
+#   ./docker/gates/run-sonar.sh --new-lines  # only findings on lines added since the base
 #   ./docker/gates/run-sonar.sh --stop       # stop this repository/port's server
 #   ./docker/gates/run-sonar.sh --check-types  # only verify the scanner can resolve types (exit 0 or 2)
 #
@@ -61,6 +62,7 @@ analysis_scope="${changed_scope}"
 report_scope="${changed_scope}"
 base="origin/dev"
 action="scan"
+new_lines=0
 
 while [[ $# -gt 0 ]]; do
   argument="$1"
@@ -70,6 +72,7 @@ while [[ $# -gt 0 ]]; do
       report_scope="all"
       ;;
     --stop) action="stop" ;;
+    --new-lines) new_lines=1 ;;
     --check-types) action="check-types" ;;
     --base)
       base="${2:?--base needs a ref}"
@@ -116,16 +119,37 @@ if [[ ! -f "${repo_root}/node_modules/@types/node/package.json" ]]; then
     printf 'local-sonar: FAIL - no installed dependencies are visible to the scanner.\n' >&2
     printf '  SonarJS cannot resolve types without node_modules, so type-dependent rules (S2871, S4043, ...)\n' >&2
     printf '  would stay silent and this run could PASS on code CI reports. Not scanning.\n' >&2
-    printf '  Fix one of: (1) npm ci && npm run build:packages in this checkout, or (2) run the gates\n' >&2
-    printf '  container once (npm run gates:local) and set KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME to its\n' >&2
+    printf '  Fix one of: (1) npm ci && npm run build:packages in this checkout, or (2) run\n' >&2
+    printf '  docker compose -f docker/gates/docker-compose.yml run --rm gates \\\n' >&2
+    printf '    bash -c "npm ci --ignore-scripts && npm run build:packages"\n' >&2
+    printf '  once and set KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME to its\n' >&2
     printf '  <compose project>_gates-node-modules volume. See docs/qa/local-sonar.md.\n' >&2
     exit 2
   fi
   printf 'local-sonar: node_modules not in the checkout; mounting volume %s for type resolution\n' \
     "${node_modules_volume}" >&2
 fi
-if [[ ! -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" ]]; then
-  printf 'local-sonar: FAIL - workspace packages are not built (packages/keiko-contracts/dist is missing).\n' >&2
+# A scan builds what it needs where the dependencies are in the checkout; --check-types only looks. The
+# marker stays behind a build that failed or was stopped, so partly built packages are never scanned.
+# It lives in the checkout's Git directory: `npm ci` removes node_modules.
+build_pending="$(git -C "${repo_root}" rev-parse --path-format=absolute --git-dir)/keiko-sonar-build-pending"
+built() {
+  # With a gates volume the packages are built in the container, which the marker knows nothing about.
+  [[ -f "${repo_root}/packages/keiko-contracts/dist/index.d.ts" ]] &&
+    [[ -n "${node_modules_volume}" || ! -f "${build_pending}" ]]
+}
+if ! built && [[ "${action}" != "check-types" && -z "${node_modules_volume}" ]]; then
+  printf 'local-sonar: building the workspace packages first\n'
+  : >"${build_pending}"
+  if ! (cd "${repo_root}" && npm run build:packages); then
+    printf 'local-sonar: FAIL - the workspace packages did not build; not scanning.\n' >&2
+    exit 2
+  fi
+  rm -f "${build_pending}"
+fi
+if ! built; then
+  printf 'local-sonar: FAIL - workspace packages are not built (packages/keiko-contracts/dist is missing\n' >&2
+  printf '  or a build did not finish: `npm run gates:sonar` builds again).\n' >&2
   printf '  Cross-package types would not resolve and type-dependent rules would stay silent.\n' >&2
   printf '  Run: npm run build:packages (inside the gates container when node_modules is a volume).\n' >&2
   exit 2
@@ -197,9 +221,10 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
 });')"
 credentials="${git_common_dir}/keiko-local-sonar-${instance_id}"
 if [[ ! -f "${credentials}" ]]; then
-  umask 077
   # Satisfies SonarQube's policy (upper, lower, digit, special) without ever being predictable.
-  printf 'K%s-a1!\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)" > "${credentials}"
+  # The restrictive mask stays in the subshell: left set, the `.keiko` directories written further
+  # down are closed to the scanner's own user, and the analysis fails on Linux.
+  (umask 077 && printf 'K%s-a1!\n' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)" > "${credentials}")
 fi
 password="$(cat "${credentials}")"
 
@@ -225,11 +250,11 @@ else
 fi
 
 # SonarCloud analyses this repository with the built-in "Sonar way comprehensive" profile for every
-# language below, while a fresh SonarQube defaults to the smaller "Sonar way core". Left at core, the
+# language, while a fresh SonarQube defaults to the smaller "Sonar way core". Left at core, the
 # local gate silently skips rules SonarCloud enforces (S9381 and S9382 among them, PR #4288), so the
 # runner selects the same built-in profile and fails closed when the pinned image lacks it.
 readonly cloud_profile="Sonar way comprehensive"
-for language in js ts css json yaml; do
+for language in js ts css json yaml docker py web xml text secrets; do
   if ! ask -o /dev/null -u "admin:${password}" -X POST --data-urlencode "language=${language}" \
     --data-urlencode "qualityProfile=${cloud_profile}" "${host}/api/qualityprofiles/set_default"; then
     printf '\033[31m✘ could not select the %s profile "%s" on %s\033[0m\n' \
@@ -411,7 +436,9 @@ if [[ "${report_scope}" == "${changed_scope}" && "${changed_count}" != "0" ]]; t
 process.stdin.on("data", (d) => (s += d)).on("end", () => {
   for (const path of JSON.parse(s)) process.stdout.write(`${path}\0`);
 });')
-  if [[ ${#shell_files[@]} -gt 0 ]]; then
+  # Not with --new-lines: shellcheck judges whole files by its own rules, not SonarCloud's new code,
+  # and its exit would end the run before the analyzer's verdict.
+  if ((!new_lines)) && [[ ${#shell_files[@]} -gt 0 ]]; then
     say "Checking changed shell scripts (SonarQube Community has no shell analyzer)"
     if ! command -v shellcheck >/dev/null 2>&1; then
       printf '\033[33m! shellcheck is not installed — %s changed shell script(s) unchecked\033[0m\n' "${#shell_files[@]}"
@@ -469,9 +496,14 @@ if [[ -z "${ce_ok}" ]]; then
 fi
 
 say "Collecting findings"
+new_since=""
+if ((new_lines)); then
+  new_since="$(git -C "${repo_root}" merge-base "${base}" HEAD)"
+fi
 issues="$(ask -u "${token}": \
   "${host}/api/issues/search?componentKeys=${project}&resolved=false&ps=500")"
 
 printf '%s' "${issues}" |
+  KEIKO_SONAR_NEW_SINCE="${new_since}" \
   KEIKO_SONAR_SCOPE="${report_scope}" KEIKO_SONAR_CHANGED_JSON="${changed_json}" \
     node "${repo_root}/scripts/report-local-sonar-findings.mjs"

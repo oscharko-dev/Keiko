@@ -5,7 +5,7 @@ import type { GroundedInsufficiencyDeclaration } from "@oscharko-dev/keiko-contr
 import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import { updateChatConnectedScopes } from "@/lib/api";
 import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
-import { useTranslate } from "@/lib/i18n";
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { Chat, ChatConnectedScope, GroundedAnswer } from "@/lib/types";
 import { mergeRepositoryFileScope } from "./repositoryFileScope";
 import { effectiveScopes } from "./hooks/workspaceActions";
@@ -82,7 +82,7 @@ function useAddDeclaredFile(
   path: string,
   root: string,
 ): AddDeclaredFileAction {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   const latest = useLatestActionProps(props);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +135,7 @@ function DeclaredFileAction({
   readonly declaration: GroundedInsufficiencyDeclaration;
   readonly roots: readonly string[];
 }): ReactNode {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   const [selected, setSelected] = useState("");
   const selectedRoot = roots.includes(selected) ? selected : "";
   const root = roots.length === 1 ? (roots[0] ?? "") : selectedRoot;
@@ -171,7 +171,7 @@ function DeclaredFileAction({
 }
 
 export function MissingEvidenceActions(props: MissingEvidenceActionsProps): ReactNode {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   const { answer, chat } = props;
   if (
     chat === undefined ||

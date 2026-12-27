@@ -11,10 +11,8 @@
 // ContainerRunResult.
 
 import { randomUUID } from "node:crypto";
+import { outcomeFromError } from "../failed-command-outcome.js";
 import {
-  CommandCancelledError,
-  CommandDeniedError,
-  CommandTimeoutError,
   runCommand,
   type CommandResult,
   type RunCommandDeps,
@@ -254,34 +252,6 @@ function outcomeFromResult(result: CommandResult): SettledOutcome {
     eventKind: failureReason === "none" ? "run-completed" : "run-failed",
     stdout: result.stdout,
     stderr: result.stderr,
-  };
-}
-
-function deniedFailureReason(error: unknown): ContainerFailureReason {
-  if (error instanceof CommandDeniedError && !error.message.includes("not found on PATH")) {
-    return "denied";
-  }
-  return "spawn-error";
-}
-
-function outcomeFromError(
-  error: unknown,
-  cancelledByUser: boolean,
-  durationMs: number,
-): SettledOutcome {
-  const base = { exitCode: null, durationMs, truncated: false, stdout: "", stderr: "" } as const;
-  if (error instanceof CommandCancelledError || cancelledByUser) {
-    return { ...base, timedOut: false, failureReason: "cancelled", eventKind: "run-cancelled" };
-  }
-  if (error instanceof CommandTimeoutError) {
-    // ADR-0018 D7 — a timeout is a "completed with timedOut=true" outcome, not an infra failure.
-    return { ...base, timedOut: true, failureReason: "timed-out", eventKind: "run-completed" };
-  }
-  return {
-    ...base,
-    timedOut: false,
-    failureReason: deniedFailureReason(error),
-    eventKind: "run-failed",
   };
 }
 

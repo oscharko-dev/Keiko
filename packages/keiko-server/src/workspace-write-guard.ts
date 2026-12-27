@@ -128,12 +128,14 @@ export async function reserveLocalWorkspaceSelection(
 
 function refuseWorkspaceTransition(
   deps: GuardView,
-  workspaceId: string,
+  { kind, workspaceId }: Extract<WorkspaceWrite, { readonly workspaceId: string }>,
   correlationId: string | undefined,
 ): void {
   const workspace = deps.workspaceProvisioning?.getInstance(workspaceId);
   if (deps.workbenchWorkspaceHold !== undefined) {
-    const block = deps.workbenchWorkspaceHold(workspaceId, workspace?.managedWorktreePath);
+    const block = deps.workbenchWorkspaceHold(workspaceId, workspace?.managedWorktreePath, {
+      ignoreUndoWindow: kind === "workspace-binding",
+    });
     if (block !== undefined) throw loggedWorkspaceRunHold(deps, block, correlationId);
     return;
   }
@@ -165,8 +167,8 @@ export function checkWorkspaceWrite(
   write: WorkspaceWrite,
   correlationId: string | undefined,
 ): void {
-  if (write.kind === "workspace-transition") {
-    refuseWorkspaceTransition(deps, write.workspaceId, correlationId);
+  if (write.kind === "workspace-transition" || write.kind === "workspace-binding") {
+    refuseWorkspaceTransition(deps, write, correlationId);
     return;
   }
   refuseWhileSelectedWorkbenchRuns(deps, correlationId);
@@ -274,7 +276,7 @@ export function guardedWorkspaceProvisioning(
       return provisioning.activate({
         ...request,
         admit: (): void => {
-          admit({ kind: "workspace-transition", workspaceId: request.workspaceId });
+          admit({ kind: "workspace-binding", workspaceId: request.workspaceId });
         },
       });
     },

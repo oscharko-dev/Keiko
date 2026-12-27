@@ -13,6 +13,8 @@ export class CodingRunAdmissionWindow<Actor> {
   private latestActor: Actor | undefined;
   private attemptingActor: Actor | undefined;
   private blockedActor: CodingRunAdmissionActor<Actor> | undefined;
+  /** Confirmed predecessors whose process end was never proven: shutdown asks for it once more. */
+  private unprovenActors: readonly Actor[] = [];
   private tail: Promise<void> = Promise.resolve();
   private closed = false;
   private workspaceSelections = 0;
@@ -20,6 +22,7 @@ export class CodingRunAdmissionWindow<Actor> {
   constructor(
     private readonly createActor: (durable: () => void) => CodingRunAdmissionActor<Actor>,
     private readonly holdsPendingRuntime: (actor: Actor) => boolean,
+    private readonly hasUnprovenRuntime: (actor: Actor) => boolean = (): boolean => false,
   ) {}
 
   current(): Actor | undefined {
@@ -69,6 +72,7 @@ export class CodingRunAdmissionWindow<Actor> {
       if (this.selectionReserved()) return selectionRefusal;
       const previous = this.current();
       const attempt = this.createActor(() => {
+        this.keepUnproven(this.latestActor);
         this.latestActor = attempt.actor;
         this.current();
       });
@@ -108,6 +112,11 @@ export class CodingRunAdmissionWindow<Actor> {
     });
   }
 
+  private keepUnproven(replaced: Actor | undefined): void {
+    const known = replaced === undefined ? this.unprovenActors : [...this.unprovenActors, replaced];
+    this.unprovenActors = known.filter(this.hasUnprovenRuntime);
+  }
+
   private finishUnadmitted(attempt: CodingRunAdmissionActor<Actor>): void {
     if (this.holdsPendingRuntime(attempt.actor)) {
       this.blockedActor = attempt;
@@ -122,7 +131,7 @@ export class CodingRunAdmissionWindow<Actor> {
     const actors = [this.latestActor, this.attemptingActor, this.blockedActor?.actor].filter(
       (actor): actor is Actor => actor !== undefined,
     );
-    return [...new Set(actors)];
+    return [...new Set([...actors, ...this.unprovenActors.filter(this.hasUnprovenRuntime)])];
   }
 
   serial<T>(work: () => T | Promise<T>): Promise<T> {

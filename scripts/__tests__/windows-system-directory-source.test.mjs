@@ -1,3 +1,4 @@
+// quick-check: guard
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,10 +23,20 @@ it("loads the trusted Windows directory owner before dependencies or package bui
       [
         "--input-type=module",
         "--eval",
-        `import { resolveWindowsSystemDirectory } from ${JSON.stringify(pathToFileURL(target).href)};
+        `import {
+  resolveWindowsSystemDirectory,
+  resolveWindowsSystemBinary,
+  WindowsSystemBinaryMissingError,
+} from ${JSON.stringify(pathToFileURL(target).href)};
 import assert from 'node:assert/strict';
 assert.equal(resolveWindowsSystemDirectory({ SYSTEMROOT: 'D:\\\\Windows' }, () => true), 'D:\\\\Windows');
-assert.throws(() => resolveWindowsSystemDirectory({ SYSTEMROOT: '\\\\\\\\server\\\\Windows' }, () => true));`,
+assert.throws(() => resolveWindowsSystemDirectory({ SYSTEMROOT: '\\\\\\\\server\\\\Windows' }, () => true));
+assert.throws(
+  () => resolveWindowsSystemBinary('cmd.exe', { SYSTEMROOT: 'D:\\\\Windows' }, () => {
+    throw Object.assign(new Error('inspection temporarily unavailable'), { code: 'EMFILE' });
+  }, () => true),
+  (error) => error instanceof WindowsSystemBinaryMissingError && error.inspectionResourceCode === 'EMFILE',
+);`,
       ],
       { cwd: root, encoding: "utf8", timeout: 10_000 },
     );

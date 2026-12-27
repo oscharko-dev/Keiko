@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import {
   JIRA_DRAFT_PROBLEMS,
+  JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE,
   JIRA_DRAFT_REFUSALS,
+  JIRA_REJECTED_GUIDANCE,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { describe, expect, it } from "vitest";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -734,5 +736,170 @@ describe("Jira draft results as the production draft tool reports them", () => {
     );
     expect(screen.getByText("Requirements that could not be drafted: 3")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Jira issues" })).toBeNull();
+  });
+});
+
+// A write that left issues out is never announced as confirmed: what was created and what was not
+// are both facts, and the person has to look before asking for the rest.
+describe("a draft that was only partly created", () => {
+  const rows = [
+    { ref: "epic", state: "created", issueKey: "SYN-1" },
+    { ref: "bug", state: "failed", validation: "invalid-field" },
+  ];
+  it("says so in the headline instead of confirming the change", async () => {
+    await show({
+      ...draft("jira_draft", { outcome: "partial", items: rows }),
+      mutationOutcome: "succeeded",
+    });
+    expect(screen.getByText("Not everything was created in Jira")).toBeVisible();
+    expect(screen.queryByText("Jira change confirmed")).toBeNull();
+  });
+
+  // An interrupted run has no result data: its rows are the stored draft progress.
+  it("says so for an interrupted run that kept only its progress", async () => {
+    const stopped = draft("jira_draft", {});
+    await show({
+      ...stopped,
+      result: { ...stopped.result, status: "cancelled", data: null } as ChatToolExchange["result"],
+      draftProgress: {
+        createdCount: 1,
+        pendingCount: 1,
+        items: [rows[0], { ref: "bug", state: "pending" }],
+      },
+      mutationOutcome: "succeeded",
+    });
+    expect(screen.getByText("Not everything was created in Jira")).toBeVisible();
+    expect(screen.queryByText("Jira change confirmed")).toBeNull();
+  });
+
+  it.each(["rejected", "not-dispatched"] as const)(
+    "says so when issues exist and the rest was %s",
+    async (mutationOutcome) => {
+      await show({
+        ...draft("jira_draft", {
+          outcome: mutationOutcome,
+          items: [{ ...rows[0], state: "existing" }, rows[1]],
+        }),
+        mutationOutcome,
+      });
+      expect(screen.getByText("Not everything was created in Jira")).toBeVisible();
+    },
+  );
+
+  // Jira acknowledged an item and its read-back was lost: the outcome is unconfirmed, and that
+  // warning must not give way to "partly created".
+  it("keeps an unconfirmed write unconfirmed", async () => {
+    await show({
+      ...draft("jira_draft", {
+        outcome: "succeeded-unconfirmed",
+        items: [rows[0], { ref: "bug", state: "uncertain" }, { ref: "late", state: "skipped" }],
+      }),
+      mutationOutcome: "succeeded-unconfirmed",
+    });
+    expect(screen.queryByText("Not everything was created in Jira")).toBeNull();
+    expect(screen.getByText("Jira accepted the change; confirmation incomplete")).toBeVisible();
+  });
+
+  it("counts a compact result's pending issues", async () => {
+    await show({
+      ...draft("jira_draft", {
+        outcome: "partial",
+        compact: true,
+        createdCount: 40,
+        pendingCount: 2,
+        items: [],
+      }),
+      mutationOutcome: "succeeded",
+    });
+    expect(screen.getByText("Not everything was created in Jira")).toBeVisible();
+  });
+
+  it("keeps the confirmation when only the person left issues out", async () => {
+    await show({
+      ...draft("jira_draft", {
+        outcome: "succeeded",
+        items: [rows[0], { ref: "off", state: "excluded" }],
+      }),
+      mutationOutcome: "succeeded",
+    });
+    expect(screen.getByText("Jira change confirmed")).toBeVisible();
+  });
+
+  it("keeps the confirmation when every issue was created", async () => {
+    await show({
+      ...draft("jira_draft", { outcome: "succeeded", items: [rows[0]] }),
+      mutationOutcome: "succeeded",
+    });
+    expect(screen.getByText("Jira change confirmed")).toBeVisible();
+    expect(screen.queryByText("Not everything was created in Jira")).toBeNull();
+  });
+});
+
+// Jira answers a missing right on a comment with 400 and its own sentence, naming no field. The
+// advice must then point at that sentence, not at fields and template rules. Only Jira's own
+// refusal carries the producer's Jira sentence; a refusal Keiko made reached nobody.
+describe("the advice after a refusal that names no field", () => {
+  const FIELD_ADVICE = /required Jira fields/u;
+  const ITS_REASON = /Jira declined the change and gives the reason above/u;
+  const jiras = ["Synthetic user, you do not have the permission to comment."];
+  const refused = (data: Record<string, unknown>, tool = "jira_comment"): ChatToolExchange => ({
+    ...draft(tool, {
+      outcome: "rejected",
+      reason: "field-validation",
+      ...data,
+    }),
+    mutationOutcome: "rejected",
+  });
+
+  // A draft carries Jira's words on its rows, and its guidance says whose refusal it was.
+  it.each([
+    ["every item", JIRA_REJECTED_GUIDANCE, []],
+    [
+      "some items",
+      JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE,
+      [{ ref: "done", state: "created", issueKey: "SYN-1" }],
+    ],
+  ])("points at Jira's reason when Jira refused %s of a draft", async (_case, guidance, made) => {
+    await show(
+      refused(
+        {
+          guidance,
+          items: [
+            ...made,
+            { ref: "a", state: "failed", reason: "field-validation", messages: jiras },
+          ],
+        },
+        "jira_draft",
+      ),
+    );
+    expect(screen.getByText(ITS_REASON)).toBeVisible();
+    expect(screen.queryByText(FIELD_ADVICE)).toBeNull();
+  });
+
+  it("points at Jira's own reason", async () => {
+    await show(refused({ messages: jiras, guidance: JIRA_REJECTED_GUIDANCE }));
+    expect(screen.getByText(ITS_REASON)).toBeVisible();
+    expect(screen.queryByText(FIELD_ADVICE)).toBeNull();
+  });
+
+  it.each([
+    [
+      "Jira names a field",
+      {
+        fieldErrors: [{ fieldId: "summary", message: "Summary is required." }],
+        guidance: JIRA_REJECTED_GUIDANCE,
+      },
+      "jira_comment",
+    ],
+    ["Jira gives no words", {}, "jira_comment"],
+    ["Keiko refused before Jira was asked", { messages: ["Review the exact ID."] }, "jira_comment"],
+    [
+      "the card shows no words",
+      { messages: jiras, guidance: JIRA_REJECTED_GUIDANCE },
+      "jira_update_myself",
+    ],
+  ])("does not claim Jira's reason when %s", async (_case, data, tool) => {
+    await show(refused(data, tool));
+    expect(screen.queryByText(ITS_REASON)).toBeNull();
   });
 });

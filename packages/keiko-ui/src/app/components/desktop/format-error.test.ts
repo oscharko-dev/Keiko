@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_PATH_ERROR_CODES } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
-import {
-  I18N_STORAGE_KEY,
-  loadLocaleMessages,
-  resetLoadedMessageCatalogs,
-  translate,
-} from "@/lib/i18n";
+import { I18N_STORAGE_KEY, loadLocaleMessages, resetLoadedMessageCatalogs } from "@/lib/i18n";
 import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -19,8 +14,20 @@ import {
   toUserErrorNotice,
   type ErrorGroup,
 } from "./format-error";
+import { translateErrorText as translate } from "./format-error-i18n";
 
 describe("formatUserError", () => {
+  it("words a failure in German before the German base catalog has arrived", () => {
+    resetLoadedMessageCatalogs();
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      const error = new ApiError("JIRA_AUTHENTICATION_FAILED", "Private provider detail", 409);
+      expect(toUserErrorNotice(error, "fallback").title).toBe("Jira-Anmeldung fehlgeschlagen");
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it.each(["en", "de"] as const)(
     "explains expired Jira credentials and preserves the saved support reference in %s",
     async (locale) => {
@@ -141,7 +148,8 @@ describe("formatUserError", () => {
       const notice = toUserErrorNotice(error, "Could not send message.");
 
       expect(notice.message).toBe("Plain server text.");
-      expect(notice.title).toBe("Request failed");
+      // The server's sentence stays as it is; the title is Keiko's own and in the window's language.
+      expect(notice.title).toBe("Anfrage fehlgeschlagen");
       expect(notice.remediation).toBeUndefined();
       expect(formatUserError(error, "fallback")).toBe(
         "Plain server text. (JIRA_POD_SOMETHING_NEW)",
@@ -334,6 +342,16 @@ describe("formatUserError", () => {
       "The model gateway did not complete the request within Keiko's wait limit. Keiko keeps waiting for minutes on a slow gateway, so this usually means the gateway or the model stalled — not that the request was too large. (GATEWAY_TIMEOUT)",
     );
     expect(formatted.toLowerCase()).not.toContain("prompt");
+  });
+
+  it("names Keiko's own time limit and blames neither the model nor the gateway", () => {
+    const formatted = formatUserError(
+      new ApiError("GATEWAY_CALLER_DEADLINE", "request for 'x' timed out", 503),
+      "Retry",
+    );
+    expect(formatted).toBe(
+      "Keiko stopped waiting at its own time limit for this step. This does not mean the model or the gateway failed. (GATEWAY_CALLER_DEADLINE)",
+    );
   });
 
   it("maps a provider output-budget exhaustion to its own actionable chat error", () => {
@@ -568,6 +586,16 @@ describe("formatUserError", () => {
   it("redacts the full ASCII credential alphabet used by bearer and GitHub tokens", () => {
     const raw = new Error("Bearer Az09._~+/=-Az09; gho_Az09_Az09_Az09; ghp_09Za_09Za_09Za");
     expect(formatUserError(raw, "Retry")).toBe("[REDACTED]; [REDACTED]; [REDACTED]");
+  });
+
+  it.each([
+    ["github", "pat", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7H", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9"].join("_"),
+    ["npm", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2"].join("_"),
+    ["glpat", "Aa1Bb2Cc3Dd4Ee5Ff6Gg"].join("-"),
+  ])("redacts an issuer-prefixed access token %#", (token) => {
+    expect(formatUserError(new Error(`Install failed for ${token}.`), "Retry")).toBe(
+      "Install failed for [REDACTED].",
+    );
   });
 
   it.each(["=", "/", ".", "+", "-", "~"])("redacts bearer tokens ending with %s", (suffix) => {
@@ -929,5 +957,31 @@ describe("the Chat error code table", () => {
     const notice = toUserErrorNotice(new ApiError("SOME_NEW_CODE", "Server detail", 500), "x");
     expect(notice.message).toBe("Server detail");
     expect(notice.code).toBe("SOME_NEW_CODE");
+  });
+});
+
+describe("formatUserError for a browser that is no longer connected", () => {
+  it("adds neither the code nor a support id to the calm sentence", () => {
+    const error = new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401);
+    error.correlationId = "corr-restart-1";
+
+    expect(formatUserError(error, "Something went wrong.")).toBe(
+      "The browser is not connected. Connect it at the top, then try again.",
+    );
+  });
+});
+
+describe("titles in a German window", () => {
+  it.each([
+    [new Error("boom"), "Etwas ist schiefgegangen"],
+    [new ApiError("SOMETHING_NEW", "boom", 500), "Anfrage fehlgeschlagen"],
+  ])("are German (%o)", (error, title) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      const notice = toUserErrorNotice(error, "fallback");
+      expect(notice.title).toBe(title);
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
 });

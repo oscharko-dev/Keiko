@@ -299,7 +299,7 @@ describe("dev-lane OpenCode discovery", () => {
       backend: "macos-app-sandbox",
     });
     expect(runtime.qualification.releaseReceipt).toMatch(/^sha256:[a-f0-9]{64}$/u);
-    expect(runtime.secureRead.artifact).toMatchObject({
+    expect(runtime.secureRead?.artifact).toMatchObject({
       target: "darwin-arm64",
       installRelativePath: "runtime/native/keiko-secure-workspace-read",
       protocol: "KSR1/KSS1",
@@ -324,6 +324,98 @@ describe("dev-lane OpenCode discovery", () => {
     });
     expect(discovery.runtime.nativeHelperPath).toContain("keiko-runtime-supervisor.exe");
     expect(discovery.runtime.nativeHelperSha256).toMatch(/^[a-f0-9]{64}$/u);
+  });
+
+  describe("Workbench discovery", () => {
+    const windows = { platform: "win32", arch: "x64", workbench: true } as const;
+
+    it("keeps OpenCode when both staged Windows helpers are absent and grants neither binding", () => {
+      const { env, paths } = fixture("windows-x64");
+      const complete = discoverDevLaneOpenCode({ ...windows, env });
+      if (complete.outcome !== "activated") throw new Error("expected-windows-dev-lane");
+      unlinkSync(paths.helper);
+      unlinkSync(join(paths.stagedTargetRoot, `${DEV_LANE_RUNTIME_SUPERVISOR_RELATIVE_PATH}.exe`));
+      const fallback = discoverDevLaneOpenCode({ ...windows, env });
+      if (fallback.outcome !== "activated") throw new Error("expected-workbench-activation");
+      expect(fallback.runtime.sidecar).toEqual(complete.runtime.sidecar);
+      expect(fallback.runtime.qualification.releaseReceipt).not.toEqual(
+        complete.runtime.qualification.releaseReceipt,
+      );
+      expect(complete.runtime.readerUnavailable).toBeUndefined();
+      expect(complete.runtime.windowsSupervisorUnavailable).toBeUndefined();
+      expect(fallback.runtime.readerUnavailable).toBe("missing");
+      expect(fallback.runtime.windowsSupervisorUnavailable).toBe("missing");
+      expect(fallback.runtime.secureRead).toBeUndefined();
+      expect(fallback.runtime.nativeHelperPath).toBeUndefined();
+      expect(localLaneWindowsGatewayHelperPin(fallback.runtime)).toBeUndefined();
+      expectRefusal(
+        discoverDevLaneOpenCode({ platform: "win32", arch: "x64", env }),
+        "secure-read-helper-missing",
+      );
+    });
+
+    it("admits a Mac with no reader only with a valid manifest and verified OpenCode", () => {
+      const { env, paths } = fixture();
+      const host = { platform: "darwin", arch: "arm64", env, workbench: true } as const;
+      unlinkSync(paths.helper);
+      expect(discoverDevLaneOpenCode(host)).toMatchObject({
+        outcome: "activated",
+        runtime: { readerUnavailable: "missing", qualification: { backend: "macos-app-sandbox" } },
+      });
+      unlinkSync(paths.helperManifest);
+      expectRefusal(discoverDevLaneOpenCode(host), "secure-read-helper-missing");
+      unlinkSync(paths.executable);
+      expectRefusal(discoverDevLaneOpenCode(host), "payload-missing");
+    });
+
+    it("keeps gateway discovery strict with shared Workbench options", () => {
+      const { env, paths } = fixture("windows-x64");
+      const host = { ...windows, env };
+      unlinkSync(paths.helper);
+      const result = discoverDevLaneOpenCode(host);
+      if (result.outcome !== "activated") throw new Error("Missing runtime");
+      expect(result.runtime.readerUnavailable).toBe("missing");
+      expect(result.runtime.nativeHelperSha256).toMatch(/^[a-f0-9]{64}$/u);
+      expect(discoverDevCheckoutWindowsGatewayHelper(host)).toBeUndefined();
+    });
+
+    it("still verifies the helper source trees when their Windows images are missing", () => {
+      const { env, paths, root } = fixture("windows-x64");
+      const host = { ...windows, env };
+      unlinkSync(join(paths.stagedTargetRoot, `${DEV_LANE_RUNTIME_SUPERVISOR_RELATIVE_PATH}.exe`));
+      writeFileSync(join(root, "native", "runtime-supervisor", "windows", "extra.c"), "drift");
+      expectRefusal(discoverDevLaneOpenCode(host), "payload-missing");
+      unlinkSync(paths.helper);
+      writeFileSync(join(paths.helperSourceDir, "extra.c"), "drift");
+      expectRefusal(discoverDevLaneOpenCode(host), "secure-read-helper-stale");
+    });
+
+    it("rejects a changed Windows helper, malformed metadata and unexpected native files", () => {
+      const { env, paths } = fixture("windows-x64");
+      const host = { ...windows, env };
+      const supervisorPath = join(
+        paths.stagedTargetRoot,
+        `${DEV_LANE_RUNTIME_SUPERVISOR_RELATIVE_PATH}.exe`,
+      );
+      writeFileSync(supervisorPath, "changed");
+      expect(discoverDevLaneOpenCode(host).outcome).toBe("refused");
+      unlinkSync(supervisorPath);
+      expect(discoverDevLaneOpenCode(host)).toMatchObject({
+        outcome: "activated",
+        runtime: {
+          windowsSupervisorUnavailable: "missing",
+          secureRead: { helperPath: paths.helper },
+        },
+      });
+      const unexpected = join(paths.stagedTargetRoot, "native", "wrong.dll");
+      writeFileSync(unexpected, "");
+      expectRefusal(discoverDevLaneOpenCode(host), "native-helper-directory-untrusted");
+      unlinkSync(unexpected);
+      const manifest: unknown = JSON.parse(readFileSync(paths.helperManifest, "utf8"));
+      if (!manifest || typeof manifest !== "object") throw new Error("Missing fixture manifest");
+      writeFileSync(paths.helperManifest, JSON.stringify({ ...manifest, runtimeSupervisor: {} }));
+      expectRefusal(discoverDevLaneOpenCode(host), "payload-missing");
+    });
   });
 
   // #4068 (ADR-0043 D19): the broker pin of a checkout is its own verified supervisor's digest.

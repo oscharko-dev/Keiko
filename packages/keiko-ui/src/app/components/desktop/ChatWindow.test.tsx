@@ -1,7 +1,7 @@
 import { expectDiagnosticWireAccepted } from "@/test-utils/diagnostic-wire";
 // Issue #185 AC3 — tests for the grounded-request cancel button in ChatWindow.
 
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   connectedInspectionAnswer,
@@ -48,6 +48,7 @@ import {
   rootDisplayName,
 } from "./ChatWindow";
 import { CodingTaskHandoffProvider } from "./codingTaskHandoff";
+import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -85,6 +86,7 @@ import type {
   LocalKnowledgeEvidenceCitation,
   ModelCapability,
   ProjectWithAvailability,
+  ConversationMemoryResultWire,
 } from "@/lib/types";
 import {
   ApiError,
@@ -262,6 +264,7 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn(),
     openProject: vi.fn(),
@@ -298,6 +301,7 @@ function renderWindow(
     readonly openEditorFile?: ComponentProps<typeof ChatWindow>["openEditorFile"];
     readonly onOpenRunResult?: ((message: ChatMessage) => void) | undefined;
     readonly previewWindows?: ComponentProps<typeof ChatWindow>["previewWindows"];
+    readonly onOpenModelSettings?: (() => void) | undefined;
   } = {},
 ): void {
   const chatWindowProps: ComponentProps<typeof ChatWindow> = {
@@ -306,6 +310,9 @@ function renderWindow(
     ...(props.openEditorFile === undefined ? {} : { openEditorFile: props.openEditorFile }),
     ...(props.onOpenRunResult === undefined ? {} : { onOpenRunResult: props.onOpenRunResult }),
     ...(props.previewWindows === undefined ? {} : { previewWindows: props.previewWindows }),
+    ...(props.onOpenModelSettings === undefined
+      ? {}
+      : { onOpenModelSettings: props.onOpenModelSettings }),
   };
   render(
     <ChatSessionProvider value={session}>
@@ -1368,13 +1375,13 @@ describe("ChatWindow cancel button", () => {
       const send = screen.getByRole("button", { name: "Send message" });
       expect(send).toHaveAttribute("aria-disabled", "true");
       expect(send).toHaveAttribute("type", "button");
-      expect(
-        screen.getByText(
-          groundingScopeTransition === "pending"
-            ? /Updating connected sources/u
-            : /Could not update connected sources/u,
-        ),
-      ).toHaveAttribute("role", "status");
+      // messages.html#mapping: syncing → Info; an action could not complete → Error.
+      const pending = groundingScopeTransition === "pending";
+      const card = screen
+        .getByText(pending ? "Updating connected sources" : "Sources not updated")
+        .closest("[data-compact]");
+      expect(card).toHaveAttribute("data-tone", pending ? "info" : "danger");
+      expect(card).toHaveAttribute("role", pending ? "status" : "alert");
       await userEvent.click(send);
       expect(sendMessage).not.toHaveBeenCalled();
       expect(screen.getByRole("textbox", { name: "Chat message" })).toHaveTextContent(
@@ -3353,6 +3360,33 @@ function chatModelCapability(id: string): ModelCapability {
 }
 
 describe("ChatWindow conversation model dropdown (Issue #144)", () => {
+  it.each([
+    [true, "Checking example-chat-model…", "hint", "status"],
+    [false, "example-chat-model is not ready.", "error", "alert"],
+  ] as const)(
+    "uses the shared composer notice for model readiness when pending is %s",
+    async (conversationCheckPending, text, tone, role) => {
+      await act(() =>
+        renderWindow(
+          makeSession({
+            activeChat: makeChat(),
+            models: [
+              {
+                ...chatModelCapability("example-chat-model"),
+                conversationCheckPending: conversationCheckPending ? true : undefined,
+                conversationReady: false,
+              },
+            ],
+          }),
+        ),
+      );
+      const sentence = screen.getByText(text, { exact: false });
+      const notice = screen.getAllByRole(role).find((status) => status.contains(sentence));
+      expect(notice).toHaveAttribute("data-tone", tone);
+      expect(notice?.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    },
+  );
+
   it.each([undefined, chatModelCapability("example-chat-model")])(
     "shows GitHub tool limitations only after the selected model loads (%s)",
     async (model) => {
@@ -3373,7 +3407,11 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
       );
       const notice = OPTIONAL_WIDGET_EN_MESSAGES["chat.connectors.githubModelUnavailable"];
       if (model === undefined) expect(screen.queryByText(notice)).toBeNull();
-      else expect(screen.getByText(notice)).toBeVisible();
+      else {
+        const hint = screen.getByText(notice).closest("output:not([role])");
+        expect(hint).toBeVisible();
+        expect(hint).toHaveAttribute("data-tone", "hint");
+      }
     },
   );
 
@@ -3455,15 +3493,24 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
       try {
         render(
           <I18nProvider>
-            <ChatSessionProvider value={session}>
-              <ChatWindow />
-            </ChatSessionProvider>
+            <AnnouncerProvider>
+              <ChatSessionProvider value={session}>
+                <ChatWindow />
+              </ChatSessionProvider>
+            </AnnouncerProvider>
           </I18nProvider>,
         );
-        // #4848: a setup step, said in the calm setup hint (a polite status), never the alert.
+        // #4848: a setup step, said in the calm setup hint, never the alert.
         const sentence = await screen.findByText(notice);
-        expect(sentence.closest("[role='status']")).not.toBeNull();
-        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(screen.getByTestId("chat-setup-hint")).toContainElement(sentence);
+        // The announcement follows the visible text when the German catalog arrives late.
+        await waitFor(() => {
+          expect(screen.getByTestId("app-announcer-polite")).toHaveTextContent(notice);
+        });
+        expect(screen.getAllByRole("alert")).toEqual([
+          screen.getByTestId("app-announcer-assertive"),
+        ]);
+        expect(screen.getByTestId("app-announcer-assertive")).toBeEmptyDOMElement();
       } finally {
         window.localStorage.removeItem(I18N_STORAGE_KEY);
       }
@@ -3490,6 +3537,34 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         "No conversation model is currently available. Check gateway and model status in Settings.",
       ),
     ).toHaveAttribute("role", "alert");
+  });
+
+  it("offers the way to the model settings beside a failed check and an unchecked model", async () => {
+    const user = userEvent.setup();
+    const onOpenModelSettings = vi.fn();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        configuredModelsAvailable: true,
+        modelCatalogStatus: "ready",
+        noEligibleModels: true,
+        selectedModel: undefined,
+        modelCatalogRead: {
+          capabilities: [
+            { ...chatModelCapability("failed-chat"), conversationReady: false },
+            { ...chatModelCapability("unchecked-chat"), conversationReady: undefined },
+          ],
+          source: "foreground",
+          correlationId: "corr-catalog",
+        },
+      }),
+      { onOpenModelSettings },
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No conversation model is currently available.",
+    );
+    await user.click(screen.getByRole("button", { name: "Activate a model" }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });
 
   it("renders every chat-eligible model id in the Model dropdown options", async () => {
@@ -3578,8 +3653,12 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
 
     const modelControl = container.querySelector(".cmp-model");
-    expect(modelControl).toHaveClass("cmp-model-compact");
-    expect(modelControl).toHaveAttribute("data-tip", "Change model");
+    // The chip sits at the left edge, so its tip opens to the right and is not cut off.
+    expect(modelControl).toHaveClass("cmp-model-compact", "cmp-tip-start");
+    // The compact chip hides the model's name, so its accessible name and tip carry it
+    // (FU-1214-07.5).
+    expect(modelControl).toHaveAttribute("data-tip", "Chat model: test-chat-1");
+    expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send message" })).toHaveAttribute(
       "data-tip",
       "Send message",
@@ -3623,7 +3702,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
       clipboardData: { files: [image], items: [], types: ["Files"], getData: () => "" },
     });
     await waitFor(() => {
-      expect(session.addPendingAttachment).toHaveBeenCalledWith(image);
+      expect(session.addPendingAttachment).toHaveBeenCalledWith(image, expect.any(String));
     });
   });
 
@@ -3703,7 +3782,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
       </ChatSessionProvider>,
     );
 
-    const trigger = screen.getByRole("combobox", { name: "Models" });
+    const trigger = screen.getByRole("combobox", { name: "Chat model: test-chat-1" });
     vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
       bottom: 82,
       height: 34,
@@ -4973,6 +5052,32 @@ describe("ChatWindow message copy", () => {
     scrollSpy.mockRestore();
   });
 
+  it("offers the messages before the loaded ones, also when none is loaded yet", () => {
+    const loadEarlierMessages = vi.fn().mockResolvedValue(undefined);
+    const open = (messages: ChatMessage[], load?: typeof loadEarlierMessages): void => {
+      cleanup();
+      renderWindow(makeSession({ activeChat: makeChat(), messages, loadEarlierMessages: load }));
+    };
+    const button = (): HTMLElement | null =>
+      screen.queryByRole("button", { name: "Show earlier messages" });
+
+    open([], loadEarlierMessages);
+    expect(button()).toBeInTheDocument();
+    const question = makeMessage({ id: "u1", role: "user" });
+    open([question], loadEarlierMessages);
+    fireEvent.click(button() as HTMLElement);
+    expect(loadEarlierMessages).toHaveBeenCalledOnce();
+    open([question]);
+    expect(button()).toBeNull();
+    // Loaded turns that are not rendered come first; the button follows once they are reached.
+    const many = Array.from({ length: 130 }, (_, index) =>
+      makeMessage({ id: `u${String(index)}`, role: "user", timestamp: index }),
+    );
+    open(many, loadEarlierMessages);
+    expect(button()).toBeNull();
+    expect(document.querySelector('[data-position="before"]')).not.toBeNull();
+  });
+
   it("windows long transcripts and mounts an older question before jumping to it", async () => {
     const scrollSpy = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
     const messages = Array.from({ length: 130 }, (_, index) => {
@@ -5214,7 +5319,7 @@ describe("ChatWindow message copy", () => {
       // whitespace are stripped from the copied plaintext.
       expect(writeText).toHaveBeenCalledWith("Paris is the capital.");
     });
-    expect(await screen.findByText("Answer copied")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
 
     if (clipboardDescriptor !== undefined) {
       Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
@@ -5683,9 +5788,7 @@ describe("ChatWindow message copy", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy answer" }));
 
-    expect(
-      await screen.findByText("Clipboard access failed. Select the answer manually and copy it."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Not copied. Select the text and copy it.")).toBeInTheDocument();
 
     if (clipboardDescriptor !== undefined) {
       Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
@@ -6618,6 +6721,36 @@ describe("ChatWindow MemoryActionCard rejected kind (#28)", () => {
     expect(screen.queryByText(sentence)).not.toBeInTheDocument();
   });
 
+  it("announces a direct Forget in a status region that was mounted before it, once per turn", () => {
+    const memory = (): ConversationMemoryResultWire => ({
+      context: { enabled: true, text: "", memories: [], budget: { tokens: 1200, used: 0 } },
+      actions: [{ kind: "forget", memoryId: "m1", requiresConfirmation: false, forgotten: true }],
+    });
+    const session = makeSession({ activeChat: makeChat() });
+    const tree = (latestMemory?: ConversationMemoryResultWire): ReactNode => (
+      <ChatSessionProvider value={{ ...session, latestMemory }}>
+        <ChatWindow />
+      </ChatSessionProvider>
+    );
+    const rendered = render(tree());
+    const region = screen.getByTestId("chat-memory-statements");
+    expect(region).toHaveAttribute("role", "status");
+    expect(region).toBeEmptyDOMElement();
+
+    rendered.rerender(tree(memory()));
+    expect(screen.getByTestId("chat-memory-statements")).toBe(region);
+    const first = within(region).getByText("Forgotten.");
+    expect(region).toHaveClass("chat-memory-panel");
+    fireEvent.click(screen.getByRole("button", { name: /no memories included/i }));
+    expect(within(region).getByText("Forgotten.")).toBe(first);
+    // The opened Memory panel shows the sentence itself; the region then only speaks.
+    expect(region).toHaveClass("sr-only");
+
+    rendered.rerender(tree(memory()));
+    expect(screen.getByTestId("chat-memory-statements")).toBe(region);
+    expect(within(region).getByText("Forgotten.")).not.toBe(first);
+  });
+
   it("renders the general sentence for a reason without its own", async () => {
     const user = userEvent.setup();
     renderWindow(
@@ -6656,7 +6789,7 @@ describe("ChatWindow manual editor separation", () => {
       }),
     );
 
-    expect(screen.getByRole("button", { name: "Copy code block" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Apply to editor" })).toBeNull();
   });
 });
@@ -6943,7 +7076,9 @@ it("acknowledges a missing-file scope before the user explicitly sends the focus
 
 describe("ChatWindow private draft and skill recovery", () => {
   it("directs a disconnected composer to Connect browser without suggesting a skill change", () => {
+    const sayBrowserWait = vi.fn();
     const session = makeSession({
+      sayBrowserWait,
       activeChat: makeChat(),
       draft: "A complete message",
       markdownSkill: {
@@ -6968,6 +7103,8 @@ describe("ChatWindow private draft and skill recovery", () => {
     );
     fireEvent.click(send);
     expect(session.sendMessage).not.toHaveBeenCalled();
+    // The click is not swallowed: the chat says why nothing was sent.
+    expect(sayBrowserWait).toHaveBeenCalledTimes(1);
   });
 
   // A Firefox smoke pressed Enter while the selection read was in flight: the send was refused with
@@ -7068,6 +7205,144 @@ describe("ChatWindow private draft and skill recovery", () => {
     expect(restoreSaved).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Keep this draft" }));
     expect(keepLocal).toHaveBeenCalledOnce();
+  });
+
+  const unsavedPersistence = (awaitsBrowser: boolean): ChatSessionApi["draftPersistence"] => ({
+    phase: awaitsBrowser ? "unavailable" : "failed",
+    awaitsBrowser,
+    lostSession: awaitsBrowser,
+    hasUnsavedChanges: true,
+    pending: false,
+    retry: vi.fn(),
+    prepareClose: vi.fn(),
+    isCloseReady: vi.fn(),
+    keepLocal: vi.fn(),
+    restoreSaved: vi.fn(),
+  });
+  const unavailableAfterReconnect = (): ChatSessionApi["draftPersistence"] => ({
+    phase: "unavailable",
+    awaitsBrowser: false,
+    lostSession: true,
+    hasUnsavedChanges: true,
+    pending: true,
+    retry: vi.fn(),
+    prepareClose: vi.fn(),
+    isCloseReady: vi.fn(),
+    keepLocal: vi.fn(),
+    restoreSaved: vi.fn(),
+  });
+  // messages.html#mapping "Waiting on you, or blocked until you act" → Warning, one card under the
+  // input (messages.html#composer).
+  const draftWait = "Connect the browser to send";
+  const shortWait = "Connect the browser to continue";
+  const refusal = "The browser is not connected. Connect it at the top, then try again.";
+
+  function connectionCard(title: string): HTMLElement {
+    const card = screen.getByText(title).closest<HTMLElement>("[data-compact]");
+    if (card === null) throw new Error("no compact card");
+    expect(card).toHaveAttribute("data-tone", "warn");
+    expect(card).toHaveAttribute("role", "status");
+    expect(card.closest("form")).not.toBeNull();
+    expect(within(card).getByRole("button", { name: "Connect browser" })).toBeVisible();
+    return card;
+  }
+
+  const savedPersistence: ChatSessionApi["draftPersistence"] = {
+    phase: "saved",
+    hasUnsavedChanges: false,
+    pending: false,
+    retry: vi.fn(),
+    prepareClose: vi.fn(),
+    isCloseReady: vi.fn(),
+    keepLocal: vi.fn(),
+    restoreSaved: vi.fn(),
+  };
+
+  it.each([
+    ["a draft save waits for the browser", unsavedPersistence(true), undefined],
+    ["a send was refused", savedPersistence, refusal],
+    ["both happened", unsavedPersistence(true), refusal],
+  ])("says one thing under the input while disconnected: %s", (_case, draftPersistence, error) => {
+    renderWindow(
+      makeSession({ activeChat: makeChat(), draft: "Unsent text", error, draftPersistence }),
+    );
+    expect(connectionCard(draftWait)).toHaveTextContent("Your draft stays in this window.");
+    expect(screen.queryByText(refusal)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry draft save" })).toBeNull();
+  });
+
+  it("puts a failed save under the input as an error card: a save failed → Error", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Unsent text",
+        draftPersistence: unsavedPersistence(false),
+      }),
+    );
+    const card = screen.getByRole("alert");
+    expect(card.closest("form")).not.toBeNull();
+    expect(card).toHaveAttribute("data-compact");
+    expect(card).toHaveAttribute("data-tone", "danger");
+    expect(card).toHaveTextContent("Draft not saved");
+    expect(within(card).getByRole("button", { name: "Retry draft save" })).toBeVisible();
+    expect(screen.queryByText(draftWait)).toBeNull();
+  });
+
+  it("still says it when the person cleared a saved draft while disconnected", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "",
+        draftPersistence: unsavedPersistence(true),
+      }),
+    );
+    connectionCard(shortWait);
+    expect(screen.queryByRole("button", { name: "Retry draft save" })).toBeNull();
+  });
+
+  it("does not flash the save notice while a reconnected chat reads its draft again", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Unsent text",
+        draftPersistence: unavailableAfterReconnect(),
+      }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(draftWait)).toBeNull();
+  });
+
+  it("keeps every other error visible beside the connection line", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Unsent text",
+        error: "The file could not be read.",
+        draftPersistence: unsavedPersistence(true),
+      }),
+    );
+    connectionCard(draftWait);
+    expect(screen.getByRole("alert")).toHaveTextContent("The file could not be read.");
+  });
+
+  it("keeps a draft's own choice reachable behind an older refusal", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Unsent text",
+        error: refusal,
+        draftPersistence: unsavedPersistence(false),
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Retry draft save" })).toBeVisible();
+    connectionCard(draftWait);
+  });
+
+  it("keeps the short line for a refused action with nothing typed", () => {
+    renderWindow(makeSession({ activeChat: makeChat(), draft: "", error: refusal }));
+    connectionCard(shortWait);
+    expect(screen.queryByText(draftWait)).toBeNull();
   });
 });
 
@@ -7391,6 +7666,290 @@ describe("Keiko's note travels with an answer handed to a coding task", () => {
         },
       ],
     ]);
+  });
+});
+
+// #4885: an answer the model cut at its length limit stays, says so, and can be continued.
+describe("The note under an answer cut at the length limit", () => {
+  const PART = "one, two, three";
+  const catalog = OPTIONAL_WIDGET_EN_MESSAGES as Readonly<Record<string, string>>;
+  const title = catalog["chat.answerCut.length.title"] ?? "";
+  const continueName = catalog["chat.answerCut.continue"] ?? "";
+  const note = `${catalog["chat.claimNotice.label"] ?? ""}: ${title}. ${catalog["chat.answerCut.length.body"] ?? ""}`;
+  function turn(answer: Partial<ChatMessage> = {}): ChatMessage[] {
+    return [
+      makeMessage({
+        id: "u-cut",
+        content: "Count to a thousand",
+        toolTranscript: {
+          schemaVersion: 1,
+          exchanges: [],
+          cutAnswers: [{ reason: "length", answer: chatTurnEndAnswerFingerprint(PART) }],
+        },
+      }),
+      makeMessage({ id: "a-cut", role: "assistant", content: PART, timestamp: 2, ...answer }),
+    ];
+  }
+  function renderChat(
+    messages: ChatMessage[],
+    start = vi.fn(),
+    session: Partial<ChatSessionApi> = {},
+  ): ReturnType<typeof vi.fn> {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const sendMessage = vi.fn().mockResolvedValue(undefined);
+    render(
+      <I18nProvider>
+        <CodingTaskHandoffProvider value={start}>
+          <ChatSessionProvider
+            value={makeSession({ activeChat: makeChat(), messages, sendMessage, ...session })}
+          >
+            <ChatWindow />
+          </ChatSessionProvider>
+        </CodingTaskHandoffProvider>
+      </I18nProvider>,
+    );
+    return sendMessage;
+  }
+  async function renderCut(
+    messages: ChatMessage[],
+    start = vi.fn(),
+    session: Partial<ChatSessionApi> = {},
+  ): Promise<ReturnType<typeof vi.fn>> {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    const sendMessage = renderChat(messages, start, session);
+    await screen.findByText(/one, two/u);
+    return sendMessage;
+  }
+  afterEach(() => {
+    window.localStorage.removeItem(I18N_STORAGE_KEY);
+  });
+
+  it("continues the answer without sending the composer's attachments", async () => {
+    const sendMessage = await renderCut(turn());
+    fireEvent.click(await screen.findByRole("button", { name: continueName }));
+    expect(sendMessage).toHaveBeenCalledWith({
+      text: catalog["chat.answerCut.continuePrompt"],
+      withoutAttachments: true,
+    });
+    // The pressed button leaves with the send; the keyboard goes on in the composer.
+    expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("offers no continuation while a Git comparison is being connected", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    render(
+      <I18nProvider>
+        <ChatSessionProvider value={makeSession({ activeChat: makeChat(), messages: turn() })}>
+          <ChatWindow
+            linkedGitChangeComparisons={[
+              { connectionId: "g-1", baseRef: "main", headRef: "topic", pending: true },
+            ]}
+          />
+        </ChatSessionProvider>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  // Two turns can overlap: both questions, each with its record, precede both answers.
+  it("marks both of two identical cut answers when one was regenerated", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    const [question, answer] = turn({
+      responseVersion: 2,
+      responseVersions: [{ version: 2, content: PART, timestamp: 2 }],
+    });
+    const other = { ...(question as ChatMessage), id: "u-other" };
+    renderChat([
+      question as ChatMessage,
+      other,
+      answer as ChatMessage,
+      makeMessage({ id: "a-other", role: "assistant", content: PART, timestamp: 3 }),
+    ]);
+    expect(await screen.findAllByText(title)).toHaveLength(2);
+  });
+
+  it("keeps a later finished answer with the same text unmarked", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([
+      ...turn(),
+      makeMessage({ id: "u-next", content: "Again", timestamp: 3 }),
+      makeMessage({ id: "a-next", role: "assistant", content: PART, timestamp: 4 }),
+    ]);
+    expect(await screen.findAllByText(title)).toHaveLength(1);
+  });
+
+  it("offers no continuation where sources are connected", async () => {
+    await renderCut(turn(), vi.fn(), {
+      activeChat: makeChat({
+        connectedScope: { kind: "files", relativePaths: ["src/a.ts"], connectedAtMs: 1 },
+      }),
+    });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("offers no continuation once the conversation went on", async () => {
+    await renderCut([
+      ...turn(),
+      makeMessage({ id: "u-next", content: "Thanks", timestamp: 3 }),
+      makeMessage({ id: "a-next", role: "assistant", content: "Gladly.", timestamp: 4 }),
+    ]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("offers no continuation while a send is running", async () => {
+    await renderCut(turn(), vi.fn(), { sending: true });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+  });
+
+  it("stays under the answer when a run summary follows it", async () => {
+    const summary = makeMessage({
+      id: "s-cut",
+      role: "system",
+      content: "Run",
+      timestamp: 3,
+      runId: "r-1",
+    });
+    await renderCut([...turn(), summary]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: continueName })).toBeInTheDocument();
+  });
+
+  it("offers no continuation on an earlier version, and again on the current one", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat(
+      turn({
+        content: PART,
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: PART, timestamp: 2 },
+          { version: 2, content: PART, timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+    );
+    const select = await screen.findByRole("combobox", {
+      name: catalog["chat.regenerate.versionSelector"] ?? "",
+    });
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: continueName })).toBeNull();
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(screen.getByRole("button", { name: continueName })).toBeInTheDocument();
+  });
+
+  it("marks only the version that was cut, also when it is not the current one", async () => {
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat(
+      turn({
+        content: "four, five",
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: PART, timestamp: 2 },
+          { version: 2, content: "four, five", timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+    );
+    const select = await screen.findByRole("combobox", {
+      name: catalog["chat.regenerate.versionSelector"] ?? "",
+    });
+    expect(screen.queryByText(title)).toBeNull();
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "2" } });
+    expect(screen.queryByText(title)).toBeNull();
+  });
+
+  // Two turns of one chat can overlap: both questions are stored before the cut answer.
+  it("marks a cut answer that follows a later question, and hands its question over", async () => {
+    const [question, answer] = turn({ canonicalTurnRef: "turn-1" });
+    const own = { ...(question as ChatMessage), canonicalTurnRef: "turn-1" };
+    const later = makeMessage({ id: "u-later", content: "And then?", timestamp: 1 });
+    const start = vi.fn();
+    await renderCut([own, later, answer as ChatMessage], start);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[1]).toMatchObject({ turnUserMessageId: "u-cut" });
+  });
+
+  it("names no other turn's question on a handoff", async () => {
+    const [question] = turn();
+    const own = makeMessage({ id: "u-own", content: "First", canonicalTurnRef: "turn-1" });
+    const answer = makeMessage({
+      id: "a-own",
+      role: "assistant",
+      content: "Finished.",
+      timestamp: 3,
+      canonicalTurnRef: "turn-1",
+    });
+    const start = vi.fn();
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([own, { ...(question as ChatMessage), canonicalTurnRef: "turn-2" }, answer], start);
+    fireEvent.click(
+      await screen.findByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[1]).not.toHaveProperty("turnUserMessageId");
+  });
+
+  it("keeps the note on versions recorded on two different questions", async () => {
+    const [question, answer] = turn({
+      responseVersion: 2,
+      responseVersions: [
+        { version: 1, content: PART, timestamp: 2 },
+        { version: 2, content: "four, five", timestamp: 3, supersedesVersion: 1 },
+      ],
+      content: "four, five",
+    });
+    const later = makeMessage({
+      id: "u-later",
+      content: "And then?",
+      timestamp: 1,
+      toolTranscript: {
+        schemaVersion: 1,
+        exchanges: [],
+        cutAnswers: [{ reason: "length", answer: chatTurnEndAnswerFingerprint("four, five") }],
+      },
+    });
+    await Promise.all([loadLocaleMessages("en"), loadOptionalWidgetMessages("en")]);
+    renderChat([question as ChatMessage, later, answer as ChatMessage]);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    fireEvent.change(
+      screen.getByRole("combobox", { name: catalog["chat.regenerate.versionSelector"] ?? "" }),
+      { target: { value: "1" } },
+    );
+    expect(screen.getByText(title)).toBeInTheDocument();
+  });
+
+  it("keeps the turn's id on the handoff of a regenerated answer", async () => {
+    const start = vi.fn();
+    await renderCut(
+      turn({
+        responseVersion: 2,
+        responseVersions: [
+          { version: 1, content: "First.", timestamp: 2 },
+          { version: 2, content: PART, timestamp: 3, supersedesVersion: 1 },
+        ],
+      }),
+      start,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[1]).toMatchObject({ version: 2, turnUserMessageId: "u-cut" });
+  });
+
+  it("carries the note into a task handed to coding", async () => {
+    const start = vi.fn();
+    await renderCut(turn(), start);
+    fireEvent.click(
+      screen.getByRole("button", { name: catalog["chat.answer.startCodingTask"] ?? "" }),
+    );
+    expect(start.mock.calls[0]?.[0]).toBe(`${PART}\n\n${note}`);
   });
 });
 

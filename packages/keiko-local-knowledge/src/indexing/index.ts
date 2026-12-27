@@ -57,5 +57,7 @@ export {
   type IndexingJobFailedEvent,
   type IndexingJobStartedEvent,
   type IndexingOptions,
+  type PodModelReplacement,
+  type PodReplacementIdentity,
   type IndexingResult,
 } from "./types.js";

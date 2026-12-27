@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
-import { startRun, workflowFingerprint } from "./run-engine.js";
+import { startRun, verifyStatusToRun, workflowFingerprint } from "./run-engine.js";
 import { createRunRegistry, type RunRegistry } from "./runs.js";
 import { parseRunRequest, type RunRequest } from "./run-request.js";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
@@ -251,6 +251,18 @@ describe("startRun verify dispatch", () => {
     expect(record?.status).toBe("completed");
     const completed = record?.sink.buffered().find((e) => e.type === "run:completed");
     expect(completed).toMatchObject({ report: "verify overall=skipped" });
+  });
+
+  it.each([
+    ["passed", "completed"],
+    ["skipped", "completed"],
+    ["denied", "completed"],
+    ["cancelled", "cancelled"],
+    ["failed", "failed"],
+    ["timed-out", "failed"],
+    ["resource-exceeded", "failed"],
+  ] as const)("a verification that ended %s leaves the run %s", (status, run) => {
+    expect(verifyStatusToRun(status)).toBe(run);
   });
 
   it("emits a run:started SSE event with taskType=verify before the run completes", () => {
@@ -616,6 +628,47 @@ describe("applyRun — verification egress probe threading", () => {
     // #4878: the verify stage also receives the Windows step scope (one helper for both paths).
     expect(typeof capturedDeps?.verificationStepScope).toBe("function");
   });
+
+  it.each(["unit-test-generation", "bug-investigation"])(
+    "hands a dispatched %s run's cancellation to the wait for its workspace",
+    async (kind) => {
+      vi.resetModules();
+      const scopeSignals: (AbortSignal | undefined)[] = [];
+      const actual = await vi.importActual<typeof import("./editor/verificationExecution.js")>(
+        "./editor/verificationExecution.js",
+      );
+      vi.doMock("./editor/verificationExecution.js", () => ({
+        ...actual,
+        workflowVerificationStepScope: (
+          ...args: Parameters<typeof actual.workflowVerificationStepScope>
+        ): ReturnType<typeof actual.workflowVerificationStepScope> => {
+          scopeSignals.push(args[1]);
+          return actual.workflowVerificationStepScope(...args);
+        },
+      }));
+      try {
+        const { startRun: start } = await import("./run-engine.js");
+        const request = ok(
+          parseRunRequest(
+            JSON.stringify({
+              workflowId: kind,
+              modelId: "m",
+              input:
+                kind === "unit-test-generation"
+                  ? { workspaceRoot, target: { kind: "file", filePath: "src/a.ts" } }
+                  : { workspaceRoot, report: { description: "it breaks" } },
+            }),
+          ),
+        );
+        const { runId } = start({ request, model: REJECT_MODEL, registry }, (value) => value);
+        registry.get(runId)?.cancel();
+        expect(scopeSignals.map((signal) => signal?.aborted)).toEqual([true]);
+        await waitForTerminal(runId);
+      } finally {
+        vi.doUnmock("./editor/verificationExecution.js");
+      }
+    },
+  );
 
   it("threads the replayed run's own runId into a probe failure during apply", async () => {
     // ADR-0173 D5 / g12: run-handlers.ts's gated apply path always has the run's own runId in

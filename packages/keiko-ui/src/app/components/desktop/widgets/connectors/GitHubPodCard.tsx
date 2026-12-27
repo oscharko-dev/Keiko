@@ -20,7 +20,7 @@ import type {
 import { PodDragHandle } from "@/app/local-knowledge/pod-drag-handle";
 import { useLocale, type Locale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
-import { dispatchUseInChat } from "@/app/local-knowledge/connector-drag";
+import { dispatchUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import { useLocalKnowledgeTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
 import {
   PodRowActions,

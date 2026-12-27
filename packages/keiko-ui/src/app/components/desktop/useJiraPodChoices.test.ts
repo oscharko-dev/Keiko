@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
+import * as clientDiagnostics from "@/lib/client-diagnostics";
 import { usePodChoices } from "./useJiraPodChoices";
 
 // A production bundle may turn a caller's default reader into a new function on every render. Its
@@ -49,4 +50,27 @@ it("waits for the newest read when a superseded request settles", async () => {
   await act(async () => failNewest(new Error("synthetic read failure")));
   expect(result.current.loading).toBe(false);
   expect(result.current.failed).toBe(true);
+});
+
+it("records a failure of a superseded read, but keeps what the newer one found", async () => {
+  let failSuperseded!: (error: Error) => void;
+  const read = vi
+    .fn<typeof listAtlassianConnectors>()
+    .mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failSuperseded = reject;
+      }),
+    )
+    .mockResolvedValue([]);
+  const { result } = renderHook(() => usePodChoices(read, true));
+  await act(async () => result.current.reload());
+  expect(result.current).toMatchObject({ loading: false, failed: false });
+  const report = vi.spyOn(clientDiagnostics, "reportClientDiagnostic");
+  await act(async () => failSuperseded(new Error("synthetic late failure")));
+  expect(result.current).toMatchObject({ loading: false, failed: false });
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    "Jira Pods could not be loaded.",
+    expect.objectContaining({ kind: "other" }),
+  );
+  report.mockRestore();
 });

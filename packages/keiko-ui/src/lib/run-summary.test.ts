@@ -179,7 +179,7 @@ describe("formatRunSummaryFromManifest", () => {
   it("completed outcome with verify kind", () => {
     const r = formatRunSummaryFromManifest({ run: { outcome: "completed" } }, VERIFY_KIND);
     expect(r.workflowStatus).toBe("completed");
-    expect(r.shortResult).toBe("Verification passed.");
+    expect(r.shortResult).toBe("Completed.");
   });
 
   it("cancelled outcome", () => {
@@ -205,5 +205,14 @@ describe("formatRunSummaryFromManifest", () => {
   it("non-object manifest does not throw", () => {
     const r = formatRunSummaryFromManifest(null, EXPLAIN_KIND);
     expect(r.workflowStatus).toBe("completed");
+  });
+});
+
+describe("a verify run summarised from its manifest", () => {
+  it("is never summarised as passed: the manifest carries no verdict", () => {
+    const manifest = { run: { outcome: "completed" } };
+    expect(formatRunSummaryFromManifest(manifest, { taskType: "verify" }).shortResult).toBe(
+      "Completed.",
+    );
   });
 });

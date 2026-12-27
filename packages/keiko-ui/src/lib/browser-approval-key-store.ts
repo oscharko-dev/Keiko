@@ -3,6 +3,7 @@
 import {
   BROWSER_APPROVAL_VERSION,
   isBrowserApprovalDescriptor,
+  isBrowserApprovalId,
   isBrowserApprovalOrigin,
   type BrowserApprovalDescriptor,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -16,6 +17,7 @@ const DATABASE = "keiko-browser-approval";
 const STORE = "keys";
 const ACTIVE = "active";
 const INTENT = "persistence-intent";
+const WINDOW = "window";
 const TIMEOUT_MS = 15_000;
 const RECORD_FIELDS = new Set([
   "schemaVersion",
@@ -33,7 +35,16 @@ export interface RememberedBrowserApproval {
   readonly origin: string;
 }
 
+/** The key of this window's own authorization; it renews the session, never a remembered grant. */
+export interface WindowRenewalRecord {
+  readonly privateKey: CryptoKey;
+  readonly approvalId: string;
+  readonly origin: string;
+}
+
 export interface BrowserApprovalKeyStore {
+  readonly loadWindow: (parentCorrelationId?: string) => Promise<WindowRenewalRecord | undefined>;
+  readonly saveWindow: (record: WindowRenewalRecord, parentCorrelationId?: string) => Promise<void>;
   readonly prepare: (parentCorrelationId?: string) => Promise<string>;
   readonly load: (parentCorrelationId?: string) => Promise<RememberedBrowserApproval | undefined>;
   readonly save: (
@@ -192,6 +203,54 @@ function loadKey(
   );
 }
 
+function validWindowRecord(value: unknown, origin: string): value is WindowRenewalRecord {
+  return (
+    isRecord(value) &&
+    isBrowserApprovalPrivateKey(value.privateKey) &&
+    isBrowserApprovalId(value.approvalId) &&
+    value.origin === origin
+  );
+}
+
+function loadWindowKey(
+  factory: IDBFactory | undefined,
+  origin: string,
+  parentCorrelationId?: string,
+): Promise<WindowRenewalRecord | undefined> {
+  return observeBrowserApproval(
+    "key-load",
+    async () => {
+      const record = await transact(factory, "readonly", (store, capture): void => {
+        const request = store.get(WINDOW);
+        request.onsuccess = (): void => capture(request.result);
+      });
+      return validWindowRecord(record, origin)
+        ? { value: record, outcome: "available" }
+        : { value: undefined, outcome: record === undefined ? "missing" : "unavailable" };
+    },
+    parentCorrelationId,
+  );
+}
+
+function saveWindowKey(
+  factory: IDBFactory | undefined,
+  origin: string,
+  record: WindowRenewalRecord,
+  parentCorrelationId?: string,
+): Promise<void> {
+  return observeBrowserApproval(
+    "key-store",
+    async () => {
+      if (!validWindowRecord(record, origin)) throw new TypeError("Window renewal key is invalid.");
+      await transact(factory, "readwrite", (store): void => {
+        store.put(record, WINDOW);
+      });
+      return { value: undefined, outcome: "stored" };
+    },
+    parentCorrelationId,
+  );
+}
+
 function preparePersistence(
   factory: IDBFactory | undefined,
   parentCorrelationId?: string,
@@ -262,6 +321,7 @@ function forgetKey(factory: IDBFactory | undefined, parentCorrelationId?: string
       await transact(factory, "readwrite", (store): void => {
         store.delete(ACTIVE);
         store.delete(INTENT);
+        store.delete(WINDOW);
       });
       return { value: undefined, outcome: "forgotten" };
     },
@@ -280,5 +340,7 @@ export function createBrowserApprovalKeyStore(
     load: (parent) => loadKey(factory, origin, parent),
     save: (record, intent, parent) => saveKey(factory, origin, record, intent, parent),
     forget: (parent) => forgetKey(factory, parent),
+    loadWindow: (parent) => loadWindowKey(factory, origin, parent),
+    saveWindow: (record, parent) => saveWindowKey(factory, origin, record, parent),
   };
 }

@@ -1,5 +1,6 @@
 import { yamlPublicationNeedsContext } from "./redaction-yaml.js";
-import { privateKeyBodyStart } from "./redaction-private-key.js";
+import { privateKeyBodyStart, privateKeyRegions } from "./redaction-private-key.js";
+import { completedProseLine } from "./redaction-prose-line.js";
 import {
   completeCodePrefix,
   mayEndCodeFence,
@@ -12,6 +13,15 @@ export interface StreamRedactionObservation {
   readonly pendingChars: number;
   readonly maxPendingChars: number;
   readonly publishedBlocks: number;
+}
+
+export interface StreamingRedactionOptions {
+  /**
+   * Publish a finished line of plain prose that only looks like the start of structured data. Only
+   * for the credential floor (`preserve`): strict redaction can bind a value from later text to an
+   * earlier "Label: value" line, so there every such line keeps waiting for the whole answer.
+   */
+  readonly releaseProse?: boolean | undefined;
 }
 
 export interface StreamingRedactor {
@@ -38,6 +48,15 @@ function privateKeyScope(
     }
   }
   return { start: open === undefined ? before : Math.min(before, open), completedThrough };
+}
+
+// A publication boundary never falls inside a key block, a closed or head-truncated one included:
+// the lines after it would be redacted without the boundary that hides them.
+function outsideKeyBlock(text: string, boundary: number): number {
+  const inside = privateKeyRegions(text).find(
+    (region) => region.closed && region.start < boundary && boundary < region.end,
+  );
+  return inside?.start ?? boundary;
 }
 
 function literalPrefixStart(text: string, before: number, literals: readonly string[]): number {
@@ -71,6 +90,7 @@ class BlockRedactor implements StreamingRedactor {
       text: string,
       before: number,
     ) => { readonly start: number; readonly retainUntilTerminal: boolean },
+    private readonly releaseProse: boolean,
   ) {}
 
   observe(): StreamRedactionObservation {
@@ -130,16 +150,20 @@ class BlockRedactor implements StreamingRedactor {
     const code = completeCodePrefix(pending, end);
     this.waiting = code.waiting;
     this.waitingForTerminal ||= code.retainUntilTerminal === true;
-    if (this.waiting !== undefined) return code.end;
+    if (this.waiting !== undefined) return outsideKeyBlock(pending, code.end);
     const start = standaloneSourceStart(
       pending,
       code.end,
       (line) =>
         (completedMarkdownLabel(line) || !yamlPublicationNeedsContext(line)) &&
         this.redactText(line) === line,
+      // A blank line holds nothing back: the line after it is judged for itself.
+      (line) =>
+        this.releaseProse &&
+        (line.trim() === "" || (completedProseLine(line) && this.redactText(line) === line)),
     );
     this.waitingForTerminal ||= context.retainUntilTerminal || start < code.end;
-    return start;
+    return outsideKeyBlock(pending, start);
   }
 
   finish(): string {
@@ -165,6 +189,12 @@ export function createStreamingRedactor(
     text: string,
     before: number,
   ) => { readonly start: number; readonly retainUntilTerminal: boolean },
+  options: StreamingRedactionOptions = {},
 ): StreamingRedactor {
-  return new BlockRedactor(redactText, literals, pendingContextStart);
+  return new BlockRedactor(
+    redactText,
+    literals,
+    pendingContextStart,
+    options.releaseProse === true,
+  );
 }

@@ -19,6 +19,7 @@ import {
   rmSync,
   fstatSync,
   writeFileSync,
+  statSync,
   type Stats,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -50,6 +51,7 @@ import {
   windowsStartMenuRegistrationPath,
 } from "./portable-maintenance.js";
 import { assertManagedRootAllowed } from "./portable-root-policy.js";
+import { readExactFileBytes } from "./small-state-file.js";
 import type { CliIo } from "./runner.js";
 import type { UninstallJournal } from "./uninstall-journal.js";
 import {
@@ -57,6 +59,7 @@ import {
   isPortableTarget,
   layoutFor,
   layoutForSetupManifest,
+  portableLaunchFiles,
   PACKAGE_NAME,
   parseWindowsGenerationBinding,
   primaryLauncherName,
@@ -75,7 +78,11 @@ import {
   atomicPublishTreeSwap,
   withCwdOutsideTree,
 } from "@oscharko-dev/keiko-security/fs-atomic-rename";
-import { attestPortableTreeKht1Sync } from "@oscharko-dev/keiko-security/portable-tree-attestation";
+import { WindowsLocalVolumeError } from "@oscharko-dev/keiko-security/windows-local-volume";
+import {
+  attestPortableTreeKht1Sync,
+  PortableTreeAttestationError,
+} from "@oscharko-dev/keiko-security/portable-tree-attestation";
 
 export interface ValidatedPortableRoot {
   readonly layout: PortableLayout;
@@ -146,6 +153,8 @@ class PortableManagedRegistrationRepairError extends Error {
 const STABLE_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const PORTABLE_TARGETS = ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"] as const;
 const PORTABLE_SETUP_LOCK = "portable-setup.lock";
+const MAX_PORTABLE_JSON_BYTES = 1 << 20;
+const PORTABLE_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 // Match the bounded portable staging and handoff operation budget for validation of the same payload.
 const PORTABLE_OPERATION_TIMEOUT_MS = 15 * 60_000;
 const MAX_ROOT_LAUNCHER_BYTES = 64 * 1024 * 1024;
@@ -252,11 +261,7 @@ function validateLayout(
   deadline: number,
   securityLogSink?: SecurityLogSink,
 ): void {
-  const requiredFiles = [
-    { label: "bundled Node runtime", path: layout.runtimeNodePath },
-    { label: "primary launcher", path: layout.primaryLauncherPath },
-  ] as const;
-  for (const file of requiredFiles) {
+  for (const file of portableLaunchFiles(layout)) {
     assertPortableFilePresent(file.path, `missing portable ${file.label}`);
   }
   if (manifest.schemaVersion === 2) {
@@ -268,9 +273,9 @@ function validateLayout(
 function assertPortableFilePresent(path: string, message: string): void {
   let descriptor: number;
   try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    throw new Error(message);
+    descriptor = openSync(path, PORTABLE_READ_FLAGS);
+  } catch (error) {
+    throw new Error(message, { cause: error });
   }
   try {
     const before = lstatSync(path);
@@ -295,24 +300,19 @@ function assertPortableFilePresent(path: string, message: string): void {
 }
 
 function readPortableFile(path: string, message: string): Buffer {
-  let descriptor: number;
+  let stat: Stats;
   try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    throw new Error(message);
+    stat = lstatSync(path);
+  } catch (error) {
+    throw new Error(message, { cause: error });
   }
-  try {
-    const before = lstatSync(path);
-    const opened = fstatSync(descriptor);
-    assertPortableFileOpened(before, opened, message);
-    const bytes = readFileSync(descriptor);
-    const after = fstatSync(descriptor);
-    const current = lstatSync(path);
-    assertPortableFileStable(bytes.byteLength, opened, after, current, message);
-    return bytes;
-  } finally {
-    closeSync(descriptor);
-  }
+  if (!stat.isFile() || stat.size > MAX_PORTABLE_JSON_BYTES) throw new Error(message);
+  return readPortableFileExact(
+    path,
+    message,
+    stat.size,
+    Date.now() + PORTABLE_OPERATION_TIMEOUT_MS,
+  );
 }
 
 function readPortableFileExact(
@@ -323,26 +323,18 @@ function readPortableFileExact(
 ): Buffer {
   let descriptor: number;
   try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    throw new Error(message);
+    descriptor = openSync(path, PORTABLE_READ_FLAGS);
+  } catch (error) {
+    throw new Error(message, { cause: error });
   }
   try {
     const before = lstatSync(path);
     const opened = fstatSync(descriptor);
     assertPortableFileOpened(before, opened, message);
     if (opened.size !== expectedSize) throw new Error(message);
-    assertPortableValidationDeadline(deadline);
-    const bytes = Buffer.allocUnsafe(expectedSize);
-    let offset = 0;
-    while (offset < bytes.byteLength) {
+    const bytes = readExactFileBytes(descriptor, expectedSize, message, () => {
       assertPortableValidationDeadline(deadline);
-      const read = readSync(descriptor, bytes, offset, bytes.byteLength - offset, null);
-      if (read === 0) throw new Error(message);
-      offset += read;
-    }
-    assertPortableValidationDeadline(deadline);
-    if (readSync(descriptor, Buffer.allocUnsafe(1), 0, 1, null) !== 0) throw new Error(message);
+    });
     const after = fstatSync(descriptor);
     const current = lstatSync(path);
     assertPortableFileStable(bytes.byteLength, opened, after, current, message);
@@ -389,15 +381,17 @@ function assertPortableFileStable(
 }
 
 function assertPortableValidationDeadline(deadline: number): void {
-  if (Date.now() > deadline) throw new Error("portable validation timed out");
+  if (Date.now() > deadline) {
+    throw Object.assign(new Error("portable validation timed out"), { code: "ETIMEDOUT" });
+  }
 }
 
 function sha256PortableFile(path: string, message: string, deadline: number): string {
   let descriptor: number;
   try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    throw new Error(message);
+    descriptor = openSync(path, PORTABLE_READ_FLAGS);
+  } catch (error) {
+    throw new Error(message, { cause: error });
   }
   try {
     const before = lstatSync(path);
@@ -436,8 +430,8 @@ function requireWindowsGenerationDirectories(layout: PortableLayout): void {
     join(layout.resourceRoot, "runtime", "native"),
   ];
   for (const path of paths) {
-    if (!existsSync(path)) throw new Error("portable Windows generation path is unavailable");
-    const entry = lstatSync(path);
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (entry === undefined) throw new Error("portable Windows generation path is unavailable");
     if (!entry.isDirectory() || entry.isSymbolicLink()) {
       throw new Error("portable Windows generation path is unsafe");
     }
@@ -706,7 +700,7 @@ export function validatePortableRoot(
 ): ValidatedPortableRoot {
   const deadline = Date.now() + PORTABLE_OPERATION_TIMEOUT_MS;
   const rootLayout = layoutFor(target, root);
-  if (!existsSync(rootLayout.setupManifestPath))
+  if (statSync(rootLayout.setupManifestPath, { throwIfNoEntry: false }) === undefined)
     throw new Error("portable setup manifest is unavailable");
   const manifest = parseSetupManifest(rootLayout.setupManifestPath);
   validateSetupManifest(manifest, target);
@@ -1667,14 +1661,21 @@ function preparePortableSetup(
 // the file with a new setup-failed record, erasing the locator and hashes the operator
 // needs to recover the pre-existing managed installation. Extracted so setupPortable stays
 // under the max-lines-per-function ceiling.
-function refuseCorruptRegistration(stateDir: string): void {
-  if (!isPortableInstallRegistrationCorrupt(stateDir)) return;
+function refuseCorruptRegistration(options: SetupPortableOptions): void {
+  if (!isPortableInstallRegistrationCorrupt(options.stateDir, options.securityLogSink)) return;
   throw new PortableSetupFailureRecordedError(
     new Error(
       "portable install registration is corrupt; repair or remove " +
         ".keiko/portable-install-state.json before retrying setup.",
     ),
   );
+}
+
+// With the run's log port, so that a refused path leaves its line before setup overwrites it.
+function readSetupRegistration(
+  options: SetupPortableOptions,
+): PortableInstallRegistration | undefined {
+  return readPortableInstallRegistration(options.stateDir, options.securityLogSink);
 }
 
 export function setupPortable(
@@ -1686,8 +1687,8 @@ export function setupPortable(
   let createdManagedInstall = false;
   let registrationBeforeSetup: PortableInstallRegistration | undefined;
   try {
-    refuseCorruptRegistration(options.stateDir);
-    registrationBeforeSetup = readPortableInstallRegistration(options.stateDir);
+    refuseCorruptRegistration(options);
+    registrationBeforeSetup = readSetupRegistration(options);
     assertSamePathSetupAttested(options);
     const source = validatePortableInputRoot(options, options.portableRoot);
     assertPortableInputManagedRoot(options);
@@ -1773,18 +1774,41 @@ function resolveManagedRootPath(
   return locator.kind === "home-relative" ? resolve(home, locator.path) : resolve(locator.path);
 }
 
+function portableAttestationAvailabilityError(error: unknown): Error | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (error instanceof WindowsLocalVolumeError && error.verdict === "unverifiable") return error;
+  if (error instanceof PortableTreeAttestationError && error.kind === "timeout") {
+    return Object.assign(new Error("portable attestation timed out"), { code: "ETIMEDOUT" });
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code !== undefined && code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP")
+    return error;
+  return portableAttestationAvailabilityError(error.cause);
+}
+
 function attestedManagedLayout(
   registration: ManagedSetupRegistration,
   managedRoot: string,
   stateDir: string,
+  options: PortableRegistrationOptions = {},
 ): { readonly layout: PortableLayout; readonly manifest: SetupManifest } | undefined {
   try {
     assertManagedRootAllowed(managedRoot, stateDir, registration.platformTarget);
     const { layout, manifest } = validatePortableRoot(registration.platformTarget, managedRoot);
     return registrationMatches(registration, layout, manifest) ? { layout, manifest } : undefined;
-  } catch {
+  } catch (error) {
+    const unavailable = portableAttestationAvailabilityError(error);
+    if (unavailable !== undefined) options.onAttestationError?.(unavailable);
     return undefined;
   }
+}
+
+interface AttestedPortableInstall {
+  readonly registration: PortableInstallRegistration;
+  readonly target: PortableTarget;
+  readonly managedRoot: string | undefined;
+  readonly layout: PortableLayout | undefined;
+  readonly manifest: SetupManifest | undefined;
 }
 
 export function attestedPortableInstallRecord(
@@ -1792,17 +1816,21 @@ export function attestedPortableInstallRecord(
   env: EnvSource,
   home: string,
   options: PortableRegistrationOptions = {},
-):
-  | {
-      readonly registration: PortableInstallRegistration;
-      readonly target: PortableTarget;
-      readonly managedRoot: string | undefined;
-      readonly layout: PortableLayout | undefined;
-      readonly manifest: SetupManifest | undefined;
-    }
-  | undefined {
-  const registration = readPortableInstallRegistration(stateDir);
-  if (registration === undefined) return undefined;
+): AttestedPortableInstall | undefined {
+  const registration = readPortableInstallRegistration(stateDir, options.securityLogSink);
+  return registration === undefined
+    ? undefined
+    : attestPortableInstallRegistration(registration, stateDir, env, home, options);
+}
+
+/** Attests an already read registration against the payload without reading state again. */
+export function attestPortableInstallRegistration(
+  registration: PortableInstallRegistration,
+  stateDir: string,
+  env: EnvSource,
+  home: string,
+  options: PortableRegistrationOptions = {},
+): AttestedPortableInstall {
   if (registration.status !== "managed") {
     return {
       registration,
@@ -1813,7 +1841,7 @@ export function attestedPortableInstallRecord(
     };
   }
   for (const managedRoot of candidateManagedRoots(registration, env, home, options)) {
-    const attested = attestedManagedLayout(registration, managedRoot, stateDir);
+    const attested = attestedManagedLayout(registration, managedRoot, stateDir, options);
     if (attested !== undefined) {
       return {
         registration,
@@ -1935,7 +1963,7 @@ export function resumedPortableInstallRecord(
   journal: UninstallJournal,
   options: PortableRegistrationOptions = {},
 ): ResumedPortableInstallRecord | undefined {
-  const registration = readPortableInstallRegistration(stateDir);
+  const registration = readPortableInstallRegistration(stateDir, options.securityLogSink);
   if (registration?.status !== "managed" || !journalMatchesRegistration(journal, registration)) {
     return undefined;
   }

@@ -32,7 +32,7 @@ in parallel with the macOS and Windows jobs and adds about five minutes of runne
 wall-clock time.
 
 Linux is also something other than a desktop target. It is the development and CI platform:
-required CI runs on Linux runners, the gates container (`npm run gates:local`) is Linux, and
+required CI runs on Linux runners, the local CI containers (`npm run ci:local`) are Linux, and
 evidence such as the Editor release bundle is generated only on Linux. None of that changes.
 
 ## Decision

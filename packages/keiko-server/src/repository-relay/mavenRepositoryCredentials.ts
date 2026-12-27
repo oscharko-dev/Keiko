@@ -296,18 +296,23 @@ function resolveDeclared(
     context.master,
     context.env,
   );
-  if (!credential.ok) {
-    tally.add(credential.reason);
-    return undefined;
-  }
+  if (!credential.ok) tally.add(credential.reason);
   return {
     ecosystem: "maven",
     source: declared.source,
     ...(declared.id === undefined ? {} : { id: declared.id }),
     ...(declared.mirrorOf === undefined ? {} : { mirrorOf: declared.mirrorOf }),
     url: admitted.url.href,
-    ...(credential.credential === undefined ? {} : { credential: credential.credential }),
+    ...loginOf(credential),
   };
+}
+
+// An unusable login keeps the repository: the relay then says why instead of the run going offline.
+function loginOf(
+  resolved: CredentialResolution,
+): Pick<ResolvedRepository, "credential" | "unusable"> {
+  if (!resolved.ok) return { unusable: resolved.reason };
+  return resolved.credential === undefined ? {} : { credential: resolved.credential };
 }
 
 /**

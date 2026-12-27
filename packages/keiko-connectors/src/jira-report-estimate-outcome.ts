@@ -1,4 +1,5 @@
 import type { JiraReportAlternateEstimate } from "./jira-report-estimate.js";
+import type { JiraReportSprintTrace } from "./jira-report-sprints.js";
 import type { JiraReportIssue, JiraReportScope } from "./jira-report-types.js";
 
 const FALLBACK_FIELD_SOURCES = {
@@ -35,6 +36,19 @@ function accompanied(
     },
   };
 }
+/** A sprint history states the same field as the rest of the report. */
+function alternateTrace(trace: JiraReportSprintTrace): JiraReportSprintTrace {
+  return {
+    ...trace,
+    facts: trace.facts.map(
+      ({ estimateAtStart: _s, estimateAtEnd: _e, alternateAtStart, alternateAtEnd, ...fact }) => ({
+        ...fact,
+        ...(alternateAtStart === undefined ? {} : { estimateAtStart: alternateAtStart }),
+        ...(alternateAtEnd === undefined ? {} : { estimateAtEnd: alternateAtEnd }),
+      }),
+    ),
+  };
+}
 /** The alternate becomes the figure and the configured field is named as unused. */
 function replaced(
   issues: readonly JiraReportIssue[],
@@ -45,6 +59,9 @@ function replaced(
     issues: issues.map(({ estimateNotCarried: _carried, alternateEstimate, ...issue }) => ({
       ...issue,
       estimate: alternateEstimate,
+      ...(issue.sprintTrace === undefined
+        ? {}
+        : { sprintTrace: alternateTrace(issue.sprintTrace) }),
     })),
     scope: {
       ...scope,

@@ -7,7 +7,12 @@ import type { BrowserApprovalInventory } from "./browser/useBrowserApprovalInven
 import { WorkspaceRestorationNotice } from "./WorkspaceRestorationNotice";
 
 const inventory: { current: BrowserApprovalInventory } = {
-  current: { result: undefined, failed: false, refresh: (): void => undefined },
+  current: {
+    result: undefined,
+    failed: false,
+    refresh: (): void => undefined,
+    missingAt: { current: 0 },
+  },
 };
 
 vi.mock("./browser/useBrowserApprovalInventory", () => ({
@@ -33,6 +38,7 @@ describe("WorkspaceRestorationNotice for an unpaired browser", () => {
       result: { state: "unavailable" } as BrowserApprovalInventory["result"],
       failed: false,
       refresh: (): void => undefined,
+      missingAt: { current: 0 },
     };
     view.rerender(<WorkspaceRestorationNotice kind="unpaired" retry={vi.fn()} />);
 

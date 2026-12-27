@@ -1,10 +1,13 @@
 import { nullSecurityLogSink } from "./log-port.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent } from "./log-port.js";
 import {
   boundedPowerShellTimeoutMs,
+  constrainedInputLine,
+  WINDOWS_PROGRAM_FINISHED_MARKER,
   WINDOWS_PROGRAM_STARTED_MARKER,
   type WindowsProgramRunner,
+  windowsModuleImport,
 } from "./windows-powershell-program.js";
 import {
   readWindowsProcessCommandLine,
@@ -49,7 +52,9 @@ describe("readWindowsProcessCommandLine", () => {
     expect(options?.input).toBe("4711\n");
     // The pid is data, never program text.
     expect(program).not.toMatch(/\b4711\b/u);
-    expect(program).toContain("Get-CimInstance -ClassName Win32_Process");
+    expect(program).toContain(
+      `Microsoft.PowerShell.Management\\Get-WmiObject -Class Win32_Process -Filter ("ProcessId=" + $line)`,
+    );
     expect(program).toContain(`'^[0-9]{1,10}$'`);
   });
 
@@ -70,7 +75,7 @@ describe("readWindowsProcessCommandLine", () => {
   });
 
   // #4358, measured on Windows: the host start was waited out, yet every read still timed out,
-  // because loading the CIM cmdlets was counted inside the query's 3 s. The host below models that:
+  // because loading the module was counted inside the query's 3 s. The host below models that:
   // whatever the program does after its start marker runs under the program's own watchdog.
   function emulatedHost(times: {
     readonly hostStartMs: number;
@@ -80,7 +85,7 @@ describe("readWindowsProcessCommandLine", () => {
     return (_command, args, options) => {
       const program = Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le");
       const marker = program.indexOf(WINDOWS_PROGRAM_STARTED_MARKER);
-      const load = program.indexOf("Import-Module CimCmdlets");
+      const load = program.indexOf(windowsModuleImport("Microsoft.PowerShell.Management"));
       const loadedBeforeMarker = load !== -1 && load < marker;
       const workLimit = Number(/CancellationTokenSource\]::new\((\d+)\)/u.exec(program)?.[1]);
       const beforeMarker = times.hostStartMs + (loadedBeforeMarker ? times.moduleLoadMs : 0);
@@ -132,10 +137,12 @@ describe("readWindowsProcessCommandLine", () => {
     read({ stdout: STARTED }, (seen) => {
       call = seen;
     });
-    const lines = Buffer.from(call?.[1].at(-1) ?? "", "base64")
+    const [search, guard, ...lines] = Buffer.from(call?.[1].at(-1) ?? "", "base64")
       .toString("utf16le")
       .split("\n");
-    expect(lines[0]).toBe("Import-Module CimCmdlets -ErrorAction Stop");
+    expect(search).toBe("$PSModuleAutoLoadingPreference = 'None'");
+    expect(guard).toContain("LanguageMode");
+    expect(lines[0]).toBe(windowsModuleImport("Microsoft.PowerShell.Management"));
     expect(lines[1]).toContain(WINDOWS_PROGRAM_STARTED_MARKER);
     expect(lines[2]).toBe("$keikoWatchdog = [Threading.CancellationTokenSource]::new(3000)");
   });
@@ -152,14 +159,45 @@ describe("readWindowsProcessCommandLine", () => {
   });
 
   it.each([
-    ["a process that does not exist", { stdout: STARTED }],
-    ["a failed query", { status: 1, stdout: STARTED }],
-    ["a host that never started", { status: null, error: timedOut() }],
-    ["a query the watchdog cut off", { status: 0xffffffff, stdout: STARTED }],
-    ["an answer without the start marker", { stdout: COMMAND_LINE }],
-    ["a spawn failure", { status: null, error: new Error("spawn EACCES") }],
-  ])("proves nothing for %s", (_label, result) => {
-    expect(read(result)).toBeUndefined();
+    ["a failed query", { status: 1, stdout: `${STARTED}${COMMAND_LINE}` }, "query-unanswered"],
+    [
+      "an answer that was too long",
+      {
+        stdout: `${STARTED}${COMMAND_LINE}`,
+        error: Object.assign(new Error("maxBuffer"), { code: "ENOBUFS" }),
+      },
+      "ENOBUFS",
+    ],
+    ["a host that never started", { status: null, error: timedOut() }, undefined],
+    ["a query the watchdog cut off", { status: 0xffffffff, stdout: STARTED }, undefined],
+    ["an answer without the start marker", { stdout: COMMAND_LINE }, "host-ended"],
+    ["a spawn failure", { status: null, error: new Error("spawn EACCES") }, "Error"],
+  ])("proves nothing for %s, and records it once", (_label, result, failureKind) => {
+    const events: SecurityLogEvent[] = [];
+    expect(read(result, undefined, events)).toBeUndefined();
+    expect(events).toHaveLength(1);
+    expect(events[0]?.extra).toMatchObject({ languageMode: "full" });
+    expect(events[0]?.extra?.failureKind).toBe(failureKind);
+  });
+
+  it("records how long a query took that Windows did not answer", () => {
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockReturnValueOnce(1_000)
+      .mockReturnValueOnce(1_750);
+    const events: SecurityLogEvent[] = [];
+    try {
+      expect(read({ status: 1, stdout: STARTED }, undefined, events)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(events).toMatchObject([{ durationMs: 750, extra: { failureKind: "query-unanswered" } }]);
+  });
+
+  it("proves nothing for a process that does not exist, which is no failure", () => {
+    const events: SecurityLogEvent[] = [];
+    expect(read({ stdout: STARTED }, undefined, events)).toBeUndefined();
+    expect(events).toEqual([]);
   });
 
   it.each([0, -1, 1.5, Number.NaN, 2 ** 32])(
@@ -193,7 +231,7 @@ describe("readWindowsProcessCommandLine", () => {
       level: "warn",
       errorKind: "unavailable",
       op: "security.windows-program.run",
-      extra: { program: "process-identity", outcome: "unavailable" },
+      extra: { program: "process-identity", outcome: "unavailable", failureKind: "Error" },
     });
   });
 
@@ -206,5 +244,72 @@ describe("readWindowsProcessCommandLine", () => {
       extra: { program: "process-identity", outcome: "host-start-timeout" },
     });
     expect(JSON.stringify(events)).not.toMatch(/\b4711\b/u);
+  });
+});
+
+describe("readWindowsProcessCommandLine without .NET methods", () => {
+  function answered(lines: readonly string[], programs: string[] = []): string | undefined {
+    const all = [WINDOWS_PROGRAM_STARTED_MARKER, ...lines, WINDOWS_PROGRAM_FINISHED_MARKER];
+    return readWindowsProcessCommandLine(4711, {
+      resolvePowerShell: () => POWERSHELL,
+      runner: (_command, args, options) => {
+        expect(options.input).toBe("4711\n");
+        programs.push(Buffer.from(args.at(-1) ?? "", "base64").toString("utf16le"));
+        return programs.length === 1
+          ? { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" }
+          : { status: 0, stdout: all.map((line) => `${line}\r\n`).join(""), stderr: "#< CLIXML" };
+      },
+      securityLogSink: nullSecurityLogSink(),
+    });
+  }
+  // The program cuts the numbers anywhere.
+  const cut = (text: string): string[] =>
+    (
+      Array.from({ length: text.length }, (_, at) => text.charCodeAt(at))
+        .join(",")
+        .match(/.{1,7}/gu) ?? []
+    ).map((part) => `C|${part}`);
+
+  it.each([COMMAND_LINE, String.raw`"C:\Users\Müller\日本\node.exe" 😀 a|b,c`])(
+    "reads %s unchanged whatever the console's code page",
+    (commandLine) => {
+      const programs: string[] = [];
+      expect(answered(cut(commandLine), programs)).toBe(commandLine);
+      expect(programs[1]).not.toMatch(/::|New-Object|Add-Type|\.\w+\(/u);
+      expect(programs[1]).toContain("if ($line -notmatch '^[0-9]{1,10}$') { exit 1 }");
+      expect(programs[1]).toContain(
+        String.raw`Microsoft.PowerShell.Management\Get-WmiObject -Class Win32_Process -Filter ('ProcessId=' + $line)`,
+      );
+    },
+  );
+
+  it("leaves room for the longest command line, whose units all have five digits", () => {
+    const longest = "\uffff".repeat(32_767);
+    const lines = (
+      constrainedInputLine(longest)
+        .trimEnd()
+        .match(/.{1,64}/gu) ?? []
+    ).map((part) => `C|${part}\r\n`);
+    const bounds: number[] = [];
+    readWindowsProcessCommandLine(4711, {
+      resolvePowerShell: () => POWERSHELL,
+      runner: (_command, _args, options) => {
+        bounds.push(options.maxBuffer);
+        return { status: 0, stdout: "KEIKO_CONSTRAINED_LANGUAGE\r\n", stderr: "" };
+      },
+      securityLogSink: nullSecurityLogSink(),
+    });
+    expect(bounds[1]).toBeGreaterThanOrEqual(lines.join("").length);
+  });
+
+  it.each([
+    ["no such process", []],
+    ["a foreign line", ["C|78", "XX9"]],
+    ["something other than numbers", ["C|78,x"]],
+    ["an answer that ends in the middle", ["C|78,"]],
+    ["a number that is no UTF-16 unit", ["C|78,65601"]],
+    ["the other program's kind of answer", ["C|78", "", "C|79"]],
+  ])("learns nothing from %s", (_label, lines) => {
+    expect(answered(lines)).toBeUndefined();
   });
 });

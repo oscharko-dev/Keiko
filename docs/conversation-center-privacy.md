@@ -10,13 +10,19 @@ configured model gateway, what is never transmitted, and how to delete it.
   `~/.keiko/keiko-ui.db` (override via `KEIKO_UI_DATA_DIR`). Resolution
   precedence is documented in
   [packages/keiko-server/src/store/paths.ts](../packages/keiko-server/src/store/paths.ts).
-- **Pending attachments.** Files you attach to the composer live in browser
-  memory only. They are never written to disk by Keiko and are dropped when you
-  close the tab, switch chats, send the message, or remove each chip
-  individually using the per-attachment remove button in the strip.
-- **Document extraction context.** Issue #148 extracted text from documents you
-  attach is composed into the model request body once and is not stored on the
-  chat row. It travels with the next send and is then forgotten by the BFF.
+- **Images.** An image you attach is stored encrypted on this machine and
+  expires after 30 minutes. Keiko then deletes it, or at the next start if it was
+  not running. Removing its card deletes it at once. After you send it, Keiko
+  keeps it for the rest of those 30 minutes so that "Regenerate" can use it again;
+  newer images may displace it earlier. While Keiko holds it, your browser
+  session can show it under the question. The page you sent it from keeps its own
+  copy of your last 24 pictures until you reload or close it; without either copy a
+  placeholder stands there. Your question keeps only a description without the picture: a
+  reference, the file name, the type, the size and a checksum.
+- **Documents.** The text extracted from documents you attach is stored with your
+  question in the UI store. It goes to your model with that question, with
+  "Regenerate" and with the chat history of later questions, and it is deleted
+  with the chat. The original file is not stored.
 - **MemoriaViva records.** Governed memories are stored in the local memory
   vault. Conversation Center requests receive only scoped excerpts and
   provenance metadata for the memories selected for the current turn.
@@ -239,7 +245,7 @@ model gateway for memory-specific processing:
 
 The Conversation Center exposes the following retention control inline in the chat:
 
-1. **Remove pending attachment.** Each pending attachment chip in the
+1. **Remove pending attachment.** Each pending attachment card in the
    composer strip carries an individual remove button. Clicking it removes
    that attachment before send. There is no bulk "clear all" affordance;
    each attachment must be removed individually. Does not touch chat history.

@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readSourceDeliveries } from "./chat-source-delivery-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +50,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
+
+const DELIVERY_KEY = "status-delivery-0000001";
 
 function model(): ModelPort {
   return {
@@ -269,25 +272,29 @@ function ask(
   deps: UiHandlerDeps,
   chatId: string,
   correlationId: string,
+  statusKey?: string,
 ): ReturnType<typeof handleGroundedAsk> {
-  return startAsk(deps, chatId, correlationId).promise;
+  return startAsk(deps, chatId, correlationId, statusKey).promise;
 }
 
 function startAsk(
   deps: UiHandlerDeps,
   chatId: string,
   correlationId: string,
+  statusKey?: string,
 ): {
   readonly response: ReturnType<typeof mockResponse>;
   readonly promise: ReturnType<typeof handleGroundedAsk>;
 } {
   const response = mockResponse();
+  const request = mockRequest({ body: JSON.stringify({ chatId, content: QUESTION }) });
+  if (statusKey !== undefined) request.headers["x-keiko-chat-status-key"] = statusKey;
   const promise = handleGroundedAsk(
     {
       params: {},
       correlationId,
       url: new URL("http://localhost/api/chats/messages/grounded"),
-      req: mockRequest({ body: JSON.stringify({ chatId, content: QUESTION }) }),
+      req: request,
       res: response.res,
     },
     deps,
@@ -356,7 +363,11 @@ describe("default grounded pod embedding activity", () => {
           .sort((a, b) => a - b),
       ).toEqual([1, 5]);
       expect(createEmbeddingAdapter(deps)).toBe(adapter);
-      expect((await ask(deps, chatIds[0], "pod-embedding-warm")).status).toBe(200);
+      expect((await ask(deps, chatIds[0], "pod-embedding-warm", DELIVERY_KEY)).status).toBe(200);
+      // The pod's search reaches the window that follows this request.
+      expect(
+        readSourceDeliveries(deps.store, DELIVERY_KEY).map((entry) => entry.source),
+      ).toContainEqual({ kind: "capsule", id: "cap-alpha" });
       expect(dispatches).toBe(6);
       expect(
         sink.events.filter(

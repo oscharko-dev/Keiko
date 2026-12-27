@@ -1,3 +1,4 @@
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { observedFailureQuery } from "../../../../tests/support/observed-failure-query.js";
 // Issue #2211 — VerificationRunnerManager unit tests. The execution port is injected (a canned
 // report/probe), so the manager exercises the real discovery + trust gate + plan composition +
@@ -29,8 +30,14 @@ import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import {
   executeVerificationEnforced,
   type ExecuteVerificationResult,
+  type TimedNetworkIsolationProbe,
 } from "./verificationExecution.js";
 import * as sandbox from "@oscharko-dev/keiko-sandbox";
+import * as tools from "@oscharko-dev/keiko-tools";
+import {
+  WindowsStepToolchainError,
+  WindowsStepUnavailableError,
+} from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   DEFAULT_VERIFICATION_LIMITS,
   ISOLATION_UNAVAILABLE_DENIAL_PREFIX,
@@ -70,6 +77,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+
+// The person allowed checks without the Windows sandbox, unless a test asks first.
+beforeEach(() => {
+  allowUnguardedForTest("check");
+});
 
 const PACKAGE_JSON = JSON.stringify({
   name: "fixture",
@@ -959,6 +971,127 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     expect(selected?.extra).not.toHaveProperty("trustBasis");
   });
 
+  it("identifies the shared host before trust and keeps an explicit container verdict", async () => {
+    const sharedHostPlatform = { os: "darwin", cpu: "arm64" } as const;
+    const isolation = { probe: { available: true, backend: "container-docker" }, durationMs: 1 };
+    const order: string[] = [];
+    const manager = makeManager({
+      probeIsolation: (_cwd, _correlationId, host) => {
+        order.push("probe");
+        expect(host).toEqual(sharedHostPlatform);
+        return Promise.resolve(isolation);
+      },
+      isWorkspaceTrustedForPackageScripts: () => {
+        order.push("trust");
+        return true;
+      },
+      execute: (args) => {
+        order.push("execute");
+        args.onPlanStart?.();
+        expect(args.sharedHostPlatform).toEqual(sharedHostPlatform);
+        expect(args.isolation).toBe(isolation);
+        return Promise.resolve({ report: report(["typecheck"]), probe: isolation.probe });
+      },
+    });
+    await manager.runToReport(
+      input({ sharedHostPlatform, onPlanStart: () => void order.push("plan") }),
+      new AbortController().signal,
+    );
+    expect(order.at(0)).toBe("probe");
+    expect(order).toContain("trust");
+    // The coding run learns when its plan starts, from the execution itself.
+    expect(order.slice(-2)).toEqual(["execute", "plan"]);
+  });
+
+  it("requires script trust for a Windows Workbench run even when no backend can isolate a step", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    const port = fakePort(report(["typecheck"]));
+    const manager = makeManager({
+      execute: port.port,
+      probeIsolation: () =>
+        Promise.resolve({ probe: { available: false, backend: "none" }, durationMs: 1 }),
+      isWorkspaceTrustedForPackageScripts: () => false,
+    });
+    try {
+      await expect(
+        manager.runToReport(
+          input({ codingRunId: "run-123", beforeEffect: () => true, windowsWorkbenchHost: true }),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: "WORKSPACE_TRUST_REQUIRED" });
+      expect(port.calls).toBe(0);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it.each([
+    ["win32", "run-123", true, true, true],
+    ["win32", undefined, true, true, false],
+    ["win32", "run-123", false, true, false],
+    ["win32", "run-123", true, undefined, false],
+    ["darwin", "run-123", true, true, false],
+    ["linux", "run-123", true, true, false],
+  ] as const)(
+    "binds the Windows Workbench host decision to %s, run %s, guard %s, marker %s",
+    async (os, codingRunId, guard, windowsWorkbenchHost, offered) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue(os);
+      const isolation = { probe: { available: false, backend: "none" }, durationMs: 1 };
+      const beforeEffect = guard ? (): boolean => true : undefined;
+      const trusted = vi.fn(() => true);
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: trusted,
+        probeIsolation: () => Promise.resolve(isolation),
+        execute: (args) => {
+          if (offered) expect(args.windowsWorkbenchHost?.()).toBe(true);
+          else expect(args.windowsWorkbenchHost).toBeUndefined();
+          expect(args.isolation).toBe(isolation);
+          return Promise.resolve({ report: report(["typecheck"]), probe: isolation.probe });
+        },
+      });
+      try {
+        await manager.runToReport(
+          input({ codingRunId, beforeEffect, windowsWorkbenchHost }),
+          new AbortController().signal,
+        );
+        expect(trusted).toHaveBeenCalledTimes(offered ? 3 : 0);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
+
+  it("rechecks script trust and live authority at a queued Windows Workbench spawn", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    let trusted = true;
+    let live = true;
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => trusted,
+      probeIsolation: () =>
+        Promise.resolve({ probe: { available: false, backend: "none" }, durationMs: 1 }),
+      execute: (args) => {
+        expect(args.windowsWorkbenchHost?.()).toBe(true);
+        trusted = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        trusted = true;
+        live = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        return Promise.resolve({
+          report: report(["typecheck"]),
+          probe: args.isolation?.probe ?? { available: false, backend: "none" },
+        });
+      },
+    });
+    try {
+      await manager.runToReport(
+        input({ codingRunId: "run-123", beforeEffect: () => live, windowsWorkbenchHost: true }),
+        new AbortController().signal,
+      );
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("still asks for script trust when this host can isolate the step (#4519)", async () => {
     const port = fakePort(report(["typecheck"]));
     const manager = makeManager({
@@ -1099,6 +1232,18 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
       );
     });
 
+    it("runs a Python project's tests on the Windows step backend (#4931)", async () => {
+      rmSync(join(workspaceRoot, "package.json"));
+      writeFileSync(join(workspaceRoot, "requirements.txt"), "pytest\n", "utf8");
+      const { manager, plans } = planned(windows);
+
+      await manager.runToReport(input({ kinds: ["test"] }), new AbortController().signal);
+
+      expect(plans[0]?.steps.map((step) => [step.command, step.scriptName])).toEqual([
+        ["python", "test"],
+      ]);
+    });
+
     it("leaves a project with a package.json to npm, pom.xml or not", async () => {
       writeFileSync(join(workspaceRoot, "pom.xml"), "<project/>\n", "utf8");
       const { manager, plans } = planned(windows);
@@ -1109,7 +1254,7 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     });
   });
 
-  it("does NOT gate targeted-test on workspace trust (parity with post-apply)", async () => {
+  it("keeps the editor's enforced targeted tests independent of package-script trust", async () => {
     const port = fakePort(report(["targeted-test"]));
     const manager = makeManager({
       execute: port.port,
@@ -1121,6 +1266,497 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
     await done;
     expect(port.calls).toBe(1);
   });
+});
+
+describe("targeted Workbench tests on the Windows host", () => {
+  function target(over: Partial<VerificationRunInput> = {}): VerificationRunInput {
+    return input({
+      kinds: ["targeted-test"],
+      targetPath: "src/a.test.ts",
+      codingRunId: "run-targeted",
+      correlationId: "run-targeted",
+      windowsWorkbenchHost: true,
+      beforeEffect: () => true,
+      autonomyMode: "autonomous-delivery",
+      ...over,
+    });
+  }
+
+  function expectTrustWaitEvidence(stream: readonly EditorVerificationEvent[]): void {
+    const terminal = stream.at(-1);
+    expect(terminal?.kind).toBe("run-completed");
+    if (terminal?.kind !== "run-completed") throw new Error("expected a refusal report");
+    expect(terminal.report.results[0]?.status).toBe("denied");
+    const receipt = evidenceStore.get(terminal.runId);
+    expect(receipt).toContain('"denied"');
+    expect(receipt).not.toContain("failed unexpectedly");
+  }
+
+  it.each([
+    ["governed-assist", "initial"],
+    ["supervised-coding", "initial"],
+    ["autonomous-delivery", "initial"],
+    ["autonomous-delivery", "late"],
+    ["autonomous-delivery", "probe"],
+  ] as const)(
+    "blocks an untrusted target in %s at %s host selection",
+    async (autonomyMode, stage) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const command = vi
+        .spyOn(tools, "runCommand")
+        .mockRejectedValue(new WindowsStepUnavailableError("npx", "spawn-refused"));
+      const events: ServerLogEvent[] = [];
+      const diagnostics = vi.fn();
+      const manager = makeManager({
+        activityLog: { write: (event): void => void events.push(event) },
+        diagnostics: { record: diagnostics },
+        execute: (args) =>
+          executeVerificationEnforced({
+            ...args,
+            dependencyBootstrap: stage === "probe" ? "auto" : "off",
+          }),
+        probeIsolation: () => Promise.resolve(targetIsolation(stage === "probe" ? "late" : stage)),
+      });
+      const { events: stream } = collect(manager);
+      try {
+        await expect(
+          manager.runToReport(target({ autonomyMode }), new AbortController().signal),
+        ).rejects.toMatchObject({
+          code: "WORKSPACE_TRUST_REQUIRED",
+          trustRefusal: "root-not-trusted",
+        });
+        expect(command).toHaveBeenCalledTimes(stage === "initial" ? 0 : 1);
+        if (stage === "probe") expect(command.mock.calls[0]?.[0].command).toBe("node");
+        expectTrustWaitEvidence(stream);
+        expect(command.mock.calls.some(([, deps]) => deps.windowsWorkbenchHost)).toBe(false);
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            correlationId: "run-targeted",
+            errorKind: "authority-denied",
+            extra: expect.objectContaining({ reason: "WORKSPACE_TRUST_REQUIRED" }) as unknown,
+          }),
+        );
+        if (stage === "probe") {
+          // The supervisor really failed to start the probe. A trust wait itself is not
+          // an unexpected execution failure.
+          expect(diagnostics).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              source: "verification.dependency-bootstrap.target-probe",
+              errorClass: "WindowsStepUnavailableError",
+              correlationId: "run-targeted",
+            }),
+          );
+        } else expect(diagnostics).not.toHaveBeenCalled();
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
+  it.each(
+    (["governed-assist", "supervised-coding", "autonomous-delivery"] as const).flatMap((mode) =>
+      (["test", "lint", "typecheck", "build"] as const).flatMap((kind) =>
+        (["initial", "late"] as const).map((stage) => [mode, kind, stage] as const),
+      ),
+    ),
+  )(
+    "waits for human trust for %s %s at the %s host selection",
+    async (autonomyMode, kind, stage) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const command = vi
+        .spyOn(tools, "runCommand")
+        .mockRejectedValue(new WindowsStepUnavailableError("npm", "spawn-refused"));
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({
+          name: "fixture",
+          scripts: { [kind]: "node --version" },
+        }),
+      );
+      let trusted = true;
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: () => trusted,
+        execute: (args) => {
+          trusted = false;
+          return executeVerificationEnforced({ ...args, dependencyBootstrap: "off" });
+        },
+        probeIsolation: () => Promise.resolve(targetIsolation(stage)),
+      });
+      try {
+        await expect(
+          manager.runToReport(
+            target({ kinds: [kind], targetPath: undefined, autonomyMode }),
+            new AbortController().signal,
+          ),
+        ).rejects.toMatchObject({
+          code: "WORKSPACE_TRUST_REQUIRED",
+          trustRefusal: "root-not-trusted",
+        });
+        expect(command).toHaveBeenCalledTimes(stage === "initial" ? 0 : 1);
+        expect(command.mock.calls.some(([, deps]) => deps.windowsWorkbenchHost)).toBe(false);
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
+  const ADMIN_JAVA = String.raw`C:\Users\Administrator\jdk`;
+
+  function projectCheck(
+    check: "test" | "lint" | "typecheck" | "build" | "maven" | "gradle",
+  ): VerificationKind {
+    if (check === "maven") {
+      rmSync(join(workspaceRoot, "package.json"));
+      writeFileSync(join(workspaceRoot, "pom.xml"), "<project/>");
+      return "test";
+    }
+    const kind = check === "gradle" ? "test" : check;
+    writeFileSync(
+      join(workspaceRoot, "package.json"),
+      JSON.stringify({
+        name: "fixture",
+        scripts: { [kind]: check === "gradle" ? "./gradlew.bat test" : "node --version" },
+      }),
+    );
+    return kind;
+  }
+
+  it.each(
+    (["test", "lint", "typecheck", "build", "maven", "gradle"] as const).flatMap((check) =>
+      (["refused", "working"] as const).map((helper) => [check, helper] as const),
+    ),
+  )(
+    "protects the Full access %s check with a %s helper and an admin Java folder",
+    async (check, helper) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const kind = projectCheck(check);
+      const command = vi.spyOn(tools, "runCommand").mockImplementation((request) =>
+        Promise.resolve({
+          command: request.command,
+          args: request.args,
+          stdout: "",
+          stderr: "",
+          exitCode: check === "maven" ? 1 : 0,
+          signal: null,
+          durationMs: 1,
+          timedOut: false,
+          truncated: false,
+        }),
+      );
+      if (check === "maven")
+        command.mockRejectedValueOnce(
+          new WindowsStepToolchainError("mvn", {
+            required: [],
+            optional: [ADMIN_JAVA],
+            names: ["JAVA_HOME"],
+          }),
+        );
+      let trusted = true;
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: () => trusted,
+        execute: (args) => {
+          expect(args.plan.steps).toMatchObject([
+            { kind, command: check === "maven" ? "mvn" : "npm" },
+          ]);
+          trusted = false;
+          return executeVerificationEnforced({ ...args, dependencyBootstrap: "off" });
+        },
+        probeIsolation: () => Promise.resolve(adminJavaIsolation(helper)),
+      });
+      try {
+        const result = manager.runToReport(
+          target({ kinds: [kind], targetPath: undefined }),
+          new AbortController().signal,
+        );
+        if (helper === "refused") {
+          await expect(result).rejects.toMatchObject({
+            code: "WORKSPACE_TRUST_REQUIRED",
+            trustRefusal: "root-not-trusted",
+            trustScope: "host",
+          });
+          expect(command).not.toHaveBeenCalled();
+        } else {
+          const { report: outcome } = await result;
+          expect(outcome.results[0]?.status).toBe(check === "maven" ? "failed" : "passed");
+          expect(command).toHaveBeenCalledTimes(check === "maven" ? 2 : 1);
+          for (const [, deps] of command.mock.calls) {
+            expect(deps.windowsWorkbenchHost).toBeUndefined();
+            expect(deps.windowsStepSupervisor).toBeDefined();
+          }
+          if (check === "maven") expectNarrowedJava(command.mock.calls, outcome);
+        }
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
+  function expectNarrowedJava(
+    calls: readonly Parameters<typeof tools.runCommand>[],
+    outcome: VerificationReport,
+  ): void {
+    expect(calls[0]?.[1].windowsStepSupervisor?.readRoots).toContain(ADMIN_JAVA);
+    expect(calls[1]?.[1].windowsStepSupervisor?.readRoots).not.toContain(ADMIN_JAVA);
+    expect(outcome.results[0]?.detail).toContain("JAVA_HOME");
+  }
+
+  function adminJavaIsolation(helper: "refused" | "working"): TimedNetworkIsolationProbe {
+    const timed = targetIsolation("late");
+    const step = timed.windowsStep;
+    if (step?.supervisor === undefined) throw new Error("Missing step fixture");
+    return {
+      ...timed,
+      windowsStep: {
+        ...step,
+        probeWorkbench: () =>
+          Promise.resolve(helper === "working" ? "started" : "probe-silent-exit"),
+        supervisor: {
+          ...step.supervisor,
+          readRoots: [ADMIN_JAVA],
+          toolchainHomes: { JAVA_HOME: ADMIN_JAVA },
+        },
+      },
+    };
+  }
+
+  function targetIsolation(stage: "initial" | "late"): TimedNetworkIsolationProbe {
+    return {
+      probe: { available: true, backend: "windows-appcontainer" },
+      durationMs: 1,
+      installed: {
+        bubblewrap: false,
+        unshare: false,
+        seatbelt: false,
+        docker: false,
+        podman: false,
+      },
+      windowsStep: {
+        probeWorkbench: () =>
+          Promise.resolve<"started" | "missing">(stage === "late" ? "started" : "missing"),
+        supervisor: {
+          acquire: (): never => {
+            throw new Error("the command port stops the launch before spawning");
+          },
+          readRoots: [],
+          profile: "profile",
+          admitReadRoot: (directory: string): string => directory,
+        },
+      },
+    };
+  }
+
+  // ADR-0043 D21: the report of the steps that ran is kept before the person is asked.
+  it.each([
+    ["failed", "did not finish"],
+    ["denied", "did not run"],
+  ] as const)(
+    "settles the report before it asks about a step that lost its sandbox (%s)",
+    async (status, text) => {
+      const stream: EditorVerificationEvent[] = [];
+      const seen: (string | undefined)[] = [];
+      const log: ServerLogEvent[] = [];
+      const settled = report(["targeted-test"]);
+      // A skipped step beside it never counts as one that ran.
+      const results = settled.results.flatMap((step) => [
+        { ...step, status },
+        { ...step, status: "skipped" as const },
+      ]);
+      const manager = makeManager({
+        activityLog: { write: (event): void => void log.push(event) },
+        isWorkspaceTrustedForPackageScripts: () => true,
+        execute: (args) => {
+          seen.push(args.codingRunId);
+          return Promise.resolve({
+            report: { ...settled, results },
+            probe: DEFAULT_EXECUTION.probe,
+            heldUnguarded: "spawn-refused",
+          });
+        },
+      });
+      const unsubscribe = manager.subscribe((event) => void stream.push(event));
+      const onWithheldReport = vi.fn();
+      const checked = manager.runToReport(
+        target({ onWithheldReport }),
+        new AbortController().signal,
+      );
+      await expect(checked).rejects.toMatchObject({
+        code: "VERIFICATION_RUNNER_UNAVAILABLE",
+        outcome: "spawn-refused",
+        unprotectedReason: "blocked",
+        message: expect.stringContaining(text) as string,
+      });
+      unsubscribe();
+      expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ report: { ...settled, results }, packageDir: "." }),
+      );
+      expect(seen).toEqual(["run-targeted"]);
+      const terminal = stream.at(-1);
+      if (terminal?.kind !== "run-completed") throw new Error("expected a settled report");
+      expect(evidenceStore.get(terminal.runId)).toContain(`"${status}"`);
+      // The log keeps what ran before the sandbox was lost, and that the check was refused.
+      const executed = log.filter((event) => event.op === "editor.verification.execute");
+      expect(executed.map((event) => event.extra?.state)).toEqual([
+        "selected",
+        "completed",
+        "refused",
+      ]);
+      expect(executed[1]?.extra).toMatchObject({ stepCount: results.length });
+    },
+  );
+
+  it("asks nothing for a check that was cancelled while its sandbox was lost", async () => {
+    const controller = new AbortController();
+    const settled = report(["targeted-test"]);
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => true,
+      execute: () => {
+        controller.abort();
+        return Promise.resolve({
+          report: settled,
+          probe: DEFAULT_EXECUTION.probe,
+          heldUnguarded: "spawn-refused",
+        });
+      },
+    });
+    const checked = await manager.runToReport(target(), controller.signal).catch((e: unknown) => e);
+    expect(checked).not.toMatchObject({ outcome: "spawn-refused" });
+  });
+
+  it("rechecks the human grant and authority at spawn without retrying a revoked admission", async () => {
+    const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+    let trusted = true;
+    let live = true;
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => trusted,
+      execute: (args) => {
+        expect(args.windowsWorkbenchHost?.()).toBe(true);
+        trusted = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        trusted = true;
+        live = false;
+        expect(args.windowsWorkbenchHost?.()).toBe(false);
+        return Promise.resolve({
+          report: report(["targeted-test"]),
+          probe: DEFAULT_EXECUTION.probe,
+        });
+      },
+    });
+    try {
+      await manager.runToReport(target({ beforeEffect: () => live }), new AbortController().signal);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("only accepts a human grant for a worktree whose run changed the manifest", () => {
+    const worktree = join(workspaceRoot, "worktree");
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, "package.json"), JSON.stringify({ name: "rewritten" }));
+    let granted = false;
+    const manager = makeManager({
+      resolveWorkspaceRootAccess: (root) =>
+        root === worktree
+          ? {
+              kind: "managed-task",
+              canonicalRoot: root,
+              repositoryRoot: workspaceRoot,
+              fs: nodeWorkspaceFs,
+            }
+          : { kind: "ordinary", canonicalRoot: root, fs: nodeWorkspaceFs },
+      isWorkspaceTrustedForPackageScripts: () => true,
+      isWorktreeManifestRunAdmitted: () => true,
+      isWorktreeTrustedByHumanGrant: () => granted,
+    });
+    const check = (): ReturnType<typeof manager.scriptTrustFor> =>
+      manager.scriptTrustFor(worktree, "autonomous-delivery", "host");
+    expect(manager.scriptTrustFor(worktree, "autonomous-delivery")?.trusted).toBe(true);
+    expect(check()).toEqual({ trusted: false, refusal: "worktree-manifest-drift" });
+    granted = true;
+    expect(check()).toEqual({ trusted: true, basis: "worktree-human-grant" });
+  });
+
+  // The run's own manifest admission covers a protected check only. Without the protection the
+  // person is asked, in every mode.
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "asks before an unprotected check of a manifest the run changed itself (%s)",
+    async (autonomyMode) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const worktree = join(workspaceRoot, "worktree");
+      mkdirSync(join(worktree, "src"), { recursive: true });
+      writeFileSync(
+        join(worktree, "package.json"),
+        PACKAGE_JSON.replace('"typecheck"', '"typecheck-renamed"'),
+      );
+      writeFileSync(join(worktree, "src", "a.test.ts"), "test('x', () => {});\n");
+      let granted = false;
+      const admitted: (boolean | undefined)[] = [];
+      const manager = makeManager({
+        resolveWorkspaceRootAccess: (root) =>
+          root === worktree
+            ? {
+                kind: "managed-task",
+                canonicalRoot: root,
+                repositoryRoot: workspaceRoot,
+                fs: nodeWorkspaceFs,
+              }
+            : { kind: "ordinary", canonicalRoot: root, fs: nodeWorkspaceFs },
+        isWorkspaceTrustedForPackageScripts: () => true,
+        isWorktreeManifestRunAdmitted: () => true,
+        isWorktreeTrustedByHumanGrant: () => granted,
+        execute: (args) => {
+          admitted.push(args.windowsWorkbenchHost?.());
+          return Promise.resolve({
+            report: report(["targeted-test"]),
+            probe: DEFAULT_EXECUTION.probe,
+          });
+        },
+      });
+      const check = (): ReturnType<typeof manager.runToReport> =>
+        manager.runToReport(
+          target({ projectId: worktree, autonomyMode }),
+          new AbortController().signal,
+        );
+      try {
+        await expect(check()).rejects.toMatchObject({
+          trustRefusal: "worktree-manifest-drift",
+          trustScope: "host",
+        });
+        granted = true;
+        await check();
+        expect(admitted).toEqual([false, true]);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
+
+  it.each(["win32", "darwin", "linux"] as const)(
+    "leaves an isolated targeted test on %s independent of script trust",
+    async (os) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue(os);
+      const trusted = vi.fn(() => false);
+      const port = fakePort(report(["targeted-test"]));
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: trusted,
+        probeIsolation: () =>
+          Promise.resolve({
+            probe: { available: true, backend: "container-docker" },
+            durationMs: 1,
+          }),
+        execute: port.port,
+      });
+      try {
+        await manager.runToReport(target(), new AbortController().signal);
+        expect(port.calls).toBe(1);
+        expect(trusted).not.toHaveBeenCalled();
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
 });
 
 describe("VerificationRunnerManager — content-free lifecycle events (AC7)", () => {
@@ -1487,12 +2123,17 @@ describe("VerificationRunnerManager — runToReport shares the human run's lifec
     };
     const manager = makeManager({ execute: port.port, evidenceStore: failingStore });
     const controller = new AbortController();
+    const onWithheldReport = vi.fn();
     await expect(
       manager.runToReport(
-        input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts" }),
+        input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts", onWithheldReport }),
         controller.signal,
       ),
     ).rejects.toThrow(VerificationRunnerError);
+    // Nothing is returned, but what ran is handed over: a red result stays owed.
+    expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ report: report(["targeted-test"]) }),
+    );
   });
 });
 
@@ -1631,7 +2272,14 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
       execute: fakePort(withDependencies).port,
       dependencyRegistry: () => ({
         url: "https://nexus.example.test/repository/npm-group/",
-        upstreamProxy: "http://proxy.example.test:3128",
+        scopes: [
+          {
+            scope: "@corp",
+            url: "https://nexus.example.test/corp/",
+            upstreamProxy: "http://proxy.example.test:3128",
+          },
+          { scope: "@gone", url: "https://unusable-scope-registry.invalid/" },
+        ],
       }),
     });
 
@@ -1647,8 +2295,14 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
     const line = events.find((event) => event.op === "editor.verification.dependencies");
     expect(line).toMatchObject({
       correlationId: "deps-gateway",
-      extra: { registrySource: "configured", registryProxied: true },
+      extra: {
+        registrySource: "configured",
+        registryProxied: true,
+        registryScopeCount: 2,
+        registryUnusableScopeCount: 1,
+      },
     });
+    expect(JSON.stringify(line)).not.toContain("@corp");
     expect(JSON.stringify(line)).not.toContain("nexus.example.test");
     expect(JSON.stringify(line)).not.toContain("proxy.example.test");
   });
@@ -1732,6 +2386,41 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
       consumer: "host-shell",
     });
   });
+
+  // Whether an install over an existing tree could keep npm's record of the package sources.
+  it.each([true, false])(
+    "says on the dependencies line that the record was kept: %s",
+    async (kept) => {
+      const events: ServerLogEvent[] = [];
+      const reinstalled: VerificationReport = {
+        ...report(["targeted-test"]),
+        dependencies: {
+          state: "installed",
+          lockfile: "present",
+          exitCode: 0,
+          durationMs: 5,
+          recordKept: kept,
+        },
+      };
+      expect(isVerificationDependencySummary(reinstalled.dependencies)).toBe(true);
+      const manager = makeManager({
+        activityLog: { write: (event): void => void events.push(event) },
+        execute: fakePort(reinstalled).port,
+      });
+
+      await manager.runToReport(
+        input({
+          kinds: ["targeted-test"],
+          targetPath: "src/a.test.ts",
+          correlationId: "deps-kept",
+        }),
+        new AbortController().signal,
+      );
+
+      const line = events.find((event) => event.op === "editor.verification.dependencies");
+      expect(formatActivityLogProofLine(line ?? {})).toContain(`"recordKept":${String(kept)}`);
+    },
+  );
 
   it("carries the install's registry egress counts on the dependencies line", async () => {
     const events: ServerLogEvent[] = [];
@@ -2687,6 +3376,17 @@ describe("VerificationRunnerManager — targeted project evidence", () => {
     expect(line.targetedProjectRootSha256).toMatch(/^[a-f\d]{64}$/u);
     expect(JSON.stringify(events)).not.toContain("packages/ui");
     expect(JSON.stringify(events)).not.toContain(workspaceRoot);
+  });
+
+  // FU-1221-37.1: the check list names where the check ran, not the folder somebody asked for.
+  it("says which package a check ran in when none was asked for", async () => {
+    nestedProject();
+    const port = fakePort(report(["targeted-test"]));
+    const outcome = await makeManager({ execute: port.port }).runToReport(
+      input({ kinds: ["targeted-test"], targetPath: "packages/ui/src/a.test.ts" }),
+      new AbortController().signal,
+    );
+    expect(outcome.packageDir).toBe("packages/ui");
   });
 
   it("distinguishes ordinary root tests from nested projects without inventing a root", async () => {

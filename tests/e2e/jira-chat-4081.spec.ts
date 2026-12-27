@@ -374,12 +374,12 @@ test("a bound unverified model shows actionable unavailability without provider 
   await createAndConnect(page, region, "Jira unavailable fixture");
   const before = counts();
   await send(region, "JIRA_E2E_READ: read the connected Jira projects.");
-  // An unverified model asks for its readiness check instead of claiming it lacks tools (#4321).
+  // An unverified model asks for its readiness check instead of claiming it lacks tools (#4321). The
+  // shared notice shows reason and next step as one paragraph.
   await expect(region.getByText("Model verification needed", { exact: true })).toBeVisible();
   await expect(
     region.getByText(
       "Open Settings > Models, run the readiness check for the selected model, then send your message again.",
-      { exact: true },
     ),
   ).toBeVisible();
   expect(counts()).toEqual(before);

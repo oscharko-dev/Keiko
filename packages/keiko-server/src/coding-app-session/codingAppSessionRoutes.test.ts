@@ -18,6 +18,7 @@ import {
 } from "./_support.js";
 import {
   handleCodingAppSessionAnswerPage,
+  handleCodingAppSessionSentPicture,
   handleCodingAppSessionToolDetail,
   handleCodingAppSessionChannelSnapshot,
   handleCodingAppSessionChannelStream,
@@ -1299,5 +1300,149 @@ describe("app-session tool detail", () => {
       handleCodingAppSessionToolDetail(detailCtx("runId=run-tools&callId=call-shell"), deps);
     }
     expect(events.map((event) => event.extra?.occurrenceCount)).toEqual([1, 2, 4]);
+  });
+});
+
+// 2026-12-22: the history shows a sent picture again; its bytes are read one at a time.
+describe("app-session sent picture", () => {
+  const PICTURE = {
+    schemaVersion: "1",
+    runId: "run-picture",
+    messageId: "msg-picture",
+    index: 1,
+    mime: "image/png",
+    base64: "iVBORw0KGgo=",
+  } as const;
+  const QUERY = "runId=run-picture&messageId=msg-picture&index=1";
+  const NONE = { status: 200, body: { schemaVersion: "1", picture: null } };
+
+  function read(
+    query: string,
+    options: { readonly picture?: unknown; readonly paired?: boolean } = {},
+  ): {
+    readonly result: unknown;
+    readonly events: readonly ServerLogEvent[];
+    readonly asked: unknown[];
+  } {
+    const asked: unknown[] = [];
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry(),
+      pairingPort: createFakeSessionPairingPort(),
+      contentSource: {
+        contentFor: () => CANARY,
+        sentPictureFor: (request) => {
+          asked.push(request);
+          return ("picture" in options ? options.picture : PICTURE) as never;
+        },
+      },
+    });
+    const pairing = channel.pair(fakePairingRequestBody());
+    if (!pairing.paired) throw new Error("pair failed");
+    const activityLog = createBufferedServerLogSink();
+    const cookie =
+      options.paired === false ? undefined : `${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}`;
+    const result = handleCodingAppSessionSentPicture(
+      {
+        ...ctx(cookie),
+        correlationId: "picture-correlation",
+        url: new URL(
+          `http://127.0.0.1/api/coding-workbench/app-session/channel/sent-picture?${query}`,
+        ),
+      },
+      { ...deps(channel, PICTURE.runId), activityLog },
+    );
+    return { result, events: activityLog.events, asked };
+  }
+
+  it("serves a paired session the picture it names and records it body-free", () => {
+    const { result, events, asked } = read(QUERY);
+    expect(result).toEqual({ status: 200, body: { schemaVersion: "1", picture: PICTURE } });
+    expect(asked).toEqual([{ runId: "run-picture", messageId: "msg-picture", index: 1 }]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      op: "coding-app-session.sent-picture.read",
+      correlationId: "run-picture",
+      extra: { outcome: "served", pictureBytes: 8 },
+    });
+    expect(JSON.stringify(events)).not.toMatch(/iVBOR|msg-picture/u);
+    expect(
+      expectActivityLogProof(
+        "coding-app-session.sent-picture.read.outcome",
+        formatActivityLogProofLine(events[0] ?? {}),
+      ),
+    ).toMatchObject({ outcome: "served" });
+  });
+
+  // ADR-0141: a passive read never renews the session, or an open history would keep it.
+  it("does not renew the session of the page that shows the picture", () => {
+    let now = 1_000;
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry({ now: () => now, idleTtlMs: 100 }),
+      pairingPort: createFakeSessionPairingPort(),
+      contentSource: { contentFor: () => CANARY, sentPictureFor: () => PICTURE },
+    });
+    const pairing = channel.pair(fakePairingRequestBody());
+    if (!pairing.paired) throw new Error("pair failed");
+    const picture = (): unknown =>
+      handleCodingAppSessionSentPicture(
+        {
+          ...ctx(`${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}`),
+          url: new URL(`http://127.0.0.1/sent-picture?${QUERY}`),
+        },
+        deps(channel, PICTURE.runId),
+      );
+    now += 80;
+    expect(picture()).toMatchObject({ body: { picture: PICTURE } });
+    now += 21;
+    expect(picture()).toEqual(NONE);
+  });
+
+  it("answers an unpaired caller like a picture there is none of", () => {
+    const { result, asked, events } = read(QUERY, { paired: false });
+    expect(result).toEqual(NONE);
+    expect(asked).toEqual([]);
+    expect(events[0]).toMatchObject({
+      correlationId: "picture-correlation",
+      extra: { outcome: "unavailable", pictureBytes: 0, occurrenceCount: 1 },
+    });
+  });
+
+  it("writes a refused read at its 1st, 2nd and 4th occurrence", () => {
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry(),
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const activityLog = createBufferedServerLogSink();
+    const sharedDeps = { ...deps(channel, PICTURE.runId), activityLog };
+    const url = new URL(
+      `http://127.0.0.1/api/coding-workbench/app-session/channel/sent-picture?${QUERY}`,
+    );
+    for (let index = 0; index < 5; index += 1) {
+      handleCodingAppSessionSentPicture({ ...ctx(undefined), url }, sharedDeps);
+    }
+    expect(activityLog.events.map(({ extra }) => extra?.occurrenceCount)).toEqual([1, 2, 4]);
+  });
+
+  it.each([
+    ["no index", "runId=run-picture&messageId=msg-picture"],
+    ["an index past the list", "runId=run-picture&messageId=msg-picture&index=16"],
+    ["an index that is no number", "runId=run-picture&messageId=msg-picture&index=1e1"],
+    ["an unsafe message id", "runId=run-picture&messageId=..%2Fm&index=1"],
+    ["a repeated key", `${QUERY}&index=1`],
+    ["an unknown key", `${QUERY}&path=a`],
+  ])("reads nothing for %s", (_label, query) => {
+    const { result, asked } = read(query);
+    expect(result).toEqual(NONE);
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    ["no picture", null],
+    ["another run's picture", { ...PICTURE, runId: "run-other" }],
+    ["another message's picture", { ...PICTURE, messageId: "msg-other" }],
+    ["another file", { ...PICTURE, index: 0 }],
+    ["a format that breaks the contract", { ...PICTURE, mime: "image/svg+xml" }],
+  ])("fails closed when the source answers %s", (_label, picture) => {
+    expect(read(QUERY, { picture }).result).toEqual(NONE);
   });
 });

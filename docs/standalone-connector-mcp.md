@@ -176,6 +176,14 @@ icacls "C:\Users\me\keiko-mcp\github-token" /inheritance:r /grant:r "%USERNAME%:
 `/inheritance:r` removes the permissions the folder passes down and `/grant:r` leaves only your
 account. For a directory, use `"%USERNAME%:(OI)(CI)F"`. The server refuses a configuration or
 credential file that other accounts can read.
+
+Save the configuration and token files as UTF-8 text; Windows PowerShell 5.1 writes UTF-16 with `>`.
+
+The server refuses to start when Windows cannot inspect the configuration or a credential file. If
+only the inspection of the state directory fails, it starts, and the Activity Log holds a
+`security.vault.custody` warning with the outcome `unattested`, unless `KEIKO_LOG_LEVEL` leaves
+warnings out.
+
 If the server uses a private certificate authority, set `caBundle` to the trusted PEM file.
 
 ## Connect a client

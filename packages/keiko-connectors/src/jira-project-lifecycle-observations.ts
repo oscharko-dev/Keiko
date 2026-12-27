@@ -38,7 +38,11 @@ export async function bindProjectLifecycle(
       "The native project does not expose the complete reviewed identity, name and archived boolean. Missing archived/type facts are not defaults.",
       "unavailable",
     );
-  return sameProjectReview(current, expected)
+  // What the review states must still hold. The type is optional in it, and leaving it out is not
+  // a change of the project.
+  const observed = current.projectTypeKey;
+  const stated = { ...(observed === undefined ? {} : { projectTypeKey: observed }), ...expected };
+  return sameProjectReview(current, stated)
     ? undefined
     : projectLifecycleRefusal(
         "The native project's exact identity, name, archive state or observed type changed from the review.",

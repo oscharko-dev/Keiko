@@ -22,8 +22,10 @@ import {
 } from "./local-knowledge-i18n";
 import { createCapsuleSet, type CapsuleListEntry } from "@/lib/local-knowledge-api";
 import { STATUS_LABEL_KEYS } from "./connector-graph-types";
+import { shownLifecycleState } from "./failure-cause";
 import { formatError } from "./format-error";
 import podRowStyles from "./pod-row.module.css";
+import { PodErrorNotice } from "./pod-error-notice";
 
 function focusablesIn(root: HTMLElement): readonly HTMLElement[] {
   return Array.from(
@@ -128,8 +130,8 @@ function MemberCheckbox({
         <span className="lk-compose-member-name" title={capsule.displayName}>
           {capsule.displayName}
         </span>
-        <span className="lk-badge" data-state={capsule.lifecycleState}>
-          {t(STATUS_LABEL_KEYS[capsule.lifecycleState])}
+        <span className="lk-badge" data-state={shownLifecycleState(capsule)}>
+          {t(STATUS_LABEL_KEYS[shownLifecycleState(capsule)])}
         </span>
         {guidance !== undefined && guidanceText !== undefined ? (
           <span className="lk-badge" data-state={guidance.tone === "danger" ? "error" : "stale"}>
@@ -173,6 +175,7 @@ export function CapsuleSetComposeDialog({
 }: CapsuleSetComposeDialogProps): ReactNode {
   const nameId = useId();
   const errorId = useId();
+  const [failure, setFailure] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<KnowledgeCapsuleId>>(new Set());
@@ -190,6 +193,7 @@ export function CapsuleSetComposeDialog({
       return next;
     });
     if (error !== null) setError(null);
+    setFailure(null);
   }
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>): Promise<void> {
@@ -201,11 +205,12 @@ export function CapsuleSetComposeDialog({
     }
     setBusy(true);
     setError(null);
+    setFailure(null);
     try {
       await createImpl({ displayName: name.trim(), capsuleIds: [...selected] });
       onCreated();
     } catch (err) {
-      setError(formatError(err));
+      setFailure(formatError(err));
     } finally {
       setBusy(false);
     }
@@ -230,6 +235,7 @@ export function CapsuleSetComposeDialog({
             onChange={(event) => {
               setName(event.target.value);
               if (error !== null) setError(null);
+              setFailure(null);
             }}
           />
         </label>
@@ -269,6 +275,7 @@ export function CapsuleSetComposeDialog({
             {error}
           </div>
         ) : null}
+        {failure !== null ? <PodErrorNotice failed="createSet" message={failure} /> : null}
         <div className="mc-dialog-actions">
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
             {t("common.cancel")}

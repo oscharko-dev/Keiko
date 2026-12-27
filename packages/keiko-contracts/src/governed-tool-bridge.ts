@@ -289,10 +289,35 @@ export function isGatewayNativeToolAdvertisement(
   );
 }
 
+/** The single OpenCode V2 shell definition carried separately from selected MCP aliases.
+ * Both callers also enforce the native advertisement's shape and byte limits. */
+export function isGatewayMappedWindowsShell(
+  tools: readonly GatewayNativeToolDefinition[],
+): boolean {
+  const tool = tools[0];
+  if (tools.length !== 1 || tool?.name !== "shell") return false;
+  return validWindowsShellParameters(tool.parameters);
+}
+
+function validWindowsShellParameters(schema: Readonly<Record<string, unknown>>): boolean {
+  const { type, properties, required, additionalProperties } = schema;
+  const command = plainRecord(plainRecord(properties)?.command);
+  return (
+    type === "object" &&
+    command?.type === "string" &&
+    Array.isArray(required) &&
+    required.length === 1 &&
+    required[0] === "command" &&
+    additionalProperties === false
+  );
+}
+
 export type GatewayToolCatalogAdvertisement = ToolInvocationBinding & {
   readonly kind: "bound";
   /** Server-selected OpenCode MCP aliases served by the runtime's run-bound relay. */
   readonly runtimeMcpTools?: GatewayNativeToolAdvertisement;
+  /** The native shell only when the server has bound this direct Windows Workbench run. */
+  readonly runtimeWindowsShell?: GatewayNativeToolAdvertisement;
 };
 
 /** What a gateway request may advertise: the Keiko catalog projection, or the native tool set. */

@@ -171,9 +171,20 @@ function openCountText(
   t: OptionalWidgetTranslate,
   kind: CappedLauncher,
   count: RailOpenCount,
+  attention: string | undefined,
 ): string {
   const text = t(`rail.openCount.${kind}`, { count: count.open, limit: count.limit });
-  return count.open >= count.limit ? `${text}. ${t("rail.openCount.full")}` : text;
+  const opened = count.open >= count.limit ? `${text}. ${t("rail.openCount.full")}` : text;
+  return attention === undefined ? opened : `${opened}. ${attention}`;
+}
+
+interface CappedLauncherButtonProps {
+  readonly kind: CappedLauncher;
+  readonly label: string;
+  readonly count: RailOpenCount;
+  readonly attentionLabel?: string | undefined;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
 }
 
 /**
@@ -185,20 +196,16 @@ function CappedLauncherButton({
   kind,
   label,
   count,
+  attentionLabel,
   onClick,
   children,
-}: {
-  readonly kind: CappedLauncher;
-  readonly label: string;
-  readonly count: RailOpenCount;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}): ReactNode {
+}: CappedLauncherButtonProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const descriptionId = useId();
   const full = count.open >= count.limit;
-  const description = openCountText(t, kind, count);
   const showsCount = count.open > 0;
+  const attention = showsCount ? attentionLabel : undefined;
+  const description = openCountText(t, kind, count, attention);
   // The badge and the description sit beside the button, not inside it: text inside would count as
   // the button's visible label and no longer match its accessible name (WCAG 2.5.3, axe
   // label-content-name-mismatch). The slot positions the badge over the button's corner.
@@ -218,6 +225,7 @@ function CappedLauncherButton({
       >
         {children}
       </button>
+      {attention === undefined ? null : <span className={styles.cmpAttention} aria-hidden="true" />}
       {showsCount ? (
         <>
           <span className={styles.cmpBadge} data-full={full ? "true" : "false"} aria-hidden="true">
@@ -232,19 +240,23 @@ function CappedLauncherButton({
   );
 }
 
-function RailLaunchers({
-  chatCount,
-  workbenchCount,
-  onNewChat,
-  onNewWorkbench,
-  onOpenFiles,
-}: {
+interface RailLaunchersProps {
   readonly chatCount: RailOpenCount;
   readonly workbenchCount: RailOpenCount;
+  readonly workbenchAttention?: string | undefined;
   readonly onNewChat: () => void;
   readonly onNewWorkbench: () => void;
   readonly onOpenFiles: () => void;
-}): ReactNode {
+}
+
+function RailLaunchers({
+  chatCount,
+  workbenchCount,
+  workbenchAttention,
+  onNewChat,
+  onNewWorkbench,
+  onOpenFiles,
+}: RailLaunchersProps): ReactNode {
   const t = useTranslate();
   return (
     <>
@@ -261,6 +273,7 @@ function RailLaunchers({
           kind="coding"
           label={t("rail.coding")}
           count={workbenchCount}
+          attentionLabel={workbenchAttention}
           onClick={onNewWorkbench}
         >
           <CodingWorkbenchIcon size={18} />
@@ -280,57 +293,22 @@ function RailLaunchers({
   );
 }
 
-// MemoriaViva is shown only while memory is in force and the interface offers it (useMemoryAllowed).
-function LeftRailImpl({
-  memoryAllowed,
-  openTools,
-  onTool,
-  onNewChat,
-  onNewWorkbench,
-  onOpenFiles,
-  chatCount,
-  workbenchCount,
+function RailUtilities({
   theme,
+  settingsOpen,
   onToggleTheme,
+  onOpenSettings,
 }: {
-  readonly memoryAllowed: boolean;
-  readonly openTools: ReadonlySet<string>;
-  readonly onTool: (id: string) => void;
-  readonly onNewChat: () => void;
-  readonly onNewWorkbench: () => void;
-  readonly onOpenFiles: () => void;
-  readonly chatCount: RailOpenCount;
-  readonly workbenchCount: RailOpenCount;
   readonly theme: Theme;
+  readonly settingsOpen: boolean;
   readonly onToggleTheme: () => void;
+  readonly onOpenSettings: () => void;
 }): ReactNode {
   const t = useTranslate();
   const themeLabel = theme === "light" ? t("rail.darkMode") : t("rail.lightMode");
 
   return (
-    <nav className="rail rail-left" aria-label={t("rail.primaryNavigation")}>
-      <RailLaunchers
-        chatCount={chatCount}
-        workbenchCount={workbenchCount}
-        onNewChat={onNewChat}
-        onNewWorkbench={onNewWorkbench}
-        onOpenFiles={onOpenFiles}
-      />
-      <div className="rail-div rail-div-launch" />
-      <div className="rail-group">
-        {PRIMARY.map((tool) => (
-          <RailButton
-            key={tool.id}
-            tool={tool}
-            label={railLabel(tool.id, t)}
-            active={openTools.has(tool.id)}
-            onClick={() => onTool(tool.id)}
-          />
-        ))}
-      </div>
-      <span className="spacer" />
-      <SecondaryTools memoryAllowed={memoryAllowed} openTools={openTools} onTool={onTool} />
-      <div className="rail-div" />
+    <>
       {/* SH-01: aria-pressed reflects current state (true = light theme is active);
           the action label describes the next state — "Dark mode" when light, "Light
           mode" when dark — which is the standard WAI-ARIA APG toggle-button pattern. */}
@@ -349,14 +327,59 @@ function LeftRailImpl({
         type="button"
         className="rail-btn"
         data-side="left"
-        data-active={openTools.has("settings") ? "true" : "false"}
+        data-active={settingsOpen ? "true" : "false"}
         aria-label={t("rail.settings")}
-        aria-pressed={openTools.has("settings")}
+        aria-pressed={settingsOpen}
         data-tip={t("rail.settings")}
-        onClick={() => onTool("settings")}
+        onClick={onOpenSettings}
       >
         <SettingsIcon size={19} />
       </button>
+    </>
+  );
+}
+
+interface LeftRailProps extends RailLaunchersProps {
+  readonly memoryAllowed: boolean;
+  readonly openTools: ReadonlySet<string>;
+  readonly onTool: (id: string) => void;
+  readonly theme: Theme;
+  readonly onToggleTheme: () => void;
+}
+
+function LeftRailImpl({
+  memoryAllowed,
+  openTools,
+  onTool,
+  theme,
+  onToggleTheme,
+  ...launchers
+}: LeftRailProps): ReactNode {
+  const t = useTranslate();
+  return (
+    <nav className="rail rail-left" aria-label={t("rail.primaryNavigation")}>
+      <RailLaunchers {...launchers} />
+      <div className="rail-div rail-div-launch" />
+      <div className="rail-group">
+        {PRIMARY.map((tool) => (
+          <RailButton
+            key={tool.id}
+            tool={tool}
+            label={railLabel(tool.id, t)}
+            active={openTools.has(tool.id)}
+            onClick={() => onTool(tool.id)}
+          />
+        ))}
+      </div>
+      <span className="spacer" />
+      <SecondaryTools memoryAllowed={memoryAllowed} openTools={openTools} onTool={onTool} />
+      <div className="rail-div" />
+      <RailUtilities
+        theme={theme}
+        settingsOpen={openTools.has("settings")}
+        onToggleTheme={onToggleTheme}
+        onOpenSettings={() => onTool("settings")}
+      />
     </nav>
   );
 }

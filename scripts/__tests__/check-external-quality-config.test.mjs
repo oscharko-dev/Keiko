@@ -80,23 +80,35 @@ describe("external quality integration configuration", () => {
     );
   });
 
+  it("fails closed when workflow hygiene stops judging the pull-request metadata", () => {
+    const weakened = sources.hygieneWorkflow
+      .replace("      - edited\n", "")
+      .replace("run: node scripts/check-review-bot-suppression.mjs", "run: node --version")
+      .replace("run: node scripts/check-pull-request-base.mjs", "run: node --version");
+    expect(findings({ hygieneWorkflow: weakened })).toEqual([
+      "workflow hygiene must rerun when pull-request metadata changes",
+      "workflow hygiene must reject pull-request metadata that suppresses CodeRabbit",
+      "workflow hygiene must refuse a base branch that CI has not measured",
+    ]);
+  });
+
+  it("does not take a commented command for a running one", () => {
+    const commented = sources.hygieneWorkflow
+      .replace("run: node scripts/check-review-bot-suppression.mjs", (run) => `# ${run}`)
+      .replace("run: node scripts/check-pull-request-base.mjs", (run) => `run: "true" # ${run}`);
+    expect(findings({ hygieneWorkflow: commented })).toHaveLength(2);
+  });
+
   it("fails closed when required CI stops aggregating deterministic gates", () => {
     const weakened = sources.ciWorkflow
-      .replace(
-        "types: [opened, reopened, synchronize, ready_for_review, edited]",
-        "types: [opened, reopened, synchronize, ready_for_review]",
-      )
       .replace("npm run check:external-quality-config", "node --version")
-      .replace("run: node scripts/check-review-bot-suppression.mjs", "run: node --version")
       .replace("      - secret-scan", "")
       .replace("      - semantic-duplication", "");
     expect(findings({ ciWorkflow: weakened })).toEqual(
       expect.arrayContaining([
-        "required ci must rerun when pull-request metadata changes",
         "required ci must aggregate the secret scan",
         "required ci must aggregate semantic duplication",
         "required ci must execute check:external-quality-config",
-        "required ci must reject pull-request metadata that suppresses CodeRabbit",
       ]),
     );
   });
@@ -136,6 +148,33 @@ describe("external quality integration configuration", () => {
     expect(findings({ ciWorkflow: singleResolver })).toContain(
       "quality gates must share exactly two immutable-range resolver calls",
     );
+  });
+
+  it("requires every scan to read committed files as text", () => {
+    const finding = "every Gitleaks scan must read every committed file as text";
+    const { ciWorkflow } = sources;
+    expect(findings({ ciWorkflow })).not.toContain(finding);
+    for (const [from, to] of [
+      ['--log-opts="${GITLEAKS_LOG_OPTS} ', '--log-opts="'],
+      ['GITLEAKS_LOG_OPTS: "--text --no-textconv"', 'GITLEAKS_LOG_OPTS: "--no-textconv"'],
+      ["GIT_ATTR_SOURCE:", "OTHER:"],
+      // A step of its own setting would override the job's.
+      ["        run: |\n", '        env:\n          GITLEAKS_LOG_OPTS: "-p"\n        run: |\n'],
+    ]) {
+      expect(findings({ ciWorkflow: ciWorkflow.replace(from, to) })).toContain(finding);
+    }
+    // Moved from the job to one step, it is still there once, and one scan runs without it.
+    const line = '      GITLEAKS_LOG_OPTS: "--text --no-textconv"\n';
+    const step = "      - name: Install the checksum-pinned Gitleaks OSS binary\n";
+    const own = `${step}        env:\n    ${line}`;
+    const moved = ciWorkflow.replace(line, "").replace(step, own);
+    expect(moved).toContain(own);
+    expect(findings({ ciWorkflow: moved })).toContain(finding);
+    // A second job that scans without the job's two settings.
+    const scan =
+      '"${RUNNER_TEMP}/gitleaks" git --redact=100 --log-opts="${GITLEAKS_LOG_OPTS} a..b"';
+    const second = `\n  second-scan:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          ${scan}\n`;
+    expect(findings({ ciWorkflow: `${ciWorkflow}${second}` })).toContain(finding);
   });
 
   it("does not let a commented invocation satisfy the zero-scan guard", () => {

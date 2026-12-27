@@ -11,11 +11,17 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { freshStore } from "../_support.js";
+import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+
+import { freshStore, sampleCapsuleInput } from "../_support.js";
+import { createCapsule } from "../capsule-lifecycle.js";
 import {
   deterministicVector,
+  questionAdapter,
   scriptedAdapter,
   seedCapsuleWithVectors,
+  seedPod,
 } from "../retrieval/_support.js";
 import type { KnowledgeStore } from "../store.js";
 
@@ -69,7 +75,7 @@ describe("runGroundedAnswer — happy path", () => {
     };
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       query,
@@ -88,7 +94,7 @@ describe("runGroundedAnswer — happy path", () => {
     const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-b" });
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: fakeGenerator("Found grounded evidence [1]."),
       },
       {
@@ -120,6 +126,7 @@ describe("runGroundedAnswer — happy path", () => {
       {
         retrieval: {
           store,
+          centralEmbeddingModel: undefined,
           embeddingAdapter: scriptedAdapter({
             responder: (request) => {
               retrievalInputs.push(request.input);
@@ -177,7 +184,10 @@ describe("runGroundedAnswer — happy path", () => {
       promptReferences: () => carried,
     };
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-fitted", capsuleId: seeded.capsuleId, text: "alpha beta" },
     );
     expect(result.references.length).toBeGreaterThanOrEqual(3);
@@ -201,7 +211,10 @@ describe("runGroundedAnswer — happy path", () => {
       citableReferences: () => (found === undefined ? carried : [...carried, found]),
     };
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-follow-up-cite", capsuleId: seeded.capsuleId, text: "alpha beta" },
     );
     expect(result.citations.map((citation) => citation.index)).toEqual([1, 2]);
@@ -224,7 +237,7 @@ describe("runGroundedAnswer — happy path", () => {
 
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       { conversationId: "conv-no-repair-slot", capsuleId: seeded.capsuleId, text: "alpha" },
@@ -252,7 +265,10 @@ describe("runGroundedAnswer — happy path", () => {
     };
 
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-tool-action", capsuleId: seeded.capsuleId, text: "alpha" },
     );
 
@@ -277,7 +293,10 @@ describe("runGroundedAnswer — happy path", () => {
     };
 
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-repair-refused", capsuleId: seeded.capsuleId, text: "alpha" },
     );
 
@@ -302,7 +321,14 @@ describe("runGroundedAnswer — happy path", () => {
 
     await expect(
       runGroundedAnswer(
-        { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+        {
+          retrieval: {
+            store,
+            embeddingAdapter: scriptedAdapter(),
+            centralEmbeddingModel: undefined,
+          },
+          answerGenerator: generator,
+        },
         { conversationId: "conv-repair-broken", capsuleId: seeded.capsuleId, text: "alpha" },
       ),
     ).rejects.toThrow("provider failed");
@@ -322,7 +348,7 @@ describe("runGroundedAnswer — happy path", () => {
 
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       {
@@ -355,7 +381,10 @@ describe("runGroundedAnswer — happy path", () => {
     };
 
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-repair-cut", capsuleId: seeded.capsuleId, text: "alpha" },
     );
 
@@ -376,7 +405,10 @@ describe("runGroundedAnswer — happy path", () => {
     };
 
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-repair-uncited", capsuleId: seeded.capsuleId, text: "alpha" },
     );
 
@@ -397,7 +429,10 @@ describe("runGroundedAnswer — happy path", () => {
     };
 
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-repair-after-cut", capsuleId: seeded.capsuleId, text: "alpha" },
     );
 
@@ -427,7 +462,7 @@ describe("runGroundedAnswer — happy path", () => {
     };
     await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       { conversationId: "conv-long-refusal", capsuleId: seeded.capsuleId, text: "alpha" },
@@ -454,7 +489,7 @@ describe("runGroundedAnswer — happy path", () => {
     };
     await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       { conversationId: "conv-empty-answer", capsuleId: seeded.capsuleId, text: "alpha" },
@@ -471,7 +506,7 @@ describe("runGroundedAnswer — happy path", () => {
 
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       {
@@ -497,7 +532,7 @@ describe("runGroundedAnswer — happy path", () => {
 
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
       },
       { conversationId: "conv-german-refusal", capsuleId: seeded.capsuleId, text: "alpha" },
@@ -515,7 +550,7 @@ describe("runGroundedAnswer — happy path", () => {
 
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
         citationFaithfulness: { excerptForReference: () => "Java runtime baseline: JDK 17." },
       },
@@ -535,7 +570,7 @@ describe("runGroundedAnswer — happy path", () => {
     const seenOriginal: string[][] = [];
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
         referenceReranker: {
           rerank: (input) => {
@@ -604,7 +639,7 @@ describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
     });
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter },
+        retrieval: { store, embeddingAdapter, centralEmbeddingModel: undefined },
         answerGenerator: generator,
         followUpSearch: { maxSearches: 1, redactQuery: (query) => query },
       },
@@ -626,12 +661,121 @@ describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
     });
   });
 
+  // No passage reaches the score floor for the question, so only Keiko's assessment may answer.
+  it("lets the model search with its own words when the question found nothing", async () => {
+    const { store } = getFixture();
+    await seedPod(store, "cap-a", [{ id: "doc-a", text: "Notice period: 14 days", similarity: 0 }]);
+    const generator = scriptedGenerator(["SEARCH: notice period", "It is 14 days [1]."]);
+    const deps = {
+      retrieval: {
+        store,
+        embeddingAdapter: questionAdapter("up"),
+        centralEmbeddingModel: undefined,
+      },
+      answerGenerator: generator,
+      followUpSearch: { maxSearches: 1, redactQuery: (text: string): string => text },
+    };
+    const query = {
+      conversationId: "conv-1",
+      capsuleId: "cap-a" as KnowledgeCapsuleId,
+      text: "how long until termination",
+      minScore: 0.5,
+      ownAssessment: "allowed" as const,
+    };
+
+    const result = await runGroundedAnswer(deps, query);
+
+    expect(generator.calls[0]?.references).toEqual([]);
+    expect(result.noEvidence).toBe(false);
+    expect(result.reason).toBeUndefined();
+    expect(result.citations.map((entry) => String(entry.citation.documentId))).toEqual(["doc-a"]);
+    expect(result.followUpSearch?.outcome).toBe("answered-after-search");
+  });
+
+  it("offers the search for a pod that keeps embeddings local and orders what it finds", async () => {
+    const { store } = getFixture();
+    const standard = standardPodModelUsePolicy();
+    const documents = ["Holiday days: 30", "Holiday days carry over", "Holiday days are paid"];
+    await seedPod(
+      store,
+      "cap-local",
+      documents.map((text, i) => ({ id: `doc-${String(i)}`, text })),
+      { ...standard, operations: { ...standard.operations, externalEmbeddings: "deny" } },
+    );
+    const generator = scriptedGenerator(["SEARCH: holiday days", "It is 30 [1]."]);
+    const reranked: number[] = [];
+
+    const result = await runGroundedAnswer(
+      {
+        retrieval: {
+          store,
+          embeddingAdapter: questionAdapter("up"),
+          centralEmbeddingModel: undefined,
+        },
+        answerGenerator: generator,
+        followUpSearch: { maxSearches: 1, windowSize: 2, redactQuery: (query) => query },
+        referenceReranker: {
+          rerank: ({ references }) => {
+            reranked.push(references.length);
+            return Promise.resolve({
+              references,
+              diagnostics: {
+                status: "unavailable",
+                candidateCount: references.length,
+                documentCount: references.length,
+                keptCount: references.length,
+              },
+            });
+          },
+        },
+      },
+      {
+        conversationId: "conv-1",
+        capsuleId: "cap-local" as KnowledgeCapsuleId,
+        text: "vacation entitlement",
+        ownAssessment: "allowed",
+      },
+    );
+
+    expect(generator.calls[0]?.followUpSearchInstruction).toContain("SEARCH:");
+    expect(reranked).toEqual([3]);
+    // The window of two takes one new passage; the unranked order is reported with the answer.
+    expect(result.references).toHaveLength(1);
+    expect(result.reranker?.status).toBe("unavailable");
+  });
+
+  it("offers no search where the scope holds nothing to search", async () => {
+    const { store } = getFixture();
+    createCapsule(store, sampleCapsuleInput({ id: "cap-empty" as KnowledgeCapsuleId }));
+    const generator = scriptedGenerator(["From general knowledge."]);
+
+    const result = await runGroundedAnswer(
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+        followUpSearch: { maxSearches: 2, redactQuery: (query) => query },
+      },
+      {
+        conversationId: "conv-1",
+        capsuleId: "cap-empty" as KnowledgeCapsuleId,
+        text: "alpha",
+        ownAssessment: "allowed",
+      },
+    );
+
+    expect(result.noEvidence).toBe(true);
+    expect(generator.calls.map((call) => call.followUpSearchInstruction)).toEqual([undefined]);
+  });
+
   it("offers no search to a caller that did not enable it", async () => {
     const { store } = getFixture();
     const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-a" });
     const generator = scriptedGenerator(["Answer [1]."]);
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-1", capsuleId: seeded.capsuleId, text: "alpha beta" },
     );
     expect(generator.calls[0]?.followUpSearchInstruction).toBeUndefined();
@@ -644,7 +788,7 @@ describe("runGroundedAnswer — prompt-only follow-up search (#4799)", () => {
     const generator = scriptedGenerator(["An answer without markers.", "Repaired [1]."]);
     await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
         followUpSearch: { maxSearches: 2, redactQuery: (query) => query },
       },
@@ -662,7 +806,7 @@ describe("runGroundedAnswer — no-evidence short-circuit", () => {
     const generator = vi.fn((): Promise<string> => Promise.resolve("should not be called"));
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: { generate: generator },
       },
       { conversationId: "conv-3", text: "alpha" },
@@ -680,7 +824,7 @@ describe("runGroundedAnswer — no-evidence short-circuit", () => {
     const generator = vi.fn((): Promise<string> => Promise.resolve("should not be called"));
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: { generate: generator },
       },
       { conversationId: "conv-4", capsuleId: seeded.capsuleId, text: "   " },
@@ -695,7 +839,7 @@ describe("runGroundedAnswer — no-evidence short-circuit", () => {
     const generator = vi.fn((): Promise<string> => Promise.resolve("You prefer pnpm."));
     const result = await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: { generate: generator },
       },
       {
@@ -725,7 +869,10 @@ describe("runGroundedAnswer — own assessment", () => {
       "Found evidence [1].\n\n<assessment>My own assessment: use Java 21.</assessment>",
     );
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       {
         conversationId: "conv-assess-a",
         capsuleId: seeded.capsuleId,
@@ -745,7 +892,10 @@ describe("runGroundedAnswer — own assessment", () => {
     const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-assess-b" });
     const generator = fakeGenerator("<assessment>My own assessment: Java 21.</assessment>");
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       {
         conversationId: "conv-assess-b",
         capsuleId: seeded.capsuleId,
@@ -764,7 +914,10 @@ describe("runGroundedAnswer — own assessment", () => {
     const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-assess-disabled-only" });
     const generator = fakeGenerator("<assessment>General learned recommendation.</assessment>");
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       {
         conversationId: "conv-assess-disabled-only",
         capsuleId: seeded.capsuleId,
@@ -787,7 +940,10 @@ describe("runGroundedAnswer — own assessment", () => {
       "Found evidence [1]. <assessment>Use Java 21.</assessment><assessment>MFA is mandatory.</assessment>",
     );
     const result = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: generator },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: generator,
+      },
       { conversationId: "conv-assess-c", capsuleId: seeded.capsuleId, text: "alpha" },
     );
 
@@ -802,11 +958,17 @@ describe("runGroundedAnswer — own assessment", () => {
     const disabled = fakeGenerator("should not be called");
     const query = { conversationId: "conv-assess-d", text: "Hello" };
     const withAssessment = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: allowed },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: allowed,
+      },
       { ...query, ownAssessment: "allowed" },
     );
     const withoutAssessment = await runGroundedAnswer(
-      { retrieval: { store, embeddingAdapter: scriptedAdapter() }, answerGenerator: disabled },
+      {
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
+        answerGenerator: disabled,
+      },
       query,
     );
 
@@ -837,7 +999,11 @@ describe("runGroundedAnswer — generator rejection propagation", () => {
     await expect(
       runGroundedAnswer(
         {
-          retrieval: { store, embeddingAdapter: scriptedAdapter() },
+          retrieval: {
+            store,
+            embeddingAdapter: scriptedAdapter(),
+            centralEmbeddingModel: undefined,
+          },
           answerGenerator: rejectingGenerator,
         },
         { conversationId: "conv-rej", capsuleId: seeded.capsuleId, text: "alpha" },
@@ -854,7 +1020,7 @@ describe("runGroundedAnswer — cancellation", () => {
     const controller = new AbortController();
     await runGroundedAnswer(
       {
-        retrieval: { store, embeddingAdapter: scriptedAdapter() },
+        retrieval: { store, embeddingAdapter: scriptedAdapter(), centralEmbeddingModel: undefined },
         answerGenerator: generator,
         signal: controller.signal,
       },

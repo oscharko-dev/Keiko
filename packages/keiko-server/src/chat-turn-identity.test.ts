@@ -73,6 +73,21 @@ describe("canonicalChatTurnIdentityContent", () => {
     expect(new Set(identities).size).toBe(identities.length);
   });
 
+  // A turn accepted before pictures carried a name must replay as itself after an update.
+  it("is the same turn whatever its pictures are called", () => {
+    const image = {
+      kind: "image" as const,
+      mimeType: "image/png",
+      sizeBytes: 3,
+      attachmentRef: `chat-attachment:${"a".repeat(64)}`,
+    };
+    const identity = (attachment: PlainProjection["attachments"][number]): string =>
+      canonicalChatTurnIdentityContent(plainProjection({ attachments: [attachment] }));
+    expect(identity({ ...image, name: "Umsatz.png" })).toBe(identity(image));
+    expect(identity({ ...image, name: "[REDACTED].png" })).toBe(identity(image));
+    expect(identity({ ...image, sizeBytes: 4 })).not.toBe(identity(image));
+  });
+
   it("canonicalizes object key order while preserving array order", () => {
     const reorderedContext = {
       conversationId: "chat-1",

@@ -812,8 +812,8 @@ remaining HTTP/1.1 connections instead of waiting indefinitely behind editor met
 
 Every long-lived browser stream is admitted against one origin-wide ceiling of four persistent
 connections (the other two of the browser's six HTTP/1.1 connections stay free for finite reads),
-enforced with Web Locks shared by every tab of the origin; chat turns stream over their own fetch
-outside this pool. Streams are `essential` (the Workbench run and activity streams, the run events,
+enforced with Web Locks shared by every tab of the origin. All Chat turns of a page share one such
+stream, so they take one place in this pool together (ADR-0114 D9). Streams are `essential` (the Workbench run and activity streams, the run events,
 the editor verification stream, the editor agent bridge) or `background` (relationship activity,
 Browser). A waiting essential stream keeps its queue position and never times out; after ten
 seconds it tells its surface, which shows a plain waiting status, and clears it on admission. A
@@ -826,11 +826,13 @@ its own document is hidden. A replayable holder also yields to a waiting stream 
 a non-replayable one of any visible document, or the waiting document's own, or a replayable one of
 a higher rank, lowest rank first. The ranks are run events (lowest), activity, then the run stream,
 because the run stream carries the run state and pending approvals and loses the most when it is
-late; equal ranks never displace each other. A yielding stream is checked at once when the waiter
-announces itself in the same document, otherwise at the next five-second check of its holder; it
-shows the reconnecting state at once, reopens when a slot frees and shows the waiting status
-meanwhile, with a hint when another Keiko window holds connections. The editor verification stream
-and the editor agent bridge never yield, because their servers keep no replay. The four slots are
+late; equal ranks never displace each other. A holder looks for a waiter at once when one announces
+itself in its own document or, through a constant and body-free `BroadcastChannel` notice of an
+essential waiter a person can see, in another one; a missed notice costs one five-second check. A
+stream that yields shows the reconnecting state at once, reopens when a slot frees and shows the
+waiting status meanwhile, with a hint when another Keiko window holds connections. The Chat
+connection of a tab, a Chat turn on a connection of its own, the editor verification stream and the
+editor agent bridge never yield, because their servers keep no replay. The four slots are
 shared by every document of the origin, so what a visible tab can hold shrinks with every
 non-replayable stream another (hidden) document holds. Beside one hidden tab that holds a bridge and
 a verification stream a visible tab has two slots left, but only while it holds no non-replayable

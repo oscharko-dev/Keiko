@@ -215,6 +215,7 @@ describe("check-retrieval-quality helpers", () => {
             scorecards: [],
           }),
         regressionProbes: () => Promise.resolve({ ok: true, tautological: [], probed: 1 }),
+        workspaceRegressionProbes: healthyIncidentProbes,
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -223,6 +224,12 @@ describe("check-retrieval-quality helpers", () => {
     expect(failures).toEqual(["local knowledge quality failed: fixture-a"]);
   });
 });
+
+// The real incident probes search every fixture for seconds. The gate itself runs them all, and a
+// test of its own below runs real ones; a test of another branch must not wait for them.
+function healthyIncidentProbes() {
+  return Promise.resolve({ ok: true, tautological: [], probed: 1 });
+}
 
 function probeFixture(id) {
   return {
@@ -344,6 +351,7 @@ describe("check-retrieval-quality regression probes", () => {
           Promise.resolve({ ok: true, summary: { failedFixtureIds: [] }, scorecards: [] }),
         regressionProbes: () =>
           Promise.resolve({ ok: false, tautological: ["exact-technical"], probed: 1 }),
+        workspaceRegressionProbes: healthyIncidentProbes,
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });

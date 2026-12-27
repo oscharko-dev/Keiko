@@ -169,9 +169,10 @@ describe("S-H1 — patch write through an escaping symlink", () => {
       },
     };
     const diff = "--- a/src/x.txt\n+++ b/src/x.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+HACKED\n";
-    expect(() =>
-      applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer }),
-    ).toThrow(/symbolic link|rolled back/u);
+    expect(
+      () => applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer }),
+      // The original was gone before Keiko could publish, so the edit cannot claim it is still there.
+    ).toThrow("apply failed, rollback incomplete");
     expect(readFileSync(victim, "utf8")).toBe("outside\n");
   });
 
@@ -190,7 +191,7 @@ describe("S-H1 — patch write through an escaping symlink", () => {
     const diff = "--- /dev/null\n+++ b/src/created.txt\n@@ -0,0 +1,1 @@\n+pwned\n";
     expect(() =>
       applyPatch(info, diff, { applyEnabled: true, signal: liveSignal(), writer }),
-    ).toThrow(/symbolic link|rolled back|non-directory/u);
+    ).toThrow("apply failed, no files written");
     expect(readdirSync(outside)).not.toContain("created.txt");
   });
 });

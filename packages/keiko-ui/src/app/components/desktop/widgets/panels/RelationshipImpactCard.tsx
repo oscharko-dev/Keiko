@@ -33,6 +33,7 @@ import type {
   ApiRelationship,
 } from "../../../../relationships/api";
 import { deriveImpact, type ImpactOrigin } from "../../../../relationships/impact";
+import styles from "./RelationshipValues.module.css";
 
 const UI_RENDER_CAP = 50;
 
@@ -100,7 +101,7 @@ function PathRelationships({
               }}
             >
               <span className="mono">{rel.type}</span>
-              <span style={{ color: "var(--fg-muted)" }}>
+              <span className={styles.cmpValue} style={{ color: "var(--fg-muted)" }}>
                 {rel.source.id} → {rel.target.id}
               </span>
             </button>
@@ -123,8 +124,12 @@ function ImpactedEndpoints({
     <>
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {shown.map((node) => (
-          <li key={`${node.kind}:${node.id}`} className="rb-row" style={{ fontSize: 12 }}>
-            <span className="mono">{endpointLabel(node)}</span>
+          <li
+            key={`${node.kind}:${node.id}`}
+            className={`rb-row ${styles.cmpRow}`}
+            style={{ fontSize: 12 }}
+          >
+            <span className={`mono ${styles.cmpValue}`}>{endpointLabel(node)}</span>
           </li>
         ))}
       </ul>

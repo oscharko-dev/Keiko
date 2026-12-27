@@ -563,6 +563,45 @@ describe("editor agent root boundary", () => {
     });
   });
 
+  it("binds accepted snapshot polls to one window without charging a tool call", async () => {
+    const first = snapshot(rootA, binding(0), "session-first");
+    const second = snapshot(rootA, binding(0), "session-second");
+    await registerLive(first);
+    await registerLive(second);
+    const reference = authorityRef(rootA);
+    const poll = async (sessionId: string): Promise<number> =>
+      (
+        await handleEditorAgentSnapshot(
+          requestContext(
+            {
+              schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+              sessionId,
+              rootBinding: binding(0),
+              authorityRef: reference,
+              textMode: "activeFile",
+            },
+            "/api/editor/agent/snapshot",
+          ),
+          routeDeps(),
+        )
+      ).status;
+    for (let i = 0; i <= 20; i += 1) expect(await poll(first.sessionId)).toBe(200);
+    expect(await poll(second.sessionId)).toBe(403);
+    const edit = action(first, "save", "after-poll");
+    expect(
+      editorAgentAuthorityRegistry.reserveForAction(
+        reference,
+        edit,
+        rootA,
+        "autonomous-delivery",
+        0,
+        new Date().toISOString(),
+      ).ok,
+    ).toBe(true);
+    expect(editorAgentAuthorityRegistry.rollbackActionReservation(reference, 0)).toBe(true);
+    expect(await poll(second.sessionId)).toBe(403);
+  });
+
   it("scopes agent session discovery to its authorized root", async () => {
     const sessionA = snapshot(rootA, binding(0), "session-a");
     const sessionB = snapshot(rootB, binding(1), "session-b");
@@ -696,7 +735,15 @@ describe("editor agent root boundary", () => {
     );
     expect(rejected).toMatchObject({
       status: 403,
-      body: { result: { status: "conflict", conflict: { code: "DECOMPOSE_PER_ROOT" } } },
+      body: {
+        result: {
+          status: "conflict",
+          conflict: {
+            code: "DECOMPOSE_PER_ROOT",
+            message: "The editor action must be authorized and decomposed for one workspace root.",
+          },
+        },
+      },
     });
     expect(JSON.stringify(rejected.body)).not.toContain(rootA);
     expect(JSON.stringify(rejected.body)).not.toContain(rootB);

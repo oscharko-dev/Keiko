@@ -1,3 +1,5 @@
+import { newlineCursor } from "@oscharko-dev/keiko-contracts/line-offsets";
+
 /** An orphan END can identify a head-truncated key only after its material arrived. Retain the
  * earliest candidate since the preceding completed key, including malformed intervening prose.
  * This prevents progressive publication from releasing material that a later footer identifies. */
@@ -40,10 +42,10 @@ export function privateKeyRegions(text: string): readonly PrivateKeyRegion[] {
 export function privateKeyParserSource(text: string): string {
   const chunks: string[] = [];
   let from = 0;
+  const lines = newlineCursor(text);
   for (const region of privateKeyRegions(text)) {
-    const lineStart = text.lastIndexOf("\n", region.start - 1) + 1;
-    const newline = text.indexOf("\n", region.end);
-    const lineEnd = newline < 0 ? text.length : newline;
+    const lineStart = lines.lineStart(region.start - 1);
+    const lineEnd = lines.lineEnd(region.end);
     if (
       !region.closed ||
       text.slice(lineStart, region.start).trim().length > 0 ||

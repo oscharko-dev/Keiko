@@ -923,7 +923,9 @@ describe("rerankSelection activity log", () => {
 
     await runSelection(deps);
 
-    const [event] = sink.events;
+    // Before it, the line that says this reranker is not asked again for a while.
+    const [paused, event] = sink.events;
+    expect(paused?.op).toBe("gateway.circuit.opened");
     expect(event?.level).toBe("warn");
     expect(event?.errorKind).toBe("timeout");
     expect(event?.extra).toMatchObject({
@@ -1029,5 +1031,133 @@ describe("rerankSelection activity log", () => {
       completeness: "complete",
       loss: "none",
     });
+  });
+});
+
+describe("rerankSelection — a reranker that hangs (#4963)", () => {
+  const candidates = ["alpha", "beta"] as const;
+
+  function ask(deps: UiHandlerDeps, readinessCheck = false): ReturnType<typeof rerankSelection> {
+    return rerankSelection({
+      deps,
+      query: "question",
+      candidates,
+      documentFor: (document) => document,
+      applyScore: (document) => document,
+      topN: candidates.length,
+      fallbackMode: "slice-topN",
+      readinessCheck,
+    });
+  }
+
+  function hanging(): {
+    readonly deps: UiHandlerDeps;
+    readonly calls: () => number;
+    readonly recover: () => void;
+  } {
+    let calls = 0;
+    let recovered = false;
+    const deps = depsWith(gatewayConfig(), () => {
+      calls += 1;
+      return Promise.resolve(
+        recovered
+          ? successfulOutcome([{ index: 1 }, { index: 0 }])
+          : { ok: false, kind: "timeout" },
+      );
+    });
+    return { deps, calls: () => calls, recover: () => (recovered = true) };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("holds one answer, not every one after it", async () => {
+    const { deps, calls } = hanging();
+
+    await ask(deps);
+    // A request works on its own copy of the server's deps, with the same environment.
+    const next = await ask({ ...deps });
+
+    expect(calls()).toBe(1);
+    expect(next.selected).toEqual(candidates);
+    expect(next.diagnostics).toMatchObject({ failureKind: "timeout", latencyMs: 0 });
+  });
+
+  it("asks it again once after the pause, and ranks again when it answers", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(0);
+    const { deps, calls, recover } = hanging();
+    await ask(deps);
+    recover();
+
+    vi.setSystemTime(5 * 60_000 + 1);
+    const later = await ask(deps);
+
+    expect(calls()).toBe(2);
+    expect(later.diagnostics.status).toBe("applied");
+    expect(later.selected).toEqual(["beta", "alpha"]);
+  });
+
+  it("lets the readiness check ask a paused reranker, and its answer ends the pause", async () => {
+    const { deps, calls, recover } = hanging();
+    await ask(deps);
+    recover();
+
+    await ask(deps, true);
+    const next = await ask(deps);
+
+    expect(calls()).toBe(3);
+    expect(next.diagnostics.status).toBe("applied");
+  });
+
+  it("ends the pause when the call after it fails fast", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(0);
+    let calls = 0;
+    const deps = depsWith(gatewayConfig(), () => {
+      calls += 1;
+      return Promise.resolve({ ok: false, kind: calls === 1 ? "timeout" : "transport" });
+    });
+    await ask(deps);
+
+    vi.setSystemTime(5 * 60_000 + 1);
+    await ask(deps);
+    await Promise.all([ask(deps), ask(deps)]);
+
+    expect(calls).toBe(4);
+  });
+
+  it("keeps the pause open when nothing was sent after it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(0);
+    let calls = 0;
+    const deps = depsWith(gatewayConfig(), () => {
+      calls += 1;
+      return calls === 1
+        ? Promise.resolve({ ok: false, kind: "timeout" })
+        : Promise.reject(new Error("refused before the request"));
+    });
+    await ask(deps);
+
+    vi.setSystemTime(5 * 60_000 + 1);
+    await ask(deps);
+    await Promise.all([ask(deps), ask(deps)]);
+
+    // Still one trial call at a time: the two together send one.
+    expect(calls).toBe(3);
+  });
+
+  it("keeps asking a reranker that fails fast", async () => {
+    let calls = 0;
+    const deps = depsWith(gatewayConfig(), () => {
+      calls += 1;
+      return Promise.resolve({ ok: false, kind: "transport" });
+    });
+
+    await ask(deps);
+    await ask(deps);
+
+    expect(calls).toBe(2);
   });
 });

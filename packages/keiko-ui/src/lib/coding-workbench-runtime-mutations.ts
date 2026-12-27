@@ -27,7 +27,6 @@ import {
   lastAllowedCodingRunMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   codingWorkbenchRuntimeActionError,
   decideCodingWorkbenchRuntimeApproval,
   newCodingWorkbenchRuntimeRequestId,
@@ -489,6 +488,11 @@ export function revertAdmitsRunState(state: string | undefined): boolean {
   return state !== undefined && REVERT_STATES.has(state);
 }
 
+export interface CodingWorkbenchRevertTarget {
+  readonly runId: string;
+  readonly revision: number;
+}
+
 /**
  * Undo or restore of the run's newest turn (B3, S04): bound to the observed revision like a
  * follow-up, and only against a live run or a settled run whose undo window is open. The server
@@ -498,6 +502,7 @@ export function revertAdmitsRunState(state: string | undefined): boolean {
 export function createRevertMutation(
   action: CodingWorkbenchRuntimeRevertAction,
   current: CodingWorkbenchRuntimeState,
+  target: CodingWorkbenchRevertTarget,
 ): CodingWorkbenchMutationCommand {
   const snapshot = current.run.value;
   const runId = snapshot?.runId;
@@ -505,17 +510,19 @@ export function createRevertMutation(
     throw codingWorkbenchRuntimeActionError(
       "The last turn can only be undone while the run is open.",
     );
+  if (target.runId !== runId || target.revision !== snapshot.revision)
+    throw codingWorkbenchRuntimeActionError("The turn changed before the undo request was sent.");
   const id = newCodingWorkbenchRuntimeRequestId();
   return {
     requestId: id,
-    expected: { runId, revision: snapshot.revision },
+    expected: target,
     mayInstallNewRun: false,
     run: (signal) =>
       revertCodingWorkbenchRuntime(
         runId,
         {
           requestId: id,
-          expectedRevision: snapshot.revision,
+          expectedRevision: target.revision,
           action,
         },
         signal,
@@ -637,28 +644,6 @@ export function createResearchRevokeMutation(
           requestId: id,
           expectedRevision: snapshot.revision,
           grantId: grant.grantId,
-        },
-        signal,
-      ),
-  };
-}
-
-export function createRecoveryAcknowledgementMutation(
-  current: CodingWorkbenchRuntimeState,
-): CodingWorkbenchMutationCommand {
-  const snapshot = current.run.value;
-  if (!snapshot?.runId || snapshot.state !== "recovery-required")
-    throw codingWorkbenchRuntimeActionError("No recovery acknowledgement is available.");
-  return {
-    requestId: snapshot.runId,
-    expected: { runId: snapshot.runId, revision: snapshot.revision },
-    mayInstallNewRun: false,
-    run: (signal) =>
-      acknowledgeCodingWorkbenchRuntimeRecovery(
-        snapshot.runId!,
-        {
-          requestId: snapshot.runId!,
-          acknowledged: true,
         },
         signal,
       ),

@@ -18,8 +18,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { randomUUID } from "node:crypto";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
-import type { ConfiguredMcpConnections } from "../mcp/mcpConfiguredConnections.js";
 import { isAdmittedOpenCodeNativeToolContract } from "./opencodeNativeTools.js";
 import { raceAbort } from "../abort-race.js";
 import {
@@ -46,7 +46,9 @@ export interface OpenCodeMcpRelayInput {
   readonly managed?: CodingJiraConnections | undefined;
   /** Receives a managed server name only after the broker has reserved its relay. */
   readonly onManagedBound?: ((serverName: string) => void) | undefined;
-  readonly connectMappedCatalog?: ConfiguredMcpConnections["connect"] | undefined;
+  readonly connectMappedCatalog?:
+    | ((name: string, runId: string) => Promise<Pick<ExternalMcpConnection, "signal" | "tools">>)
+    | undefined;
   readonly relay: McpCredentialRelay;
   /** Keiko's attested loopback origin. */
   readonly origin: string;
@@ -90,6 +92,13 @@ async function mappedCatalogOffer(
   signal: AbortSignal,
 ): Promise<MappedCatalogOffer> {
   try {
+    // On Windows each live Settings check can wait on an OS process. Service queued requests
+    // before acquiring a generation and again before accepting an already connected catalogue.
+    const windows = process.platform === "win32";
+    if (windows) {
+      await yieldToEventLoop();
+      signal.throwIfAborted();
+    }
     const connect = relay.connectMappedCatalog;
     const generation = relay.managed?.generation(server, runId);
     if (connect === undefined || generation === undefined)
@@ -97,6 +106,7 @@ async function mappedCatalogOffer(
     const admission = AbortSignal.any([signal, generation]);
     admission.throwIfAborted();
     const connection = await raceAbort(connect(server.name, runId), admission);
+    if (windows) await yieldToEventLoop();
     admission.throwIfAborted();
     connection.signal.throwIfAborted();
     const source = connection.tools;

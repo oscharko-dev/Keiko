@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as babelParse } from "@babel/parser";
+import { parse as babelParse, parseExpression } from "@babel/parser";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
@@ -377,7 +377,8 @@ function splitTopLevelPlus(src) {
 function jsOperandToOp(operand) {
   // P(...) case
   if (/^P\s*\(/u.test(operand)) {
-    const inner = extractParen(operand, operand.indexOf("("));
+    // Prettier leaves a trailing comma when it wraps the argument of P() onto its own line.
+    const inner = extractParen(operand, operand.indexOf("(")).trim().replace(/,$/u, "");
     // Helper call inside P(...)
     const helperCall = parseHelperCall(inner);
     if (helperCall) return helperCall;
@@ -434,27 +435,44 @@ function matchStringLiteral(src) {
 
 const normaliseArg = (arg) => String(arg).replace(/\s+/gu, "");
 
-// The two files call gearPath with different signatures — lift-icons.jsx passes a single
-// destructured options object `gearPath({ cx, cy, rOut, ... })`, lift-glyphs.js uses the
-// positional form `gearPath(cx, cy, rOut, ...)`. Both implementations use the same math on
-// the same field-order underneath, so this expands the JSX side's single object argument to
-// the same positional tuple the JS side uses.
+// Both files call gearPath with one options object, `gearPath({ cx, cy, rOut, ... })`. It is
+// expanded to a positional tuple in this field order, so the order in which the object names
+// its fields never counts. Any other shape is refused: a positional call, a spread, a computed
+// or quoted key, and a missing, extra or repeated field would otherwise compare as equal or
+// hide the value that really draws the glyph.
 const GEAR_PATH_ORDER = ["cx", "cy", "rOut", "rIn", "teeth", "half", "slope", "gapHalf"];
 
-function normaliseCallArgs(helper, args) {
-  if (helper === "gearPath" && args.length === 1) {
-    const objBody = args[0].replace(/^\{|\}$/gu, "");
-    const fields = {};
-    for (const field of splitTopLevelArgs(objBody)) {
-      const parts = field.split(":");
-      if (parts.length < 2) continue;
-      const key = parts[0].trim();
-      const value = parts.slice(1).join(":").trim().replace(/,$/u, "").trim();
-      fields[key] = value;
+// The options are read by the parser, never by text patterns: it alone knows where a comment or a
+// string ends.
+function gearPathProperties(source) {
+  const node = source.trim().startsWith("{") ? parseExpression(source) : undefined;
+  return node?.type === "ObjectExpression" ? node.properties : [];
+}
+
+function gearPathKey(option) {
+  const plain = option.type === "ObjectProperty" && !option.computed && !option.shorthand;
+  return plain && GEAR_PATH_ORDER.includes(option.key.name) ? option.key.name : undefined;
+}
+
+function gearPathTuple(args) {
+  const source = args.length === 1 ? args[0] : "";
+  const fields = new Map();
+  for (const option of gearPathProperties(source)) {
+    const key = gearPathKey(option);
+    if (key === undefined || fields.has(key)) {
+      const found = source.slice(option.start, option.end).slice(0, 80);
+      throw new Error(`unreadable gearPath option: ${found}`);
     }
-    return GEAR_PATH_ORDER.map((k) => normaliseArg(fields[k] ?? ""));
+    fields.set(key, source.slice(option.value.start, option.value.end));
   }
-  return args.map(normaliseArg);
+  if (fields.size !== GEAR_PATH_ORDER.length) {
+    throw new Error(`gearPath needs one object with exactly: ${GEAR_PATH_ORDER.join(", ")}`);
+  }
+  return GEAR_PATH_ORDER.map((key) => normaliseArg(fields.get(key)));
+}
+
+function normaliseCallArgs(helper, args) {
+  return helper === "gearPath" ? gearPathTuple(args) : args.map(normaliseArg);
 }
 
 function normaliseJsxPath(op) {

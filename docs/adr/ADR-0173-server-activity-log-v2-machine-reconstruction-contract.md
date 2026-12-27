@@ -1594,7 +1594,11 @@ client failure incident; their owning lifecycle evidence remains.
     `stream` name. The local-session endpoint acknowledges whether or not it issued a cookie, so
     an acknowledged repair is its own state, `client.session-repair.acknowledged`, and a stream
     reports `stream-repaired` only when it opens again after it. A streak that keeps failing after
-    the acknowledgement shows a repair that did not restore the stream. A suspension (a hidden
+    the acknowledgement shows a repair that did not restore the stream. A read repair also counts
+    `withheldReads`, the reads this window held back or answered with the standing refusal since
+    the session was lost (a failed attempt reports the count so far, because a window without a
+    session may not be able to deliver it), and `reads-resumed` marks the moment they reach the server again
+    (ADR-0141 D5), so a quiet stretch is told apart from a page that stopped working. A suspension (a hidden
     page, reserved capacity) ends the streak, so a resumed stream repairs again.
     Every repair report names the repair request's id, and a failed repair its closed failure
     class: the ingest contract refuses a report without that id, or with one outside the server's
@@ -1660,16 +1664,16 @@ follows on `gateway.tool-calling.verification` under the same correlation id. A 
 the config loader demoted to `toolCalling: false` after it aged out still claims tool calling
 (ADR-0124 D5): after a restart the day after setup its read starts that automatic run, and a read
 that answers while the run is still open logs `coding-sidecar.gateway.readiness-insufficient` with
-`reason: "model-verification-pending"`, with the stored reason (`no-tool-calling` for a model
-nobody proved yet) in `storedReason`. `reason: "no-tool-calling"` then follows a run whose probe
-refuted tool calling, or answered with a failure that proves nothing: that model stays unproven
-until its cooldown ends.
+`reason: "model-verification-pending"`, with the stored reason (`tool-calling-unverified` for a
+model nobody proved yet) in `storedReason`. `reason: "no-tool-calling"` follows only a stored
+refusal: a run that answered without a verdict leaves the model `tool-calling-unverified`, and an
+explicit check asks again.
 The work is bounded: one attempt per deployment identity within a six-hour cooldown, never for a
 model that is no chat model or whose proof the probe refuted, never while a subscription source is
-selected, and only the model the Workbench would elect is awaited. A probe the gateway never
-answered (a timeout, a busy or unreachable gateway) is no verdict and no running check: a passive
-read never retries it and no timer does. Startup, a page load, and a profile read that asks
-(`check=1`, sent when the Workbench opens or a model is chosen) retry it after a one-minute quiet,
+selected, and only the model the Workbench would elect is awaited. A check that ended without a
+verdict (a timeout, a busy or unreachable gateway, a refused request) is no refusal and no running
+check: a passive read never retries it and no timer does. A profile read that asks (`check=1`,
+sent for a person's model pick, Start or tool check) retries it after a one-minute quiet,
 and the projection then reports `tool-calling-unverified`, never `no-tool-calling`. A proof that
 succeeded while the configuration changed under it (`stale`) runs again at once and once
 (customer 1.3.4). A profile read that finds nothing to prove writes no automatic
@@ -1713,7 +1717,8 @@ including another failed model request at the same task revision, writes
 revision, state, a closed publication reason (published, unavailable hub, terminal run, invalid
 event, exhausted sequence, or capacity pressure), and `runtimeRetry`: `refused` when the provider
 rejected the turn in a way no retry can change (a 4xx other than 408/409/429, a refused credential,
-an invalid configuration — the gateway's own retry policy calls it terminal) and when an
+an invalid configuration, an answer over the body size limit — the gateway's own retry policy calls
+it terminal) and when an
 `output-exhausted` or `empty-answer` turn's one steered gateway repair failed the same way again
 (`repairOutcome` `exhausted-again` or `empty-again`; #3873, F17, F23: the identical turn would run
 away identically), `allowed` otherwise. The line, and the turn's

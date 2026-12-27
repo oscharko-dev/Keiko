@@ -11,7 +11,10 @@
 // test at tests/qa/secret-shape-detector-parity.test.ts is the mechanical guard against them
 // drifting apart silently.
 
-import { looksLikeSecretShape } from "@oscharko-dev/keiko-contracts/runtime/memory";
+import {
+  looksLikeCredentialShape,
+  looksLikeSecretShape,
+} from "@oscharko-dev/keiko-contracts/runtime/memory";
 
 const CREDENTIAL_ASSIGNMENT_MARKERS = [
   "api_key=",
@@ -74,15 +77,27 @@ function containsCredentialPath(value: string): boolean {
   return false;
 }
 
-export function isSecretShapedString(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return false;
+function carriesCredential(trimmed: string): boolean {
   const lower = trimmed.toLowerCase();
   return (
-    looksLikeSecretShape(trimmed) ||
     containsBearerSecret(trimmed) ||
     containsUrlCredentials(trimmed) ||
     CREDENTIAL_ASSIGNMENT_MARKERS.some((marker) => lower.includes(marker)) ||
     containsCredentialPath(trimmed)
   );
+}
+
+export function isSecretShapedString(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  return looksLikeSecretShape(trimmed) || carriesCredential(trimmed);
+}
+
+// A folder path, file name or branch is an address: it must come back unchanged, or what it names
+// is lost. A 13 to 19 digit number in it that passes the card check digit (an order number, a
+// timestamp) is therefore not read as a card. Credentials in it are refused as everywhere.
+export function isSecretShapedAddress(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  return looksLikeCredentialShape(trimmed) || carriesCredential(trimmed);
 }

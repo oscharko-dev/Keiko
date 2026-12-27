@@ -1,4 +1,8 @@
-import { defineActivityLogOperation } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 export const CODING_RUNTIME_TOOL_RESULT_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -150,6 +154,12 @@ const RUNTIME_CONFINEMENT_FAILED_BASE = {
 } as const;
 
 const RUNTIME_CONFINEMENT_FAILED_FIELDS = {
+  windowsRuntimeSpawn: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: ["missing", "access-denied", "resources-exhausted", "unknown", "other"],
+  },
   launchPhase: {
     type: "string",
     dataClass: "closed-enum",
@@ -162,9 +172,16 @@ const RUNTIME_CONFINEMENT_FAILED_FIELDS = {
       "git-attestation",
       "sandbox-plan",
       "process-spawn",
+      "supervisor-start-proof",
       "launcher-diagnostics",
       "tree-ownership",
     ],
+  },
+  windowsStartupReason: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: false,
+    values: ["probe-timeout", "probe-silent-exit", "probe-mismatch"],
   },
   backend: {
     type: "string",
@@ -340,8 +357,9 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
       required: false,
       values: ["read-write"],
     },
-    // #4068: the directories granted to a confined Windows tree's own SID (runtime, private
-    // state), and whether a managed worktree was readable through its capability. Counts only.
+    // #4068: the directories granted to a confined Windows tree's own SID (private state, the
+    // supervisor copy and, for the one launch that rewrites their entries, the runtime and
+    // ripgrep), and whether the workspace was readable through its capability. Counts only.
     windowsTreeGrantCount: { type: "integer", dataClass: "count", required: false },
     windowsWorktreeAccess: {
       type: "string",
@@ -357,6 +375,46 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
   proofIds: ["runtime.confinement.spawned.emitted-line"],
   releaseImpact: "patch",
 });
+
+// The time between a run's policy and its confined process was not accounted for.
+export const RUNTIME_LAUNCH_PHASE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.launch.phase-settled",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeActivityOperations.recordLaunchPhase",
+  fields: {
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["payload-attestation", "supervisor-preparation", "tree-spawn"],
+    },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["runtime-confinement"],
+  proofIds: ["coding-runtime.launch.phase-settled.emitted-line"],
+  releaseImpact: "patch",
+});
+
+export function recordLaunchPhase(
+  sink: ServerLogSink,
+  runId: string,
+  phase: "payload-attestation" | "supervisor-preparation" | "tree-spawn",
+  startedAtMs: number,
+): void {
+  sink.write(
+    activityLogEvent(
+      RUNTIME_LAUNCH_PHASE_OPERATION,
+      { correlationId: runId },
+      { phase, durationMs: Math.max(0, Date.now() - startedAtMs) },
+    ),
+  );
+}
 
 // #4068 B1 crash rule: a confined Windows launch that found no other live run removed the tree
 // entries crashed supervisors left on its granted directories; since #4495 it also removes the
@@ -577,6 +635,38 @@ export const GIT_CI_REPAIR_BUDGET_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// How long a Windows start check took until its verdict. The limit after which a silent program is
+// given up on is only as good as the measured times of healthy computers.
+export const RUNTIME_WINDOWS_START_CHECK_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.windows-start-check.completed",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.windowsProgramProbe.verdict",
+  fields: {
+    program: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["runtime-supervisor", "text-reader", "step-node"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["started", "probe-mismatch", "probe-silent-exit", "probe-waiting"],
+    },
+    durationMs: { type: "integer", dataClass: "duration", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement-unavailable"],
+  proofIds: ["runtime.windows-start-check.completed.emitted-line"],
+  releaseImpact: "patch",
+});
+
 // Windows Coding runs whose pinned process supervisor cannot start (application control such as
 // AppLocker or WDAC blocks it, or it is missing) run as plain child processes guarded only by
 // Keiko's own controls (ADR-0043 D21, #4931). One line says the guard is unavailable and why.
@@ -592,7 +682,17 @@ export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOper
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["spawn-refused", "probe-failed", "probe-timeout", "probe-mismatch"],
+      values: [
+        "missing",
+        "policy-refused",
+        "spawn-refused",
+        "stopped-before-start",
+        "probe-failed",
+        "probe-waiting",
+        "probe-timeout",
+        "probe-mismatch",
+        "probe-silent-exit",
+      ],
     },
   },
   causal: "correlation",
@@ -616,7 +716,13 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["proven", "unproven"],
+      values: ["proven", "root-only", "unproven"],
+    },
+    rootOnlyReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["early-exit", "table-denied"],
     },
     trackedDescendantCount: { type: "integer", dataClass: "count", required: true },
     killedDescendantCount: { type: "integer", dataClass: "count", required: true },
@@ -626,5 +732,41 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
   analyzerProjection: "process-lifecycle",
   failureClasses: ["runtime-confinement-unavailable"],
   proofIds: ["runtime.process-guard.unguarded-reap.emitted-line"],
+  releaseImpact: "patch",
+});
+
+// A cleanup check on the original Windows job cannot supply a root exit code.
+export const RUNTIME_WINDOWS_JOB_RECONCILED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.confinement.job-reconciled",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.nativeRuntimeProcessBackend.reconcileWindowsJob",
+  fields: {
+    proofSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["helper", "process-table"],
+    },
+    timeoutPhase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["before-dispatch", "after-dispatch", "process-table"],
+    },
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["proven", "root-only", "unproven"],
+    },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["runtime-confinement"],
+  proofIds: ["runtime.confinement.job-reconciled.emitted-line"],
   releaseImpact: "patch",
 });

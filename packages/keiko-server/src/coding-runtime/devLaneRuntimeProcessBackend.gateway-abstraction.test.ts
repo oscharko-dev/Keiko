@@ -157,7 +157,7 @@ function spawnedChild(
   const diagnostics = options.diagnostics === true ? new PassThrough() : null;
   const kill = vi.fn(() => true);
   Object.assign(child, {
-    pid: options.pid,
+    pid: "pid" in options ? options.pid : 4711,
     stdout,
     stderr,
     stdio: [null, stdout, stderr, diagnostics],
@@ -441,9 +441,9 @@ describe("dev-lane backend consumes the shared gateway plan/backend abstraction"
     expect(JSON.stringify(activityLog.events)).not.toContain("customer-secret");
   });
 
-  it("records the process-spawn phase when the child asynchronously fails to start", async () => {
+  it("records the process-spawn phase of a child that is never created", () => {
     const paths = fixture();
-    const control = spawnedChild();
+    const control = spawnedChild({ pid: undefined });
     const activityLog = createBufferedServerLogSink();
     spawnMock.mockReturnValue(control.child);
     const backend = createDevLaneRuntimeProcessBackend({
@@ -456,12 +456,19 @@ describe("dev-lane backend consumes the shared gateway plan/backend abstraction"
       resolveGitExecutable: () => ATTESTED_GIT,
     });
 
-    const tree = backend.spawnOwnedTree(launchRequest(paths));
+    expect(() => backend.spawnOwnedTree(launchRequest(paths))).toThrow(
+      "native-runtime-helper-not-created",
+    );
     control.child.emit("error", new Error("spawn ENOENT: /private/customer-secret"));
-    const failure = activityLog.events.find((event) => event.op === "runtime.confinement.failed");
-    expect(failure?.extra).toMatchObject({ launchPhase: "process-spawn" });
+    const failures = activityLog.events.filter(
+      (event) => event.op === "runtime.confinement.failed",
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({
+      correlationId: launchRequest(paths).runId,
+      extra: { launchPhase: "process-spawn" },
+    });
     expect(JSON.stringify(activityLog.events)).not.toContain("customer-secret");
-    await expect(backend.reconcileTreeExit(tree)).resolves.toBe(true);
   });
 
   it("does not label an error from a running child as a spawn failure", async () => {

@@ -8,7 +8,6 @@ import {
   CONNECTABLE,
   canConnect,
   connPath,
-  defaultLayout,
   hasConnectablePeer,
   receivesFilesContext,
   receivesFocusedFileContext,
@@ -32,8 +31,6 @@ describe("canConnect — quality ↔ files (#270)", () => {
   });
 
   it("still rejects unrelated pairings for quality", () => {
-    expect(canConnect("quality", "terminal")).toBe(false);
-    expect(canConnect("quality", "browser")).toBe(false);
     expect(canConnect("quality", "quality")).toBe(false);
     expect(canConnect("quality", "chat")).toBe(false);
   });
@@ -73,7 +70,6 @@ describe("canConnect — quality ↔ connector (#710 #718)", () => {
 
   it("does not make connectors universally connectable", () => {
     expect(canConnect("connector", "files")).toBe(false);
-    expect(canConnect("connector", "terminal")).toBe(false);
   });
 });
 
@@ -177,10 +173,6 @@ describe("connectionUtils — general workspace contracts", () => {
     expect(relLabel(snap("quality"), snap("figma"))).toBe("uses snapshot");
     expect(relLabel(snap("quality"), snap("figmaView"))).toBe("uses view");
     expect(relLabel(snap("agents"), snap("agents"))).toBe("delegates");
-    expect(relLabel(snap("agents"), snap("terminal"))).toBe("runs in");
-    expect(relLabel(snap("plugins"), snap("chat"))).toBe("uses tools");
-    expect(relLabel(snap("review"), snap("agents"))).toBe("reviews");
-    expect(relLabel(snap("browser"), snap("chat"))).toBe("browses");
     expect(relLabel(snap("editor"), snap("chat"))).toBe("connected");
   });
 
@@ -214,33 +206,20 @@ describe("connectionUtils — general workspace contracts", () => {
     });
   });
 
-  it("derives snap rectangles and the default desktop layout from viewport geometry", () => {
+  it("derives snap rectangles from viewport geometry", () => {
     expect(snapMap({ x: 10, y: 20, w: 800, h: 600 })).toMatchObject({
       left: { x: 10, y: 20, w: 400, h: 600 },
       right: { x: 410, y: 20, w: 400, h: 600 },
       maxi: { x: 10, y: 20, w: 800, h: 600 },
       br: { x: 410, y: 320, w: 400, h: 300 },
     });
-
-    const layout = defaultLayout(1200, 800);
-    expect(layout.map((win) => win.type)).toEqual(["chat", "files", "terminal"]);
-    expect(layout[0]).toMatchObject({ id: "chat-0", x: 14, y: 14, z: 3, max: false, zoom: 1 });
-    expect(layout[1]?.x).toBe((layout[0]?.x ?? 0) + (layout[0]?.w ?? 0) + 14);
-    expect(layout[1]?.h).toBe(Math.round((800 - 14 * 2 - 14) * 0.52));
-    expect(layout[2]?.y).toBe((layout[1]?.y ?? 0) + (layout[1]?.h ?? 0) + 14);
   });
 
   it("derives compact subtext only from meaningful config values", () => {
     expect(subText("files", { root: "/repo" })).toBe("/repo");
-    expect(subText("browser", { url: "https://example.test" })).toBe("https://example.test");
     expect(subText("editor", { file: "src/app.ts" })).toBe("src/app.ts");
     expect(subText("editor", { root: "/repo" })).toBe("/repo");
     expect(subText("editor", { root: "/repo", file: "src/app.ts" })).toBe("src/app.ts — /repo");
-    expect(subText("terminal", { cwd: "/repo" })).toBe("/repo");
-    // GEN-DOC-DRIFT-001 — the 'review' (base/head) and 'agents' (role) subText branches were dead:
-    // those cfg keys are never persisted (review's config is {runId}, agents' config is []), so the
-    // cases only ever fell through to the default null. They are removed; both types now return null.
-    expect(subText("review", { base: "main", head: "release/0.2.0" })).toBeNull();
     expect(subText("agents", { role: "reviewer" })).toBeNull();
     expect(subText("chat", { title: "Release QA" })).toBe("Release QA");
     expect(subText("chat", { title: "New chat" })).toBeNull();
@@ -259,7 +238,7 @@ describe("connectionUtils — general workspace contracts", () => {
 
   // GEN-DOC-DRIFT-001 — subText must be a total function over every WindowType: it returns a
   // string | null for each type (no throw, no undefined) so a window's badge never crashes the
-  // frame regardless of type. The removed dead review/agents branches are covered here too.
+  // frame regardless of type.
   it("returns string | null for every WindowType", () => {
     for (const type of Object.keys(WIN_TYPES) as WindowType[]) {
       const value = subText(type, {});
@@ -318,7 +297,6 @@ describe("subText — chat untitled marker (locale-independent)", () => {
   it("leaves every other window type untouched by the marker", () => {
     expect(subText("files", { root: "/repo", titleIsDefault: true })).toBe("/repo");
     expect(subText("files", { root: "/repo", resolvedRoot: "/actual" })).toBe("/actual");
-    expect(subText("terminal", { cwd: "/repo", titleIsDefault: true })).toBe("/repo");
   });
 });
 
@@ -354,7 +332,7 @@ describe("receivesFilesContext / receivesFocusedFileContext", () => {
     for (const type of ["chat", "agents", "quality", "editor", "promptEnhancer"] as WindowType[]) {
       expect(receivesFilesContext(type)).toBe(true);
     }
-    for (const type of ["files", "connector", "terminal", "browser", "figma"] as WindowType[]) {
+    for (const type of ["files", "connector", "figma"] as WindowType[]) {
       expect(receivesFilesContext(type)).toBe(false);
     }
   });
@@ -399,7 +377,6 @@ describe("canonical localized Files edges", () => {
       values?: Parameters<typeof translate>[2],
     ): string => translate("de", key, values);
     expect(relLabel(snap("files"), snap("chat"), { scope, t })).toBe("verwendet validation.ts");
-    expect(relLabel(snap("browser"), snap("chat"), { t })).toBe("durchsucht");
   });
 });
 

@@ -251,8 +251,8 @@ interface AcceptanceObservation {
   /** The run's `coding-runtime.repository-relay` lines as `action:outcome:reason`, in order. */
   readonly relayLines: readonly string[];
   /**
-   * The run's governed `coding-runtime.verification` lines as `state step…`, in order. A shell
-   * check's `native-proof` line belongs to its shell command, not to the governed verifier.
+   * The run's governed `coding-runtime.verification` lines as `state step…`, in order. The lines
+   * of `SHELL_CHECK_STATES` belong to a shell command, not to the governed verifier.
    */
   readonly governedVerifications: readonly string[];
   /**
@@ -397,6 +397,9 @@ const VERIFIED_MODES = ["supervised-coding", "autonomous-delivery", "governed-as
  * ran and failed writes no such line: its summary is the run's `test:failed`.
  */
 const GOVERNED_PASSED = "passed test:passed";
+// What a check of the run's own shell writes to the same operation: its result, and that it ran the
+// script Keiko's own check would run.
+const SHELL_CHECK_STATES: ReadonlySet<unknown> = new Set(["native-proof", "shared-target"]);
 
 const ACCEPTANCE_CASES: readonly AcceptanceExpectation[] = [
   ...VERIFIED_MODES.map((mode): AcceptanceExpectation => ({
@@ -688,6 +691,33 @@ describe("the acceptance case set (#4492)", () => {
       ),
     ) as { readonly caseIds: readonly string[] };
     expect(ACCEPTANCE_CASES.map((expectation) => expectation.id)).toEqual(required.caseIds);
+  });
+});
+
+// Every platform runs this: the cases below expect an exact list, so no governed line may go missing.
+describe("the governed checks an acceptance case counts", () => {
+  const line = (
+    state: string,
+    steps?: readonly string[],
+  ): Parameters<typeof governedVerificationLines>[0][number] => ({
+    op: "coding-runtime.verification",
+    extra: { state, ...(steps === undefined ? {} : { steps }) },
+  });
+
+  it("leaves out the two lines of a shell check only", () => {
+    expect(governedVerificationLines([line("native-proof"), line("shared-target")])).toEqual([]);
+  });
+
+  it("keeps a governed check between them, whatever its state", () => {
+    const states = ["not-run", "target-bound", "proof-unavailable", "credited"];
+    expect(
+      governedVerificationLines([
+        line("shared-target"),
+        line("passed", ["test:passed"]),
+        ...states.map((state) => line(state)),
+        line("shared-target"),
+      ]),
+    ).toEqual([GOVERNED_PASSED, ...states]);
   });
 });
 
@@ -1244,7 +1274,12 @@ function selectOwnFolder(
     owners.instances,
     { evidenceStore: createInMemoryEvidenceStore(), redactString: (value) => value, now: Date.now },
   );
-  lifecycle.selectLocal({ root: repository, branch: "main", requestedBy: "acceptance" });
+  lifecycle.selectLocal({
+    root: repository,
+    branch: "main",
+    requestedBy: "acceptance",
+    placeChosen: true,
+  });
   return { lifecycle, store };
 }
 
@@ -1613,11 +1648,7 @@ function settledFacts(
           ]
         : [],
     ),
-    governedVerifications: log.events.flatMap((event) =>
-      event.op === "coding-runtime.verification" && event.extra?.state !== "native-proof"
-        ? [[event.extra?.state, ...stepList(event.extra?.steps)].map(String).join(" ")]
-        : [],
-    ),
+    governedVerifications: governedVerificationLines(log.events),
     // The governed installation's own line, under the run's correlation: it is in the run's
     // timeline, whatever the verifier's steps then did.
     dependencyBootstraps: log.events.flatMap((event) =>
@@ -1655,6 +1686,16 @@ function recordActivityLog(): BufferedServerLogSink {
     resetServerLogger();
   });
   return sink;
+}
+
+function governedVerificationLines(
+  events: readonly Pick<BufferedServerLogSink["events"][number], "op" | "extra">[],
+): readonly string[] {
+  return events.flatMap(({ op, extra }) =>
+    op === "coding-runtime.verification" && !SHELL_CHECK_STATES.has(extra?.state)
+      ? [[extra?.state, ...stepList(extra?.steps)].map(String).join(" ")]
+      : [],
+  );
 }
 
 function stepList(steps: unknown): readonly unknown[] {

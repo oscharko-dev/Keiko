@@ -1,11 +1,15 @@
-// A response over the body size limit and a complete SSE frame that is not JSON are deterministic
-// faults of the provider's answer, not transport cuts: they must not surface as the retryable
-// TransportError the gateway would re-run for the whole outage window. A frame cut off by the
-// connection (no terminating newline) stays a transport-class fault.
+// A response over the body size limit and a complete SSE frame that is not JSON are faults of the
+// provider's answer, not transport cuts: they must not surface as the TransportError the gateway
+// would re-run for the whole outage window. An oversized answer is final, a damaged one is retried
+// by attempt count. A frame cut off by the connection (no terminating newline) stays a
+// transport-class fault.
 import { describe, expect, it } from "vitest";
-import { TransportError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  ProviderResponseInvalidError,
+  TransportError,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import { MAX_RESPONSE_BYTES } from "./http.js";
-import { OpenAiAdapter, ProviderResponseInvalidError } from "./openai-adapter.js";
+import { OpenAiAdapter } from "./openai-adapter.js";
 import type { GatewayRequest, GatewayStreamChunk, ModelProviderConfig } from "./types.js";
 
 const PROVIDER: ModelProviderConfig = {
@@ -53,12 +57,12 @@ describe("an unusable provider response", () => {
     expect(failure).toMatchObject({ retryable: false, reason: "size-exceeded" });
   });
 
-  it("is a non-retryable invalid response when a complete SSE frame is not JSON", async () => {
+  it("is a retryable invalid response when a complete SSE frame is not JSON", async () => {
     const failure = await streamFailure(
       adapterFor(`${FRAME("hello")}data: {oops}\n\n`, "text/event-stream"),
     );
     expect(failure).toBeInstanceOf(ProviderResponseInvalidError);
-    expect(failure).toMatchObject({ retryable: false, reason: "json-invalid" });
+    expect(failure).toMatchObject({ retryable: true, reason: "json-invalid" });
   });
 
   it("is a non-retryable invalid response when a buffered body exceeds the size limit", async () => {

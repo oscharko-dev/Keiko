@@ -163,7 +163,9 @@ export function wordBackgroundState(background: MemoryWordBackground): "read" | 
   return backgroundWordsOf(undefined, background).kind === "read" ? "read" : "too-small";
 }
 
-const WRITTEN_WORD_SEPARATOR = /[^\p{L}\p{N}]+/u;
+// A combining mark belongs to its word: without it, a Devanagari or Thai word falls into pieces that
+// no memory word equals, and how often the person writes it would never be read (#4842).
+const WRITTEN_WORD_SEPARATOR = /[^\p{L}\p{N}\p{M}]+/u;
 
 // Each word of `text` the way retrieval compares it, with the forms the person wrote it in: case
 // folded, accents kept, as a word index of their messages holds them ("für", not "fur").

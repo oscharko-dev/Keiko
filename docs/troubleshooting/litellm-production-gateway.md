@@ -939,7 +939,7 @@ At peak load the LiteLLM gateway or the model server behind it answers 429 or 50
 answering, for a few minutes. A Workbench run keeps working instead of failing: its status line
 reads "Running. Revision 4. Model gateway unavailable, retrying." while the gateway is being
 retried (a screen reader announces the same sentence), and returns to "Waiting for the model" once
-a call is answered again. With Run details open the timeline lists "Model gateway unavailable,
+a call is answered again. With Technical events open (⋯ menu) the timeline lists "Model gateway unavailable,
 retrying" and "Model gateway answered again", and "Model gateway retry stopped" for a call the run
 cancelled while it was retried.
 

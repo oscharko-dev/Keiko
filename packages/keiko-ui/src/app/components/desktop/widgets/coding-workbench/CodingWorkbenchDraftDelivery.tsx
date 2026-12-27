@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import {
+  isDeliveredDraftDeliveryPhase,
   isDraftDeliveryBranchBinding,
   isDraftDeliveryIssueBinding,
   type DraftDeliveryBinding,
@@ -30,9 +31,12 @@ import styles from "./CodingWorkbenchWindow.module.css";
 /** Durable facts only. A restored proposal does not restore approval authority. */
 export function CodingWorkbenchDraftDelivery({
   snapshot,
+  statedInCard = false,
   onReviewDescription,
   reviewDraft = getCodingWorkbenchRuntimeDescriptionDraft,
 }: {
+  /** The result card says that this push or pull request did not happen, and why. */
+  readonly statedInCard?: boolean;
   readonly snapshot: CodingWorkbenchRuntimeSnapshot | undefined;
   readonly onReviewDescription?: ((target: WorkbenchDescriptionReviewTarget) => void) | undefined;
   readonly reviewDraft?: WorkbenchDescriptionDraftReader;
@@ -40,11 +44,12 @@ export function CodingWorkbenchDraftDelivery({
   const parsed = validateCodingWorkbenchRuntimeSnapshot(snapshot);
   const delivery = parsed.ok ? parsed.value.draftDelivery : undefined;
   const descriptionStatus = parsed.ok ? parsed.value.descriptionStatus : undefined;
-  useDraftDeliveryDiagnostic(delivery, snapshot?.runId);
+  const shownDelivery = statedInCard ? deliveredRecord(delivery) : delivery;
+  useDraftDeliveryDiagnostic(shownDelivery, snapshot?.runId);
   if (delivery === undefined && descriptionStatus === undefined) return null;
   return (
     <>
-      <DraftDeliveryCard delivery={delivery} />
+      <DraftDeliveryCard delivery={shownDelivery} />
       <WorkbenchDescriptionCard
         status={descriptionStatus}
         delivery={delivery}
@@ -54,6 +59,14 @@ export function CodingWorkbenchDraftDelivery({
       />
     </>
   );
+}
+
+function deliveredRecord(
+  delivery: DraftDeliveryRecord | undefined,
+): DraftDeliveryRecord | undefined {
+  return delivery !== undefined && isDeliveredDraftDeliveryPhase(delivery.phase)
+    ? delivery
+    : undefined;
 }
 
 function useDraftDeliveryDiagnostic(

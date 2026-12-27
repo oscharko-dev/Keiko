@@ -191,18 +191,19 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       />,
     );
     const card = await screen.findByTestId("acx-connector");
-    expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Authentication failed");
+    expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Renew access");
     expect(card).toHaveTextContent(
       "The token was rejected. It may have expired or been revoked. Create a new token in Jira, replace it here, then verify again.",
     );
     expect(within(card).getByTestId("acx-verify-status")).toBeEmptyDOMElement();
   });
   it.each([
-    { status: "unverified" as const, label: "Not verified yet" },
-    { status: "auth-failed" as const, label: "Authentication failed" },
+    { status: "unverified" as const, label: "Not verified yet", repair: "Verify connection" },
+    { status: "auth-failed" as const, label: "Renew access", repair: "Replace token" },
+    { status: "forbidden" as const, label: "Renew access", repair: "Replace token" },
   ])(
     "keeps $label and its repair action visible in the embedded overview",
-    async ({ status, label }) => {
+    async ({ status, label, repair }) => {
       if (LIVE.deployment !== "data-center" || LIVE.livePod === undefined)
         throw new TypeError("Missing Live Pod fixture");
       const connector = { ...LIVE, livePod: { ...LIVE.livePod, verificationStatus: status } };
@@ -216,13 +217,32 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent(label);
       expect(card).not.toHaveTextContent(connector.baseUrl);
       // The repair is the row's one next step; Use in chat waits until the Pod is connected.
-      expect(
-        within(card).getByRole("button", { name: "Verify connection: Lab Jira" }),
-      ).toBeVisible();
+      expect(within(card).getByRole("button", { name: `${repair}: Lab Jira` })).toBeVisible();
       expect(within(card).queryByRole("button", { name: /Use in chat/u })).toBeNull();
       expect(within(card).getByRole("button", { name: "Delete Lab Jira" })).toBeVisible();
     },
   );
+  it("opens the token form as the one next step when the token no longer works", async () => {
+    if (LIVE.deployment !== "data-center" || LIVE.livePod === undefined)
+      throw new TypeError("Missing Live Pod fixture");
+    const rejected = {
+      ...LIVE,
+      livePod: { ...LIVE.livePod, verificationStatus: "auth-failed" as const },
+    };
+    render(
+      <AtlassianConnectorsPanel
+        client={client({ listConnectors: vi.fn(async () => [rejected]) })}
+        jiraLive
+      />,
+    );
+    const card = await screen.findByTestId("acx-connector");
+    await userEvent.click(within(card).getByRole("button", { name: "Replace token: Lab Jira" }));
+    expect(screen.getByRole("form", { name: /token/iu })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /Cancel|Keep/u }));
+    await userEvent.click(within(card).getByRole("button", { name: "More actions: Lab Jira" }));
+    expect(screen.getByRole("menuitem", { name: "Verify connection" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Replace token" })).toBeNull();
+  });
   it("exposes Live actions without Data indexing, sync, export or invented storage state", async () => {
     render(<AtlassianConnectorsPanel client={client()} jiraLive />);
     const card = await screen.findByTestId("acx-connector");
@@ -338,10 +358,66 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     const api = client({ updateConnector: vi.fn(async () => rotatedWith("auth-failed")) });
     await submitReplacement(api);
     const card = await screen.findByTestId("acx-connector");
-    expect(await within(card).findByText("Authentication failed")).toBeVisible();
+    expect(await within(card).findByText("Renew access")).toBeVisible();
     expect(card).toHaveTextContent("The token was rejected.");
-    expect(within(card).getByRole("button", { name: "Verify connection: Lab Jira" })).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Replace token: Lab Jira" })).toBeVisible();
     expect(api.verifyConnector).not.toHaveBeenCalled();
+  });
+  it.each(["ok", "auth-failed"] as const)(
+    "does not call a Pod last seen as %s verified when a proxy answered the check (#4905)",
+    async (before) => {
+      const api = client({
+        listConnectors: vi.fn(async () => [rotatedWith(before)]),
+        verifyConnector: vi.fn(async () => ({
+          authRef: LIVE.authRef,
+          status: "auth-unverified" as const,
+        })),
+      });
+      render(<AtlassianConnectorsPanel client={api} jiraLive />);
+      await podAction("Verify connection");
+      const status = await screen.findByTestId("acx-verify-status");
+      expect(status).toHaveAttribute("data-status", "auth-unverified");
+      expect(status).not.toHaveTextContent("Connection verified");
+    },
+  );
+  it("keeps a ready Pod ready when Jira was busy, and says the check did not happen", async () => {
+    const api = client({
+      verifyConnector: vi.fn(async () => ({ authRef: LIVE.authRef, status: "busy" as const })),
+    });
+    render(<AtlassianConnectorsPanel client={api} jiraLive />);
+    await podAction("Verify connection");
+    const status = await screen.findByTestId("acx-verify-status");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "busy"));
+    const card = screen.getByTestId("acx-connector");
+    expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Connected");
+    expect(card.querySelector(".acx-hint")).toHaveTextContent(/the connection was not checked/iu);
+    expect(within(card).queryByRole("button", { name: "Verify connection: Lab Jira" })).toBeNull();
+  });
+  it("shows what a later refresh found instead of the older busy answer", async () => {
+    const api = client({
+      listConnectors: vi
+        .fn()
+        .mockResolvedValueOnce([LIVE])
+        .mockResolvedValueOnce([LIVE])
+        .mockResolvedValue([
+          {
+            ...LIVE,
+            livePod: {
+              ...LIVE.livePod,
+              verificationRevision: 2,
+              verificationStatus: "auth-failed",
+            },
+          } as typeof LIVE,
+        ]),
+      verifyConnector: vi.fn(async () => ({ authRef: LIVE.authRef, status: "busy" as const })),
+    });
+    render(<AtlassianConnectorsPanel client={api} jiraLive />);
+    await podAction("Verify connection");
+    const status = await screen.findByTestId("acx-verify-status");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "busy"));
+    await podAction("Refresh status");
+    await waitFor(() => expect(screen.queryByText(/the connection was not checked/iu)).toBeNull());
+    expect(screen.getByRole("button", { name: "Replace token: Lab Jira" })).toBeVisible();
   });
   it("shows a Pod the server left unverified as not verified with its repair action (#4353)", async () => {
     const api = client({ updateConnector: vi.fn(async () => rotated()) });

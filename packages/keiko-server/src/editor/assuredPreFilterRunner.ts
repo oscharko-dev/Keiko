@@ -30,7 +30,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { DEFAULT_SANDBOX_POLICY } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { isValidScopePath } from "@oscharko-dev/keiko-contracts/runtime/connected-context";
-import { runCommand } from "@oscharko-dev/keiko-tools";
+import { runCommand, type RunCommandDeps } from "@oscharko-dev/keiko-tools";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   containedRealPathInfo,
@@ -52,8 +52,9 @@ import type { AssuredPreFilterOutcome } from "./assuredPreFilter.js";
 import { copyWithoutLinks } from "./linkFreeCopy.js";
 import type { SandboxedCommand, SandboxedRunResult } from "./assuredGateRunner.js";
 import {
+  planAssuredIsolation,
   runDisposableAssuredPreFilter,
-  sandboxEnforcesAssuredIsolation,
+  type AssuredIsolation,
   type DisposableExecutionPorts,
 } from "./disposableAssuredExecution.js";
 
@@ -109,6 +110,7 @@ export const ASSURED_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
 ]);
 const ASSURED_PROOF_RULES: readonly CommandRule[] = Object.freeze([{ executable: "node" }]);
 let assuredIsolationProof: Promise<boolean> | undefined;
+let assuredIsolationBackend: string | undefined;
 const ASSURED_ISOLATION_PROOF_TIMEOUT_MS = 30_000;
 
 function npx(args: readonly string[]): SandboxedCommand {
@@ -223,38 +225,65 @@ function disposableWorkspace(root: string): WorkspaceInfo {
 // client disconnect (navigation, timeout, tab close) mid-probe can never be conflated with "this
 // host does not enforce the sandbox". A negative result is never memoized: it is cleared so the
 // next call re-probes, since a confirmed `true` is the only state that legitimately never changes
-// for the process's life (KEIKO-0124). `prove` defaults to the real probe; exported (and
+// for the process's life (KEIKO-0124). `prove` is the real probe in production; exported (and
 // injectable) so the caching/expiry contract is unit-testable the same way
 // disposableAssuredExecution.ts's node-effect ports are -- through an injected fake, never
 // `vi.mock`.
 export async function isolationProven(
   root: string,
-  prove: (root: string, signal: AbortSignal) => Promise<boolean> = proveAssuredIsolation,
+  prove: (root: string, signal: AbortSignal) => Promise<boolean>,
+  backend: string,
 ): Promise<boolean> {
+  // A pass holds for the backend it was made on: when Docker stops, the next run's Seatbelt is
+  // proven on its own (#4947).
+  if (assuredIsolationBackend !== backend) assuredIsolationProof = undefined;
+  assuredIsolationBackend = backend;
   if (assuredIsolationProof === undefined) {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
     }, ASSURED_ISOLATION_PROOF_TIMEOUT_MS);
-    assuredIsolationProof = prove(root, controller.signal)
+    const proof = prove(root, controller.signal)
       .finally(() => {
         clearTimeout(timer);
       })
       .then((proven) => {
-        if (!proven) assuredIsolationProof = undefined;
+        if (!proven && assuredIsolationProof === proof) assuredIsolationProof = undefined;
         return proven;
       });
+    assuredIsolationProof = proof;
   }
   return assuredIsolationProof;
+}
+
+// What every command in the disposable root runs under: the enforced sandbox on the run's backends.
+function assuredRunDeps(
+  root: string,
+  isolation: AssuredIsolation,
+  commandRules: readonly CommandRule[],
+): RunCommandDeps {
+  return {
+    onDescendantsSwept: assuredSweepEvidence,
+    sandboxAvailability: isolation.backends,
+    workspace: disposableWorkspace(root),
+    policy: { ...DEFAULT_SANDBOX_POLICY, network: "none", filesystem: "execution-root" },
+    commandRules,
+    spawn: nodeSpawnFn,
+    processEnv: process.env,
+    now: () => Date.now(),
+  };
 }
 
 // Runs one untrusted command in the disposable root through the enforced sandbox (network:"none").
 async function runSandboxed(
   root: string,
   cmd: SandboxedCommand,
+  isolation: AssuredIsolation,
   signal: AbortSignal,
 ): Promise<SandboxedRunResult> {
-  if (!(await isolationProven(root))) {
+  const prove = (proofRoot: string, proofSignal: AbortSignal): Promise<boolean> =>
+    proveAssuredIsolation(proofRoot, isolation, proofSignal);
+  if (!(await isolationProven(root, prove, isolation.backend))) {
     return { exitCode: 1, networkEnforced: false, filesystemEnforced: false };
   }
   const result = await runCommand(
@@ -271,19 +300,7 @@ async function runSandboxed(
         logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, evidence);
       },
     },
-    {
-      onDescendantsSwept: assuredSweepEvidence,
-      workspace: disposableWorkspace(root),
-      policy: {
-        ...DEFAULT_SANDBOX_POLICY,
-        network: "none",
-        filesystem: "execution-root",
-      },
-      commandRules: ASSURED_COMMAND_RULES,
-      spawn: nodeSpawnFn,
-      processEnv: process.env,
-      now: () => Date.now(),
-    },
+    assuredRunDeps(root, isolation, ASSURED_COMMAND_RULES),
   );
   return {
     exitCode: result.exitCode,
@@ -298,7 +315,11 @@ function assuredSweepEvidence(sweep: DescendantSweep, durationMs: number): void 
   logCommandDescendantsSwept(processServerLogSink(), UNKNOWN_CORRELATION_ID, sweep, durationMs);
 }
 
-async function proveAssuredIsolation(root: string, signal: AbortSignal): Promise<boolean> {
+async function proveAssuredIsolation(
+  root: string,
+  isolation: AssuredIsolation,
+  signal: AbortSignal,
+): Promise<boolean> {
   const outsideDir = join(dirname(root), `${basename(root)}-outside-proof`);
   const outsideRead = join(outsideDir, "read.txt");
   const outsideWrite = join(outsideDir, "write.txt");
@@ -317,19 +338,7 @@ async function proveAssuredIsolation(root: string, signal: AbortSignal): Promise
           logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, evidence);
         },
       },
-      {
-        onDescendantsSwept: assuredSweepEvidence,
-        workspace: disposableWorkspace(root),
-        policy: {
-          ...DEFAULT_SANDBOX_POLICY,
-          network: "none",
-          filesystem: "execution-root",
-        },
-        commandRules: ASSURED_PROOF_RULES,
-        spawn: nodeSpawnFn,
-        processEnv: process.env,
-        now: () => Date.now(),
-      },
+      assuredRunDeps(root, isolation, ASSURED_PROOF_RULES),
     );
     const { attestation } = result;
     return (
@@ -364,17 +373,19 @@ function isExcludedFromCopy(src: string): boolean {
 
 // #4429: the disposable root holds no link (`copyWithoutLinks`). Every sandbox backend mounts only
 // the disposable root, so a link copied in was never readable there.
-export function copyIntoDisposableRoot(
+export async function copyIntoDisposableRoot(
   realRoot: string,
   root: string,
   correlationId: string | undefined,
-): AssuredCopyCounts {
-  const { copiedEntryCount, skippedLinkCount } = copyWithoutLinks(
+  signal?: AbortSignal,
+): Promise<AssuredCopyCounts> {
+  const { copiedEntryCount, skippedLinkCount, vanishedEntryCount } = await copyWithoutLinks(
     realRoot,
     root,
     isExcludedFromCopy,
+    signal,
   );
-  const counts = { copiedEntryCount, skippedLinkCount };
+  const counts = { copiedEntryCount, skippedLinkCount, vanishedEntryCount };
   recordAssuredCopyCompleted(counts, correlationId);
   return counts;
 }
@@ -396,10 +407,10 @@ function removeDisposableRootAfterFailure(root: string, correlationId: string | 
   }
 }
 
-function makeDisposableRoot(args: AssuredPreFilterArgs): string {
+async function makeDisposableRoot(args: AssuredPreFilterArgs): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "keiko-assured-"));
   try {
-    copyIntoDisposableRoot(args.realRoot, root, args.correlationId);
+    await copyIntoDisposableRoot(args.realRoot, root, args.correlationId, args.signal);
     writeMutationConfig(root, args.request.target);
   } catch (error) {
     removeDisposableRootAfterFailure(root, args.correlationId);
@@ -474,18 +485,22 @@ function writeMutationConfig(root: string, target: EditorTestGenerationWireTarge
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
 
-function nodePorts(args: AssuredPreFilterArgs, enforced: boolean): DisposableExecutionPorts {
+function nodePorts(
+  args: AssuredPreFilterArgs,
+  isolation: AssuredIsolation,
+): DisposableExecutionPorts {
   const cmds = planGateCommands(args.verification);
   return {
-    enforced,
-    makeRoot: (): Promise<string> => Promise.resolve(makeDisposableRoot(args)),
+    enforced: isolation.enforced,
+    makeRoot: (): Promise<string> => makeDisposableRoot(args),
     measureBaseline: (root): Promise<void> =>
-      runSandboxed(root, cmds.baseline, args.signal).then(() => undefined),
+      runSandboxed(root, cmds.baseline, isolation, args.signal).then(() => undefined),
     applyCandidate: (root): Promise<void> => {
       writeCandidateInto(root, args.patch);
       return Promise.resolve();
     },
-    run: (root, cmd): Promise<SandboxedRunResult> => runSandboxed(root, cmd, args.signal),
+    run: (root, cmd): Promise<SandboxedRunResult> =>
+      runSandboxed(root, cmd, isolation, args.signal),
     readReport: (root, relativePath): unknown =>
       relativePath === BASELINE_SUMMARY || relativePath === PATCHED_SUMMARY
         ? relativizeCoverageSummary(readJsonReport(root, relativePath), root)
@@ -507,5 +522,7 @@ function nodePorts(args: AssuredPreFilterArgs, enforced: boolean): DisposableExe
 
 // The route's default pre-filter: decide enforcement, then run the assured funnel against a disposable
 // execution root (or fail closed when egress cannot be enforced on this host).
-export const defaultAssuredPreFilter: AssuredPreFilterPort = (args) =>
-  runDisposableAssuredPreFilter(nodePorts(args, sandboxEnforcesAssuredIsolation(args.realRoot)));
+export const defaultAssuredPreFilter: AssuredPreFilterPort = async (args) =>
+  runDisposableAssuredPreFilter(
+    nodePorts(args, await planAssuredIsolation(args.realRoot, undefined, args.correlationId)),
+  );

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   catalogVerdicts,
   chatModelBlocker,
+  CHOSEN_MODEL_REMOVED_BLOCKER,
   classifySetup,
   modelSetupStep,
   NO_READY_MODEL_BLOCKER,
@@ -35,6 +36,7 @@ function capability(id: string, overrides: Partial<ModelCapability> = {}): Model
 // A first start: models are configured and none has a verdict yet.
 const FRESH: CatalogVerdicts = { configured: 2, activated: 0, awaiting: 2 };
 const ACTIVATED: CatalogVerdicts = { configured: 2, activated: 1, awaiting: 1 };
+const ONE_FAILED: CatalogVerdicts = { configured: 2, activated: 0, awaiting: 1 };
 const ALL_FAILED: CatalogVerdicts = { configured: 1, activated: 0, awaiting: 0 };
 
 function facts(overrides: Partial<SetupFacts>): SetupFacts {
@@ -70,6 +72,7 @@ describe("classifySetup (#4848)", () => {
   it.each([
     ["an activated model exists", ACTIVATED],
     ["every model failed its check", ALL_FAILED],
+    ["one model failed its check and another was not checked", ONE_FAILED],
     ["no model is configured", { configured: 0, activated: 0, awaiting: 0 }],
     ["the catalog was not read", null],
   ])("keeps no-tool-calling a failure when %s", (_label, catalog) => {
@@ -80,12 +83,19 @@ describe("classifySetup (#4848)", () => {
 
   it.each([
     "deployment-policy-disabled",
-    "model-context-window-insufficient",
     "subscription-source",
     "non-workflow-eligible",
     "a-reason-this-rule-does-not-know",
   ])("keeps %s a failure", (blocker) => {
     expect(classifySetup(facts({ modelBlocker: blocker }))).toEqual({ kind: "failure" });
+  });
+
+  it("offers a different model when the selected model's context is too small", () => {
+    expect(
+      classifySetup(
+        facts({ modelBlocker: "model-context-window-insufficient", catalog: ACTIVATED }),
+      ),
+    ).toEqual({ kind: "setup-needed", steps: ["choose-model"] });
   });
 
   it("treats a check the server is running as no condition", () => {
@@ -126,6 +136,20 @@ describe("classifySetup (#4848)", () => {
     expect(
       classifySetup(facts({ modelBlocker: "deployment-policy-disabled", repositoryBound: false })),
     ).toEqual({ kind: "failure" });
+  });
+
+  it("asks for another model when the chosen one is gone, whatever the source says of another", () => {
+    const condition = classifySetup({
+      modelBlocker: CHOSEN_MODEL_REMOVED_BLOCKER,
+      modelReadiness: "check-failed",
+      catalog: null,
+      repositoryBound: false,
+    });
+    expect(condition).toEqual({
+      kind: "setup-needed",
+      steps: ["choose-another-model", "choose-repository"],
+    });
+    expect(modelSetupStep(condition)).toBe("choose-another-model");
   });
 });
 

@@ -1,11 +1,16 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { runMigrations } from "../store/schema.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
-import type { CodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchRuntimeEvent,
+  VerificationReport,
+} from "@oscharko-dev/keiko-contracts";
 import {
+  createProductionVerifiedCommitService,
   requestRuntimeStageApproval,
   requestVerifiedCommitApproval,
   resolveVerifiedCommitContext,
@@ -28,7 +33,7 @@ function trustedContext(runId: string): CodingRuntimeTrustedContext {
     taskId: "task-1",
     projectId: "repository-1",
     projectDigest: digest,
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: root,
     branchRef: "codex/task",
     branchHeadDigest: digest,
@@ -258,5 +263,37 @@ describe("resolveVerifiedCommitContext after a governed task branch (#3907)", ()
     expect(context).toMatchObject({ headRef: "feature/x", baseRef: "dev" });
     // Nothing else about the run's identity moves with the branch.
     expect(context).toMatchObject({ runId, envelopeDigest: digest, repositoryDigest: digest });
+  });
+});
+
+// A follow-up turn builds its own service; the red checks of the server's runs are still owed.
+describe("the open red checks of one server", () => {
+  it("are read by a later service built from the same dependencies", () => {
+    const runId = "run-00001";
+    const lines: Record<string, unknown>[] = [];
+    const shared = {
+      ...deps(runId),
+      execution: {
+        activityLog: { write: (event: Record<string, unknown>) => void lines.push(event) },
+      },
+    } as unknown as VerifiedCommitRuntimeDependencies;
+    const step = (status: "failed" | "passed"): VerificationReport =>
+      ({
+        overallStatus: status,
+        results: [{ kind: "test", status, detail: "" }],
+        startedAtMs: Date.now() + 1000,
+        durationMs: 1,
+      }) as unknown as VerificationReport;
+
+    createProductionVerifiedCommitService(shared, binding(runId))?.observeVerification(
+      step("failed"),
+      { editRevision: 1 },
+    );
+    createProductionVerifiedCommitService(shared, binding(runId))?.observeVerification(
+      { ...step("passed"), results: [] },
+      { editRevision: 1 },
+    );
+
+    expect(JSON.stringify(lines.at(-1))).toContain('"openFailedCheckCount":1');
   });
 });

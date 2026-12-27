@@ -5,6 +5,7 @@
 
 import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
 import type { CapsuleListEntry, CapsuleSetListEntry } from "./connector-graph-types";
+import { onEarlierSearchModel, stoppedByChangedModel } from "./failure-cause";
 import type { LocalKnowledgeMessageKey } from "./local-knowledge-i18n";
 
 export type PodRowTone = "ok" | "run" | "warn" | "danger" | "hint";
@@ -104,7 +105,9 @@ const STATES: Readonly<Record<PodRowStateKind, PodRowState>> = {
 /** A changed search model means the pod refuses questions until it is processed again. */
 function searchModelChanged(capsule: CapsuleListEntry): boolean {
   const code = capsule.knowledgePod?.guidance?.code;
-  return code === "embedding-mismatch" || code === "reindex-recommended";
+  return (
+    onEarlierSearchModel(capsule) || code === "embedding-mismatch" || code === "reindex-recommended"
+  );
 }
 
 /** What the state is computed from; the overview row and the pod page both pass it. */
@@ -131,16 +134,23 @@ function readyKind(input: PodStateInput): PodRowStateKind {
   return run?.status === "succeeded" && run.failedDocuments > 0 ? "partly-read" : "ready";
 }
 
+/** The states only the newest run can tell apart from a failure; undefined when it names neither. */
+function pausedOrErrorKind(input: PodStateInput): PodRowStateKind | undefined {
+  // A pause a person chose is never a failure, even when nothing was searchable yet and the server
+  // marked the pod as an error.
+  if (input.latestRun?.status === "cancelled" && input.sourceCount > 0) return "paused";
+  if (input.lifecycleState !== "error") return undefined;
+  return stoppedByChangedModel(input.latestRun) ? "needs-processing" : "failed";
+}
+
 function podStateKind(input: PodStateInput): PodRowStateKind {
   const { lifecycleState } = input;
   if (lifecycleState === "indexing") {
     return runWasInterrupted(input.latestRun) ? "interrupted" : "processing";
   }
   if (lifecycleState === "deleting") return "deleting";
-  // A pause a person chose is never a failure, even when nothing was searchable yet and the server
-  // marked the pod as an error.
-  if (input.latestRun?.status === "cancelled" && input.sourceCount > 0) return "paused";
-  if (lifecycleState === "error") return "failed";
+  const runKind = pausedOrErrorKind(input);
+  if (runKind !== undefined) return runKind;
   if (input.sourceCount === 0) return "empty";
   if (lifecycleState === "ready") return readyKind(input);
   return "needs-processing";
@@ -170,6 +180,7 @@ export function capsuleRowState(capsule: CapsuleListEntry, deletingNow = false):
 
 /** Whether the row's meta line names the changed search model. */
 export function capsuleNeedsNewSearchModel(capsule: CapsuleListEntry): boolean {
+  if (capsule.lifecycleState === "error") return stoppedByChangedModel(capsule.latestRun);
   return capsule.lifecycleState === "ready" && searchModelChanged(capsule);
 }
 

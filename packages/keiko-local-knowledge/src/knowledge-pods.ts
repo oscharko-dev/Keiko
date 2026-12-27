@@ -44,6 +44,7 @@ import { resolveKnowledgePodModelUsePolicy } from "@oscharko-dev/keiko-contracts
 import { validateAtlassianSyncChangeSummary } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors-validation";
 import { validateManualRefreshChangeSummary } from "@oscharko-dev/keiko-contracts/runtime/html-manual-refresh";
 
+import { capsuleAnswersWhileIndexing, capsuleCanAnswer } from "./capsule-answerability.js";
 import { getCapsule, listCapsules } from "./capsule-lifecycle.js";
 import { listCapsuleSets } from "./capsule-set-lifecycle.js";
 import {
@@ -161,6 +162,7 @@ export function buildKnowledgePodSummary(
   const manualRefresh = readManualRefreshSummary(store, capsule.id, sources);
   return assertValidSummary({
     ...projection,
+    ...(capsuleAnswersWhileIndexing(store, capsule) ? { answersWhileIndexing: true as const } : {}),
     ...(manualRefresh !== undefined ? { manualRefresh } : {}),
     ...(connector.connectorSource !== undefined
       ? { connectorSource: connector.connectorSource }
@@ -194,6 +196,8 @@ const CONNECTOR_FAILURE_GUIDANCE: Readonly<Partial<Record<AtlassianSyncFailureRe
   "bounds-exceeded":
     "The last connector sync exceeded its run bounds; narrow the scope or re-sync.",
   "malformed-payload": "The provider returned unreadable content for some items.",
+  "indexing-failed":
+    "Some connector content could not be indexed; re-sync, and check the search model if it stays.",
 };
 
 function connectorDegradationReasons(metadata: ConnectorSourceMetadata): readonly string[] {
@@ -308,6 +312,9 @@ export function buildKnowledgePodSetSummary(
     ...safeDescription(set.description),
     tags: safeTags(set.tags),
     readiness: setReadiness(memberProjections, degradationReasons),
+    ...(setAnswersWhileIndexing(store, set, memberProjections)
+      ? { answersWhileIndexing: true as const }
+      : {}),
     counts,
     setReadiness: setReadinessSummary(set, memberProjections, embeddingDecision),
     sourceKinds,
@@ -506,6 +513,19 @@ function setReadiness(
   if (members.some((member) => member.capsule.lifecycleState === "error")) return "error";
   if (members.some((member) => member.capsule.lifecycleState === "stale")) return "stale";
   return "draft";
+}
+
+// Every member must be able to answer, exactly as a question over the set requires.
+function setAnswersWhileIndexing(
+  store: KnowledgeStore,
+  set: CapsuleSet,
+  members: readonly CapsuleProjectionInput[],
+): boolean {
+  return (
+    members.length === set.capsuleIds.length &&
+    members.some(({ capsule }) => capsule.lifecycleState === "indexing") &&
+    members.every(({ capsule }) => capsuleCanAnswer(store, capsule))
+  );
 }
 
 function setReadinessSummary(

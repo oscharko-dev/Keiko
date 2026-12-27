@@ -36,6 +36,8 @@ export type ReadinessRunState =
       readonly message: string;
       /** The server deactivated the model but could not update its record: Deactivate retries it. */
       readonly deactivationPending?: true;
+      /** The deactivation has no confirmed answer: the model still counts as active. */
+      readonly deactivationFailed?: { readonly title: string };
     };
 
 export type ReadinessResultState = Extract<
@@ -62,6 +64,8 @@ export function chatReadinessPassed(
   conversationReady?: boolean,
 ): boolean {
   const result = readinessResult(readiness);
+  // Deactivate is offered on an active model only; without a confirmed answer it still counts as active.
+  if (isDeactivationFailed(result)) return conversationReady !== false;
   if (result?.status === "done") {
     return result.report.probes.some((probe) => probe.name === "chat" && probe.status === "passed");
   }
@@ -73,6 +77,7 @@ export function chatReadinessFailed(
   conversationReady?: boolean,
 ): boolean {
   const result = readinessResult(readiness);
+  if (isDeactivationFailed(result)) return conversationReady === false;
   if (result?.status === "error") return true;
   if (result?.status === "done") {
     return !result.report.probes.some(
@@ -95,6 +100,10 @@ export function chatReadinessInconclusive(readiness: ReadinessRunState | undefin
 
 export function isDeactivationPending(readiness: ReadinessRunState | undefined): boolean {
   return readiness?.status === "error" && readiness.deactivationPending === true;
+}
+
+export function isDeactivationFailed(readiness: ReadinessRunState | undefined): boolean {
+  return readiness?.status === "error" && readiness.deactivationFailed !== undefined;
 }
 
 export function readinessErrorMessage(error: unknown, t: I18nTranslate): string {

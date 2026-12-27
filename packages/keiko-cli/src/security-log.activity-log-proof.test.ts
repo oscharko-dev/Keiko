@@ -20,7 +20,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { emitCliWindowsSystemFailure, type CliWindowsSystemSurface } from "./security-log.js";
+import {
+  emitCliWindowsSystemFailure,
+  emitStatePathRefusal,
+  type CliWindowsSystemSurface,
+} from "./security-log.js";
 
 function driveRootRefused(surface: CliWindowsSystemSurface): string {
   const events: SecurityLogEvent[] = [];
@@ -164,5 +168,29 @@ describe("security-log activity log proofs", () => {
     );
     expect(handled).toBe(false);
     expect(events).toEqual([]);
+  });
+});
+
+describe("state-file path refusal", () => {
+  it("persists security.state-file.path-refused without the path", () => {
+    const events: SecurityLogEvent[] = [];
+    emitStatePathRefusal(
+      { write: (event): void => void events.push(event) },
+      "launcher-records",
+      2,
+    );
+    expect(events).toHaveLength(1);
+
+    const record = expectActivityLogProof(
+      "security.state-file.path-refused.emitted-line",
+      formatActivityLogProofLine(events[0] ?? {}),
+    );
+
+    expect(record).toMatchObject({
+      stateFile: "launcher-records",
+      refusedCount: 2,
+      errorKind: "unsafe-target",
+      level: "warn",
+    });
   });
 });

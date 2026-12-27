@@ -470,6 +470,38 @@ describe("runVerifyPublishedPortableAssets", () => {
     ).toThrow("release.commitSha does not match");
   });
 
+  it("binds files a release pull request built to the commit that built them", () => {
+    const built = "b".repeat(40);
+    const assets = makeAssets(["linux-x64", "windows-x64"]);
+    assets[0].builtCommitSha = built;
+    const archiveSnapshot = {
+      assets: assets.map((asset) => ({
+        digest: `sha256:${"e".repeat(64)}`,
+        name: `${asset.platformTarget}-portable-manifest.json`,
+      })),
+    };
+    const seen = [];
+    runVerifyPublishedPortableAssets({
+      publisher: {
+        downloadReleaseAsset: () => ({ text: "{}", sha256: "e".repeat(64) }),
+        fail: () => undefined,
+        verifyPublishedManifestBinding: (_manifest, binding) => {
+          seen.push(binding.commitSha);
+          return undefined;
+        },
+      },
+      releaseInfo: RELEASE_INFO,
+      assets,
+      archiveExpected: [],
+      archiveSnapshot,
+      verifyAssets: () => undefined,
+      smokeDownloads: () => undefined,
+      headOfCheckout: () => HEAD,
+      log: () => undefined,
+    });
+    expect(seen).toStrictEqual([built, HEAD]);
+  });
+
   it("passes the checked-out HEAD to every manifest binding", () => {
     const platforms = ["linux-x64", "windows-x64"];
     const assets = makeAssets(platforms);

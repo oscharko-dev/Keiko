@@ -51,6 +51,15 @@ describe("classifyGitFailure", () => {
     expect(classifyGitFailure(result({ stdout: "Not a Git repository" }))).toBe("not-a-repository");
   });
 
+  // Git 2.43 and Git 2.56 on a linked worktree whose Git data is gone.
+  it.each([
+    "fatal: not a git repository: /work/main/.git/worktrees/linked\n",
+    "fatal: gitfile does not point to a valid repository: /work/linked/.git\n",
+  ])("reads a .git file whose Git data is gone the same from every Git: %s", (stderr) => {
+    expect(classifyGitFailure(result({ exitCode: 128, stderr }))).toBe("not-a-repository");
+    expect(classifyGitRemoteFailure(result({ exitCode: 128, stderr }))).toBe("not-a-repository");
+  });
+
   it("prefers unsafe-repository over not-a-repository when both phrases appear", () => {
     expect(
       classifyGitFailure(

@@ -47,7 +47,8 @@ The release-candidate planner is the single decision owner for both tag creation
 It emits one of three portable build owners for the exact pushed SHA:
 
 - `stable-tag` when the version is approved and not yet published. The dev workflow does not stage
-  it; the exact tag push performs the one authoritative build of the released targets.
+  it; the exact tag push performs the one authoritative build of the released targets, or takes the
+  files its release pull request built on the identical tree (ADR-0178 D10).
 - `dev-rehearsal` when the version is already published. This preserves full-chain regression
   coverage for ordinary post-release development without duplicating a release candidate build.
 - `none` when the version is unapproved, the SHA is stale, or another publish owns the tag.
@@ -226,7 +227,7 @@ publishes; it only has to be verifiable by it.
   boundary that the pull request passed on the tag's tree are not executed again; ADR-0178 D7
   defines the binding and its fail-closed fallback (#4804).
 - **The tag build qualifies the npm root (#4931).** The stable tag build stages the one npm root
-  tarball and qualifies it on every native target in parallel with the portable assets, after its
+  tarball, or takes the one its release pull request built (ADR-0178 D10), and qualifies it on every native target in parallel with the portable assets, after its
   `release-inputs` job validated the stable tag. The publish no longer stages and qualifies a copy
   of its own after the tag build finished. The publisher binds the root and its receipts to the
   successful tag build that `authorize` names, the run whose portable assets ship, and binds the
@@ -269,7 +270,8 @@ publishes; it only has to be verifiable by it.
 ## Consequences
 
 - A release-only defect surfaces on the `dev` push that introduces it, not in a tagged release.
-- Each releasable SHA costs one full tag build of every released platform. It no longer also
+- Each releasable SHA costs one tag build, which builds every released platform unless it takes the
+  files of the release pull request (ADR-0178 D10). It no longer also
   consumes a complete dev rehearsal. Already-published versions retain one cancellable dev rehearsal
   per latest SHA.
 - Each rehearsal writes public Sigstore transparency-log entries for the GitHub Attestations (until

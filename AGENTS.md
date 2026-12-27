@@ -95,8 +95,8 @@ change the area.
 - **Hidden surfaces:** MemoriaViva, Prompt Enhancer, Quality Intelligence and Figma Snapshot stay out
   of the interface until re-decided before 2.0 (`INTERFACE_HIDDEN_WINDOW_TYPES`, #4846).
 - **Colours:** red only for real failures, data loss or security risk; blocked is never red; setup
-  states are calm hints; the speed gauge's red for slow is the one exception
-  (`design-system/messages.html#mapping`).
+  states are calm hints; two named exceptions: slow on the speed gauge, and
+  removed diff lines (`design-system/messages.html#mapping`).
 - **Answer language:** the question's, via `ANSWER_LANGUAGE_RULE` (ADR-0107 D4).
 - **Integration and releases:** `oscharko` and `HendrikD2005` integrate; releases and review
   dismissal stay with `oscharko`; release policy in §11.
@@ -136,7 +136,8 @@ A change is done only when the gates that apply to it pass. **Heavy checks run o
 end**, when the pull request is complete: while you work, run only the light checks (`typecheck`,
 `lint`, `format:check` and the targeted tests of the files you changed). The full suites, e2e,
 evidence regeneration and anything that needs Docker run once at the end, in GitHub CI or once
-locally, never per step or per push. `gates:sonar` runs once locally, because no workflow runs it.
+locally, never per step or per push; the quick check before a push (`npm run check:before-push`) runs
+the suites of the packages a change reaches. `gates:sonar` runs once locally, because no workflow runs it.
 CI is the final arbiter, never your test loop. The independent review before every push (§11) stays.
 
 > **`npm test` (vitest) does NOT type-check or lint.** Run them separately, every time.
@@ -155,9 +156,9 @@ npm run gates:sonar      # every pull request with code: the real SonarJS analyz
 ```
 
 `npm run gates:sonar` is mandatory because the `ci` plugin step lacks many analyzer rules
-([`docs/qa/local-sonar.md`](docs/qa/local-sonar.md)). `npm run gates:local` runs common failure
-classes in CI's Linux userland ([`docs/qa/local-gates.md`](docs/qa/local-gates.md)). There is no
-aggregate pre-PR wrapper (ADR-0145).
+([`docs/qa/local-sonar.md`](docs/qa/local-sonar.md)). `npm run ci:local` runs the pull
+request's own workflow jobs on your machine before a push and names what only GitHub can check
+([`docs/qa/local-ci.md`](docs/qa/local-ci.md)).
 
 When a required CI gate goes red, reproduce that exact failure locally before pushing a fix: rerun
 only that gate, also when it is a heavy one. Report
@@ -173,6 +174,7 @@ Once at the end of the pull request, like the full suites; a light one may run e
 | Anything under `packages/keiko-ui/`             | `npm run typecheck --workspace @oscharko-dev/keiko-ui`, `npm run lint --workspace @oscharko-dev/keiko-ui`, `npm run test:coverage:ui`, `npm run check:editor-release-evidence`, and `npm run check:update-ui-evidence` when a source it declares changed |
 | A package's **public exports** / a new package  | `npm run check:package-surface:assembled` (read §9 first)                                                                                                                                                                                                |
 | Retrieval / RAG / grounding                     | `check:retrieval-quality`, `check:grounded-retrieval-quality`, `check:grounded-faithfulness`                                                                                                                                                             |
+| Workspace pattern or symbol-line grounding      | `npm run gates:local:performance` on an idle machine; no hosted run judges these time limits                                                                                                                                                             |
 | Context lanes / compaction                      | `check:context-quality`                                                                                                                                                                                                                                  |
 | Server error handling / diagnostics             | `check:error-observability`                                                                                                                                                                                                                              |
 | A new or changed activity-log line or `op`      | `npm run generate:op-catalog`, then `npm run check:activity-log` (§8)                                                                                                                                                                                    |
@@ -321,7 +323,6 @@ Each line is dated; delete it when its cause is gone. Prefer turning a trap into
 - 2026-12-03 — In `keiko-ui`, an import cycle or a function identity in effect dependencies breaks
   only the built bundle: keep constants in leaf modules and read injected readers via
   `useEffectEvent`.
-- 2026-12-04 — Rerun a failed Portable assets run whole, never "Re-run failed jobs".
 
 Reviewers use the [review standards](docs/qa/review-standards.md).
 
@@ -347,7 +348,8 @@ contribute; this section binds everyone who does, every maintainer included, per
 
 ### Review before every push
 
-- **No push without an independent review.** A reviewer who did not write the change checks the
+- **No push without an independent review.** It is recorded per file content; without that record the quick
+  check is red, outside a listed contributor's clone ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md), "The record"). A reviewer who did not write the change checks the
   whole system, not only the diff: entry paths and callers, architecture (§4), security and
   privacy, logging (§8), tests that would fail without the change, UI/UX against
   [`design-system/`](design-system/index.html) (every function reachable unless an owner decision
@@ -355,7 +357,14 @@ contribute; this section binds everyone who does, every maintainer included, per
   constructive; name the defect class.
 - **Hard blockers are fixed, and the repair reviewed, before the push:** incorrect behaviour, a
   security or privacy defect, a weakened boundary or gate, data loss, a regression, an unreachable
-  UI function, a red gate.
+  UI function, a red gate. Every confirmed defect the change itself introduces, including a text or
+  test it makes wrong, is fixed before the push as well, whatever its severity.
+- **Cause, never symptom:** for every fix the author names the cause, how it was proven and why the
+  change removes it; the reviewer checks exactly that.
+- **Small parts:** every changed file, documents and tests included, is read in one small part by a
+  fresh reviewer, and every later commit again, fixes included. Generated files and merges without
+  conflicts are the exceptions the method names
+  ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md)).
 - **Everything else goes into the day's `Review follow-ups YYYY-MM-DD` issue** with a severity
   (`high`, `medium`, `low`), area and consequence. Report one too many rather than one too few.
   Security-sensitive findings are worded neutrally; details go through [`SECURITY.md`](SECURITY.md).
@@ -363,9 +372,11 @@ contribute; this section binds everyone who does, every maintainer included, per
   it does not fall across cycles, fix the process at its root.
 - **Every push gets a review note** on the PR: reviewers by role, scope, blockers and fix commits,
   link to the follow-up entries.
-- No reviewer model or tool is prescribed. The review adds to the gates (§3), CI and CodeRabbit and
+- The review before a push follows its versioned procedure
+  ([`docs/qa/pre-push-review.md`](docs/qa/pre-push-review.md)): it names one model, so that runs can be compared
+  (owner decision), and an outside command line as a last look. The review adds to the gates (§3), CI and CodeRabbit and
   never replaces them.
-- **Every maintainer reviews with the one reviewer-auditor brief,**
+- **Every maintainer reviews an open pull request with the one reviewer-auditor brief,**
   [`docs/qa/reviewer-auditor.md`](docs/qa/reviewer-auditor.md). It is a living document: improve it
   there, never in a private copy.
 

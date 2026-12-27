@@ -36,10 +36,34 @@ export function withChatModelProgress(
   const turn = steps ?? { count: 0 };
   return (request, signal) => {
     turn.count += 1;
-    const meter = stepMeter(bounded(turn.count), write, now);
-    const observed = { ...request, generationObserver: meter.heard };
-    return countedStream(callStream(observed, signal), meter);
+    return countModelStream(
+      (generationObserver) => callStream({ ...request, generationObserver }, signal),
+      { step: bounded(turn.count), write, signal },
+      now,
+    );
   };
+}
+
+export interface ModelProgressStep {
+  readonly step: number;
+  readonly write: (progress: ChatModelProgress) => void;
+  /** Once aborted (a Stop or a time limit), nothing more measures the model's speed. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** One meter for Chat and Workbench, including provider-only output and cancellation. */
+export function countModelStream(
+  start: (heard: (chars: number) => void) => AsyncIterable<GatewayStreamChunk>,
+  progress: ModelProgressStep,
+  now: () => number = Date.now,
+): AsyncIterable<GatewayStreamChunk> {
+  const meter = stepMeter(progress, now);
+  try {
+    return countedStream(start(meter.heard), meter);
+  } catch (error) {
+    meter.stop();
+    throw error;
+  }
 }
 
 /** The turn's own step count, shared by every attempt of the turn (a context-window retry too). */
@@ -80,11 +104,7 @@ function trailingWrite(): {
   };
 }
 
-function stepMeter(
-  step: number,
-  write: (progress: ChatModelProgress) => void,
-  now: () => number,
-): StepMeter {
+function stepMeter({ step, write, signal }: ModelProgressStep, now: () => number): StepMeter {
   let previousAttempts = 0;
   let attempt = 0;
   let streamed = 0;
@@ -94,7 +114,7 @@ function stepMeter(
   const trailing = trailingWrite();
   const chars = (): number => Math.max(previousAttempts + attempt, streamed);
   const report = (force: boolean): void => {
-    if (stopped) return;
+    if (stopped || signal?.aborted === true) return;
     const count = chars();
     if (count === written) return;
     const at = now();

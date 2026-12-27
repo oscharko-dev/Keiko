@@ -4,7 +4,11 @@ import {
   credentialPathSeatbeltRule,
   LOCAL_AUTHORITY_SEATBELT_RULE,
 } from "./seatbelt-credential-paths.js";
-import type { IsolatedRunPlan, RuntimeGatewayFilesystem } from "./types.js";
+import {
+  EXECUTION_ROOT_GIT_PATHS,
+  type IsolatedRunPlan,
+  type RuntimeGatewayFilesystem,
+} from "./types.js";
 import { isSbplSafe, sbplString } from "./seatbelt-string.js";
 
 // This filesystem capability describes the POSIX native backends even when its policy is
@@ -620,6 +624,11 @@ function seatbeltRegexLiteral(path: string): string {
   return path.replaceAll(/[^A-Za-z0-9/_-]/gu, (character) => (character === "." ? "[.]" : "."));
 }
 
+/** Restrict both the profile and the environment to the same closed set, even for an untyped plan. */
+export function executionGitPath(path: string | undefined): IsolatedRunPlan["executionGit"] {
+  return EXECUTION_ROOT_GIT_PATHS.find((permitted) => permitted === path);
+}
+
 export function executionRootSeatbeltProfile(
   plan: IsolatedRunPlan,
   systemReadRoots: readonly string[],
@@ -633,12 +642,17 @@ export function executionRootSeatbeltProfile(
     ...MACOS_RUNTIME_READ_ROOTS,
     ...commandReadRoots(plan.command),
   ];
+  const git =
+    plan.network === "none" && plan.filesystem === "execution-root"
+      ? executionGitPath(plan.executionGit)
+      : undefined;
+  const literals = git === undefined ? READ_LITERALS : [...READ_LITERALS, git];
   return (
     "(version 1)(allow default)" +
     `(deny file-read* file-write* ${plan.network === "none" ? "network* " : ""}mach-lookup appleevent-send lsopen)` +
     OWN_PROCESS_TARGETS_SEATBELT_RULE +
     installedLibraryReads(systemReadRoots) +
-    `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", READ_LITERALS)})` +
+    `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", literals)})` +
     `(allow file-read-metadata ${pathFilters("literal", reads.flatMap(ancestors))})` +
     `(allow file-write* (subpath ${sbplString(plan.cwd)}) (literal "/dev/null"))` +
     hostEscapeSeatbeltRules([plan.cwd]) +

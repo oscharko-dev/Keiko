@@ -525,6 +525,7 @@ describe("S13 report export and Jira comment", () => {
     noCategory: 0,
     donePercent: 0,
     estimate: { total: 0, done: 0, remaining: 0, unestimated: 3 },
+    time: null,
   };
   const report = (keys) => ({
     digest: DIGEST,
@@ -543,7 +544,14 @@ describe("S13 report export and Jira comment", () => {
       pageCount: 1,
     },
     hierarchy: { discovery: "complete", fieldCount: 1 },
-    progress: { project: progress, byType: [], byStatus: [], unassigned: 3, overdue: 0 },
+    progress: {
+      project: progress,
+      byType: [],
+      byStatus: [],
+      byAssignee: [],
+      unassigned: 3,
+      overdue: 0,
+    },
     epics: keys.includes("RPT-1")
       ? [
           {
@@ -564,6 +572,7 @@ describe("S13 report export and Jira comment", () => {
       issuesWithDeviations: 0,
       deviationCount: 0,
       byRule: [],
+      byDetail: [],
       deviations: [],
     },
     coverage: { uncoveredEpics: [], orphans: keys, requirements: undefined },
@@ -680,7 +689,8 @@ describe("S13 report export and Jira comment", () => {
     expect(records.filter((record) => record[0] === "issue").map((record) => record[1])).toEqual(
       KEYS,
     );
-    expect(records.find((record) => record[0] === "issue")?.at(-1)).toBe(`'=Vorgang, "RPT-1"`);
+    const summary = records.find((record) => record.includes("summary"))?.indexOf("summary");
+    expect(records.find((record) => record[0] === "issue")?.[summary]).toBe(`'=Vorgang, "RPT-1"`);
   });
 });
 

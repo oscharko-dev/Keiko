@@ -246,7 +246,10 @@ export function jiraApprovalFieldReferences(
   if (tool === "jira.draft") {
     const resolved = chatDraftArguments(deps.connectorDraftStore, chatId, args);
     for (const item of resolved.ok ? (parseJiraDraft(resolved.arguments)?.items ?? []) : [])
-      keys.push(...fieldKeys(item.fields));
+      keys.push(
+        ...fieldKeys(item.fields),
+        ...(item.parent === undefined ? [] : [item.parent.fieldId]),
+      );
   } else {
     keys.push(...fieldKeys(args.fields), ...updateFields(args.updates));
   }

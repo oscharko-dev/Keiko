@@ -9,6 +9,7 @@
  * re-exports `CORRELATION_HEADER`/`newClientCorrelationId` for its existing consumers.
  */
 
+import { CODING_APP_SESSION_PERSON_ACTION_HEADER } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
 import { secureRandomId } from "./secure-random";
 
 // RB-6 (GEN-OBS-CORRELATION-601): a per-request correlation id sent on X-Keiko-Correlation-Id so a
@@ -76,6 +77,13 @@ function overrideHeader(record: Record<string, string>, name: string, value: str
   record[name] = value;
 }
 
+// The browser's own transient activation: true only just after a click or key press.
+export function personActionHeaders(): Record<string, string> {
+  const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } })
+    ?.userActivation;
+  return activation?.isActive === true ? { [CODING_APP_SESSION_PERSON_ACTION_HEADER]: "1" } : {};
+}
+
 // Builds the request headers as the union of both historical styles, as the plain record every
 // fetch consumer in this codebase (and its tests) reads. `init.headers` wins last so a caller can
 // still override any computed header (e.g. a non-JSON Accept, or their own correlation id) — merged
@@ -91,6 +99,7 @@ export function buildBffHeaders(
   const headers: Record<string, string> = {
     Accept: "application/json",
     [CORRELATION_HEADER]: correlationId,
+    ...personActionHeaders(),
   };
   if (isStateChanging || hasBody) headers["Content-Type"] = "application/json";
   if (isStateChanging) headers["X-Keiko-CSRF"] = "1";

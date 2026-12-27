@@ -43,6 +43,17 @@ import { replaceLexicalRowsForDocument } from "../indexing/lexical-index-persist
 import type { ChunkToEmbed } from "../indexing/types.js";
 import { DEFAULT_EMBEDDING, sampleCapsuleInput, sampleSourceInput } from "../_support.js";
 import type { KnowledgeStore } from "../store.js";
+import {
+  runLocalKnowledgeRetrieval as runRetrieval,
+  type RetrievalDependencies,
+} from "./retrieval-runner.js";
+import {
+  searchVectorsForScope as searchScope,
+  type RetrievalScopeInput,
+  type SearchOptions,
+  type SearchOutcome,
+} from "./scoped-vector-search.js";
+import type { RetrievalQuery, RetrievalResult } from "./types.js";
 
 export interface SeededVectors {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -319,4 +330,90 @@ export async function seedCapsuleWithVectors(
     chunkIds: chunkResult.chunkIds,
     vectorTexts: chunks.map((c) => c.text),
   };
+}
+
+// ─── A pod of one-passage documents ──────────────────────────────────────────
+export interface PodDocument {
+  readonly id: string;
+  readonly text: string;
+  /** Cosine similarity to the question `questionAdapter` embeds. */
+  readonly similarity?: number;
+}
+
+const seededDocuments = new WeakMap<KnowledgeStore, number>();
+
+/** Seeds one Knowledge Pod whose documents are one passage each. */
+export async function seedPod(
+  store: KnowledgeStore,
+  pod: string,
+  documents: readonly PodDocument[],
+  modelUsePolicy?: KnowledgePodModelUsePolicy,
+): Promise<void> {
+  for (const [index, { id, text, similarity }] of documents.entries()) {
+    const n = (seededDocuments.get(store) ?? 0) + 1;
+    seededDocuments.set(store, n);
+    const { capsuleId, chunkIds } = await seedCapsuleWithVectors(store, {
+      capsuleId: pod,
+      sourceId: `src-${pod}`,
+      documentId: id,
+      text,
+      skipCapsule: index > 0,
+      skipSource: index > 0,
+      unitId: `unit-${String(n)}`,
+      contentHash: n.toString(16).padStart(64, "0"),
+      chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+      ...(modelUsePolicy === undefined ? {} : { modelUsePolicy }),
+    });
+    if (similarity === undefined) continue;
+    const vector = new Float32Array(DEFAULT_EMBEDDING.vectorDimensions);
+    vector[0] = similarity;
+    vector[1] = Math.sqrt(1 - similarity * similarity);
+    store._internal.db
+      .prepare("UPDATE vectors SET embedding = :e WHERE capsule_id = :c AND chunk_id = :id")
+      .run({ e: new Uint8Array(vector.buffer), c: capsuleId, id: chunkIds[0] ?? "" });
+  }
+}
+
+/** Embeds every question as (1, 0, ...), or fails for questions while the model is down. */
+export function questionAdapter(embeddings: "up" | "down"): OpenAIEmbeddingAdapter {
+  const questionVector = new Float32Array(DEFAULT_EMBEDDING.vectorDimensions);
+  questionVector[0] = 1;
+  return scriptedAdapter({
+    responder: ({ input, modelId }): OpenAIEmbeddingOutcome => {
+      const probe = input === "ping" || input.startsWith("Keiko embedding space probe:");
+      if (!probe && embeddings === "down") return { ok: false, kind: "transport" };
+      const vector = probe
+        ? deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions)
+        : questionVector;
+      return { ok: true, value: { vector, modelId } };
+    },
+  });
+}
+
+// ─── Search without a central embedding model ────────────────────────────────
+// Production callers state the central embedding model (#4821). Most tests search where none exists.
+type WithoutCentralModel<T extends { readonly centralEmbeddingModel: unknown }> = Omit<
+  T,
+  "centralEmbeddingModel"
+> &
+  Partial<Pick<T, "centralEmbeddingModel">>;
+
+export async function searchVectorsForScope(
+  store: KnowledgeStore,
+  embeddingAdapter: OpenAIEmbeddingAdapter,
+  scope: RetrievalScopeInput,
+  query: string,
+  options: WithoutCentralModel<SearchOptions>,
+): Promise<SearchOutcome> {
+  return searchScope(store, embeddingAdapter, scope, query, {
+    centralEmbeddingModel: undefined,
+    ...options,
+  });
+}
+
+export async function runLocalKnowledgeRetrieval(
+  deps: WithoutCentralModel<RetrievalDependencies>,
+  query: RetrievalQuery,
+): Promise<RetrievalResult> {
+  return runRetrieval({ centralEmbeddingModel: undefined, ...deps }, query);
 }

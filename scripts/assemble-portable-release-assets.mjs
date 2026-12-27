@@ -27,6 +27,7 @@ import {
   RUNTIME_ACTIVATION_RELATIVE_PATH,
   runtimeActivationManifest,
 } from "./runtime-activation-manifest.mjs";
+import { isStageAttemptOfRun } from "./lib/portable-stage-attempt.mjs";
 import { nativeToolSetIsCompleteFor } from "./lib/portable-step-node.mjs";
 import { isPortableExecutableFile } from "./lib/portable-executable.mjs";
 import { readZipArchiveUncompressedSize } from "./lib/zip-archive.mjs";
@@ -152,7 +153,8 @@ function commonIdentity(manifest) {
     // packagedAppTreeSha256 and provenance statement. Demanding one digest across runners made every
     // real stable set unassemblable (the v1.0.0 artifacts carried four different ones).
     provenance: {
-      buildWorkflowAttempt: field(manifest, "provenance", "buildWorkflowAttempt"),
+      // buildWorkflowAttempt is absent: after "Re-run failed jobs" the targets of one run come from
+      // different attempts. Each manifest's attempt is judged against the running one.
       buildWorkflowRunId: field(manifest, "provenance", "buildWorkflowRunId"),
       rootPackageVersion: field(manifest, "provenance", "rootPackageVersion"),
       sourceCommitSha: field(manifest, "provenance", "sourceCommitSha"),
@@ -224,14 +226,13 @@ function targetFailures(manifest, target, expected) {
       field(manifest, "provenance", "buildWorkflowRunId"),
       expected.runId,
     ],
-    [
-      "provenance.buildWorkflowAttempt",
-      field(manifest, "provenance", "buildWorkflowAttempt"),
-      expected.runAttempt,
-    ],
   ];
   for (const [path, actual, wanted] of checks)
     if (actual !== wanted) failures.push(`${path}: does not match qualification input`);
+  const attempt = field(manifest, "provenance", "buildWorkflowAttempt");
+  if (!isStageAttemptOfRun(attempt, expected.runAttempt)) {
+    failures.push("provenance.buildWorkflowAttempt: is not an attempt of this run");
+  }
   return failures;
 }
 

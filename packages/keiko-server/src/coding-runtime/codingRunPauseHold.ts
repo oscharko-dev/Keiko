@@ -8,14 +8,16 @@ import {
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 
 import { holdRequestReceiveDeadline } from "../runtime-loopback.js";
-import { PausePlacePool, type PlaceTicket } from "./codingRunPausePlaces.js";
+import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
+import { PausePlacePool, type PlaceTicket, rearmDelay } from "./codingRunPausePlaces.js";
 
 /**
  * The longest a pause can hold one of a run's model or tool calls (#4698 R10): the hold ends when
- * the run's own time limit runs out, and no run is admitted with a limit above this ceiling. A pause
- * never extends the authority the person accepted.
+ * the run's own time limit runs out. A pause does not use up that time, up to the credit's bound, so
+ * a call can be held for the longest admitted run plus the longest credited pause.
  */
-export const CODING_RUN_PAUSE_HOLD_MAX_MS = MAX_RUNTIME_MAX_DURATION_MINUTES * 60_000;
+export const CODING_RUN_PAUSE_HOLD_MAX_MS =
+  MAX_RUNTIME_MAX_DURATION_MINUTES * 60_000 + CODING_RUN_PAUSE_CREDIT_MAX_MS;
 
 /**
  * How many calls of one run may hold a place at its pause gate at once, read or held (#4698
@@ -239,7 +241,11 @@ export class CodingRunPauseGate {
     // it never resumes, whatever the run does next.
     const superseded = (): boolean => entry <= this.#supersededBelow;
     const own: CodingRunPauseState = {
-      ...state,
+      now: state.now,
+      // Read through, never copied: a pause moves the deadline while the call waits.
+      get deadlineMs(): number | undefined {
+        return state.deadlineMs;
+      },
       holds: () => !superseded() && state.holds(),
       resumed: () => !superseded() && state.resumed(),
     };
@@ -334,13 +340,13 @@ export class CodingRunPauseGate {
     probe: CodingRunPauseLifecycleProbe | undefined,
   ): Promise<boolean> {
     const { main, lane, read, superseded, request } = tickets;
-    const endsInMs = (): number =>
-      (state.deadlineMs ?? state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS) - state.now();
+    const unrecordedEndMs = state.now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
+    const endsInMs = (): number => (state.deadlineMs ?? unrecordedEndMs) - state.now();
     const unbounded = (): boolean => !state.holds();
     if (probe !== undefined && lifecycleSized(probe.declaredBytes)) {
       if (!this.#lifecycle.tryTake(lane, false))
         await this.whileReceiveHeld(request, () =>
-          this.#lifecycle.wait(lane, signal, endsInMs(), NEVER_OUTSIDE_BOUND),
+          this.#lifecycle.wait(lane, signal, endsInMs, NEVER_OUTSIDE_BOUND),
         );
       if (!lane.held) return false;
       if (await probe.settlesOnly()) return lane.held;
@@ -353,7 +359,7 @@ export class CodingRunPauseGate {
     if (superseded()) return false;
     if (!main.released && !this.#main.tryTake(main, unbounded()))
       await this.whileReceiveHeld(request, () =>
-        this.#main.wait(main, signal, endsInMs(), { unbounded, retired: superseded }),
+        this.#main.wait(main, signal, endsInMs, { unbounded, retired: superseded }),
       );
     return this.mainTookOver(main, lane, read);
   }
@@ -476,8 +482,9 @@ export class CodingRunPauseGate {
   private heldUntilWoken(
     holds: () => boolean,
     signal: AbortSignal,
-    { deadlineMs, now }: CodingRunPauseState,
+    state: CodingRunPauseState,
   ): Promise<void> {
+    const { now } = state;
     return new Promise<void>((resolve) => {
       const timer: { deadline?: NodeJS.Timeout } = {};
       const release = (): void => {
@@ -491,9 +498,18 @@ export class CodingRunPauseGate {
       };
       // The run's deadline ends the hold outright (a timer may fire a moment early); a run without
       // a recorded deadline is still held no longer than the longest run may live.
-      const endsAtMs = deadlineMs ?? now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
-      timer.deadline = setTimeout(release, Math.max(0, endsAtMs - now()));
-      timer.deadline.unref();
+      const unrecordedEndMs = now() + CODING_RUN_PAUSE_HOLD_MAX_MS;
+      const arm = (armedMs: number): void => {
+        // Read each time: a pause moves the deadline, and the timer then waits for the rest.
+        const endsAtMs = state.deadlineMs ?? unrecordedEndMs;
+        const delayMs = rearmDelay(Math.max(0, endsAtMs - now()), armedMs);
+        timer.deadline = setTimeout(() => {
+          if ((state.deadlineMs ?? unrecordedEndMs) > now()) arm(delayMs);
+          else release();
+        }, delayMs);
+        timer.deadline.unref();
+      };
+      arm(Number.POSITIVE_INFINITY);
       this.#waiters.add(wake);
       signal.addEventListener("abort", wake, { once: true });
     });

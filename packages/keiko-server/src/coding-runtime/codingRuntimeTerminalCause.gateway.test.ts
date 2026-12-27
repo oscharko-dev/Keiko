@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 // F9 (#3873) end to end through the real coding sidecar gateway route: the route's own refusal or
 // failure of a model call feeds the facts a failed run's settlement names its cause from — the
 // runtime authority's time limit and the event hub's last failed-call cause — composed exactly
@@ -143,7 +144,7 @@ function trustedContext(): CodingRuntimeTrustedContext {
     taskId: "task-f9",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: ROOT,
     branchRef: "issue-3873",
     branchHeadDigest: DIGEST,

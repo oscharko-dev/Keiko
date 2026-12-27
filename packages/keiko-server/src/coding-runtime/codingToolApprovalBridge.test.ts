@@ -506,7 +506,11 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
   function approve(
     bridge: ReturnType<typeof createCodingToolApprovalBridge>,
     askedAs: string,
-    plan: { readonly planShown?: boolean; readonly planDigest?: string },
+    plan: {
+      readonly planShown?: boolean;
+      readonly planDigest?: string;
+      readonly packageDir?: string;
+    },
     time: { readonly nowMs: number; readonly expiresAt: string } = {
       nowMs: NOW_MS,
       expiresAt: EXPIRES_AT,
@@ -551,6 +555,20 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
       approvalId: actionId,
       approvalDigest: codingToolApprovalBindingDigest(RUN_ID, request(actionId)),
     },
+  });
+
+  it("binds the plan handover to the observed package without reopening the wire approval", () => {
+    const bridge = createCodingToolApprovalBridge();
+    const planDigest = "d".repeat(64);
+    const packageDir = "packages/main";
+    const scoped = { ...call("call-1"), packageDir };
+    expect(approve(bridge, "call-1", { planShown: true, planDigest, packageDir })).toBe(true);
+    const later = { nowMs: NOW_MS + 1, expiresAt: EXPIRES_AT };
+    expect(approve(bridge, "call-1", { packageDir: "packages/other" }, later)).toBe(false);
+    expect(bridge.consume({ runId: RUN_ID, request: scoped, nowMs: later.nowMs })).toBe(true);
+    expect(bridge.takeApprovedPlan({ runId: RUN_ID, request: call("call-1") })).toBeUndefined();
+    expect(bridge.takeApprovedPlan({ runId: RUN_ID, request: scoped })).toBe(planDigest);
+    expect(bridge.takeApprovedPlan({ runId: RUN_ID, request: scoped })).toBeUndefined();
   });
 
   it("hands the shown plan's digest to the call that spends the approval, once", () => {
@@ -614,6 +632,50 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
     expect(
       overflow && bridge.consume({ runId: RUN_ID, request: call("overflow"), nowMs: NOW_MS }),
     ).toBe(false);
+  });
+
+  it("keeps a used or declined ask out of the next one's way, and still refuses it again (#4885)", () => {
+    const bridge = createCodingToolApprovalBridge();
+    for (let index = 0; index < 200; index += 1) {
+      const id = `done-${String(index)}`;
+      expect(approve(bridge, id, {})).toBe(true);
+      expect(bridge.consume({ runId: RUN_ID, request: call(id), nowMs: NOW_MS })).toBe(true);
+    }
+    expect(approve(bridge, "done-0", {})).toBe(false);
+    expect(approve(bridge, "next", {})).toBe(true);
+    expect(bridge.consume({ runId: RUN_ID, request: call("next"), nowMs: NOW_MS })).toBe(true);
+  });
+
+  it("never approves an ask it let go, and does not take the same ask again (#4885)", () => {
+    const bridge = createCodingToolApprovalBridge();
+    const asked = request("let-go");
+    const observation = {
+      runId: RUN_ID,
+      requestId: "permission-let-go",
+      action: "verification" as const,
+      actionId: asked.actionId,
+      idempotencyKey: asked.idempotencyKey,
+      targetId: "test",
+      proof: {
+        approvalId: asked.actionId,
+        approvalDigest: codingToolApprovalBindingDigest(RUN_ID, asked),
+      },
+      expiresAt: EXPIRES_AT,
+      nowMs: NOW_MS,
+    };
+    expect(bridge.observePermission(observation)).toBe(true);
+    bridge.forgetPermission?.(RUN_ID, "permission-let-go");
+    expect(
+      bridge.activatePermission({
+        runId: RUN_ID,
+        requestId: "permission-let-go",
+        approvalAuthorityDigest: "a".repeat(64),
+        expiresAtMs: Date.parse(EXPIRES_AT),
+        nowMs: NOW_MS,
+      }),
+    ).toBe(false);
+    expect(bridge.observePermission(observation)).toBe(false);
+    expect(bridge.consume({ runId: RUN_ID, request: call("let-go"), nowMs: NOW_MS })).toBe(false);
   });
 
   it("forgets a run's hand-overs with the run", () => {

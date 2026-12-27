@@ -1,3 +1,5 @@
+import { approvalRequestSignal } from "./approvalRequest.js";
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import type { ToolAuthorityAvailability } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 import { createHash } from "node:crypto";
@@ -26,6 +28,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import type {
+  CodingToolBudgetOutcome,
   CodingToolAuthorityPort,
   CodingToolFacade,
   CodingToolFacadeOptions,
@@ -152,6 +155,8 @@ export interface CodingToolAuthorityContext {
   readonly runId?: string | undefined;
   readonly envelopeDigest?: string | undefined;
   readonly authorityExpiresAt?: string | undefined;
+  /** The run's expiry as it stands now; a pause moves it while a call is in flight. */
+  readonly readAuthorityExpiresAt?: (() => string) | undefined;
   // F8 (#3413): threads this run's correlation id into the tool-catalog.* lifecycle log lines the
   // catalog facade bridge emits. productionManagedWorktreeTools.ts's context provider now populates
   // this from `input.authorityRef.runId`, so those lines join the run's own activity log.
@@ -171,6 +176,7 @@ interface CodingToolAuthorityPortOptions {
 
 interface RuntimeCodingToolFacadeOptions extends CodingToolFacadeOptions {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  readonly windowsMappedShell?: boolean | undefined;
   readonly nativeTextRead?: CodingToolReadEditPorts["nativeTextRead"] | undefined;
   readonly nativeFileIO?: GovernedNativeFileIO | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
@@ -418,16 +424,19 @@ function finishAdmission(
   }
   const stage = finishStageAdmission(input);
   if (stage !== undefined) return stage;
-  const approvalVerified = consumeMatchedApproval(
-    approvalMatched,
-    trusted,
-    request,
-    approvalProofVerifier,
-  );
+  return finishOrdinaryAdmission(input);
+}
+
+function finishOrdinaryAdmission(
+  input: FinishAdmissionInput,
+): ReturnType<CodingToolAuthorityPort["admit"]> {
+  const { authority, context, capability, request, binding, approvalMatched } = input;
+  if (approvalMatched && !consumeApprovalProof(input))
+    return { ok: false, reason: "action-not-authorized" };
   // An edit reaches this line only when its admission reserved the run's edit budget
   // (`reserveEditDelegation`), so its guard may top that reservation up once the edit is
   // materialized; a wiring that leaves edits to the editor route never arrives here.
-  return guarded(authority, context, capability, request, binding, approvalVerified, {
+  return guarded(authority, context, capability, request, binding, approvalMatched, {
     chargesMaterializedPatch: request.action === "edit",
   });
 }
@@ -568,6 +577,19 @@ function materializedPatchIdentity(identity: string): string {
   return `materialized-patch:${createHash("sha256").update(identity, "utf8").digest("hex")}`;
 }
 
+// A binding admitted before a pause names the same run after it, so it reads the run's expiry live.
+function expiryOfBinding(
+  admitted: string,
+  current: (() => string) | undefined,
+): { readonly expiresAt: string } {
+  if (current === undefined) return { expiresAt: admitted };
+  return {
+    get expiresAt(): string {
+      return current();
+    },
+  };
+}
+
 function producerBinding(
   context: CodingToolAuthorityContext,
 ): CodingToolProducerBinding | undefined {
@@ -580,13 +602,53 @@ function producerBinding(
   ) {
     return undefined;
   }
-  return {
+  const binding = {
     runId: context.runId,
     envelopeDigest: context.envelopeDigest,
-    workspaceId: context.liveFacts.binding.workspaceId,
-    workspaceRootDigest: context.liveFacts.binding.workspaceRootDigest,
-    expiresAt: context.authorityExpiresAt,
+    ...projectedWorkspace(context.liveFacts.binding),
   };
+  return Object.defineProperties(
+    binding,
+    Object.getOwnPropertyDescriptors(
+      expiryOfBinding(context.authorityExpiresAt, context.readAuthorityExpiresAt),
+    ),
+  ) as CodingToolProducerBinding;
+}
+
+// Every delegation of a run's facade, whichever path asks, answers its budget here, so a run that
+// only goes on asking after its budget is used up can be ended (FU-1220-01.1).
+function budgetObservedAuthority(
+  authority: Parameters<typeof createRuntimeCodingToolFacade>[0],
+  observe: ((outcome: CodingToolBudgetOutcome) => void) | undefined,
+): Parameters<typeof createRuntimeCodingToolFacade>[0] &
+  Partial<Pick<CodingRuntimeAuthorityService, "delegationFits">> {
+  if (observe === undefined) return authority;
+  const fits = (authority as Partial<Pick<CodingRuntimeAuthorityService, "delegationFits">>)
+    .delegationFits;
+  // An admission matters only after a refusal: it ends that streak.
+  let refusing = false;
+  return {
+    resolveCapabilityForDelegation: (
+      input,
+    ): ReturnType<CodingRuntimeAuthorityService["resolveCapabilityForDelegation"]> => {
+      const resolution = authority.resolveCapabilityForDelegation(input);
+      const exhausted = !resolution.ok && resolution.reason === "authority-budget-exceeded";
+      if (exhausted || (resolution.ok && refusing)) {
+        refusing = exhausted;
+        observe({ kind: "budget", source: "authority", refused: exhausted });
+      }
+      return resolution;
+    },
+    revalidateCapabilityForMutation: (input) => authority.revalidateCapabilityForMutation(input),
+    ...(fits === undefined ? {} : { delegationFits: fits.bind(authority) }),
+  };
+}
+
+function observedDelegate(
+  ports: CodingToolGovernedPorts,
+  { ciRepairBudget, observeEditOutcome }: RuntimeCodingToolFacadeOptions,
+): ReturnType<typeof createCodingToolGovernedDelegate> {
+  return createCodingToolGovernedDelegate(ports, ciRepairBudget, undefined, observeEditOutcome);
 }
 
 export function createRuntimeCodingToolFacade(
@@ -599,6 +661,7 @@ export function createRuntimeCodingToolFacade(
   options: RuntimeCodingToolFacadeOptions = {},
 ): CodingToolFacade {
   const configuration = { ...options };
+  authority = budgetObservedAuthority(authority, configuration.observeEditOutcome);
   const activityLog = configuration.catalogActivityLog ?? processServerLogSink();
   const nativeOptions = withInvocationContext(configuration, context);
   const authorityPort = createCodingToolAuthorityPort(authority, context, {
@@ -614,7 +677,7 @@ export function createRuntimeCodingToolFacade(
   const facade = createCodingToolFacade(
     {
       authority: authorityPort,
-      delegate: createCodingToolGovernedDelegate(governedPorts, configuration.ciRepairBudget),
+      delegate: observedDelegate(governedPorts, configuration),
     },
     {
       ...configuration,
@@ -756,6 +819,7 @@ function revalidateEnvelope(
   approvalVerified: boolean,
 ): CodingWorkbenchRuntimeAuthorityEnvelope | undefined {
   const trusted = context();
+  if (approvalRequestSignal(request)?.aborted === true) return undefined;
   const resolved = authority.revalidateCapabilityForMutation({
     capability,
     adapterKind: trusted.adapterKind,
@@ -1119,25 +1183,19 @@ function matchedCommitApproval(
     : verifier?.matchesCommit?.(context.runId, request) === true;
 }
 
-function consumeApprovalProof(
-  context: CodingToolAuthorityContext,
-  request: CodingToolActionRequest,
-  verifier: CodingToolApprovalProofVerifier | undefined,
-): boolean {
-  if (verifier === undefined || context.runId === undefined || !isApprovableToolRequest(request)) {
+function consumeApprovalProof({
+  context,
+  trusted,
+  request,
+  approvalProofVerifier: verifier,
+}: FinishAdmissionInput): boolean {
+  const { runId } = trusted;
+  if (verifier === undefined || runId === undefined || !isApprovableToolRequest(request))
     return false;
-  }
-  const nowMs = Date.parse(context.nowIso);
-  return Number.isFinite(nowMs) && verifier.consume({ runId: context.runId, request, nowMs });
-}
-
-function consumeMatchedApproval(
-  matched: boolean,
-  context: CodingToolAuthorityContext,
-  request: CodingToolActionRequest,
-  verifier: CodingToolApprovalProofVerifier | undefined,
-): boolean {
-  return matched && consumeApprovalProof(context, request, verifier);
+  // Delegation can take time after preflight. Use the clock at redemption with the run id
+  // whose exact proof preflight matched.
+  const nowMs = Date.parse(context().nowIso);
+  return Number.isFinite(nowMs) && verifier.consume({ runId, request, nowMs });
 }
 
 function deliveryAllowed(

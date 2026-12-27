@@ -1,7 +1,9 @@
+import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -17,7 +19,6 @@ import {
 import {
   activityLogSchemaDigest,
   activityLogSchemaDigestMaterial,
-  formatGeneratedJson,
   generateActivityLogFailureSurfaceInventory,
   generateOpCatalog,
   generateTypedActivityLogRegistry,
@@ -49,6 +50,14 @@ import {
 // this red. The fix is always `npm run generate:op-catalog`, never editing the JSON by hand.
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const runNode = promisify(execFile);
+const generatorUrl = new URL("../generate-op-catalog.mjs", import.meta.url).href;
+const scanCatalog = `
+  import { writeFileSync } from "node:fs";
+  const [output, generator] = process.argv.slice(1);
+  const { generateOpCatalog } = await import(generator);
+  writeFileSync(output, JSON.stringify(generateOpCatalog(process.cwd())), "utf8");
+`;
 const CATALOG_PATH = join(repoRoot, "docs", "observability", "op-catalog.generated.json");
 const INVENTORY_PATH = join(
   repoRoot,
@@ -57,8 +66,10 @@ const INVENTORY_PATH = join(
   "failure-surface-inventory.generated.json",
 );
 
-async function canonicalGeneratedJsonBytes(bytes) {
-  return formatGeneratedJson(JSON.parse(bytes));
+// Content and member order, which is what the generator owns. Running the formatter over both
+// sides proved the same and took most of the test's time limit.
+function orderedJson(value) {
+  return JSON.stringify(value, null, 2);
 }
 // Coverage instrumentation makes a complete repository scan take more than two minutes on the
 // smallest CI workers. This is a harness deadline, not a product latency budget; cache the one
@@ -84,19 +95,33 @@ const ACTIVITY_FIELD_TYPES_BY_DATA_CLASS = {
   "safe-version": new Set(["integer", "string"]),
 };
 
-function generateCurrentOpCatalog() {
-  currentCatalog ??= generateOpCatalog(repoRoot);
+function scannedOpCatalog() {
+  if (currentCatalog === undefined) throw new Error("The repository catalog has not been scanned");
   return currentCatalog;
 }
 
 function generateCurrentTypedRegistry() {
-  return generateCurrentOpCatalog().typedRegistry;
+  return scannedOpCatalog().typedRegistry;
 }
 
-// The scan runs once for the whole file, before any test: tests outside the drift block read the
-// catalog too, and under a shuffled order the first of them would otherwise pay for the scan.
-beforeAll(() => {
-  generateCurrentOpCatalog();
+// The full TypeScript program exhausts the nightly 3 GB heap inside a Vitest worker. Run the same
+// generator once in plain Node with the inherited heap cap and give every test the same result.
+beforeAll(async () => {
+  const directory = mkdtempSync(join(tmpdir(), "op-catalog-scan-"));
+  try {
+    const output = join(directory, "catalog.json");
+    await runNode(
+      process.execPath,
+      ["--input-type=module", "--eval", scanCatalog, output, generatorUrl],
+      {
+        cwd: repoRoot,
+        timeout: REPOSITORY_SCAN_HOOK_TIMEOUT_MS,
+      },
+    );
+    currentCatalog = JSON.parse(readFileSync(output, "utf8"));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }, REPOSITORY_SCAN_HOOK_TIMEOUT_MS);
 
 function readCheckedInCatalog() {
@@ -1152,7 +1177,7 @@ describe("op catalog drift", () => {
   it(
     "pins the separate future lifecycle contract without inventing runtime source sites",
     async () => {
-      const catalog = generateCurrentOpCatalog();
+      const catalog = scannedOpCatalog();
       const bytes = readFileSync(join(repoRoot, TOOL_CATALOG_OPERATIONS_PATH), "utf8");
       expect(catalog.operationContracts).toEqual([TOOL_CATALOG_OPERATIONS_PATH]);
       expect(bytes).toBe(await toolCatalogOperationsBytes(repoRoot));
@@ -1160,10 +1185,10 @@ describe("op catalog drift", () => {
     },
     REPOSITORY_SCAN_TEST_TIMEOUT_MS,
   );
-  it("matches the checked-in file in generated order", async () => {
-    const regenerated = await formatGeneratedJson(generateCurrentOpCatalog());
-    const checkedIn = await canonicalGeneratedJsonBytes(readFileSync(CATALOG_PATH, "utf8"));
-    expect(regenerated).toBe(checkedIn);
+  it("matches the checked-in file in generated order", () => {
+    expect(orderedJson(scannedOpCatalog())).toBe(
+      orderedJson(JSON.parse(readFileSync(CATALOG_PATH, "utf8"))),
+    );
   });
 
   // #3532: the failure-surface inventory is a generated view over the same typed registry, pinned
@@ -1171,11 +1196,11 @@ describe("op catalog drift", () => {
   it(
     "matches the checked-in failure-surface inventory in generated order",
     async () => {
-      const generated = await formatGeneratedJson(
-        generateActivityLogFailureSurfaceInventory(repoRoot, generateCurrentTypedRegistry()),
-      );
-      const checkedIn = await canonicalGeneratedJsonBytes(readFileSync(INVENTORY_PATH, "utf8"));
-      expect(generated).toBe(checkedIn);
+      expect(
+        orderedJson(
+          generateActivityLogFailureSurfaceInventory(repoRoot, generateCurrentTypedRegistry()),
+        ),
+      ).toBe(orderedJson(JSON.parse(readFileSync(INVENTORY_PATH, "utf8"))));
     },
     REPOSITORY_SCAN_TEST_TIMEOUT_MS,
   );
@@ -1201,7 +1226,7 @@ describe("op catalog drift", () => {
   ])(
     "does not recursively rediscover the generated module %s",
     (generatedPath) => {
-      const catalog = generateCurrentOpCatalog();
+      const catalog = scannedOpCatalog();
       expect(catalog.entries.some((entry) => entry.site.startsWith(`${generatedPath}:`))).toBe(
         false,
       );
@@ -1301,16 +1326,15 @@ describe("op catalog drift", () => {
     });
   });
 
-  // PR #3394 regression: a stale regeneration dropped these 26 still-emitted operations while
+  // PR #3394 regression: a stale regeneration dropped these still-emitted operations while
   // leaving the catalog internally self-consistent. Pin the incident's complete vocabulary at the
   // production generator boundary so regenerating the JSON cannot silently bless the same loss.
   it("retains every operation lost by the issue-to-PR catalog regression", () => {
-    const catalog = generateCurrentOpCatalog();
+    const catalog = scannedOpCatalog();
     expect(catalog.operations).toEqual(
       expect.arrayContaining([
         "coding-runtime.description",
         "coding-runtime.operation.refused",
-        "coding-runtime.run.recovery-acknowledged",
         "coding-sidecar.gateway.readiness-insufficient",
         "coding-sidecar.gateway.rejected",
         "coding-sidecar.tool-facade.rejected",
@@ -1354,7 +1378,7 @@ describe("op catalog drift", () => {
   // checked-in file" comparison above lenient) could leave every other test in this file green.
   describe("rejects a tampered copy of the checked-in catalog", () => {
     it("when one entry's op value is changed", () => {
-      const regenerated = generateCurrentOpCatalog();
+      const regenerated = scannedOpCatalog();
       const tampered = structuredClone(readCheckedInCatalog());
       const first = tampered.entries[0];
       if (first === undefined) throw new Error("checked-in catalog has no entries to tamper with");
@@ -1363,14 +1387,14 @@ describe("op catalog drift", () => {
     });
 
     it("when one entry is removed", () => {
-      const regenerated = generateCurrentOpCatalog();
+      const regenerated = scannedOpCatalog();
       const tampered = structuredClone(readCheckedInCatalog());
       tampered.entries.pop();
       expect(regenerated).not.toEqual(tampered);
     });
 
     it("when two entries are reordered", () => {
-      const regenerated = generateCurrentOpCatalog();
+      const regenerated = scannedOpCatalog();
       const tampered = structuredClone(readCheckedInCatalog());
       const [first, second] = tampered.entries;
       if (first === undefined || second === undefined) {
@@ -1736,7 +1760,7 @@ describe("diagnostic operation projection rules", () => {
     );
   });
   it("includes the three current direct-sink owners and ignores unrelated record methods", () => {
-    const catalog = generateCurrentOpCatalog();
+    const catalog = scannedOpCatalog();
     for (const operation of [
       "grounded.entailment",
       "coding-runtime.sse-fanout",
@@ -1776,7 +1800,7 @@ describe("diagnostic operation projection rules", () => {
     );
   });
   it("rejects a generated vocabulary or source-kind tamper", () => {
-    const generated = generateCurrentOpCatalog();
+    const generated = scannedOpCatalog();
     const removed = structuredClone(generated);
     removed.operations.pop();
     expect(removed).not.toEqual(generated);

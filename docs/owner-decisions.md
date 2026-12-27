@@ -182,8 +182,8 @@ required check or review rule. Publishing a release and dismissing a review stay
 (ADR-0135).
 
 Integration goes through native auto-merge only (2026-12-21, #4931): a head merged before its
-required checks concluded leaves `dev` no proof to reuse, so `dev` runs the full matrix and the
-release waits for it (Keiko 1.7.2: more than 60 minutes). Auto-merge merges the moment the checks
+required checks concluded leaves jobs without a result, so `dev` runs those (ADR-0178 D9) and the
+release waits for them (Keiko 1.7.2, before D9: more than 60 minutes). Auto-merge merges the moment the checks
 succeed on the exact head (ADR-0178 D8).
 
 ## Pods are configured in one place (2026-12-03)
@@ -279,7 +279,7 @@ the running Node.js is outside the `engines` range of the package's own manifest
 closed `nodeSupport` value on `process.started`; it never refuses the start.
 It is no product release asset (its lockfile needs the integrity npm reports for the published
 version), so a release owner runs `npm-folder-publish.yml` after a release: it starts every
-package on its own platform (`scripts/testing/qualify-npm-folder-package.mjs` on `macos-15`,
+package on its own platform (`scripts/testing/qualify-npm-folder-package.mjs` on `macos-26`,
 `macos-15-intel`, `windows-2025`) and only then publishes the exact tested ZIPs as the attested
 GitHub prerelease `npm-folder-<version>`. That prerelease is a transport, never latest, and grants
 no update trust; keep the dot before the form in the asset names.
@@ -425,8 +425,10 @@ error level tints its card; warning, hint, info and success are neutral cards wh
 level. One mapping decides the level of every state, kept in the design system's
 [`messages.html`](../design-system/messages.html#mapping) and the severity map of
 `design-system/components.css`; the product follows it with one module that turns a state into a
-level, and no component picks a colour on its own. The one exception is the model speed gauge
-in the composer (see the slow-gateways decision): a reading on a scale, where red means slow.
+level, and no component picks a colour on its own. There are two named exceptions. The model speed
+gauge in the composer (see the slow-gateways decision) is a reading on a scale, where red means slow.
+A removed line in a diff is a quiet red, as people know it from every diff, and always carries its
+minus sign.
 
 ## Memory is off until a person allows it (2026-12-17)
 
@@ -552,7 +554,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
 
 No surface (Coding Workbench, Chat, Files, Git, tools, defaults, restore) uses Keiko's own program
 folder, an installation payload, its runtime state directory (`KEIKO_STATE_DIR`, else `<launch
-folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`) or a configured
+folder>/.keiko`), its UI data folder (`KEIKO_UI_DATA_DIR`, else `~/.keiko`), the folder of the UI
+database (`--ui-db`; not when it is the home folder or holds it) or a configured
 `KEIKO_MEMORY_DIR` as a workspace root or write target, nor any folder that lies inside one or holds
 one. The one exception is a folder that holds Keiko's data only inside a `.keiko` folder (the
 default of `keiko start` in a project or in a package of a larger repository): the folder stays
@@ -568,3 +571,12 @@ path (#4847, ADR-0121 D9).
   folder); only a clone parent inside a data folder is refused.
 - A first start without a model or repository shows calm setup hints with direct actions; red stays
   for real failures (#4848).
+
+## Keiko uses only a state folder it can vouch for (2026-12-25)
+
+A `.keiko` folder can arrive with a cloned repository or an unpacked archive. A command takes the start folder's `.keiko` as its state folder only
+when this computer's profile lists it, when Keiko made it itself before the command ran, when it lies in the
+home or desktop-shortcut folder, or when the person says so (a question on a terminal, or
+`--trust-folder`). Without a terminal the command stops and the folder is neither read nor changed.
+A linked `.keiko` is refused. A folder named with `--state-dir` or `KEIKO_STATE_DIR` is the person's
+choice (ADR-0024, 2026-12-25).

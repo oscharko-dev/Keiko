@@ -19,6 +19,11 @@ export type TaskWorkspaceErrorCode =
   // confirmed: every workspace selection is refused until a person ends or confirms that run. Not a
   // workspace lock, and retrying unchanged cannot succeed.
   | "RUN_ACTIVE"
+  // An ordinary folder was selected that is a Git repository.
+  | "FOLDER_IS_REPOSITORY"
+  // The person's own folder was selected for a Workbench that last worked in a worktree of this
+  // repository, and the request does not say that the person chose it (#4931): ask, then try again.
+  | "PLACE_CHOICE_REQUIRED"
   | "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE"
   | "BROWSER_SESSION_REQUIRED"
   | "POINTER_DRIFT"
@@ -70,6 +75,8 @@ const ERROR_SPECS: Readonly<Record<TaskWorkspaceErrorCode, TaskWorkspaceErrorSpe
   EXISTING_UNMANAGED_PATH: { status: 409, outcome: "blocked" },
   LOCK_CONTENTION: { status: 409, outcome: "retry-required" },
   RUN_ACTIVE: { status: 409, outcome: "blocked" },
+  FOLDER_IS_REPOSITORY: { status: 400, outcome: "blocked" },
+  PLACE_CHOICE_REQUIRED: { status: 409, outcome: "blocked" },
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: { status: 404, outcome: "blocked" },
   BROWSER_SESSION_REQUIRED: { status: 401, outcome: "blocked" },
   POINTER_DRIFT: { status: 409, outcome: "retry-required" },
@@ -99,6 +106,8 @@ const STATUS_MAP: Readonly<Record<TaskWorkspaceErrorCode, number>> = {
   EXISTING_UNMANAGED_PATH: ERROR_SPECS.EXISTING_UNMANAGED_PATH.status,
   LOCK_CONTENTION: ERROR_SPECS.LOCK_CONTENTION.status,
   RUN_ACTIVE: ERROR_SPECS.RUN_ACTIVE.status,
+  FOLDER_IS_REPOSITORY: ERROR_SPECS.FOLDER_IS_REPOSITORY.status,
+  PLACE_CHOICE_REQUIRED: ERROR_SPECS.PLACE_CHOICE_REQUIRED.status,
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: ERROR_SPECS.FOLDER_SELECTION_ATTEMPT_UNAVAILABLE.status,
   BROWSER_SESSION_REQUIRED: ERROR_SPECS.BROWSER_SESSION_REQUIRED.status,
   POINTER_DRIFT: ERROR_SPECS.POINTER_DRIFT.status,
@@ -139,6 +148,8 @@ const WORKSPACE_FAILURE_CLASS_BY_CODE: Readonly<
   EXISTING_UNMANAGED_PATH: "blocked",
   LOCK_CONTENTION: "retryable",
   RUN_ACTIVE: "blocked",
+  FOLDER_IS_REPOSITORY: "blocked",
+  PLACE_CHOICE_REQUIRED: "blocked",
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: "blocked",
   BROWSER_SESSION_REQUIRED: "policy-denied",
   POINTER_DRIFT: "repairable",

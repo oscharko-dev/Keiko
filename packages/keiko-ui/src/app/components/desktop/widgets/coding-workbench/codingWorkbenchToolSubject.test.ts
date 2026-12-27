@@ -5,6 +5,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import {
+  changesetFiles,
   completeDiffText,
   fileChangeStats,
   isFileChangeTool,
@@ -114,6 +115,26 @@ describe("toolArgumentSubject", () => {
     // The cut last line is never read, even when it looks like the named argument.
     const tail = { text: '{\n  "x": 1,\n  "filePath": "src/a', truncated: true };
     expect(toolArgumentSubject(call("edit", { input: tail }))).toBeUndefined();
+  });
+
+  it("names the files a Keiko edit touches, only when the feed carries the whole call", () => {
+    const edit = (...files: string[]): Record<string, unknown> => ({
+      changeset: {
+        // A model text that looks like an argument stays inside its own string.
+        edits: files.map((file) => ({ file, oldString: '\n "file": "x.ts"', newString: "b" })),
+        files: files.map((file) => ({ file, expectedContentHash: "0" })),
+        selectedFiles: files,
+      },
+    });
+    const one = withInput("keiko_changeset_edit", edit("src/a.ts"));
+    expect(changesetFiles(one)).toEqual(["src/a.ts"]);
+    expect(toolArgumentSubject(one)).toBe("src/a.ts");
+    const two = withInput("keiko_changeset_edit", edit("src/a.ts", "src/b.ts"));
+    expect(changesetFiles(two)).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(toolArgumentSubject(two)).toBeUndefined();
+    expect(changesetFiles(withInput("keiko_changeset_edit", edit("src/a.ts"), true))).toEqual([]);
+    expect(changesetFiles(withInput("read", { file: "src/a.ts" }))).toEqual([]);
+    expect(changesetFiles(call("keiko_changeset_edit"))).toEqual([]);
   });
 
   it("reads an escaped value as the model wrote it", () => {

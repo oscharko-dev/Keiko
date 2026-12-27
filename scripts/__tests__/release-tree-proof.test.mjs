@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import {
   TREE_PROVEN_RELEASE_JOBS,
@@ -84,6 +87,17 @@ function proven(runGh) {
 }
 
 describe("release qualifications proven by the pull request on the same tree", () => {
+  it.each(TREE_PROVEN_RELEASE_JOBS)(
+    "matches a check name that $workflowPath really reports",
+    ({ pullRequestCheck, workflowPath }) => {
+      const workflow = parse(
+        readFileSync(join(import.meta.dirname, "../..", workflowPath), "utf8"),
+      );
+
+      expect(Object.values(workflow.jobs).map((entry) => entry.name)).toContain(pullRequestCheck);
+    },
+  );
+
   it("reuses both macOS proofs bound to the committed pull-request workflows", () => {
     expect(proven(fakeGithub())).toStrictEqual([CUSTOMER.releaseJob, BOUNDARY.releaseJob]);
   });

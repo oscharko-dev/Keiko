@@ -162,11 +162,32 @@ async function connectedReadMetadataChat(request: APIRequestContext): Promise<{
   return { chat, projectPath };
 }
 
+async function persistedEvidenceRunId(
+  request: APIRequestContext,
+  chatId: string,
+  projectPath: string,
+): Promise<string> {
+  const params = new URLSearchParams({ chatId, projectPath });
+  let evidenceRunId = "";
+  await expect(async () => {
+    const response = await request.get(`/api/chats/messages?${params.toString()}`);
+    expect(response.ok()).toBe(true);
+    const { messages } = (await response.json()) as {
+      readonly messages: readonly {
+        readonly groundedAnswer?: { readonly evidenceRunId?: string };
+      }[];
+    };
+    evidenceRunId = messages.at(-1)?.groundedAnswer?.evidenceRunId ?? "";
+    expect(evidenceRunId).not.toBe("");
+  }).toPass({ timeout: 15_000 });
+  return evidenceRunId;
+}
+
 async function askReadMetadata(
   page: Page,
   request: APIRequestContext,
 ): Promise<ReturnType<Page["getByRole"]>> {
-  const { chat } = await connectedReadMetadataChat(request);
+  const { chat, projectPath } = await connectedReadMetadataChat(request);
   await seedChatWindow(page, chat);
   await page.goto("/");
   const window = page.getByRole("region", { name: "Chat — Read metadata" });
@@ -180,10 +201,10 @@ async function askReadMetadata(
       reply.url().endsWith("/api/chats/messages/grounded") && reply.request().method() === "POST",
   );
   await window.getByRole("button", { name: "Send message" }).click();
-  const delivered = await response;
-  expect(delivered.status()).toBe(200);
-  const answer = (await delivered.json()) as { readonly evidenceRunId: string };
-  const manifest = await request.get(`/api/evidence/${encodeURIComponent(answer.evidenceRunId)}`);
+  // The page's own stream carries the answer; the turn's request is only accepted (chat-turn-page).
+  expect((await response).status()).toBe(202);
+  const evidenceRunId = await persistedEvidenceRunId(request, chat.id, projectPath);
+  const manifest = await request.get(`/api/evidence/${encodeURIComponent(evidenceRunId)}`);
   expect(manifest.ok()).toBe(true);
   const audit = (await manifest.json()) as {
     readonly manifest: {
@@ -481,8 +502,11 @@ test("restores an open private skill dialog after same-document launcher pairing
   await page.route(inventory, (route) => route.fulfill({ json: { state: "unavailable" } }));
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
-  const unpaired = dialog.getByText(/Open Keiko from its launcher/u);
+  const unpaired = dialog.getByText(/choose Connect browser, then open Skills again/u);
   await expect(unpaired).toBeVisible();
+  // The open dialog hides the header's notice from the accessibility tree, not from the page.
+  const connect = page.getByRole("button", { name: "Connect browser", includeHidden: true });
+  await expect(connect).toHaveCount(1);
   // Real pairing against the fixture BFF; the existing dialog must recover without navigation,
   // focus changes, a reload or a second mount. A content-free acknowledgement alone is no proof.
   await dialog.evaluate((element) => {
@@ -490,10 +514,26 @@ test("restores an open private skill dialog after same-document launcher pairing
   });
   await restoreSession();
   await page.unroute(inventory);
+  // One session is told once: a second reading disables "Import" again under the person's click.
+  let libraryReads = 0;
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname === "/api/skills" && sent.method() === "GET")
+      libraryReads += 1;
+  });
   await page.evaluate((fragment) => {
     window.location.hash = fragment;
   }, editorM11PairingFragment("chat-skills-recovery"));
   await expect(unpaired).toBeHidden();
+  await expect(dialog.getByLabel("Import", { exact: true })).toBeEnabled();
+  // Two frames after the notice has its own answer, a second announcement would have been read.
+  await expect(connect).toHaveCount(0);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+  expect(libraryReads).toBe(1);
   await expect(dialog).toHaveAttribute("data-pairing-witness", "same-dialog");
   await expect(page).toHaveURL(/\/$/u);
   await uploadAndSelectBoundarySkill(page);
@@ -710,16 +750,20 @@ test.describe("native Composer clipboard", () => {
     const composer = page.getByRole("textbox", { name: "Chat message" });
     await expect(composer).toBeVisible();
     await composer.click();
-    const scope = page.locator("[data-markdown-composer-scope]");
-    await expect
-      .poll(() => scope.evaluate((element) => getComputedStyle(element).outlineStyle))
-      .toBe("none");
+    // The composer box carries the focus ring both composers share; a pointer shows none.
+    const visibleRing = /^[a-z]+\([^)]*[^\s,/)]\) 0px 0px 0px [1-9][\d.]*px,/u;
+    const hiddenColour = /^[a-z]+\([^)]*[,/] 0\)/u;
+    const box = page.locator(".cmp-box").filter({ has: composer });
+    const ring = (): Promise<string> =>
+      box.evaluate((element) => getComputedStyle(element).boxShadow);
+    const unfocused = await ring();
+    expect(unfocused).not.toMatch(visibleRing);
     await composer.press("Tab");
     await page.keyboard.press("Shift+Tab");
     await expect(composer).toBeFocused();
-    await expect
-      .poll(() => scope.evaluate((element) => getComputedStyle(element).outlineStyle))
-      .toBe("solid");
+    await expect.poll(ring).toMatch(visibleRing);
+    expect(await ring()).not.toMatch(hiddenColour);
+    expect(await ring()).toContain(unfocused);
     const source = '@src/__tests__/file.ts\nC:\\temp\\[report]\\file.ts\n  run("* _ [value]");';
     await copyComposerText(page, composer, source);
     await composer.press("ControlOrMeta+V");
@@ -1077,3 +1121,86 @@ test("locks layout while native scrolling works in an unselected window @smoke",
   await lock.click();
   await expect(lock).toHaveAttribute("aria-pressed", "false");
 });
+
+// A folder name with a 13 to 19 digit number that passes the card check digit (an order number, a
+// timestamp). The saved layout took it for a payment card, so the chat window lost its chat.
+const CARD_SHAPED_FOLDER = "order-1798092053840";
+
+async function chatInNumberedFolder(
+  request: APIRequestContext,
+): Promise<{ readonly chat: ChatResponse["chat"]; readonly projectPath: string }> {
+  const projectPath = join(createProjectFixture(), CARD_SHAPED_FOLDER);
+  mkdirSync(projectPath);
+  // Only the numbered folder is registered, so it alone is retired after the test.
+  tempProjects.splice(-1, 1, projectPath);
+  await ensureProject(request, projectPath);
+  const created = await request.post("/api/chats", {
+    headers: MUTATION_HEADERS,
+    data: { projectPath, title: "Numbered folder", selectedModel: CHAT_MODEL_ID },
+  });
+  expect(created.status()).toBe(201);
+  const { chat } = (await created.json()) as ChatResponse;
+  return { chat, projectPath };
+}
+
+// Seeds the layout once per tab, so a reload reads what Keiko itself saved.
+async function seedSavedChatWindowOnce(
+  page: Page,
+  chatId: string,
+  projectPath: string,
+): Promise<string> {
+  const args = await workspaceStorageArgs(page, { chatId, projectPath });
+  await page.addInitScript(({ argument, storageKeys }) => {
+    if (window.sessionStorage.getItem("e2e-seeded") !== null) return;
+    window.sessionStorage.setItem("e2e-seeded", "1");
+    window.localStorage.setItem(
+      storageKeys.workspace,
+      JSON.stringify([
+        {
+          id: "e2e-chat-window",
+          type: "chat",
+          x: 64,
+          y: 40,
+          w: 900,
+          h: 600,
+          z: 10,
+          cfg: { ...argument, title: "Numbered folder" },
+          max: false,
+        },
+      ]),
+    );
+    window.localStorage.removeItem(storageKeys.connections);
+  }, args);
+  return args.storageKeys.workspace;
+}
+
+async function savedProjectPath(page: Page, key: string): Promise<unknown> {
+  return page.evaluate((storageKey) => {
+    const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]") as {
+      readonly type: string;
+      readonly cfg: { readonly projectPath?: unknown };
+    }[];
+    return saved.find(({ type }) => type === "chat")?.cfg.projectPath;
+  }, key);
+}
+
+for (const savedAs of ["the folder", "the placeholder of an earlier version"] as const) {
+  test(`finds the chat of a numbered folder saved as ${savedAs} @smoke`, async ({
+    page,
+    request,
+  }) => {
+    const { chat, projectPath } = await chatInNumberedFolder(request);
+    const key = await seedSavedChatWindowOnce(
+      page,
+      chat.id,
+      savedAs === "the folder" ? projectPath : "[REDACTED]",
+    );
+    await page.goto("/");
+    const chatWindow = page.getByRole("region", { name: "Chat — Numbered folder" });
+    await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
+    await expect.poll(() => savedProjectPath(page, key)).toBe(projectPath);
+    await page.reload();
+    await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
+    await expect(page.getByText("Chat not found")).toHaveCount(0);
+  });
+}

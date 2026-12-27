@@ -7,6 +7,7 @@
 // The shape matches the existing BFF `ApiError` envelope (`{ error: { code, message } }`)
 // so the gateway/router serialises it consistently with the other route groups.
 
+import { containsIssuerToken } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import { objectContainsCredentialKey } from "@oscharko-dev/keiko-security";
 
 export type QiConnectorErrorCode =
@@ -69,7 +70,7 @@ export const containsForbiddenSecretShape = (value: string): boolean => {
   for (const pattern of FORBIDDEN_SECRET_PATTERNS) {
     if (pattern.test(value)) return true;
   }
-  return false;
+  return containsIssuerToken(value);
 };
 
 /**

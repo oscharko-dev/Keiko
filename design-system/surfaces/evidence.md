@@ -11,7 +11,7 @@ The answer pattern lacks live scope changes, context budgets, incomplete evidenc
 
 ## Migration package 2
 
-- [AnswerCopyButton.tsx](../../packages/keiko-ui/src/app/components/desktop/AnswerCopyButton.tsx)
+- [CopyButton.tsx](../../packages/keiko-ui/src/app/components/desktop/copy/CopyButton.tsx), the one copy button of every output ([files.html](../files.html#copy))
 - [ChatConnectorsControl.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatConnectorsControl.tsx)
 - [ChatContextMeter.module.css](../../packages/keiko-ui/src/app/components/desktop/ChatContextMeter.module.css)
 - [ChatContextMeter.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatContextMeter.tsx)

@@ -12,7 +12,7 @@ import {
   fetchPdfCitationPreviewDocument,
   openPdfCitationPreviewSession,
 } from "@/lib/api";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import {
   clearPdfCitationPreviewWindowRegistryForTests,
@@ -419,6 +419,8 @@ describe("PdfCitationPreviewWindow", () => {
       );
     });
     expect(await screen.findByRole("button", { name: /next/i })).toBeInTheDocument();
+    // The service worker keeps the answer of Keiko 1.7.2 to the plain worker address (#4905).
+    expect(GlobalWorkerOptions.workerSrc).toMatch(/pdf\.worker\.mjs\?type=module$/u);
   });
 
   it("windows mounted page sections for large PDF previews", async () => {

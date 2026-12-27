@@ -632,6 +632,12 @@ const STATIC_API_BODIES = {
   },
   "/api/local-knowledge/capsules": { capsules: [] },
   "/api/local-knowledge/capsule-sets": { capsuleSets: [] },
+  "/api/local-knowledge/embedding-migration": {
+    activeConfigured: false,
+    needed: false,
+    running: false,
+    pods: [],
+  },
   "/api/editor/language/capabilities": {
     schemaVersion: "1",
     providers: [

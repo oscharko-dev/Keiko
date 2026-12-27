@@ -71,7 +71,7 @@ function partitionState(key: string): PartitionState {
 }
 
 function redactEvent(event: LspLifecycleEvent): LspLifecycleEvent {
-  return deepRedactStrings(event, redact) as LspLifecycleEvent;
+  return deepRedactStrings(event, redact, { keepFixedValues: true }) as LspLifecycleEvent;
 }
 
 /**

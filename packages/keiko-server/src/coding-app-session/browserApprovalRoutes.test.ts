@@ -8,6 +8,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { BROWSER_APPROVAL_ROUTES } from "./browserApprovalRoutes.js";
+import { windowApprovalId } from "./windowGrants.js";
 import {
   browserApprovalChallengeText,
   BROWSER_APPROVAL_REQUEST_TTL_MS,
@@ -119,6 +120,7 @@ async function proveFor(
   purpose: "complete" | "renew",
   subjectId: string,
   privateKey: KeyObject,
+  cookie?: string,
 ): Promise<Response> {
   const challenged = await post(server, "challenge", { purpose, subjectId });
   const parsed = validateBrowserApprovalChallengeResult(await challenged.json());
@@ -130,10 +132,12 @@ async function proveFor(
     key: privateKey,
     dsaEncoding: "ieee-p1363",
   }).toString("base64url");
-  const response = await post(server, "prove", {
-    challengeId: challenge.challenge.challengeId,
-    signature,
-  });
+  const response = await post(
+    server,
+    "prove",
+    { challengeId: challenge.challenge.challengeId, signature },
+    cookie,
+  );
   expect(validateBrowserApprovalProofResult(await response.clone().json()).ok).toBe(true);
   return response;
 }
@@ -439,5 +443,69 @@ describe("browser approval on the real mounted BFF", () => {
     expect(await oversized.json()).toEqual({ state: "unavailable" });
     expect(extractSessionCookie(oversized)).toBeUndefined();
     expect(server.deps.codingAppSessionChannel?.sessionCount()).toBe(1);
+  });
+});
+
+function renewalCookie(response: Response): string | undefined {
+  return response.headers.getSetCookie().find((value) => value.startsWith("keiko_window_"));
+}
+
+async function onlyApprovalId(server: AppSessionTestServer, owner: string): Promise<string> {
+  const inspected = await fetch(`${server.baseUrl}${ROOT}`, { headers: { cookie: owner } });
+  const management = (await inspected.json()) as BrowserApprovalManagementSnapshot;
+  const approval = management.approvals.at(0);
+  if (approval === undefined) throw new Error("Missing approval");
+  return approval.approvalId;
+}
+
+describe("the renewal cookie of an open window", () => {
+  it("is set for a session-only approval and is what lets it renew", async () => {
+    const { server, owner } = await fixture();
+    const pair = keyPair();
+    const issued = renewalCookie(await approveBrowser(server, owner, pair, false)) ?? "";
+    const subjectId = await onlyApprovalId(server, owner);
+
+    expect(issued).toContain("Path=/api/coding-workbench/app-session;");
+    expect(issued).toContain("HttpOnly");
+    expect(issued).toContain("SameSite=Strict");
+
+    const bare = await proveFor(server, "renew", subjectId, pair.privateKey);
+    expect(await bare.json()).toEqual({ state: "unavailable" });
+    const held = issued.split(";")[0] ?? "";
+    const renewed = await proveFor(server, "renew", subjectId, pair.privateKey, held);
+    expect(sessionCookieIssued(renewed)).toBe(true);
+    expect(renewalCookie(renewed)?.split(";")[0]).toBe(held);
+  });
+
+  it("is set by pairing with a window key, and pairing again ends the earlier window", async () => {
+    const { server } = await fixture();
+    const pairWith = async (
+      pair: ReturnType<typeof keyPair>,
+      requestId: string,
+      cookie?: string,
+    ): Promise<string> => {
+      const jwk = pair.publicKey.export({ format: "jwk" });
+      const response = await fetch(`${server.baseUrl}/api/coding-workbench/app-session/pair`, {
+        method: "POST",
+        headers: { ...postHeaders(cookie), origin: server.baseUrl },
+        body: JSON.stringify({
+          ...fakePairingRequestBody({ requestId }),
+          windowKey: { x: jwk.x, y: jwk.y },
+        }),
+      });
+      return renewalCookie(response)?.split(";")[0] ?? "";
+    };
+    const first = keyPair();
+    const held = await pairWith(first, "req_window_one");
+    expect(held).toMatch(/^keiko_window_\d+=/u);
+    const jwk = first.publicKey.export({ format: "jwk" });
+    const subjectId = windowApprovalId({ x: jwk.x ?? "", y: jwk.y ?? "" });
+    const renewed = await proveFor(server, "renew", subjectId, first.privateKey, held);
+    expect(sessionCookieIssued(renewed)).toBe(true);
+
+    await pairWith(keyPair(), "req_window_two", held);
+
+    const after = await post(server, "challenge", { purpose: "renew", subjectId });
+    expect(await after.json()).toEqual({ state: "unavailable" });
   });
 });

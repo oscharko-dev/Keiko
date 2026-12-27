@@ -10,11 +10,7 @@ import {
   type GitHubPodSelection,
   type GitHubPodView,
 } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import {
-  createGitHubPod,
-  notifyGitHubConnectorsChanged,
-  updateGitHubPod,
-} from "@/lib/github-pods-api";
+import { createGitHubPod, updateGitHubPod } from "@/lib/github-pods-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useLocale } from "@/lib/i18n";
@@ -127,9 +123,23 @@ function initialConnection(
   return connections.entries[0]?.id ?? NEW_CONNECTION;
 }
 
+// A list without the chosen connection (removed elsewhere, or here with a lost answer) moves the
+// form to one that still exists, or to a new one; otherwise it would offer nothing to go on with.
+function heldConnection(
+  chosen: string,
+  pod: GitHubPodView | undefined,
+  connections: Connections,
+): string {
+  const exists = connections.entries.some(({ id }) => id === chosen);
+  return exists || chosen === NEW_CONNECTION ? chosen : initialConnection(pod, connections);
+}
+
 /** Mounted once the connections are known, so the first selection can default to one of them. */
 function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps): ReactNode {
-  const [connectionId, setConnectionId] = useState(() => initialConnection(pod, connections));
+  const [chosen, setChosen] = useState(() => initialConnection(pod, connections));
+  const connectionId = heldConnection(chosen, pod, connections);
+  // Kept from then on: the next read must not move the form back and drop what was typed since.
+  if (connectionId !== chosen) setChosen(connectionId);
   const [displayName, setDisplayName] = useState(pod?.displayName ?? "");
   return (
     <PodEditorForm
@@ -138,7 +148,7 @@ function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps
       onClose={onClose}
       connections={connections}
       connectionId={connectionId}
-      onConnectionChange={setConnectionId}
+      onConnectionChange={setChosen}
       connection={selectConnection(connections.entries, connectionId)}
       displayName={displayName}
       setDisplayName={setDisplayName}
@@ -254,7 +264,6 @@ function finishPodSave(
     setProblem(result);
     return;
   }
-  notifyGitHubConnectorsChanged();
   onClose();
 }
 
@@ -500,7 +509,7 @@ function ConnectionChoice({
           onRemoved={() => onRemoved(connection.id)}
         />
       ) : null}
-      {connections.failed ? (
+      {connections.failed && !connections.reading ? (
         <p className="acx-error" role="alert">
           {t("githubPods.connectionsFailed")}
         </p>
@@ -528,7 +537,6 @@ function usePodForm(props: EditorProps): {
     cleanup.track(saved);
     connections.add(saved);
     props.onConnectionChange(saved.id);
-    notifyGitHubConnectorsChanged();
   });
   // A token typed for a new connection is not kept once the person chooses an existing one: the
   // fields are hidden then, and a hidden field must hold no secret.

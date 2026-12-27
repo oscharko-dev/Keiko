@@ -4,6 +4,7 @@ import type { CodingAppSessionChannelSnapshot } from "@oscharko-dev/keiko-contra
 import {
   getCodingAppSessionAnswerPage,
   getCodingAppSessionChannelSnapshot,
+  getCodingAppSessionSentPicture,
   getCodingAppSessionToolDetail,
   streamCodingAppSessionChannelSnapshots,
   STREAM_INACTIVITY_TIMEOUT_MS,
@@ -280,6 +281,34 @@ describe("coding app-session answer pages", () => {
       expect.objectContaining({ cache: "no-store" }),
     );
     await expect(getCodingAppSessionToolDetail(request)).rejects.toThrow();
+  });
+
+  it("reads a sent picture by run, message and place, and fails closed on a broken answer", async () => {
+    const picture = {
+      schemaVersion: "1",
+      runId: "run-1",
+      messageId: "message-1",
+      index: 2,
+      mime: "image/png",
+      base64: "iVBORw0KGgo=",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ schemaVersion: "1", picture }))
+      .mockResolvedValueOnce(
+        jsonResponse({ schemaVersion: "1", picture: { ...picture, mime: "image/svg+xml" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const request = { runId: "run-1", messageId: "message-1", index: 2 };
+    await expect(getCodingAppSessionSentPicture(request)).resolves.toEqual({
+      schemaVersion: "1",
+      picture,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/coding-workbench/app-session/channel/sent-picture?runId=run-1&messageId=message-1&index=2",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    await expect(getCodingAppSessionSentPicture(request)).rejects.toThrow();
   });
 });
 

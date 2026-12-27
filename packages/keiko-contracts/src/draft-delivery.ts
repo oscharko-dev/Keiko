@@ -229,6 +229,19 @@ export function isDeliveredDraftDeliveryPhase(phase: string): boolean {
   return reasons.size === 1 && reasons.has("completed");
 }
 
+// A pull request can only be proposed for a pushed branch.
+const PUSHED_PHASES: ReadonlySet<DraftDeliveryPhase> = new Set([
+  "pushed",
+  "pr-proposed",
+  "creating-pr",
+  "draft-created",
+]);
+
+/** Whether the branch of a record in this phase has reached the remote. */
+export function isPushedDraftDeliveryPhase(phase: DraftDeliveryPhase): boolean {
+  return PUSHED_PHASES.has(phase);
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

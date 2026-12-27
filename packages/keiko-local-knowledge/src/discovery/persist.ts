@@ -131,6 +131,13 @@ const SELECT_DOCUMENT_TEXT_WINDOW_SPAN_SQL = [
   "ORDER BY window_index ASC LIMIT 1",
 ].join(" ");
 
+const SELECT_DOCUMENT_TEXT_WINDOWS_IN_RANGE_SQL = [
+  "SELECT normalized_text, character_start AS character_start",
+  "FROM document_text_windows",
+  "WHERE capsule_id = :c AND document_id = :d AND character_end > :from AND character_start < :to",
+  "ORDER BY window_index ASC",
+].join(" ");
+
 // Encrypted-store span read: SQLite SUBSTR cannot slice a sealed envelope, so the encrypted path
 // fetches the one bounded window that contains the span (with its character_start), decrypts that
 // single window, and slices in JS. Returns the whole sealed window text so the caller decrypts once.
@@ -420,6 +427,43 @@ export function readDocumentTextSpan(
   return undefined;
 }
 
+export interface DocumentTextRange {
+  readonly text: string;
+  /** The document offset `text` starts at. */
+  readonly from: number;
+}
+
+/**
+ * The stored text from `from` to `to`, joined across the windows of a progressively extracted
+ * document. Offsets count as the extraction counted them, in string units.
+ */
+export function readDocumentTextRange(
+  db: DatabaseSync,
+  cipher: StoreContentCipher,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  from: number,
+  to: number,
+): DocumentTextRange | undefined {
+  const key = { c: String(capsuleId), d: String(documentId) };
+  const windows = db
+    .prepare(SELECT_DOCUMENT_TEXT_WINDOWS_IN_RANGE_SQL)
+    .all({ ...key, from, to }) as unknown as readonly WindowFullRow[];
+  const first = windows[0];
+  if (first !== undefined) {
+    const text = windows
+      .map((row) => {
+        const start = row.character_start;
+        return cipher.openText(row.normalized_text).slice(Math.max(0, from - start), to - start);
+      })
+      .join("");
+    return { text, from: Math.max(from, first.character_start) };
+  }
+  const single = statements(db).selectDocumentText.get(key) as DocumentTextRow | undefined;
+  if (single === undefined) return undefined;
+  return { text: cipher.openText(single.normalized_text).slice(from, to), from };
+}
+
 export interface PersistedSourceDocumentRow {
   readonly id: DocumentId;
   readonly document_path: string;
@@ -673,6 +717,29 @@ export function insertDiagnosticRow(
     page_number: params.diagnostic.pageNumber ?? null,
     created_at: params.createdAt,
   });
+}
+
+interface PageDiagnosticRow {
+  readonly severity: ParserDiagnostic["severity"];
+  readonly code: string;
+  readonly message: string;
+  readonly page_number: number;
+}
+
+/** What earlier runs reported about single pages of the document, in page order. */
+export function selectPageDiagnostics(
+  db: DatabaseSync,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+): readonly ParserDiagnostic[] {
+  const rows = db
+    .prepare(
+      "SELECT severity, code, message, page_number FROM parser_diagnostics " +
+        "WHERE capsule_id = :c AND document_id = :d AND page_number IS NOT NULL " +
+        "ORDER BY page_number ASC, id ASC",
+    )
+    .all({ c: capsuleId, d: documentId }) as unknown as readonly PageDiagnosticRow[];
+  return rows.map(({ page_number: pageNumber, ...row }) => ({ ...row, documentId, pageNumber }));
 }
 
 // Capsule-level diagnostics (document_id NULL) carry walk-scoped warnings such as the

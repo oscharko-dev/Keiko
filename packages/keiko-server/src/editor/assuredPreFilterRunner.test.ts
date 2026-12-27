@@ -174,8 +174,8 @@ describe("isolationProven", () => {
       return Promise.resolve(calls > 1);
     });
 
-    const first = await mod.isolationProven("/disposable/root", prove);
-    const second = await mod.isolationProven("/disposable/root", prove);
+    const first = await mod.isolationProven("/disposable/root", prove, "seatbelt");
+    const second = await mod.isolationProven("/disposable/root", prove, "seatbelt");
 
     expect(first).toBe(false);
     expect(second).toBe(true);
@@ -186,12 +186,24 @@ describe("isolationProven", () => {
     const mod = await freshModule();
     const prove = vi.fn((): Promise<boolean> => Promise.resolve(true));
 
-    const first = await mod.isolationProven("/disposable/root", prove);
-    const second = await mod.isolationProven("/disposable/root", prove);
-    const third = await mod.isolationProven("/disposable/root", prove);
+    const first = await mod.isolationProven("/disposable/root", prove, "seatbelt");
+    const second = await mod.isolationProven("/disposable/root", prove, "seatbelt");
+    const third = await mod.isolationProven("/disposable/root", prove, "seatbelt");
 
     expect([first, second, third]).toStrictEqual([true, true, true]);
     expect(prove).toHaveBeenCalledTimes(1);
+  });
+
+  it("proves the next backend on its own when the host's backend changed (#4947)", async () => {
+    const mod = await freshModule();
+    const prove = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+
+    expect(await mod.isolationProven("/disposable/root", prove, "container-docker")).toBe(true);
+    expect(await mod.isolationProven("/disposable/root", prove, "seatbelt")).toBe(false);
+    expect(prove).toHaveBeenCalledTimes(2);
   });
 
   it("shares one in-flight probe across concurrent callers instead of starting a duplicate", async () => {
@@ -204,8 +216,8 @@ describe("isolationProven", () => {
         }),
     );
 
-    const first = mod.isolationProven("/disposable/root", prove);
-    const second = mod.isolationProven("/disposable/root", prove);
+    const first = mod.isolationProven("/disposable/root", prove, "seatbelt");
+    const second = mod.isolationProven("/disposable/root", prove, "seatbelt");
     expect(prove).toHaveBeenCalledTimes(1);
     resolveProbe?.(true);
 
@@ -273,7 +285,20 @@ describe("copyIntoDisposableRoot", () => {
   // behind one. Before the fix Node's `cpSync` re-created a nested junction as a symbolic link to the
   // outside target (EPERM without the privilege, so the run failed; with it, or on Linux, a link out
   // of the sandbox root), and its native path copies a junction's target files in as ordinary ones.
-  it("skips a nested directory link so no outside content reaches the disposable root", () => {
+  it("ends a cancelled copy", async () => {
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-assured-workspace-")));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-assured-root-")));
+    try {
+      await expect(
+        copyIntoDisposableRoot(workspace, root, "assured-copy-000002", AbortSignal.abort()),
+      ).rejects.toMatchObject({ name: "CommandCancelledError" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("skips a nested directory link so no outside content reaches the disposable root", async () => {
     const workspace = realpathSync(mkdtempSync(join(tmpdir(), "keiko-assured-workspace-")));
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "keiko-assured-outside-")));
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-assured-root-")));
@@ -286,9 +311,10 @@ describe("copyIntoDisposableRoot", () => {
       symlinkSync(outside, join(workspace, "src", "nested", "outside-link"), DIRECTORY_LINK_TYPE);
 
       // The workspace root, src, src/index.ts and src/nested are copied; the link is skipped.
-      expect(copyIntoDisposableRoot(workspace, root, "assured-copy-000001")).toEqual({
+      expect(await copyIntoDisposableRoot(workspace, root, "assured-copy-000001")).toEqual({
         copiedEntryCount: 4,
         skippedLinkCount: 1,
+        vanishedEntryCount: 0,
       });
 
       expect(readFileSync(join(root, "src", "index.ts"), "utf8")).toBe("export const x = 1;\n");
@@ -308,6 +334,7 @@ describe("copyIntoDisposableRoot", () => {
         outcome: "copied",
         copiedEntryCount: 4,
         skippedLinkCount: 1,
+        vanishedEntryCount: 0,
       });
       expect(lines[0]).not.toContain("outside-link");
       expect(lines[0]).not.toContain("keiko-assured");

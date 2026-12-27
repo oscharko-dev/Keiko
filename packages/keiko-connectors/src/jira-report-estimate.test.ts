@@ -62,6 +62,15 @@ interface Options {
   readonly withheldFields?: readonly string[];
   /** Hits at or after this issue number are the ones that withhold it (default: every hit). */
   readonly withheldFromIssue?: number;
+  readonly sprints?: readonly Readonly<Record<string, unknown>>[];
+  readonly hoursPerDay?: number;
+  readonly boardConfigurationStatus?: number;
+  /** While it names an HTTP status, every delivery probe attempt answers with it. */
+  readonly probeStatus?: () => number | undefined;
+  /** The clock of the tool, told what has been requested so far (default: it stands still). */
+  readonly now?: (requests: readonly string[]) => number;
+  /** Every delivery probe answers 200 with this body instead of a search page. */
+  readonly probeBody?: Readonly<Record<string, unknown>>;
 }
 const TYPE_ID: Readonly<Record<string, string>> = {
   Epic: "10",
@@ -77,6 +86,23 @@ function boardPage(url: URL, options: Options): AtlassianHttpBodyResult {
   const values = boards.slice(startAt, startAt + (options.pageSize ?? 50));
   return response({ startAt, isLast: startAt + values.length === boards.length, values });
 }
+async function probeAnswer(
+  base: AtlassianHttpBodyPort,
+  request: Parameters<AtlassianHttpBodyPort>[0],
+  options: Options,
+): Promise<AtlassianHttpBodyResult> {
+  const status = options.probeStatus?.();
+  if (status !== undefined) return { ...response({}), status };
+  if (options.probeBody !== undefined) return response(options.probeBody);
+  const project = /^project = "([A-Z]+)"/u.exec(
+    new URL(request.url).searchParams.get("jql") ?? "",
+  )?.[1];
+  const url = new URL(request.url);
+  url.searchParams.set("maxResults", "1000");
+  url.searchParams.set("fields", `issuetype,${POINTS}`);
+  const answer = await base({ ...request, url: url.href });
+  return holdingPoints(rewritten(url, answer, options), project);
+}
 function transport(
   base: AtlassianHttpBodyPort,
   options: Options,
@@ -87,7 +113,13 @@ function transport(
     const url = new URL(request.url);
     if (url.pathname.endsWith("/agile/1.0/board")) return boardPage(url, options);
     const board = /\/board\/(\d+)\/configuration$/u.exec(url.pathname)?.[1];
-    if (board !== undefined) return response(options.configurations?.[board] ?? CONFIG);
+    if (board !== undefined)
+      return {
+        ...response(options.configurations?.[board] ?? CONFIG),
+        status: options.boardConfigurationStatus ?? 200,
+      };
+    if (url.searchParams.get("jql")?.includes("is not EMPTY") === true)
+      return probeAnswer(base, request, options);
     return rewritten(url, await base(request), options);
   };
 }
@@ -163,6 +195,22 @@ function searchOf(
   }
   return response(body);
 }
+/** Jira's `is not EMPTY` returns only issues that hold a value in the field. */
+function holdingPoints(
+  answer: AtlassianHttpBodyResult,
+  project: string | undefined,
+): AtlassianHttpBodyResult {
+  if (answer.kind !== "response") return answer;
+  const body = JSON.parse(answer.bodyText) as {
+    issues: { key: string; fields: Record<string, unknown> }[];
+  };
+  const issues = body.issues.filter(
+    (issue) =>
+      typeof issue.fields[POINTS] === "number" &&
+      (project === undefined || issue.key.startsWith(`${project}-`)),
+  );
+  return response({ ...body, issues: issues.slice(0, 1), total: issues.length });
+}
 interface ReportRun {
   readonly result: ManagedMcpToolResult;
   readonly report: Record<string, unknown>;
@@ -183,6 +231,8 @@ async function run(
         ...issue,
         ...(points[index] === undefined ? {} : { points: points[index] }),
       })),
+    ...(options.sprints === undefined ? {} : { sprints: options.sprints }),
+    ...(options.hoursPerDay === undefined ? {} : { hoursPerDay: options.hoursPerDay }),
   });
   const store = createJiraReportStore({ now: () => NOW });
   const activity: JiraReportActivity[] = [];
@@ -192,7 +242,7 @@ async function run(
     executeJiraReportTool(input, CONTEXT, connection, {
       store,
       owner: () => "chat-1",
-      now: () => NOW,
+      now: () => options.now?.(requests) ?? NOW,
       sleep: () => Promise.resolve(),
       activity: (item) => activity.push(item),
     });
@@ -340,7 +390,7 @@ describe("project estimate discovery (#4321 C4)", () => {
     async (board) => {
       const h = await run({ boards: [board], screenFields: [] });
       expect(h.report.scope).toMatchObject({ estimateUnavailableReason: "metadata-unavailable" });
-      expect(h.requests.some((request) => request.endsWith("/configuration"))).toBe(false);
+      expect(h.requests.some((request) => /board\/.*\/configuration/u.test(request))).toBe(false);
       expect(record(record(h.report.progress).project).estimate).toBeNull();
     },
   );
@@ -556,6 +606,19 @@ describe("an issue type that does not carry the estimate field (#4356)", () => {
     expect(figuresOf(h).types).toEqual(expected.types);
   });
 
+  // Jira lists a field on a create screen only when somebody put it there, but omits it from every
+  // hit of a type outside the field's context: by default Story Points on a Bug or Task.
+  it.each([
+    ["a project report", { projectKey: "REP", estimateFieldId: POINTS }],
+    ["a report without a project scope", { jql: "project = REP", estimateFieldId: POINTS }],
+  ])("reads %s past a type without the field when no create screen lists it", async (_, args) => {
+    const h = await run({ issues, withoutEstimateTypes: [BUG], screenFields: [] }, args);
+    expect(h.report.completeness).toMatchObject({ complete: true, issuesRead: 250 });
+    const expected = readback(issues, new Set([EPIC, "11", SUBTASK]));
+    expect(record(record(h.report.progress).project).estimate).toEqual(expected.estimate);
+    expect(figuresOf(h).types).toEqual(expected.types);
+  });
+
   it("stays incomplete when a type that carries the field has it withheld", async () => {
     const h = await run({ issues, withheldEstimateTypes: ["11"] });
     expect(h.result.data.status).toBe("incomplete");
@@ -616,9 +679,174 @@ describe("an issue type that does not carry the estimate field (#4356)", () => {
     expect(stories).toMatchObject({ total: 2, unestimated: 1 });
   });
 
-  it("never exempts a field the screens do not list at all", async () => {
+  it("reads on in a project nobody has estimated yet: the other hits show the field", async () => {
     const h = await run(
-      { issues, withoutEstimateTypes: WITHOUT, screenFields: [] },
+      {
+        issues: issues.map(({ points: _unused, ...issue }) => issue),
+        withoutEstimateTypes: [BUG],
+        screenFields: [],
+      },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    expect(h.report.completeness).toMatchObject({ complete: true, issuesRead: issues.length });
+  });
+
+  // Only types without the field fill the first pages: no hit can show that Jira delivers it.
+  const estimated = issues.find((issue) => issue.type === "Story" && issue.points !== undefined);
+  const bug = issues.find((issue) => issue.type === "Bug");
+  if (estimated === undefined || bug === undefined) throw new Error("The fixture has no sample");
+  const bugsFirst = [
+    ...Array.from({ length: 300 }, (_, index) => ({ ...bug, key: `REP-${String(index + 1)}` })),
+    { ...estimated, key: "REP-301" },
+  ];
+  const probes = (h: ReportRun): readonly string[] =>
+    h.requests
+      .map((line) => new URL(line.slice(line.indexOf(" ") + 1)))
+      .flatMap((url) => url.searchParams.get("jql") ?? [])
+      .filter((jql) => jql.includes("is not EMPTY"));
+  const BUGS_FIRST = { issues: bugsFirst, withoutEstimateTypes: [BUG], screenFields: [] };
+
+  it.each([
+    ["a project report", { projectKey: "REP", estimateFieldId: POINTS }],
+    ["a report without a project scope", { jql: "project = REP", estimateFieldId: POINTS }],
+  ])("asks once, within the omitting issue's project, in %s", async (_, args) => {
+    const h = await run(BUGS_FIRST, args);
+    expect(h.report.completeness).toMatchObject({ complete: true, issuesRead: 301 });
+    expect(probes(h)).toEqual(['project = "REP" AND (cf[10200] is not EMPTY) ORDER BY key ASC']);
+  });
+
+  it("asks again after a passing probe failure and never calls it a refusal", async () => {
+    let status: number | undefined = 503;
+    const h = await run(
+      { ...BUGS_FIRST, probeStatus: () => status },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    expect(h.activity[0]).toMatchObject({ estimateProbeCount: 1 });
+    expect(h.result.data).toMatchObject({ status: "reading", lastFailure: "unavailable" });
+    status = undefined;
+    const second = reportOf(await h.call({ reportId: idOf(h.result) }));
+    expect(second.completeness).toMatchObject({ complete: true, issuesRead: 301 });
+    expect(h.activity.at(-1)).toMatchObject({ estimateProbeCount: 2, status: "complete" });
+  });
+
+  it("ends with the probe's own cause when it keeps failing", async () => {
+    const h = await run(
+      { ...BUGS_FIRST, probeStatus: () => 503 },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    await h.call({ reportId: idOf(h.result) });
+    const last = reportOf(await h.call({ reportId: idOf(h.result) }));
+    expect(last.completeness).toMatchObject({
+      complete: false,
+      reason: "read-failed",
+      failure: "unavailable",
+    });
+    expect(h.activity.at(-1)).toMatchObject({ status: "incomplete", failure: "unavailable" });
+  });
+
+  it("ends at once on a probe Jira will never answer, with the total it knows", async () => {
+    const h = await run(
+      { ...BUGS_FIRST, probeStatus: () => 401 },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    expect(reportOf(h.result).completeness).toMatchObject({
+      complete: false,
+      failure: "auth",
+      issuesTotal: 301,
+    });
+    expect(h.activity[0]).toMatchObject({ estimateProbeCount: 1, failure: "auth" });
+  });
+
+  it.each([
+    ["no issues list", {}],
+    ["an error body", { errorMessages: ["x"] }],
+  ])("never reads a probe answer with %s as a refusal", async (_, probeBody) => {
+    const h = await run(
+      { ...BUGS_FIRST, probeBody },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    expect(reportOf(h.result).completeness).toMatchObject({
+      complete: false,
+      failure: "malformed-payload",
+    });
+  });
+
+  it("calls a field Jira refuses to search a permission gap, asked once", async () => {
+    const h = await run(
+      { ...BUGS_FIRST, probeStatus: () => 400 },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    expect(reportOf(h.result).completeness).toMatchObject({
+      complete: false,
+      reason: "read-failed",
+      failure: "permission",
+    });
+    expect(h.activity[0]).toMatchObject({ estimateProbeCount: 1 });
+  });
+
+  it("keeps a type incomplete once it omits a field it carried before", async () => {
+    const stories = Array.from({ length: 250 }, (_, index) => ({
+      ...estimated,
+      key: `REP-${String(index + 1)}`,
+    }));
+    const h = await run(
+      {
+        issues: stories,
+        screenFields: [],
+        withheldEstimateTypes: [TYPE_ID.Story ?? ""],
+        withheldFromIssue: 150,
+      },
+      { projectKey: "REP", estimateFieldId: POINTS },
+    );
+    expect(h.report.completeness).toMatchObject({ complete: false, failure: "permission" });
+  });
+
+  it("never lets a carrying hit vouch for the native time estimate", async () => {
+    const h = await run(
+      { issues: [estimated, bug], withoutEstimateTypes: [BUG], screenFields: [] },
+      { jql: "project = REP", estimateFieldId: "timeoriginalestimate" },
+    );
+    expect(h.report.completeness).toMatchObject({ complete: false, failure: "permission" });
+  });
+
+  it("starts no further probe once the slice is over and a hit has been kept", async () => {
+    const projects = ["AAA", "BBB", "CCC"];
+    const bugs = projects.map((project) => ({ ...bug, key: `${project}-1` }));
+    const filler = Array.from({ length: 97 }, (_, index) => ({
+      ...estimated,
+      key: `ZZZ-${String(index + 1)}`,
+    }));
+    const carriers = projects.map((project) => ({ ...estimated, key: `${project}-2` }));
+    const searches = (lines: readonly string[]): number =>
+      lines.filter((line) => line.includes("/search?") && !line.includes("EMPTY")).length;
+    const h = await run(
+      {
+        issues: [...bugs, ...filler, ...carriers],
+        withoutEstimateTypes: [BUG],
+        screenFields: [],
+        now: (lines) => NOW + searches(lines) * 60_000,
+      },
+      { jql: "project in (AAA, BBB, CCC, ZZZ)", estimateFieldId: POINTS },
+    );
+    expect(h.activity[0]).toMatchObject({ estimateProbeCount: 1, issuesRead: 1 });
+  });
+
+  it("asks each project for itself", async () => {
+    const h = await run(
+      {
+        issues: [estimated, { ...bug, key: "REP-302" }, { ...bug, key: "OTH-303" }],
+        withoutEstimateTypes: [BUG],
+        screenFields: [],
+      },
+      { jql: "project in (REP, OTH)", estimateFieldId: POINTS },
+    );
+    expect(h.report.completeness).toMatchObject({ complete: false, failure: "permission" });
+    expect(probes(h)).toEqual(['project = "OTH" AND (cf[10200] is not EMPTY) ORDER BY key ASC']);
+  });
+
+  it("stays incomplete when no screen lists the field and no hit carries it", async () => {
+    const h = await run(
+      { issues, withoutEstimateTypes: ["10", "11", "12", "13"], screenFields: [] },
       { projectKey: "REP", estimateFieldId: POINTS },
     );
     expect(h.result.data.status).toBe("incomplete");
@@ -773,7 +1001,7 @@ describe("the estimate figure never says zero while another estimate field holds
     expect(figures(h)).toContain(
       'The configured estimation field "Story Points" holds no value on any issue in this scope, so "Original time estimate (timeoriginalestimate)" is used instead; per-type estimate applicability is not evaluated for "Original time estimate (timeoriginalestimate)".',
     );
-    expect(figures(h)).toContain("Estimate in hours (total;done;remaining):");
+    expect(figures(h)).toContain("Estimate in hours (total;done;open):");
     expect(h.activity.at(-1)).toMatchObject({ estimateSource: "time-tracking-fallback" });
     expect(JSON.stringify(h.activity)).not.toMatch(/Story Points|customfield_|timeoriginal/u);
     expect(JSON.stringify(h.stored && exportJiraReport(h.stored, "markdown").content)).toContain(
@@ -964,5 +1192,76 @@ describe("the estimate figure never says zero while another estimate field holds
     expect(jiraReportCommentText(h.stored)).toContain(
       '"Original time estimate timeoriginalestimate"',
     );
+  });
+});
+
+// The board counts Story Points that nobody filled: the report states time tracking instead, and
+// the sprint history has to state the same field, not the empty one.
+describe("the sprint history of a report that uses the other estimate field", () => {
+  it("states the sprints in that field, as it was at their start and end", async () => {
+    const [first] = syntheticProject(1);
+    if (first === undefined) throw new Error("The fixture has no issue");
+    const { points: _points, ...base } = first;
+    const h = await run(
+      {
+        issues: [
+          {
+            ...base,
+            seconds: 43_200,
+            category: "done",
+            sprintIds: [1],
+            created: "2026-01-02T09:00:00.000+0000",
+            history: [
+              {
+                created: "2026-01-09T10:00:00.000+0000",
+                items: [{ field: "timeoriginalestimate", from: "14400", to: "43200" }],
+              },
+              {
+                created: "2026-01-10T10:00:00.000+0000",
+                items: [{ field: "status", from: "1", to: "5" }],
+              },
+            ],
+          },
+        ],
+        sprints: [
+          {
+            id: 1,
+            name: "Sprint 1",
+            state: "closed",
+            startDate: "2026-01-05T08:00:00.000+0000",
+            endDate: "2026-01-16T17:00:00.000+0000",
+            completeDate: "2026-01-16T17:00:00.000+0000",
+          },
+        ],
+        hoursPerDay: 8,
+      },
+      { projectKey: "REP", sprintBoardId: 7 },
+    );
+    expect(h.report.figures).toContain("Sprint 1;closed;2026-01-05;2026-01-16;1;0;1;0;0;0.5;1.5;0");
+  });
+});
+
+describe("a sprint history that names only its board", () => {
+  const SPRINT = {
+    id: 1,
+    name: "Sprint 1",
+    state: "closed",
+    startDate: "2026-01-05T08:00:00.000+0000",
+    endDate: "2026-01-16T17:00:00.000+0000",
+    completeDate: "2026-01-16T17:00:00.000+0000",
+  };
+
+  it("estimates in the field that board is configured with", async () => {
+    const h = await run({ sprints: [SPRINT] }, { sprintBoardId: 7 });
+    expect(record(h.report.scope)).toMatchObject({
+      estimateFieldId: POINTS,
+      estimateSource: "board-configuration",
+    });
+    expect(h.requests.some((request) => request.includes("/board/7/configuration"))).toBe(true);
+  });
+
+  it("states no estimate, not another field, when that board cannot be read", async () => {
+    const h = await run({ sprints: [SPRINT], boardConfigurationStatus: 500 }, { sprintBoardId: 7 });
+    expect(record(h.report.scope)).toMatchObject({ estimateUnit: "unavailable" });
   });
 });

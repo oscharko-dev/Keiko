@@ -14,7 +14,9 @@ import {
   resetModelRequestCache,
   runGatewayReadiness,
 } from "@/lib/api";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { LOCALE_LABELS, useLocale, useSetLocale } from "@/lib/i18n";
+import { isNetworkFailureMessage } from "@/lib/network-failure";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { DynamicChunkLoadFailure } from "../../DynamicChunkLoadFailure";
@@ -23,13 +25,12 @@ import { EditorSettingsPanel } from "./EditorSettingsPanel";
 import { ManagedLanguageSettings } from "./ManagedLanguageSettings";
 import { AutonomySettings } from "./AutonomySettings";
 import { BrowserApprovalSettings } from "../../browser/BrowserApprovalSettings";
-import { OPEN_EDITOR_SETTINGS_EVENT } from "./settingsPanelEvents";
 import type { ModelCapability, SafeGatewayConfig, VoicePersona } from "@/lib/types";
 import { describeVoiceProviderAvailability } from "@/lib/types";
 import { Icons } from "../../Icons";
 
 import KeikoSelect from "../../KeikoSelect";
-import { personaLabel } from "../../VoiceDialogMode";
+import { PERSONA_KEYS } from "../../VoiceDialogMode";
 import {
   readVoicePersonaPreference,
   VOICE_PERSONA_CHANGED_EVENT,
@@ -178,6 +179,22 @@ function invalidateServerReadinessObservations(
   );
 }
 
+// A refusal states its reason ("the check is still running"), and that is what the person acts on.
+// Anything else, a lost answer for one, leaves open whether the model was deactivated.
+function deactivationFailure(
+  error: unknown,
+  t: I18nTranslate,
+): { readonly message: string; readonly deactivationFailed: { readonly title: string } } {
+  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const title = refused
+    ? t("settings.models.deactivateRefused")
+    : t("settings.models.deactivateUnconfirmed");
+  return {
+    message: refused ? error.message : t("settings.models.deactivateFailed"),
+    deactivationFailed: { title },
+  };
+}
+
 function isRecordFailure(error: unknown): boolean {
   return (
     typeof error === "object" && error !== null && "code" in error && error.code === "RECORD_FAILED"
@@ -193,6 +210,7 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
   const locale = useLocale();
   const setLocale = useSetLocale();
   const t = useTranslate();
+  const tUi = useOptionalWidgetTranslate();
   const voicePersonaOptions = useMemo(
     () => (voicePersonas.length > 0 ? voicePersonas : VOICE_PERSONAS),
     [voicePersonas],
@@ -224,10 +242,18 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
         applyStoredPreference();
       }
     };
-    window.addEventListener(VOICE_PERSONA_CHANGED_EVENT, applyStoredPreference);
+    // The announced voice wins over storage, which may have refused the write.
+    const applyAnnounced = (event: Event): void => {
+      const announced = voicePersonaOptions.find(
+        (persona) => persona === (event as CustomEvent<unknown>).detail,
+      );
+      if (announced === undefined) applyStoredPreference();
+      else setVoicePersona(announced);
+    };
+    window.addEventListener(VOICE_PERSONA_CHANGED_EVENT, applyAnnounced);
     window.addEventListener("storage", applyStoragePreference);
     return (): void => {
-      window.removeEventListener(VOICE_PERSONA_CHANGED_EVENT, applyStoredPreference);
+      window.removeEventListener(VOICE_PERSONA_CHANGED_EVENT, applyAnnounced);
       window.removeEventListener("storage", applyStoragePreference);
     };
   }, [voicePersonaOptions]);
@@ -236,7 +262,7 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
     {
       options: voicePersonaOptions.map((persona) => ({
         value: persona,
-        label: personaLabel(persona),
+        label: tUi(PERSONA_KEYS[persona]),
       })),
     },
   ];
@@ -598,6 +624,9 @@ function GeneralPrefs({ voicePersonas, openUpdatesWindow }: GeneralPrefsProps): 
 
 type Tab = "mcp" | "models" | "general" | "editor" | "languages" | "debugging" | "security";
 
+/** The tabs another window may open Settings on. */
+export type SettingsInitialTab = Extract<Tab, "mcp" | "models" | "editor">;
+
 // uiux-fix C287: raw transport strings ("HTTP 500", "Failed to fetch") are
 // codes, not explanations — map them to a human-readable message. Messages
 // from the BFF error envelope (anything else) pass through unchanged.
@@ -605,15 +634,11 @@ function describeSettingsLoadError(error: unknown, t: I18nTranslate): string {
   const fallback = t("settings.models.loadError");
   if (!(error instanceof Error)) return fallback;
   const message = error.message.trim();
-  if (message.length === 0 || /^HTTP \d+$/u.test(message)) return fallback;
+  if (message.length === 0) return fallback;
+  // The backend answered, only without an explanation of its own: saying it did not is untrue.
+  if (/^HTTP \d+$/u.test(message)) return t("settings.models.loadErrorAnswered");
   // Browser-native fetch failure strings (Chrome / Safari / Firefox).
-  if (
-    message === "Failed to fetch" ||
-    message === "Load failed" ||
-    message === "NetworkError when attempting to fetch a resource."
-  ) {
-    return fallback;
-  }
+  if (isNetworkFailureMessage(message)) return fallback;
   return message;
 }
 
@@ -638,6 +663,7 @@ interface SettingsLoadHandlers {
   readonly applyConfig: (config: SafeGatewayConfig | null, present: boolean) => void;
   readonly setModels: (models: readonly ModelCapability[]) => void;
   readonly setEmbeddingModelId: (modelId: string | undefined) => void;
+  readonly setNewChatModelId: (modelId: string | undefined) => void;
   readonly setModelError: (message: string | undefined) => void;
   readonly setLoadingModels: (loading: boolean) => void;
   readonly isCancelled: () => boolean;
@@ -654,8 +680,12 @@ async function loadSettingsData(handlers: SettingsLoadHandlers, t: I18nTranslate
     handlers.applyConfig(configPayload.config, configPayload.configPresent);
     handlers.setModels(modelPayload.models);
     handlers.setEmbeddingModelId(modelPayload.embeddingModelId);
+    handlers.setNewChatModelId(modelPayload.newChatModelId);
   } catch (error) {
     if (handlers.isCancelled()) return;
+    // Which search model is in use belongs to the answer that did not come.
+    handlers.setEmbeddingModelId(undefined);
+    handlers.setNewChatModelId(undefined);
     handlers.setModelError(describeSettingsLoadError(error, t));
   } finally {
     if (!handlers.isCancelled()) handlers.setLoadingModels(false);
@@ -704,7 +734,7 @@ export function SettingsPanel({
 }: {
   readonly openUpdatesWindow?: (() => void) | undefined;
   readonly openWorkspaceTrust?: (() => void) | undefined;
-  readonly initialTab?: "mcp" | "models" | undefined;
+  readonly initialTab?: SettingsInitialTab | undefined;
   readonly onInitialTabHandled?: (() => void) | undefined;
   readonly root?: string | undefined;
 } = {}): ReactNode {
@@ -719,6 +749,7 @@ export function SettingsPanel({
   }, [initialTab, onInitialTabHandled]);
   const [models, setModels] = useState<readonly ModelCapability[]>([]);
   const [embeddingModelId, setEmbeddingModelId] = useState<string | undefined>();
+  const [newChatModelId, setNewChatModelId] = useState<string | undefined>();
   const [config, setConfig] = useState<SafeGatewayConfig | null>(null);
   const [configPresent, setConfigPresent] = useState(false);
   const [loadingModels, setLoadingModels] = useState(true);
@@ -748,16 +779,6 @@ export function SettingsPanel({
       setPendingSetupRequest(true);
     };
     return bindGatewaySetupRequestListener(claim);
-  }, []);
-
-  useEffect(() => {
-    const onOpenEditorSettings = (): void => {
-      setTab("editor");
-    };
-    window.addEventListener(OPEN_EDITOR_SETTINGS_EVENT, onOpenEditorSettings);
-    return (): void => {
-      window.removeEventListener(OPEN_EDITOR_SETTINGS_EVENT, onOpenEditorSettings);
-    };
   }, []);
 
   // Issue #1399: open the dialog only once config has RESOLVED (loaded without error) so
@@ -800,6 +821,7 @@ export function SettingsPanel({
         applyConfig,
         setModels,
         setEmbeddingModelId,
+        setNewChatModelId,
         setModelError,
         setLoadingModels,
         isCancelled: () => cancelled,
@@ -827,13 +849,18 @@ export function SettingsPanel({
   }, [advanceConfigGeneration]);
 
   useEffect(() => {
+    // A model picked in a Chat, an answered turn, or a new Chat with a picked model changes the
+    // default a new Chat starts with. This window hears of its own Chats as an upsert (`notifyChatUpsert`); a change made in
+    // another window shows with the next load.
     const onModelReadinessUpdated = (): void => {
       resetModelRequestCache();
       setReloadTick((tick) => tick + 1);
     };
     window.addEventListener(GATEWAY_MODEL_READINESS_UPDATED_EVENT, onModelReadinessUpdated);
+    window.addEventListener("keiko:chat-upsert", onModelReadinessUpdated);
     return (): void => {
       window.removeEventListener(GATEWAY_MODEL_READINESS_UPDATED_EVENT, onModelReadinessUpdated);
+      window.removeEventListener("keiko:chat-upsert", onModelReadinessUpdated);
     };
   }, []);
 
@@ -858,8 +885,11 @@ export function SettingsPanel({
       setReadinessLedger((ledger) =>
         recordReadinessRun(ledger, generation, modelId, {
           status: "error",
-          message: readinessErrorMessage(error, t),
-          ...(recordFailed ? { deactivationPending: true as const } : {}),
+          ...(recordFailed
+            ? { message: readinessErrorMessage(error, t), deactivationPending: true as const }
+            : {
+                ...deactivationFailure(error, t),
+              }),
         }),
       );
       if (recordFailed) notifyGatewayModelReadinessUpdated();
@@ -909,6 +939,7 @@ export function SettingsPanel({
             gatewayConfigured={gatewayConfigured}
             models={models}
             embeddingModelId={embeddingModelId}
+            newChatModelId={newChatModelId}
             modelError={modelError}
             loadingModels={loadingModels}
             readiness={readiness}

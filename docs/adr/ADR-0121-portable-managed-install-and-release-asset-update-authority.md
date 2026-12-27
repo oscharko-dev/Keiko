@@ -1239,7 +1239,8 @@ to the program folder. A coding run is refused in a folder that contains Keiko's
 (`workspace-unqualified`, #4335), which covers the npm folder package's folder. Keiko's own data
 folders draw the last boundary (owner decision 2026-12-18, #4847): the runtime state directory
 (`KEIKO_STATE_DIR`, else `<launch folder>/.keiko`), the UI data folder (`KEIKO_UI_DATA_DIR`, else
-`~/.keiko`) and a configured `KEIKO_MEMORY_DIR` are never a root, nor is any folder that lies inside
+`~/.keiko`), the folder of the UI database (`--ui-db`; not when it is the home folder or holds it)
+and a configured `KEIKO_MEMORY_DIR` are never a root, nor is any folder that lies inside
 one or holds one (`keiko-data-folder`). The one exception is a folder that holds Keiko's data only
 inside a `.keiko` folder, the default state of `keiko start` in a project (the UI database may sit
 there too): it stays a usable project, while `.keiko` stays on the always-on deny list and, for
@@ -1469,7 +1470,7 @@ the npm folder package is built from the published release.
 
 **Companion prerelease for the npm folder package.** Because the package cannot be a release asset,
 a release owner publishes it afterwards with `.github/workflows/npm-folder-publish.yml`. The
-workflow runs `scripts/testing/qualify-npm-folder-package.mjs` on native hardware (`macos-15`,
+workflow runs `scripts/testing/qualify-npm-folder-package.mjs` on native hardware (`macos-26`,
 `macos-15-intel`, `windows-2025`): it builds the package from the published release with the one
 builder, extracts the ZIP with the platform's tool into a folder whose path holds a space, starts it
 through the real start file and proves the first start installs, health reports exactly the version,

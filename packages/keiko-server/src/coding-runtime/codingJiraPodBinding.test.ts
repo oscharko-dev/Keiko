@@ -61,10 +61,13 @@ describe("the run's Jira server definition", () => {
         .map(([n]) => n),
     ).toEqual(CODING_MUTATIONS);
     expect(CODING_JIRA_TOOL_RISKS).not.toHaveProperty(["jira.draft"]);
+    // Without jira.draft nothing can create what a stage saves: the model would be sent to a tool
+    // the run does not have.
+    expect(CODING_JIRA_TOOL_RISKS).not.toHaveProperty(["jira.draft-stage"]);
     // A draft batch needs the Chat's Knowledge Pods and turn model (#4173); a run has neither.
     expect(CODING_JIRA_TOOL_RISKS).not.toHaveProperty(["jira.draft-batch"]);
     expect(CODING_READS).not.toContain("jira.draft-batch");
-    expect(CODING_READS).toHaveLength(JIRA_MANAGED_READ_TOOLS.length - 1);
+    expect(CODING_READS).toHaveLength(JIRA_MANAGED_READ_TOOLS.length - 2);
     expect(CODING_JIRA_TOOL_RISKS).not.toHaveProperty(["jira.attach"]);
     expect(CODING_JIRA_TOOL_RISKS).not.toHaveProperty(["jira.delete-attachment"]);
   });

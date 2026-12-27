@@ -149,7 +149,7 @@ own task authority and approval cards. Review and approve an action in the surfa
 
 Tool results and approvals remain part of their conversation or coding task. If a write loses its
 response, check the remote result before starting another action. A Coding Workbench task marked
-**Recovery required** retains that state after reload; Keiko does not automatically retry the
+**Interrupted** retains that state after reload; Keiko does not automatically retry the
 uncertain mutation.
 
 ## Using the UI

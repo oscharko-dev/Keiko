@@ -837,6 +837,32 @@ describe("inspectManagedGitdirIdentityOutcome — I/O failures keep their cause"
     );
   });
 
+  // A build or a watcher writing beside the pointer moves only the folder's times. Taken for a verdict,
+  // it marked a healthy worktree damaged and dropped the person's selection of it (#4931).
+  it.each([
+    { label: "worktree .git pointer", path: WORKTREE_POINTER },
+    { label: "admin gitdir backpointer", path: ADMIN_BACKPOINTER },
+  ])("never calls a worktree damaged while files come and go beside the $label", ({ path }) => {
+    const inner = portFor(authenticTree());
+    const read = inner.readFileUtf8WithinRootSameDescriptor;
+    if (read === undefined) throw new Error("fixture port lost its descriptor read");
+    const churn = new WorkspaceDescriptorReadError("directory-membership-changed");
+    const port: WorkspaceFs = {
+      ...inner,
+      readFileUtf8WithinRootSameDescriptor: (canonicalRoot, absolutePath, ...rest) => {
+        if (absolutePath === path) throw churn;
+        return read.call(inner, canonicalRoot, absolutePath, ...rest);
+      },
+    };
+
+    const outcome = inspectManagedGitdirIdentityOutcome(WORKTREE_ROOT, REPOSITORY_ROOT, port);
+
+    expect(outcome).toEqual({ kind: "failed", cause: churn });
+    expect(() => managedIdentityDriftFor(outcome, "persisted-identity")).toThrow(
+      expect.objectContaining({ code: "IDENTITY_PROOF_FAILED", outcome: "retry-required" }),
+    );
+  });
+
   // A partially removed worktree — the tree is still there, its `.git` pointer is gone — is the
   // documented `pointer-stale` case (ADR-0088, ADR-0091), not an I/O failure. Classified `failed`
   // it left every consumer of the refusal paths (provisioning resume/activate, the active read,

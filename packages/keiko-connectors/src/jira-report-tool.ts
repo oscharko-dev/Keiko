@@ -58,7 +58,7 @@ export interface JiraReportActivity {
   readonly reason?: JiraReportIncompleteReason;
   readonly failure?: JiraReportFailureReason;
   readonly refusal?: JiraReportRefusal;
-  readonly scopeKind: "project" | "jql" | "project-jql" | "epic" | "report";
+  readonly scopeKind: "project" | "jql" | "project-jql" | "epic" | "sprint" | "report";
   readonly continued: boolean;
   readonly issuesRead: number;
   readonly issuesTotal?: number;
@@ -70,7 +70,14 @@ export interface JiraReportActivity {
   /** How the parent relation was found; absent until the instance's metadata has been read. */
   readonly hierarchy?: JiraReport["hierarchy"];
   readonly estimateSource?: JiraReportEstimateSource;
+  /** The time tracking setting could not be read, so the figures are in hours. */
+  readonly workingHoursUnread?: true;
+  /** How often Jira was asked whether it delivers the estimate field at all. */
+  readonly estimateProbeCount?: number;
   readonly estimateUnavailableReason?: JiraReportEstimateUnavailableReason;
+  /** A finished sprint history: the sprints stated, and tickets whose history came only in part. */
+  readonly sprintCount?: number;
+  readonly partialHistoryCount?: number;
   /** How many arguments a refused call named wrongly; never their values. */
   readonly invalidArgumentCount?: number;
   /** The section page a call returned: its entries, the section's size, and a byte-fit cut. */
@@ -124,13 +131,20 @@ export function connectionFingerprint(
   );
 }
 function scopeKind(session: JiraReportSession): JiraReportActivity["scopeKind"] {
-  const { projectKey, jql, epicKey } = session.request;
+  const { projectKey, jql, epicKey, sprintBoardId } = session.request;
+  if (sprintBoardId !== undefined) return "sprint";
   if (epicKey !== undefined) return "epic";
   if (projectKey !== undefined && jql !== undefined) return "project-jql";
   return projectKey === undefined ? "jql" : "project";
 }
 function totalOf(session: JiraReportSession): number | undefined {
   return session.report?.completeness.issuesTotal ?? session.total;
+}
+function estimateEvidence(session: JiraReportSession): Partial<JiraReportActivity> {
+  return {
+    ...(session.scope.workingHoursUnread === true ? { workingHoursUnread: true } : {}),
+    ...(session.estimateProbeCount === 0 ? {} : { estimateProbeCount: session.estimateProbeCount }),
+  };
 }
 function optionalActivity(session: JiraReportSession): Partial<JiraReportActivity> {
   const total = totalOf(session);
@@ -144,11 +158,20 @@ function optionalActivity(session: JiraReportSession): Partial<JiraReportActivit
     ...(session.scope.estimateUnavailableReason === undefined
       ? {}
       : { estimateUnavailableReason: session.scope.estimateUnavailableReason }),
+    ...estimateEvidence(session),
   };
 }
 function hierarchyActivity(session: JiraReportSession): Pick<JiraReportActivity, "hierarchy"> {
   if (session.report !== undefined) return { hierarchy: session.report.hierarchy };
   return session.hierarchy === undefined ? {} : { hierarchy: jiraReportHierarchyOf(session) };
+}
+function sprintActivity(
+  session: JiraReportSession,
+): Pick<JiraReportActivity, "sprintCount" | "partialHistoryCount"> {
+  const series = session.report?.sprints;
+  return series === undefined
+    ? {}
+    : { sprintCount: series.sprints.length, partialHistoryCount: series.partialHistories };
 }
 function sessionActivity(
   session: JiraReportSession,
@@ -167,6 +190,7 @@ function sessionActivity(
     ruleIds: compliance?.byRule.map((item) => item.ruleId) ?? [],
     requirementCount: session.request.requirementIds.length,
     ...hierarchyActivity(session),
+    ...sprintActivity(session),
   };
 }
 function refuse<Context extends ManagedMcpInvocationContext>(

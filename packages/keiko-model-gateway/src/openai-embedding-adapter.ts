@@ -2,6 +2,7 @@
 // dependency), mirroring openai-adapter.ts. Surfaces only structural status
 // information; the raw provider body never escapes this module.
 
+import { classifyDispatchError, requestAbortKind } from "./caller-abort.js";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -10,12 +11,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
-import {
-  dispatchGatewayPost,
-  OutboundHttpEgressError,
-  readJsonCapped,
-  type OutboundHttpEgressErrorCode,
-} from "./http.js";
+import { dispatchGatewayPost, readJsonCapped } from "./http.js";
 import {
   logCorrelationId,
   logEndpointHost,
@@ -532,14 +528,6 @@ export type OpenAIEmbeddingErrorKind =
   | "tls-ca-failure"
   | "invalid-response";
 
-const OUTBOUND_EMBEDDING_KINDS: Record<OutboundHttpEgressErrorCode, OpenAIEmbeddingErrorKind> = {
-  PROXY_UNREACHABLE: "proxy-unreachable",
-  PROXY_AUTH_REQUIRED: "proxy-auth-required",
-  PROXY_EGRESS_FAILED: "proxy-egress-failed",
-  PROXY_BLOCKED_BY_POLICY: "proxy-blocked-by-policy",
-  TLS_CA_FAILURE: "tls-ca-failure",
-};
-
 interface ParsedEmbedding {
   readonly embedding: readonly number[];
   readonly model?: string;
@@ -636,26 +624,6 @@ function classifyStatus(status: number): OpenAIEmbeddingErrorKind | null {
   return null;
 }
 
-// Distinguishes our own internal-timeout abort from a caller-driven cancellation. If our
-// internal `timeoutSignal` is aborted, it's a timeout. Otherwise, if the caller's signal is
-// aborted (passed via `callerSignal`), it's a user cancellation. Anything else is a
-// transport error. Without this distinction, callers cannot tell whether their user
-// pressed Cancel or the server hung. #192 Copilot finding.
-function classifyDispatchError(
-  error: unknown,
-  timeoutSignal: AbortSignal,
-  callerSignal: AbortSignal | undefined,
-): OpenAIEmbeddingErrorKind {
-  if (callerSignal?.aborted === true) return "cancelled";
-  if (error instanceof OutboundHttpEgressError) return OUTBOUND_EMBEDDING_KINDS[error.code];
-  if (timeoutSignal.aborted) return "timeout";
-  if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
-  // A bare AbortError without either of our signals being aborted is a transport error
-  // (e.g. the fetch impl tore down its own internal controller). Mapping it to `cancelled`
-  // would misattribute the failure to the caller — #192 Copilot follow-up finding.
-  return "transport";
-}
-
 interface BuiltRequest {
   readonly url: string;
   readonly headers: Record<string, string>;
@@ -742,18 +710,32 @@ function dispatch(
   egress: OutboundHttpEgressConfig | undefined,
   log: ModelGatewayLogSink,
 ): Promise<Response | OpenAIEmbeddingErrorKind> {
-  return dispatchGatewayPost(built, { fetchImpl, egress, log }, classifyDispatchError);
+  return dispatchGatewayPost(built, { fetchImpl, egress, log }, (error) =>
+    classifyDispatchError(error, built.signal, built.callerSignal),
+  );
 }
 
 async function decodeSuccess(
   response: Response,
   request: OpenAIEmbeddingRequest,
+  built: BuiltRequest,
+  minimalShape: boolean,
 ): Promise<OpenAIEmbeddingOutcome> {
   let payload: unknown;
   try {
     payload = await readJsonCapped(response);
   } catch {
-    return { ok: false, kind: "invalid-response" };
+    const kind = requestAbortKind(built);
+    if (kind === undefined) return { ok: false, kind: "invalid-response" };
+    const log = embeddingLog(request);
+    log.write(
+      activityLogEvent(
+        EMBEDDING_REQUEST_FAILED_OPERATION,
+        embeddingEnvelope(log, "warn", undefined, kind),
+        { endpointDigest: embeddingEndpointDigest(request.endpoint), minimalShape },
+      ),
+    );
+    return { ok: false, kind };
   }
   const shape = parseEmbeddingShape(payload);
   if (shape === null) {
@@ -792,7 +774,7 @@ export async function requestOpenAIEmbedding(
   if (!dispatched.ok) {
     return await handleScalarErrorResponse(request, dispatched, log, minimalShape);
   }
-  return decodeSuccess(dispatched, request);
+  return decodeSuccess(dispatched, request, built, minimalShape);
 }
 
 // The error-status rungs of the scalar ladder, split out of `requestOpenAIEmbedding` so both
@@ -940,7 +922,7 @@ async function requestMinimalShapeEmbedding(
       endpointDigest,
     }),
   );
-  return decodeSuccess(dispatched, request);
+  return decodeSuccess(dispatched, request, built, true);
 }
 
 // ─── Array-batch transport (#189 GRD-004) ────────────────────────────────────
@@ -1047,11 +1029,12 @@ function invalidBatchResponse(
     | "item-count-mismatch"
     | "malformed-item"
     | "unfilled-slot",
+  kind: "invalid-response" | "timeout" = "invalid-response",
 ): OpenAIEmbeddingBatchOutcome {
   log.write(
     activityLogEvent(
       EMBEDDING_BATCH_INVALID_RESPONSE_OPERATION,
-      embeddingEnvelope(log, "warn", undefined, "invalid-response"),
+      embeddingEnvelope(log, "warn", undefined, kind),
       {
         endpointDigest: embeddingEndpointDigest(request.endpoint),
         reason,
@@ -1059,19 +1042,24 @@ function invalidBatchResponse(
       },
     ),
   );
-  return { ok: false, kind: "invalid-response" };
+  return { ok: false, kind };
 }
 
 async function decodeBatchSuccess(
   response: Response,
   request: OpenAIEmbeddingBatchRequest,
+  built: BuiltRequest,
+  deadlineAt: number,
 ): Promise<OpenAIEmbeddingBatchOutcome> {
   const log = embeddingLog(request);
   let payload: unknown;
   try {
     payload = await readJsonCapped(response);
   } catch {
-    return invalidBatchResponse(log, request, "body-unreadable");
+    const kind = requestAbortKind(built);
+    if (kind === "cancelled")
+      return degradeToScalarAfterBatchFailure(request, deadlineAt, { ok: false, kind });
+    return invalidBatchResponse(log, request, "body-unreadable", kind);
   }
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     return invalidBatchResponse(log, request, "no-data-array");
@@ -1267,7 +1255,7 @@ async function requestCappedEmbeddingBatch(
   if (!dispatched.ok) {
     return await handleBatchErrorResponse(request, deadlineAt, dispatched, log);
   }
-  return decodeBatchSuccess(dispatched, request);
+  return decodeBatchSuccess(dispatched, request, built, deadlineAt);
 }
 
 // The error-status rungs of the batch ladder, split out of `requestOpenAIEmbeddingBatch` so both
@@ -1338,7 +1326,7 @@ async function requestMinimalShapeEmbeddingBatch(
         { endpointDigest },
       ),
     );
-    return decodeBatchSuccess(dispatched, request);
+    return decodeBatchSuccess(dispatched, request, built, deadlineAt);
   }
   await discardBody(dispatched);
   if (!isStrictGatewayRejection(dispatched.status)) {

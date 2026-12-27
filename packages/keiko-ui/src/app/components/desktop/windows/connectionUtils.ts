@@ -47,17 +47,13 @@ export interface WinSnapshot {
 }
 
 export const CONNECTABLE: Readonly<Partial<Record<WindowType, readonly WindowType[]>>> = {
-  agents: ["files", "terminal", "plugins", "review", "browser", "agents"],
+  agents: ["files", "agents"],
   // Epic #189 Slice 3 M3 — a Chat window can bind to a Connector window via a relationship edge.
-  chat: ["files", "browser", "plugins", "connector", "governedGit"],
+  chat: ["files", "connector", "governedGit"],
   files: ["agents", "chat", "quality", "editor", "promptEnhancer"],
   // Issue #1199 — an Editor can bind to Files for focused file context and to Connector for
   // selected Local Knowledge scope. Completion still posts only to the governed BFF route.
   editor: ["files", "connector"],
-  terminal: ["agents"],
-  plugins: ["agents", "chat"],
-  review: ["agents"],
-  browser: ["agents", "chat"],
   // A Connector window can bind to a Chat window (triggers localKnowledgeScopes binding) or to a
   // Quality Intelligence hub (the selected capsule / capsule-set becomes the Generate source — Epic
   // #710, Issue #718).
@@ -233,12 +229,6 @@ const PAIR_LABEL_RESOLVERS: readonly (readonly [WindowType, PairLabelResolver])[
   ["figmaImage", (_a, _b, t): string => t("connection.usesImage")],
   ["figmaView", (_a, _b, t): string => t("connection.usesView")],
   ["figma", figmaRelLabel],
-  ["terminal", (_a, _b, t): string => t("connection.runsIn")],
-  // Every label must read as a mini-sentence predicate ("Chat uses tools Plugins");
-  // bare "tools" / "linked" carried no relationship meaning (uiux-fix F048, C409).
-  ["plugins", (_a, _b, t): string => t("connection.usesTools")],
-  ["review", (_a, _b, t): string => t("connection.reviews")],
-  ["browser", (_a, _b, t): string => t("connection.browses")],
 ];
 
 function pairRelLabel(
@@ -330,67 +320,6 @@ export function snapMap(vp: SnapRect): Readonly<Record<SnapZone, SnapRect>> {
   };
 }
 
-export interface DefaultLayoutWindow {
-  readonly id: string;
-  readonly type: WindowType;
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
-  readonly z: number;
-  readonly cfg: Record<string, unknown>;
-  readonly max: false;
-  readonly zoom: 1;
-}
-
-// Welle 4: design's three-window default — chat (left ~54%), files (top-right),
-// terminal (bottom-right). Mirrors project/windows.jsx 134-143.
-export function defaultLayout(W: number, H: number): DefaultLayoutWindow[] {
-  const p = 14;
-  const g = 14;
-  const leftW = Math.round((W - p * 2 - g) * 0.54);
-  const rightW = W - p * 2 - g - leftW;
-  const filesH = Math.round((H - p * 2 - g) * 0.52);
-  return [
-    {
-      id: "chat-0",
-      type: "chat",
-      x: p,
-      y: p,
-      w: leftW,
-      h: H - p * 2,
-      z: 3,
-      cfg: {},
-      max: false,
-      zoom: 1,
-    },
-    {
-      id: "files-0",
-      type: "files",
-      x: p + leftW + g,
-      y: p,
-      w: rightW,
-      h: filesH,
-      z: 2,
-      cfg: {},
-      max: false,
-      zoom: 1,
-    },
-    {
-      id: "term-0",
-      type: "terminal",
-      x: p + leftW + g,
-      y: p + filesH + g,
-      w: rightW,
-      h: H - p * 2 - filesH - g,
-      z: 1,
-      cfg: {},
-      max: false,
-      zoom: 1,
-    },
-  ];
-}
-
 // 0.3.0 release audit — the locale-independent answer to "has this chat been named yet?".
 //
 // The chat window's subtitle must repeat a title only when the operator (or the server's
@@ -435,18 +364,11 @@ export function subText(type: WindowType, cfg: Record<string, unknown> | undefin
   switch (type) {
     case "files":
       return configRoot(cfg);
-    case "browser":
-      return cfgString("url");
     case "editor": {
       const file = cfgString("file");
       const root = cfgString("root");
       return file !== null && root !== null ? `${file} — ${root}` : (file ?? root);
     }
-    case "terminal":
-      return cfgString("cwd");
-    case "commands":
-    case "runtime":
-      return cfgString("projectPath");
     case "chat":
       return chatSubText(cfg, cfgString("title"));
     case "figma":

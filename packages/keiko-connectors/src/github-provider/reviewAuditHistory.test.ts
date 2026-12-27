@@ -118,13 +118,22 @@ interface Fixture {
   readonly observed?: GitHubReviewAuditObservation[];
 }
 
+/** A missing file as the transport reports it: GitHub answered for something in the repository. */
+const NO_FILE: GitHubHttpReadResult = {
+  kind: "response",
+  status: 404,
+  headers: new Headers(),
+  body: {},
+  more: false,
+  insideRepository: true,
+};
 /** The template file at one commit: a scripted answer, the fixture's text, or 404. */
 function templateAt(fixture: Fixture, ref: string): GitHubHttpReadResult {
   fixture.reads.push(ref);
   const answer = fixture.answer?.(ref);
   if (answer !== undefined) return answer;
   const text = fixture.templates[ref];
-  return text === undefined ? reply({}, 404) : file(text);
+  return text === undefined ? NO_FILE : file(text);
 }
 
 function auditOf(fixture: Fixture): ReturnType<typeof runAudit> {

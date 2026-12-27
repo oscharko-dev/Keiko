@@ -87,9 +87,22 @@ function publicationRefCommit(runGh, repository, name) {
   return requireCommitSha(result.value.object.sha, "the npm publication reservation");
 }
 
-function confirmPublicationClaim(runGh, repository, gateRefs, holder, commit) {
-  const owner = publicationRefCommit(runGh, repository, holder);
-  const gates = gateRefs.map((name) => publicationRefCommit(runGh, repository, name));
+function readPublicationClaim(runGh, repository, { refs, holder, tag, updatesLatest }) {
+  try {
+    return refs.map((name) => publicationRefCommit(runGh, repository, name));
+  } catch (error) {
+    if (!(error instanceof ReleaseCandidateError)) throw error;
+    const latest = updatesLatest ? "yes" : "no";
+    throw new ReleaseCandidateError(
+      `${error.message} Could not verify attempted holder ${holder} for ${tag} (latest gate requested: ${latest}).`,
+      { cause: error },
+    );
+  }
+}
+
+function confirmPublicationClaim(runGh, repository, claim, commit) {
+  const { holder } = claim;
+  const [owner, ...gates] = readPublicationClaim(runGh, repository, claim);
   if (owner === commit && gates.every((sha) => sha === commit)) return;
   if (owner === undefined && gates.some((sha) => sha !== undefined))
     fail("npm publication is already reserved by another release operation.");
@@ -119,8 +132,10 @@ export function reserveStableNpmPublication({ runGh, repository, tag, commit, up
   if (updatesLatest) gateRefs.push(`${PUBLICATION_REFS}/latest`);
   const holder = `${PUBLICATION_REFS}/owners/${randomUUID()}`;
   const refs = [...gateRefs, holder];
-  if (!updatePublicationRefs(github, repositoryId, refs, ABSENT_REF, commit))
-    confirmPublicationClaim(github, repository, gateRefs, holder, commit);
+  if (!updatePublicationRefs(github, repositoryId, refs, ABSENT_REF, commit)) {
+    const claim = { refs: [holder, ...gateRefs], holder, tag, updatesLatest };
+    confirmPublicationClaim(github, repository, claim, commit);
+  }
   return {
     holder,
     writeTag: (expectedOid) =>
@@ -278,13 +293,19 @@ export function releaseExists(runGh, repository, tag) {
   return release.kind === "found";
 }
 
+/**
+ * True only for npm's exact answer with the version, false only for a failed lookup with npm's own
+ * code for "not found". Everything else, an unexpected answer of a successful lookup included, says
+ * nothing about the version: read as absent, it would skip a check or start a second publish.
+ */
 export function npmHasVersion(runNpm, packageName, version) {
   const result = runNpm(["view", `${packageName}@${version}`, "version", "--json"]);
-  if (result?.error === undefined && result?.status === 0) {
-    return String(result.stdout).trim() === JSON.stringify(version);
-  }
-  if (/\bE404\b/u.test(`${String(result?.stdout ?? "")}${String(result?.stderr ?? "")}`))
+  const answered = result?.error === undefined && Number.isInteger(result?.status);
+  if (answered && result.status === 0) {
+    if (String(result.stdout).trim() === JSON.stringify(version)) return true;
+  } else if (answered && /\bE404\b/u.test(`${String(result.stdout)}${String(result.stderr)}`)) {
     return false;
+  }
   return fail(`npm could not say whether ${packageName}@${version} exists.`);
 }
 

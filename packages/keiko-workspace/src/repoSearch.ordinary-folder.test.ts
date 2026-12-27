@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RetrievalQuery } from "@oscharko-dev/keiko-contracts/connected-context";
 import { executeCodingRepositoryRequest } from "./codingRepositorySearch.js";
@@ -44,6 +44,34 @@ function unavailableFileFs(code: string): WorkspaceFs {
       if (args[0].endsWith(join(sep, "unreadable.html")))
         throw Object.assign(new Error("fixture file unavailable"), { code });
       return read(...args);
+    },
+  };
+}
+
+/** Lists `flat/page.html` under `count` names. Every read of one of them opens that file. */
+function pagesServedByOneFile(count: number): WorkspaceFs {
+  const iterate = nodeWorkspaceFs.iterateDirectory;
+  const read = nodeWorkspaceFs.readFileBytes;
+  if (iterate === undefined || read === undefined) throw new Error("missing production reader");
+  const onDisk = (path: string): string => path.replace(/page-\d{5}\.html$/u, "page.html");
+  return {
+    ...nodeWorkspaceFs,
+    stat: (path) => nodeWorkspaceFs.stat(onDisk(path)),
+    exists: (path) => nodeWorkspaceFs.exists(onDisk(path)),
+    readFileBytes: async (path, ...rest) => read(onDisk(path), ...rest),
+    realPath: (path) =>
+      onDisk(path) === path
+        ? nodeWorkspaceFs.realPath(path)
+        : join(nodeWorkspaceFs.realPath(dirname(path)), basename(path)),
+    iterateDirectory: async function* (path): AsyncIterable<WorkspaceDirEntry> {
+      for await (const entry of iterate(path)) {
+        if (entry.name !== "page.html") {
+          yield entry;
+          continue;
+        }
+        for (let index = 0; index < count; index += 1)
+          yield { ...entry, name: `page-${String(index).padStart(5, "0")}.html` };
+      }
     },
   };
 }
@@ -308,21 +336,20 @@ describe("recursive text search in ordinary folders", () => {
     ]);
   });
 
+  // Every listed page is served by one file on disk: the cap is about directory entries, and ten
+  // thousand files cost a slow disk more time than the search does.
   it("does not drop a flat HTML directory beyond the former 10,000-entry cap", async () => {
-    for (let index = 0; index < 10_001; index += 1) {
-      put(`flat/page-${String(index).padStart(5, "0")}.html`, "<p>ordinary page</p>");
-    }
+    put("flat/page.html", "<p>ordinary page</p>");
     put("flat/zzzz-target.html", "<p>manualNeedle</p>");
     const selected = scope();
-    const result = await searchText(selected, query("manualNeedle"));
+    const options = { fs: pagesServedByOneFile(10_001) };
+    const result = await searchText(selected, query("manualNeedle"), undefined, options);
     expect(result.atoms.map((atom) => atom.scopePath)).toEqual(["flat/zzzz-target.html"]);
     expect(result.coverage.filesScanned).toBe(10_002);
     expect(result.coverage.incomplete).toBe(false);
     expect(result.coverage.limits).toMatchObject({ maxFilesScanned: null, elapsedMsMax: null });
-    const listing = await findFiles(selected, {
-      ...query("**/zzzz-target.html"),
-      kind: "file-pattern",
-    });
+    const pattern = { ...query("**/zzzz-target.html"), kind: "file-pattern" } as const;
+    const listing = await findFiles(selected, pattern, undefined, options);
     expect(listing.atoms.map((atom) => atom.scopePath)).toEqual(["flat/zzzz-target.html"]);
     expect(listing.coverage.filesScanned).toBe(10_002);
     expect(listing.coverage.incomplete).toBe(false);

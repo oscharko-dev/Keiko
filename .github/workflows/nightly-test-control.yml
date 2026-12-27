@@ -2,7 +2,12 @@ name: Nightly test control
 
 on:
   schedule:
-    - cron: "37 2 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "7 13 * * *"
+  # By hand after a cancelled or missing night: a merge into dev reuses the pull request's proof, so
+  # this run is the only independent full measurement of dev.
+  workflow_dispatch:
 
 permissions: {}
 

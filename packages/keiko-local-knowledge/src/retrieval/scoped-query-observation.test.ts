@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type { OpenAIEmbeddingRequest } from "@oscharko-dev/keiko-model-gateway";
 import { freshStore } from "../_support.js";
-import { scriptedAdapter, seedCapsuleWithVectors } from "./_support.js";
-import { searchVectorsForScope, type SearchOptions } from "./scoped-vector-search.js";
+import { searchVectorsForScope, scriptedAdapter, seedCapsuleWithVectors } from "./_support.js";
+import type { SearchOptions } from "./scoped-vector-search.js";
 
 type Observation = Parameters<NonNullable<SearchOptions["observeQueryEmbedding"]>>[0];
 
@@ -25,6 +25,7 @@ describe("request-private validated query observation", () => {
       const observed: Observation[] = [];
       const options: SearchOptions = {
         topK: 2,
+        centralEmbeddingModel: undefined,
         observeQueryEmbedding: (observation): void => {
           expect(observation.vector.every(Number.isFinite)).toBe(true);
           observed.push(observation);

@@ -6,7 +6,8 @@
 //
 // - a command named `node` is the step Node.js;
 // - an install's `npm` or `npx` starts as `<step node.exe> <install>\node_modules\npm\bin\*-cli.js`,
-//   because the install's `.cmd` prefers the stock `node.exe` beside it;
+//   because the install's `.cmd` prefers the stock `node.exe` beside it; where Windows refuses that
+//   install folder, the same script runs from Keiko's copy of it (windows-step-npm-copy.ts);
 // - every other step finds the step Node.js first on its `PATH`, which is what the shims under
 //   `node_modules\.bin` fall back to.
 
@@ -21,6 +22,13 @@ export interface WindowsStepNodeProbe {
   readonly realPath: (path: string) => string | undefined;
 }
 
+/** Keiko's copy of the npm in the install folder `home`; both by their real paths. */
+export interface WindowsStepNpmCopy {
+  readonly home: string;
+  /** Holds the launchers and `node_modules\npm`, as an install folder does. */
+  readonly directory: string;
+}
+
 export interface WindowsStepNodeInput {
   /** The allowlisted command as requested. */
   readonly command: string;
@@ -30,6 +38,8 @@ export interface WindowsStepNodeInput {
   readonly executionRoot: string;
   readonly stepNode: WindowsStepNode | undefined;
   readonly probe: WindowsStepNodeProbe;
+  /** Used only for an npm of exactly this install folder. */
+  readonly npmCopy?: WindowsStepNpmCopy | undefined;
 }
 
 /** A launch that replaces the shell invocation; its arguments are not yet quoted. */
@@ -51,6 +61,10 @@ export type WindowsStepNodePlan =
       readonly grantExecutable: string;
       /** Replaces the shell invocation for `node`, `npm` and `npx`; undefined for any other step. */
       readonly invocation: WindowsStepNodeInvocation | undefined;
+      /** The install folder the step's npm is read from; absent for a copy and any other step. */
+      readonly npmHome?: string;
+      /** The copy the step's npm is read from; its launchers follow the step Node.js on `PATH`. */
+      readonly npmCopy?: string;
     };
 
 const NPM_CLI_NAMES: ReadonlyMap<string, string> = new Map([
@@ -82,7 +96,7 @@ function isNodeCommand(command: string): boolean {
 
 type NpmPlan =
   | { readonly kind: "not-npm" }
-  | { readonly kind: "cli"; readonly cli: string }
+  | { readonly kind: "cli"; readonly cli: string; readonly home: string }
   | { readonly kind: "fallback"; readonly reason: "cli-missing" | "cli-outside-grant" };
 
 // The install's own CLI script, which must exist and stay inside the folder the step is granted for
@@ -102,8 +116,33 @@ function npmCli(input: WindowsStepNodeInput): NpmPlan {
     return { kind: "fallback", reason: "cli-outside-grant" };
   }
   return windowsPathContains(realFolder, realCli)
-    ? { kind: "cli", cli }
+    ? { kind: "cli", cli, home: realFolder }
     : { kind: "fallback", reason: "cli-outside-grant" };
+}
+
+// The step's npm: the install's, or the copy made of exactly that install folder.
+function npmPlan(
+  input: WindowsStepNodeInput,
+  stepNode: WindowsStepNode,
+  npm: Extract<NpmPlan, { kind: "cli" }>,
+): WindowsStepNodePlan {
+  const copy = input.npmCopy?.home === npm.home ? input.npmCopy.directory : undefined;
+  const cli =
+    copy === undefined
+      ? npm.cli
+      : win32.join(copy, "node_modules", "npm", "bin", win32.basename(npm.cli));
+  return {
+    kind: "applied",
+    stepNode,
+    decision: decision("step-node", {
+      npmLaunch: copy === undefined ? "step-node" : "npm-copy",
+      npmFallback: "none",
+    }),
+    invocation: { command: stepNode.executable, args: [cli, ...input.args] },
+    ...(copy === undefined
+      ? { grantExecutable: input.executable, npmHome: npm.home }
+      : { grantExecutable: win32.join(copy, win32.basename(input.executable)), npmCopy: copy }),
+  };
 }
 
 function applied(
@@ -135,16 +174,7 @@ export function planWindowsStepNode(input: WindowsStepNodeInput): WindowsStepNod
     );
   }
   const npm = npmCli(input);
-  if (npm.kind === "cli") {
-    return applied(
-      stepNode,
-      {
-        decision: decision("step-node", { npmLaunch: "step-node", npmFallback: "none" }),
-        invocation: { command: stepNode.executable, args: [npm.cli, ...input.args] },
-      },
-      input.executable,
-    );
-  }
+  if (npm.kind === "cli") return npmPlan(input, stepNode, npm);
   const npmDecision =
     npm.kind === "fallback"
       ? ({ npmLaunch: "install-cmd", npmFallback: npm.reason } as const)

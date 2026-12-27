@@ -11,6 +11,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 
 import type { UiHandlerDeps } from "./deps.js";
 import { currentContentRedactor } from "./content-redactor.js";
+import { withRefusedSources } from "./local-knowledge-source-access.js";
 import type {
   CapsuleSetId,
   KnowledgeCapsule,
@@ -21,6 +22,7 @@ import type { Chat } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import {
   QualityIntelligenceHandoff,
+  capsuleCanAnswer,
   resolveEnumerationScope,
   resolveScopeModelUsePolicy,
   type KnowledgeStore,
@@ -65,12 +67,18 @@ export type ScopeRefusal =
   "scope-unavailable" | "indexing" | "stale" | "error" | "not-ready" | "policy-denied";
 
 /** A scope grounded answers would refuse is refused here too: same lifecycle and policy floor. */
-export function scopeRefusal(capsules: readonly KnowledgeCapsule[]): ScopeRefusal | undefined {
-  const states = new Set(capsules.map((capsule) => capsule.lifecycleState));
+export function scopeRefusal(
+  store: KnowledgeStore,
+  capsules: readonly KnowledgeCapsule[],
+): ScopeRefusal | undefined {
+  const waiting = capsules
+    .map((capsule) => withRefusedSources(store, capsule))
+    .filter((capsule) => !capsuleCanAnswer(store, capsule));
+  const states = new Set(waiting.map((capsule) => capsule.lifecycleState));
   if (states.has("indexing")) return "indexing";
   if (states.has("stale")) return "stale";
   if (states.has("error")) return "error";
-  if (capsules.some((capsule) => capsule.lifecycleState !== "ready")) return "not-ready";
+  if (waiting.length > 0) return "not-ready";
   const operations = resolveScopeModelUsePolicy(capsules).operations;
   return operations.answerSynthesis === "deny" || operations.rawContentRelease === "deny"
     ? "policy-denied"
@@ -201,7 +209,9 @@ export function admittedKnowledgeDocumentScopes(
       ...(query.capsuleId === undefined ? {} : { capsuleId: query.capsuleId }),
       ...(query.capsuleSetId === undefined ? {} : { capsuleSetId: query.capsuleSetId }),
     });
-    const refusal = resolved.ok ? scopeRefusal(resolved.scope.capsules ?? []) : "scope-unavailable";
+    const refusal = resolved.ok
+      ? scopeRefusal(store, resolved.scope.capsules ?? [])
+      : "scope-unavailable";
     if (!resolved.ok || refusal !== undefined) {
       refusals.push(refusal ?? "scope-unavailable");
       continue;
@@ -515,7 +525,7 @@ function scopeGuard(
     });
     if (!resolved.ok) return undefined;
     const capsules = resolved.scope.capsules ?? [];
-    if (scopeRefusal(capsules) !== undefined) return undefined;
+    if (scopeRefusal(store, capsules) !== undefined) return undefined;
     for (const capsule of capsules)
       parts.push(`${capsule.id}@${String(capsule.updatedAt)}:${capsule.lifecycleState}`);
   }

@@ -11,6 +11,8 @@
 // User cancellation exits 0 with `cancelled: true`. Real failures exit non-zero with a message on
 // stderr; the adapter treats stderr as confidential and never forwards it to the browser.
 
+import { NO_POWERSHELL_MODULE_SEARCH, windowsModuleImport } from "@oscharko-dev/keiko-security";
+
 // macOS: executed as `/usr/bin/osascript -l JavaScript -e <script>` (JXA). `choose file` /
 // `choose folder` are StandardAdditions user-interaction primitives — they require no TCC
 // automation grant because no Apple events target another application.
@@ -136,7 +138,12 @@ function run() {
 //
 // ConvertTo-Json on Windows PowerShell 5.1 escapes every non-ASCII character as \uXXXX, so the
 // stdout JSON is codepage-independent; OutputEncoding is still pinned to UTF-8 defensively.
+//
+// The one module the script needs is loaded by path, without PowerShell's own search for it: that search
+// took 21 to 28 s on a native x64 host, each time (keiko-security, windows-powershell-program.ts).
 export const WINDOWS_NATIVE_FILE_DIALOG_SCRIPT = `
+${NO_POWERSHELL_MODULE_SEARCH}
+${windowsModuleImport("Microsoft.PowerShell.Utility")}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

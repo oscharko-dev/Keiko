@@ -5,9 +5,11 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import {
+  LONGEST_MEMORY_HOLD_MS,
   NativeRuntimeStartupMemoryAdmission,
   startupMemoryBudget,
 } from "./nativeRuntimeStartupMemoryAdmission.js";
+import type { HostMemoryPressure } from "./hostMemoryPressure.js";
 
 const PHYSICAL_BYTES = 6_400;
 const GIB = 1024 ** 3;
@@ -15,7 +17,7 @@ const GIB = 1024 ** 3;
 function fixture(
   availableBytes: number,
   physicalBytes: number = PHYSICAL_BYTES,
-  pressured?: () => boolean,
+  pressure?: () => HostMemoryPressure | undefined,
 ): {
   readonly admission: NativeRuntimeStartupMemoryAdmission;
   readonly lines: ServerLogEvent[];
@@ -27,7 +29,7 @@ function fixture(
   const admission = new NativeRuntimeStartupMemoryAdmission({
     physicalBytes,
     availableBytes: sample,
-    ...(pressured === undefined ? {} : { pressured }),
+    ...(pressure === undefined ? {} : { pressure }),
     activityLog: {
       write: (event): void => {
         lines.push(event);
@@ -79,6 +81,8 @@ describe("native startup memory admission", () => {
 
   it.each([
     ["16 GiB host with 4 GiB available", 16 * GIB, 4 * GIB],
+    ["16 GiB Windows PC with an IDE, a browser and 2 GiB available", 16 * GIB, 2 * GIB],
+    ["64 GiB Windows PC with exactly its own share available", 64 * GIB, GIB],
     ["32 GiB MacBook with an IDE open and 6 GiB available", 32 * GIB, 6 * GIB],
     ["128 GiB host with a local model loaded", 128 * GIB, 12 * GIB],
   ] as const)("starts the first run on a %s", async (_label, physical, available) => {
@@ -105,18 +109,86 @@ describe("native startup memory admission", () => {
     });
   });
 
-  it("still holds a start on a 16 GiB host that is really short of memory", () => {
+  it("holds a single start only while less than its own share is available", async () => {
     vi.useFakeTimers();
-    const { admission, lines } = fixture(2 * GIB, 16 * GIB);
-    const controller = new AbortController();
-    const pending = admission.acquire("run-short", controller.signal);
-    expect(admittedRuns(lines)).toEqual([]);
-    expect(lines.at(-1)).toMatchObject({
+    const { admission, lines, changeAvailable } = fixture(GIB - 1, 32 * GIB);
+    const pending = admission.acquire("run-short", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
       correlationId: "run-short",
       extra: { state: "queued", reason: "memory-pressure" },
     });
-    controller.abort();
-    return expect(pending).resolves.toBeUndefined();
+    expect(lines[0]?.extra).not.toHaveProperty("pressure");
+    changeAvailable(GIB);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(lines.at(-1)).toMatchObject({
+      extra: { state: "admitted", waitedMs: 4_000, holdEnded: false },
+    });
+    (await pending)?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["too little memory", GIB / 4, undefined, "memory-pressure"],
+    ["lasting pressure on macOS", 64 * GIB, "pressured", "memory-pressure"],
+    ["memory that cannot be measured", 0, undefined, "observation-unavailable"],
+  ] as const)("starts after the longest hold despite %s", async (_, available, level, reason) => {
+    vi.useFakeTimers();
+    const { admission, lines } = fixture(
+      available,
+      16 * GIB,
+      level === undefined ? undefined : (): HostMemoryPressure => level,
+    );
+    const pending = admission.acquire("run-held", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(LONGEST_MEMORY_HOLD_MS - 1_000);
+    expect(lines.map(({ extra }) => extra)).toMatchObject([{ state: "queued", reason }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(lines.at(-1)).toMatchObject({
+      correlationId: "run-held",
+      extra: { state: "admitted", waitedMs: LONGEST_MEMORY_HOLD_MS, holdEnded: true },
+    });
+    for (const line of lines)
+      expectActivityLogProof(
+        "coding-runtime.host-memory-admission.line",
+        formatActivityLogProofLine(line),
+      );
+    (await pending)?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps waiting while macOS calls its memory critical, and starts once that is over", async () => {
+    vi.useFakeTimers();
+    let level: HostMemoryPressure = "critical";
+    const { admission, lines } = fixture(64 * GIB, 16 * GIB, () => level);
+    const pending = admission.acquire("run-held", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(10 * LONGEST_MEMORY_HOLD_MS);
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { state: "queued", reason: "memory-pressure", pressure: "critical" },
+    ]);
+    level = "pressured";
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(lines.at(-1)).toMatchObject({ extra: { state: "admitted", holdEnded: true } });
+    (await pending)?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("lets runs held past the longest hold start one after the other, never together", async () => {
+    vi.useFakeTimers();
+    const { admission, lines } = fixture(GIB / 4, 16 * GIB);
+    const signal = new AbortController().signal;
+    const first = admission.acquire("run-first", signal);
+    const second = admission.acquire("run-second", signal);
+    await vi.advanceTimersByTimeAsync(2 * LONGEST_MEMORY_HOLD_MS);
+    expect(admittedRuns(lines)).toEqual(["run-first"]);
+    expect(lines.at(-1)).toMatchObject({
+      correlationId: "run-second",
+      extra: { state: "queued", reason: "in-flight-starts" },
+    });
+    (await first)?.();
+    expect(admittedRuns(lines)).toEqual(["run-first", "run-second"]);
+    (await second)?.();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each([
@@ -161,15 +233,15 @@ describe("native startup memory admission", () => {
 
   it("holds every start while the OS reports memory pressure and starts once it eases", async () => {
     vi.useFakeTimers();
-    let pressure = true;
-    const { admission, lines } = fixture(64 * GIB, 128 * GIB, () => pressure);
+    let level: HostMemoryPressure = "pressured";
+    const { admission, lines } = fixture(64 * GIB, 128 * GIB, () => level);
     const pending = admission.acquire("run-pressed", new AbortController().signal);
     expect(admittedRuns(lines)).toEqual([]);
     expect(lines.at(-1)).toMatchObject({
       correlationId: "run-pressed",
       extra: { state: "queued", reason: "memory-pressure" },
     });
-    pressure = false;
+    level = "normal";
     await vi.advanceTimersByTimeAsync(1_000);
     const release = await pending;
     expect(admittedRuns(lines)).toEqual(["run-pressed"]);
@@ -177,23 +249,86 @@ describe("native startup memory admission", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("reads OS pressure only when both byte checks would admit", async () => {
+  it.each([
+    ["8 GiB", 8 * GIB],
+    ["16 GiB", 16 * GIB],
+  ])("starts a run on a %s Mac that keeps little memory free but is not short", async (_, host) => {
     vi.useFakeTimers();
-    const pressured = vi.fn(() => false);
-    const { admission, lines } = fixture(3 * GIB, 32 * GIB, pressured);
+    const { admission, lines } = fixture(GIB, host, () => "normal");
+    const release = await admission.acquire("run-only", new AbortController().signal);
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { state: "admitted", pressure: "normal" },
+    ]);
+    for (const line of lines)
+      expectActivityLogProof(
+        "coding-runtime.host-memory-admission.line",
+        formatActivityLogProofLine(line),
+      );
+    release?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts runs one after the other while little memory is free at normal pressure", async () => {
+    vi.useFakeTimers();
+    const { admission, lines } = fixture(GIB, 16 * GIB, () => "normal");
     const signal = new AbortController().signal;
-    const release = await admission.acquire("run-first", signal);
-    expect(pressured).toHaveBeenCalledTimes(1);
+    const first = await admission.acquire("run-first", signal);
     const second = admission.acquire("run-second", signal);
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(pressured).toHaveBeenCalledTimes(1);
+    expect(admittedRuns(lines)).toEqual(["run-first"]);
+    expect(lines.at(-1)).toMatchObject({
+      correlationId: "run-second",
+      extra: { state: "queued", reason: "in-flight-starts" },
+    });
+    first?.();
+    expect(admittedRuns(lines)).toEqual(["run-first", "run-second"]);
+    (await second)?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["warn or critical pressure", "pressured"],
+    ["an unreadable pressure level", undefined],
+  ] as const)("holds a start with little free memory at %s", async (_, level) => {
+    vi.useFakeTimers();
+    const { admission, lines, changeAvailable } = fixture(GIB / 2, 16 * GIB, () => level);
+    const controller = new AbortController();
+    const pending = admission.acquire("run-short", controller.signal);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(lines).toHaveLength(1);
+    // The line tells a real shortage from a level that could not be read.
+    expect(lines[0]).toMatchObject({
+      extra: { state: "queued", reason: "memory-pressure", pressure: level ?? "unknown" },
+    });
+    changeAvailable(4 * GIB);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(admittedRuns(lines)).toEqual(level === undefined ? ["run-short"] : []);
+    controller.abort();
+    (await pending)?.();
+    if (level !== undefined) {
+      expect(lines.at(-1)?.extra).toMatchObject({ state: "cancelled" });
+      expect(lines.at(-1)?.extra).not.toHaveProperty("pressure");
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not read OS pressure while the memory is reserved by another start", async () => {
+    vi.useFakeTimers();
+    const pressure = vi.fn((): HostMemoryPressure => "normal");
+    const { admission, lines } = fixture(3 * GIB, 32 * GIB, pressure);
+    const signal = new AbortController().signal;
+    const release = await admission.acquire("run-first", signal);
+    expect(pressure).toHaveBeenCalledTimes(1);
+    const second = admission.acquire("run-second", signal);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(pressure).toHaveBeenCalledTimes(1);
     expect(lines.at(-1)).toMatchObject({
       correlationId: "run-second",
       extra: { state: "queued", reason: "in-flight-starts" },
     });
     release?.();
     (await second)?.();
-    expect(pressured).toHaveBeenCalledTimes(2);
+    expect(pressure).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -234,7 +369,7 @@ describe("native startup memory admission", () => {
     });
     expect(admission.waitingReason(observer)).toBe("observation-unavailable");
 
-    changeAvailable(1_899);
+    changeAvailable(299);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(lines.at(-1)).toMatchObject({ extra: { state: "queued", reason: "memory-pressure" } });
     sample.mockImplementationOnce(() => {
@@ -248,7 +383,7 @@ describe("native startup memory admission", () => {
     stop.abort();
     await expect(cancelled).resolves.toBeUndefined();
     expect(admission.waitingReason(observer)).toBeUndefined();
-    changeAvailable(1_900);
+    changeAvailable(300);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(admittedRuns(lines)).toEqual(["run-peer"]);
     (await peer)?.();

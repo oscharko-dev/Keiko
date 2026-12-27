@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "target": "coding-runtime",
   "policy": "observed-maximum-plus-full-range-v1",
-  "calibrationSha256": "d8f68111b150a48a0c57660ce5714f6ec8f01793529a235ca59b8987155d7306",
+  "calibrationSha256": "3ddbb8715138c3fa8e7c5f4c41adcce9c6a00d944bb6cf79cd9d33255a52e0f3",
   "maximumP95Ms": {
-    "coldStartMs": 2100,
-    "readinessMs": 0.6952069999897503,
+    "coldStartMs": 1621.7168329999986,
+    "readinessMs": 0.9491259999922477,
     "sseFirstByteMs": 0.8166229999987991,
-    "boundedThroughputMs": 138.40266800000973
+    "boundedThroughputMs": 136.77979200000118
   }
 }

@@ -28,7 +28,10 @@ import {
 } from "./update-preflight.js";
 import type { RouteContext } from "./routes.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { createUpdateCandidateAuthority } from "./update-candidate-authority.js";
+import type { PackageImpactSource } from "./update-package-updates.js";
 import { isStableVersionString } from "./update-preflight-registry.js";
+import { detectUpdateInstallMode } from "./update-install-mode.js";
 import { OPENCODE_RUNTIME_VERSION_PINS } from "./coding-runtime/opencodeRuntimeVersions.js";
 
 /** The one approved OpenCode pin; every fixture identity derives from it. */
@@ -209,6 +212,24 @@ function depsWith(fetchImpl: typeof fetch, overrides: Partial<UiHandlerDeps> = {
     ...overrides,
   };
 }
+
+function npmUpdateMode(): UpdateInstallMode {
+  return detectUpdateInstallMode({
+    packageRoot: "/opt/node/lib/node_modules/@oscharko-dev/keiko",
+    packageName: "@oscharko-dev/keiko",
+    packageManagerHint: "npm",
+    installScope: "global",
+  });
+}
+
+const NPM_MODE: UpdateInstallMode = {
+  schemaVersion: "1",
+  status: "supported",
+  packageName: "@oscharko-dev/keiko",
+  installKind: "package-manager",
+  packageManager: "npm",
+  installRoot: "/usr/local/lib/node_modules/@oscharko-dev/keiko",
+};
 
 function portableMode(target: UpdatePortableTarget = "macos-arm64"): UpdateInstallMode {
   return {
@@ -620,6 +641,61 @@ describe("update preflight service", () => {
     );
     deps.store.close();
   });
+
+  it.each([
+    { path: "team", manual: true },
+    { path: "other", manual: false },
+  ])(
+    "checks updates but requires a manual install only for matching $path credentials",
+    async ({ path, manual }) => {
+      const dir = mkdtempSync(join(tmpdir(), "keiko-update-auth-"));
+      const env = {
+        NPM_CONFIG_GLOBALCONFIG: join(dir, "global"),
+        NPM_CONFIG_USERCONFIG: join(dir, "user"),
+        NPM_TOKEN: ["gateway", "fixture", "0123456789"].join("-"),
+      };
+      const events: ServerLogEvent[] = [];
+      const authorized: boolean[] = [];
+      const deps = depsWith(
+        (input, init) => {
+          const auth = new Headers(init?.headers).get("authorization");
+          if (requestUrl(input).startsWith("https://registry.example.test/team/packages/")) {
+            authorized.push(auth === `Bearer ${env.NPM_TOKEN}`);
+            return Promise.resolve(jsonResponse({ latest: "0.2.11" }));
+          }
+          authorized.push(auth !== null);
+          return Promise.resolve(textResponse("unavailable", 503));
+        },
+        { env, activityLog: { write: (event): void => void events.push(event) } },
+      );
+      try {
+        writeFileSync(
+          env.NPM_CONFIG_GLOBALCONFIG,
+          `//registry.example.test/${path}/:_authToken=\${NPM_TOKEN}`,
+        );
+        writeFileSync(
+          env.NPM_CONFIG_USERCONFIG,
+          "@oscharko-dev:registry=https://registry.example.test/team/packages/",
+        );
+        const report = await runUpdatePreflight(deps, {
+          currentVersion: "0.2.10",
+          bundledCatalog: baseCatalog(),
+          installMode: npmUpdateMode,
+          candidateAuthority: createUpdateCandidateAuthority(),
+        });
+        expect(authorized).toEqual([manual, false]);
+        expect(report.updateAvailable).toBe(true);
+        expect(report.manualUpdateRequired).toBe(manual);
+        expect(report.oneClickEligible).toBe(!manual);
+        expect(report.candidate !== undefined).toBe(!manual);
+        if (manual) expect(report.blockers[0]?.message).toContain("terminal");
+        expect(JSON.stringify({ events, report })).not.toContain(env.NPM_TOKEN);
+      } finally {
+        deps.store.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("finds a newer release while the package metadata exceeds the old 256 KB cap (#3904)", async () => {
     // The abbreviated packument of @oscharko-dev/keiko was 291,245 bytes at 1.3.2; read whole, it
@@ -2343,6 +2419,206 @@ describe("update preflight service", () => {
     expect(startupB.targetVersion).toBe("0.2.10");
     expect(manual.targetVersion).toBe("0.2.11");
     expect(fetchImpl).toHaveBeenCalledTimes(4);
+    deps.store.close();
+  });
+
+  // A newer npm version is described in its own package (ADR-0099, npm updates). Before, every npm
+  // installation refused every update as "release-impact-missing".
+  it("reads what a newer npm version changes only when a person asks, and keeps the answer", async () => {
+    const fetchImpl = vi.fn((input: Parameters<typeof fetch>[0]) =>
+      Promise.resolve(
+        requestUrl(input).includes("npm")
+          ? jsonResponse({ latest: "0.2.11" })
+          : new Response("missing", { status: 404 }),
+      ),
+    ) as typeof fetch;
+    const deps = depsWith(fetchImpl);
+    const review = vi.fn(() =>
+      Promise.resolve({ status: "reviewed" as const, catalog: baseCatalog() }),
+    );
+    const service = createUpdatePreflightService({
+      currentVersion: "0.2.10",
+      bundledCatalog: { schemaVersion: 1, entries: baseCatalog().entries.slice(0, 1) },
+      installMode: () => NPM_MODE,
+      packageImpact: { known: () => "not-loaded", review },
+    });
+
+    const startup = await service.getStartupReport(deps);
+    expect(startup.blockers.map(({ code }) => code)).toEqual(["release-impact-not-loaded"]);
+    expect(startup).toMatchObject({ updateAvailable: true, oneClickEligible: false });
+    expect(startup.impact).toBeUndefined();
+    expect(review).not.toHaveBeenCalled();
+
+    const asked = await service.runManualCheck(deps, "asked-correlation");
+    expect(review).toHaveBeenCalledWith(NPM_MODE, "0.2.11", "asked-correlation");
+    expect(asked.blockers).toEqual([]);
+    expect(asked).toMatchObject({ oneClickEligible: true, targetVersion: "0.2.11" });
+    // A window opened later shows the same answer without reading it again.
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    expect(review).toHaveBeenCalledTimes(1);
+    deps.store.close();
+  });
+
+  it("names why the newer version could not be read and tries again the next time", async () => {
+    const fetchImpl = vi.fn((input: Parameters<typeof fetch>[0]) =>
+      Promise.resolve(
+        requestUrl(input).includes("npm")
+          ? jsonResponse({ latest: "0.2.11" })
+          : new Response("missing", { status: 404 }),
+      ),
+    ) as typeof fetch;
+    const deps = depsWith(fetchImpl);
+    const service = createUpdatePreflightService({
+      currentVersion: "0.2.10",
+      bundledCatalog: { schemaVersion: 1, entries: [] },
+      installMode: () => NPM_MODE,
+      packageImpact: {
+        known: () => "not-loaded",
+        review: () =>
+          Promise.resolve({ status: "refused" as const, code: "package-sign-in-required" }),
+      },
+    });
+    await service.getStartupReport(deps);
+    const asked = await service.runManualCheck(deps);
+    expect(asked.blockers.map(({ code }) => code)).toEqual(["package-sign-in-required"]);
+    expect(asked.oneClickEligible).toBe(false);
+    const later = await service.getStartupReport(deps);
+    expect(later.blockers.map(({ code }) => code)).toEqual(["release-impact-not-loaded"]);
+    deps.store.close();
+  });
+
+  const NPM_REFUSALS = [
+    "package-sign-in-required",
+    "package-download-failed",
+    "package-checksum-mismatch",
+    "package-disk-space-low",
+    "package-folder-not-writable",
+    "package-manager-unavailable",
+    "package-unreadable",
+  ] as const;
+
+  it.each(NPM_REFUSALS)(
+    "offers the command to run by hand for %s and says why the button is missing",
+    async (code) => {
+      const { deps, service } = npmService({
+        known: () => "not-loaded",
+        review: () => Promise.resolve({ status: "refused", code }),
+      });
+      const report = await service.runManualCheck(deps);
+      expect(report).toMatchObject({ updateAvailable: true, oneClickEligible: false });
+      expect(report.blockers).toHaveLength(1);
+      expect(report.blockers[0]?.code).toBe(code);
+      expect(report.blockers[0]?.message.length).toBeGreaterThan(20);
+      expect(report.candidate).toBeUndefined();
+      deps.store.close();
+    },
+  );
+
+  function npmService(
+    packageImpact: PackageImpactSource,
+    patch: Parameters<typeof createUpdatePreflightService>[0] = {},
+    latest = (): string | undefined => "0.2.11",
+  ): {
+    readonly deps: ReturnType<typeof depsWith>;
+    readonly service: ReturnType<typeof createUpdatePreflightService>;
+  } {
+    const fetchImpl = vi.fn((input: Parameters<typeof fetch>[0]) => {
+      const version = latest();
+      return Promise.resolve(
+        requestUrl(input).includes("npm") && version !== undefined
+          ? jsonResponse({ latest: version })
+          : new Response("missing", { status: 404 }),
+      );
+    }) as typeof fetch;
+    return {
+      deps: depsWith(fetchImpl),
+      service: createUpdatePreflightService({
+        currentVersion: "0.2.10",
+        bundledCatalog: { schemaVersion: 1, entries: baseCatalog().entries.slice(0, 1) },
+        installMode: () => NPM_MODE,
+        packageImpact,
+        ...patch,
+      }),
+    };
+  }
+
+  // A later check that finds the disk full is newer truth; one that read nothing is only a gap.
+  it.each([
+    ["package-disk-space-low", false],
+    ["package-folder-not-writable", false],
+    ["package-manager-unavailable", false],
+    ["package-download-failed", true],
+    ["package-sign-in-required", true],
+  ] as const)("after %s an earlier offer stands: %s", async (code, stands) => {
+    const review = vi
+      .fn<PackageImpactSource["review"]>()
+      .mockResolvedValueOnce({ status: "reviewed", catalog: baseCatalog() })
+      .mockResolvedValue({ status: "refused", code });
+    const { deps, service } = npmService({ known: () => "not-loaded", review });
+    const offered = await service.runManualCheck(deps);
+    const refused = await service.runManualCheck(deps);
+    expect(await service.getStartupReport(deps)).toBe(stands ? offered : refused);
+    deps.store.close();
+  });
+
+  it("replaces an earlier check that read nothing by any later one", async () => {
+    const served: { version?: string } = {};
+    const { deps, service } = npmService(
+      {
+        known: () => "not-loaded",
+        review: () => Promise.resolve({ status: "refused", code: "package-sign-in-required" }),
+      },
+      {},
+      () => served.version,
+    );
+    expect((await service.getStartupReport(deps)).registryStatus).toBe("unavailable");
+    served.version = "0.2.11";
+    const asked = await service.runManualCheck(deps);
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    deps.store.close();
+  });
+
+  const REVIEWED: PackageImpactSource = {
+    known: () => ({ status: "reviewed", catalog: baseCatalog() }),
+    review: () => Promise.resolve({ status: "reviewed", catalog: baseCatalog() }),
+  };
+
+  // The window is opened again hours after the check; a button that then only fails is no offer.
+  it("offers an update that can still be started when the window is opened later", async () => {
+    let now = Date.parse("2026-12-22T08:00:00.000Z");
+    const candidateAuthority = createUpdateCandidateAuthority({ now: () => now });
+    const { deps, service } = npmService(REVIEWED, {
+      candidateAuthority,
+      clock: () => new Date(now),
+    });
+    const asked = await service.runManualCheck(deps, "asked-correlation");
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    now += 3 * 60 * 60_000;
+    const later = await service.getStartupReport(deps, "later-correlation");
+    expect(later.candidate?.candidateId).not.toBe(asked.candidate?.candidateId);
+    expect(Date.parse(later.candidate?.expiresAt ?? "")).toBeGreaterThan(now);
+    expect({ ...later, candidate: undefined }).toEqual({ ...asked, candidate: undefined });
+    // The renewed offer is the one that stays.
+    expect(await service.getStartupReport(deps)).toBe(later);
+    deps.store.close();
+  });
+
+  it("shows the newest successful check, not a later one that could not read anything", async () => {
+    let latest: string | undefined = "0.2.11";
+    const { deps, service } = npmService(REVIEWED, {}, () => latest);
+    const good = await service.runManualCheck(deps);
+    latest = undefined;
+    expect((await service.runManualCheck(deps)).registryStatus).toBe("unavailable");
+    expect(await service.getStartupReport(deps)).toBe(good);
+    deps.store.close();
+  });
+
+  it("asks nobody for a package when it checks once more before the update starts", async () => {
+    const review = vi.fn(REVIEWED.review);
+    const { deps, service } = npmService({ known: () => "not-loaded", review });
+    const report = await service.runValidationCheck?.(deps);
+    expect(review).not.toHaveBeenCalled();
+    expect(report?.blockers.map(({ code }) => code)).toEqual(["release-impact-not-loaded"]);
     deps.store.close();
   });
 

@@ -503,6 +503,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
       beginVerification: (): undefined => undefined,
       finishVerification: (): boolean => false,
       releaseVerification: (): boolean => false,
+      releaseInterruptedVerifications: (): readonly string[] => [],
       observeAuthenticationFailure: (): boolean => false,
       create: (): never => {
         throw new AtlassianCredentialCustodyError("credential-limit-exceeded");
@@ -579,6 +580,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
       beginVerification: (): undefined => undefined,
       finishVerification: (): boolean => false,
       releaseVerification: (): boolean => false,
+      releaseInterruptedVerifications: (): readonly string[] => [],
       observeAuthenticationFailure: (): boolean => false,
       create: (): never => {
         throw new AtlassianCredentialCustodyError(failure.code);
@@ -649,6 +651,7 @@ describe("Atlassian credential route in-memory failure handling", () => {
       beginVerification: (): undefined => undefined,
       finishVerification: (): boolean => false,
       releaseVerification: (): boolean => false,
+      releaseInterruptedVerifications: (): readonly string[] => [],
       observeAuthenticationFailure: (): boolean => false,
       create: (): never => {
         throw new AtlassianCredentialCustodyError("credential-limit-exceeded");

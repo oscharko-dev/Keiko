@@ -14,6 +14,7 @@
 // QI_CAPSULE_UNAVAILABLE.
 
 import { dirname } from "node:path";
+import type { CapsuleSetId, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import {
   openKnowledgeStore,
   resolveKnowledgeStorePath,
@@ -27,6 +28,7 @@ import {
   type ServerDiagnosticSummary,
 } from "../diagnostics-log.js";
 import { localKnowledgeProtectionOptions } from "../localKnowledgeKeyProvider.js";
+import { refusesPodSetSource, refusesPodSource } from "../local-knowledge-source-access.js";
 import { processServerLogSink } from "../process-log-sink.js";
 
 /** One indexed document's id + full normalized text, read through the LK QI handoff seam. */
@@ -85,6 +87,27 @@ function openCapsuleStore(
   );
 }
 
+// A pod with a source Keiko no longer reads hands out no text, like every other reader.
+function readableCapsuleTexts(
+  store: ReturnType<typeof openKnowledgeStore>,
+  capsuleId: KnowledgeCapsuleId,
+  correlationId: string | undefined,
+): readonly CapsuleDocumentText[] {
+  return refusesPodSource(store, capsuleId, correlationId)
+    ? []
+    : QualityIntelligenceHandoff.listCapsuleDocumentTexts(store, capsuleId);
+}
+
+function readableSetTexts(
+  store: ReturnType<typeof openKnowledgeStore>,
+  capsuleSetId: CapsuleSetId,
+  correlationId: string | undefined,
+): readonly CapsuleDocumentText[] {
+  return refusesPodSetSource(store, capsuleSetId, correlationId)
+    ? []
+    : QualityIntelligenceHandoff.listCapsuleSetDocumentTexts(store, capsuleSetId);
+}
+
 /**
  * Builds a CapsuleResolver that opens the LK store ONCE (per resolver) and returns the full corpus
  * text for any capsule or capsule-set. Returns `undefined` when `deps.uiDbPath` is not set.
@@ -135,9 +158,10 @@ export function makeCapsuleResolver(
   };
 
   return {
-    capsule: (capsuleId) => read(capsuleId, QualityIntelligenceHandoff.listCapsuleDocumentTexts),
+    capsule: (capsuleId) =>
+      read(capsuleId, (s, id) => readableCapsuleTexts(s, id as KnowledgeCapsuleId, correlationId)),
     capsuleSet: (capsuleSetId) =>
-      read(capsuleSetId, QualityIntelligenceHandoff.listCapsuleSetDocumentTexts),
+      read(capsuleSetId, (s, id) => readableSetTexts(s, id as CapsuleSetId, correlationId)),
     close: (): void => {
       store?.close();
     },

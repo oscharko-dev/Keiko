@@ -22,7 +22,12 @@ import {
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 
-const proxyStart = vi.hoisted(() => vi.fn<() => Promise<RegistryEgressProxy>>());
+interface ProxyOptions {
+  readonly onUnreachable: (failure: object) => void;
+}
+const proxyStart = vi.hoisted(() =>
+  vi.fn<(options: ProxyOptions) => Promise<RegistryEgressProxy>>(),
+);
 const spawnBoundary = vi.hoisted(() => ({ run: undefined as RunCommandDeps["spawn"] | undefined }));
 const executableBoundary = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 vi.mock("../../../keiko-tools/dist/exec.js", async (original) => {
@@ -121,6 +126,7 @@ function proxy(): RegistryEgressProxy {
     url: "http://127.0.0.1:4873",
     credential: "f".repeat(64),
     counts: () => ({ allowed: 0, refused: 0 }),
+    refusedUnusableScope: () => false,
     unauthenticated: () => 0,
     fault: () => undefined,
     close: () => Promise.resolve(),
@@ -314,6 +320,47 @@ describe("composed verification dependency bootstrap", () => {
       state: "failed",
       completionRecorded: false,
     });
+  });
+
+  // #4885: what the check of the registry saw ends npm; the log carries its code, not a cancellation.
+  it("persists why the registry could not be reached, never a cancelled npm", async () => {
+    let unreachable: (failure: object) => void = () => undefined;
+    proxyStart.mockImplementation((options) => {
+      unreachable = options.onUnreachable;
+      return Promise.resolve(proxy());
+    });
+    spawnBoundary.run = (): ChildProcess => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+        kill: (): boolean => true,
+      });
+      queueMicrotask(() => {
+        const error = Object.assign(failure(), { code: "CERT_HAS_EXPIRED" });
+        unreachable({ reason: "registry-certificate-invalid", error, scoped: false });
+        child.emit("close", null, "SIGTERM");
+      });
+      return child as unknown as ChildProcess;
+    };
+    await manager().runToReport(
+      { projectId: root, kinds: ["typecheck"], correlationId: "bootstrap-registry-request" },
+      new AbortController().signal,
+    );
+    const raw = readPersistedActivityLog(stateDir);
+    const lines = persistedActivityLogLines(raw, "server.diagnostic.failure");
+    expect(lines).toHaveLength(1);
+    expect(
+      expectActivityLogProof("server.diagnostic.failure.activity-log-line", lines[0] ?? ""),
+    ).toMatchObject({
+      correlationId: "bootstrap-registry-request",
+      source: "verification.dependency-bootstrap.registry",
+      code: "CERT_HAS_EXPIRED",
+    });
+    const dependency = persistedActivityLogLines(raw, "editor.verification.dependencies").at(-1);
+    expect(
+      expectActivityLogProof("editor.verification.dependencies.emitted-line", dependency ?? ""),
+    ).toMatchObject({ state: "refused", refusalReason: "registry-certificate-invalid" });
+    expect(raw).not.toContain("PRIVATE_");
   });
 
   // F14 (#3873): the same composition, read back from the file the production writer produced. The

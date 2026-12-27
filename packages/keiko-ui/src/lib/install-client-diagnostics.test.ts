@@ -11,6 +11,7 @@ import {
 import { clientErrorEvidence } from "./client-error-evidence";
 import { fetchFilesTree } from "./api";
 import { CORRELATION_HEADER } from "./bff-correlation";
+import * as sessionReadGate from "./session-read-gate";
 import {
   observeFilesDirectoryRead,
   resetFilesNavigationEvidenceForTests,
@@ -1073,6 +1074,38 @@ describe("fanOutClientDiagnostic correlated closed reports", () => {
       documentRef: expect.stringMatching(/^[A-Za-z0-9._-]{8,128}$/u) as unknown,
     });
     expect(takeClientDiagnosticLoss()).toEqual({ rejectionsSuppressed: 1 });
+  });
+
+  it("posts how many reads a lost session withheld", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    fanOutClientDiagnostic("[keiko] lost session recovery: reads-resumed", {
+      correlationId: "ui_denied-read-0002",
+      sessionRepairReport: {
+        outcome: "reads-resumed",
+        repairCorrelationId: "ui_session-repair-0002",
+        withheldReads: 41,
+      },
+    });
+    expect(lastPostedBody(fetchMock)).toMatchObject({
+      outcome: "reads-resumed",
+      withheldReads: 41,
+    });
+  });
+
+  it("counts a report instead of sending it while the server refuses this window", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const refused = vi.spyOn(sessionReadGate, "appSessionRefused").mockReturnValue(true);
+    fanOutClientDiagnostic("[keiko] app shell crashed: TypeError");
+    await Promise.resolve();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clientDiagnosticPostFailureCount()).toBe(1);
+    refused.mockReturnValue(false);
+    fanOutClientDiagnostic("[keiko] app shell crashed: RangeError");
+    expect(lastPostedBody(fetchMock)["loss"]).toEqual({ postsFailed: 1 });
   });
 
   // #4068: tabs of one origin share the session cookie; each page load's reports carry its own

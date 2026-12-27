@@ -25,6 +25,7 @@ import {
 import type { AtlassianHttpBodyPort } from "./atlassian-http-port.js";
 import { field, response } from "../../../tests/support/jira-managed-remote.js";
 import { asRecord } from "./atlassian-sync-classify.js";
+import { ATLASSIAN_READ_RESPONSE_MAX_BYTES } from "./atlassian-write-http.js";
 
 function descriptionSchemaOf(result: ManagedMcpToolResult): object {
   const items = result.data.items;
@@ -107,7 +108,7 @@ function fixture(body: unknown, deployment: "data-center" | "cloud" = "data-cent
       for (const [request] of http.mock.calls) {
         expect(request.method).toBe("GET");
         expect(request.bodyJson).toBeUndefined();
-        expect(request.maxBodyBytes).toBeLessThanOrEqual(262144);
+        expect(request.maxBodyBytes).toBeLessThanOrEqual(ATLASSIAN_READ_RESPONSE_MAX_BYTES);
         expect(request.signal).toBe(controller.signal);
       }
       return result;
@@ -878,7 +879,7 @@ it("bounds a near-cap comment page with a continuation at the first unpublished 
 });
 it("rejects an oversized project collection before silently slicing it", async () => {
   const f = fixture(
-    Array.from({ length: 1001 }, (_, index) => ({
+    Array.from({ length: 5001 }, (_, index) => ({
       id: String(index),
       key: `S${String(index)}`,
       name: "Synthetic",

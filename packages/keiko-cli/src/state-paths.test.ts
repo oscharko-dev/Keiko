@@ -1,8 +1,9 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
 import { writeLauncherSecretFile } from "./launcher-secret-file.js";
 import {
@@ -17,11 +18,13 @@ import {
   KEIKO_STATE_FILES,
   UI_SHUTDOWN_REQUEST_FILE,
   classifyPid,
+  clearOpenPrograms,
   clearShutdownRequest,
   defaultUiDataDir,
   defaultIsProcessAlive,
   isInsidePath,
   peekShutdownRequest,
+  readOpenPrograms,
   readPidFile,
   readPidRecord,
   removePidFileIfMatches,
@@ -33,6 +36,7 @@ import {
   resolveContainedStateDir,
   scanRuntimeState,
   writeExclusivePidFile,
+  writeOpenPrograms,
   writeShutdownRequest,
   type RuntimeStateCategory,
 } from "./state-paths.js";
@@ -58,6 +62,33 @@ describe("resolveStateDir", () => {
     symlinkSync(outside, join(cwd, DEFAULT_STATE_DIR_NAME), "junction");
     expect(() => resolveContainedStateDir(cwd, {}, cwd)).toThrow(
       expect.objectContaining({ code: "STATE_DIR_ESCAPE" }),
+    );
+  });
+
+  it("says from the top folder of a drive which step helps", () => {
+    const top = parse(process.cwd()).root;
+    const home = makeRoot();
+    const says = (step: string): Error =>
+      expect.objectContaining({
+        message: expect.stringMatching(
+          new RegExp(`top folder of that drive .*Change to ${step}`, "u"),
+        ) as string,
+      }) as Error;
+    expect(() => resolveContainedStateDir(top, {}, home)).toThrow(says("another folder"));
+    const chosen = resolveContainedStateDir(top, {}, home, join(home, "state"));
+    // The home folder would not help here: the chosen folder lies inside it as well.
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, {});
+    }).toThrow(says("a folder that does not contain the state directory"));
+    expect(() => {
+      assertStateDirOutsideStartFolder(top, chosen, { KEIKO_UI_DATA_DIR: join(home, "data") });
+    }).toThrow(says("a folder that does not contain KEIKO_UI_DATA_DIR"));
+  });
+
+  it("names the home folder rule from there when the chosen state directory breaks that one", () => {
+    const top = parse(process.cwd()).root;
+    expect(() => resolveContainedStateDir(top, {}, makeRoot(), makeRoot())).toThrow(
+      "outside the user's home directory",
     );
   });
 
@@ -89,33 +120,46 @@ describe("resolveStateDir", () => {
 
   it("uses an explicit --state-dir argument over env and default", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "/env/state" }, "/explicit/state");
-    expect(dir).toBe("/explicit/state");
+    expect(dir).toBe(resolve("/explicit/state"));
   });
 
   it("resolves a relative --state-dir argument against cwd", () => {
     const dir = resolveStateDir("/cwd", {}, "custom-state");
-    expect(dir).toBe(join("/cwd", "custom-state"));
+    expect(dir).toBe(resolve("/cwd", "custom-state"));
   });
 
   it("falls back to KEIKO_STATE_DIR when no argument is given", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "/env/state" });
-    expect(dir).toBe("/env/state");
+    expect(dir).toBe(resolve("/env/state"));
   });
 
   it("ignores an empty-string argument and uses env", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "/env/state" }, "");
-    expect(dir).toBe("/env/state");
+    expect(dir).toBe(resolve("/env/state"));
+  });
+
+  it("gives one folder one spelling, whichever way it was typed", () => {
+    const spelled = `${resolve("/env/state")}${sep}`;
+    expect(resolveStateDir("/cwd", { KEIKO_STATE_DIR: spelled })).toBe(resolve("/env/state"));
+    expect(resolveStateDir("/cwd", {}, `${spelled}..${sep}state`)).toBe(resolve("/env/state"));
+  });
+
+  it.runIf(process.platform === "win32")("keeps the place of drive and share paths", () => {
+    const named = (value: string): string => resolveStateDir("C:\\cwd", { KEIKO_STATE_DIR: value });
+    expect(named("D:/data/.keiko")).toBe("D:\\data\\.keiko");
+    expect(named("\\\\server\\share\\.keiko")).toBe("\\\\server\\share\\.keiko");
+    expect(named("\\data")).toBe("C:\\data");
   });
 
   it("defaults to <cwd>/.keiko when neither argument nor env is set", () => {
     const dir = resolveStateDir("/cwd", {});
-    expect(dir).toBe(join("/cwd", DEFAULT_STATE_DIR_NAME));
+    expect(dir).toBe(resolve("/cwd", DEFAULT_STATE_DIR_NAME));
     expect(isAbsolute(dir)).toBe(true);
   });
 
   it("resolves a relative KEIKO_STATE_DIR against cwd", () => {
     const dir = resolveStateDir("/cwd", { KEIKO_STATE_DIR: "rel" });
-    expect(dir).toBe(join("/cwd", "rel"));
+    expect(dir).toBe(resolve("/cwd", "rel"));
   });
 
   it("derives the UI data directory from the resolved state directory", () => {
@@ -211,6 +255,30 @@ describe("KEIKO_STATE_FILES", () => {
     expect(KEIKO_STATE_FILES).toContain(UI_SHUTDOWN_REQUEST_FILE);
     expect(KEIKO_STATE_FILES).toContain("launcher-state.json");
     expect(KEIKO_STATE_FILES).toContain("portable-install-state.json");
+  });
+});
+
+describe("the note about programs a server could not end", () => {
+  it("keeps at most eight ids, and none reads as an empty note", () => {
+    const stateDir = makeRoot();
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    writeOpenPrograms(stateDir, [11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    expect(readOpenPrograms(stateDir)).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
+    clearOpenPrograms(stateDir);
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    writeOpenPrograms(stateDir, []);
+    expect(readOpenPrograms(stateDir)).toEqual([]);
+  });
+
+  it("reads nothing out of a damaged note or through a link", () => {
+    const stateDir = makeRoot();
+    const note = join(stateDir, "ui.open-programs");
+    writeFileSync(note, "open-programs 12; rm\n");
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
+    rmSync(note);
+    writeFileSync(join(stateDir, "other"), "open-programs 12\n");
+    linkSync(join(stateDir, "other"), note);
+    expect(readOpenPrograms(stateDir)).toBeUndefined();
   });
 });
 
@@ -1023,5 +1091,94 @@ describe("the start-folder placement follows the UI process's containment (#4491
     expect(stateDirInsideStartFolder("/", "/.keiko/x", "linux")).toBe(false);
     expect(stateDirInsideStartFolder("/", "/.keiko/x", "darwin")).toBe(false);
     expect(stateDirInsideStartFolder("/", "/.KEIKO/x", "darwin")).toBe(true);
+  });
+});
+
+describe("scanRuntimeState memory key", () => {
+  it("keeps the key of a memory database that stays behind", (ctx) => {
+    const stateDir = seedRuntimeState(makeRoot());
+    const database = join(stateDir, "memory", "keiko-memory.db");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    rmSync(database, { force: true });
+    plantSymlinkOrSkip(ctx, join(stateDir, "outside.db"), database);
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "database-key" }),
+    );
+  });
+});
+
+describe("scanRuntimeState memory key beside a look-alike file", () => {
+  it("does not take a key for a file that only resembles the database", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "keiko-memory.db.bak"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "unknown", owned: false }),
+    );
+  });
+});
+
+describe("scanRuntimeState memory key beside a copy of the database", () => {
+  it.each(["keiko-memory.db.bak", "keiko-memory copy.db", "notes.txt"])(
+    "keeps the key with %s that stays",
+    (name) => {
+      const stateDir = seedRuntimeState(makeRoot());
+      mkdirSync(join(stateDir, "memory"), { recursive: true });
+      writeFileSync(join(stateDir, "memory", name), "x", "utf8");
+      writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+      const scan = scanRuntimeState(stateDir);
+
+      expect(scan.files.map(({ relPath }) => relPath)).not.toContain("memory/vault.key");
+      expect(scan.retained).toContainEqual(
+        expect.objectContaining({ relPath: "memory/vault.key", reason: "database-key" }),
+      );
+    },
+  );
+
+  it("claims the key when what stays lies outside the memory folder", () => {
+    const stateDir = seedRuntimeState(makeRoot());
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "notes.txt"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained.map(({ relPath }) => relPath)).toContain("notes.txt");
+    expect(scan.files.map(({ relPath }) => relPath)).toContain("memory/vault.key");
+  });
+
+  it("claims no key when a folder of the database's name stays without it being Keiko's", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory", "keiko-memory.db"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.retained).toContainEqual(
+      expect.objectContaining({ relPath: "memory/vault.key", reason: "unknown" }),
+    );
+  });
+});
+
+describe("scanRuntimeState memory key beside only its database", () => {
+  it("claims the key, since the database is Keiko's own proof for it", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "keiko-memory.db"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.files.map(({ relPath }) => relPath)).toContain("memory/vault.key");
   });
 });

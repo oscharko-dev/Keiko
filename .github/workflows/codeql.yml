@@ -33,6 +33,12 @@ jobs:
     # analysis has to fall back to a full analysis (run #33043921592 truncated at 20m). 60 bounds a
     # hung download or stalled query without truncating a healthy full JS/TS analysis.
     timeout-minutes: 60
+    env:
+      # Overlay (incremental) analysis is off (#4931). codeql-action v4.39.7 turned it on for `dev`.
+      # The overlay-base database of this repository is 8.8 GB, over the 7.5 GB upload limit, so it is
+      # not stored, while building it took the query step from about 20 to over 40 minutes and both
+      # attempts of run 51041016292 into the limit above. The query set is the same without it.
+      CODEQL_OVERLAY_DATABASE_MODE: none
     permissions:
       actions: read
       contents: read

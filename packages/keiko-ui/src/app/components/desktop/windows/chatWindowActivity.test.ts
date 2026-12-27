@@ -5,7 +5,6 @@ import {
   chatWindowRuntimeTarget,
   useChatScopeCancellation,
   registerChatWindowRuntime,
-  groundingIntensity,
   beginChatScopeTransition,
   chatScopeTransition,
   clearChatScopeTransitions,
@@ -169,37 +168,5 @@ describe("chat window runtime identity", () => {
     expect(chatWindowRuntimeTarget("chat-window")).toEqual(replacement);
     releaseSecond();
     expect(chatWindowRuntimeTarget("chat-window")).toBeUndefined();
-  });
-});
-
-describe("chat grounding activity", () => {
-  it("preserves folder grounding activity intensity", () => {
-    expect(
-      groundingIntensity({
-        groundingKind: "connected-context",
-        contextPack: { usage: { filesRead: 4, excerptBytes: 0 } },
-      }),
-    ).toBe("heavy");
-    expect(
-      groundingIntensity({
-        groundingKind: "connected-context",
-        contextPack: { usage: { filesRead: 1, excerptBytes: 100 } },
-      }),
-    ).toBe("light");
-  });
-
-  it("preserves hybrid and knowledge grounding intensity", () => {
-    expect(
-      groundingIntensity({
-        groundingKind: "hybrid",
-        contextPack: {
-          folder: { usage: { filesRead: 1, excerptBytes: 100 } },
-          knowledge: { referencesUsed: 4 },
-        },
-      }),
-    ).toBe("heavy");
-    expect(
-      groundingIntensity({ groundingKind: "local-knowledge", contextPack: { referencesUsed: 1 } }),
-    ).toBe("light");
   });
 });

@@ -37,6 +37,18 @@ interface Sample {
 
 /** The rate holds still once the text has not grown this long: a pause is not a slow model. */
 export const MODEL_SPEED_FREEZE_MS = 2_000;
+/**
+ * A gap between two text updates is a pause only when it is this many times longer than the
+ * producer's typical (median) update interval so far. A producer that shows text in slices (the Coding
+ * Workbench reads the runtime's history once per slice, which takes seconds in a large session)
+ * otherwise read every slice as a pause and never showed a rate, while the Chat's token stream did.
+ * The other side of this rule: several stalls in a row within one step become the rhythm and lower
+ * the shown rate. A tool call or a new step starts a new measurement and is not affected.
+ */
+export const MODEL_SPEED_PAUSE_FACTOR = 3;
+// Kept however old they are: without them a producer slower than the retention window has no
+// interval to learn its rhythm from, and reads every slice as a pause again.
+const MODEL_SPEED_RHYTHM_SAMPLES = 4;
 
 /** What one stream has shown so far, as the meter keeps it. */
 export interface ModelSpeedTrace {
@@ -66,7 +78,10 @@ export function observeModelText(
 ): ModelSpeedTrace {
   const last = trace.samples.at(-1);
   if (!Number.isFinite(chars) || chars <= (last?.chars ?? trace.baselineChars)) return trace;
-  const kept = trace.samples.filter((sample) => sample.at >= at - 2 * MODEL_SPEED_WINDOW_MS);
+  const recent = trace.samples.length - MODEL_SPEED_RHYTHM_SAMPLES;
+  const kept = trace.samples.filter(
+    (sample, index) => sample.at >= at - 2 * MODEL_SPEED_WINDOW_MS || index >= recent,
+  );
   // Text from samples that left the window was counted already: the newest of them becomes the
   // baseline, so an answer resuming after a long pause counts only what it adds.
   const dropped = trace.samples.length - kept.length;
@@ -80,20 +95,34 @@ export function observeModelText(
   };
 }
 
+// How long a gap must be to count as a pause: the freeze, or a multiple of the producer's typical
+// update interval so far (the median, so one close pair of updates never pins it near zero).
+function pauseThresholdMs(gaps: readonly number[]): number {
+  if (gaps.length === 0) return MODEL_SPEED_FREEZE_MS;
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  return Math.max(MODEL_SPEED_FREEZE_MS, MODEL_SPEED_PAUSE_FACTOR * median);
+}
+
 // The sample the window starts at: the newest one at or before its start, else the oldest one. The
-// sample of the first output is never a base: it is written the moment the output starts, while
-// every later count arrives on the producer's own interval, up to one interval after its text
-// (audit 2026-12-18), so measuring from it under-reads by that lag over the whole first window.
+// sample of the first output is never a base, nor is the first one after a pause: each is written the
+// moment the text starts (again), while every later count arrives on the producer's own interval, up
+// to one interval after its text (audit 2026-12-18), so measuring from it under-reads by that lag
+// over the whole first window. The first count after a pause also holds text from before it.
 function windowBase(trace: ModelSpeedTrace, windowStart: number): Sample | undefined {
-  const usable = trace.samples.filter((sample) => sample.at !== trace.firstTokenAt);
-  let base = usable[0];
-  let previous: Sample | undefined;
-  for (const sample of usable) {
-    // A pause longer than the freeze (a tool call, a thinking stretch) is no slow model: the rate
-    // starts again after it, as `tickModelSpeed` held it still during it.
-    const resumed = previous !== undefined && sample.at - previous.at > MODEL_SPEED_FREEZE_MS;
-    if (resumed || sample.at <= windowStart) base = sample;
-    previous = sample;
+  let base: Sample | undefined;
+  let previousAt: number | undefined;
+  const gaps: number[] = [];
+  for (const sample of trace.samples) {
+    const gap = previousAt === undefined ? undefined : sample.at - previousAt;
+    // A pause (a tool call, a thinking stretch) is no slow model: the rate starts again after it,
+    // as `tickModelSpeed` held it still during it. A gap within the producer's own slice rhythm is
+    // no pause, however long that rhythm is.
+    const resumed = gap !== undefined && gap > pauseThresholdMs(gaps);
+    if (gap !== undefined) gaps.push(gap);
+    previousAt = sample.at;
+    if (resumed || sample.at === trace.firstTokenAt) base = undefined;
+    else if (base === undefined || sample.at <= windowStart) base = sample;
   }
   return base;
 }

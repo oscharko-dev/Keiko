@@ -1,5 +1,8 @@
-import { realpathSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isVerificationReport } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { describe, expect, it } from "vitest";
 import { planMavenSteps } from "./maven.js";
@@ -402,7 +405,7 @@ describe("runVerification — outcomes", () => {
     expect(report.overallStatus).toBe("skipped");
   });
 
-  it("a skipped step beside a passed step still reports passed", async () => {
+  it("a skipped step beside a passed step leaves the change unchecked", async () => {
     const ws = makeWorkspace();
     const rec = recordingSpawn();
     scriptChildClose(rec.child, { stdout: "ok\n", exitCode: 0 });
@@ -418,7 +421,9 @@ describe("runVerification — outcomes", () => {
       depsWith(ws, rec.fn),
     );
     expect(report.results.map((result) => result.status)).toEqual(["skipped", "passed"]);
-    expect(report.overallStatus).toBe("passed");
+    expect(report.overallStatus).toBe("skipped");
+    expect(isVerificationReport(report)).toBe(true);
+    expect(isVerificationReport({ ...report, overallStatus: "passed" })).toBe(false);
   });
 
   it("a denied command → denied and never spawns", async () => {
@@ -429,7 +434,7 @@ describe("runVerification — outcomes", () => {
     const report = await runVerification(planOf([denied], ws.info.root), depsWith(ws, rec.fn));
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("a chatty command past maxOutputBytes that exits 0 is passed, with the trimming recorded", async () => {
@@ -495,7 +500,7 @@ describe("runVerification — outcomes", () => {
     const report = await runVerification(planOf([invalid], ws.info.root), depsWith(ws, rec.fn));
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("targeted-test npx invocations reject flags and non-file arguments before spawn", async () => {
@@ -633,7 +638,7 @@ describe("runVerification — cancellation (D5)", () => {
     expect(report.results[0]?.status).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
     expect(monitor.watched()).toHaveLength(0);
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
   });
 
   it("a mismatched workspace root fails closed before any step executes", async () => {
@@ -645,7 +650,7 @@ describe("runVerification — cancellation (D5)", () => {
     );
     expect(report.workspaceRoot).toBe(ws.info.root);
     expect(report.results[0]?.status).toBe("denied");
-    expect(report.overallStatus).toBe("failed");
+    expect(report.overallStatus).toBe("denied");
     expect(rec.calls()).toHaveLength(0);
   });
 });
@@ -890,6 +895,51 @@ describe("runVerification — nested package steps", () => {
     const args = rec.calls()[0]?.args ?? [];
     expect(args).toEqual(expect.arrayContaining(["--bind", realpathSync(copy.info.root)]));
     expect(args).not.toContain(realpathSync(ws.info.root));
+  });
+
+  it("prepares the step workspace before a step asks for it, and cancels a step it was cancelled in (#4842)", async () => {
+    const ws = makeWorkspace();
+    const copy = makeWorkspace();
+    const rec = recordingSpawn();
+    scriptChildClose(rec.child, { exitCode: 0 });
+    const events: string[] = [];
+    const deps = {
+      ...depsWith(ws, rec.fn),
+      stepWorkspace: (): typeof copy.info => {
+        events.push("asked");
+        return copy.info;
+      },
+    };
+    const ran = await runVerification(planOf([step()], ws.info.root), {
+      ...deps,
+      prepareStepWorkspace: () => {
+        events.push("prepared");
+        return Promise.resolve();
+      },
+    });
+    expect(ran.results[0]?.status).toBe("passed");
+    expect(events).toEqual(["prepared", "asked"]);
+
+    const controller = new AbortController();
+    const cancelled = await runVerification(planOf([step(), step()], ws.info.root), {
+      ...deps,
+      signal: controller.signal,
+      prepareStepWorkspace: () => {
+        controller.abort();
+        return Promise.reject(new Error("cancelled"));
+      },
+    });
+    expect(cancelled.results.map((result) => result.status)).toEqual(["cancelled", "cancelled"]);
+    expect(cancelled.overallStatus).toBe("cancelled");
+    expect(events).toEqual(["prepared", "asked"]);
+
+    const failure = new Error("copy failed");
+    await expect(
+      runVerification(planOf([step()], ws.info.root), {
+        ...deps,
+        prepareStepWorkspace: () => Promise.reject(failure),
+      }),
+    ).rejects.toBe(failure);
   });
 
   it("refuses a package folder that is not a directory before anything runs", async () => {
@@ -1151,31 +1201,49 @@ describe("runVerification — the approved package scripts bind the effect", () 
     expect(outcomes).toEqual(["bound"]);
   });
 
-  it("withholds the host's Node.js paths from a step that runs in a container", async () => {
-    const ws = workspaceWith(approved);
-    const child = makeFakeChild();
-    scriptChildClose(child, { exitCode: 0 });
-    const rec = recordingSpawn(child);
-    await runVerification(
-      planOf([step()], ws.info.root),
-      depsWith(ws, rec.fn, {
-        approvedScriptsDigest: approvedDigest,
-        platform: "linux",
-        sandboxAvailability: {
-          bubblewrap: false,
-          unshare: false,
-          seatbelt: false,
-          docker: true,
-          podman: false,
-        },
-      }),
-    );
-    const env = rec.calls()[0]?.options.env ?? {};
-    expect(rec.calls()[0]?.command).toBe("/abs/docker");
-    expect(env).not.toHaveProperty("NODE");
-    expect(env).not.toHaveProperty("npm_node_execpath");
-    expect(env.npm_package_name).toBe("demo");
-  });
+  it.skipIf(process.platform === "win32")(
+    "withholds the host's Node.js paths from a step that runs in a container",
+    async () => {
+      const ws = workspaceWith(approved);
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      // Docker is admitted only with a local engine socket, and this machine may have none.
+      const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-engine-")));
+      const socket = join(directory, "engine.sock");
+      const engine = createServer();
+      await new Promise<void>((resolve) => engine.listen(socket, resolve));
+      try {
+        await runVerification(
+          planOf([step()], ws.info.root),
+          depsWith(ws, rec.fn, {
+            approvedScriptsDigest: approvedDigest,
+            platform: "linux",
+            processEnv: {
+              PATH: "/bin",
+              DOCKER_HOST: `unix://${socket}`,
+              NODE: "/host/node",
+              npm_node_execpath: "/host/node",
+            },
+            sandboxAvailability: {
+              bubblewrap: false,
+              unshare: false,
+              seatbelt: false,
+              docker: true,
+              podman: false,
+            },
+          }),
+        );
+      } finally {
+        await new Promise((resolve) => engine.close(resolve));
+        rmSync(directory, { recursive: true, force: true });
+      }
+      const env = rec.calls()[0]?.options.env ?? {};
+      expect(rec.calls()[0]?.command).toBe("/abs/docker");
+      expect(env).not.toHaveProperty("NODE");
+      expect(env).not.toHaveProperty("npm_node_execpath");
+      expect(env.npm_package_name).toBe("demo");
+    },
+  );
 
   it("refuses to run the scripts unbound when the project sets script-shell", async () => {
     const ws = workspaceWith(approved);

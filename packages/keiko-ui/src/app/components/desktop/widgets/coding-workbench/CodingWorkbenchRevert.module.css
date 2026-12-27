@@ -15,6 +15,20 @@
   line-height: var(--leading-normal);
 }
 
+/* In the result card's action row it is the quiet last button, until it has something to say. */
+.cmpRevert[data-wide="false"] {
+  margin-inline-start: auto;
+  padding-block: 0;
+}
+
+.cmpRevert[data-wide="true"] {
+  flex-basis: 100%;
+}
+
+.cmpRevertSummary:empty {
+  display: none;
+}
+
 .cmpRevertSummary {
   flex: 1 1 16rem;
   min-width: 0;

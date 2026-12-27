@@ -30,6 +30,8 @@ export interface LocalKnowledgeConnectorDropDetail {
   readonly payload: LocalKnowledgeConnectorDragPayload;
   readonly clientX: number;
   readonly clientY: number;
+  /** True when a person let go of a dragged pod: on a window that takes it, it docks. */
+  readonly dragged?: boolean;
 }
 
 export function isLocalKnowledgeConnectorDragPayload(
@@ -85,20 +87,22 @@ export function getWorkspaceCenter(): {
   };
 }
 
+/** True for a point on the workspace surface, a window on it included. */
 export function isWorkspaceDropTarget(clientX: number, clientY: number): boolean {
-  const target = document.elementFromPoint(clientX, clientY);
-  if (!(target instanceof Element)) return false;
-  return target.closest("main.workspace") !== null && target.closest(".window") === null;
+  if (typeof document.elementFromPoint !== "function") return false;
+  return document.elementFromPoint(clientX, clientY)?.closest("main.workspace") != null;
 }
 
 export function dispatchConnectorDrop(
   payload: LocalKnowledgeConnectorDragPayload,
   event: { readonly clientX: number; readonly clientY: number },
+  options?: { readonly dragged: boolean },
 ): void {
   const detail: LocalKnowledgeConnectorDropDetail = {
     payload,
     clientX: event.clientX,
     clientY: event.clientY,
+    ...(options?.dragged === true ? { dragged: true } : {}),
   };
   window.dispatchEvent(new CustomEvent(LOCAL_KNOWLEDGE_CONNECTOR_DROP_EVENT, { detail }));
 }
@@ -122,12 +126,4 @@ export function isLocalKnowledgeUseInChatDetail(
 ): value is LocalKnowledgeUseInChatDetail {
   if (typeof value !== "object" || value === null || !("payload" in value)) return false;
   return isLocalKnowledgeConnectorDragPayload(value.payload);
-}
-
-/** False when no workspace is there to answer (the standalone Knowledge Pods page). */
-export function dispatchUseInChat(payload: LocalKnowledgeConnectorDragPayload): boolean {
-  if (!(document.querySelector("main.workspace") instanceof HTMLElement)) return false;
-  const detail: LocalKnowledgeUseInChatDetail = { payload };
-  window.dispatchEvent(new CustomEvent(LOCAL_KNOWLEDGE_USE_IN_CHAT_EVENT, { detail }));
-  return true;
 }

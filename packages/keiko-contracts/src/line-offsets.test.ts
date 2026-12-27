@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeLineStarts,
   lineContentEnd,
+  newlineCursor,
   offsetToPosition,
   positionToOffset,
   spanToRange,
@@ -19,6 +20,7 @@ import type {
   offsetToPosition as RootOffsetToPosition,
   positionToOffset as RootPositionToOffset,
   spanToRange as RootSpanToRange,
+  newlineCursor as RootNewlineCursor,
 } from "./index.js";
 
 describe("computeLineStarts", () => {
@@ -174,6 +176,7 @@ describe("root barrel mirror (KEIKO-0571, #3315)", () => {
   // missing mirror; `npm run typecheck` is the gate that actually proves it.
   const rootComputeLineStarts: typeof RootComputeLineStarts = computeLineStarts;
   const rootLineContentEnd: typeof RootLineContentEnd = lineContentEnd;
+  const rootNewlineCursor: typeof RootNewlineCursor = newlineCursor;
   const rootOffsetToPosition: typeof RootOffsetToPosition = offsetToPosition;
   const rootPositionToOffset: typeof RootPositionToOffset = positionToOffset;
   const rootSpanToRange: typeof RootSpanToRange = spanToRange;
@@ -181,8 +184,42 @@ describe("root barrel mirror (KEIKO-0571, #3315)", () => {
   it("mirrors every line-offsets export as a type-only root barrel export", () => {
     expect(rootComputeLineStarts).toBe(computeLineStarts);
     expect(rootLineContentEnd).toBe(lineContentEnd);
+    expect(rootNewlineCursor).toBe(newlineCursor);
     expect(rootOffsetToPosition).toBe(offsetToPosition);
     expect(rootPositionToOffset).toBe(positionToOffset);
     expect(rootSpanToRange).toBe(spanToRange);
+  });
+});
+
+describe("newlineCursor", () => {
+  const texts = ["", "a", "\n", "\n\nab\n", "ab\r\ncd\ref\n\ng", "one long line without a break"];
+
+  it.each(texts)("answers as a fresh search would, for every rising position of %j", (text) => {
+    const cursor = newlineCursor(text);
+    for (let position = 0; position <= text.length; position += 1) {
+      const end = text.indexOf("\n", position);
+      expect(cursor.lineStart(position)).toBe(text.lastIndexOf("\n", position) + 1);
+      expect(cursor.lineEnd(position)).toBe(end < 0 ? text.length : end);
+    }
+  });
+
+  it("answers a position before the text as its beginning", () => {
+    expect(newlineCursor("ab").lineStart(-1)).toBe(0);
+    expect(newlineCursor("ab\nc").lineEnd(-1)).toBe(2);
+  });
+
+  // Two hundred thousand questions about one line of sixteen million characters: searching afresh
+  // each time takes far longer than the test limit.
+  it("passes a long line once, however many positions are asked", () => {
+    const length = 16 * 1024 * 1024;
+    const text = `${"x".repeat(length)}\n`;
+    const cursor = newlineCursor(text);
+    let asked = 0;
+    let ends = 0;
+    for (let position = 0; position < length; position += 80) {
+      asked += 1;
+      ends += cursor.lineStart(position) + cursor.lineEnd(position);
+    }
+    expect(ends).toBe(asked * length);
   });
 });

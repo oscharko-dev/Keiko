@@ -320,6 +320,29 @@ describe("Jira compatibility through stored credential verification", () => {
     },
   );
 
+  it.each([429, 500, 502, 503, 504])(
+    "an explicit verification answered with %i leaves a ready Pod ready (#4905)",
+    async (status) => {
+      const f = fixture([11, 3, 13]);
+      expect(await verifyStoredCredential(f.deps, f.metadata, CORRELATION_ID)).toBe("ok");
+      const before = currentMetadata(f);
+      const busy = withPort(f, () =>
+        Promise.resolve({
+          kind: "response",
+          status,
+          bodyText: "",
+          bodyBytes: 0,
+          truncated: false,
+        }),
+      );
+      expect(await verifyStoredCredential(busy, before, CORRELATION_ID)).toBe("busy");
+      expect(currentMetadata(f)).toMatchObject({
+        generation: before.generation,
+        livePod: { verificationStatus: "ok", verificationInProgress: false },
+      });
+    },
+  );
+
   it("clears successful facts when a recheck throws", async () => {
     const f = fixture();
     expect(await verifyStoredCredential(f.deps, f.metadata, CORRELATION_ID)).toBe("ok");

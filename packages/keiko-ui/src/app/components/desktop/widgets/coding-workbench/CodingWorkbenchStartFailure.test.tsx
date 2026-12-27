@@ -294,6 +294,7 @@ function otherWindowRunResponse(url: string, init: RequestInit | undefined): Res
     otherWindowRun.started = true;
     return jsonResponse(409, {
       error: { code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT", message: "Run already active." },
+      slotHold: "task-held-elsewhere",
     });
   }
   if (url.includes("/api/coding-workbench/drafts/")) {
@@ -599,9 +600,10 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     const task = "Fix the flaky retry loop";
     await startRefusedByOtherWindow(task);
 
-    expect(
-      screen.getByText(/Another coding run is already active in this installation/u),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/This task is in use elsewhere/u)).toHaveTextContent(
+      "CODING_RUNTIME_ACTIVE_RUN_CONFLICT",
+    );
+    expect(screen.queryByText(/this window now shows it/u)).toBeNull();
     expect(screen.getByLabelText("Task instructions")).toHaveValue(task);
   });
 
@@ -632,6 +634,31 @@ describe("CodingWorkbenchWindow start failure surfacing (F-09a)", (): void => {
     render(<CodingWorkbenchWindow />);
 
     expect(await screen.findByText("Run could not be refreshed.")).toBeInTheDocument();
+  });
+
+  it("recovers a failed status read in place without resubmitting the draft", async () => {
+    otherWindowRun.active = true;
+    otherWindowRun.statusFails = true;
+    const user = userEvent.setup();
+    render(<CodingWorkbenchWindow />);
+    await screen.findByText("Run could not be refreshed.");
+    const task = screen.getByLabelText("Task instructions");
+    await user.type(task, "Keep this draft");
+    const reads = statusReads();
+    const start = screen.getByRole("button", { name: "Start coding run" });
+    expect(start).not.toHaveAttribute("data-on", "true");
+    const retry = await screen.findByRole("button", { name: "Retry status check" });
+    await user.click(retry);
+    await waitFor(() => expect(statusReads()).toBe(reads + 1));
+    await screen.findByText("Run could not be refreshed.");
+    otherWindowRun.statusFails = false;
+    await user.click(await screen.findByRole("button", { name: "Retry status check" }));
+    await waitFor(() => expect(start).toHaveAttribute("data-on", "true"));
+    expect(statusReads()).toBe(reads + 2);
+    expect(otherWindowRun.started).toBe(false);
+    expect(task).toHaveValue("Keep this draft");
+    expect(screen.queryByText("Run could not be refreshed.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry status check" })).toBeNull();
   });
 
   it("does not flash a refresh error when the read on return fails while a run is followed (U-14)", async (): Promise<void> => {

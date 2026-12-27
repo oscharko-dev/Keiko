@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,41 @@ function items(onSelect: (key: string) => void): readonly ActionsMenuItem[] {
 }
 
 describe("ActionsMenu", () => {
+  it("counts what waits behind the menu on its trigger and says what it counts", async () => {
+    const { container } = render(
+      <ActionsMenu
+        label="More actions"
+        items={items(vi.fn())}
+        disabled={false}
+        testId="menu"
+        count={{ value: 2, description: "2 scheduled continuations" }}
+      />,
+    );
+    const trigger = screen.getByTestId("menu");
+    expect(trigger).toHaveAccessibleName("More actions");
+    expect(trigger).toHaveAccessibleDescription("2 scheduled continuations");
+    // The number a sighted person reads; the description alone would not show it.
+    expect(within(container).getByText("2", { exact: true })).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("shows no count when nothing waits", () => {
+    const { container } = render(
+      <ActionsMenu
+        label="More actions"
+        items={items(vi.fn())}
+        disabled={false}
+        testId="menu"
+        count={{ value: 0, description: "" }}
+      />,
+    );
+    expect(screen.getByTestId("menu")).not.toHaveAccessibleDescription();
+    expect(container).not.toHaveTextContent("0");
+  });
+
   it("opens on the trigger, focuses the first item and runs the chosen one", async () => {
     const chosen = vi.fn();
     const { container } = render(
@@ -37,6 +72,25 @@ describe("ActionsMenu", () => {
     expect(chosen).toHaveBeenCalledWith("copy");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  it.each([
+    ["the end", 40, "end"],
+    ["the start when the list would reach past the window", -30, "start"],
+  ])("hangs the list from %s of its trigger", (_name, left, side) => {
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(this.getAttribute("role") === "menu" ? left : 0, 0, 200, 100);
+      });
+    render(
+      <div className="window">
+        <ActionsMenu label="More" items={items(vi.fn())} disabled={false} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menu")).toHaveAttribute("data-side", side);
+    measured.mockRestore();
   });
 
   it("uses a shared Button for an opted-in visible trigger and restores keyboard focus", async () => {

@@ -1,3 +1,6 @@
+import { reportKnowledgeToolDelivery } from "./chat-source-delivery-knowledge.js";
+import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
+import { bindSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import {
   deriveRequirementInventory,
   REQUIREMENT_DOCUMENT_SCOPE_LENGTH,
@@ -28,8 +31,13 @@ import {
   deleteCapsuleSet,
   updateCapsuleDetails,
 } from "@oscharko-dev/keiko-local-knowledge";
-import { sealedLocalPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
+import {
+  sealedLocalPodModelUsePolicy,
+  standardPodModelUsePolicy,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { podFixture, specification, type PodFixture } from "./_requirementSupport.js";
+import { DEFAULT_GROUNDING_LIMITS } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { UiHandlerDeps } from "./deps.js";
 import {
   createKnowledgeRequirementsProvider,
   type RequirementsToolContext,
@@ -57,7 +65,7 @@ import {
   KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX,
 } from "./knowledge-tool-execution.js";
 import { buildRedactor } from "./deps.js";
-import { KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
+import { inventoryNextStep, KNOWLEDGE_RESULT_SCHEMA } from "./knowledgeDocumentsTool.js";
 import {
   createKnowledgeRetrievalTurn,
   knowledgeCitationReadout,
@@ -418,8 +426,26 @@ describe("managed scoped document access", () => {
       documentsNotExtracted: 1,
       documentsOmitted: 0,
     });
+    expect(pages.slice(0, 2)).toMatchObject([
+      { nextStep: expect.stringContaining("documents 1 to 20 of 65") as unknown },
+      { nextStep: expect.stringContaining("documents 21 to 40 of 65") as unknown },
+    ]);
+    expect(pages.at(-1)).not.toHaveProperty("nextStep");
     expect(pages.at(-1)?.coverage).toMatchObject({ atEnd: true, inventoryComplete: false });
     expect(pages.flatMap(items).some((item) => item.extractionStatus === "unsupported")).toBe(true);
+  });
+
+  it("never lets a page pass for the whole list, the last reachable one included", () => {
+    const first = inventoryNextStep({ offset: 0, next: 20, listable: 65 }, 65, false);
+    expect(first).toContain("Never present it as the complete list");
+    expect(first).toContain("continue with nextCursor to the last page");
+    const last = { offset: 9_980, next: 10_000, listable: 10_000 };
+    expect(inventoryNextStep(last, 10_050, false)).toContain("9981 to 10000 of 10050");
+    expect(inventoryNextStep(last, 10_050, false)).toContain("Only the first 10000");
+    expect(inventoryNextStep(last, 10_050, false)).not.toContain("nextCursor");
+    expect(inventoryNextStep(last, 10_000, false)).toBeUndefined();
+    expect(inventoryNextStep(last, 10_000, true)).toContain("could not be read");
+    expect(inventoryNextStep({ offset: 0, next: 0, listable: 0 }, 0, false)).toBeUndefined();
   });
 
   it("reads successive immutable source ranges and refuses stale, foreign and revoked references", async () => {
@@ -2006,6 +2032,23 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(turn.inFlight).toBe(0);
   });
 
+  // Once the search has settled but is not counted yet, its place must still be taken: a search
+  // that starts in between would otherwise go over the budget.
+  it("holds a search's place until the search is counted", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    const heldWhenCounted: number[] = [];
+    Object.defineProperty(turn, "searches", {
+      get: () => heldWhenCounted.length,
+      set: () => heldWhenCounted.push(turn.inFlight),
+    });
+
+    await retrieve(f, "Schadenmeldungen telefonisch erfasst", turn);
+
+    expect(heldWhenCounted).toEqual([1]);
+    expect(turn.inFlight).toBe(0);
+  });
+
   it("says so in a closed signal when the documents hold nothing for the question", async () => {
     const f = await fixture();
 
@@ -2032,5 +2075,301 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(await retrieve(unbound, "Geheime Notiz", createKnowledgeRetrievalTurn())).toMatchObject({
       outcome: "failed",
     });
+  });
+});
+
+describe("a follow-up search reads the Pods as the first answer does (#4885)", () => {
+  // The judge's favourite stands late in the Pod, where fusion alone would not put it first.
+  const favourite = "LH-038 Thema 38";
+
+  const asked: string[][] = [];
+  beforeEach(() => {
+    asked.length = 0;
+  });
+
+  async function ranked(
+    text = specification(40).text,
+    grounding: Record<string, number> = {},
+    maxChunkTokens?: number,
+  ): Promise<PodFixture> {
+    const f = await podFixture(
+      [
+        {
+          capsuleId: "cap-documents",
+          text,
+          ...(maxChunkTokens === undefined ? {} : { maxChunkTokens }),
+        },
+      ],
+      { redactor: (value) => value },
+    );
+    fixtures.push(f);
+    const config = parseGatewayConfig({
+      providers: [
+        {
+          modelId: "chat-model",
+          baseUrl: "https://models.example.invalid/v1",
+          apiKey: "synthetic-chat-key",
+        },
+      ],
+      reranker: {
+        modelId: "judge",
+        baseUrl: "https://rerank.example.invalid/v1",
+        apiKey: "synthetic-rerank-key",
+      },
+      grounding,
+    });
+    const deps: UiHandlerDeps = {
+      ...f.deps,
+      config,
+      configPresent: true,
+      rerankRequest: (request) => {
+        request.assertEvidenceCurrent?.();
+        asked.push([...request.documents]);
+        const results = request.documents
+          .map((document, index) => ({
+            index,
+            relevanceScore: document.includes(favourite) ? 1 : 0.5 - index / 1000,
+          }))
+          .sort((left, right) => right.relevanceScore - left.relevanceScore)
+          .slice(0, request.topN);
+        return Promise.resolve({ ok: true, value: { modelId: request.modelId, results } });
+      },
+    };
+    return { ...f, deps };
+  }
+
+  async function search(
+    f: PodFixture,
+    turn: KnowledgeRetrievalTurn,
+    modelWindowTokens: number | undefined,
+  ): Promise<readonly CatalogJsonObject[]> {
+    turn.modelWindowTokens = modelWindowTokens;
+    const result = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Bearbeitung innerhalb von Minuten abgeschlossen" },
+      { knowledgeRetrievalTurn: turn },
+    );
+    return items(result);
+  }
+
+  it("keeps as many passages as the window holds, in the fused order", async () => {
+    const f = await ranked();
+
+    const found = await search(f, createKnowledgeRetrievalTurn(), 128_000);
+
+    expect(found.length).toBeGreaterThan(8);
+    expect(asked).toHaveLength(0);
+  });
+
+  it("keeps to eight passages for a small window, and to the answer's count otherwise", async () => {
+    const f = await ranked();
+
+    const small = await search(f, createKnowledgeRetrievalTurn(), 4_000);
+    const unknown = await search(f, createKnowledgeRetrievalTurn(), undefined);
+
+    expect(small).toHaveLength(8);
+    expect(unknown).toHaveLength(DEFAULT_GROUNDING_LIMITS.maxPromptReferences);
+  });
+
+  it("answers the same words again with the next best passages", async () => {
+    const f = await ranked();
+    const turn = createKnowledgeRetrievalTurn();
+
+    const first = await search(f, turn, 4_000);
+    const second = await search(f, turn, 4_000);
+
+    const seen = new Set(first.map((item) => item.passageId));
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.every((item) => !seen.has(item.passageId))).toBe(true);
+    expect(second.every((item) => item.isNew === true)).toBe(true);
+  });
+
+  it("goes on below a page that its size cut short", async () => {
+    // Passages in three-byte characters: one result holds fewer than the person's limit allows.
+    const paragraphs = Array.from(
+      { length: 60 },
+      (_, index) => `### ${String(index)}\n\n${"漢 ".repeat(300)} Minuten`,
+    );
+    const f = await ranked(paragraphs.join("\n\n"), { maxPromptReferences: 20 }, 1_000);
+    const turn = createKnowledgeRetrievalTurn();
+
+    const first = await search(f, turn, 128_000);
+    const second = await search(f, turn, 128_000);
+
+    expect(first.length).toBeLessThan(20);
+    const seen = new Set(first.map((item) => item.passageId));
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.every((item) => !seen.has(item.passageId))).toBe(true);
+  });
+
+  it("sends nothing to the reranker when a Pod refuses an external one", async () => {
+    const f = await ranked();
+    f.withStore((store) => {
+      const [capsuleId] = f.capsuleIds;
+      if (capsuleId === undefined) throw new Error("Expected a selected Pod.");
+      const policy = standardPodModelUsePolicy();
+      updateCapsuleDetails(store, capsuleId, {
+        modelUsePolicy: {
+          ...policy,
+          operations: { ...policy.operations, externalReranking: "deny" },
+        },
+      });
+      // A policy edit marks the Pod for a new index; this test reads the one it has.
+      store._internal.db.prepare("UPDATE capsules SET lifecycle_state = 'ready'").run();
+    });
+
+    const found = await search(f, createKnowledgeRetrievalTurn(), 128_000);
+
+    expect(found.length).toBeGreaterThan(0);
+    expect(asked).toEqual([]);
+  });
+
+  it("sends nothing to the reranker once the call is no longer admitted", async () => {
+    const f = await ranked();
+    let checks = 0;
+
+    const result = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Bearbeitung innerhalb von Minuten abgeschlossen" },
+      {
+        knowledgeRetrievalTurn: createKnowledgeRetrievalTurn(),
+        // Admitted when the call starts, withdrawn while the search runs.
+        beforeEffect: () => (checks += 1) < 2,
+      },
+    );
+
+    expect(result).toMatchObject({ outcome: "failed", reason: "denied" });
+    expect(asked).toEqual([]);
+  });
+
+  it("sends nothing to the reranker once the person detaches the Pod", async () => {
+    const f = await ranked();
+    let checks = 0;
+
+    const result = await call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query: "Bearbeitung innerhalb von Minuten abgeschlossen" },
+      {
+        knowledgeRetrievalTurn: createKnowledgeRetrievalTurn(),
+        // The person detaches the Pod while the search runs; the authority itself still holds.
+        beforeEffect: () => {
+          if ((checks += 1) === 2) f.deps.store.updateChat(f.chatId, { localKnowledgeScopes: [] });
+          return true;
+        },
+      },
+    );
+
+    expect(result).toMatchObject({ outcome: "failed", reason: "source-changed" });
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("what the model reads moves the source's connection", () => {
+  function reads(correlationId: string): { source: unknown; passages: number }[] {
+    const seen: { source: unknown; passages: number }[] = [];
+    bindSourceDeliveryReporter(correlationId, (source, passages) =>
+      seen.push({ source, passages }),
+    );
+    return seen;
+  }
+
+  it("reports a read window and a search for the Pod it came from, and no inventory", async () => {
+    const f = await fixture();
+    const override = { correlationId: "delivery-documents" };
+    const args = await documentArgs(f);
+    const seen = reads("delivery-documents");
+    const pod = { kind: "capsule", id: f.capsuleIds[0] };
+
+    await call(f, "knowledge.documents", { view: "inventory" }, override);
+    expect(seen).toEqual([]);
+    await call(f, "knowledge.documents", { view: "read", ...args }, override);
+    expect(seen).toEqual([{ source: pod, passages: 1 }]);
+    await call(f, "knowledge.requirements", {}, override);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.source).toEqual(pod);
+    expect(seen[1]?.passages).toBeGreaterThan(0);
+  });
+
+  it("reports searches, but no list of documents and no review from its cache", async () => {
+    const f = await fixture();
+    const override = { correlationId: "delivery-views" };
+    const args = await documentArgs(f);
+    const seen = reads("delivery-views");
+
+    await call(f, "knowledge.requirements", { view: "documents" }, override);
+    expect(seen).toEqual([]);
+    await call(f, "knowledge.documents", { view: "search", query: "Schadenmeldungen" }, override);
+    expect(seen).toHaveLength(1);
+    const generated = vi.fn(() => Promise.resolve(response({ complete: true, findings: [] })));
+    Object.assign(f.deps, { modelPortFactory: () => ({ call: generated }) });
+    for (const passages of [2, 2]) {
+      // The first review reads the window; the second is served from its cache.
+      expect(await call(f, "knowledge.review", args, override)).toMatchObject({
+        outcome: "succeeded",
+      });
+      expect(seen).toHaveLength(passages);
+    }
+  });
+
+  it("keeps the read when the report fails, and records why", async () => {
+    const f = await fixture();
+    const args = await documentArgs(f);
+    const record = vi.fn();
+    Object.assign(f.deps, { diagnostics: { record } });
+    bindSourceDeliveryReporter("delivery-fault", () => {
+      throw new Error("no window");
+    });
+
+    const read = await call(
+      f,
+      "knowledge.documents",
+      { view: "read", ...args },
+      { correlationId: "delivery-fault" },
+    );
+
+    expect(read.outcome).toBe("succeeded");
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "chat.source-delivery.report",
+        correlationId: "delivery-fault",
+      }),
+    );
+  });
+
+  it("does not count a passage whose text was withheld", async () => {
+    const f = await fixture();
+    const documentScope = (await documentArgs(f)).documentScope as string;
+    const seen = reads("delivery-withheld");
+    const reader = { chatId: context(f, {}).chatId, correlationId: "delivery-withheld" };
+    const store = openKnowledgeStoreForDeps(f.deps, { recover: false });
+
+    reportKnowledgeToolDelivery(f.deps, store.store, reader, {
+      outcome: "succeeded",
+      view: "retrieve",
+      items: [
+        { documentScope, sourceUnavailable: true },
+        { documentScope, text: "" },
+      ],
+    });
+    store.close();
+
+    expect(seen).toEqual([]);
+  });
+
+  it("reports nothing for a refused read", async () => {
+    const f = await fixture();
+    const seen = reads("delivery-refused");
+
+    await call(
+      f,
+      "knowledge.documents",
+      { view: "read", documentScope: "nope", revisionDigest: "0".repeat(64) },
+      { correlationId: "delivery-refused" },
+    );
+
+    expect(seen).toEqual([]);
   });
 });

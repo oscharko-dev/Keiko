@@ -62,10 +62,6 @@ export function followAfterRowInLiveRegion(row: HTMLElement): void {
   row.dispatchEvent(new Event(FOLLOW_AFTER_ROW_EVENT, { bubbles: true }));
 }
 
-function revealRowStart(element: HTMLElement, row: HTMLElement): void {
-  element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top;
-}
-
 function reportTranscriptNavigation(): void {
   const correlationId = newClientCorrelationId();
   reportClientDiagnostic("Transcript navigation started.", {
@@ -102,6 +98,52 @@ function setFollowing(
   if (element !== null) anchorScroll(element, following);
 }
 
+// Where a deliberate jump put the region: at the start of its content (Home) or at a revealed row.
+// That place can be near the end too, when little content is left below it, so its own scroll event
+// must not read as the reader's return to the end. Following stays off until the region moves on
+// towards the end from here. A revealed row's place is measured at the row, not by the scroll
+// position alone: the browser's scroll anchoring changes that position to keep the row in its place.
+interface HeldPlace {
+  readonly row: HTMLElement | undefined;
+  top: number;
+  /** Distance from the region's top edge to the row, or to the start of the content. */
+  offset: number;
+}
+
+function rowOffset(element: HTMLElement, row: HTMLElement): number {
+  return row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+}
+
+function heldOffset(element: HTMLElement, row: HTMLElement | undefined): number {
+  return row === undefined ? -element.scrollTop : rowOffset(element, row);
+}
+
+function holdPlace(element: HTMLElement, binding: RegionBinding, row?: HTMLElement): void {
+  setFollowing(element, binding.stickRef, binding.setPaused, false);
+  if (row === undefined) element.scrollTo({ top: 0, behavior: "instant" });
+  else element.scrollTop += rowOffset(element, row);
+  binding.heldRef.current = { row, top: element.scrollTop, offset: heldOffset(element, row) };
+}
+
+// Whether the region still stands at its held place. A move down that leaves the row's place is the
+// reader's and ends the hold; any other move takes the place along, so that the way back down from
+// there ends it too. A row that is gone or hidden holds nothing.
+function standsAtHeldPlace(element: HTMLElement, heldRef: RegionBinding["heldRef"]): boolean {
+  const held = heldRef.current;
+  if (held === undefined) return false;
+  const { row } = held;
+  const offset = heldOffset(element, row);
+  const movedDown = element.scrollTop > held.top;
+  const gone = row?.getClientRects().length === 0;
+  if (gone || (movedDown && Math.abs(offset - held.offset) > 1)) {
+    heldRef.current = undefined;
+    return false;
+  }
+  held.top = element.scrollTop;
+  if (!movedDown) held.offset = offset;
+  return true;
+}
+
 // Home pauses following at the start; End resumes it exactly as the way back to the newest step
 // does, so the reader's own key press does not keep suppressing the follow it just asked for.
 function navigateTranscript(
@@ -115,8 +157,7 @@ function navigateTranscript(
   event.preventDefault();
   if (event.key === "End") binding.resume();
   else {
-    setFollowing(element, binding.stickRef, binding.setPaused, false);
-    element.scrollTo({ top: 0, behavior: "instant" });
+    holdPlace(element, binding);
   }
   reportTranscriptNavigation();
 }
@@ -158,6 +199,7 @@ interface RegionBinding {
   readonly scrollRef: RefObject<HTMLElement | null>;
   readonly stickRef: FollowNewest["stickRef"];
   readonly readerActedRef: { current: boolean };
+  readonly heldRef: { current: HeldPlace | undefined };
   readonly setPaused: (paused: boolean) => void;
   readonly onContentChange: () => void;
   readonly resume: () => void;
@@ -165,10 +207,10 @@ interface RegionBinding {
 
 function bindRowRequests(element: HTMLElement, binding: RegionBinding): () => void {
   const onRevealRow = (event: Event): void => {
-    if (!(event.target instanceof HTMLElement) || event.target === element) return;
+    const row = event.target;
+    if (!(row instanceof HTMLElement) || row === element) return;
     event.preventDefault();
-    setFollowing(element, binding.stickRef, binding.setPaused, false);
-    revealRowStart(element, event.target);
+    holdPlace(element, binding, row);
   };
   const onFollowAfterRow = (): void => {
     binding.resume();
@@ -182,7 +224,7 @@ function bindRowRequests(element: HTMLElement, binding: RegionBinding): () => vo
 }
 
 function bindRegion(element: HTMLElement, binding: RegionBinding): () => void {
-  const { stickRef, readerActedRef, onContentChange } = binding;
+  const { stickRef, readerActedRef, heldRef, onContentChange } = binding;
   anchorScroll(element, stickRef.current);
   const onKeyDown = (event: KeyboardEvent): void => {
     navigateTranscript(event, element, binding);
@@ -207,11 +249,13 @@ function bindRegion(element: HTMLElement, binding: RegionBinding): () => void {
     }
     element.removeEventListener("keydown", onKeyDown);
     stopRowRequests();
+    heldRef.current = undefined;
   };
 }
 
 function useRegionBinding(binding: RegionBinding): RefCallback<HTMLElement> {
-  const { scrollRef, stickRef, readerActedRef, setPaused, onContentChange, resume } = binding;
+  const { scrollRef, stickRef, readerActedRef, heldRef, setPaused, onContentChange, resume } =
+    binding;
   return useCallback(
     (element: HTMLElement | null): (() => void) | undefined => {
       scrollRef.current = element;
@@ -220,6 +264,7 @@ function useRegionBinding(binding: RegionBinding): RefCallback<HTMLElement> {
         scrollRef,
         stickRef,
         readerActedRef,
+        heldRef,
         setPaused,
         onContentChange,
         resume,
@@ -229,7 +274,7 @@ function useRegionBinding(binding: RegionBinding): RefCallback<HTMLElement> {
         if (scrollRef.current === element) scrollRef.current = null;
       };
     },
-    [scrollRef, stickRef, readerActedRef, setPaused, onContentChange, resume],
+    [scrollRef, stickRef, readerActedRef, heldRef, setPaused, onContentChange, resume],
   );
 }
 
@@ -262,6 +307,7 @@ export function useFollowNewest(
   const stickRef = useRef(true);
   const endRef = useRef<EndMark | undefined>(undefined);
   const readerActedRef = useRef(false);
+  const heldRef = useRef<HeldPlace | undefined>(undefined);
   // A state copy of the ref, set only when it changes, so a scroll re-renders nothing on its own.
   const [paused, setPaused] = useState(false);
 
@@ -274,6 +320,7 @@ export function useFollowNewest(
 
   const resume = useCallback((): void => {
     readerActedRef.current = false;
+    heldRef.current = undefined;
     setFollowing(scrollRef.current, stickRef, setPaused, true);
     scrollToEnd();
   }, [scrollRef, scrollToEnd]);
@@ -282,6 +329,7 @@ export function useFollowNewest(
     scrollRef,
     stickRef,
     readerActedRef,
+    heldRef,
     setPaused,
     onContentChange: scrollToEnd,
     resume,
@@ -289,7 +337,7 @@ export function useFollowNewest(
 
   const onScroll = useCallback((): void => {
     const element = scrollRef.current;
-    if (element === null) return;
+    if (element === null || standsAtHeldPlace(element, heldRef)) return;
     const atEnd = isAtEnd(element);
     if (!atEnd && stickRef.current && grewSinceEnd(element, endRef.current)) {
       scrollToEnd();

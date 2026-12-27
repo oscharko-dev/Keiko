@@ -56,7 +56,7 @@ describe("CI readiness through the existing durable runtime projection", () => {
   it("retains timestamps after recovery without turning a read receipt into permission", () => {
     const { db, state } = fixture();
     const snapshots = createCodingRuntimeSnapshotStore(db);
-    snapshots.markNonterminalRecoveryRequired(AT);
+    snapshots.closeInterruptedRuns(AT);
     const projected = state.publicSnapshot(snapshots.get("run-1"));
     expect(projected).toMatchObject({
       state: "recovery-required",

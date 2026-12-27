@@ -41,6 +41,15 @@ describe("exportJiraReport", () => {
     );
   });
 
+  it("asks for a CSV a German spreadsheet opens, and leaves Markdown as it is", async () => {
+    await exportJiraReport("r", "c", "csv", undefined, "de");
+    await exportJiraReport("r", "c", "markdown", undefined, "de");
+    expect(bffFetchJson.mock.calls.map((call) => call[0])).toEqual([
+      "/api/atlassian-connectors/jira-reports/r/export?chatId=c&format=csv&locale=de",
+      "/api/atlassian-connectors/jira-reports/r/export?chatId=c&format=markdown",
+    ]);
+  });
+
   it("accepts the file asked for", async () => {
     expect((await validatorFor())("/x", FILE)).toEqual(FILE);
   });

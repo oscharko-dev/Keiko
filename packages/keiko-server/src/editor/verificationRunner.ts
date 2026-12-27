@@ -8,8 +8,8 @@
 // Security parity with the command runner: script-backed kinds (test | typecheck | lint | build) run
 // arbitrary package.json scripts and require the SAME server-owned workspace-trust decision, defaulting
 // fail-closed to `() => false`, exactly as deps.ts's buildCommandRunner wiring does today. targeted-test
-// is a Keiko-synthesized `npx vitest/jest run <files>` invocation and is exempt (parity with
-// postApplyVerification.ts). Runs always use `networkEnforcement: "enforce-or-fail-closed"`.
+// is synthesized and needs no script grant under enforced isolation. A Windows Workbench target
+// on the host needs a human grant even in Full access, including after a supervisor non-start.
 
 import { createHash, randomUUID } from "node:crypto";
 import type {
@@ -31,19 +31,23 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { currentPlatform } from "@oscharko-dev/keiko-sandbox";
 import { DEFAULT_RETENTION, type EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import {
   buildVerificationPlan,
   DEFAULT_VERIFICATION_LIMITS,
   detectScripts,
   isMavenProject,
+  isPythonProject,
   planDirectTargetedTests,
   planMavenSteps,
+  planPythonSteps,
   planPackageTargetedTests,
   previewLifecycleScripts,
   resolveStepNetwork,
   resolveVerificationPackage,
   scriptTableDigest,
+  UNUSABLE_SCOPE_REGISTRY,
   type ScriptBindingOutcome,
   type VerificationPackage,
   type VerificationStepOutput,
@@ -81,6 +85,7 @@ import {
 } from "./verificationExecutionLog.js";
 import {
   PackageSelectionRequiredError,
+  UnguardedCheckChoiceError,
   VerificationPlanChangedError,
   VerificationRunnerError,
   WorkspaceTrustRequiredError,
@@ -135,7 +140,7 @@ const EDITOR_VERIFICATION_EXECUTE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["vitest", "jest", "mocha", "node-test", "maven", "unknown"],
+      values: ["vitest", "jest", "mocha", "node-test", "maven", "pytest", "unknown"],
     },
     stepCount: { type: "integer", dataClass: "count", required: false },
     metadataOnly: { type: "boolean", dataClass: "closed-enum", required: false },
@@ -254,6 +259,8 @@ const EDITOR_VERIFICATION_DEPENDENCIES_OPERATION = defineActivityLogOperation({
       values: ["missing", "changed", "current"],
     },
     completionRecorded: { type: "boolean", dataClass: "closed-enum", required: false },
+    // An install over an existing tree: whether npm's record of the sources was still true.
+    recordKept: { type: "boolean", dataClass: "closed-enum", required: false },
     state: {
       type: "string",
       dataClass: "closed-enum",
@@ -294,8 +301,12 @@ const EDITOR_VERIFICATION_DEPENDENCIES_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["default", "configured", "unusable"],
     },
-    // Whether the install reached the registry through Keiko's forward proxy.
+    // Whether the install reached a registry through Keiko's forward proxy.
     registryProxied: { type: "boolean", dataClass: "closed-enum", required: false },
+    // How many package scopes the configuration names a registry for, and how many of these the
+    // install cannot use (#4885). Never a scope's name.
+    registryScopeCount: { type: "integer", dataClass: "count", required: false },
+    registryUnusableScopeCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -405,6 +416,25 @@ function stepRunsHere(
   );
 }
 
+// Only the Workbench tool facade mints this option. An eligible run can execute scripts even
+// when the isolation probe found no backend, so it always needs the ordinary trust decision.
+function workbenchAdmission(input: VerificationRunInput): (() => boolean) | undefined {
+  if (
+    input.windowsWorkbenchHost !== true ||
+    !input.codingRunId?.trim() ||
+    currentPlatform() !== "win32"
+  )
+    return undefined;
+  return input.beforeEffect;
+}
+
+function trustIsolation(
+  input: VerificationRunInput,
+  isolation?: TimedNetworkIsolationProbe,
+): boolean | undefined {
+  return workbenchAdmission(input) === undefined ? isolation?.probe.available : undefined;
+}
+
 // ─── Public types ─────────────────────────────────────────────────────────────────
 
 export interface VerificationRunInput {
@@ -417,6 +447,12 @@ export interface VerificationRunInput {
   // Server-owned Coding run identity and authority checked after any admission wait.
   readonly codingRunId?: string | undefined;
   readonly beforeEffect?: (() => boolean) | undefined;
+  readonly windowsWorkbenchHost?: boolean | undefined;
+  readonly onWindowsWorkbenchHost?: (() => void) | undefined;
+  readonly onPlanStart?: ExecuteVerificationArgs["onPlanStart"];
+  // Server-owned: handed the outcome of a run that ended in a report and still throws, because a
+  // step waits for the person or the evidence could not be written. What ran red is real either way.
+  readonly onWithheldReport?: ((outcome: VerificationRunOutcome) => void) | undefined;
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -449,6 +485,8 @@ export interface VerificationRunStart {
 export interface VerificationRunOutcome {
   readonly report: VerificationReport;
   readonly failureOutput: readonly VerificationStepOutput[];
+  /** The package the run resolved to and ran in, "." for the project root. */
+  readonly packageDir?: string;
 }
 
 // At most this many step outputs are retained per run — one per planned step plus the bootstrap.
@@ -491,6 +529,7 @@ export interface VerificationRunnerManager {
   readonly scriptTrustFor: (
     projectId: string,
     autonomyMode?: CodingWorkbenchMode,
+    purpose?: "host",
   ) => ScriptTrustDecision | undefined;
   /**
    * The command lines a governed verification would run, planned from the project exactly as
@@ -634,6 +673,8 @@ export interface VerificationRunnerManagerOptions {
    * public registry when absent.
    */
   readonly dependencyRegistry?: (() => ExecuteVerificationArgs["dependencyRegistry"]) | undefined;
+  /** How a Python check reaches its packages, decided for each run (#4931). */
+  readonly pythonSource?: (() => ExecuteVerificationArgs["pythonSource"]) | undefined;
   readonly fs?: WorkspaceFs | undefined;
   readonly isWorkspaceTrustedForPackageScripts?:
     VerificationRunnerWorkspaceTrustDecider | undefined;
@@ -657,7 +698,11 @@ export interface VerificationRunnerManagerOptions {
   // under that very verdict, its steps refused as isolation unavailable. Absent, trust is asked
   // first and the execution probes for itself, as before.
   readonly probeIsolation?:
-    | ((cwd: string, correlationId: string | undefined) => Promise<TimedNetworkIsolationProbe>)
+    | ((
+        cwd: string,
+        correlationId: string | undefined,
+        sharedHost: VerificationRunInput["sharedHostPlatform"],
+      ) => Promise<TimedNetworkIsolationProbe>)
     | undefined;
   // #4492: the person's Maven repository a Maven step on the Windows step backend reads offline;
   // defaults to `%USERPROFILE%\.m2\repository` when it is a real folder.
@@ -720,9 +765,26 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
+function anyStepRan(report: VerificationReport): boolean {
+  return report.results.some((step) => step.status !== "denied" && step.status !== "skipped");
+}
+
+/** What only the person can decide before this check is worth another attempt. */
+function heldForPerson(
+  { pendingTrust }: InFlightRun,
+  { heldUnguarded, report }: ExecuteVerificationResult,
+): VerificationRunnerError | undefined {
+  if (pendingTrust !== undefined) return pendingTrust;
+  return heldUnguarded === undefined
+    ? undefined
+    : new UnguardedCheckChoiceError(heldUnguarded, anyStepRan(report));
+}
+
 interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
   terminalEmitted: boolean;
+  // Wait only on a first host admission. A revoked grant must never replay a started step.
+  pendingTrust?: WorkspaceTrustRequiredError;
   // Which registry the run's dependency install was handed (#4877), for its dependencies line.
   registry?: DependencyRegistryEvidence;
 }
@@ -730,6 +792,8 @@ interface InFlightRun extends CancellableRunnerExecution {
 interface DependencyRegistryEvidence {
   readonly registrySource: "default" | "configured" | "unusable";
   readonly registryProxied: boolean;
+  readonly registryScopeCount?: number;
+  readonly registryUnusableScopeCount?: number;
 }
 
 // The registry's kind, never its address: npm's public default, the person's or administrator's
@@ -740,9 +804,14 @@ function dependencyRegistryEvidence(
 ): DependencyRegistryEvidence {
   if (registry === undefined) return { registrySource: "default", registryProxied: false };
   if (registry === "unusable") return { registrySource: "unusable", registryProxied: false };
+  const { scopes = [] } = registry;
+  const unusable = scopes.filter(({ url }) => url === UNUSABLE_SCOPE_REGISTRY).length;
   return {
     registrySource: registry.url === PUBLIC_NPM_REGISTRY ? "default" : "configured",
-    registryProxied: registry.upstreamProxy !== undefined,
+    registryProxied: [registry, ...scopes].some(({ upstreamProxy }) => upstreamProxy !== undefined),
+    ...(scopes.length === 0
+      ? {}
+      : { registryScopeCount: scopes.length, registryUnusableScopeCount: unusable }),
   };
 }
 
@@ -762,12 +831,20 @@ interface ResolvedVerificationWorkspace {
   // PR #3381 review).
 }
 
-// What the run's lines name as its runner: the workspace's test framework, or Maven (#4492).
+// What the run's lines name as its runner: the workspace's test framework, Maven (#4492) or pytest.
 interface VerificationRunner {
-  readonly testFramework: WorkspaceInfo["testFramework"] | "maven";
+  readonly testFramework: WorkspaceInfo["testFramework"] | "maven" | "pytest";
 }
 
 const MAVEN_RUNNER: VerificationRunner = Object.freeze({ testFramework: "maven" });
+const PYTHON_RUNNER: VerificationRunner = Object.freeze({ testFramework: "pytest" });
+// A project outside npm whose tests the verifier plans itself.
+type ForeignProject = "maven" | "python";
+
+function runnerOf(foreign: ForeignProject | undefined): VerificationRunner | undefined {
+  if (foreign === undefined) return undefined;
+  return foreign === "maven" ? MAVEN_RUNNER : PYTHON_RUNNER;
+}
 
 interface PreparedVerificationRun {
   readonly resolved: ResolvedVerificationWorkspace;
@@ -797,6 +874,19 @@ function assertCodingRunCanVerify(input: VerificationRunInput, signal: AbortSign
   }
 }
 
+function agentRunEntry(
+  input: VerificationRunInput,
+  runId: string,
+  controller: AbortController,
+): InFlightRun {
+  return {
+    controller,
+    correlationId: input.correlationId ?? input.codingRunId ?? runId,
+    cancelledByUser: false,
+    terminalEmitted: false,
+  };
+}
+
 class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly store: UiStore;
   private readonly fs: WorkspaceFs;
@@ -814,12 +904,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly activityLog: ServerLogSink;
   private readonly rootAccessResolver: VerificationWorkspaceRootAccessResolver | undefined;
   private readonly dependencyRegistry: VerificationRunnerManagerOptions["dependencyRegistry"];
+  private readonly pythonSource: VerificationRunnerManagerOptions["pythonSource"];
   private readonly runs = new Map<string, InFlightRun>();
   private readonly subscriptions = createRunnerEventSubscriptions<EditorVerificationEvent>();
 
   public constructor(opts: VerificationRunnerManagerOptions) {
     this.store = opts.store;
     this.dependencyRegistry = opts.dependencyRegistry;
+    this.pythonSource = opts.pythonSource;
     this.fs = opts.fs ?? nodeWorkspaceFs;
     this.isTrusted = opts.isWorkspaceTrustedForPackageScripts ?? ((): boolean => false);
     this.worktreeHumanGrant = opts.isWorktreeTrustedByHumanGrant ?? ((): boolean => false);
@@ -941,22 +1033,20 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     };
     if (signal.aborted) controller.abort();
     else signal.addEventListener("abort", forwardAbort, { once: true });
-    const entry: InFlightRun = {
-      controller,
-      correlationId: input.correlationId ?? input.codingRunId ?? runId,
-      cancelledByUser: false,
-      terminalEmitted: false,
-    };
+    const entry = agentRunEntry(input, runId, controller);
     this.runs.set(runId, entry);
     const startedAtMs = this.now();
     this.emitRunStarted(runId, input, startedAtMs);
     this.emitStepsStarted(runId, plan);
+    let outcome: VerificationRunOutcome | undefined;
     try {
       const { execution, failureOutput } = await this.executeAgentPlan(plan, resolved, entry, {
-        sharedHostPlatform: input.sharedHostPlatform,
+        input,
+        windowsWorkbenchHost: this.hostGuard(input, resolved, plan, entry),
         isolation,
       });
       const { report } = execution;
+      outcome = { report, failureOutput, packageDir: plan.packageDir ?? "." };
       this.recordDependencyBootstrap(entry.correlationId, report, entry.registry);
       this.emitStepCompletions(runId, report);
       // Awaited path (the agent's HTTP request awaits this promise): an evidence-write failure is
@@ -965,11 +1055,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       // Evidence stays filed under the workspace root, also for a run in a nested package.
       const { root } = resolved.workspace;
       this.persistAndEmitTerminalOrThrow(runId, root, report, startedAtMs, entry);
-      this.recordRunnerCompletion(workspace, entry.correlationId, execution);
-      return { report, failureOutput };
+      // A host denial is a real unexecuted step, including during target discovery.
+      // Settle its report before the Workbench offers to wait for the operator.
+      this.completeOrHold(workspace, entry, execution);
+      return outcome;
     } catch (error) {
+      if (outcome !== undefined) input.onWithheldReport?.(outcome);
       this.recordRunnerFailure(workspace, entry.correlationId, error);
-      if (!(error instanceof VerificationRunnerError && error.code === "EVIDENCE_WRITE_FAILED")) {
+      if (!entry.terminalEmitted) {
         this.settleThrownExecution(runId, startedAtMs, entry, error);
       }
       throw error;
@@ -977,6 +1070,19 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       signal.removeEventListener("abort", forwardAbort);
       this.runs.delete(runId);
     }
+  }
+
+  /** Records what ran, and throws what waits for the person instead of answering. */
+  private completeOrHold(
+    workspace: VerificationRunner,
+    entry: InFlightRun,
+    execution: ExecuteVerificationResult,
+  ): void {
+    const held = entry.controller.signal.aborted ? undefined : heldForPerson(entry, execution);
+    // Steps may have run before the sandbox was lost: the log keeps what they did.
+    if (held === undefined || execution.heldUnguarded !== undefined)
+      this.recordRunnerCompletion(workspace, entry.correlationId, execution);
+    if (held !== undefined) throw held;
   }
 
   private requireImmediateAdmission(
@@ -1022,10 +1128,46 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       fs: resolved.access.fs,
       dependencyBootstrap: "auto",
       ...this.dependencyRegistryFor(entry),
+      ...this.pythonSourceFor(),
       ...scriptsBinding(plan),
       onTargetedProjectFailure: (error): void => {
         this.recordRunnerFailure(resolved.workspace, entry.correlationId, error, true);
       },
+    };
+  }
+
+  private hostGuard(
+    input: VerificationRunInput,
+    resolved: ResolvedVerificationWorkspace,
+    plan: ApprovedVerificationPlan,
+    entry: InFlightRun,
+  ): (() => boolean) | undefined {
+    const authorized = workbenchAdmission(input);
+    if (authorized === undefined) return undefined;
+    if (!plan.steps.some((step) => step.skipReason === undefined)) return authorized;
+    return this.hostScriptGuard(resolved, authorized, entry);
+  }
+
+  // The first host check precedes the step, either at plan admission or after a proven
+  // supervisor non-start. Only then can the tool wait for trust and retry. A later revocation
+  // at the command slot must stop the admitted plan without replaying it.
+  private hostScriptGuard(
+    resolved: ResolvedVerificationWorkspace,
+    authorized: () => boolean,
+    entry: InFlightRun,
+  ): () => boolean {
+    let admitted = false;
+    return (): boolean => {
+      if (entry.pendingTrust || !authorized()) return false;
+      const decision = this.scriptTrust(resolved, undefined, "host");
+      if (decision.trusted) {
+        admitted = true;
+        return true;
+      }
+      const refusal = new WorkspaceTrustRequiredError(decision.refusal, "host");
+      if (!admitted) entry.pendingTrust = refusal;
+      else this.recordRunnerFailure(resolved.workspace, entry.correlationId, refusal);
+      return false;
     };
   }
 
@@ -1038,14 +1180,21 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     resolved: ResolvedVerificationWorkspace,
     entry: InFlightRun,
     host: {
-      readonly sharedHostPlatform: VerificationRunInput["sharedHostPlatform"];
+      readonly input: VerificationRunInput;
+      readonly windowsWorkbenchHost: ExecuteVerificationArgs["windowsWorkbenchHost"];
       readonly isolation: TimedNetworkIsolationProbe | undefined;
     },
   ): Promise<AgentExecution> {
     const failureOutput: VerificationStepOutput[] = [];
-    const { sharedHostPlatform, isolation } = host;
+    const { input, isolation } = host;
+    const { sharedHostPlatform } = input;
     const execution = await this.executePort({
       ...this.buildExecuteArgs(plan, resolved, entry),
+      windowsWorkbenchHost: host.windowsWorkbenchHost,
+      windowsWorkbenchNarrow: workbenchAdmission(input),
+      onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
+      codingRunId: input.codingRunId,
+      onPlanStart: input.onPlanStart,
       ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
       ...(isolation === undefined ? {} : { isolation }),
       onStepOutput: (output): void => {
@@ -1066,7 +1215,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     let probed: Parameters<typeof this.prepare>[1];
     try {
       const resolved = this.resolveWorkspace(input.projectId, input.correlationId);
-      probed = { resolved, isolation: await probe(resolved.workspace.root, input.correlationId) };
+      probed = {
+        resolved,
+        isolation: await probe(
+          resolved.workspace.root,
+          input.correlationId,
+          input.sharedHostPlatform,
+        ),
+      };
     } catch (error) {
       // A probe that cannot answer is a runner failure on the same line as any other.
       this.recordRunnerFailure(undefined, input.correlationId, error);
@@ -1084,7 +1240,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     admissionReserved = false,
   ): PreparedVerificationRun {
     let runner: VerificationRunner | undefined;
-    const isolationAvailable = probed?.isolation.probe.available;
+    const isolationAvailable = trustIsolation(input, probed?.isolation);
     try {
       const resolved =
         probed?.resolved ?? this.resolveWorkspace(input.projectId, input.correlationId);
@@ -1152,26 +1308,32 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const { workspace } = resolved;
     const fs = resolved.access.fs;
     const pkg = this.resolvePackage(workspace, input, fs);
-    const maven = pkg === undefined && this.runsMaven(workspace, fs, isolation);
-    const { script: scriptSteps, all: steps } = this.plannedSteps(workspace, fs, input, pkg, maven);
+    const foreign = pkg === undefined ? this.foreignProject(workspace, fs, isolation) : undefined;
+    const { script: scriptSteps, all: steps } = this.plannedSteps(
+      workspace,
+      fs,
+      input,
+      pkg,
+      foreign,
+    );
     const scripts = detectScripts(workspace, fs, pkg?.dir).scripts;
     this.assertApprovedPlan(input, steps, scripts);
     const trust = this.assertWorkspaceTrustForSteps(
       resolved,
       scriptSteps,
       input.autonomyMode,
-      isolation?.probe.available,
+      trustIsolation(input, isolation),
     );
     const plan: ApprovedVerificationPlan = {
       workspaceRoot: workspace.root,
       steps,
       ...(pkg === undefined ? {} : { packageDir: pkg.dir, packageManager: pkg.manager }),
-      approvedScriptsDigest: maven ? undefined : scriptTableDigest(scripts),
+      approvedScriptsDigest: foreign === undefined ? scriptTableDigest(scripts) : undefined,
     };
     return {
       plan,
       trust,
-      runnerWorkspace: maven ? MAVEN_RUNNER : (pkg?.workspace ?? workspace),
+      runnerWorkspace: runnerOf(foreign) ?? pkg?.workspace ?? workspace,
     };
   }
 
@@ -1198,15 +1360,25 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     fs: WorkspaceFs,
     input: Pick<VerificationRunInput, "kinds" | "targetPath">,
     pkg: VerificationPackage | undefined,
-    maven: boolean,
+    foreign: ForeignProject | undefined,
   ): { readonly script: VerificationPlan["steps"]; readonly all: VerificationPlan["steps"] } {
     const scriptKinds = input.kinds.filter(isScriptBackedKind);
-    const script = maven
-      ? planMavenSteps(scriptKinds, DEFAULT_VERIFICATION_LIMITS, {
-          cacheRepository: this.mavenCacheRepository(),
-        })
-      : this.scriptSteps(workspace, scriptKinds, fs, pkg);
+    const script =
+      foreign === undefined
+        ? this.scriptSteps(workspace, scriptKinds, fs, pkg)
+        : this.foreignSteps(foreign, scriptKinds);
     return { script, all: [...script, ...this.targetedSteps(workspace, input, fs, pkg)] };
+  }
+
+  private foreignSteps(
+    foreign: ForeignProject,
+    kinds: Parameters<typeof planPythonSteps>[0],
+  ): VerificationPlan["steps"] {
+    return foreign === "python"
+      ? planPythonSteps(kinds, DEFAULT_VERIFICATION_LIMITS)
+      : planMavenSteps(kinds, DEFAULT_VERIFICATION_LIMITS, {
+          cacheRepository: this.mavenCacheRepository(),
+        });
   }
 
   private mavenCacheRepository(): string | undefined {
@@ -1214,19 +1386,21 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     return resolve === undefined ? windowsMavenRepository(process.env) : resolve();
   }
 
-  // A Maven project's tests run on the Windows step backend only (#4492, ADR-0043 D20): it reads the
-  // person's Maven and Java offline from their own folders. Every other enforcing backend's image
-  // carries no Maven, so there the project keeps its closed "no script" skip, exactly as before.
+  // Maven (#4492) and Python (#4931) project tests run on the Windows step backend only (ADR-0043
+  // D20): it reads the person's own toolchain. Every other enforcing backend's image carries
+  // neither, so there the project keeps its closed "no script" skip, exactly as before.
   // With no enforcing backend at all (#4491) the step is planned too, so the run denies it as
   // isolation unavailable instead of reporting a script that was never missing.
-  private runsMaven(
+  private foreignProject(
     workspace: WorkspaceInfo,
     fs: WorkspaceFs,
     isolation: TimedNetworkIsolationProbe | undefined,
-  ): boolean {
-    if (isolation === undefined) return false;
+  ): ForeignProject | undefined {
+    if (isolation === undefined) return undefined;
     const { available, backend } = isolation.probe;
-    return (backend === "windows-appcontainer" || !available) && isMavenProject(workspace, fs);
+    if (backend !== "windows-appcontainer" && available) return undefined;
+    if (isMavenProject(workspace, fs)) return "maven";
+    return isPythonProject(workspace, fs) ? "python" : undefined;
   }
 
   // The nested package the run verifies, or undefined for the workspace root (the unchanged path).
@@ -1442,6 +1616,11 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     return dependencyRegistryArg(registry);
   }
 
+  private pythonSourceFor(): Pick<ExecuteVerificationArgs, "pythonSource"> {
+    const pythonSource = this.pythonSource?.();
+    return pythonSource === undefined ? {} : { pythonSource };
+  }
+
   // ADR-0043 D17: the dependency bootstrap's own body-free line — its state, whether a lockfile
   // was present or created, npm's exit code, the duration and the install's registry egress counts
   // — so a report whose steps were all skipped can be read back to the install that left them
@@ -1466,6 +1645,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
           ...(dependencies.completionRecorded === undefined
             ? {}
             : { completionRecorded: dependencies.completionRecorded }),
+          ...(dependencies.recordKept === undefined ? {} : { recordKept: dependencies.recordKept }),
           state: dependencies.state,
           lockfile: dependencies.lockfile,
           ...(dependencies.exitCode === null ? {} : { exitCode: dependencies.exitCode }),
@@ -1751,9 +1931,10 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   scriptTrustFor = (
     projectId: string,
     autonomyMode?: CodingWorkbenchMode,
+    purpose?: "host",
   ): ScriptTrustDecision | undefined => {
     try {
-      return this.scriptTrust(this.resolveWorkspace(projectId), autonomyMode);
+      return this.scriptTrust(this.resolveWorkspace(projectId), autonomyMode, purpose);
     } catch {
       // Resolution failing closed is not a trust verdict. Swallowing it here is deliberate and
       // narrow: `prepare` still surfaces the same failure through the runner's structured error
@@ -1780,10 +1961,10 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     // Whether a Maven project runs Maven turns on the isolation backend (`runsMaven`), which only a
     // probe can answer and a probe spawns a process. The preview never guesses: it says the answer
     // depends on this computer's setup.
-    if (pkg === undefined && isMavenProject(workspace, fs)) {
+    if (pkg === undefined && (isMavenProject(workspace, fs) || isPythonProject(workspace, fs))) {
       return { kind: "host-dependent", probeFailures };
     }
-    const { all } = this.plannedSteps(workspace, fs, input, pkg, false);
+    const { all } = this.plannedSteps(workspace, fs, input, pkg, undefined);
     const scripts = detectScripts(workspace, fs, pkg?.dir).scripts;
     return {
       kind: "steps",
@@ -1795,15 +1976,20 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private scriptTrust(
     resolved: ResolvedVerificationWorkspace,
     autonomyMode?: CodingWorkbenchMode,
+    purpose?: "host",
   ): ScriptTrustDecision {
+    // The operator's grant can cover this root or an unchanged worktree. The run's
+    // envelope and its own manifest admission depend on enforced isolation.
+    const hostTarget = purpose === "host";
     return decideScriptTrust({
       access: resolved.access,
-      autonomyMode,
+      autonomyMode: hostTarget ? undefined : autonomyMode,
       repositoryFs: this.fs,
       standingTrust: (): boolean =>
         this.isTrusted(resolved.trustProjectId, resolved.trustWorkspace),
       worktreeHumanGrant: (): boolean => this.worktreeHumanGrant(resolved.access.canonicalRoot),
-      runAdmittedManifest: (): boolean => this.runAdmittedManifest(resolved.access.canonicalRoot),
+      runAdmittedManifest: (): boolean =>
+        !hostTarget && this.runAdmittedManifest(resolved.access.canonicalRoot),
     });
   }
 

@@ -76,6 +76,101 @@ function gateKey(root: string): string {
   return process.platform === "darwin" || process.platform === "win32" ? key.toLowerCase() : key;
 }
 
+/**
+ * A runtime turn in a folder, and who else may have written there since it started. A command, a
+ * child session or a Keiko check writes files no edit of the turn names (`unnamed`); another turn
+ * in the folder, or a person saving through Keiko, makes it `shared`. A settled turn stays known
+ * until its run starts the next one: what is written meanwhile `interrupted` it, and counts once a
+ * step continues it.
+ */
+export interface TurnAtWork {
+  readonly key: string;
+  unnamed: boolean;
+  shared: boolean;
+  working: boolean;
+  interrupted: boolean;
+}
+
+const turns = new Set<TurnAtWork>();
+
+function turnsIn(entry: GateEntry): TurnAtWork[] {
+  return [...turns].filter((turn) => related(turn, entry));
+}
+
+/** Somebody else is about to write in `turn`'s folder. */
+function writtenBesides(turn: TurnAtWork): void {
+  if (turn.working) turn.shared = true;
+  else turn.interrupted = true;
+}
+
+export function beginTurnAtWork(root: string): TurnAtWork {
+  const key = gateKey(root);
+  const turn = { key, unnamed: false, shared: false, working: false, interrupted: false };
+  joinTurnAtWork(turn);
+  return turn;
+}
+
+/** Puts a turn to work, again for a step that continues it. */
+export function joinTurnAtWork(turn: TurnAtWork): void {
+  turns.delete(turn);
+  turn.shared ||= turn.interrupted || writtenByEarlierCheck(turn);
+  for (const other of turnsIn(turn)) {
+    writtenBesides(other);
+    turn.shared ||= other.working;
+  }
+  turn.working = true;
+  turns.add(turn);
+}
+
+/** The turn settled or never reached the runtime: it writes no more, unless a step continues it. */
+export function settleTurnAtWork(turn: TurnAtWork): void {
+  turn.working = false;
+}
+
+export function dropTurnAtWork(turn: TurnAtWork): void {
+  turns.delete(turn);
+}
+
+/** The turns working in `root` now: a Keiko check asked for at this moment is theirs. */
+export function turnsAtWorkIn(root: string): readonly TurnAtWork[] {
+  return turnsIn({ key: gateKey(root) }).filter((turn) => turn.working);
+}
+
+/** A Keiko check that is running, with the turns it was asked in. */
+interface UnnamedWriter extends GateEntry {
+  readonly owners: readonly TurnAtWork[];
+}
+
+const unnamedWriters = new Set<UnnamedWriter>();
+
+/**
+ * Runs a Keiko tool that writes files it does not name, from the moment it calls `writes`. Its
+ * writes belong to the turns it was asked in, also when it ends after them; for every other turn in
+ * the folder somebody else wrote. A tool that waits or is refused before that wrote nothing.
+ */
+export async function runUnnamedWrite<Result>(
+  root: string,
+  owners: readonly TurnAtWork[],
+  run: (writes: () => void) => Promise<Result>,
+): Promise<Result> {
+  const writer: UnnamedWriter = { key: gateKey(root), owners };
+  try {
+    return await run(() => {
+      for (const turn of turnsIn(writer)) if (!owners.includes(turn)) writtenBesides(turn);
+      unnamedWriters.add(writer);
+    });
+  } finally {
+    // Also when it threw: its install and its earlier steps may have written by then.
+    if (unnamedWriters.delete(writer)) for (const turn of owners) turn.unnamed = true;
+  }
+}
+
+function writtenByEarlierCheck(turn: TurnAtWork): boolean {
+  return [...unnamedWriters].some(
+    (writer) => related(writer, turn) && !writer.owners.includes(turn),
+  );
+}
+
 /** The real path of the nearest existing ancestor with the missing rest appended, so both sides compare alike. */
 function realpathOfExistingAncestor(path: string): string {
   try {
@@ -280,6 +375,7 @@ export async function runHumanWorkspaceWrite<Result>(
   report?: GateReport,
 ): Promise<Result> {
   const entry: GateEntry = { key: gateKey(root) };
+  turnsIn(entry).forEach(writtenBesides);
   const startedAt = Date.now();
   const ready = await waitWhile(
     () => natives.some((native) => related(native, entry)),

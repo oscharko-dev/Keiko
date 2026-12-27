@@ -12,7 +12,7 @@ import type { DeliveryConnectorOverrides } from "./coding-issue-delivery-connect
 import {
   REPOSITORY_DATABASE_ID,
   readState as readDeliveryState,
-  writeState as writeDeliveryState,
+  updateRecords as updateDeliveryRecords,
   type DeliveryProviderState,
 } from "./coding-issue-delivery-transport.mjs";
 import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
@@ -137,12 +137,11 @@ function answerMarkReadyMutation(
   ) {
     return deny(stateDir);
   }
-  writeDeliveryState(stateDir, {
-    ...delivery,
-    pullRequests: delivery.pullRequests.map((candidate) =>
+  updateDeliveryRecords(stateDir, (records) => ({
+    pullRequests: records.pullRequests.map((candidate) =>
       candidate.number === pr.number ? { ...candidate, isDraft: false } : candidate,
     ),
-  });
+  }));
   return response({
     data: {
       markPullRequestReadyForReview: { pullRequest: { id: pr.externalId, isDraft: false } },

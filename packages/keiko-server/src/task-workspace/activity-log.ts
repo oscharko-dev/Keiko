@@ -158,6 +158,14 @@ const TASK_WORKSPACE_LIFECYCLE_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["unborn"],
     },
+    // Present only when the request said that the person chose their own folder for this Workbench
+    // (#4931). A refusal without it is PLACE_CHOICE_REQUIRED.
+    placeChoice: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["person"],
+    },
     driftMarker: {
       type: "string",
       dataClass: "closed-enum",
@@ -315,6 +323,7 @@ export interface WorkspaceLifecycleLogInput {
   readonly baseBranch?: string | undefined;
   readonly workspaceKind?: "folder" | undefined;
   readonly headState?: "unborn" | undefined;
+  readonly placeChoice?: "person" | undefined;
   // Which re-proof of the active-pointer read refused an in-place binding (evidence.ts).
   readonly driftCause?: WorkspaceDriftCause | undefined;
 }
@@ -340,6 +349,7 @@ export interface RecordWorkspaceLifecycleInput {
   readonly baseBranch?: string | undefined;
   readonly workspaceKind?: "folder" | undefined;
   readonly headState?: "unborn" | undefined;
+  readonly placeChoice?: "person" | undefined;
 }
 
 interface WorkspaceErrorTrace {
@@ -391,6 +401,8 @@ const TASK_WORKSPACE_ERROR_KINDS = {
   EXISTING_UNMANAGED_PATH: "target-exists",
   LOCK_CONTENTION: "conflict",
   RUN_ACTIVE: "conflict",
+  FOLDER_IS_REPOSITORY: "validation-failed",
+  PLACE_CHOICE_REQUIRED: "authority-denied",
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE: "authority-denied",
   BROWSER_SESSION_REQUIRED: "authority-denied",
   POINTER_DRIFT: "target-mutated",
@@ -446,6 +458,21 @@ function closedWorkspaceErrorKind(errorKind: string): ActivityLogErrorKind {
   return WORKSPACE_ERROR_KINDS[errorKind] ?? "internal";
 }
 
+type SelectionFacts = Pick<
+  WorkspaceLifecycleLogInput,
+  "headState" | "placeChoice" | "workspaceKind"
+>;
+
+/** What a selection says about itself; a fact nobody stated leaves no field. */
+function selectionFacts(input: WorkspaceLifecycleLogInput): SelectionFacts {
+  const { headState, placeChoice, workspaceKind } = input;
+  return {
+    ...(workspaceKind && { workspaceKind }),
+    ...(headState && { headState }),
+    ...(placeChoice && { placeChoice }),
+  };
+}
+
 // The ONE projection for a settled #445-#448 lifecycle outcome. `recordWorkspaceLifecycle` below owns
 // the paired EvidenceStore append; direct callers exist only for the projection's focused unit tests.
 export function logWorkspaceLifecycle(
@@ -471,8 +498,7 @@ export function logWorkspaceLifecycle(
       ...(input.baseBranch === undefined
         ? {}
         : { baseBranchDigest: baseBranchDigest(input.baseBranch) }),
-      ...(input.workspaceKind === undefined ? {} : { workspaceKind: input.workspaceKind }),
-      ...(input.headState === undefined ? {} : { headState: input.headState }),
+      ...selectionFacts(input),
       ...(input.driftCause === undefined ? {} : { driftCause: input.driftCause }),
       ...(input.error === undefined ? {} : errorTrace(input.error)),
     },
@@ -544,6 +570,7 @@ export function recordWorkspaceLifecycle(
     baseBranch: input.baseBranch,
     workspaceKind: input.workspaceKind,
     headState: input.headState,
+    placeChoice: input.placeChoice,
   });
 }
 
@@ -558,6 +585,7 @@ export interface WorkspaceSelectionOutcome {
   readonly baseBranch?: string | undefined;
   readonly workspaceKind?: "folder" | undefined;
   readonly headState?: "unborn" | undefined;
+  readonly placeChoice?: "person" | undefined;
 }
 
 export function recordWorkspaceSelection(
@@ -592,6 +620,7 @@ export function recordWorkspaceSelection(
     baseBranch: input.baseBranch,
     workspaceKind: input.workspaceKind,
     headState: input.headState,
+    placeChoice: input.placeChoice,
     errorCode: error?.code,
     error,
   });

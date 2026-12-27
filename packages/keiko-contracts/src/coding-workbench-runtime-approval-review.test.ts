@@ -9,6 +9,7 @@ import {
   unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
   validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
 } from "./coding-workbench-runtime-approval-review.js";
+import { GOVERNED_PATCH_MAX_BYTES } from "./patch-limits.js";
 
 function activeReview(
   overrides: Readonly<Record<string, unknown>> = {},
@@ -233,6 +234,65 @@ describe("native action review (#3897)", () => {
         },
       }),
     ).not.toEqual([]);
+  });
+});
+
+describe("the exact change of a native edit", () => {
+  const change = (overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
+    path: "src/a.ts",
+    status: "modified",
+    patch: "@@ -1 +1 @@\n-a\n+b\n",
+    ...overrides,
+  });
+  const review = (changes: unknown, action: Readonly<Record<string, unknown>> = {}): unknown => ({
+    session: "active",
+    pending: {
+      requestId: "permission-7",
+      nativeAction: { permission: "edit", resources: ["src/a.ts"], changes, ...action },
+      paths: ["src/a.ts"],
+      pathsTruncated: false,
+      fileCount: 1,
+      addedLines: 1,
+      deletedLines: 1,
+    },
+  });
+  const CHANGES_ERROR = "nativeAction.changes must be the bounded change of an edit of its own";
+
+  it.each([
+    ["an edited file", [change()]],
+    ["a moved file without a changed line", [change({ previousPath: "src/b.ts", patch: "" })]],
+    ["a masked text", [change({ status: "added", masked: true })]],
+    ["the most files one ask can name", Array.from({ length: 64 }, () => change())],
+  ])("accepts %s", (_name, changes) => {
+    expect(errorsFor(review(changes))).toEqual([]);
+  });
+
+  it.each([
+    ["no file", []],
+    ["something that is not a list", change()],
+    ["more files than one ask can name", Array.from({ length: 65 }, () => change())],
+    ["an unknown field", [change({ body: "x" })]],
+    ["an unknown kind", [change({ status: "renamed" })]],
+    ["an empty name", [change({ path: "" })]],
+    ["a reordered name", [change({ previousPath: "a\u202eb" })]],
+    ["a missing text", [change({ patch: undefined })]],
+    ["a file header", [change({ patch: "--- /home/person/a.ts\n@@ -1 +1 @@\n" })]],
+    ["a hidden character", [change({ patch: "@@ -1 +1 @@\n+a\u200b\n" })]],
+    ["a mask that is not a mark", [change({ masked: false })]],
+    [
+      "more text than two governed patches",
+      [change({ patch: `@@ ${"x".repeat(2 * GOVERNED_PATCH_MAX_BYTES)}` })],
+    ],
+  ])("refuses %s", (_name, changes) => {
+    expect(errorsFor(review(changes))).toContain(CHANGES_ERROR);
+  });
+
+  it.each([
+    ["a GitHub thread", { githubThread: { repository: "a/b", number: 1, threadId: "T" } }],
+    ["a GitHub review", { githubReview: {} }],
+    ["a Jira write", { jira: {} }],
+  ])("refuses a change beside %s", (_name, other) => {
+    expect(errorsFor(review([change()], other))).toContain(CHANGES_ERROR);
   });
 });
 

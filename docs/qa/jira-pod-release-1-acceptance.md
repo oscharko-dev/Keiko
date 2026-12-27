@@ -217,8 +217,9 @@ so step W21 is macOS only; run commands in PowerShell, one per line.
 
 - **Do:** keep one paired browser open for two hours. Reload it at about 25, 50, 70, 90, 110 and 120
   minutes, and send a message in the Chat at least every 25 minutes.
-- **Expect:** no re-pairing and no **Connect this browser** dialog. (A browser left idle longer than
-  30 minutes with no message and no reload is expected to need **Connect browser**; do not count that.)
+- **Expect:** no re-pairing and no **Connect this browser** dialog. (A break longer than 30 minutes in
+  an open window renews by itself; **Connect browser** is expected only after a restart of Keiko, a
+  sign-out, a revocation or 12 quiet hours.)
 - **Jira:** not applicable.
 - **Proves:** AC8; #4359 "two hours".
 

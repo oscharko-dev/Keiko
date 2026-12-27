@@ -82,6 +82,7 @@ const ACTION_OUTCOME = defineActivityLogOperation({
         "conflict",
         "invalid-transition",
         "field-validation",
+        "indexing-failed",
         "other",
         "none",
       ],
@@ -116,8 +117,9 @@ const OUTCOME_LEVEL = {
 function failureReason(
   record: AtlassianConnectorActivityRecord,
   outcome: keyof typeof OUTCOME_LEVEL,
-): AtlassianConnectorWriteFailureReason | "other" | "none" {
+): AtlassianConnectorWriteFailureReason | "indexing-failed" | "other" | "none" {
   if (record.reasonCode === undefined) return "none";
+  if (record.reasonCode === "indexing-failed") return record.reasonCode;
   const known = ATLASSIAN_CONNECTOR_WRITE_FAILURE_REASONS.find(
     (reason) => reason === record.reasonCode,
   );

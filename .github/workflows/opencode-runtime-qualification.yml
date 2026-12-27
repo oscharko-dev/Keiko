@@ -42,7 +42,7 @@ permissions: {}
 jobs:
   qualify:
     if: github.repository == 'oscharko-dev/Keiko' && github.ref_type == 'tag'
-    runs-on: ${{ fromJSON('{"macos-arm64":"macos-15","macos-x64":"macos-15-intel","windows-x64":"windows-2025"}')[inputs.target] }}
+    runs-on: ${{ fromJSON('{"macos-arm64":"macos-26","macos-x64":"macos-15-intel","windows-x64":"windows-2025"}')[inputs.target] }}
     timeout-minutes: 90
     permissions:
       contents: read

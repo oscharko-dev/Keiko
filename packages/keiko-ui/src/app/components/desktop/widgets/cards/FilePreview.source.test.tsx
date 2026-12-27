@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,8 @@ import { ApiError, fetchFilesPreview } from "@/lib/api";
 import type { FilesPreviewResponse } from "@/lib/types";
 import { resetFilesNavigationEvidenceForTests } from "@/lib/files-navigation-evidence";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import { markAppSessionChanged } from "@/lib/app-session-state";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { FilePreview, previewTokenLines } from "./FilePreview";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -153,13 +155,16 @@ describe("read-only cited source preview", () => {
             : { ...base, kind, reason: "unsupported" };
       vi.mocked(fetchFilesPreview).mockResolvedValueOnce(response);
       render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
-      await waitFor(() => expect(writer.mock.calls).toHaveLength(2));
+      // Only this preview's reports: a dialog closed by the test before may report its focus late.
+      const stages = (): unknown[][] =>
+        writer.mock.calls.filter((call) => call[1]?.stageReport?.stage === "files source preview");
+      await waitFor(() => expect(stages()).toHaveLength(2));
       const id = vi.mocked(fetchFilesPreview).mock.calls[0]?.[2];
-      expect(writer.mock.calls[0]?.[1]).toMatchObject({
+      expect(stages()[0]?.[1]).toMatchObject({
         correlationId: id,
         stageReport: { stage: "files source preview", phase: "started" },
       });
-      expect(writer.mock.calls[1]?.[1]).toMatchObject({
+      expect(stages()[1]?.[1]).toMatchObject({
         correlationId: id,
         stageReport: {
           stage: "files source preview",
@@ -614,4 +619,55 @@ it("records a failed actual reveal with its cause and never claims success", asy
     });
   });
   expect(JSON.stringify(writer.mock.calls)).not.toContain("private viewport failure");
+});
+
+describe("a preview refused while the session was gone", () => {
+  it("is read again once the window has its session", async () => {
+    vi.mocked(fetchFilesPreview)
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "x", 401))
+      .mockResolvedValue(textPreview());
+    render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
+    await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(1));
+    // The wait is no failure of the file: no alert, no report.
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Preview waiting")).toBeInTheDocument();
+    expect(screen.getByText("waiting")).toBeInTheDocument();
+    expect(screen.queryByText(/^(?:error|Preview unavailable)$/u)).toBeNull();
+
+    await act(async () => {
+      notifyCodingAppSessionActive();
+    });
+
+    await waitFor(() => expect(fetchFilesPreview).toHaveBeenCalledTimes(2));
+  });
+
+  it("goes on saying so while the file is still refused although the session was confirmed", async () => {
+    vi.mocked(fetchFilesPreview).mockRejectedValue(
+      new ApiError("BROWSER_SESSION_REQUIRED", "x", 401),
+    );
+    const preview = <FilePreview root="/repo" path="manual.html" onClose={() => undefined} />;
+    const { rerender } = render(preview);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    // Another read's repair confirms the session and tells nobody; the window draws itself again.
+    act(() => markAppSessionChanged());
+    rerender(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
+
+    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+  });
+
+  it("keeps the shown file and calls no refresh failed", async () => {
+    vi.mocked(fetchFilesPreview)
+      .mockResolvedValueOnce(textPreview())
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "x", 401));
+    render(<FilePreview root="/repo" path="manual.html" onClose={() => undefined} />);
+    const refresh = await screen.findByRole("button", { name: "Refresh preview" });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    fireEvent.click(refresh);
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
+    const shown = screen.getByRole("region", { name: "File preview: manual.html" });
+    expect(shown).toHaveTextContent("Ölwechsel 425 Stunden");
+    expect(screen.queryByText("Refresh failed")).toBeNull();
+    expect(refresh).toHaveAttribute("data-state", "idle");
+  });
 });

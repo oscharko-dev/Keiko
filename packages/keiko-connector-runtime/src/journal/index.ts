@@ -18,6 +18,7 @@ export {
 export { MutationJournalError } from "./errors.js";
 export {
   executeJournaledJiraMutation,
+  jiraRejectedWithoutEffect,
   type JiraMutationExecution,
 } from "./jiraMutationExecution.js";
 export { gitHubReviewJournal, type GitHubJournalIdentity } from "./reviewJournal.js";

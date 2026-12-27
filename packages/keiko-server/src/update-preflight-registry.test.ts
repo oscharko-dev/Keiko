@@ -21,6 +21,14 @@ function releaseWithBody(body: string): unknown {
 }
 
 describe("validateGitHubRelease heading and bullet parsing", () => {
+  it("keeps a bullet whose text holds a Unicode line separator", () => {
+    const release = validateGitHubRelease(
+      releaseWithBody("## Fixed\n- one\u2028two"),
+      TARGET_VERSION,
+    );
+    expect(release?.notes).toEqual(["one two"]);
+  });
+
   it("extracts sections with normalized headings and deduplicated bullets", () => {
     const body = [
       "## Highlights ##",

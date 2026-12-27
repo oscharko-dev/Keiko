@@ -71,6 +71,8 @@ function harness(): {
     load: vi.fn().mockResolvedValue(undefined),
     save: vi.fn().mockResolvedValue(undefined),
     forget: vi.fn().mockResolvedValue(undefined),
+    loadWindow: vi.fn().mockResolvedValue(undefined),
+    saveWindow: vi.fn().mockResolvedValue(undefined),
   };
   const changed = vi.fn();
   return {
@@ -366,5 +368,33 @@ describe("browser approval client orchestration", () => {
     });
     expect(h.store.save).not.toHaveBeenCalled();
     expect(h.changed).toHaveBeenCalledOnce();
+  });
+});
+
+describe("open window renewal", () => {
+  const WINDOW_ID = `bra_${"7".repeat(32)}`;
+
+  it("renews with the window key when nothing is remembered", async () => {
+    const f = harness();
+    const key = await createBrowserApprovalKey();
+    vi.mocked(f.store.loadWindow).mockResolvedValue({
+      privateKey: key.privateKey,
+      approvalId: WINDOW_ID,
+      origin: ORIGIN,
+    });
+    vi.mocked(f.api.inspect).mockResolvedValueOnce({ state: "unavailable" });
+    vi.mocked(f.api.inspect).mockResolvedValue({ state: "active" } as never);
+    vi.mocked(f.api.challenge).mockResolvedValue({
+      state: "challenge",
+      challenge: { ...challenge("renew"), subjectId: WINDOW_ID },
+    });
+    vi.mocked(f.api.prove).mockResolvedValue({ state: "active" });
+    await expect(createBrowserApprovalClient(f.options).restore()).resolves.toBe(true);
+    expect(f.api.challenge).toHaveBeenCalledWith(
+      { purpose: "renew", subjectId: WINDOW_ID },
+      undefined,
+      expect.any(String),
+    );
+    expect(f.changed).toHaveBeenCalledOnce();
   });
 });

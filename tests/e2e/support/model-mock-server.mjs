@@ -112,6 +112,8 @@ function streamTokens(content) {
   return tokens;
 }
 
+// A model name a gateway does not serve: the setup journey needs one finding to read.
+const MISSING_MODEL_MARKER = '"model":"keiko-e2e-missing';
 // A paced answer for the slow-gateway journey (owner decision 2026-12-12): a request whose prompt
 // carries `KEIKO_E2E_PACED delay=<ms> cps=<characters per second> chars=<count>` waits `delay` before
 // its first token and then streams `chars` characters at `cps`, like a gateway at peak hours. A
@@ -414,6 +416,11 @@ const server = createServer((req, res) => {
             error: { message: "Synthetic support download failure", type: "invalid_request_error" },
           }),
         );
+        return;
+      }
+      if (raw.includes(MISSING_MODEL_MARKER)) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "model not found", code: "404" } }));
         return;
       }
       if (answersBusy(res, raw)) return;

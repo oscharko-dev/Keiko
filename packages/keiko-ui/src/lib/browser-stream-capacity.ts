@@ -72,8 +72,9 @@ export interface DirectStreamOptions {
    */
   readonly replayRank?: number;
   /**
-   * Essential only: the server keeps no replay for this stream (the editor verification stream and
-   * the editor agent bridge), so it never yields, and a waiting one makes replayable streams yield.
+   * Essential only: the server keeps no replay for this stream (a chat turn, the editor
+   * verification stream and the editor agent bridge), so it never yields, and a waiting one makes
+   * replayable streams yield.
    */
   readonly nonReplayable?: boolean;
   /** The stream is mid-action: a yield is postponed to the next check while this returns false. */
@@ -479,6 +480,8 @@ export function resetBrowserStreamCapacityForTests(): void {
   localHeldLeases = 0;
   nextPersistentSlot = 0;
   unsupportedCapacityReported = false;
+  waiterChannel?.close();
+  waiterChannel = undefined;
 }
 
 const PERSISTENT_STREAM_SLOTS = 3;
@@ -542,6 +545,29 @@ function releaseLease(lease: PersistentLease, reason: PersistentReleaseReason): 
   lease.finish?.();
 }
 
+// Every tab of the browser shares the slots. An essential waiter that a person can see says so to the other
+// documents, whose holders then look at once and not at their next five-second check. The message is
+// a constant: who waits, and for which slot, stays in the lock markers every holder reads.
+const WAITER_CHANNEL = "keiko-persistent-stream-waiter";
+const WAITING_NOTICE = "waiting";
+let waiterChannel: BroadcastChannel | undefined;
+
+function openWaiterChannel(): BroadcastChannel | undefined {
+  if (waiterChannel !== undefined || typeof BroadcastChannel === "undefined") return waiterChannel;
+  waiterChannel = new BroadcastChannel(WAITER_CHANNEL);
+  // Node's channel (tests, server rendering) would otherwise hold its process open.
+  (waiterChannel as BroadcastChannel & { readonly unref?: () => void }).unref?.();
+  waiterChannel.onmessage = (event: MessageEvent<unknown>): void => {
+    if (event.data === WAITING_NOTICE) checkLocalHolders();
+  };
+  return waiterChannel;
+}
+
+function checkLocalHolders(): void {
+  // A snapshot: a check that yields removes its holder from the set while this loop runs.
+  for (const check of [...localHolders]) check(); // NOSONAR typescript:S7747 -- iterate a snapshot, the set changes
+}
+
 const LEASE_CHECK_STAGGER_MS = 100;
 
 // Each slot checks for waiters at its own offset, so holders of different slots never decide on
@@ -598,6 +624,8 @@ function strongWaiterPresent(snapshot: LockManagerSnapshot, name: string): boole
 // A replayable waiter holds a marker named after its rank: a holder of a LOWER rank makes way for
 // it, one of an equal or higher rank never does, so streams of one rank cannot displace each other.
 const MAX_REPLAY_RANK = 8;
+/** Below every rank: a stream of the shared pool makes way for each essential one that names itself. */
+const NO_REPLAY_RANK = -1;
 
 function rankMarker(slot: string, rank: number): string {
   return `${waitingMarker(slot)}:rank:${String(rank)}`;
@@ -629,15 +657,20 @@ function leaseChecksWaiters(options: PersistentCapacityOptions): boolean {
     : options.yieldable !== false;
 }
 
+// The shared pool rotates its three slots among its own consumers: any waiter makes it yield. When a
+// waiter announced itself (`asked`) it serves essential ones only; its own turn has not come early.
+function poolShouldYield(snapshot: LockManagerSnapshot, name: string, asked: boolean): boolean {
+  if (asked) return higherWaiterPresent(snapshot, name, NO_REPLAY_RANK);
+  return snapshot.pending?.some((pending) => pending.name === name) ?? false;
+}
+
 function holderShouldYield(
   snapshot: LockManagerSnapshot,
   name: string,
   options: PersistentCapacityOptions,
+  asked: boolean,
 ): boolean {
-  // The shared pool rotates its three slots among its own consumers: any waiter makes it yield.
-  if (options.slots === undefined) {
-    return snapshot.pending?.some((pending) => pending.name === name) ?? false;
-  }
+  if (options.slots === undefined) return poolShouldYield(snapshot, name, asked);
   if (options.essential !== true) {
     return lockPresent(snapshot, waitingMarker(name)) || (localWaiters.get(name) ?? 0) > 0;
   }
@@ -660,8 +693,9 @@ function shouldGiveUpSlot(
   snapshot: LockManagerSnapshot,
   name: string,
   options: PersistentCapacityOptions,
+  asked = false,
 ): boolean {
-  return holderShouldYield(snapshot, name, options) && options.canYield?.() !== false;
+  return holderShouldYield(snapshot, name, options, asked) && options.canYield?.() !== false;
 }
 
 function reportWaiterQueryFailureOnce(lease: PersistentLease): void {
@@ -702,16 +736,18 @@ async function checkLeaseWaiters(
   locks: LockManager,
   name: string,
   lease: PersistentLease,
+  asked: boolean,
 ): Promise<void> {
   if (!waiterCheckDue(lease)) return;
   try {
-    // Direct streams are checked at staggered moments: one waiter pending on every slot would
-    // otherwise make every holder yield in the same tick, though one slot serves it.
-    if (lease.options.slots !== undefined) await staggerLeaseCheck(name, lease);
+    // Direct streams, and every holder a new waiter asks, are checked at staggered moments: one
+    // waiter pending on every slot would otherwise make every holder yield in the same tick, though
+    // one slot serves it.
+    if (asked || lease.options.slots !== undefined) await staggerLeaseCheck(name, lease);
     if (lease.ended) return;
     const snapshot = await locks.query();
     lease.waiterQueryFailed = false;
-    if (!shouldGiveUpSlot(snapshot, name, lease.options)) return;
+    if (!shouldGiveUpSlot(snapshot, name, lease.options, asked)) return;
     if (await lowerRankYieldedFirst(locks, name, lease)) return;
     releaseLease(lease, "expired");
   } catch {
@@ -721,15 +757,17 @@ async function checkLeaseWaiters(
 
 // A stream that reaches the head of a slot's queue while a waiter a person can see needs that slot
 // hands it straight on instead of opening a connection it would have to close again: a background
-// stream gives way to any visible waiter, an essential stream of a hidden document to the visible
-// waiter of another one, and a replayable stream to a non-replayable one. The shared pool and a
-// visible document's non-replayable essential stream keep what they were granted.
+// stream gives way to any visible waiter, a stream of the shared pool to any but the pool's own, an
+// essential stream of a hidden document to the visible waiter of another one, and a replayable
+// stream to a non-replayable one. A visible document's non-replayable essential stream keeps what it
+// was granted.
 function visibleWaiterNeedsSlot(
   snapshot: LockManagerSnapshot,
   name: string,
   lease: PersistentLease,
 ): boolean {
   const { options } = lease;
+  if (options.slots === undefined) return higherWaiterPresent(snapshot, name, NO_REPLAY_RANK);
   if (options.essential !== true) {
     return options.yieldable !== false && lockPresent(snapshot, waitingMarker(name));
   }
@@ -747,7 +785,6 @@ async function deferToVisibleWaiter(
   name: string,
   lease: PersistentLease,
 ): Promise<boolean> {
-  if (lease.options.slots === undefined) return false;
   try {
     const snapshot = await locks.query();
     if (lease.ended) return true;
@@ -768,11 +805,14 @@ async function holdLease(locks: LockManager, name: string, lease: PersistentLeas
   });
   localHeldLeases += 1;
   const recheck = (): void => {
-    void checkLeaseWaiters(locks, name, lease);
+    void checkLeaseWaiters(locks, name, lease, true);
   };
   if (leaseChecksWaiters(lease.options)) {
-    lease.leaseTimer = window.setInterval(recheck, PERSISTENT_STREAM_LEASE_MS);
+    lease.leaseTimer = window.setInterval(() => {
+      void checkLeaseWaiters(locks, name, lease, false);
+    }, PERSISTENT_STREAM_LEASE_MS);
     localHolders.add(recheck);
+    openWaiterChannel();
   }
   lease.unregister = (): void => {
     localHolders.delete(recheck);
@@ -884,11 +924,12 @@ function announceWaiter(
       const extra = extraMarker(lease.options, name);
       if (extra !== undefined) void holdMarker(locks, extra, own.signal);
     }
+    // The shared pool takes turns of five seconds among its own streams, so its waiters stay quiet.
+    if (lease.options.essential === true) openWaiterChannel()?.postMessage(WAITING_NOTICE);
   };
   sync();
   // The holders of this document look at once instead of at their next five-second check.
-  // A snapshot: a check that yields removes its holder from the set while this loop runs.
-  for (const check of [...localHolders]) check(); // NOSONAR typescript:S7747 -- iterate a snapshot, the set changes
+  checkLocalHolders();
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", sync);
   waiting.addEventListener(
     "abort",

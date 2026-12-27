@@ -3,7 +3,7 @@
 /**
  * `KeikoCodeEditor` — the reusable, controlled, host-agnostic code editor (Issue #1194).
  *
- * A thin React shell over `@monaco-editor/react`'s `<Editor>`. It is controlled (`value` is the
+ * A thin React shell over `@monaco-editor/react`'s `<Editor>`. It is controlled by Keiko's own model sync (the
  * buffer text), prop-driven, and emits intent (`onContentChange`, `onSaveRequested`,
  * `onSelectionChange`, `onCursorChange`) while rendering host-owned status. All editor fundamentals,
  * coordinate conversion, save-state, view-state, status wording, and mount wiring live in the pure
@@ -15,6 +15,7 @@
  * the host's job (#1196).
  */
 import { Editor } from "@monaco-editor/react";
+import { CODE_EDITOR_HOST_PROPS } from "./code-editor-host.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 
 import { inferMonacoLanguageId } from "../monaco/language-inference.js";
@@ -302,11 +303,15 @@ function ReadyEditorSurface(props: {
   const editorProps = props.editorProps;
   return (
     <Editor
-      value={editorProps.buffer.content.text}
+      // Only the initial text of a model. Keiko's own sync is the sole writer afterwards: the
+      // library's `value` write-back also wrote a render older than the last key press.
+      defaultValue={editorProps.buffer.content.text}
       language={props.monacoLanguage}
       path={editorProps.fileModel.identity.uri}
       theme={`keiko-editor-${editorProps.themeVariant ?? "dark"}`}
       height={EDITOR_HEIGHT}
+      // The host's workspace keys leave a marked editor alone.
+      wrapperProps={CODE_EDITOR_HOST_PROPS}
       loading={<EditorLoadingBox />}
       options={props.options}
       keepCurrentModel

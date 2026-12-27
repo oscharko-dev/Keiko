@@ -1,6 +1,19 @@
 "use client";
 
-import { useId, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
 import { useLocale } from "@/lib/i18n";
 import {
   formatFirstTokenTime,
@@ -14,7 +27,8 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { useModelSpeedGaugeSnapshot } from "./ModelSpeedReadingContext";
 import { useModelSpeedThresholds } from "./ModelSpeedThresholdsContext";
-import type { ModelSpeedReading } from "./modelSpeedReading";
+import type { ModelSpeedGaugeSnapshot, ModelSpeedReading } from "./modelSpeedReading";
+import { viewportOverlayPosition, type OverlayPosition } from "../viewport-overlay";
 import styles from "./ModelSpeedGauge.module.css";
 
 // The dial is the Lift `gauge` glyph (design-system/lift-icons.jsx): an open arc from 150° to 390°
@@ -48,6 +62,11 @@ function Dial(): ReactNode {
   );
 }
 
+interface GaugeFoot {
+  readonly bounds: string;
+  readonly footId: string;
+}
+
 interface GaugeCopy {
   readonly label: string;
   readonly details: ReactNode;
@@ -66,7 +85,7 @@ function boundsLine(
 
 function liveCopy(
   reading: ModelSpeedReading,
-  bounds: string,
+  { bounds, footId }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
@@ -94,31 +113,34 @@ function liveCopy(
             {t("modelSpeed.gauge.firstText", { time: first })}
           </span>
         )}
-        <span className={styles.cmpSpeedTipFoot}>{bounds}</span>
+        <span id={footId} className={styles.cmpSpeedTipFoot}>
+          {bounds}
+        </span>
       </>
     ),
   };
 }
 
 function restCopy(
-  last: ModelSpeedReading | undefined,
-  bounds: string,
+  { last, outputSeen }: ModelSpeedGaugeSnapshot,
+  { bounds, footId }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
   const rate = last === undefined ? undefined : formatTokensPerSecond(last.tokensPerSecond, locale);
+  const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
+  const unavailableLabel = outputSeen
+    ? "modelSpeed.gauge.unratedLabel"
+    : "modelSpeed.gauge.noneLabel";
   return {
-    label:
-      rate === undefined
-        ? t("modelSpeed.gauge.noneLabel")
-        : t("modelSpeed.gauge.restLabel", { rate }),
+    label: rate === undefined ? t(unavailableLabel) : t("modelSpeed.gauge.restLabel", { rate }),
     details: (
       <>
         <span className={styles.cmpSpeedTipTitle}>{t("modelSpeed.gauge.title")}</span>
         <span className={styles.cmpSpeedTipLine}>
-          {rate === undefined ? t("modelSpeed.gauge.none") : t("modelSpeed.gauge.last", { rate })}
+          {rate === undefined ? t(unavailable) : t("modelSpeed.gauge.last", { rate })}
         </span>
-        <span className={styles.cmpSpeedTipFoot}>
+        <span id={footId} className={styles.cmpSpeedTipFoot}>
           {t("modelSpeed.gauge.live")} {bounds}
         </span>
       </>
@@ -129,11 +151,14 @@ function restCopy(
 interface SpeedDisclosure {
   readonly open: boolean;
   readonly dismissed: boolean;
+  readonly showTip: boolean;
+  readonly dismiss: () => void;
+  readonly onPointerEnter: (event: PointerEvent<HTMLSpanElement>) => void;
+  readonly onPointerLeave: (event: PointerEvent<HTMLSpanElement>) => void;
   readonly handlers: {
     readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
     readonly onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void;
-    readonly onMouseEnter: () => void;
-    readonly onFocus: () => void;
+    readonly onFocus: (event: FocusEvent<HTMLButtonElement>) => void;
     readonly onBlur: () => void;
   };
 }
@@ -144,31 +169,154 @@ interface SpeedDisclosure {
 function useSpeedDisclosure(): SpeedDisclosure {
   const [dismissed, setDismissed] = useState(false);
   const [tapped, setTapped] = useState(false);
-  const rearm = (): void => {
-    setDismissed(false);
-  };
+  const [hovered, setHovered] = useState(false);
+  const [keyboardFocused, setKeyboardFocused] = useState(false);
+  const dismiss = useCallback((): void => {
+    setDismissed(true);
+    setTapped(false);
+  }, []);
   return {
     open: tapped && !dismissed,
     dismissed,
+    showTip: !dismissed && (tapped || hovered || keyboardFocused),
+    dismiss,
+    onPointerEnter: (event): void => {
+      if (event.pointerType !== "mouse") return;
+      setHovered(true);
+      setDismissed(false);
+    },
+    onPointerLeave: (event): void => {
+      if (event.pointerType === "mouse") setHovered(false);
+    },
     handlers: {
       onKeyDown: (event): void => {
         if (event.key !== "Escape") return;
-        setDismissed(true);
-        setTapped(false);
+        dismiss();
       },
       onPointerUp: (event): void => {
         if (event.pointerType === "mouse") return;
-        rearm();
+        setDismissed(false);
         setTapped((was) => !was);
       },
-      onMouseEnter: rearm,
-      onFocus: rearm,
+      onFocus: (event): void => {
+        setKeyboardFocused(event.currentTarget.matches(":focus-visible"));
+        setDismissed(false);
+      },
       onBlur: (): void => {
-        rearm();
+        setKeyboardFocused(false);
+        setDismissed(false);
         setTapped(false);
       },
     },
   };
+}
+
+function useGaugeTipPosition(
+  trigger: RefObject<HTMLButtonElement | null>,
+  panel: RefObject<HTMLSpanElement | null>,
+  content: RefObject<HTMLSpanElement | null>,
+): OverlayPosition | undefined {
+  const [position, setPosition] = useState<OverlayPosition>();
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const tip = panel.current;
+    const reading = content.current;
+    if (anchor === null || tip === null || reading === null) return;
+    let frame = 0;
+    let previous = "";
+    const gap = Number.parseFloat(window.getComputedStyle(tip).getPropertyValue("--space-4")) || 0;
+    const update = (): void => {
+      const height = reading.scrollHeight + tip.offsetHeight - tip.clientHeight;
+      const position = viewportOverlayPosition({
+        anchor: anchor.getBoundingClientRect(),
+        width: tip.offsetWidth,
+        height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        gap,
+        preferUp: true,
+        minimumHeightAbove: height,
+      });
+      const key = JSON.stringify(position);
+      if (key !== previous) {
+        previous = key;
+        setPosition(position);
+      }
+      // Floating windows and the workspace can move using transforms without firing a resize
+      // or scroll event. Follow the anchor only while the tooltip is mounted.
+      frame = requestAnimationFrame(update);
+    };
+    update();
+    return (): void => cancelAnimationFrame(frame);
+  }, [content, panel, trigger]);
+  return position;
+}
+
+function useGaugeTipDismissal(
+  trigger: RefObject<HTMLButtonElement | null>,
+  panel: RefObject<HTMLSpanElement | null>,
+  dismiss: () => void,
+): void {
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+    };
+    const onPointerDown = (event: globalThis.PointerEvent): void => {
+      const { target } = event;
+      if (!(target instanceof Node)) return;
+      if (trigger.current?.contains(target) || panel.current?.contains(target)) return;
+      dismiss();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return (): void => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [dismiss, panel, trigger]);
+}
+
+function GaugeTip({
+  id,
+  level,
+  trigger,
+  dismiss,
+  children,
+}: {
+  readonly id: string;
+  readonly level: ModelSpeedLevel | undefined;
+  readonly trigger: RefObject<HTMLButtonElement | null>;
+  readonly dismiss: () => void;
+  readonly children: ReactNode;
+}): ReactNode {
+  const panel = useRef<HTMLSpanElement>(null);
+  const content = useRef<HTMLSpanElement>(null);
+  const position = useGaugeTipPosition(trigger, panel, content);
+  useGaugeTipDismissal(trigger, panel, dismiss);
+  return createPortal(
+    <span
+      ref={panel}
+      id={id}
+      role="tooltip"
+      className={styles.cmpSpeedTip}
+      data-level={level}
+      data-side={position?.openUp === false ? "below" : "above"}
+      style={{
+        left: position?.left,
+        top: position?.top,
+        maxBlockSize: position?.maxHeight,
+        visibility: position ? undefined : "hidden",
+      }}
+    >
+      <span className={styles.cmpSpeedTipContent} ref={content}>
+        {children}
+      </span>
+    </span>,
+    trigger.current?.closest("dialog[open]") ?? document.body,
+  );
 }
 
 /**
@@ -181,13 +329,18 @@ export function ModelSpeedGauge(): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
   const thresholds = useModelSpeedThresholds();
-  const { live, last } = useModelSpeedGaugeSnapshot();
+  const snapshot = useModelSpeedGaugeSnapshot();
+  const { live } = snapshot;
   const tipId = useId();
   const bounds = boundsLine(thresholds, locale, t);
+  // The name already says the reading, so the description adds only what it leaves out.
+  const footId = `${tipId}-foot`;
+  const foot = { bounds, footId };
   const copy =
-    live === undefined ? restCopy(last, bounds, locale, t) : liveCopy(live, bounds, locale, t);
+    live === undefined ? restCopy(snapshot, foot, locale, t) : liveCopy(live, foot, locale, t);
   const level: ModelSpeedLevel | undefined = live?.level;
   const disclosure = useSpeedDisclosure();
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <span
       className={styles.cmpSpeed}
@@ -195,19 +348,28 @@ export function ModelSpeedGauge(): ReactNode {
       data-level={level}
       data-open={disclosure.open ? "" : undefined}
       data-dismissed={disclosure.dismissed ? "" : undefined}
+      onPointerEnter={disclosure.onPointerEnter}
+      onPointerLeave={disclosure.onPointerLeave}
     >
       <button
         type="button"
+        ref={trigger}
         className={styles.cmpSpeedFace}
         aria-label={copy.label}
-        aria-describedby={tipId}
+        aria-describedby={footId}
         {...disclosure.handlers}
       >
         <Dial />
       </button>
-      <span id={tipId} role="tooltip" className={styles.cmpSpeedTip}>
-        {copy.details}
-      </span>
+      {disclosure.showTip ? (
+        <GaugeTip id={tipId} level={level} trigger={trigger} dismiss={disclosure.dismiss}>
+          {copy.details}
+        </GaugeTip>
+      ) : (
+        <span id={tipId} role="tooltip" hidden>
+          {copy.details}
+        </span>
+      )}
     </span>
   );
 }

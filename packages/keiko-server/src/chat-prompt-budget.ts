@@ -71,7 +71,14 @@ export interface GatewayPromptAssembly {
   readonly memoryEntries: readonly ConversationMemoryContextEntryWire[];
   /** Whether the messages carry the turn's continuity context (the standing profile with it). */
   readonly continuityIncluded: boolean;
+  /**
+   * Positions, in the turn's own document list, of the documents the messages carry: the allocator
+   * drops documents as its last resort, and only it knows which ones survived (FU-1219-16.1).
+   */
+  readonly deliveredDocumentIndexes: readonly number[];
 }
+
+type GatewayPromptCandidate = Omit<GatewayPromptAssembly, "deliveredDocumentIndexes">;
 
 interface PromptAssemblyInput {
   readonly protectedSkill?: MarkdownSkillDocument | undefined;
@@ -458,7 +465,7 @@ function buildPromptMessages(
 
 function assembleGatewayPromptCandidate(
   input: PromptAssemblyInput,
-): GatewayPromptAssembly | undefined {
+): GatewayPromptCandidate | undefined {
   // Durable observations belong to this protected turn, including Regenerate. Reserve and
   // count complete call/result pairs before fitting history; they never offer executable tools.
   const latestTurn = buildLatestTurn(input);
@@ -575,7 +582,13 @@ function assembleSelectedGatewayPrompt(input: {
       allocatorDiagnostics: variant.diagnostics,
     });
     if (candidate !== undefined) {
-      return candidate;
+      const carried = new Set(variant.documentContext);
+      return {
+        ...candidate,
+        deliveredDocumentIndexes: input.documentContext.flatMap((document, index) =>
+          carried.has(document) ? [index] : [],
+        ),
+      };
     }
   }
   return undefined;

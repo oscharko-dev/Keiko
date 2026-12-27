@@ -123,6 +123,52 @@ describe("gateway readiness probe failure classification (#4271 L1.1)", () => {
     });
   });
 
+  it.each(["native", "wrapped"])(
+    "records a %s caller deadline as cancellation",
+    async (transport) => {
+      const controller = new AbortController();
+      const reason = new DOMException("Caller deadline", "TimeoutError");
+      const fetchImpl = vi.fn(() => {
+        controller.abort(reason);
+        const wrapped = Object.assign(new Error("Aborted", { cause: reason }), {
+          name: "AbortError",
+          code: "ABORT_ERR",
+        });
+        return Promise.reject(transport === "native" ? reason : wrapped);
+      }) as unknown as typeof fetch;
+      await runGatewayReadiness(
+        { modelId: MODEL, options: { probes: ["chat"] } },
+        depsFor(fetchImpl, controller.signal),
+        "readiness-deadline-001",
+      );
+      expect(diagnosticLine()).toMatchObject({
+        level: "warn",
+        correlationId: "readiness-deadline-001",
+        errorKind: "cancelled",
+        diagnosticOutcome: "request-cancelled",
+      });
+    },
+  );
+
+  it("preserves a distinct provider timeout if the caller deadline follows", async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(() => {
+      const failure = new DOMException("Provider timeout", "TimeoutError");
+      controller.abort(new DOMException("Caller deadline", "TimeoutError"));
+      return Promise.reject(failure);
+    }) as unknown as typeof fetch;
+    await runGatewayReadiness(
+      { modelId: MODEL, options: { probes: ["chat"] } },
+      depsFor(fetchImpl, controller.signal),
+      "readiness-provider-001",
+    );
+    expect(diagnosticLine()).toMatchObject({
+      level: "warn",
+      correlationId: "readiness-provider-001",
+      diagnosticOutcome: "provider-busy",
+    });
+  });
+
   it("keeps a lost connection an error but names it unavailable, never internal", async () => {
     const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
     const fetchImpl = vi

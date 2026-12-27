@@ -14,6 +14,7 @@
 // audio, the provider URL, and the credential never escape. Every failure is a coded, content-free
 // `kind` so the BFF can map it to a deterministic, secret-free HTTP response.
 
+import { classifyDispatchError, requestAbortKind } from "./caller-abort.js";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -21,17 +22,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { apiKeyHeaderValue, trimTrailingSlash } from "./config.js";
+import { dispatchGatewayPost, readBytesCapped, readJsonCapped } from "./http.js";
 import {
-  dispatchGatewayPost,
-  OutboundHttpEgressError,
-  readBytesCapped,
-  readJsonCapped,
-  type OutboundHttpEgressErrorCode,
-} from "./http.js";
-import {
-  activityLogErrorKind,
   logCorrelationId,
   logEndpointHost,
+  activityLogErrorKind,
   logModelId,
   resolveLogSink,
   withCorrelationId,
@@ -349,14 +344,6 @@ export type TextToSpeechErrorKind =
   // A 2xx response that carried no audio bytes — treated as a provider error, never played as silence.
   | "empty-audio";
 
-const OUTBOUND_TTS_KINDS: Record<OutboundHttpEgressErrorCode, TextToSpeechErrorKind> = {
-  PROXY_UNREACHABLE: "proxy-unreachable",
-  PROXY_AUTH_REQUIRED: "proxy-auth-required",
-  PROXY_EGRESS_FAILED: "proxy-egress-failed",
-  PROXY_BLOCKED_BY_POLICY: "proxy-blocked-by-policy",
-  TLS_CA_FAILURE: "tls-ca-failure",
-};
-
 function joinOpenAiCompatibleUrl(endpoint: string): string {
   const trimmed = trimTrailingSlash(endpoint);
   return `${trimmed}/audio/speech`;
@@ -390,20 +377,6 @@ function classifyStatus(status: number): TextToSpeechErrorKind | null {
   if (status === 413) return "payload-too-large";
   if (status >= 400) return "transport";
   return null;
-}
-
-// Distinguishes our internal-timeout abort from a caller-driven cancellation, mirroring the
-// transcription adapter so callers can tell a user Stop apart from a hung provider.
-function classifyDispatchError(
-  error: unknown,
-  timeoutSignal: AbortSignal,
-  callerSignal: AbortSignal | undefined,
-): TextToSpeechErrorKind {
-  if (callerSignal?.aborted === true) return "cancelled";
-  if (error instanceof OutboundHttpEgressError) return OUTBOUND_TTS_KINDS[error.code];
-  if (timeoutSignal.aborted) return "timeout";
-  if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
-  return "transport";
 }
 
 interface BuiltRequest {
@@ -486,7 +459,9 @@ async function dispatchAnswered(
 ): Promise<{ readonly ok: true; readonly response: Response } | DispatchFailure> {
   const log = withCorrelationId(resolveLogSink(request.log), request.correlationId);
   const transport = { fetchImpl: request.fetchImpl, egress: request.egress, log };
-  const dispatched = await dispatchGatewayPost(built, transport, classifyDispatchError);
+  const dispatched = await dispatchGatewayPost(built, transport, (error) =>
+    classifyDispatchError(error, built.signal, built.callerSignal),
+  );
   if (typeof dispatched === "string") return { ok: false, kind: dispatched };
   if (!dispatched.ok) {
     const kind = classifyStatus(dispatched.status) ?? "transport";
@@ -630,7 +605,7 @@ async function decodeSuccess(
   try {
     audio = await readBytesCapped(response, built.maxAudioBytes);
   } catch {
-    return { ok: false, kind: "invalid-response" };
+    return { ok: false, kind: requestAbortKind(built) ?? "invalid-response" };
   }
   if (audio.byteLength === 0) {
     return { ok: false, kind: "empty-audio" };
@@ -828,14 +803,14 @@ async function dispatchAndOpenStream(
   try {
     peeked = await peekBodyStream(dispatched.body, AUDIO_HEADER_PROBE_BYTES);
   } catch (error) {
-    const kind = classifyDispatchError(error, built.timeoutSignal, built.callerSignal);
+    const kind = classifyDispatchError(error, built.signal, built.callerSignal);
     const correlationId = logCorrelationId(built.log);
     built.log.write(
       activityLogEvent(
         SPEECH_TTS_STREAM_PEEK_FAILED_OPERATION,
         {
-          level: "error",
-          errorKind: activityLogErrorKind(error),
+          level: kind === "cancelled" ? "warn" : "error",
+          errorKind: requestAbortKind(built) ?? activityLogErrorKind(error),
           ...(correlationId === undefined ? {} : { correlationId }),
         },
         { phase: "response-prefix", outcomeKind: kind },

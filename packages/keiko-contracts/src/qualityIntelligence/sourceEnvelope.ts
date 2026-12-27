@@ -15,6 +15,7 @@
 // Provenance + integrity hash give the audit ledger (#274) a stable footprint without
 // embedding any payload.
 
+import { containsIssuerToken } from "../issuer-token-shapes.js";
 import { containsBidiOrZeroWidth } from "../text-safety.js";
 import type { QualityIntelligenceSourceEnvelopeId } from "./ids.js";
 
@@ -98,6 +99,15 @@ export type QualityIntelligenceSourceEnvelope =
 // while its own comment asserted equality with a mirror that does cover that range. Importing the
 // one definition removes the drift and the false claim together.
 
+const CREDENTIAL_SHAPES: readonly RegExp[] = [
+  /AKIA[0-9A-Z]{12,}/u,
+  /(?:ghp_|gho_|github_pat_)\w{20,}/u,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/u,
+  /sk-[A-Za-z0-9]{16,}/u,
+  /\bBearer\s+\S/u,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/u,
+];
+
 /**
  * Returns `true` if a field value looks safe to surface in a browser context.
  * Rejects when the value contains:
@@ -119,12 +129,8 @@ const fieldLooksUnsafe = (value: string): boolean => {
   // position — the bound only caps worst-case backtracking, it does not narrow real-world detection.
   if (/[a-z][a-z0-9+.-]{0,63}:\/\//iu.test(value)) return true;
   // (b) credential shapes
-  if (/AKIA[0-9A-Z]{12,}/u.test(value)) return true;
-  if (/(?:ghp_|gho_|github_pat_)\w{20,}/u.test(value)) return true;
-  if (/xox[baprs]-[A-Za-z0-9-]{10,}/u.test(value)) return true;
-  if (/sk-[A-Za-z0-9]{16,}/u.test(value)) return true;
-  if (/\bBearer\s+\S/u.test(value)) return true;
-  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/u.test(value)) return true;
+  if (CREDENTIAL_SHAPES.some((shape) => shape.test(value))) return true;
+  if (containsIssuerToken(value)) return true;
   // (c) absolute filesystem paths
   if (/^(?:\/|[A-Za-z]:[\\/]|\\\\)/u.test(value)) return true;
   // (d) bidi-override / isolate, zero-width, BOM, LRM/RLM, Arabic letter mark

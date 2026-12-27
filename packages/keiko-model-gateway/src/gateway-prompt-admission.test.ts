@@ -1,3 +1,4 @@
+import { CallerDeadlineError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import {
   expectActivityLogProof,
@@ -68,6 +69,25 @@ describe("provider counter availability", () => {
   });
 });
 
+it("names the caller's own limit when it passes while the prompt is counted", async () => {
+  const caller = new AbortController();
+  const admission = new GatewayPromptAdmission({
+    capability,
+    provider,
+    log,
+    correlationId: "admission-limit",
+    now: (): number => 0,
+    counter: new ProviderPromptCounter(() => 0),
+    fetchImpl: (): Promise<Response> => {
+      caller.abort(new DOMException("limit reached", "TimeoutError"));
+      return Promise.resolve(Response.json({ total_tokens: 20 }));
+    },
+  });
+  await expect(
+    admission.admit({ ...request, cancellationSignal: caller.signal }, 1_000),
+  ).rejects.toBeInstanceOf(CallerDeadlineError);
+});
+
 it("retains a prior measured contribution if counting fails during a repair", async () => {
   const events: ModelGatewayLogEvent[] = [];
   const budget = deriveContextProfileFromCapability(capability).effectiveInputBudget;
@@ -119,7 +139,9 @@ it("settles a typed timeout if counting exhausts the remaining call budget", asy
       return Promise.resolve(Response.json({ total_tokens: 20 }));
     },
   });
-  await expect(admission.admit(request, 100)).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+  await expect(admission.admit(request, 100)).rejects.toMatchObject({
+    code: "GATEWAY_CALLER_DEADLINE",
+  });
 });
 
 it.each([50, 100])("charges the complete local admission duration of %i ms", async (duration) => {
@@ -138,7 +160,8 @@ it.each([50, 100])("charges the complete local admission duration of %i ms", asy
     },
   });
   const result = admission.admit(request, 100);
-  if (duration === 100) await expect(result).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+  if (duration === 100)
+    await expect(result).rejects.toMatchObject({ code: "GATEWAY_CALLER_DEADLINE" });
   else await expect(result).resolves.toBe(50);
 });
 
@@ -353,7 +376,9 @@ it.each(["counter", "validation"] as const)(
         return Promise.resolve(Response.json({ total_tokens: 20 }));
       },
     });
-    await expect(admission.admit(request, 100)).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+    await expect(admission.admit(request, 100)).rejects.toMatchObject({
+      code: "GATEWAY_CALLER_DEADLINE",
+    });
     const event = sink.events.find((entry) => entry.op === "gateway.prompt.admission-failed");
     expect(event).toMatchObject({
       correlationId: "admission-exhaustion",

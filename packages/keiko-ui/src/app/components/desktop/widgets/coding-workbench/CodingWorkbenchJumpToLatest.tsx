@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import type { AvailableCodingSafeActivityFeed } from "@oscharko-dev/keiko-contracts";
 
+import { Icons } from "../../Icons";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchWindow.module.css";
 
@@ -30,6 +31,8 @@ function jumpLabel(fresh: number, t: CodingWorkbenchTranslate): string {
   return t("codingWorkbench.stream.jumpToLatestNew", { count: fresh });
 }
 
+const LatestMark = Icons.chevron;
+
 export function JumpToLatest({
   paused,
   rowKeys,
@@ -50,7 +53,7 @@ export function JumpToLatest({
   return (
     <div className={styles.cmpJumpToLatest} aria-live="off">
       <button type="button" className={styles.button} onClick={onJump}>
-        <span className={styles.cmpJumpToLatestIcon} aria-hidden="true" />
+        <LatestMark size={16} aria-hidden="true" />
         {jumpLabel(fresh, t)}
       </button>
     </div>

@@ -1062,14 +1062,23 @@ describe("native extensions (OpenCode V2 question, #3414 follow-up)", () => {
     expect(passthroughPersisted).toMatchObject({ toolCount: 1 });
   });
 
-  it("still rejects an unoffered, non-extension alias against an opencode advertisement", () => {
+  it("rejects an unoffered alias against an opencode advertisement with a correction", () => {
     const bridge = createGatewayToolCatalogBridge(
       { ...request(), toolCatalog: openCodeGatewayCatalogAdvertisement(NOW) },
       (): number => NOW,
     );
-    expect(() => bridge.bind({ id: "call-1", name: "not_a_real_tool", arguments: {} })).toThrow(
-      expect.objectContaining({ retryable: false }),
-    );
+    let rejected: unknown;
+    try {
+      bridge.bind({ id: "call-1", name: "not_a_real_tool", arguments: {} });
+    } catch (error) {
+      rejected = error;
+    }
+    if (!(rejected instanceof GatewayToolCatalogError))
+      throw new TypeError("Expected catalog rejection");
+    // OpenCode has no selection tool and no round of its own for this: the gateway asks once more.
+    expect(rejected.retryable).toBe(true);
+    expect(rejected.correction()).toContain("or continue without that action");
+    expect(rejected.correction()).not.toContain("select it first");
   });
 
   // b1-16: native-extension passthrough shares `captureCall`'s structural check with every bound
@@ -1740,6 +1749,112 @@ describe("mapped OpenCode with run-owned MCP tools", () => {
     };
   }
 
+  function offeredShell(): GatewayNativeToolAdvertisement {
+    return {
+      ...nativeAdvertisement(),
+      tools: [
+        {
+          name: "shell",
+          description: "Fixture shell",
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"],
+            additionalProperties: false,
+          },
+        },
+      ],
+    };
+  }
+
+  function unofferedCorrection(bridge: GatewayToolCatalogBridge): string | undefined {
+    try {
+      bridge.bind(nativeCall("bash"));
+    } catch (error) {
+      if (error instanceof GatewayToolCatalogError) return error.correction();
+    }
+    throw new TypeError("Expected a catalog rejection");
+  }
+
+  it("keeps a run-bound shell exact, unbound to Keiko handlers, and independently expiring", () => {
+    let now = NOW;
+    const mapped = openCodeGatewayCatalogAdvertisement(NOW);
+    const shell = offeredShell();
+    const { bridge, events } = nativeBridge(
+      {
+        ...mapped,
+        runtimeMcpTools: offeredMcp(),
+        runtimeWindowsShell: {
+          ...shell,
+          offered: { ...shell.offered, expiresAt: new Date(NOW + 500).toISOString() },
+        },
+      },
+      () => now,
+    );
+    expect(bridge.isExactContentTool("shell")).toBe(true);
+    expect(bridge.isExactContentTool("docs_lookup")).toBe(false);
+    expect(bridge.isExactContentTool("keiko_changeset_edit")).toBe(true);
+    expect(bridge.isExactContentTool("write")).toBe(false);
+    const call = nativeCall("shell", "shell-call", { command: NATIVE_CANARY });
+    const mcp = nativeCall("docs_lookup", "lookup-call", {});
+    const governed = nativeCall("keiko_workspace_discover", "mapped", {
+      query: "*",
+      maxResults: 1,
+      directory: "",
+      mode: "glob",
+    });
+    expect(bridge.bindCalls([call, mcp, governed])).toMatchObject([
+      call,
+      mcp,
+      { invocation: { kind: "bound" } },
+    ]);
+    expect(bridge.bind(call)).not.toHaveProperty("invocation");
+    expect(unofferedCorrection(bridge)).toMatch(
+      /Offered tools: .*keiko_workspace_discover.*question.*shell, docs_lookup$/u,
+    );
+    expect(() => bridge.bindCalls([call, { ...mcp, id: call.id }])).toThrow(
+      GatewayToolCatalogError,
+    );
+    expect(events[0]).toMatchObject({
+      op: "gateway.tool-catalog.projected",
+      extra: { compatibility: "bound", toolCount: bridge.tools.length, offerRemainingMs: 500 },
+    });
+    expect(events[0]).not.toMatchObject({
+      extra: { projectionDigest: mapped.projection.projectionDigest },
+    });
+    expect(events[1]).toMatchObject({
+      op: "gateway.tool-catalog.native-passthrough",
+      extra: { toolCount: 1 },
+    });
+    expect(JSON.stringify(events)).not.toContain(NATIVE_CANARY);
+    now += 500;
+    expect(() => bridge.bind(call)).toThrow(GatewayToolCatalogError);
+    expect(bridge.bind(mcp)).toEqual(mcp);
+  });
+
+  it("rejects malformed or mixed shell advertisements and never admits shell as MCP", () => {
+    const mapped = openCodeGatewayCatalogAdvertisement(NOW);
+    const shell = offeredShell();
+    const tools = [...shell.tools, ...offeredMcp().tools];
+    for (const extension of [
+      { runtimeMcpTools: shell },
+      { runtimeWindowsShell: offeredMcp() },
+      { runtimeWindowsShell: offeredMcp("shell") },
+      { runtimeWindowsShell: { ...shell, tools } },
+      { runtimeWindowsShell: { ...shell, tools: [...shell.tools, ...shell.tools] } },
+      { runtimeWindowsShell: shell, runtimeMcpTools: shell },
+      { runtimeWindowsShell: shell, unrecognized: true },
+      { runtimeWindowsShell: undefined },
+    ])
+      expect(() => nativeBridge({ ...mapped, ...extension })).toThrow(GatewayToolCatalogError);
+    expect(() => nativeBridge({ ...advertisement(), runtimeWindowsShell: shell })).toThrow(
+      GatewayToolCatalogError,
+    );
+    expect(() => nativeBridge(mapped).bridge.bind(nativeCall("shell"))).toThrow(
+      GatewayToolCatalogError,
+    );
+  });
+
   it("binds mapped tools exactly and forwards only the offered MCP aliases", () => {
     const offer = { ...openCodeGatewayCatalogAdvertisement(NOW), runtimeMcpTools: offeredMcp() };
     const bridge = createGatewayToolCatalogBridge({ ...request(), toolCatalog: offer }, () => NOW);
@@ -2196,7 +2311,9 @@ describe("a name the round did not offer (#4357)", () => {
     expect(JSON.stringify(persisted)).not.toMatch(/frobnicate|PRIVATE/u);
     const correction = error.correction() ?? "";
     expect(correction).toContain("is not offered, so nothing ran");
+    // A chat turn can open more tools with its selection tool, and answers this in its own next round.
     expect(correction).toContain("if the action you need is not offered, select it first");
+    expect(error.retryable).toBe(false);
     expect(correction).toContain("read_file");
     expect(correction).not.toContain("PRIVATE");
     expect(new TextEncoder().encode(correction).byteLength).toBeLessThanOrEqual(8192);

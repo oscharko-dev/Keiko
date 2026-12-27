@@ -1293,7 +1293,7 @@ async function runRegressionPass(
   // FAILS, because a failed load leaves the list empty too. The absent alert banner is what
   // separates "empty because the reset worked" from "empty because the backend is down".
   await expect(page.getByTestId("empty-state")).toBeVisible();
-  await expect(page.locator(".lk-alert[role='alert']")).toHaveCount(0);
+  await expect(page.locator("[role='alert'][data-tone='danger']")).toHaveCount(0);
   await page.getByRole("button", { name: "Create pod", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: /^Collection/u })).toHaveAttribute(
     "aria-disabled",
@@ -1801,7 +1801,7 @@ async function uiStartPodMigration(
     await dialog.getByRole("button", { name: "Continue", exact: true }).click();
   }
   const start = dialog.getByRole("button", { name: /^Start /u });
-  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 documents` });
+  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 document` });
   const reprocess = choice.getByRole("radio").and(choice.locator('input[value="reindex"]'));
   if (scenario === "change") {
     await expect(start).toBeDisabled();
@@ -1819,6 +1819,7 @@ async function uiStartPodMigration(
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON()).toEqual({
     targetModelId: capsule.embeddingModelIdentity.modelId,
+    targetRevision: expect.stringMatching(/^[0-9a-f]{16}$/u),
     pods: [{ capsuleId: capsule.id, choice: "reindex" }],
   });
 }
@@ -2458,7 +2459,7 @@ async function chooseReranker(
   settings: Locator,
   request: APIRequestContext,
 ): Promise<void> {
-  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const opener = settings.getByRole("button", { name: /^Reranker: / });
   const dialog = page.getByRole("dialog", { name: "Choose reranker" });
   await opener.press("Enter");
   await expect(dialog).toBeVisible();
@@ -2503,7 +2504,7 @@ async function verifyTemporaryConnection(page: Page, settings: Locator): Promise
       settings.getByRole("status").filter({ hasText: /Choose “Edit connection” to save/iu }),
     ).toBeVisible();
     await expect(search).toHaveValue(selected);
-    await settings.getByRole("button", { name: "Choose reranker" }).click();
+    await settings.getByRole("button", { name: /^Reranker: / }).click();
     const dialog = page.getByRole("dialog", { name: "Choose reranker" });
     const ranker = dialog.getByRole("combobox", { name: "Reranker" });
     const save = dialog.getByRole("button", { name: "Save reranker" });
@@ -2530,7 +2531,7 @@ async function verifyChangedModelFile(page: Page, settings: Locator): Promise<vo
   const edited = Buffer.concat([original, Buffer.from("\n")]);
   const search = settings.getByRole("combobox", { name: "Search model" });
   const selected = await search.inputValue();
-  const opener = settings.getByRole("button", { name: "Choose reranker" });
+  const opener = settings.getByRole("button", { name: /^Reranker: / });
   const dialog = page.getByRole("dialog", { name: "Choose reranker" });
   writeFileSync(path, edited);
   try {
@@ -2627,7 +2628,7 @@ async function processPodAgain(page: Page, request: APIRequestContext): Promise<
     .getByRole("radio", { name: "Leave as is" })
     .check();
   await choices
-    .getByRole("group", { name: `${SEARCH_MODEL_POD} · 1 documents` })
+    .getByRole("group", { name: `${SEARCH_MODEL_POD} · 1 document` })
     .getByRole("radio", { name: "Process again" })
     .check();
   const started = page.waitForResponse(

@@ -65,6 +65,8 @@ export interface ResolvedRepository {
   readonly url: string;
   /** Absent for an anonymous repository. */
   readonly credential?: RepositoryCredential;
+  /** Set when the person's login for this repository exists and cannot be used. */
+  readonly unusable?: RepositoryRefusalReason;
 }
 
 export interface RepositoryResolution {

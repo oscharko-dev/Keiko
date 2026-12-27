@@ -5,7 +5,10 @@ import type {
   CodingWorkbenchRuntimeFailureCode,
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
-import type { LongLivedRuntimeSandboxAttestation } from "@oscharko-dev/keiko-sandbox";
+import {
+  windowsProcessObservation,
+  type RuntimeSandboxObservation,
+} from "./runtimeSandboxObservation.js";
 
 const MAX_COUNT = 1_000_000;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -30,7 +33,7 @@ export interface CodingRuntimeEvidenceObservation {
   readonly failureCode?: CodingWorkbenchRuntimeFailureCode | undefined;
   readonly authorityDigest?: string | undefined;
   readonly bindingDigest?: string | undefined;
-  readonly sandboxAttestation?: LongLivedRuntimeSandboxAttestation | undefined;
+  readonly sandboxAttestation?: RuntimeSandboxObservation | undefined;
 }
 
 export interface CodingRuntimeEvidenceSettlement {
@@ -62,7 +65,7 @@ interface Aggregate {
   readonly failures: Set<CodingWorkbenchRuntimeFailureCode>;
   readonly authorityDigests: Set<string>;
   readonly bindingDigests: Set<string>;
-  readonly sandboxAttestations: Map<string, LongLivedRuntimeSandboxAttestation>;
+  readonly sandboxAttestations: Map<string, RuntimeSandboxObservation>;
 }
 
 export function createCodingRuntimeEvidenceAggregator(
@@ -200,8 +203,8 @@ function newAggregate(): Aggregate {
 }
 
 function contentFreeSandboxAttestation(
-  value: LongLivedRuntimeSandboxAttestation,
-): LongLivedRuntimeSandboxAttestation {
+  value: RuntimeSandboxObservation,
+): RuntimeSandboxObservation {
   assertId(value.backend, "sandbox backend");
   assertId(value.platform, "sandbox platform");
   assertId(value.policyKind, "sandbox policy kind");
@@ -212,6 +215,7 @@ function contentFreeSandboxAttestation(
     throw new Error("invalid sandbox reviewedEgressReceipt");
   }
   assertDigest(value.policyDigest, "sandbox policyDigest");
+  if (!value.networkEnforced) return windowsProcessObservation(value);
   addOptionalSandboxDigest(value.proxyIdentityDigest, "proxyIdentityDigest");
   addOptionalSandboxDigest(value.caIdentityDigest, "caIdentityDigest");
   addOptionalSandboxDigest(value.noProxyIdentityDigest, "noProxyIdentityDigest");
@@ -227,7 +231,6 @@ function contentFreeSandboxAttestation(
     reviewedEgressReceipt: value.reviewedEgressReceipt,
     policyDigest: value.policyDigest,
     ...(value.directEgress === undefined ? {} : { directEgress: value.directEgress }),
-    ...(value.isolation === "process-guard-unavailable" ? { isolation: value.isolation } : {}),
     ...(value.proxyIdentityDigest === undefined
       ? {}
       : { proxyIdentityDigest: value.proxyIdentityDigest }),

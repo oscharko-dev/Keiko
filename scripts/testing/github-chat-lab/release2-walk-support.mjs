@@ -290,7 +290,7 @@ async function startWalkProduct(directory, port, secret, projectPath, options = 
       const composed = buildUiHandlerDeps({
         configPath: join(directory, "keiko.config.json"),
         evidenceDir: join(directory, "evidence"),
-        uiDbPath: join(directory, "ui.db"),
+        uiDbPath: join(directory, "ui-db", "ui.db"),
         env: productEnvironment(directory, port, secret, { devLane, hostEnvironment, runtimeEnv }),
         activityLog,
       });

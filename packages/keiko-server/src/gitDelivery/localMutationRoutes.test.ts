@@ -1084,7 +1084,7 @@ describe("a branch switch of a checkout a Workbench uses", () => {
 
   function workbenchIn(
     repositoryRoot: string,
-    cause: "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held",
+    cause: "run-starting" | "run-executing" | "runtime-slot-held",
     undoWindowOpen = false,
   ): Partial<UiHandlerDeps> {
     return {
@@ -1100,7 +1100,7 @@ describe("a branch switch of a checkout a Workbench uses", () => {
     };
   }
 
-  it.each(["run-starting", "run-executing", "recovery-unacknowledged"] as const)(
+  it.each(["run-starting", "run-executing"] as const)(
     "is refused as a busy repository while a Workbench run is %s there, and nothing runs",
     async (cause) => {
       const adapter = recordingAdapter();

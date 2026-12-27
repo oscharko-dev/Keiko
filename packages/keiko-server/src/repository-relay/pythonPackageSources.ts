@@ -42,6 +42,8 @@ export interface PythonToolIndexes {
    * rather than fall back to its public default around the gateway the person chose.
    */
   readonly defaultUnusable?: true;
+  /** A further index the person configured was refused: it cannot be asked as they meant it. */
+  readonly extraUnusable?: true;
 }
 
 const UNUSABLE_INDEXES: PythonToolIndexes = Object.freeze({ extras: [], defaultUnusable: true });
@@ -394,6 +396,7 @@ function admitTool(
   return {
     ...(index === undefined ? {} : { index }),
     extras,
+    ...(extras.length < raw.extras.length ? { extraUnusable: true as const } : {}),
     ...(defaultUnusable ? { defaultUnusable: true as const } : {}),
   };
 }
@@ -423,7 +426,10 @@ export function resolvePythonIndexes(
   const pip = admitTool(pipRawIndexes(files.pip, env), allowedEnv, tally, ownOrigin);
   const uv = admitTool(uvRawIndexes(files.uv, env), allowedEnv, tally, ownOrigin);
   const configured = (tool: PythonToolIndexes): boolean =>
-    tool.index !== undefined || tool.extras.length > 0 || tool.defaultUnusable === true;
+    tool.index !== undefined ||
+    tool.extras.length > 0 ||
+    tool.defaultUnusable === true ||
+    tool.extraUnusable === true;
   return {
     pip: configured(pip) ? pip : uv,
     uv: configured(uv) ? uv : pip,

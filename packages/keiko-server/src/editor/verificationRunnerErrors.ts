@@ -7,7 +7,12 @@
 // 4xx/5xx envelope). Actual RUN outcomes stream over SSE as content-free lifecycle events; the
 // terminal event carries the redacted VerificationReport.
 
+import type { CodingWorkbenchUnprotectedReason } from "@oscharko-dev/keiko-contracts";
 import { CodedHttpError, httpStatusFor } from "@oscharko-dev/keiko-contracts/runtime/http-error";
+import {
+  unprotectedReasonOf,
+  type UnguardedOutcome,
+} from "../coding-runtime/unguardedRunChoice.js";
 
 export const VERIFICATION_RUNNER_ERROR_CODES = {
   PROJECT_NOT_FOUND: "PROJECT_NOT_FOUND",
@@ -72,13 +77,15 @@ export type ScriptTrustRefusal = (typeof SCRIPT_TRUST_REFUSALS)[number];
 
 export class WorkspaceTrustRequiredError extends VerificationRunnerError {
   public readonly trustRefusal: ScriptTrustRefusal;
+  public readonly trustScope: "host" | undefined;
 
-  public constructor(trustRefusal: ScriptTrustRefusal) {
+  public constructor(trustRefusal: ScriptTrustRefusal, trustScope?: "host") {
     super(
       "WORKSPACE_TRUST_REQUIRED",
       "Repository package scripts require server-side workspace trust before execution.",
     );
     this.trustRefusal = trustRefusal;
+    this.trustScope = trustScope;
   }
 }
 
@@ -119,5 +126,33 @@ export class StepNodePinMismatchError extends VerificationRunnerError {
       "The Windows step Node.js is not the pinned build; the verification was not run.",
     );
     this.outcome = outcome;
+  }
+}
+
+export class StepNodeStartUnavailableError extends VerificationRunnerError {
+  public constructor() {
+    super(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      "Keiko could not confirm the Windows Node.js used for isolated project checks. The check did not start. If Windows blocked Keiko, ask your administrator to allow it. Then restart Keiko or open the Coding Workbench again before you repeat the check; `keiko verify` can be repeated at once.",
+    );
+  }
+}
+
+// Windows does not start the program that isolates project checks, and nobody has allowed them
+// without it since Keiko started (ADR-0043 D21). The Coding Workbench asks the person and runs the
+// check again; for every other caller this stays the closed "runner unavailable" refusal.
+export class UnguardedCheckChoiceError extends VerificationRunnerError {
+  public readonly unprotectedReason: CodingWorkbenchUnprotectedReason;
+
+  /** `begun`: earlier steps of this check already ran, so it did not finish instead of not run. */
+  public constructor(
+    public readonly outcome: UnguardedOutcome,
+    begun = false,
+  ) {
+    super(
+      "VERIFICATION_RUNNER_UNAVAILABLE",
+      `This computer cannot isolate project checks, and nobody has allowed them without the Windows sandbox. The check did not ${begun ? "finish" : "run"}.`,
+    );
+    this.unprotectedReason = unprotectedReasonOf(outcome);
   }
 }

@@ -198,6 +198,7 @@ const FACT_FIELDS = {
     values: [
       ...ATLASSIAN_CONNECTOR_WRITE_FAILURE_REASONS,
       ...JIRA_READ_REFUSAL_REASONS,
+      "indexing-failed",
       "none",
       "other",
       "pod-not-found",

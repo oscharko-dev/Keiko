@@ -10,7 +10,8 @@
 //
 // Stop rule: a search that repeats an earlier one, finds no new passage, fails or carries unusable
 // words ends the searching, and the model is told to answer from what it has. A passage counts as
-// new only when no earlier request of the turn showed it. The last request never offers a search, and a
+// new only when no earlier request of the turn showed it. New passages are ordered against the words
+// that found them, and a full window drops the weakest earlier passage (#4842). The last request never offers a search, and a
 // reply that still asks for one is never shown as an answer.
 
 import type { RetrievalReference } from "@oscharko-dev/keiko-contracts";
@@ -26,11 +27,17 @@ import type {
 
 export const FOLLOW_UP_SEARCH_QUERY_MAX_CHARS = 200;
 
-/** The offer while `remaining` searches are left; the model's words go to retrieval unchanged. */
-export function followUpSearchInstruction(remaining: number): string {
+/**
+ * The offer while `remaining` searches are left; the model's words go to retrieval unchanged.
+ * `cited` says whether the prompt carries passages at all: an answer from governed context alone has
+ * none to look through first.
+ */
+export function followUpSearchInstruction(remaining: number, cited = true): string {
   const left = remaining === 1 ? "1 search is left" : `${String(remaining)} searches are left`;
   return [
-    `If the citations above do not contain the answer, you may ask for another search of the attached documents instead of answering (${left}).`,
+    cited
+      ? `If the citations above do not contain the answer, you may ask for another search of the attached documents instead of answering (${left}).`
+      : `The search with the question itself found no passage in the attached documents. If the answer may still be in them, you may ask for another search instead of answering (${left}).`,
     "To do that, reply with exactly one line `SEARCH: <search words>` and nothing else.",
     "Choose your own search words: a synonym, a narrower term, or one part of the question.",
     "Otherwise answer now.",
@@ -40,6 +47,10 @@ export function followUpSearchInstruction(remaining: number): string {
 /** The last request after an offer: the model must answer from what it has. */
 export const FOLLOW_UP_SEARCH_SPENT_INSTRUCTION =
   "No further search is possible. Answer now from the citations above; do not reply with a SEARCH line.";
+
+/** The same where no search of the turn found a passage, so there are no citations to answer from. */
+export const FOLLOW_UP_SEARCH_SPENT_UNCITED_INSTRUCTION =
+  "No further search is possible, and no passage of the attached documents was found. Answer now without them; do not reply with a SEARCH line.";
 
 const EMPHASIS = new Set(["*", "_", "`"]);
 const WRAPPING_QUOTES = new Set(['"', "'", "`", "„", "“", "”", "«", "»"]);
@@ -87,6 +98,16 @@ export interface FollowUpSearchPorts {
   readonly maxSearches: number;
   readonly generate: (input: AnswerGeneratorInput) => Promise<string>;
   readonly search: (text: string) => Promise<RetrievalResult>;
+  /**
+   * Orders new passages by how well they answer the search words that found them, best first, as the
+   * question's own passages were ordered. Absent means the search's own order stands.
+   */
+  readonly rerank?: (
+    text: string,
+    references: readonly RetrievalReference[],
+  ) => Promise<readonly RetrievalReference[]>;
+  /** The most passages one request carries; at least as many as the first request had. */
+  readonly windowSize?: number;
   readonly aborted: () => boolean;
   /**
    * The references the last `generate` call actually put into the prompt. A generator that fits
@@ -110,6 +131,8 @@ interface FollowUpProgress {
    * window stays old, while one the window fitting left out can still come forward as new.
    */
   readonly shown: ReadonlySet<string>;
+  /** Each carried passage's place in the search that brought it in; see `PassagePlace`. */
+  readonly places: ReadonlyMap<string, PassagePlace>;
   readonly searchCount: number;
   readonly addedReferenceCount: number;
 }
@@ -128,23 +151,78 @@ function referenceKey(reference: RetrievalReference): string {
 }
 
 /**
- * New passages first, at most half of the window, then the earlier ones in their order. A passage
- * is new only when the model has not been sent it yet (`shown`, by default every earlier passage):
- * one the prompt fitting left out comes forward once, never twice.
+ * Where a passage stood in the search that found it. Scores of two searches, or of a reranker given
+ * two different texts, measure different things, so only the place within its own search says how
+ * strong a passage is next to one another search found.
+ */
+interface PassagePlace {
+  readonly rank: number;
+  readonly round: number;
+}
+
+function placesOf(
+  references: readonly RetrievalReference[],
+  round: number,
+): ReadonlyMap<string, PassagePlace> {
+  return new Map(
+    references.map((reference, index) => [referenceKey(reference), { rank: index + 1, round }]),
+  );
+}
+
+// The strongest `count` earlier passages in the order they were shown: a full window drops the
+// passage with the lowest place, and of two equal places the one a later search found.
+function strongest(
+  earlier: readonly RetrievalReference[],
+  places: ReadonlyMap<string, PassagePlace>,
+  count: number,
+): readonly RetrievalReference[] {
+  if (earlier.length <= count) return earlier;
+  const place = (reference: RetrievalReference): PassagePlace =>
+    places.get(referenceKey(reference)) ?? { rank: Number.MAX_SAFE_INTEGER, round: 0 };
+  const kept = new Set(
+    [...earlier]
+      .sort((a, b) => place(a).rank - place(b).rank || place(a).round - place(b).round)
+      .slice(0, count),
+  );
+  return earlier.filter((reference) => kept.has(reference));
+}
+
+export interface FollowUpWindow {
+  /** The most passages one request carries. */
+  readonly size: number;
+  readonly places: ReadonlyMap<string, PassagePlace>;
+}
+
+/**
+ * New passages first, at most half of the window, then the earlier ones in their order. A full
+ * window drops the weakest earlier passages, not the last ones shown.
  */
 export function mergeFollowUpReferences(
   previous: readonly RetrievalReference[],
-  found: readonly RetrievalReference[],
-  shown: ReadonlySet<string> = new Set(previous.map(referenceKey)),
+  fresh: readonly RetrievalReference[],
+  given?: FollowUpWindow,
 ): { readonly references: readonly RetrievalReference[]; readonly added: number } {
-  const window = Math.max(previous.length, DEFAULT_RETRIEVAL_TOP_K);
+  const window = given ?? {
+    size: Math.max(previous.length, DEFAULT_RETRIEVAL_TOP_K),
+    places: placesOf(previous, 0),
+  };
+  const added = fresh.slice(0, Math.ceil(window.size / 2));
+  const addedKeys = new Set(added.map(referenceKey));
+  const earlier = previous.filter((reference) => !addedKeys.has(referenceKey(reference)));
+  const kept = strongest(earlier, window.places, window.size - added.length);
+  return { references: [...added, ...kept], added: added.length };
+}
+
+/**
+ * The found passages the model has not been sent yet, each once: one the prompt fitting left out
+ * comes forward once, never twice.
+ */
+function unseenPassages(
+  found: readonly RetrievalReference[],
+  shown: ReadonlySet<string>,
+): readonly RetrievalReference[] {
   const unique = new Map(found.map((reference) => [referenceKey(reference), reference]));
-  const fresh = [...unique.values()]
-    .filter((reference) => !shown.has(referenceKey(reference)))
-    .slice(0, Math.ceil(window / 2));
-  const freshKeys = new Set(fresh.map(referenceKey));
-  const earlier = previous.filter((reference) => !freshKeys.has(referenceKey(reference)));
-  return { references: [...fresh, ...earlier].slice(0, window), added: fresh.length };
+  return [...unique].filter(([key]) => !shown.has(key)).map(([, reference]) => reference);
 }
 
 function withSent(ports: FollowUpSearchPorts, progress: FollowUpProgress): FollowUpProgress {
@@ -200,7 +278,10 @@ async function answerWithoutSearch(
 ): Promise<FollowUpSearchSettlement> {
   const text = await ports.generate({
     ...progress.input,
-    followUpSearchInstruction: FOLLOW_UP_SEARCH_SPENT_INSTRUCTION,
+    followUpSearchInstruction:
+      progress.input.references.length === 0
+        ? FOLLOW_UP_SEARCH_SPENT_UNCITED_INSTRUCTION
+        : FOLLOW_UP_SEARCH_SPENT_INSTRUCTION,
   });
   return settled(progress, text, outcome);
 }
@@ -212,15 +293,19 @@ interface SearchStop {
 
 type SearchStep = FollowUpProgress | SearchStop;
 
-// An optional extra search must not cost the answer: a failed one ends the searching and the model
-// answers from the passages it already has. The outcome records it; a cancellation still ends the
-// turn.
+// The passages the search words bring in that the model has not been sent, best first. An optional
+// extra search must not cost the answer: a failed one ends the searching and the model answers from
+// the passages it already has. The outcome records it; a cancellation still ends the turn.
 async function searchOutcome(
   ports: FollowUpSearchPorts,
   words: string,
-): Promise<RetrievalResult | "search-failed"> {
+  shown: ReadonlySet<string>,
+): Promise<readonly RetrievalReference[] | "search-failed"> {
   try {
-    return await ports.search(words);
+    const { references } = await ports.search(words);
+    const unseen = unseenPassages(references, shown);
+    if (ports.rerank === undefined || unseen.length === 0) return unseen;
+    return await ports.rerank(words, unseen);
   } catch (error) {
     if (ports.aborted()) throw error;
     return "search-failed";
@@ -238,16 +323,20 @@ async function searchedFurther(
 ): Promise<SearchStep> {
   const key = normalizedQuery(words);
   if (progress.asked.has(key)) return { stopped: "stopped-no-new-evidence", progress };
-  const found = await searchOutcome(ports, words);
+  const fresh = await searchOutcome(ports, words, progress.shown);
   const dispatched = { ...progress, searchCount: progress.searchCount + 1 };
-  if (found === "search-failed") return { stopped: found, progress: dispatched };
+  if (fresh === "search-failed") return { stopped: fresh, progress: dispatched };
+  if (fresh.length === 0) return { stopped: "stopped-no-new-evidence", progress: dispatched };
   const previous = progress.input.references;
-  const merged = mergeFollowUpReferences(previous, found.references, progress.shown);
-  if (merged.added === 0) return { stopped: "stopped-no-new-evidence", progress: dispatched };
+  const merged = mergeFollowUpReferences(previous, fresh, {
+    size: Math.max(previous.length, ports.windowSize ?? DEFAULT_RETRIEVAL_TOP_K),
+    places: progress.places,
+  });
   return {
     input: withReferences(progress.input, merged.references),
     asked: new Set([...progress.asked, key]),
     shown: progress.shown,
+    places: new Map([...progress.places, ...placesOf(fresh, dispatched.searchCount)]),
     searchCount: dispatched.searchCount,
     addedReferenceCount: progress.addedReferenceCount + merged.added,
   };
@@ -284,6 +373,7 @@ export async function answerWithFollowUpSearch(
     input: initial,
     asked: new Set([normalizedQuery(initial.query.text)]),
     shown: new Set<string>(),
+    places: placesOf(initial.references, 0),
     searchCount: 0,
     addedReferenceCount: 0,
   };
@@ -292,6 +382,7 @@ export async function answerWithFollowUpSearch(
       ...progress.input,
       followUpSearchInstruction: followUpSearchInstruction(
         ports.maxSearches - progress.searchCount,
+        progress.input.references.length > 0,
       ),
     });
     progress = withSent(ports, progress);

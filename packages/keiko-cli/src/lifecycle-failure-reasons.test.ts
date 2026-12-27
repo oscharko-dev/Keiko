@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -178,6 +178,41 @@ describe("every non-zero exit of a start records its closed reason", () => {
     expect(result.err).toContain("KEIKO_UI_DATA_DIR must be an absolute path without NUL bytes");
   });
 
+  it.each(["start", "restart"] as const)(
+    "state-dir: %s names a logs folder that is a link and the way out, and launches nothing",
+    async (command) => {
+      const root = makeRoot();
+      const outside = makeRoot();
+      mkdirSync(join(root, ".keiko"));
+      symlinkSync(outside, join(root, ".keiko", "logs"), "junction");
+      const reasons: LaunchFailureReason[] = [];
+      const c = makeIo();
+      const code = await runLifecycleCli(
+        command,
+        [],
+        c.io,
+        {},
+        {
+          cwd: root,
+          homedir: () => root,
+          platform: () => "linux",
+          isPortAvailable: () => Promise.resolve(true),
+          recordFailure: (reason): void => void reasons.push(reason),
+          spawnFn: () => {
+            throw new Error("must not spawn");
+          },
+        },
+      );
+
+      expect(code).toBe(1);
+      expect(reasons).toEqual(["state-dir"]);
+      expect(c.err()).toContain(`its logs folder ${join(root, ".keiko", "logs")} is a link`);
+      expect(c.err()).toContain("Remove or rename the link and start Keiko again");
+      expect(c.err()).not.toContain("support report");
+      expect(readdirSync(outside)).toEqual([]);
+    },
+  );
+
   it("state-dir-in-start-folder: a restart records the refusal before stopping anything", async () => {
     const root = makeRoot();
     const reasons: LaunchFailureReason[] = [];
@@ -277,25 +312,24 @@ describe("every non-zero exit of a start records its closed reason", () => {
 
   it("health-timeout: the UI process never answered in time", async () => {
     const child = { pid: 24680, unref: vi.fn(), once: vi.fn() } as unknown as ChildProcess;
-    let alive = true;
+    const killProcess = vi.fn();
 
     const result = await start(makeRoot(), ["--start-timeout", "1", "--stop-timeout", "1"], {
       spawnFn: () => child,
       fetchImpl: () => Promise.reject(new Error("connection refused")),
-      isProcessAlive: () => alive,
-      killProcess: (): void => {
-        alive = false;
-      },
+      isProcessAlive: () => true,
+      killProcess,
     });
 
     expect(result.code).toBe(1);
     expect(result.reasons).toEqual(["health-timeout"]);
-    // the sentence a clerk can act on (#4358): still starting or too slow, and what to do; the
-    // technical outcome stays behind it
-    expect(result.err).toContain("Keiko is still starting or took too long to start.");
-    expect(result.err).toContain("Wait a moment and open Keiko again");
-    expect(result.err).toContain("keiko support export");
-    expect(result.err).toContain("UI did not become healthy (health-timeout)");
+    // The sentence a clerk can act on (#4358): it goes on starting, where it will open, what to do.
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(result.err).toContain(
+      "Keiko is still starting (process id 24680) and was left running.",
+    );
+    expect(result.err).toContain("Run `keiko start` again in a few minutes");
+    expect(result.err).toContain("If that does not help, run `keiko stop` first.");
     expect(result.events.map((event) => event.op)).toContain("cli.lifecycle.health");
   });
 });

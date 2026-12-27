@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import type { GovernedSyncHead } from "./governedSyncHeads.js";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts";
 import { CODING_RUNTIME_PATCH_BUDGET_BYTES } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
@@ -72,9 +73,12 @@ describe("production runtime workspace authority", () => {
     expect(productionWorkspaceMatches(reproof, context)).toBe(true);
     expect(getBoundWorkspace).toHaveBeenCalledWith(request.workspaceId, request.runId);
     expect(getActive).not.toHaveBeenCalled();
-    expect(productionWorkspaceMatches(reproof, { ...context, workspaceId: "another-id" })).toBe(
-      false,
-    );
+    expect(
+      productionWorkspaceMatches(reproof, {
+        ...context,
+        workspaceId: privateWorkspaceId("another-id"),
+      }),
+    ).toBe(false);
   });
   // #3873: the envelope duration is an operator setting whose default the live Gemma qualification
   // re-sized (ADR-0137 D2). Keiko does not limit tokens (#4346): the envelope carries no prompt

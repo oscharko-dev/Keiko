@@ -1,3 +1,5 @@
+import { isSessionReadFailureCode } from "./opencodeReadinessFailure.js";
+
 // Typed launch rejections for the coding-runtime start path (KEIKO-0150, issue #2901).
 //
 // `CodingRuntimeLaunchResolver.resolve` returns launch material and has no failure arm, so a
@@ -70,11 +72,8 @@ export class CodingRuntimeLaunchResolutionError extends Error {
 }
 
 /**
- * A start that names a primary agent the selected runtime cannot honour (#3897): `plan` is
- * OpenCode's own read-only agent and exists only on the native service, never on the governed
- * mapped profiles or the Codex adapter. Refusing is the only truthful answer: running the request
- * as `build` would hand a read-only request an agent that can edit. Carries the closed agent id
- * and nothing else.
+ * A start that names a primary agent the selected runtime cannot honour (#3897).
+ * A read-only request must never silently run under Build.
  */
 export class CodingRuntimeAgentUnsupportedError extends Error {
   public readonly agent: CodingWorkbenchAgent;
@@ -216,6 +215,7 @@ const LAUNCH_FAILURE_CODES: ReadonlyMap<
   ["workspace-unqualified", "workspace-unqualified"],
   ["workspace-location-unsupported", "workspace-location-unsupported"],
   ["workspace-volume-unsupported", "workspace-volume-unsupported"],
+  ["unprotected-choice-required", "unprotected-choice-required"],
 ]);
 
 /**
@@ -280,7 +280,8 @@ function podRefusalCode(error: unknown): CodingWorkbenchRuntimeStartFailureCode 
 export function classifyManagerStartFailure(
   failureCode: CodingRuntimeFailureCode,
 ): CodingWorkbenchRuntimeFailureCode {
-  if (failureCode === "workspace-unqualified") return failureCode;
+  if (failureCode === "workspace-unqualified" || isSessionReadFailureCode(failureCode))
+    return failureCode;
   if (isNativeRuntimeResourceLimitReason(failureCode)) return failureCode;
   // #4774: Windows refused the confined runtime's first path lookup.
   if (failureCode === "runtime-path-lookup-denied") return failureCode;

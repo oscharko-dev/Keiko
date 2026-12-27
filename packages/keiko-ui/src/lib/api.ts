@@ -4,7 +4,9 @@
  * Never logs response bodies.
  */
 
+import { trackSourceWrite } from "./pending-source-writes";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
+import type { GitEditorParseResult } from "@oscharko-dev/keiko-contracts/git-editor";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -183,16 +185,18 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/pr-description-application";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorEvidence } from "./client-error-evidence";
-import { coalescedFetch, mayJoinInflightRead } from "./inflight-reads";
+import { coalescedFetch, mayJoinInflightRead, sessionRead } from "./inflight-reads";
 import { readStoredLocale, translate } from "./i18n";
 import {
   buildBffHeaders,
   CORRELATION_HEADER,
+  personActionHeaders,
   newClientCorrelationId,
   recordResponseCorrelationId,
   responseCorrelationIdOf,
 } from "./bff-correlation";
 import {
+  type CodingModelChoiceWire,
   isGitCloneKept,
   isInconclusiveReadinessProbe,
   type GitCloneKept,
@@ -231,6 +235,7 @@ import {
   GITHUB_ISSUE_BINDING_ID_MAX_CHARS,
   isBoundedText,
   isRecordValue,
+  serverApiError,
 } from "./api-shared-primitives";
 import { withWorkbenchSlot } from "./workbench-slot";
 import { secureRandomId } from "./secure-random";
@@ -339,18 +344,18 @@ function fetchJsonHeaders(
     Accept: "application/json",
     ...(isStateChanging ? { "Content-Type": "application/json" } : {}),
     ...(isStateChanging ? { "X-Keiko-CSRF": "1" } : {}),
+    ...personActionHeaders(),
     ...init?.headers,
   };
 }
 
-async function fetchJson<T>(
+async function fetchJsonResponse(
   path: string,
-  init?: RequestInit,
-  validator?: ResponseValidator,
+  init: RequestInit | undefined,
   correlationId?: string,
   readTimeoutMs?: number,
   shareInflight = false,
-): Promise<T> {
+): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isStateChanging = method !== "GET" && method !== "HEAD";
   const res = await coalescedFetch(
@@ -364,17 +369,30 @@ async function fetchJson<T>(
   );
 
   if (!res.ok) throw await bffFailure(res, method, path);
+  return res;
+}
 
-  if (res.status === 204) {
-    return undefined as T;
-  }
+async function readJsonResponse(res: Response): Promise<unknown> {
+  if (res.status === 204) return undefined;
+  const value: unknown = await res.json();
+  recordResponseCorrelationId(value, res.headers.get(CORRELATION_HEADER));
+  return value;
+}
 
-  const value = (await res.json()) as unknown;
-  const responseCorrelationId = res.headers.get(CORRELATION_HEADER);
-  recordResponseCorrelationId(value, responseCorrelationId);
+async function fetchJson<T>(
+  path: string,
+  init?: RequestInit,
+  validator?: ResponseValidator,
+  correlationId?: string,
+  readTimeoutMs?: number,
+  shareInflight = false,
+): Promise<T> {
+  const res = await fetchJsonResponse(path, init, correlationId, readTimeoutMs, shareInflight);
+  const value = await readJsonResponse(res);
+  if (res.status === 204) return value as T;
   return validator === undefined
     ? (value as T)
-    : validateBffResponse<T>(path, value, validator, responseCorrelationId);
+    : validateBffResponse<T>(path, value, validator, res.headers.get(CORRELATION_HEADER));
 }
 
 // The `ApiError` for a non-2xx BFF response: code and message from the `{ error }` envelope when it
@@ -387,8 +405,10 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
   let message = `HTTP ${res.status.toString()}`;
   let envelopeCorrelationId: string | undefined;
   let keptClone: GitCloneKept | undefined;
+  let preBodySessionDenied = false;
   try {
     const envelope = (await res.json()) as BffError & {
+      readonly preBodySessionDenied?: unknown;
       readonly error: { readonly correlationId?: unknown; readonly keptClone?: unknown };
     };
     code = envelope.error.code;
@@ -396,11 +416,13 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
     envelopeCorrelationId =
       typeof envelope.error.correlationId === "string" ? envelope.error.correlationId : undefined;
     keptClone = isGitCloneKept(envelope.error.keptClone) ? envelope.error.keptClone : undefined;
+    preBodySessionDenied = envelope.preBodySessionDenied === true;
   } catch {
     // parse failure — keep generic message, never log body
   }
-  const error = new ApiError(code, message, res.status);
+  const error = serverApiError(code, message, res.status);
   if (keptClone !== undefined) error.keptClone = keptClone;
+  if (preBodySessionDenied) error.preBodySessionDenied = true;
   const correlationId = res.headers.get(CORRELATION_HEADER) ?? envelopeCorrelationId;
   if (correlationId !== undefined) error.correlationId = correlationId;
   await reinspectSessionAfterMutationRefusal(error, method, path);
@@ -410,7 +432,7 @@ export async function bffFailure(res: Response, method = "GET", path?: string): 
 async function fetchBinary(path: string, init?: RequestInit): Promise<Uint8Array> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isStateChanging = method !== "GET" && method !== "HEAD";
-  const res = await fetch(path, {
+  const res = await sessionRead(path, {
     ...init,
     cache: "no-store",
     signal: withReadDeadline(init, isStateChanging),
@@ -432,7 +454,7 @@ async function fetchBinary(path: string, init?: RequestInit): Promise<Uint8Array
     } catch {
       // parse failure — keep generic message, never log body
     }
-    throw new ApiError(code, message, res.status);
+    throw serverApiError(code, message, res.status);
   }
 
   return new Uint8Array(await res.arrayBuffer());
@@ -538,6 +560,11 @@ export async function startUpdateSession(input: UpdateSessionClaimRequest): Prom
 
 export async function cancelUpdateSession(): Promise<UpdateSession> {
   return fetchJson("/api/update/session", { method: "DELETE", cache: "no-store" });
+}
+
+/** Restarts Keiko itself; the prepared version is switched in during that restart. */
+export async function restartForUpdate(): Promise<UpdateSession> {
+  return fetchJson("/api/update/session/restart", { method: "POST", cache: "no-store" });
 }
 
 export async function verifyUpdateRestart(
@@ -836,6 +863,8 @@ export async function streamAssistantSpeech(
 }
 
 export interface GatewaySetupInput {
+  /** The id of a checked company certificate to add, or `null` to remove the one in use. */
+  readonly gatewayCertificate?: string | null;
   readonly baseUrl?: string | undefined;
   readonly apiKey?: string | undefined;
   readonly apiKeyHeaderName?: string | undefined;
@@ -895,6 +924,43 @@ function isFetchNetworkError(error: unknown): boolean {
     error instanceof TypeError &&
     /(?:failed to fetch|fetch failed|load failed|networkerror)/iu.test(error.message)
   );
+}
+
+export type GatewayCertificateVerdict =
+  | "fits"
+  | "already-trusted"
+  | "does-not-fit"
+  | "wrong-name"
+  | "expired"
+  | "unreachable"
+  | "too-large"
+  | "private-key"
+  | "not-a-certificate";
+
+export interface GatewayCertificateCheck {
+  readonly verdict: GatewayCertificateVerdict;
+  readonly authority?: string;
+  readonly certificateId?: string;
+  readonly certificates?: readonly {
+    readonly subject: string;
+    readonly issuer: string;
+    readonly validTo: string;
+  }[];
+}
+
+/** Asks what a chosen company certificate would mean, before anything is trusted. */
+export function checkGatewayCertificate(body: {
+  readonly baseUrl?: string | undefined;
+  readonly certificate: string;
+}): Promise<GatewayCertificateCheck> {
+  return fetchJson<GatewayCertificateCheck>("/api/gateway/certificate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function fetchGatewayCertificate(): Promise<{ readonly added: boolean }> {
+  return fetchJson<{ readonly added: boolean }>("/api/gateway/certificate");
 }
 
 export async function setupGateway(body: GatewaySetupInput): Promise<GatewaySetupResponse> {
@@ -964,9 +1030,13 @@ export async function deactivateChatModel(modelId: string): Promise<ChatModelDea
 }
 
 /** The coding model the person chose last, kept by the server for every browser (#4849). */
-export async function fetchCodingModelChoice(): Promise<string | null> {
-  const body = await fetchJson<{ readonly modelId: unknown }>("/api/coding-workbench/model-choice");
-  return typeof body.modelId === "string" ? body.modelId : null;
+export async function fetchCodingModelChoice(): Promise<CodingModelChoiceWire> {
+  const { modelId, removed, choiceId } = await fetchJson<
+    Readonly<Partial<Record<keyof CodingModelChoiceWire, unknown>>>
+  >("/api/coding-workbench/model-choice");
+  const identity = { choiceId: typeof choiceId === "string" ? choiceId : undefined };
+  if (removed === true) return { modelId: null, removed, ...identity };
+  return { modelId: typeof modelId === "string" ? modelId : null, ...identity };
 }
 
 /** Saves a person's explicit pick of a coding model on the server (#4849). */
@@ -974,6 +1044,8 @@ export async function saveCodingModelChoice(modelId: string): Promise<void> {
   await fetchJson<{ readonly modelId: string }>("/api/coding-workbench/model-choice", {
     method: "PUT",
     body: JSON.stringify({ modelId }),
+    // The next pick waits for this one's answer (`codingModelPreference.ts`), so it has an end.
+    signal: AbortSignal.timeout(15_000),
   });
 }
 
@@ -1294,18 +1366,32 @@ export async function fetchChats(
   correlationId?: string,
   chatId?: string,
 ): Promise<ChatsResponse> {
-  const path = `/api/chats?projectPath=${encodeURIComponent(projectPath)}`;
-  const load = (query: string): Promise<ChatsResponse & { readonly nextCursor?: string }> =>
-    fetchJson(path + query, undefined, undefined, correlationId);
-  if (chatId !== undefined) return load(`&id=${encodeURIComponent(chatId)}`);
+  const project = `projectPath=${encodeURIComponent(projectPath)}`;
+  if (chatId !== undefined) {
+    const path = `/api/chats?${project}&id=${encodeURIComponent(chatId)}`;
+    return fetchJson(path, undefined, undefined, correlationId);
+  }
+  return walkChatHistory(`${project}&`, correlationId);
+}
 
+/** The chats of every folder the person has, newest first. */
+export function fetchChatHistory(correlationId?: string): Promise<ChatsResponse> {
+  return walkChatHistory("", correlationId);
+}
+
+async function walkChatHistory(folder: string, correlationId?: string): Promise<ChatsResponse> {
   // A chat can move in recency order while History loads. Seek by stable server identity,
   // then order for display once, preserving the server's tie order across both tabs.
   const chats: ChatsResponse["chats"][number][] = [];
   let cursor: string | undefined;
   for (;;) {
     const continuation = cursor === undefined ? "" : `&cursor=${cursor}`;
-    const page = await load(`&history=1&limit=100${continuation}`);
+    const page = await fetchJson<ChatsResponse & { readonly nextCursor?: string }>(
+      `/api/chats?${folder}history=1&limit=100${continuation}`,
+      undefined,
+      undefined,
+      correlationId,
+    );
     chats.push(...page.chats);
     if (page.nextCursor === undefined) break;
     cursor = nextHistoryCursor(page.nextCursor, cursor);
@@ -1459,17 +1545,22 @@ export async function deleteChat(
   );
 }
 
-/** `limit` reads only the newest messages; without it the server's default page is read. */
+/**
+ * `limit` reads only the newest messages; without it the server's default page is read. `before`
+ * reads the page that ends just before that message.
+ */
 export async function fetchChatMessages(
   chatId: string,
   projectPath: string,
   signal?: AbortSignal,
   limit?: number,
+  before?: string,
 ): Promise<MessagesResponse> {
   const params = new URLSearchParams();
   params.set("chatId", chatId);
   params.set("projectPath", projectPath);
   if (limit !== undefined) params.set("limit", String(limit));
+  if (before !== undefined) params.set("before", before);
   return fetchJson(
     `/api/chats/messages?${params.toString()}`,
     signal === undefined ? undefined : { signal },
@@ -2051,6 +2142,38 @@ export async function fetchGitStatus(
   return api.fetchGitStatus(fetchJson, root, options);
 }
 
+type GitEditorRead = GitEditorDiffResponse | GitEditorBlameResponse;
+type GitEditorContracts = typeof import("@oscharko-dev/keiko-contracts/git-editor");
+const unavailableGitEditorReads = new WeakSet<GitEditorRead>();
+
+export function isGitEditorReadAvailable(response: GitEditorRead): boolean {
+  return !unavailableGitEditorReads.has(response);
+}
+
+async function fetchGitEditorRead<T extends GitEditorRead>(
+  path: string,
+  signal: AbortSignal | undefined,
+  correlationId: string | undefined,
+  parse: (contracts: GitEditorContracts, value: unknown) => GitEditorParseResult<T>,
+): Promise<T> {
+  const [res, contracts] = await Promise.all([
+    fetchJsonResponse(path, signal === undefined ? undefined : { signal }, correlationId),
+    import("@oscharko-dev/keiko-contracts/git-editor"),
+  ]);
+  const value = await readJsonResponse(res);
+  const result = parse(contracts, value);
+  const checked = validateBffResponse<T>(
+    path,
+    value,
+    () => (result.ok ? { ok: true } : { ok: false, reasons: result.errors }),
+    res.headers.get(CORRELATION_HEADER),
+  );
+  if (res.headers.get(contracts.GIT_EDITOR_UNAVAILABLE_HEADER) === "1") {
+    unavailableGitEditorReads.add(checked);
+  }
+  return checked;
+}
+
 // #2906 review (comment 3865167732): KEIKO-0897 threaded an AbortSignal through
 // EditorGitGutterResolver so a superseded/disposed gutter refresh can stop its host call early
 // instead of merely having its stale result ignored on arrival, but this helper had no `signal`
@@ -2058,7 +2181,7 @@ export async function fetchGitStatus(
 // refresh/dispose left both the staged and unstaged fetches running to completion underneath the
 // discarded result. The optional second `signal` param matches every other two-arg API helper in
 // this file (e.g. requestEditorHover, requestEditorSymbols) and is forwarded straight into
-// fetchJson's RequestInit, which already combines a caller signal with its own read deadline.
+// fetchJsonResponse's RequestInit, which already combines a caller signal with its own read deadline.
 export async function fetchGitStructuredDiff(
   input: {
     readonly root: string;
@@ -2066,19 +2189,15 @@ export async function fetchGitStructuredDiff(
     readonly scope: GitEditorDiffScope;
   },
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<GitEditorDiffResponse> {
   const params = new URLSearchParams();
   params.set("root", input.root);
   params.set("scope", input.scope);
   if (input.path !== undefined) params.set("path", input.path);
   const path = `/api/git/diff/structured?${params.toString()}`;
-  const [value, contracts] = await Promise.all([
-    fetchJson<unknown>(path, signal === undefined ? undefined : { signal }),
-    import("@oscharko-dev/keiko-contracts/git-editor"),
-  ]);
-  const result = contracts.parseGitEditorDiffResponse(value);
-  return validateBffResponse<GitEditorDiffResponse>(path, value, () =>
-    result.ok ? { ok: true } : { ok: false, reasons: result.errors },
+  return fetchGitEditorRead(path, signal, correlationId, (contracts, value) =>
+    contracts.parseGitEditorDiffResponse(value),
   );
 }
 
@@ -2090,6 +2209,7 @@ export async function fetchGitBlame(
     readonly maxLines: number;
   },
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<GitEditorBlameResponse> {
   const params = new URLSearchParams();
   params.set("root", input.root);
@@ -2097,13 +2217,8 @@ export async function fetchGitBlame(
   params.set("startLine", input.startLine.toString());
   params.set("maxLines", input.maxLines.toString());
   const path = `/api/git/blame?${params.toString()}`;
-  const [value, contracts] = await Promise.all([
-    fetchJson<unknown>(path, signal === undefined ? undefined : { signal }),
-    import("@oscharko-dev/keiko-contracts/git-editor"),
-  ]);
-  const result = contracts.parseGitEditorBlameResponse(value);
-  return validateBffResponse<GitEditorBlameResponse>(path, value, () =>
-    result.ok ? { ok: true } : { ok: false, reasons: result.errors },
+  return fetchGitEditorRead(path, signal, correlationId, (contracts, value) =>
+    contracts.parseGitEditorBlameResponse(value),
   );
 }
 
@@ -2151,13 +2266,16 @@ export async function fetchGitSummary(
   return api.fetchGitSummary(fetchJson, root, options);
 }
 
-export async function fetchGitHistory(input: {
-  readonly root: string;
-  readonly limit?: number;
-  readonly skip?: number;
-}): Promise<GitHistoryResponse> {
-  const api = await loadGitWorkbenchApi("git-history");
-  return api.fetchGitHistory(fetchJson, input);
+export async function fetchGitHistory(
+  input: {
+    readonly root: string;
+    readonly limit?: number;
+    readonly skip?: number;
+  },
+  options?: Pick<GitReadRequestOptions, "correlationId">,
+): Promise<GitHistoryResponse> {
+  const api = await loadGitWorkbenchApi("git-history", options?.correlationId);
+  return api.fetchGitHistory(fetchJson, input, options);
 }
 
 export async function fetchGitRemotes(
@@ -3603,24 +3721,30 @@ export type ConnectGitChangeInput =
  * selection — the server resolves the trusted repository, captures the immutable snapshot and
  * records the relationship; the response carries only server-issued facts.
  */
-export async function connectGitChangeToChat(
+export function connectGitChangeToChat(
   input: ConnectGitChangeInput,
   signal?: AbortSignal,
   correlationId?: string,
 ): Promise<GitChangeConnectResponse> {
-  const api = await loadGitWorkbenchApi("git-sync", correlationId);
-  return api.connectGitChangeToChat(fetchJson, input, signal, correlationId);
+  const write = loadGitWorkbenchApi("git-sync", correlationId).then((api) =>
+    api.connectGitChangeToChat(fetchJson, input, signal, correlationId),
+  );
+  trackSourceWrite(input.chatId, write);
+  return write;
 }
 
 /** Refreshes a connected comparison through the same validated Git request boundary. */
-export async function refreshGitChangeScope(
+export function refreshGitChangeScope(
   chatId: string,
   relationshipId: string,
   signal?: AbortSignal,
   correlationId?: string,
 ): Promise<GitChangeRefreshResponse> {
-  const api = await loadGitWorkbenchApi("git-sync", correlationId);
-  return api.refreshGitChangeScope(fetchJson, chatId, relationshipId, signal, correlationId);
+  const write = loadGitWorkbenchApi("git-sync", correlationId).then((api) =>
+    api.refreshGitChangeScope(fetchJson, chatId, relationshipId, signal, correlationId),
+  );
+  trackSourceWrite(chatId, write);
+  return write;
 }
 
 // ─── Governed PR mark-ready intent (#3389, epic #3384, ADR-0086) ──────────────────────────────────

@@ -14,7 +14,7 @@
 // `useRetainedDescriptionProposal` -> `prDescriptionReview`, reached in production through
 // `CodingWorkbenchWindow`'s "Review description" control) is reused here by opening the window
 // with the SAME cfg fields that control populates (`descriptionOwnerAndRepo`/`descriptionPrNumber`/
-// `descriptionProposalId`/`descriptionSnapshotDigest`, `widgets/index.tsx`'s `governedPullRequest`
+// `descriptionProposalId`/`descriptionSnapshotDigest`, `widgets/repositoryHosts.tsx`'s `governedPullRequest`
 // render), instead of filling the create/update form and clicking the manual preview button.
 
 import { expect, type Locator, type Page, type Response } from "@playwright/test";

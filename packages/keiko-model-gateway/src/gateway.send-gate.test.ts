@@ -3,6 +3,7 @@
 // breaker slot, and takes the held time out of every budget of the call, so the call resumes with
 // the retries and re-dispatches it had when it was held.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CallerDeadlineError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { createDefaultChatCapability } from "./capabilities.js";
 import { parseGatewayConfig } from "./config.js";
@@ -733,9 +734,11 @@ describe("a caller's send gate held for hours", () => {
   );
 
   it.each([
-    ["buffered", false],
-    ["streamed", true],
-  ])("ends a held %s call once it is cancelled, whatever its gate does", async (_case, stream) => {
+    ["buffered", false, undefined, /cancel/iu],
+    ["streamed", true, undefined, /cancel/iu],
+    ["buffered", false, new DOMException("limit reached", "TimeoutError"), CallerDeadlineError],
+    ["streamed", true, new DOMException("limit reached", "TimeoutError"), CallerDeadlineError],
+  ])("ends a held %s call once its caller ends it", async (_case, stream, reason, expected) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const { gateway, bodies } = gatewayAnswering(() =>
       stream ? streamedAnswer() : bufferedAnswer(),
@@ -752,8 +755,8 @@ describe("a caller's send gate held for hours", () => {
         : gateway.chat({ ...base, cancellationSignal: call.signal }).then((r) => r.content);
       work.catch(() => undefined);
       await vi.advanceTimersByTimeAsync(5_000);
-      call.abort();
-      await expect(settleWhileTimePasses(work)).rejects.toThrow(/cancel/iu);
+      call.abort(reason);
+      await expect(settleWhileTimePasses(work)).rejects.toThrow(expected);
     }
     expect(bodies).toEqual([]);
   });

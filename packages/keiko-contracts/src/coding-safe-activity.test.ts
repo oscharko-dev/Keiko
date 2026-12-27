@@ -165,6 +165,28 @@ describe("coding safe-activity contract", () => {
     }
   });
 
+  it("accepts only closed preparation facts on the corresponding edit refusal", () => {
+    const read = {
+      refusalReason: "EDIT_PREPARE_FAILED",
+      editPrepareCause: "replacement-read-failed",
+      editReadReason: "not-text",
+    };
+    expect(isCodingSafeActivityToolPresentation(read)).toBe(true);
+    expect(isCodingSafeActivityToolPresentation({ refusalReason: "EDIT_REVIEW_FAILED" })).toBe(
+      true,
+    );
+    for (const invalid of [
+      { ...read, refusalReason: "EDIT_REVIEW_FAILED" },
+      { ...read, editPrepareCause: "guard-denied" },
+      { ...read, editPrepareCause: "unknown" },
+      { ...read, editReadReason: "unknown" },
+      { refusalReason: "EDIT_PREPARE_FAILED", editReadReason: "denied" },
+      { editPrepareCause: "binding-unavailable" },
+    ]) {
+      expect(isCodingSafeActivityToolPresentation(invalid)).toBe(false);
+    }
+  });
+
   it("admits only a closed program kind on a tool presentation", () => {
     for (const programKind of CODING_SAFE_ACTIVITY_PROGRAM_KINDS) {
       expect(isCodingSafeActivityToolPresentation({ programKind })).toBe(true);
@@ -274,6 +296,7 @@ describe("coding safe-activity contract", () => {
       "no-runnable-steps",
       "not-run",
       "isolation-unavailable",
+      "scripts-refused",
       "dependencies-unavailable",
     ]);
     const feed = availableFeed();

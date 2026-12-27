@@ -8,7 +8,8 @@
 .cmp-clipboard-status {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  /* At the top: composers sit at the bottom of their windows (messages.html#placement). */
+  top: 12px;
   transform: translateX(-50%);
   z-index: 74;
   max-width: min(80%, 480px);
@@ -26,7 +27,8 @@
   transition: opacity 160ms ease;
 }
 
-.cmp-clipboard-status[data-visible="true"] {
+/* An outcome whose words are still loading shows no empty pill. */
+.cmp-clipboard-status[data-visible="true"]:not(:empty) {
   opacity: 1;
 }
 

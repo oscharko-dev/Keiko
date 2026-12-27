@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { URL } from "node:url";
 import { chromium } from "@playwright/test";
 import { isMainModule } from "../../lib/is-main-module.mjs";
+import { FIRST_WORKBENCH_WINDOW_ID } from "../../lib/first-workbench-window-id.mjs";
 import { workspaceStorageArgs } from "../../lib/workspace-storage-fixture.mjs";
 import {
   CSRF_HEADERS,
@@ -97,9 +98,9 @@ const UI_TIMEOUT_MS = 60_000;
  */
 export async function seedWorkbenchWindow(page, repo) {
   await page.addInitScript(
-    ({ argument: root, storageKeys }) => {
+    ({ argument: { root, id }, storageKeys }) => {
       const windowState = {
-        id: "lab-workbench",
+        id,
         type: "coding",
         x: 20,
         y: 20,
@@ -112,7 +113,10 @@ export async function seedWorkbenchWindow(page, repo) {
       };
       globalThis.localStorage.setItem(storageKeys.workspace, JSON.stringify([windowState]));
     },
-    await workspaceStorageArgs(page, realpathSync(repo)),
+    await workspaceStorageArgs(page, {
+      root: realpathSync(repo),
+      id: FIRST_WORKBENCH_WINDOW_ID,
+    }),
   );
 }
 

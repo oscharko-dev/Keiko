@@ -14,21 +14,23 @@
   gap: 2px;
   font-size: var(--text-body-sm);
 }
-.c-crumbs a,
-.c-crumbs span {
+.c-crumbs > :is(a, button, span):not(:where(.ico)) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
   border-radius: 7px;
+  border: 0;
+  background: none;
   color: var(--breadcrumb-text);
+  font: inherit;
   text-decoration: none;
 }
-.c-crumbs a:hover {
+.c-crumbs > :is(a, button):hover {
   background: var(--breadcrumb-surface-hover);
   color: var(--breadcrumb-text-current);
 }
-.c-crumbs a:focus-visible {
+.c-crumbs > :is(a, button):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -39,6 +41,44 @@
 .c-crumbs [aria-current="page"] {
   color: var(--breadcrumb-text-current);
   font-weight: var(--weight-medium);
+}
+
+/* In the bar of a window: one line. The last part keeps its room longest; where the whole path has
+   none, the way to the level above stays. */
+.c-crumbs--bar {
+  container: trail / inline-size;
+  flex: 1;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.c-crumbs--bar > [aria-current="page"],
+.c-crumbs--bar > button > span:not(.ico) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-crumbs--bar > button {
+  flex: 0 1000 auto;
+  min-width: 48px;
+}
+/* the levels further up give way before the one directly above */
+.c-crumbs--bar > button:nth-last-child(3) {
+  flex-shrink: 1;
+}
+.c-crumbs--bar > .ico {
+  flex: none;
+  color: var(--breadcrumb-text);
+}
+@container trail (max-width: 27em) {
+  .c-crumbs--bar > :not(:nth-last-child(-n + 3)) {
+    display: none;
+  }
+  .c-crumbs--bar > button {
+    flex-shrink: 0;
+    max-width: 50%;
+  }
 }
 
 /* ── back ────────────────────────────────────────────────────── */

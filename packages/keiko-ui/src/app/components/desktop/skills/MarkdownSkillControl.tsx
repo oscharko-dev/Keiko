@@ -6,7 +6,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { ChatMarkdownSkill } from "../hooks/useChatMarkdownSkill";
 import styles from "./MarkdownSkillControl.module.css";
-import parts from "../composer/composerParts.module.css";
+import { ComposerNotice } from "../composer/ComposerShell";
 
 const MarkdownSkillDialog = dynamic(
   () => import("./MarkdownSkillDialog").then((module) => module.MarkdownSkillDialog),
@@ -50,13 +50,10 @@ export function MarkdownSkillNotice({
   readonly skill: ChatMarkdownSkill | undefined;
 }): ReactNode {
   const t = useTranslate();
-  if (skill?.chatId === undefined || !skill.failed) return null;
-  if (skill.requireNoSkill === true && skill.connectionRequired !== true) return null;
-  return (
-    <p role="alert" className={parts.cmpComposerNotice} data-state="failed">
-      {t(skill.connectionRequired ? "chat.skills.connectionRequired" : "chat.skills.requestError")}
-    </p>
-  );
+  if (skill?.chatId === undefined || !skill.failed || skill.connectionRequired === true)
+    return null;
+  if (skill.requireNoSkill === true) return null;
+  return <ComposerNotice tone="error">{t("chat.skills.requestError")}</ComposerNotice>;
 }
 
 function SelectedSkillChip({

@@ -176,6 +176,7 @@ describe("terminalFailureErrorKind", () => {
     expect(kind("stream-incomplete")).toBe("unavailable");
     expect(kind("provider-failed", { providerUnavailable: true })).toBe("unavailable");
     expect(kind("turn-rejected")).toBe("validation-failed");
+    expect(kind("context-overflow")).toBe("validation-failed");
     expect(kind("empty-answer")).toBe("unavailable");
     expect(kind("output-exhausted")).toBe("unavailable");
     expect(

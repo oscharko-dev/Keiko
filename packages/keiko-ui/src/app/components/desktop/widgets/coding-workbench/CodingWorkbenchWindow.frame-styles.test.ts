@@ -13,6 +13,55 @@ function cssBlock(selector: string): string {
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("keeps the restoration alert at text height in the column layout of a history preview", () => {
+    const status = readFileSync(
+      join(import.meta.dirname, "CodingWorkbenchRunStatus.module.css"),
+      "utf8",
+    );
+    expect(status).not.toMatch(/^\.cmpRunStatusNote\s*\{[^}]*flex\s*:/mu);
+    expect(status).toMatch(/\.cmpRunStatus > \.cmpRunStatusNote\s*\{[^}]*flex:\s*1 1 100%/u);
+  });
+
+  it("never shows a step Keiko refused in the colour of a failure", () => {
+    expect(css).not.toMatch(
+      /\[data-(?:failure-)?origin="keiko-refused"\][^{]*\{[^}]*--feedback-danger/u,
+    );
+    for (const selector of [
+      '.toolCard[data-failure-origin="keiko-refused"] .toolIcon',
+      '.cmpToolFailureOrigin[data-origin="keiko-refused"]',
+      '.cmpCmdCard[data-failure-origin="keiko-refused"]',
+    ]) {
+      expect(cssBlock(selector)).toContain("var(--feedback-info)");
+    }
+  });
+
+  // design-system/coding-workbench-frame.html: a command that ended with an error is no failed
+  // check. Its "exit 1" stays neutral; a timeout or a tool error stays red.
+  it("keeps a command's non-zero exit neutral", () => {
+    expect(css).not.toMatch(
+      /\.cmpCmdCard\[data-(?:failure-origin="command-failed"|tool-state="exited")\][^{]*\{[^}]*--feedback-danger/u,
+    );
+    expect(cssBlock('.cmpCmdExit[data-exit="non-zero"]')).not.toContain("--feedback-danger");
+    for (const failed of [
+      'data-tool-state="failed"',
+      'data-failure-origin="timed-out"',
+      'data-failure-origin="tool-error"',
+    ]) {
+      expect(css).toMatch(
+        new RegExp(`\\.cmpCmdCard\\[${failed}\\][^{}]*\\{[^}]*--feedback-danger`, "u"),
+      );
+    }
+  });
+
+  it("warns on a refused step the person can free by moving a leftover file", () => {
+    for (const selector of [
+      '.toolCard[data-failure-origin="keiko-refused"][data-held-up] .toolIcon',
+      '.cmpToolFailureOrigin[data-origin="keiko-refused"][data-held-up]',
+    ]) {
+      expect(cssBlock(selector)).toContain("var(--feedback-warning)");
+    }
+  });
+
   // 1.1.9 lab: the Workbench scrolls inside its own session stream, and its window body only frames
   // it. With `overflow: hidden` the body was still a scroll container, so focusing the composer
   // after an approval scrolled it 675 px past its 560 px of content: the window showed nothing, and
@@ -22,6 +71,21 @@ describe("Coding Workbench window frame styles", () => {
 
     expect(block).toContain("overflow: clip;");
     expect(block).not.toContain("overflow: hidden");
+  });
+
+  // The window clips what reaches past it, so a panel sized by the screen lost its labels in a narrow
+  // window and its end in a low one. The browser proof is coding-workbench-2253.spec.ts (nightly).
+  it("sizes the information panel by its own window and header row, never by the screen", () => {
+    const block = cssBlock("\n.cmpInfoPopover");
+
+    expect(block).toMatch(/^ {2}width: [^;]*100%/mu);
+    expect(block).toMatch(/^ {2}max-height: [^;]*100cqb - 100%/mu);
+    expect(block).toContain("overflow: auto;");
+    expect(cssBlock("\n.cmpInfoBar")).toContain("position: relative;");
+    for (const [rule] of css.matchAll(/[^{}]*\.cmpInfoPopover\s*\{[^}]*\}/gu)) {
+      expect(rule).not.toMatch(/\d(?:d|s|l)?v(?:[wh]|min|max|i|b)\b/u);
+    }
+    expect(cssBlock(".shell")).toContain("container-type: size;");
   });
 });
 
@@ -45,6 +109,41 @@ describe("Coding Workbench body notice flow", () => {
     expect(columns).toContain("flex: 1 1 0;");
     expect(columns).toContain("min-height: 0;");
     expect(`${body}${notices}${columns}`).not.toMatch(/position:\s*absolute|z-index/u);
+  });
+
+  // #4947: a tall head notice scrolls in itself instead of pushing the input out of a short window.
+  it("lets the head notices shrink and scroll before the conversation loses its rest", () => {
+    const notices = cssBlock("\n.cmpHeadNotices");
+
+    expect(notices).toContain("flex: 0 1 auto;");
+    expect(notices).toContain("min-height: 0;");
+    expect(notices).toContain("overflow-y: auto;");
+    expect(cssBlock(".cmpHeadNotices:empty")).toContain("display: none;");
+    expect(cssBlock("\n.cmpHeadNotices:not(:empty) ~ .sessionStream")).toContain(
+      "min-height: var(--workbench-stream-floor, 3rem);",
+    );
+  });
+
+  // The notice's button stays within reach, but a waiting decision comes first.
+  it("keeps the room of a button for the head notices while no decision waits", () => {
+    const calm =
+      '\n.session:has(.cmpDockNotices[data-decision="false"]) .cmpHeadNotices:not(:empty)';
+
+    expect(cssBlock(calm)).toContain(
+      "min-height: min(100%, calc(var(--control-height) + var(--space-1)));",
+    );
+    expect(cssBlock(`${calm} ~ .sessionStream`).replace(/\s+/gu, " ")).toContain(
+      "min-height: min( var(--workbench-stream-floor, 3rem), calc(100% - var(--control-height) - var(--space-1)) );",
+    );
+  });
+
+  // The transcript holds the request too, so its line makes room, but never under the keyboard focus.
+  it("hides the request line beside a head notice in a short window unless the focus is in it", () => {
+    const line = cssBlock(".cmpHeadNotices:not(:empty) ~ details:not(:focus-within)");
+
+    expect(line).toContain("display: none;");
+    const query = css.lastIndexOf("@container", css.indexOf(line));
+    expect(css.slice(query)).toMatch(/^@container \(max-height: 30rem\) \{/u);
   });
 
   it("insets the in-place model activation like the alert above it", () => {
@@ -74,9 +173,8 @@ describe("Composer model chip styles", () => {
     // The fixed 9rem chip of #3873 must not return in either stylesheet.
     expect(shared).not.toMatch(/flex: 0 0 9rem;/u);
     expect(css).not.toMatch(/flex: 0 0 9rem;/u);
-    // The doubled class (0,2,0) outranks the row's `.composerConfiguration > div` (0,1,1) reset,
-    // which would otherwise let the chip shrink below 9rem again.
-    expect(css).toMatch(/\.composerConfiguration > div \{\s*min-width: 0;/u);
+    // Both composers wrap their controls rather than shrinking the shared chip below its floor.
+    expect(shared).toMatch(/\.cmpComposerFooter \.cmpComposerWrap \{\s*flex-wrap: wrap;/u);
   });
 });
 
@@ -105,12 +203,12 @@ describe("Coding Workbench conversation width", () => {
   // #4586 (owner-approved design, 2026-11-30): one centred reading column for the stream, the
   // status line and the composer. A fixed 760 px column (dropped 2026-11-28) squeezed answer tables
   // and code; a column without a bound left row facts and chevrons at the far edge of a wide
-  // window. The column is 64rem, shared by the stream and the dock through one custom property.
+  // window. The stream and dock share one 70rem column so the controls can fit in one row.
   it("bounds the session stream content to the shared reading column", () => {
-    expect(cssBlock("\n.session")).toContain("--workbench-column: 64rem;");
+    expect(cssBlock("\n.session")).toContain("--workbench-column: 70rem;");
     const block = cssBlock(".sessionStream > *");
 
-    expect(block).toContain("width: min(100%, var(--workbench-column, 64rem));");
+    expect(block).toContain("width: min(100%, var(--workbench-column, 70rem));");
     expect(block).not.toMatch(/760px/u);
   });
 
@@ -121,7 +219,7 @@ describe("Coding Workbench conversation width", () => {
     const context = cssBlock(".composerContext");
 
     expect(dock).toContain(
-      "width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 64rem));",
+      "width: min(calc(100% - 2 * var(--space-5)), var(--workbench-column, 70rem));",
     );
     expect(context).toContain("width: 100%;");
     expect(`${dock}${context}`).not.toMatch(/760px/u);

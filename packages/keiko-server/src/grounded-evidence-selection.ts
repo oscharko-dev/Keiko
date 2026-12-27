@@ -5,7 +5,10 @@ import {
   type OmittedContextEntry,
   type SelectedScope,
 } from "@oscharko-dev/keiko-contracts/connected-context";
-import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import {
+  compareEvidencePosition,
+  compareStrings,
+} from "@oscharko-dev/keiko-contracts/runtime/comparators";
 
 export interface ContentEvidenceIdentity {
   readonly stableId: string;
@@ -236,7 +239,7 @@ function strongerAtom(a: EvidenceAtom, b: EvidenceAtom): EvidenceAtom {
   const priorityDelta = tracePriority(a) - tracePriority(b);
   if (priorityDelta !== 0) return priorityDelta > 0 ? a : b;
   if (a.score !== b.score) return a.score > b.score ? a : b;
-  return a.stableId.localeCompare(b.stableId) <= 0 ? a : b;
+  return compareEvidencePosition(a, b) <= 0 ? a : b;
 }
 
 function deduplicateRanges(atoms: readonly EvidenceAtom[]): readonly EvidenceAtom[] {
@@ -255,7 +258,7 @@ function rangeSpan(atom: EvidenceAtom): number {
 }
 
 function compareByScore(a: EvidenceAtom, b: EvidenceAtom): number {
-  return b.score - a.score || rangeSpan(b) - rangeSpan(a) || a.stableId.localeCompare(b.stableId);
+  return b.score - a.score || rangeSpan(b) - rangeSpan(a) || compareEvidencePosition(a, b);
 }
 
 function withoutRedundantDiscoveryHeaders(

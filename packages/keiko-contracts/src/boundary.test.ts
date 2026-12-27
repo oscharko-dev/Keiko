@@ -1,3 +1,4 @@
+// quick-check: guard
 // Dependency-graph guard for @oscharko-dev/keiko-contracts. Asserts that:
 //   1. No source file imports from any other @oscharko-dev/keiko-* package (contracts is a leaf).
 //   2. No source file re-imports back into the src/ source tree via relative "../../../src/" paths.

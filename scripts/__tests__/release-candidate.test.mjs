@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   applyReleaseCandidatePlan,
@@ -221,6 +221,19 @@ describe("planReleaseCandidate", () => {
   it("treats a version npm already carries as published", () => {
     const published = () => ({ status: 0, stdout: '"1.0.1"\n', stderr: "" });
     expect(gather(fakeGithub(), published).reason).toContain("already published");
+  });
+
+  // Exit 0 with anything but the version was read as "not published" until #4931.
+  it.each([
+    ["no output", { status: 0, stdout: "", stderr: "" }],
+    ["another version", { status: 0, stdout: '"1.0.2"\n', stderr: "" }],
+    ["a login page", { status: 0, stdout: "<html>", stderr: "" }],
+    ["a not-found code of a lookup that succeeded", { status: 0, stdout: "", stderr: "E404" }],
+    ["an outage", { status: 1, stdout: "", stderr: "npm error code ECONNRESET" }],
+    ["a stopped lookup", { status: null, stdout: "", stderr: "E404" }],
+    ["a failed start", { status: null, error: new Error("ENOENT") }],
+  ])("decides nothing when npm answers with %s", (_label, answer) => {
+    expect(() => gather(fakeGithub(), () => answer)).toThrow("npm could not say whether");
   });
 
   it("treats a version with a GitHub release as published", () => {
@@ -612,6 +625,78 @@ it("fences an unacknowledged tag write when a later request holds the same tag",
   expect(publication.refs.get(tagRef)).toBe(nextCandidate);
   expect(publication.refs.size).toBe(1);
 });
+
+it.each([
+  { updatesLatest: false, failedRef: "holder" },
+  { updatesLatest: false, failedRef: "tag" },
+  { updatesLatest: true, failedRef: "holder" },
+  { updatesLatest: true, failedRef: "tag" },
+])(
+  "identifies the attempted reservation if $failedRef readback fails (latest=$updatesLatest)",
+  ({ updatesLatest, failedRef }) => {
+    const publication = fakePublicationRefs();
+    const scope = failedRef === "holder" ? "owners/" : "tags/";
+    const runGh = (args, options) => {
+      const result = publication.runGh(args, options);
+      if (args[1] === "graphql") {
+        expect(result.status).toBe(0);
+        return SERVER_ERROR;
+      }
+      return args[1].startsWith(
+        `repos/${REPO}/git/ref/heads/keiko-release/npm-publication/${scope}`,
+      )
+        ? SERVER_ERROR
+        : result;
+    };
+    const reserve = vi.fn(() =>
+      reserveStableNpmPublication({
+        runGh,
+        repository: REPO,
+        tag: TAG,
+        commit: CANDIDATE,
+        updatesLatest,
+      }),
+    );
+    expect(reserve).toThrow(/attempted holder/u);
+    const holder = [...publication.refs.keys()].find((ref) =>
+      ref.startsWith(`${PUBLICATION_PREFIX}owners/`),
+    );
+    expect(holder).toBeDefined();
+    expect(publication.refs.get(holder)).toBe(CANDIDATE);
+    const error = reserve.mock.results[0]?.value;
+    expect(error.message).toContain(holder);
+    expect(error.message).toContain(TAG);
+    expect(error.message).toContain(`latest gate requested: ${updatesLatest ? "yes" : "no"}`);
+    expect(publication.transactions).toHaveLength(1);
+    expect(publication.refs.size).toBe(updatesLatest ? 3 : 2);
+    expect(publication.refs.get(`${PUBLICATION_PREFIX}tags/${TAG}`)).toBe(CANDIDATE);
+  },
+);
+
+it.each([false, true])(
+  "confirms and releases a reservation after a lost acknowledgement (latest=%s)",
+  (updatesLatest) => {
+    const publication = fakePublicationRefs();
+    const runGh = (args, options) => {
+      const result = publication.runGh(args, options);
+      if (args[1] === "graphql" && publication.transactions.length === 1) {
+        expect(result.status).toBe(0);
+        return SERVER_ERROR;
+      }
+      return result;
+    };
+    const reservation = reserveStableNpmPublication({
+      runGh,
+      repository: REPO,
+      tag: TAG,
+      commit: CANDIDATE,
+      updatesLatest,
+    });
+    expect(publication.refs.get(reservation.holder)).toBe(CANDIDATE);
+    reservation.release();
+    expect(publication.refs.size).toBe(0);
+  },
+);
 
 it("does not clear a later reservation at the same commit when its old owner releases again", () => {
   const { refs, runGh } = fakePublicationRefs();

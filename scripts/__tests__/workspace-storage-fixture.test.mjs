@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { codingWorkbenchWindowId } from "../../packages/keiko-contracts/src/bff-wire.ts";
 import { workspaceStorageKey } from "../../packages/keiko-ui/src/app/components/desktop/hooks/workspace-storage.ts";
 import { workspaceStorageArgs } from "../../tests/e2e/support/workspace-storage.ts";
 import { seedWorkbenchWindow } from "../testing/coding-workbench-lab/wb-ui.mjs";
@@ -134,7 +135,7 @@ describe("workspace fixture storage ownership", () => {
       const stored = JSON.parse(storage.get(workspaceStorageKey("keiko.workspace.v4", STORAGE_ID)));
       expect(stored).toEqual([
         expect.objectContaining({
-          id: "lab-workbench",
+          id: codingWorkbenchWindowId(0),
           type: "coding",
           cfg: { repositoryPath: realpathSync(repository) },
         }),

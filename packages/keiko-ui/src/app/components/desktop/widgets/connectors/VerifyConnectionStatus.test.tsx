@@ -17,12 +17,13 @@ const EXPECTED: Record<
   { readonly label: string; readonly tone: string }
 > = {
   ok: { label: "Connection verified", tone: "ok" },
-  "auth-failed": { label: "Authentication failed", tone: "danger" },
+  "auth-failed": { label: "Authentication failed", tone: "warning" },
   "auth-unverified": { label: "Could not confirm", tone: "warning" },
-  forbidden: { label: "Access forbidden", tone: "danger" },
+  busy: { label: "The server is busy", tone: "warning" },
+  forbidden: { label: "Access forbidden", tone: "warning" },
   unreachable: { label: "Site unreachable", tone: "warning" },
   timeout: { label: "Connection timed out", tone: "warning" },
-  "redirect-refused": { label: "Redirect refused", tone: "danger" },
+  "redirect-refused": { label: "Redirect refused", tone: "warning" },
   "invalid-response": { label: "Invalid Atlassian response", tone: "danger" },
   "unsupported-version": { label: "Unsupported Jira version", tone: "danger" },
   "tls-failed": { label: "Certificate verification failed", tone: "danger" },

@@ -33,9 +33,8 @@ import {
   type KnowledgeStore,
   type KnowledgeStoreKeyProvider,
 } from "../store.js";
-import { searchVectorsForScope } from "./scoped-vector-search.js";
 import { DEFAULT_EMBEDDING } from "../_support.js";
-import { scriptedAdapter, seedCapsuleWithVectors } from "./_support.js";
+import { searchVectorsForScope, scriptedAdapter, seedCapsuleWithVectors } from "./_support.js";
 
 const FIXED_KEY = new Uint8Array(32).fill(7);
 

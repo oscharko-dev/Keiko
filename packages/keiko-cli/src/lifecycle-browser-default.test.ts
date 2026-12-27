@@ -30,6 +30,7 @@ import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
+import { NAMED_FOLDER_ENV } from "./state-folder-trust.js";
 
 const directories: string[] = [];
 const PLATFORM_SESSION_NAMES = [
@@ -287,6 +288,13 @@ it.each(["start", "restart"] as const)(
     expectHandoff(fixture.events, "requested", true);
   },
 );
+
+it("tells the server that its folder was named, so that the server lists it", async () => {
+  const fixture = launchFixture();
+  const env = { [NAMED_FOLDER_ENV]: "1" };
+  expect(await runLifecycleCli("start", ["--no-open"], io, env, fixture.deps)).toBe(0);
+  expect(fixture.spawned[0]?.env?.[NAMED_FOLDER_ENV]).toBe("1");
+});
 
 it("supports an explicit headless start without opening a browser", async () => {
   const fixture = launchFixture();

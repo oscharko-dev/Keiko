@@ -313,6 +313,22 @@ describe("Jira Live Pod custody", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("releases a check that no process is left to finish, keeping what was known", () => {
+    const f = custodyOverFakes();
+    const created = f.custody.create(livePodInput(), "a".repeat(64));
+    const initial = f.custody.beginVerification(created.authRef, 1);
+    assert(initial);
+    expect(f.custody.finishVerification(created.authRef, 1, initial.revision, "ok")).toBe(true);
+    assert(f.custody.beginVerification(created.authRef, 1));
+
+    expect(f.custody.releaseInterruptedVerifications()).toEqual([created.authRef]);
+    expect(f.custody.getMetadata(created.authRef)).toMatchObject({
+      generation: 1,
+      livePod: { verificationStatus: "ok", verificationInProgress: false },
+    });
+    expect(f.custody.releaseInterruptedVerifications()).toEqual([]);
+  });
+
   it("retires an aborted recheck with a new generation and unverified readiness", () => {
     const f = custodyOverFakes();
     const created = f.custody.create(livePodInput(), "a".repeat(64));

@@ -1,18 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { ChatConnectedScope } from "@/lib/types";
 import type { AppWindow } from "./types";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
-
-export type ChatWindowFlowIntensity = "light" | "heavy";
-
-export interface ChatWindowFlow {
-  readonly flowing: boolean;
-  readonly intensity: ChatWindowFlowIntensity;
-}
 
 export interface ChatWindowRuntimeTarget {
   readonly conversationId: string;
@@ -55,6 +48,19 @@ export function chatScopeSourceTransition(chatId: string, sourceId: string): Cha
 export function clearChatScopeTransitions(chatId: string): void {
   if (!scopeIntents.delete(chatId)) return;
   for (const listener of listeners) listener();
+}
+
+/**
+ * The removal of an edge that is still running, or was refused or failed. Only a removal carries no
+ * owner of a new binding. No later layout change may bind the edge again over it: it ends with the
+ * edge gone, or stays until the person removes the connection again or forgets it.
+ */
+export function heldChatScopeRemoval(
+  chatId: string,
+  sourceId: string,
+): { readonly correlationId: string } | undefined {
+  const intent = scopeIntents.get(chatId)?.get(sourceId);
+  return intent !== undefined && intent.ownerKey === undefined ? intent : undefined;
 }
 
 /** Explicitly forgetting a failed edge retains the server's unchanged canonical sources. */
@@ -175,33 +181,6 @@ export function useChatScopeTransition(
   );
 }
 
-export type ChatWindowGroundingActivity =
-  | {
-      readonly groundingKind: "connected-context";
-      readonly contextPack: {
-        readonly usage: { readonly filesRead: number; readonly excerptBytes: number };
-      };
-    }
-  | {
-      readonly groundingKind: "hybrid";
-      readonly contextPack: {
-        readonly folder: {
-          readonly usage: { readonly filesRead: number; readonly excerptBytes: number };
-        };
-        readonly knowledge: { readonly referencesUsed: number };
-      };
-    }
-  | {
-      readonly groundingKind: "local-knowledge";
-      readonly contextPack: { readonly referencesUsed: number };
-    };
-
-const HEAVY_FILES_READ = 4;
-const HEAVY_EXCERPT_BYTES = 8_192;
-const HEAVY_REFERENCES = 4;
-const FLOW_AFTERGLOW_MS = 2_500;
-
-let snapshot: ReadonlyMap<string, ChatWindowFlow> = new Map();
 type ChatActivityListener = (conversationId?: string, correlationId?: string) => void;
 const listeners = new Set<ChatActivityListener>();
 let runtimes: ReadonlyMap<string, ChatWindowRuntimeState> = new Map();
@@ -212,85 +191,6 @@ function subscribe(listener: ChatActivityListener): () => void {
   return (): void => {
     listeners.delete(listener);
   };
-}
-
-function publishSnapshot(next: ReadonlyMap<string, ChatWindowFlow>): void {
-  snapshot = next;
-  for (const listener of listeners) listener();
-}
-
-function publishFlow(windowId: string, flow: ChatWindowFlow): void {
-  const current = snapshot.get(windowId);
-  if (current?.flowing === flow.flowing && current.intensity === flow.intensity) return;
-  publishSnapshot(new Map(snapshot).set(windowId, flow));
-}
-
-function removeFlow(windowId: string): void {
-  if (!snapshot.has(windowId)) return;
-  const next = new Map(snapshot);
-  next.delete(windowId);
-  publishSnapshot(next);
-}
-
-function isHeavyFolder(filesRead: number, excerptBytes: number): boolean {
-  return filesRead >= HEAVY_FILES_READ || excerptBytes >= HEAVY_EXCERPT_BYTES;
-}
-
-export function groundingIntensity(latest: ChatWindowGroundingActivity): ChatWindowFlowIntensity {
-  switch (latest.groundingKind) {
-    case "connected-context":
-      return isHeavyFolder(
-        latest.contextPack.usage.filesRead,
-        latest.contextPack.usage.excerptBytes,
-      )
-        ? "heavy"
-        : "light";
-    case "hybrid":
-      return isHeavyFolder(
-        latest.contextPack.folder.usage.filesRead,
-        latest.contextPack.folder.usage.excerptBytes,
-      ) || latest.contextPack.knowledge.referencesUsed >= HEAVY_REFERENCES
-        ? "heavy"
-        : "light";
-    case "local-knowledge":
-      return latest.contextPack.referencesUsed >= HEAVY_REFERENCES ? "heavy" : "light";
-  }
-}
-
-function useChannelFlow(
-  sending: boolean,
-  latest: ChatWindowGroundingActivity | undefined,
-): ChatWindowFlow {
-  const [intensity, setIntensity] = useState<ChatWindowFlowIntensity>("light");
-  const [afterglow, setAfterglow] = useState(false);
-  useEffect((): (() => void) | undefined => {
-    if (latest === undefined) {
-      setAfterglow(false);
-      return;
-    }
-    setIntensity(groundingIntensity(latest));
-    setAfterglow(true);
-    const timer = setTimeout((): void => setAfterglow(false), FLOW_AFTERGLOW_MS);
-    return (): void => clearTimeout(timer);
-  }, [latest]);
-  return { flowing: sending || afterglow, intensity };
-}
-
-export function usePublishChatWindowActivity(
-  windowId: string,
-  sending: boolean,
-  latest: ChatWindowGroundingActivity | undefined,
-): void {
-  const flow = useChannelFlow(sending, latest);
-  useEffect((): void => {
-    publishFlow(windowId, flow);
-  }, [flow, windowId]);
-  useEffect(
-    (): (() => void) => (): void => {
-      removeFlow(windowId);
-    },
-    [windowId],
-  );
 }
 
 export function registerChatWindowRuntime(
@@ -349,14 +249,6 @@ export function usePublishChatWindowRuntime(
     if (target === undefined) return;
     return registerChatWindowRuntime(windowId, target, prepareClose, isCloseReady);
   }, [target, windowId, prepareClose, isCloseReady]);
-}
-
-export function useChatWindowFlows(): ReadonlyMap<string, ChatWindowFlow> {
-  return useSyncExternalStore(
-    subscribe,
-    (): ReadonlyMap<string, ChatWindowFlow> => snapshot,
-    (): ReadonlyMap<string, ChatWindowFlow> => snapshot,
-  );
 }
 
 export function useChatWindowRuntimes(): ReadonlyMap<string, ChatWindowRuntimeTarget> {

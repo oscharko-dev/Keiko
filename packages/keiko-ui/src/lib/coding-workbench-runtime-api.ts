@@ -14,7 +14,6 @@ import type {
   CodingWorkbenchRuntimeQuestionAnswerRequest,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
-  CodingWorkbenchRuntimeRecoveryAcknowledgementRequest,
   CodingWorkbenchRuntimeResearchChannelPayload,
   CodingWorkbenchRuntimeResearchRevokeRequest,
   CodingWorkbenchRuntimeSkillsChannelPayload,
@@ -37,6 +36,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
   CODING_WORKBENCH_RETRY_WIDENED_FIELDS,
+  CODING_WORKBENCH_REVERT_REFUSAL_REASONS,
+  type CodingWorkbenchRevertRefusalReason,
+  CODING_WORKBENCH_SLOT_HOLDS,
+  CODING_WORKBENCH_UNPROTECTED_REASONS,
+  type CodingWorkbenchUnprotectedReason,
+  type CodingWorkbenchSlotHold,
   parseCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRunMemoriesChannelPayload,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
@@ -107,7 +112,6 @@ const RUNTIME_CALL_DEADLINE_MS: Readonly<Record<ClientCodingRuntimeCall, number 
   approval: RUNTIME_MUTATION_TIMEOUT_MS,
   takeover: RUNTIME_MUTATION_TIMEOUT_MS,
   retry: null,
-  "recovery-ack": RUNTIME_MUTATION_TIMEOUT_MS,
   pause: RUNTIME_MUTATION_TIMEOUT_MS,
   resume: RUNTIME_MUTATION_TIMEOUT_MS,
   "follow-up": RUNTIME_MUTATION_TIMEOUT_MS,
@@ -179,7 +183,22 @@ export interface CodingWorkbenchRuntimeApiError {
   readonly correlationId?: string;
   readonly issueBindingFailure?: CodingWorkbenchIssueBindingFailure;
   readonly modelRefusalReason?: CodingWorkbenchModelRefusalReason;
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
   readonly widenedSelectionField?: CodingWorkbenchRetryWidenedField;
+  readonly slotHold?: CodingWorkbenchSlotHold;
+  /** The start waits for the person's word on working without the Windows sandbox, and why. */
+  readonly unprotectedReason?: CodingWorkbenchUnprotectedReason;
+}
+
+/** Only the closed undo-refusal vocabulary can cross the browser's boundary. */
+function revertRefusalFacts(value: unknown): {
+  readonly revertRefusalReason?: CodingWorkbenchRevertRefusalReason;
+} {
+  if (typeof value !== "object" || value === null || !("revertRefusalReason" in value)) return {};
+  const revertRefusalReason = CODING_WORKBENCH_REVERT_REFUSAL_REASONS.find(
+    (reason) => reason === value.revertRefusalReason,
+  );
+  return revertRefusalReason === undefined ? {} : { revertRefusalReason };
 }
 
 /** Only the closed Retry-field vocabulary (#4698) can cross the browser's boundary. */
@@ -192,20 +211,49 @@ function runtimeWidenedSelectionField(
   return CODING_WORKBENCH_RETRY_WIDENED_FIELDS.find((known) => known === field);
 }
 
+const UNPROTECTED_CHOICE_REQUIRED_CODE = "CODING_RUNTIME_UNPROTECTED_CHOICE_REQUIRED";
+
+function runtimeUnprotectedReason(
+  error: unknown,
+  code: string,
+): CodingWorkbenchUnprotectedReason | undefined {
+  if (code !== UNPROTECTED_CHOICE_REQUIRED_CODE) return undefined;
+  if (typeof error !== "object" || error === null || !("unprotectedReason" in error))
+    return undefined;
+  return CODING_WORKBENCH_UNPROTECTED_REASONS.find((reason) => reason === error.unprotectedReason);
+}
+
 /** The closed refusal facts a refused runtime request may name; each crosses only when known. */
 function runtimeRefusalFacts(
-  error: ApiError,
+  error: unknown,
+  code: string,
 ): Pick<
   CodingWorkbenchRuntimeApiError,
-  "issueBindingFailure" | "modelRefusalReason" | "widenedSelectionField"
+  | "issueBindingFailure"
+  | "modelRefusalReason"
+  | "revertRefusalReason"
+  | "widenedSelectionField"
+  | "slotHold"
+  | "unprotectedReason"
 > {
   const issueBindingFailure = runtimeIssueFailure(error);
   const modelRefusalReason = runtimeModelRefusal(error);
   const widenedSelectionField = runtimeWidenedSelectionField(error);
+  const slotHold =
+    code === "CODING_RUNTIME_ACTIVE_RUN_CONFLICT" &&
+    typeof error === "object" &&
+    error !== null &&
+    "slotHold" in error
+      ? CODING_WORKBENCH_SLOT_HOLDS.find((hold) => hold === error.slotHold)
+      : undefined;
+  const unprotectedReason = runtimeUnprotectedReason(error, code);
   return {
+    ...(slotHold === undefined ? {} : { slotHold }),
+    ...(unprotectedReason === undefined ? {} : { unprotectedReason }),
     ...(issueBindingFailure === undefined ? {} : { issueBindingFailure }),
     ...(modelRefusalReason === undefined ? {} : { modelRefusalReason }),
     ...(widenedSelectionField === undefined ? {} : { widenedSelectionField }),
+    ...revertRefusalFacts(error),
   };
 }
 
@@ -217,7 +265,7 @@ export function codingWorkbenchRuntimeApiError(error: unknown): CodingWorkbenchR
       retryable:
         error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
       ...(error.correlationId === undefined ? {} : { correlationId: error.correlationId }),
-      ...runtimeRefusalFacts(error),
+      ...runtimeRefusalFacts(error, error.code),
     };
   }
   if (isDeadlineError(error)) {
@@ -376,12 +424,7 @@ function runPath(runId: string, suffix = ""): string {
 }
 
 function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
-  const failure = runtimeIssueFailure(envelope);
-  if (failure !== undefined) Object.assign(error, { issueBindingFailure: failure });
-  const modelRefusalReason = runtimeModelRefusal(envelope);
-  if (modelRefusalReason !== undefined) Object.assign(error, { modelRefusalReason });
-  const widenedSelectionField = runtimeWidenedSelectionField(envelope);
-  if (widenedSelectionField !== undefined) Object.assign(error, { widenedSelectionField });
+  Object.assign(error, runtimeRefusalFacts(envelope, error.code));
   if (
     typeof envelope === "object" &&
     envelope !== null &&
@@ -520,8 +563,10 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
   workbenchSlot?: number,
+  opened = false,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
   const query = new URLSearchParams({ requestedMode });
+  if (opened) query.set("opened", "1");
   return sendRuntimeRequest("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/readiness?${query.toString()}`,
@@ -604,12 +649,6 @@ export const retryCodingWorkbenchRuntime = runSnapshotPost<CodingWorkbenchRuntim
   "retry",
   "/retry",
 );
-
-export const acknowledgeCodingWorkbenchRuntimeRecovery =
-  runSnapshotPost<CodingWorkbenchRuntimeRecoveryAcknowledgementRequest>(
-    "recovery-ack",
-    "/recovery-ack",
-  );
 
 export const pauseCodingWorkbenchRuntime = runSnapshotPost<CodingWorkbenchRuntimeLifecycleBody>(
   "pause",

@@ -131,11 +131,24 @@ describe("native resource pages and connected-user accessibility metadata", () =
       (await read("jira.global-version-page", { projectIds: ["10001"] }, request)).data,
     ).toEqual({ outcome: "succeeded", items: [{ versionId: "7", name: "Release" }], startAt: 0 });
   });
-  it("requires the existing component projector's observed project key", async () => {
+  it("reads the component rows Jira Data Center sends, which name no project", async () => {
+    // Recorded from Jira 10.3.26 on 2026-12-22: GET /rest/api/2/component/page.
+    const native = {
+      self: "https://jira.example.invalid/rest/api/2/component/10000",
+      id: "10000",
+      name: "Synthetic component",
+      description: "Synthetic seed",
+      isAssigneeTypeValid: false,
+    };
     expect(
-      (await read("jira.component-page", {}, object(nativePage([{ id: "8", name: "Service" }]))))
-        .data.reason,
-    ).toBe("malformed-payload");
+      (await read("jira.component-page", {}, object(nativePage([native])))).data.items,
+    ).toEqual([{ id: "10000", name: "Synthetic component", description: "Synthetic seed" }]);
+  });
+  it.each(["not a key", 7, ""])("refuses a component row whose project is %j", async (project) => {
+    const rows = nativePage([{ id: "8", name: "Service", project }]);
+    expect((await read("jira.component-page", {}, object(rows))).data.reason).toBe(
+      "malformed-payload",
+    );
   });
   it.each([
     ["jira.global-version-page", VERSION],

@@ -157,7 +157,7 @@ test.describe("Atlassian connectors @smoke", () => {
     const addVerify = page.getByTestId("acx-add-verify");
     await addVerify.getByRole("button", { name: "Verify connection" }).click();
     await expect(page.getByTestId("acx-verify-status")).toHaveAttribute("data-status", "ok");
-    await addVerify.getByRole("button", { name: "Cancel" }).click();
+    await addVerify.getByRole("button", { name: "Close" }).click();
 
     // Scope + sync on the Docs connector.
     await docsCard.getByRole("button", { name: "Manage" }).click();

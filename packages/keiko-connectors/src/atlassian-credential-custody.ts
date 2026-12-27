@@ -28,6 +28,7 @@ import { isSafeConnectorToken } from "./connectorToken.js";
 import { isChatJiraPodId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isAtlassianConnectionVerificationStatus,
+  isUnconfirmedVerification,
   isJiraDataCenterCompatibilityFacts,
   type JiraDataCenterCompatibilityFacts,
   type JiraLivePodMetadata,
@@ -340,6 +341,15 @@ export interface AtlassianCredentialCustody {
         readonly previous: JiraVerificationState;
       }
     | undefined;
+  /**
+   * Releases every check a process started and did not finish. No check outlives its process, so
+   * the owner calls this once when it starts. The Pod keeps its stored state; the compatibility
+   * facts were dropped when the check began and return with the next verification. `onReleased`
+   * hears of each release as it is stored. Returns the references released.
+   */
+  readonly releaseInterruptedVerifications: (
+    onReleased?: (authRef: string) => void,
+  ) => readonly string[];
   /**
    * Ends a verification that could neither confirm nor reject the token: the Pod keeps its previous
    * state and generation, so nothing is invalidated. Stale tickets change nothing.
@@ -841,13 +851,31 @@ function releaseVerification(
   return true;
 }
 
+function releaseInterruptedVerifications(
+  deps: AtlassianCredentialCustodyDeps,
+  onReleased: (authRef: string) => void = (): void => undefined,
+): readonly string[] {
+  const released: string[] = [];
+  for (const { authRef } of deps.metadataStore.list()) {
+    const metadata = livePodCredential(deps, authRef);
+    if (metadata?.livePod.verificationInProgress !== true) continue;
+    deps.metadataStore.insert(
+      { ...metadata, livePod: { ...metadata.livePod, verificationInProgress: false } },
+      true,
+    );
+    released.push(authRef);
+    onReleased(authRef);
+  }
+  return released;
+}
+
 function assertStorableVerification(
   status: JiraLivePodMetadata["verificationStatus"],
   compatibility: JiraDataCenterCompatibilityFacts | undefined,
 ): void {
   // An unconfirmed verification is released, never stored as a status.
   if (
-    status === "auth-unverified" ||
+    isUnconfirmedVerification(status) ||
     (status !== "unverified" && !isAtlassianConnectionVerificationStatus(status))
   )
     throw new AtlassianCredentialCustodyError("invalid-input");
@@ -1175,6 +1203,8 @@ function credentialCustodyPort(
       beginVerification(deps, authRef, expectedGeneration),
     finishVerification: (authRef, generation, revision, status, correlationId, compatibility) =>
       finishVerification(deps, authRef, generation, revision, status, correlationId, compatibility),
+    releaseInterruptedVerifications: (onReleased) =>
+      releaseInterruptedVerifications(deps, onReleased),
     releaseVerification: (authRef, generation, revision, previous) =>
       releaseVerification(deps, authRef, generation, revision, previous),
     observeAuthenticationFailure: (authRef, generation, revision, correlationId) =>

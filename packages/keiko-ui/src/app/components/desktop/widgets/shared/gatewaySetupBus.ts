@@ -104,7 +104,7 @@ export function notifyGatewayModelCatalogUpdated(correlationId?: string): void {
  * come back without a reload (customer 1.3.4). Automatic rereads never ask for it.
  */
 export function requestGatewayModelCatalogRefresh(
-  options: { readonly check?: boolean } = {},
+  options: { readonly check?: boolean; readonly afterProof?: boolean } = {},
 ): () => void {
   if (typeof window === "undefined") return noop;
   // A window that mounts in the same commit as the shell runs its effects before the shell's
@@ -116,7 +116,10 @@ export function requestGatewayModelCatalogRefresh(
   if (kept !== undefined) unservedCatalogRefreshes.push(kept);
   window.dispatchEvent(
     new CustomEvent(GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT, {
-      detail: { check: options.check === true },
+      detail: {
+        check: options.check === true,
+        ...(options.afterProof === true ? { afterProof: true } : {}),
+      },
     }),
   );
   return (): void => {
@@ -127,6 +130,13 @@ export function requestGatewayModelCatalogRefresh(
 
 function noop(): void {
   // nothing was kept, so there is nothing to drop
+}
+
+/** An older catalog read may have captured the proof while it was still pending. */
+export function gatewayModelCatalogAfterProof(event: Event): boolean {
+  const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  if (typeof detail !== "object" || detail === null) return false;
+  return Object.getOwnPropertyDescriptor(detail, "afterProof")?.value === true;
 }
 
 /** Whether a catalog refresh request came from a person's own step and asks for a check. */

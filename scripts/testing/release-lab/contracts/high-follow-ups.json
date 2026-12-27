@@ -1,0 +1,66 @@
+{
+  "activated-models": {
+    "contractSha256": "1709d79e0127e16824cc460ab3e9d813b05275f2dc630235f18051afb8eff88b",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931",
+    "entry": "FU-1221-03.1",
+    "severity": "HIGH",
+    "entrySha256": "f04f815286b1a7aceadee7ca0dfb75e97d36485f2496cce276da91bac2d0b763"
+  },
+  "readiness-refusals": {
+    "contractSha256": "818723a23f00e5fb5f31daa8d5c6eb5f1762cc5fbd842d75e89aea672ae03416",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931#issuecomment-7902671715",
+    "entry": "LAB-0427",
+    "severity": "HIGH",
+    "entrySha256": "b01f655c414992971756ab1328c89ceaa6c0cfd01f505795040372620ae500c3"
+  },
+  "workbench-selection": {
+    "contractSha256": "98988a2c164018ffbe54696c2c8c068bd38b29048f20c3c90d39cad3d9b0ad82",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931",
+    "entry": "FU-1221-03.1",
+    "severity": "HIGH",
+    "entrySha256": "f04f815286b1a7aceadee7ca0dfb75e97d36485f2496cce276da91bac2d0b763"
+  },
+  "model-state": {
+    "contractSha256": "06d09942c7f36ae85e92d8e060e67a70eed6bf42784ec67a1c6412a0ee437788",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931",
+    "entry": "FU-1221-02.1",
+    "severity": "HIGH",
+    "entrySha256": "5106283726e828179d534d0fb9680f8e98d3275e767d38025203c4a5701915b0"
+  },
+  "offline-report": {
+    "contractSha256": "e9658bdcc529ee00d693400718d480fe1cc2fc6e4d2bf01b2bce483bf24a169b",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931#issuecomment-7903849360",
+    "entry": "LAB-0435",
+    "severity": "HIGH",
+    "entrySha256": "06cb4f9dfa13c6be6d98440fade823fbc58a29fa7a90fe71430bd94f5a2520e7"
+  },
+  "files-history": {
+    "contractSha256": "223b61fb005657b0c22b510f201e1e7a1c7b59221758e8126fa53d7502001463",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931",
+    "entry": "FU-1221-04.1",
+    "severity": "HIGH",
+    "entrySha256": "844d2ffb052d4e3dad15da14325fa8995ea4bab8df159625005ac1ca940bbfad"
+  },
+  "canonical-directory": {
+    "contractSha256": "9b2ebd4c385a6865f342468ad6451f01411a9a9c93ee9b9937719d58b9fe0206",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931#issuecomment-7902671715",
+    "entry": "LAB-0056",
+    "severity": "HIGH",
+    "entrySha256": "928e1ec4e43132d910c0136c222031c4a59f9afd0aeeb57282481c5be0e53c23"
+  },
+  "failed-edge": {
+    "contractSha256": "6aa930511d4b0b60466abee7e50062ce9acfc73a319df89be0d51871c1c47ca0",
+    "surface": "browser",
+    "url": "https://github.com/oscharko-dev/Keiko/issues/4931#issuecomment-7902671715",
+    "entry": "LAB-0433",
+    "severity": "HIGH",
+    "entrySha256": "e5c19aabff5c6bf444b4aa933ca1c6cd0b1b04816a8599d8cedf7d58845c55ee"
+  }
+}

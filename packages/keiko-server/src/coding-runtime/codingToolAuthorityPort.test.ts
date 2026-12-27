@@ -1,3 +1,5 @@
+import type { CodingToolEditOutcome } from "./codingToolFacadePorts.js";
+import { projectedWorkspace } from "./runtimeIdentifiers.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +18,7 @@ import { EDITOR_AGENT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runti
 
 import {
   createCodingToolAuthorityPort,
+  type CodingToolAuthorityContext,
   createCodingToolAuthorityPreview,
   createRuntimeCodingToolFacade,
 } from "./codingToolAuthorityPort.js";
@@ -170,8 +173,7 @@ function discoveryPort(
     resolveRepositoryReadContext: () => ({
       runId: runtimeContext().runId,
       envelopeDigest: runtimeContext().envelopeDigest,
-      workspaceId: liveFacts.binding.workspaceId,
-      workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+      ...projectedWorkspace(liveFacts.binding),
       expiresAt: runtimeContext().authorityExpiresAt,
     }),
   }).repositoryDiscover;
@@ -219,6 +221,29 @@ describe("CodingToolAuthorityPort", () => {
       const port = createCodingToolAuthorityPort(authority, runtimeContext);
       expect(port.admit("capability", request).ok).toBe(expected);
     }
+  });
+
+  it("keeps a binding on the run's expiry when a pause moves it under a call (#4883)", () => {
+    const envelope = fullyAuthorizedEnvelope as CodingWorkbenchRuntimeAuthorityEnvelope;
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() => ({ ok: true as const, envelope })),
+    };
+    let expiresAt: string = runtimeContext().authorityExpiresAt;
+    const context = (): CodingToolAuthorityContext => ({
+      ...runtimeContext(),
+      readAuthorityExpiresAt: (): string => expiresAt,
+    });
+    const admitted = createCodingToolAuthorityPort(authority, context).admit("capability", {
+      action: "skill",
+      skillId: "skl_a@1",
+      actionId: "skill-1",
+      idempotencyKey: "skill-1",
+    });
+    if (!admitted.ok) throw new Error("expected admission");
+
+    expiresAt = "2099-01-01T00:00:00.000Z";
+    expect(admitted.mutationGuard.binding?.expiresAt).toBe(expiresAt);
   });
 
   it("#3417: answers a delegated read's fit from the authority, and no when it cannot answer", () => {
@@ -525,6 +550,7 @@ describe("CodingToolAuthorityPort", () => {
         revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
         resolveCapabilityForDelegation: vi.fn(() => ({ ok: true as const, envelope })),
       };
+      const original = new AbortController();
       const approvalProofVerifier = createCodingToolApprovalBridge();
       const port = createCodingToolAuthorityPort(authority, runtimeContext, {
         approvalProofVerifier,
@@ -552,6 +578,7 @@ describe("CodingToolAuthorityPort", () => {
           idempotencyKey: request.idempotencyKey,
           targetId: codingToolBranchApprovalTargetId("feature/x"),
           proof: approvalProof,
+          requestingSignal: original.signal,
           expiresAt: "2026-07-12T09:05:00.000Z",
           nowMs,
         }),
@@ -578,7 +605,11 @@ describe("CodingToolAuthorityPort", () => {
           approvalProof,
         }).ok,
       ).toBe(false);
-      expect(port.admit("capability", { ...request, approvalProof }).ok).toBe(true);
+      const admitted = port.admit("capability", { ...request, approvalProof });
+      if (!admitted.ok) throw new Error("Expected approved branch action");
+      expect(admitted.mutationGuard.check()).toBe(true);
+      original.abort();
+      expect(admitted.mutationGuard.check()).toBe(false);
       expect(port.admit("capability", { ...request, approvalProof }).ok).toBe(false);
     },
   );
@@ -830,6 +861,45 @@ describe("CodingToolAuthorityPort", () => {
       expect(resolveCapabilityForDelegation).not.toHaveBeenCalled();
     },
   );
+  it("reports every delegation's budget answer, so a looping program can be ended (FU-1220-01.1)", async () => {
+    const envelope = restrictedEnvelope({ effectiveMode: "autonomous-delivery" });
+    let exhausted = false;
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() =>
+        exhausted
+          ? { ok: false as const, reason: "authority-budget-exceeded" as const }
+          : { ok: true as const, envelope },
+      ),
+    };
+    const observed: CodingToolEditOutcome[] = [];
+    const runtime = createRuntimeCodingToolFacade(authority, runtimeContext, governedPorts(), {
+      catalogActivityLog: createBufferedServerLogSink(),
+      disableCatalogBridge: true,
+      observeEditOutcome: (outcome) => observed.push(outcome),
+    });
+    const call = (id: string): Promise<unknown> =>
+      runtime.execute({
+        capability: "capability",
+        body: JSON.stringify({
+          action: "read",
+          actionId: id,
+          idempotencyKey: id,
+          relativePath: "src/a.ts",
+        }),
+      });
+
+    await call("admitted");
+    exhausted = true;
+    await call("refused-1");
+    await call("refused-2");
+
+    expect(observed.filter((outcome) => outcome.kind === "budget")).toEqual([
+      { kind: "budget", source: "authority", refused: true },
+      { kind: "budget", source: "authority", refused: true },
+    ]);
+  });
+
   it("emits body-free denial evidence when narrowed internet effects reach the facade", async () => {
     const envelope = restrictedEnvelope({ effectiveMode: "governed-assist" });
     const authority = {
@@ -1680,6 +1750,66 @@ describe("CodingToolAuthorityPort", () => {
     },
   );
 
+  it("refuses an approval that reaches its deadline during delegation", () => {
+    const envelope = restrictedEnvelope({
+      effectiveMode: "governed-assist",
+      actionClasses: codingRuntimeActionClassesForMode("governed-assist", undefined),
+      commandPolicy: codingRuntimeCommandPolicyForMode("governed-assist"),
+    });
+    let clock = runtimeContext().nowIso;
+    const expiresAt = "2026-07-12T10:00:00.000Z";
+    const authority = {
+      revalidateCapabilityForMutation: vi.fn(() => ({ ok: true as const, envelope })),
+      resolveCapabilityForDelegation: vi.fn(() => {
+        clock = expiresAt;
+        return { ok: true as const, envelope };
+      }),
+    };
+    const approvalProofVerifier = createCodingToolApprovalBridge();
+    const port = createCodingToolAuthorityPort(
+      authority,
+      () => ({ ...runtimeContext(), nowIso: clock }),
+      {
+        approvalProofVerifier,
+      },
+    );
+    const request = {
+      action: "verification",
+      actionId: "check-at-deadline",
+      idempotencyKey: "check-at-deadline",
+      verifierId: "test",
+    } as const;
+    const { runId } = runtimeContext();
+    const proof = {
+      approvalId: request.actionId,
+      approvalDigest: codingToolApprovalBindingDigest(runId, request),
+    };
+    const challenge = { runId, requestId: "check-approval", nowMs: Date.parse(clock) };
+    expect(
+      approvalProofVerifier.observePermission({
+        ...challenge,
+        action: request.action,
+        actionId: request.actionId,
+        idempotencyKey: request.idempotencyKey,
+        targetId: request.verifierId,
+        proof,
+        expiresAt,
+      }),
+    ).toBe(true);
+    expect(
+      approvalProofVerifier.activatePermission({
+        ...challenge,
+        expiresAtMs: Date.parse(expiresAt),
+        approvalAuthorityDigest: "c".repeat(64),
+      }),
+    ).toBe(true);
+    expect(port.admit("runtime-capability-secret", { ...request, approvalProof: proof })).toEqual({
+      ok: false,
+      reason: "action-not-authorized",
+    });
+    expect(authority.resolveCapabilityForDelegation).toHaveBeenCalledOnce();
+  });
+
   describe("search admission is read-class, exactly like read and discover (#3386 H1)", () => {
     const searchRequest = {
       action: "search" as const,
@@ -2056,8 +2186,7 @@ describe("CodingToolAuthorityPort", () => {
       const binding = {
         runId: context.runId,
         envelopeDigest: context.envelopeDigest,
-        workspaceId: liveFacts.binding.workspaceId,
-        workspaceRootDigest: liveFacts.binding.workspaceRootDigest,
+        ...projectedWorkspace(liveFacts.binding),
         expiresAt: context.authorityExpiresAt,
       };
       const usages: CodingWorkbenchRuntimeDelegationUsage[] = [];

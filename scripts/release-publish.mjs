@@ -43,12 +43,18 @@ import {
   readZipArchiveEntryNames,
   readZipArchiveUncompressedSize,
 } from "./lib/zip-archive.mjs";
+import {
+  changelogEntryForRelease,
+  changelogReleaseText,
+  publishedReleaseBodyFailure,
+} from "./lib/changelog-release.mjs";
 import { renderReleaseImpactNotes } from "./release-impact-notes.mjs";
 import { parseDotEnvTokenLine } from "./dotenv-token.mjs";
 import {
   normalizePortableSetupCompanion,
   portableSetupCompanionRecord,
 } from "./lib/portable-setup-companion.mjs";
+import { isStageAttemptOfRun } from "./lib/portable-stage-attempt.mjs";
 import { PORTABLE_EVALUATION_MANIFEST_ASSET_NAME } from "./lib/portable-evaluation-manifest.mjs";
 import { FIRST_CLASS_ARCHIVE_NAME, folderPackageUploads } from "./lib/folder-package-release.mjs";
 import {
@@ -76,6 +82,7 @@ import {
   stagedNpmRootArtifact,
 } from "./lib/customer-shape-evidence.mjs";
 import { readFound } from "./lib/github-api.mjs";
+import { namedReleaseBuild } from "./lib/release-prebuild.mjs";
 import { treeProvenReleaseJobs } from "./lib/release-tree-proof.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
@@ -291,6 +298,12 @@ const portableDownloadNames = portableDownloadAssetNames(
 
 function assertUploadedPortableSetComplete(releaseInfo) {
   const snapshot = githubReleaseSnapshot(releaseInfo);
+  const bodyFailure = publishedReleaseBodyFailure(
+    releaseInfo.tag,
+    snapshot.body,
+    releaseInfo.notes,
+  );
+  if (bodyFailure !== undefined) fail(bodyFailure);
   const failure = uploadedDownloadSetFailure(
     releaseInfo.tag,
     snapshot.assets,
@@ -298,17 +311,6 @@ function assertUploadedPortableSetComplete(releaseInfo) {
   );
   if (failure !== undefined) fail(failure);
   console.log(`release-publish: ${releaseInfo.tag} carries every portable download.`);
-}
-
-/**
- * Release notes advertise portable downloads exactly when the release is guaranteed to carry them.
- * For a stable `latest` release that guarantee is now unconditional: ensureStableLatestDownloads
- * fails the publish before npm learns the dist-tag unless all five downloads are present and
- * evidence-bound, so the notes can no longer point at downloads that do not exist — the failure
- * Codex raised on #3051. A prerelease never advertises them; it is not a promotion surface.
- */
-function portableReleasePromotionEnabled(rootManifest, options) {
-  return stableLatestRelease(rootManifest, options);
 }
 
 function normalizeRegistry(options) {
@@ -724,7 +726,50 @@ function requiredPortableQualification(rootManifest) {
   const failures = portableQualificationFailures(qualification, rootManifest, head);
   if (failures.length > 0)
     fail(`qualified portable run provenance is invalid:\n  - ${failures.join("\n  - ")}`);
-  return qualification;
+  return { ...qualification, prebuild: releasePrebuildReader(qualification) };
+}
+
+// ADR-0178 D10: the tag build may release the files the release pull request built on the identical
+// tree, after it verified their attestation. Their manifests name that build. The publisher binds
+// the named run itself, and asks only when a manifest names another build than the tag's.
+function releasePrebuildReader({ repository, sourceSha }) {
+  const answers = new Map();
+  return (runId) => {
+    if (!answers.has(runId)) {
+      const built = namedReleaseBuild({
+        runGh: retriedGh,
+        repository,
+        sha: sourceSha,
+        runId,
+      });
+      if (!built.found) console.log(`release-publish: no pull-request build: ${built.reason}.`);
+      answers.set(runId, built);
+    }
+    return answers.get(runId);
+  };
+}
+
+// One lost read must not refuse a publish whose files are sound.
+function retriedGh(args) {
+  let result = commandResult("gh", args, { env: githubEnvironment() });
+  for (let attempt = 1; attempt < 3 && result.status !== 0; attempt += 1) {
+    result = commandResult("gh", args, { env: githubEnvironment() });
+  }
+  return result;
+}
+
+/** The build a manifest must name: the tag's own, or the proven pull-request build. */
+function expectedBuild(manifest, qualification) {
+  const commitSha = manifest.release?.commitSha;
+  if (commitSha === qualification.sourceSha) return qualification;
+  const built = qualification.prebuild(manifest.provenance?.buildWorkflowRunId);
+  if (!built.found || commitSha !== built.commitSha) return qualification;
+  return {
+    ...qualification,
+    sourceSha: built.commitSha,
+    runId: built.runId,
+    runAttempt: built.runAttempt,
+  };
 }
 
 function portableQualificationFailures(qualification, rootManifest, head) {
@@ -798,7 +843,7 @@ function normalizePortableAssets(artifacts, baseDir, rootManifest, qualification
     if (byTarget.has(targetName)) failures.push(`duplicate portable platformTarget ${targetName}.`);
     byTarget.set(targetName, entry);
   }
-  return PORTABLE_RELEASE_TARGETS.flatMap((target) =>
+  const assets = PORTABLE_RELEASE_TARGETS.flatMap((target) =>
     normalizePortableTargetAsset(
       byTarget.get(target.platformTarget),
       target,
@@ -808,6 +853,19 @@ function normalizePortableAssets(artifacts, baseDir, rootManifest, qualification
       failures,
     ),
   );
+  if (qualification !== undefined) requireOneBuild(assets, failures);
+  return assets;
+}
+
+// One build is one commit and one run. Its targets may come from different attempts of that run:
+// "Re-run failed jobs" stages only what failed. Each attempt is judged per target.
+function requireOneBuild(assets, failures) {
+  const builds = new Set(
+    assets.map(({ manifest }) =>
+      [manifest.release?.commitSha, manifest.provenance?.buildWorkflowRunId].join(" "),
+    ),
+  );
+  if (builds.size > 1) failures.push("every portable target must come from one build.");
 }
 
 function normalizePortableTargetAsset(
@@ -830,17 +888,24 @@ function normalizePortableTargetAsset(
     failures,
     ...context,
   });
-  return [
-    portableAssetRecord(
-      target,
-      context.archivePath,
-      context.manifestPath,
-      context.manifest,
-      entry,
-      failures,
-      context.setupPath,
-    ),
-  ];
+  const record = portableAssetRecord(
+    target,
+    context.archivePath,
+    context.manifestPath,
+    context.manifest,
+    entry,
+    failures,
+    context.setupPath,
+  );
+  return [{ ...record, ...builtElsewhere(context.manifest, qualification) }];
+}
+
+// The published manifests of a pull-request build name its commit, not the checked-out tag.
+function builtElsewhere(manifest, qualification) {
+  const commitSha = manifest.release?.commitSha;
+  return qualification === undefined || commitSha === qualification.sourceSha
+    ? {}
+    : { builtCommitSha: commitSha };
 }
 
 function portableTargetAssetContext(entry, target, baseDir, failures) {
@@ -932,17 +997,22 @@ function validatePortableAssetFiles({
 
 function validateQualificationBinding(manifest, target, qualification, failures) {
   if (qualification === undefined) return;
+  const expected = expectedBuild(manifest, qualification);
   const checks = [
-    [manifest.release?.commitSha, qualification.sourceSha, "source SHA"],
-    [manifest.provenance?.sourceCommitSha, qualification.sourceSha, "provenance source SHA"],
-    [manifest.release?.releaseTag, qualification.tag, "release tag"],
-    [manifest.provenance?.buildWorkflowRunId, qualification.runId, "workflow run id"],
-    [manifest.provenance?.buildWorkflowAttempt, qualification.runAttempt, "workflow run attempt"],
+    [manifest.release?.commitSha, expected.sourceSha, "source SHA"],
+    [manifest.provenance?.sourceCommitSha, expected.sourceSha, "provenance source SHA"],
+    [manifest.release?.releaseTag, expected.tag, "release tag"],
+    [manifest.provenance?.buildWorkflowRunId, expected.runId, "workflow run id"],
   ];
   for (const [actual, expected, label] of checks) {
     if (actual !== expected) {
       failures.push(`${target.platformTarget}.${label} must match the downloaded workflow run.`);
     }
+  }
+  if (!isStageAttemptOfRun(manifest.provenance?.buildWorkflowAttempt, expected.runAttempt)) {
+    failures.push(
+      `${target.platformTarget}.workflow run attempt must be one of the downloaded workflow run.`,
+    );
   }
 }
 
@@ -1252,16 +1322,23 @@ function withPublishApprovalRequirement(enabled, callback) {
 
 function releaseNotes(rootManifest, options) {
   const catalog = readReleaseImpactCatalog();
+  // The catalog must still render: its validation and public-content check gate the release.
   const result = withPublishApprovalRequirement(!options.planOnly, () =>
-    renderReleaseImpactNotes(catalog, rootManifest, {
-      ...options,
-      portableReleasePromotion: portableReleasePromotionEnabled(rootManifest, options),
-    }),
+    renderReleaseImpactNotes(catalog, rootManifest, options),
   );
   if (!result.ok) {
     fail(`release-impact notes could not be generated:\n  - ${result.failures.join("\n  - ")}`);
   }
-  return result.notes;
+  // The GitHub Release carries the entry of this version in CHANGELOG.md of the checked-out commit,
+  // which `ensureReleaseTag` holds to the release tag (docs/release/release-policy.md, #4871).
+  const text = options.planOnly
+    ? changelogReleaseText(repoRoot, rootManifest.version)
+    : changelogEntryForRelease(
+        run("git", ["show", "HEAD:CHANGELOG.md"]).stdout,
+        rootManifest.version,
+      );
+  if (!text.ok) fail(text.failure);
+  return text.section;
 }
 
 function printReleaseNotesPreview(notes) {
@@ -1321,10 +1398,12 @@ function ensureGithubRelease(rootPackage, options, notes) {
   const prerelease = releaseIsPrerelease(rootPackage.version, options.tag);
   const latestArgs = options.tag === "latest" && !prerelease ? ["--latest"] : [];
   const prereleaseArgs = prerelease ? ["--prerelease"] : [];
-  const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets"]);
+  const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets,body"]);
 
   if (existing.status === 0) {
     refuseEvaluationOwnedRelease(existing, tag);
+    const failure = publishedReleaseBodyFailure(tag, jsonFromCommand(existing)?.body, notes);
+    if (failure !== undefined) fail(failure);
     console.log(`release-publish: GitHub release ${tag} exists; updating metadata.`);
     runGh([
       "release",
@@ -1334,8 +1413,6 @@ function ensureGithubRelease(rootPackage, options, notes) {
       repo,
       "--title",
       title,
-      "--notes",
-      notes,
       "--verify-tag",
       ...latestArgs,
       ...prereleaseArgs,
@@ -1365,6 +1442,27 @@ function ensureGithubRelease(rootPackage, options, notes) {
 // immutable release burns its tag name: v1.0.0 was lost to create-then-upload on 2026-09-14. A
 // portable release is therefore created as a draft, completed and verified, and only then published.
 // An already published release is never uploaded into again; it is verified or refused.
+// Without portable downloads the GitHub Release is written after npm. An existing release that the
+// run would refuse then has to stop it before anything is published, and so has one it cannot read.
+function assertPublishedReleaseBody(rootPackage, options, notes) {
+  if (options.skipGithubRelease || options.dryRun) return;
+  const tag = releaseTag(rootPackage.version);
+  const repo = githubRepository();
+  const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets,body"]);
+  if (existing.status !== 0) {
+    if (String(existing.stderr ?? "").includes("release not found")) return;
+    const reason = String(existing.stderr ?? "")
+      .trim()
+      .split("\n", 1)[0];
+    fail(
+      `could not read GitHub release ${tag} (gh exit ${String(existing.status)}: ${reason}), so the run stops before npm publish.`,
+    );
+  }
+  refuseEvaluationOwnedRelease(existing, tag);
+  const failure = publishedReleaseBodyFailure(tag, jsonFromCommand(existing)?.body, notes);
+  if (failure !== undefined) fail(failure);
+}
+
 function ensurePortableRelease(rootPackage, options, notes) {
   return openPortableRelease(portablePublisher(), {
     head: commandResult("git", ["rev-parse", "HEAD"]).stdout.trim(),
@@ -1581,7 +1679,12 @@ function githubReleaseSnapshot(releaseInfo) {
       Array.isArray(release.assets) &&
       canonicalReleaseInstant(release.created_at) !== undefined
     ) {
-      return { assets: release.assets, createdAt: release.created_at, id: release.id };
+      return {
+        assets: release.assets,
+        body: release.body,
+        createdAt: release.created_at,
+        id: release.id,
+      };
     }
   } catch {
     // Fall through to the fail-closed message below.
@@ -2031,7 +2134,8 @@ function readNpmTagBuild(coordinates) {
   const runPath = `${base}/runs/${String(coordinates.runId)}`;
   const workflowRun = readFound(npmQualificationGithub, runPath, "the npm qualification run");
   assertNpmQualificationRun(workflowRun, coordinates);
-  // The portable assets are bound to the attempt authorize named; the npm root must be too.
+  // Authorize named the run's current attempt. The npm root is judged against it; like a portable
+  // target it may stem from an earlier attempt of the same run.
   if (workflowRun.run_attempt !== Number(process.env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT)) {
     fail("the npm qualification run attempt is not the one the release authorized.");
   }
@@ -2566,7 +2670,6 @@ run("npm", ["run", options.planOnly ? "check:release-impact" : "check:release-im
   stdio: "inherit",
   env: releaseImpactEnv,
 });
-// Assets first: the notes may only advertise portable downloads this release actually carries.
 const portableAssets = loadPortableAssets(rootManifest, options);
 const folderPackages = loadFolderPackages(rootManifest, options, portableAssets);
 const githubReleaseNotes = releaseNotes(rootManifest, options);
@@ -2628,7 +2731,9 @@ try {
     uploadsAssets && portableUploadEnabled(options)
       ? ensurePortableRelease(rootPackage, options, githubReleaseNotes)
       : undefined;
-  if (releaseInfo !== undefined) {
+  if (releaseInfo === undefined) {
+    assertPublishedReleaseBody(rootPackage, options, githubReleaseNotes);
+  } else {
     publishPortableReleaseAssets(options, portableAssets, releaseInfo, folderPackages);
     assertUploadedPortableSetComplete(releaseInfo);
   }

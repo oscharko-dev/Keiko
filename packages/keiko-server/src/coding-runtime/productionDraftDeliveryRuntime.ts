@@ -1,3 +1,4 @@
+import { carryApprovalRequest } from "./approvalRequest.js";
 import { createHash, randomBytes } from "node:crypto";
 import type {
   CodingWorkbenchRuntimeEvent,
@@ -122,7 +123,7 @@ export function requestDraftDeliveryApproval(
       runId: proposal.record.binding.runId,
       occurredAt: proposal.record.recordedAt,
       kind: "permission-requested",
-      permissionRequest: {
+      permissionRequest: carryApprovalRequest(proposal.approvalBinding, {
         requestId: proposalId,
         kind: "delivery-substrate",
         actionClass: "delivery-substrate",
@@ -134,7 +135,7 @@ export function requestDraftDeliveryApproval(
         policyReason: "approval-required",
         ...(callId === undefined ? {} : { callId }),
         expiresAt: new Date(proposal.expiresAtMs).toISOString(),
-      },
+      }),
     },
     onEvent,
   );
@@ -161,8 +162,8 @@ function dispatchDraft(
   if (request.phase === "reconcile") return service.reconcile();
   if (request.phase === "propose")
     return request.intent === "push"
-      ? service.proposePush()
-      : service.proposePullRequest(request.title ?? "");
+      ? service.proposePush(signal)
+      : service.proposePullRequest(request.title ?? "", signal);
   return service.executeApproved(request.proposalId ?? "", guard.deliveryApproval, {
     check: guard.check,
     intent: request.intent,

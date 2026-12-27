@@ -14,6 +14,8 @@ export function isolateCodingHistory(store: UiStore, history: CodingHistoryStore
     codingHistory: history,
     findChatById: (id) => (ordinary(id) ? store.findChatById(id) : undefined),
     listMessages: (id, limit) => (ordinary(id) ? store.listMessages(id, limit) : []),
+    listMessagePage: (id, limit, beforeId) =>
+      ordinary(id) ? store.listMessagePage(id, limit, beforeId) : undefined,
     listMessagesPrefix: (id, limit) => (ordinary(id) ? store.listMessagesPrefix(id, limit) : []),
     listGatewayMessages: (id, current, limit) =>
       ordinary(id) ? store.listGatewayMessages(id, current, limit) : [],
@@ -86,8 +88,10 @@ function ordinaryContinuityAccess(
   | "writeChatContinuityCheckpoint"
   | "chatHistoryRevision"
   | "searchGatewayMessageUnits"
+  | "listCutQuestions"
 > {
   return {
+    listCutQuestions: (id, beforeId) => (ordinary(id) ? store.listCutQuestions(id, beforeId) : []),
     searchGatewayMessageUnits: (id, terms, visit) =>
       ordinary(id)
         ? store.searchGatewayMessageUnits(id, terms, visit)

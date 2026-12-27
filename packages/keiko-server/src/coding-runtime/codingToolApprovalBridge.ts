@@ -1,3 +1,8 @@
+import {
+  approvalRequestIsLive,
+  bindApprovalRequest,
+  carryApprovalRequest,
+} from "./approvalRequest.js";
 import type { DraftDeliveryService } from "../gitDelivery/draftDeliveryTypes.js";
 import { isDraftToolRequest } from "./codingRuntimeDeliveryIpc.js";
 import { isRuntimeGitSyncOperation, type RuntimeGitSyncOperation } from "./codingRuntimeGitIpc.js";
@@ -15,7 +20,10 @@ import type {
 
 const MAX_PENDING_RECORDS = 64;
 const MAX_APPROVED_RECORDS = 64;
-const MAX_BINDING_RECORDS = 64;
+// The replay memory of a run: every ask it has shown stays known until it expires, also once it was
+// decided. It grants nothing, so it takes none of the places above and is sized for a whole run's
+// tool calls, far past what a run can ask within one hour.
+const MAX_BINDING_RECORDS = 10_000;
 const MAX_DECLINED_RECORDS = 64;
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/u;
 
@@ -89,6 +97,7 @@ interface ApprovalBinding {
 }
 
 interface PendingApproval extends ApprovalBinding {
+  readonly redemptionKey: string;
   readonly requestId: string;
   readonly expiresAtMs: number;
   readonly planShown?: boolean | undefined;
@@ -104,6 +113,8 @@ interface ApprovedAction extends ApprovalBinding {
 
 export interface CodingToolApprovalObservation extends ApprovalBinding {
   readonly requestId: string;
+  readonly packageDir?: string | undefined;
+  readonly requestingSignal?: AbortSignal | undefined;
   readonly expiresAt: string;
   readonly nowMs: number;
   /** The ask showed the person command lines; its approval is then bound to `planDigest`. */
@@ -175,6 +186,8 @@ export interface CodingToolApprovalBridge extends CodingToolApprovalProofVerifie
   readonly declineProposal?: (runId: string, proposalId: string) => void;
   /** Ends that run's wait for that id like a decline, without recording a person's "no". */
   readonly refuseProposal?: (runId: string, proposalId: string) => void;
+  /** Ends a tool ask that will not be approved. It keeps its place in the replay memory only. */
+  readonly forgetPermission?: (runId: string, requestId: string) => void;
   readonly observePermission: (input: CodingToolApprovalObservation) => boolean;
   readonly activatePermission: (input: CodingToolApprovalActivation) => boolean;
   readonly invalidateRun: (runId: string) => void;
@@ -247,6 +260,9 @@ export function createCodingToolApprovalBridge(
     },
     refuseProposal: (runId, proposalId): void => {
       recordDecline(refused, runId, proposalId);
+    },
+    forgetPermission: (runId, requestId): void => {
+      pending.delete(permissionKey(runId, requestId));
     },
     proposalDeclined: (runId, proposalId): boolean =>
       declined.has(permissionKey(runId, proposalId)),
@@ -323,6 +339,16 @@ export function commitClaim(request: CommitToolRequest): GitDeliveryApprovalClai
     : { schemaVersion: "1", approvalId: proof.approvalId, approvalToken: proof.approvalDigest };
 }
 
+function validObservation(input: CodingToolApprovalObservation, expiresAtMs: number): boolean {
+  return (
+    Number.isFinite(expiresAtMs) &&
+    expiresAtMs > input.nowMs &&
+    input.proof.approvalId === input.actionId &&
+    validBinding(input) &&
+    input.proof.approvalDigest === bindingDigest(input)
+  );
+}
+
 function observePermission(
   pending: Map<string, PendingApproval>,
   approved: Map<string, ApprovedAction>,
@@ -331,15 +357,7 @@ function observePermission(
 ): boolean {
   prune(pending, approved, bindings, input.nowMs);
   const expiresAtMs = Date.parse(input.expiresAt);
-  if (
-    !Number.isFinite(expiresAtMs) ||
-    expiresAtMs <= input.nowMs ||
-    input.proof.approvalId !== input.actionId ||
-    !validBinding(input) ||
-    input.proof.approvalDigest !== bindingDigest(input)
-  ) {
-    return false;
-  }
+  if (!validObservation(input, expiresAtMs)) return false;
   const key = permissionKey(input.runId, input.requestId);
   const exactBindingKey = bindingKey(input);
   if (
@@ -350,7 +368,13 @@ function observePermission(
   ) {
     return false;
   }
-  pending.set(key, { ...input, expiresAtMs });
+  // One wire approval per call. Bind the package privately even when no commands were shown.
+  const { packageDir, requestingSignal, ...binding } = input;
+  const redemptionKey = packageBindingKey(exactBindingKey, packageDir);
+  const record = { ...binding, expiresAtMs, redemptionKey };
+  if (requestingSignal !== undefined) bindApprovalRequest(record, requestingSignal);
+  if (!approvalRequestIsLive(record, expiresAtMs, input.nowMs)) return false;
+  pending.set(key, record);
   bindings.set(exactBindingKey, expiresAtMs);
   return true;
 }
@@ -371,14 +395,17 @@ function activatePermission(
   ) {
     return false;
   }
-  const approvedKey = bindingKey(requested);
+  const approvedKey = requested.redemptionKey;
   if (approved.has(approvedKey) || approved.size >= MAX_APPROVED_RECORDS) return false;
   pending.delete(key);
-  approved.set(approvedKey, {
-    ...requested,
-    expiresAtMs: Math.min(requested.expiresAtMs, input.expiresAtMs),
-    approvalAuthorityDigest: input.approvalAuthorityDigest,
-  });
+  approved.set(
+    approvedKey,
+    carryApprovalRequest(requested, {
+      ...requested,
+      expiresAtMs: Math.min(requested.expiresAtMs, input.expiresAtMs),
+      approvalAuthorityDigest: input.approvalAuthorityDigest,
+    }),
+  );
   return true;
 }
 
@@ -395,7 +422,11 @@ function consumeApprovedAction(
   const key = requestBindingKey(input.runId, input.request);
   // A digest an earlier spent approval left behind belongs to that approval, never to this one.
   consumedPlans.delete(key);
-  if (!carryPlan(approved.get(key), consumedPlans, key)) return false;
+  const record = approved.get(key);
+  if (record === undefined || !carryPlan(record, consumedPlans, key)) return false;
+  // Redemption already checked the card deadline. The exact requesting call can still be
+  // cancelled, so its signal follows the authorized invocation through its effects and result.
+  carryApprovalRequest(record, input.request);
   approved.delete(key);
   return true;
 }
@@ -549,7 +580,13 @@ function bindingKey(input: ApprovalBinding): string {
 }
 
 function requestBindingKey(runId: string, request: ApprovableToolRequest): string {
-  return `${runId}\u0000${codingToolApprovalBindingDigest(runId, request)}`;
+  const key = `${runId}\u0000${codingToolApprovalBindingDigest(runId, request)}`;
+  return request.action === "verification" ? packageBindingKey(key, request.packageDir) : key;
+}
+
+function packageBindingKey(key: string, packageDir: string | undefined): string {
+  if (packageDir === undefined || packageDir === "") return key;
+  return `${key}\u0000${createHash("sha256").update(packageDir, "utf8").digest("hex")}`;
 }
 
 function safeDigestEqual(left: string, right: string): boolean {
@@ -565,7 +602,7 @@ function prune(
   nowMs: number,
 ): void {
   for (const [key, record] of pending) {
-    if (record.expiresAtMs <= nowMs) pending.delete(key);
+    if (!approvalRequestIsLive(record, record.expiresAtMs, nowMs)) pending.delete(key);
   }
   pruneApproved(approved, nowMs);
   for (const [key, expiresAtMs] of bindings) {
@@ -575,7 +612,7 @@ function prune(
 
 function pruneApproved(approved: Map<string, ApprovedAction>, nowMs: number): void {
   for (const [key, record] of approved) {
-    if (record.expiresAtMs <= nowMs) approved.delete(key);
+    if (!approvalRequestIsLive(record, record.expiresAtMs, nowMs)) approved.delete(key);
   }
 }
 

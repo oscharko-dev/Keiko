@@ -14,9 +14,10 @@ import type {
 import { DEFAULT_DOCUMENTATION_MANUAL_SCOPE_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/html-manual-source";
 import { sealedLocalPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { validateManualRefreshChangeSummary } from "@oscharko-dev/keiko-contracts/runtime/html-manual-refresh";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createCapsule, updateCapsuleDetails } from "./capsule-lifecycle.js";
+import { capsuleCanAnswer } from "./capsule-answerability.js";
+import { createCapsule, getCapsule, updateCapsuleDetails } from "./capsule-lifecycle.js";
 import { createInMemoryManualFetcher, type InMemoryManualPage } from "./crawl/index.js";
 import { listPersistedDocumentsForSource } from "./discovery/persist.js";
 import { createHtmlManualPod, type CreateHtmlManualPodDeps } from "./manual-pod.js";
@@ -115,6 +116,118 @@ async function createBasePod(
 }
 
 describe("refreshHtmlManualPod", () => {
+  it.each(["failed", "cancelled", "partial", "succeeded"] as const)(
+    "records only indexed pages as current after a %s first pass",
+    async (outcome) => {
+      const controller = new AbortController();
+      const deps = createDeps(baseManual());
+      await createHtmlManualPod(
+        {
+          ...deps,
+          signal: controller.signal,
+          onIndexEvent: (event): void => {
+            if (event.kind === "document-chunked" && outcome === "cancelled") controller.abort();
+          },
+          embeddingAdapter: {
+            ...deps.embeddingAdapter,
+            request: async (req): ReturnType<typeof deps.embeddingAdapter.request> =>
+              outcome === "failed" || (outcome === "partial" && req.input.includes("Guide content"))
+                ? { ok: false, kind: "invalid-response" }
+                : deps.embeddingAdapter.request(req),
+          },
+        },
+        source(),
+      );
+      const current = [...readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID).keys()];
+      const expected = { failed: 0, cancelled: 0, partial: 2, succeeded: 3 };
+      expect(current).toHaveLength(expected[outcome]);
+      expect(current.includes("guide.html")).toBe(outcome === "succeeded");
+    },
+  );
+
+  it("starts a refresh only after the pod's first pass has recorded its pages", async () => {
+    const changed = baseManual();
+    changed.set(GUIDE, manualPage("Guide revised", ["/"]));
+    let pending: ReturnType<typeof refreshHtmlManualPod> | undefined;
+    await createHtmlManualPod(
+      {
+        ...createDeps(baseManual()),
+        onIndexEvent: (event): void => {
+          if (event.kind === "job-started") pending = refreshHtmlManualPod(refreshDeps(changed));
+        },
+      },
+      source(),
+    );
+    const refreshed = await pending;
+    expect(refreshed?.changeSummary.counts).toMatchObject({ addedPages: 0, changedPages: 1 });
+  });
+
+  it("logs a refresh's wait under the caller's id", async () => {
+    await createBasePod();
+    const ids: (string | undefined)[] = [];
+    await Promise.all([
+      refreshHtmlManualPod(refreshDeps(baseManual())),
+      refreshHtmlManualPod(
+        refreshDeps(baseManual(), {
+          correlationId: "manual-job-1",
+          logSink: {
+            write: (event): void => {
+              if (event.op === "indexing.source.refresh-turn") ids.push(event.correlationId);
+            },
+          },
+        }),
+      ),
+    ]);
+
+    expect(ids).toStrictEqual(["manual-job-1", "manual-job-1"]);
+  });
+
+  it("keeps the newer crawl when an older refresh was still crawling", async () => {
+    await createBasePod();
+    const stale = baseManual();
+    stale.set(GUIDE, manualPage("Stale guide", ["/"]));
+    const current = baseManual();
+    current.set(GUIDE, manualPage("Current guide", ["/"]));
+    let report = (): void => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      report = resolve;
+    });
+    const staleFetcher = createInMemoryManualFetcher(stale);
+    let newer: ReturnType<typeof refreshHtmlManualPod> | undefined;
+
+    await refreshHtmlManualPod(
+      refreshDeps(stale, {
+        idSource: () => "older-crawl",
+        fetcher: {
+          ...staleFetcher,
+          fetchManualPage: async (...args): ReturnType<typeof staleFetcher.fetchManualPage> => {
+            if (newer === undefined) {
+              newer = refreshHtmlManualPod(
+                refreshDeps(current, {
+                  idSource: () => "newer-crawl",
+                  logSink: {
+                    write: (event): void => {
+                      if (event.op === "indexing.source.refresh-turn") report();
+                    },
+                  },
+                }),
+              );
+              await Promise.race([newer, waiting]);
+            }
+            return staleFetcher.fetchManualPage(...args);
+          },
+        },
+      }),
+    );
+    await newer;
+
+    expect(readHtmlManualSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastCrawlRunId).toBe(
+      "newer-crawl",
+    );
+    const again = await refreshHtmlManualPod(refreshDeps(current));
+    expect(again.changeSummary.outcome).toBe("unchanged");
+  });
+
   it("reports an unchanged manual as unchanged and preserves the ready pod", async () => {
     await createBasePod();
     const result = await refreshHtmlManualPod(refreshDeps(baseManual()));
@@ -134,8 +247,22 @@ describe("refreshHtmlManualPod", () => {
     await createBasePod();
     const mutated = baseManual();
     mutated.set(GUIDE, manualPage("Guide Revised Second Edition", ["/"]));
+    // Whether the pod answers meanwhile depends on the model a question is asked with.
+    const searchModel = vi.fn(() => ({ modelId: "another", provider: "p" }));
+    const answered: boolean[] = [];
 
-    const result = await refreshHtmlManualPod(refreshDeps(mutated));
+    const result = await refreshHtmlManualPod(
+      refreshDeps(mutated, {
+        searchModel,
+        onIndexEvent: (event) => {
+          const pod = getCapsule(store, CAPSULE_ID);
+          if (pod === undefined || event.kind !== "document-discovered") return;
+          answered.push(capsuleCanAnswer(store, pod));
+        },
+      }),
+    );
+    expect(searchModel).toHaveBeenCalled();
+    expect(new Set(answered)).toEqual(new Set([false]));
 
     expect(result.changeSummary.counts.changedPages).toBe(1);
     expect(result.changeSummary.counts.addedPages).toBe(0);
@@ -363,12 +490,9 @@ describe("refreshHtmlManualPod", () => {
 
   it("does not prune a page that disappeared upstream when another page in the same refresh fails to re-embed", async () => {
     // Regression for the post-merge epic-integration finding
-    // "refresh-partial-failure-destroys-content-behind-misleading-guidance" (compound-failure half):
-    // indexing/orchestrator.ts's finalizeSourceRun previously pruned documents no longer in the new
-    // crawl's page set unconditionally, even when another document in the same run failed to
-    // re-embed. Reference genuinely disappears upstream while Guide fails to re-embed in the same
-    // refresh; Reference's document must survive since this run's discovered-path set cannot be
-    // trusted as a complete picture of the source when part of the run failed.
+    // "refresh-partial-failure-destroys-content-behind-misleading-guidance" (compound-failure half).
+    // A crawl cannot tell a page that is gone from one it could not fetch, so Reference must survive
+    // a refresh in which Guide fails to re-embed (`retainUndiscoveredOnFailure`).
     await createBasePod();
     const mutated = baseManual();
     mutated.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));

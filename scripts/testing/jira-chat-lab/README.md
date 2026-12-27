@@ -154,6 +154,22 @@ ledger state must have verification references. Run the governor's headroom chec
 before heavy setup, builds, tests and qualification. Use separate session
 directories and release-bound images; never reuse another operator's lab.
 
+## Report figures of a project lead, model-free
+
+`report-figures.mjs <private-session>` seeds two synthetic projects with known contents
+(`report-figures-plan.mjs`): a small one with epics, sub-tasks, missing estimates, three real
+sprints, a removed, an added and a reopened ticket and an estimate raised after a sprint closed, and
+one with 3,000 tickets. It then runs `jira.report` through the product's own connection, authority
+and tool dispatch and compares open person days, work per assignee and per epic, the number of
+tickets with deviations (missing acceptance criteria) and the sprint history with the figures derived
+from the plan alone. It exits nonzero on any difference and writes `report-figures-result.json` into
+the private session. A seed that fails midway leaves its projects without a receipt; delete them in
+Jira, or take a fresh session, before running it again.
+
+The pinned image digests in `compose.yaml` are the arm64 builds. On an amd64 host, start the lab
+with a compose override that pins the amd64 digests of the same releases, and initialise the session
+with the amd64 digest of the Jira image.
+
 ## Connect the existing local lab
 
 For ordinary local development, the lab needs a running, licensed Jira, the basic seed

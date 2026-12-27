@@ -15,7 +15,7 @@ export const TREE_PROVEN_RELEASE_JOBS = Object.freeze([
   Object.freeze({
     output: "customer-shape",
     releaseJob: "Qualify staged Coding Workbench on customer shape",
-    pullRequestCheck: "Qualify staged Coding Workbench on macOS 15",
+    pullRequestCheck: "Qualify staged Coding Workbench on macOS 26",
     workflowPath: ".github/workflows/coding-workbench-customer-shape.yml",
   }),
   Object.freeze({

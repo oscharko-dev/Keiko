@@ -93,6 +93,54 @@ it("marks a root Git answers as not a repository as an ordinary folder", async (
   await waitFor(() => expect(result.current.ordinaryFolder).toBe(true));
 });
 
+it("keeps calling it an ordinary folder while the same root is read again", async () => {
+  listBranches.mockResolvedValueOnce({ available: false, state: "unavailable", branches: [] });
+  const { result } = renderHook(useRepositoryBranchState, { initialProps: "/plain-folder" });
+  await waitFor(() => expect(result.current.ordinaryFolder).toBe(true));
+  listBranches.mockReturnValue(new Promise(() => undefined));
+  act(() => void result.current.refresh());
+  expect(result.current).toMatchObject({ loading: true, ordinaryFolder: true });
+});
+
+// #4931: Git names these roots as repositories, or as nothing it can say. Called ordinary folders,
+// they were bound in place, and the server refused the bind with a sentence about branches.
+it.each([
+  ["unsafe-repository", "unsafe-repository"],
+  ["git-error", "git-unreadable"],
+  ["timeout", "git-unreadable"],
+  ["repository-root-outside-root", "git-unreadable"],
+  ["unknown", "git-unreadable"],
+] as const)(
+  "never calls a root Git answers with %s an ordinary folder",
+  async (reason, refusal) => {
+    listBranches.mockResolvedValue({
+      available: false,
+      state: "unavailable",
+      reason,
+      branches: [],
+    });
+    const { result } = renderHook(useRepositoryBranchState, { initialProps: "/root" });
+    await waitFor(() => expect(result.current.gitRefusal).toBe(refusal));
+    expect(result.current.ordinaryFolder).toBe(false);
+  },
+);
+
+it.each(["not-a-repository", "git-missing"])(
+  "works in a folder answered with %s",
+  async (reason) => {
+    listBranches.mockResolvedValue({
+      available: false,
+      state: "unavailable",
+      reason,
+      branches: [],
+    });
+    const { result } = renderHook(useRepositoryBranchState, { initialProps: "/plain-folder" });
+    await waitFor(() => expect(result.current.ordinaryFolder).toBe(true));
+    expect(result.current.gitRefusal).toBeUndefined();
+    expect(result.current.gitMissing).toBe(reason === "git-missing");
+  },
+);
+
 it.each(["rejected", "refused", "repository"] as const)(
   "never calls a %s read an ordinary folder",
   async (kind) => {

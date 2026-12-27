@@ -4,7 +4,6 @@ import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/dia
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
 import { genericDescriptionArtifact } from "../app/components/desktop/widgets/coding-workbench/_workbenchDescriptionStatusTestSupport";
 import {
-  acknowledgeCodingWorkbenchRuntimeRecovery,
   answerCodingWorkbenchRuntimeQuestion,
   codingWorkbenchFailureStatus,
   codingWorkbenchRuntimeActionError,
@@ -18,6 +17,7 @@ import {
   newCodingWorkbenchRuntimeRequestId,
   parseCodingWorkbenchRuntimeEvent,
   retryCodingWorkbenchRuntime,
+  revertCodingWorkbenchRuntime,
   resumeCodingWorkbenchRuntime,
   startCodingWorkbenchRuntime,
   stopCodingWorkbenchRuntime,
@@ -487,6 +487,74 @@ describe("Coding Workbench runtime API", () => {
   });
 
   it.each([
+    ["ACTIVE_RUN_CONFLICT", "runtime-slot-held", "runtime-slot-held"],
+    ["ACTIVE_RUN_CONFLICT", "unknown", undefined],
+    ["ACTIVE_RUN_CONFLICT", ["run-starting"], undefined],
+    ["MODEL_UNAVAILABLE", "run-starting", undefined],
+  ] as const)(
+    "keeps only a known cause for a refused Retry (%s, %s)",
+    async (reason, sent, kept) => {
+      const code = `CODING_RUNTIME_${reason}`;
+      const response = jsonResponse({ error: { code, message: "Refused" }, slotHold: sent }, 409);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+      const failed = await retryCodingWorkbenchRuntime("previous-run", {
+        requestId: "retry-held",
+        taskIntent: "retry the task",
+        requestedMode: "supervised-coding",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      }).catch(codingWorkbenchRuntimeApiError);
+      expect(failed).toMatchObject({ code });
+      if (kept === undefined) expect(failed).not.toHaveProperty("slotHold");
+      else expect(failed).toMatchObject({ slotHold: kept });
+    },
+  );
+
+  it.each([
+    ["files-changed", "files-changed"],
+    ["not-possible", "not-possible"],
+    ["a-file-path", undefined],
+  ] as const)("keeps only a known reason for a refused undo (%s)", async (sent, kept) => {
+    const code = "CODING_RUNTIME_INVALID_INTENT";
+    const response = jsonResponse(
+      { error: { code, message: "Refused" }, revertRefusalReason: sent },
+      400,
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const failed = await revertCodingWorkbenchRuntime("run-1", {
+      requestId: "revert-refused",
+      expectedRevision: 1,
+      action: "undo",
+    }).catch(codingWorkbenchRuntimeApiError);
+    expect(failed).toMatchObject({ code });
+    if (kept === undefined) expect(failed).not.toHaveProperty("revertRefusalReason");
+    else expect(failed).toMatchObject({ revertRefusalReason: kept });
+  });
+
+  it.each([
+    ["UNPROTECTED_CHOICE_REQUIRED", "blocked", "blocked"],
+    ["UNPROTECTED_CHOICE_REQUIRED", "unanswered", "unanswered"],
+    ["UNPROTECTED_CHOICE_REQUIRED", "allowed", undefined],
+    ["UNPROTECTED_CHOICE_REQUIRED", ["blocked"], undefined],
+    ["ACTIVE_RUN_CONFLICT", "blocked", undefined],
+  ] as const)("asks only for a known reason (%s, %s)", async (reason, sent, kept) => {
+    const code = `CODING_RUNTIME_${reason}`;
+    const response = jsonResponse(
+      { error: { code, message: "Refused" }, unprotectedReason: sent },
+      409,
+    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const failed = await retryCodingWorkbenchRuntime("previous-run", {
+      requestId: "retry-asked",
+      taskIntent: "retry the task",
+      requestedMode: "supervised-coding",
+      expectedWorkspace: { root: EXPECTED_ROOT },
+    }).catch(codingWorkbenchRuntimeApiError);
+    expect(failed).toMatchObject({ code });
+    if (kept === undefined) expect(failed).not.toHaveProperty("unprotectedReason");
+    else expect(failed).toMatchObject({ unprotectedReason: kept });
+  });
+
+  it.each([
     ["requestedMode", "requestedMode"],
     ["mcpServers", undefined],
     [42, undefined],
@@ -547,6 +615,13 @@ describe("Coding Workbench runtime API", () => {
         cache: "no-store",
         headers: expect.objectContaining({ Accept: "application/json" }),
       }),
+    );
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(readiness));
+    await getCodingWorkbenchRuntimeReadiness("supervised-coding", undefined, true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding&opened=1",
+      expect.anything(),
     );
 
     fetchMock.mockResolvedValueOnce(
@@ -818,15 +893,6 @@ describe("Coding Workbench runtime API endpoints", () => {
     });
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/coding-workbench/runtime/runs/run-1/retry",
-      expect.objectContaining({ method: "POST" }),
-    );
-
-    await acknowledgeCodingWorkbenchRuntimeRecovery("run-1", {
-      requestId: "run-1",
-      acknowledged: true,
-    });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/coding-workbench/runtime/runs/run-1/recovery-ack",
       expect.objectContaining({ method: "POST" }),
     );
   });

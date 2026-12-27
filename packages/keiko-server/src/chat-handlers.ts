@@ -1,4 +1,5 @@
 import { contextWithMessageSurface, requestMemorySurface } from "./memory-source-surface.js";
+import { withCutNotes } from "./chat-cut-answers.js";
 import { githubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import { browserChatMessages } from "./chat-message-projection.js";
@@ -40,7 +41,7 @@ import {
   renderStandingProfileBlock,
 } from "./conversation-prompt.js";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
-import { CancelledError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { CancelledError, TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { hasGroundingScope, hasMixedJiraGroundingScope } from "./chat-grounding.js";
 import { runMixedGroundedChat } from "./grounded-qa.js";
 import {
@@ -71,6 +72,7 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type {
   ConversationDocumentContextWire,
+  ConversationDocumentDeliveryWire,
   CodingWorkbenchMode,
   DiscussionMode,
   ChatMessageContentPart,
@@ -80,11 +82,6 @@ import {
   isCodingWorkbenchMode,
   resolveEffectiveCodingWorkbenchMode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
-import {
-  conversationDefaultRank,
-  electConversationDefault,
-  preferredConversationModelOrder,
-} from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import {
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
@@ -101,6 +98,8 @@ import {
   CONVERSATION_IMAGE_DELIVERY_INTENT,
   classifyAttachmentMime,
   normalizeAttachmentMime,
+  chatCutAnswerFingerprint,
+  type ChatCutAnswerReason,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   MemoryAuditEvent,
@@ -174,8 +173,6 @@ import {
   currentAuditRedactString,
   currentConversationReady,
   currentConversationReadinessObservation,
-  currentConversationReadinessPresentation,
-  preferActivatedModels,
   currentContextProfileForModel,
   currentGatewayConfig,
   currentRedactionSecrets,
@@ -253,7 +250,8 @@ import {
   refusedMemoryStatement,
 } from "./memory-turn-enablement.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
-import { rememberChatModelChoice, savedChatModelChoice } from "./model-choice-handlers.js";
+import { defaultChatModelId } from "./chat-default-model.js";
+import { chatModelPicks, rememberChatModelChoice } from "./model-choice-handlers.js";
 import {
   logChatCreationOpenedEvent,
   logChatCreationRejectionEvent,
@@ -281,7 +279,7 @@ import {
 } from "./diagnostics-log.js";
 import { emitGatewayErrorDiagnostic } from "./gateway-error-diagnostic.js";
 import {
-  assertFinishedAssistantAnswer,
+  assistantAnswerCut,
   assertUsableAssistantContent,
   isLegacyEmptyAssistantPlaceholder,
 } from "./assistant-response.js";
@@ -322,11 +320,14 @@ import {
   withGatewayConversationImages,
   type GatewayConversationMessage,
 } from "./conversation-gateway.js";
-import {
-  beginAppSessionOperation,
-  resolveAppSessionReadAuthority,
-} from "./coding-app-session/appSessionReadAuthority.js";
+import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
 import { ConversationAttachmentStoreError } from "./conversation-attachment-store.js";
+import {
+  chatAttachmentAuthority,
+  recordAskedTurnImages,
+  regeneratedTurnAttachments,
+  retainDeliveredTurnImages,
+} from "./chat-turn-images.js";
 import { JIRA_POD_REFUSALS, JiraPodRefusalFault } from "./chat-jira-pod-refusal.js";
 export {
   MAX_CONTEXT_MESSAGES,
@@ -336,7 +337,6 @@ export {
 export type { GatewayConversationMessage } from "./conversation-gateway.js";
 export type { GatewayPromptAssembly } from "./chat-prompt-budget.js";
 
-const DEFAULT_CHAT_MODEL = "example-chat-model";
 const CHAT_HISTORY_READ_LIMIT = MAX_CONTEXT_MESSAGES * 2;
 const CHAT_SIDEBAR_LIST_LIMIT = 100;
 const DEFAULT_CHAT_TITLE = "New chat";
@@ -399,53 +399,6 @@ function asParsedOrRouteResult<T>(value: T | RouteResult): T | RouteResult {
 
 function chatCapability(deps: UiHandlerDeps, modelId: string): ModelCapability | undefined {
   return resolvedModelCapability(deps, modelId);
-}
-
-function defaultChatModelId(deps: UiHandlerDeps, correlationId: string | undefined): string {
-  const config = currentGatewayConfig(deps);
-  if (config === undefined) {
-    return DEFAULT_CHAT_MODEL;
-  }
-  // Rank-ordered (keiko-contracts conversationDefaultRank): mode-declared chat models first,
-  // mode-less special-purpose ids (the customer's first-listed OCR model) last — so neither a
-  // fresh generation nor a warm-probed OCR model can capture the default while a better
-  // candidate exists. Stable: configured order still breaks ties within a tier.
-  const chatModels = preferredConversationModelOrder(
-    listConfiguredCapabilities(config).filter((model) => model.kind === "chat"),
-  );
-  const conversationReady = (model: ModelCapability): boolean =>
-    currentConversationReady(deps, model.id);
-  const readinessObservation = (model: ModelCapability): boolean | undefined =>
-    currentConversationReadinessPresentation(deps, model.id);
-  // Readiness breaks ties within the best rank tier. Opening a local chat can keep a
-  // configured model while its readiness is unknown; inference checks readiness separately.
-  const elected =
-    chatModels.find((model) => model.id === DEFAULT_CHAT_MODEL && conversationReady(model)) ??
-    electConversationDefault(preferActivatedModels(deps, chatModels), readinessObservation);
-  const saved = savedChatModelChoice(deps, correlationId ?? UNKNOWN_CORRELATION_ID);
-  return (
-    (rememberedChatModel(chatModels, saved, elected, conversationReady) ?? elected)?.id ??
-    DEFAULT_CHAT_MODEL
-  );
-}
-
-/**
- * #4849: the chat model the person chose last starts the new Chat while it is still ready —
- * but never from a worse conversation-default rank tier than the elected default, so a
- * remembered special-purpose (OCR) model cannot capture the default of a general chat.
- */
-function rememberedChatModel(
-  chatModels: readonly ModelCapability[],
-  saved: string | undefined,
-  elected: ModelCapability | undefined,
-  conversationReady: (model: ModelCapability) => boolean,
-): ModelCapability | undefined {
-  const chosen = chatModels.find((model) => model.id === saved && conversationReady(model));
-  if (chosen === undefined) return undefined;
-  if (elected !== undefined && conversationDefaultRank(chosen) > conversationDefaultRank(elected)) {
-    return undefined;
-  }
-  return chosen;
 }
 
 function explicitChatModelId(body: Record<string, unknown>): string | undefined {
@@ -598,7 +551,8 @@ function gatewayErrorStatus(error: GatewayError): number {
   // breaker's own retryable=false signals internal auto-recovery, not that the client
   // should treat the outage as permanent, so it must not fall through to 502.
   if (error.code === "GATEWAY_CIRCUIT_OPEN") return 503;
-  if (error.retryable) return 503;
+  // A time limit that ran out, the caller's own included, is no answer from the provider.
+  if (error.retryable || error instanceof TimeoutError) return 503;
   return 502;
 }
 
@@ -671,7 +625,10 @@ export function desktopChatErrorResult(
   if (error instanceof ConversationAttachmentStoreError) {
     return {
       status: 409,
-      body: errorBody("INVALID_REQUEST", "Conversation image delivery was refused."),
+      body: errorBody(
+        "CONVERSATION_IMAGE_UNAVAILABLE",
+        "Keiko keeps an attached image for a short time only, and this one is no longer available. Attach it again and ask once more.",
+      ),
     };
   }
   if (error instanceof GatewayError) {
@@ -714,9 +671,13 @@ export type SendDesktopChatRequest = Omit<
         readonly revalidate: () => boolean;
       }
     | undefined;
+  /** How many model picks the person had made when the turn was sent (`chatModelPicks`). */
+  readonly modelPicksAtSend?: number | undefined;
 };
 
 interface RegenerateDesktopChatRequest {
+  readonly attachmentAuthority: SendDesktopChatRequest["attachmentAuthority"];
+  readonly modelPicksAtSend: number;
   readonly turnModelOnly: boolean;
   readonly chatId: string;
   readonly projectPath: string;
@@ -847,16 +808,26 @@ function parseAttachmentEntry(value: unknown): ConversationAttachment | undefine
   const sizeBytes = value.sizeBytes;
   if (!validAttachmentSize(sizeBytes)) return undefined;
   const id = contentFreeAttachmentId(value.id);
-  const attachmentRef = pickString(value, "attachmentRef");
-  const sha256 = pickString(value, "sha256");
   return {
     kind,
     mimeType,
     sizeBytes,
     ...(id === undefined ? {} : { id }),
-    ...(attachmentRef === undefined ? {} : { attachmentRef }),
-    ...(sha256 === undefined ? {} : { sha256 }),
+    ...pickedStrings(value, ["attachmentRef", "sha256", "name"]),
   };
+}
+
+/** The named fields that hold a string; every other one stays absent. */
+function pickedStrings<Key extends string>(
+  value: Record<string, unknown>,
+  keys: readonly Key[],
+): Partial<Record<Key, string>> {
+  const picked: Partial<Record<Key, string>> = {};
+  for (const key of keys) {
+    const text = pickString(value, key);
+    if (text !== undefined) picked[key] = text;
+  }
+  return picked;
 }
 
 // Check the original arrays before parsing any prefix. A successful turn consumes every
@@ -1033,6 +1004,8 @@ function parseDiscussionMode(value: unknown): DiscussionMode | undefined {
 function regenerateRequestFromBody(
   body: Record<string, unknown>,
   ctx: RouteContext,
+  deps: UiHandlerDeps,
+  modelPicksAtSend: number,
 ): RegenerateDesktopChatRequest | RouteResult {
   const chatId = typeof body.chatId === "string" ? body.chatId : "";
   const projectPath = typeof body.projectPath === "string" ? body.projectPath : "";
@@ -1050,6 +1023,8 @@ function regenerateRequestFromBody(
     chatId,
     projectPath,
     assistantMessageId,
+    attachmentAuthority: chatAttachmentAuthority(deps, ctx.req),
+    modelPicksAtSend,
     turnModelOnly: turnModelOnly(ctx),
     modelId: typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined,
     memory,
@@ -1274,7 +1249,25 @@ export function inspectDesktopChatTurn(
   };
 }
 
+/** The question is kept with all it carried, so a turn that fails later still shows its pictures. */
 export function admitDesktopChatTurn(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatSend,
+  correlationId: string | undefined,
+): DesktopChatTurnAdmission {
+  const admission = admitQuestion(deps, prepared);
+  if (admission.kind !== "admitted") return admission;
+  try {
+    recordAskedTurnImages(deps, prepared.request, admission.userMessage.id, correlationId);
+  } catch (error) {
+    // Nothing was asked yet: the turn settles, so sending again is not refused as still running.
+    settleRejectedDesktopChatTurn(deps, prepared, admission);
+    throw error;
+  }
+  return admission;
+}
+
+function admitQuestion(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
 ): DesktopChatTurnAdmission {
@@ -1423,6 +1416,19 @@ export function settlePromptPreparationRejection(
     settleRejectedDesktopChatTurn(deps, prepared, admitted);
   }
   return true;
+}
+
+/** The committed answer of a turn: named as unfinished first, when it is. */
+export function createKeptAssistantMessage(
+  deps: UiHandlerDeps,
+  request: SendDesktopChatRequest,
+  answer: KeptChatAnswer,
+  modelId: string,
+  userMessage: ChatMessage,
+  correlationId: string,
+): ChatMessage {
+  markCutAnswer(deps, userMessage.id, answer, correlationId);
+  return createAssistantMessage(deps, request, answer.content, modelId, userMessage);
 }
 
 export function createAssistantMessage(
@@ -2056,8 +2062,9 @@ export function commitChatAfterTurn(
 ): Chat {
   const current = deps.store.findChatById(request.chatId);
   if (current === undefined) throw new UiStoreError("NOT_FOUND", "Chat not found.", 404);
-  // #4849: the model of the last answered turn starts the next new Chat, in every browser.
-  rememberChatModelChoice(deps, modelId, correlationId);
+  // #4849: the model of the last answered turn starts the next new Chat, in every browser, unless the
+  // person picked another one while this turn was running.
+  rememberChatModelChoice(deps, modelId, correlationId, "turn", request.modelPicksAtSend);
   const update = chatUpdateAfterTurn(admittedChat, current, request, modelId);
   return update === undefined ? current : deps.store.updateChat(request.chatId, update);
 }
@@ -2168,6 +2175,7 @@ function finalizeGatewayAssembly(
     request.attachments.filter((attachment) => attachment.kind === "image").length,
     historyDocumentCandidates,
     memory,
+    request.documentContext.length,
   );
   if (selected.compaction !== undefined)
     persistRequiredChatContinuityCheckpoint(deps, {
@@ -2177,7 +2185,11 @@ function finalizeGatewayAssembly(
       correlationId,
     });
   // The answer's disclosure and use receipt start from what the assembled prompt carries.
-  return { ...selected, memory: memoryAsAssembled(memory, selected) };
+  return {
+    ...selected,
+    memory: memoryAsAssembled(memory, selected),
+    documentDeliveries: conversationDocumentDeliveries(request, selected),
+  };
 }
 
 // The standing profile rides with the system prompt, ahead of a rehydrated continuity context, so
@@ -2203,7 +2215,33 @@ function systemContextForTurn(
 
 type MemoryPromptAssembly = GatewayPromptAssembly & {
   readonly memory: ConversationMemoryResultWire;
+  readonly documentDeliveries: readonly ConversationDocumentDeliveryWire[];
 };
+
+function conversationDocumentDeliveries(
+  request: SendDesktopChatRequest,
+  selected: GatewayPromptAssembly,
+): readonly ConversationDocumentDeliveryWire[] {
+  const delivered = new Set(selected.deliveredDocumentIndexes);
+  return request.documentContext.map((document, index) => ({
+    id: document.id,
+    displayName: document.displayName,
+    truncated: document.truncated,
+    status: delivered.has(index) ? "delivered" : "omitted",
+  }));
+}
+
+/** The receipts of one answered turn: what the model was given, never what was only submitted. */
+export function turnDeliveryReceipts(
+  request: SendDesktopChatRequest,
+  documentDeliveries: readonly ConversationDocumentDeliveryWire[],
+): Pick<DesktopChatSendResponse, "attachmentDeliveries" | "documentDeliveries"> {
+  const images = conversationImageDeliveries(request);
+  return {
+    ...(images.length === 0 ? {} : { attachmentDeliveries: images }),
+    ...(documentDeliveries.length === 0 ? {} : { documentDeliveries }),
+  };
+}
 
 export function buildGatewayAssembly(
   deps: UiHandlerDeps,
@@ -2490,7 +2528,9 @@ function groundedRegenerateResult(): RouteResult {
   };
 }
 
-function regenerateMemoryRequest(
+// The question is answered again as it was asked: with its documents and images (FU-1219-14.1).
+function regenerateTurnRequest(
+  deps: UiHandlerDeps,
   request: RegenerateDesktopChatRequest,
   turn: { readonly user: ChatMessage },
 ): SendDesktopChatRequest {
@@ -2500,8 +2540,9 @@ function regenerateMemoryRequest(
     content: turn.user.content,
     modelId: request.modelId,
     turnModelOnly: request.turnModelOnly,
-    documentContext: [],
-    attachments: [],
+    documentContext: turn.user.documentContext ?? [],
+    ...regeneratedTurnAttachments(deps, turn.user.id, request.attachmentAuthority),
+    modelPicksAtSend: request.modelPicksAtSend,
     memory: request.memory,
     discussionMode: undefined,
   };
@@ -2724,7 +2765,7 @@ function admitBufferedModelTurn(
     const probe = bufferedModelAtProviderBoundary(deps, modelId, legacyAdmission, correlationId);
     if (isRouteResult(probe)) return probe;
   }
-  const admission = admitDesktopChatTurn(deps, prepared);
+  const admission = admitDesktopChatTurn(deps, prepared, correlationId);
   if (admission.kind === "replay") return { status: 200, body: admission.response };
   if (admission.kind === "rejected") return admission.result;
   const executionAdmission =
@@ -2808,7 +2849,7 @@ function buildBufferedGatewayAssembly(
   // exist either way. Splicing only augments the final message's contentParts, never message
   // count or role — so the counted shape is identical from either assembly.
   logChatTurnStarted(correlationId, baseAssembly.messages, request.attachments);
-  return assemblyWithConversationImages(deps, request, modelId, baseAssembly);
+  return assemblyWithConversationImages(deps, request, modelId, baseAssembly, correlationId);
 }
 
 // The per-attempt inputs of one buffered assembly: the turn's abort signal and correlation, and the
@@ -3094,7 +3135,11 @@ async function executePreparedBufferedModelTurn(
     deps,
     prepared,
     memoryAsDelivered(deps, assembly.memory),
-    { userMessage: outcome.admitted.userMessage, response },
+    {
+      userMessage: outcome.admitted.userMessage,
+      response,
+      documentDeliveries: assembly.documentDeliveries,
+    },
     run.abortSignal,
     {
       assembly,
@@ -3151,16 +3196,69 @@ type BufferedTurnContext = PreparedDesktopChatSend;
 type ChatCompletion = Pick<NormalizedResponse, "content" | "finishReason"> &
   Partial<Pick<NormalizedResponse, "usage">>;
 
-/** Only a finished answer may enter Chat history, response versions or memory. */
-export function completedChatContent(
+interface BufferedTurnResult {
+  readonly userMessage: ChatMessage;
+  readonly response: ChatCompletion;
+  readonly documentDeliveries?: readonly ConversationDocumentDeliveryWire[];
+}
+
+export interface KeptChatAnswer {
+  readonly content: string;
+  /** Set when the text is stored unfinished, which its turn then records. */
+  readonly cut: ChatCutAnswerReason | undefined;
+}
+
+/** What of a model answer may enter Chat history and response versions, and as what. */
+export function keptChatAnswer(
   deps: UiHandlerDeps,
   response: ChatCompletion,
   modelId: string,
-): string {
-  assertFinishedAssistantAnswer(response);
-  const content = currentContentRedactor(deps)(response.content) as string;
+): KeptChatAnswer {
+  const cut = assistantAnswerCut(response, modelId);
+  // A cut can split a character: the store keeps the lone half as U+FFFD, so the answer is that
+  // text from here on, or a stored version would not match its own row.
+  const redacted = currentContentRedactor(deps)(response.content) as string;
+  const content = redacted.replace(/\p{Cs}/gu, "\uFFFD");
   assertUsableAssistantContent(content, modelId);
-  return content;
+  return { content, cut };
+}
+
+/**
+ * Stored BEFORE the answer: a cut answer that could not be marked is never committed, and a record
+ * whose answer never follows only matters if that very text is written after all.
+ */
+export function markCutAnswer(
+  deps: UiHandlerDeps,
+  userMessageId: string,
+  answer: KeptChatAnswer,
+  correlationId: string,
+): void {
+  const fingerprint = chatCutAnswerFingerprint(answer.content);
+  if (answer.cut === undefined) {
+    withdrawCutRecord(deps, userMessageId, fingerprint, correlationId);
+    return;
+  }
+  deps.store.updateChatToolTranscript(
+    userMessageId,
+    { kind: "answer-cut", cut: { reason: answer.cut, answer: fingerprint } },
+    correlationId,
+  );
+}
+
+// A regeneration can finish the very text an earlier version was cut at.
+function withdrawCutRecord(
+  deps: UiHandlerDeps,
+  userMessageId: string,
+  fingerprint: string,
+  correlationId: string,
+): void {
+  const records = deps.store.findMessageById(userMessageId)?.toolTranscript?.cutAnswers;
+  if (records?.some((entry) => entry.answer === fingerprint) !== true) return;
+  deps.store.updateChatToolTranscript(
+    userMessageId,
+    { kind: "answer-whole", answer: fingerprint },
+    correlationId,
+  );
 }
 
 interface BufferedCompactionContext {
@@ -3175,10 +3273,7 @@ async function finalizeAndRecordBufferedTurn(
   deps: UiHandlerDeps,
   turn: BufferedTurnContext,
   memory: ConversationMemoryResultWire,
-  result: {
-    userMessage: ChatMessage;
-    response: ChatCompletion;
-  },
+  result: BufferedTurnResult,
   abortSignal: AbortSignal,
   compaction: BufferedCompactionContext,
 ): Promise<RouteResult> {
@@ -3204,27 +3299,29 @@ async function finalizeAndRecordBufferedTurn(
   return finalized;
 }
 
+type BufferedTurnCommit = Pick<BufferedTurnResult, "userMessage" | "documentDeliveries"> & {
+  readonly response: Pick<NormalizedResponse, "content"> & {
+    readonly usage?: NormalizedResponse["usage"];
+  };
+};
+
 function commitBufferedTurn(
   deps: UiHandlerDeps,
   turn: BufferedTurnContext,
   memory: ConversationMemoryResultWire,
-  result: {
-    readonly userMessage: ChatMessage;
-    readonly response: Pick<NormalizedResponse, "content"> & {
-      readonly usage?: NormalizedResponse["usage"];
-    };
-  },
-  redactedContent: string,
+  result: BufferedTurnCommit,
+  answer: KeptChatAnswer,
   memoryActions: readonly ConversationMemoryActionWire[],
   correlationId: string,
 ): RouteResult {
   const { request, chat, modelId, memoryContext } = turn;
-  const createdAssistant = createAssistantMessage(
+  const createdAssistant = createKeptAssistantMessage(
     deps,
     request,
-    redactedContent,
+    answer,
     modelId,
     result.userMessage,
+    correlationId,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
   const [userMessage, assistantMessage] = completeDesktopChatTurn(
@@ -3233,12 +3330,13 @@ function commitBufferedTurn(
     result.userMessage,
     createdAssistant,
   );
+  retainDeliveredTurnImages(deps, request, correlationId);
   runPostCommitConversationMemorySideEffects(
     deps,
     { ...request, sourceMessageId: result.userMessage.id },
     memoryContext,
     memory,
-    redactedContent,
+    answer.content,
     assistantMessage.id,
   );
   return {
@@ -3248,9 +3346,7 @@ function commitBufferedTurn(
       messages: browserChatMessages([userMessage, assistantMessage]),
       ...(result.response.usage === undefined ? {} : { usage: result.response.usage }),
       memory: { ...memory, actions: memoryActions },
-      ...(conversationImageDeliveries(request).length === 0
-        ? {}
-        : { attachmentDeliveries: conversationImageDeliveries(request) }),
+      ...turnDeliveryReceipts(request, result.documentDeliveries ?? []),
     } satisfies DesktopChatSendResponse,
   };
 }
@@ -3262,17 +3358,14 @@ async function finalizeBufferedTurn(
   deps: UiHandlerDeps,
   turn: BufferedTurnContext,
   memory: ConversationMemoryResultWire,
-  result: {
-    userMessage: ChatMessage;
-    response: ChatCompletion;
-  },
+  result: BufferedTurnResult,
   abortSignal: AbortSignal,
   correlationId: string | undefined,
 ): Promise<RouteResult> {
   const { request, modelId, memoryContext } = turn;
   // Issue #631 — redact the model's raw content before persisting and before returning it to the
   // browser, mirroring the grounded-QA path which already applies deps.redactor here.
-  const redactedContent = completedChatContent(deps, result.response, modelId);
+  const answer = keptChatAnswer(deps, result.response, modelId);
   const memoryActions = await collectMemoryActions(
     deps,
     request,
@@ -3289,7 +3382,7 @@ async function finalizeBufferedTurn(
     turn,
     memory,
     result,
-    redactedContent,
+    answer,
     memoryActions,
     correlationId ?? UNKNOWN_CORRELATION_ID,
   );
@@ -3390,7 +3483,11 @@ async function generateAdmittedGitChangeTurn(
     scope,
     correlationId,
     signal,
-    history: gatewayHistoryPrefix(gatewayTurn),
+    // The stored words only: no attached document and no tool data reaches this prompt.
+    history: withCutNotes(
+      gatewayHistoryPrefix(gatewayTurn),
+      (user) => user.toolTranscript?.cutAnswers,
+    ),
     latestIntent: prepared.request.content,
     waitPolicy,
   });
@@ -3490,7 +3587,7 @@ export async function persistGitChangeDescriptionTurn(
   const scope = activeGitChangeScope(prepared.chat);
   if (scope === undefined)
     return { status: 409, body: errorBody("GIT_CHANGE_SCOPE_NOT_FOUND", "Scope not found.") };
-  const admission = admitDesktopChatTurn(deps, prepared);
+  const admission = admitDesktopChatTurn(deps, prepared, ctx.correlationId);
   if (admission.kind === "replay") return { status: 200, body: admission.response };
   if (admission.kind === "rejected") return admission.result;
   const releaseSession = beginAppSessionOperation(deps, ctx.req, abortSignal, {
@@ -3619,7 +3716,8 @@ async function persistDesktopChat(
         : {}),
     });
     if (explicitChatModelId(body) !== undefined) {
-      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID);
+      const by = body.modelCarriedOver === true ? "turn" : "pick";
+      rememberChatModelChoice(deps, modelId, ctx.correlationId ?? UNKNOWN_CORRELATION_ID, by);
     }
     const envelope = await chatEnvelope(deps, project, chat, ctx);
     logChatCreationOpenedEvent(
@@ -3750,6 +3848,7 @@ export async function parseDesktopChatSend(
   deps: UiHandlerDeps,
   signal?: AbortSignal,
 ): Promise<ParsedDesktopChatSend | RouteResult> {
+  const modelPicksAtSend = chatModelPicks(deps);
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
   const refusal = attachmentCountRefusal(body, ctx.correlationId);
@@ -3757,24 +3856,12 @@ export async function parseDesktopChatSend(
   const parsedRequest = sendRequestFromBody(body, ctx);
   if (isRouteResult(parsedRequest)) return parsedRequest;
   const hasImages = parsedRequest.attachments.some((attachment) => attachment.kind === "image");
-  const session = hasImages ? resolveAppSessionReadAuthority(deps, ctx.req) : undefined;
-  const request: SendDesktopChatRequest =
-    session === undefined
-      ? parsedRequest
-      : {
-          ...parsedRequest,
-          attachmentAuthority: {
-            sessionId: session.sessionId,
-            sessionRotationCount: session.rotationCount,
-            revalidate: (): boolean => {
-              const current = resolveAppSessionReadAuthority(deps, ctx.req);
-              return (
-                current?.sessionId === session.sessionId &&
-                current.rotationCount === session.rotationCount
-              );
-            },
-          },
-        };
+  const attachmentAuthority = hasImages ? chatAttachmentAuthority(deps, ctx.req) : undefined;
+  const request: SendDesktopChatRequest = {
+    ...parsedRequest,
+    modelPicksAtSend,
+    ...(attachmentAuthority === undefined ? {} : { attachmentAuthority }),
+  };
   const normalizedProjectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(normalizedProjectPath)) return normalizedProjectPath;
   const chat = findChat(deps, normalizedProjectPath, request.chatId);
@@ -4658,6 +4745,7 @@ function conversationImageParts(
   deps: UiHandlerDeps,
   request: SendDesktopChatRequest,
   modelId: string,
+  correlationId: string | undefined,
 ): readonly ChatMessageContentPart[] {
   const images = request.attachments.filter((attachment) => attachment.kind === "image");
   if (images.length === 0) return [];
@@ -4677,7 +4765,7 @@ function conversationImageParts(
     ) {
       throw new ConversationAttachmentStoreError();
     }
-    const bytes = deps.conversationAttachmentStore?.resolve(attachment.attachmentRef, {
+    const binding = {
       sessionId: authority.sessionId,
       sessionRotationCount: authority.sessionRotationCount,
       projectPath: request.projectPath,
@@ -4685,7 +4773,12 @@ function conversationImageParts(
       mimeType,
       sizeBytes: attachment.sizeBytes,
       sha256: attachment.sha256,
-    });
+    };
+    const bytes = deps.conversationAttachmentStore?.resolve(
+      attachment.attachmentRef,
+      binding,
+      correlationId,
+    );
     if (bytes === undefined) throw new ConversationAttachmentStoreError();
     return {
       type: "image_url",
@@ -4717,8 +4810,9 @@ export function assemblyWithConversationImages<Assembly extends GatewayPromptAss
   request: SendDesktopChatRequest,
   modelId: string,
   assembly: Assembly,
+  correlationId: string | undefined,
 ): Assembly {
-  const imageParts = conversationImageParts(deps, request, modelId);
+  const imageParts = conversationImageParts(deps, request, modelId, correlationId);
   if (imageParts.length === 0) return assembly;
   const messages = withGatewayConversationImages(assembly.messages, imageParts);
   return { ...assembly, messages };
@@ -4847,9 +4941,10 @@ async function parseDesktopChatRegenerate(
   deps: UiHandlerDeps,
   signal: AbortSignal,
 ): Promise<ParsedDesktopChatRegenerate | RouteResult> {
+  const modelPicksAtSend = chatModelPicks(deps);
   const body = await readJsonObject(ctx.req, signal);
   if (isRouteResult(body)) return body;
-  const request = regenerateRequestFromBody(body, ctx);
+  const request = regenerateRequestFromBody(body, ctx, deps, modelPicksAtSend);
   if (isRouteResult(request)) return request;
   const normalizedProjectPath = normalizeDesktopProjectPath(request.projectPath, deps);
   if (isRouteResult(normalizedProjectPath)) return normalizedProjectPath;
@@ -4876,6 +4971,20 @@ function regenerationScopeFailure(
   return groundedRegenerateResult();
 }
 
+/** The turn must be the latest one a person sees and the latest one the model is given. */
+function storedRegenerableTurn(
+  deps: UiHandlerDeps,
+  chatId: string,
+  assistantMessageId: string,
+): ReturnType<typeof latestRegenerableTurn> {
+  const visibleTurn = latestRegenerableTurn(deps.store.listMessages(chatId), assistantMessageId);
+  if (isRouteResult(visibleTurn)) return visibleTurn;
+  return latestRegenerableTurn(
+    deps.store.listGatewayMessages(chatId, "", CHAT_HISTORY_READ_LIMIT),
+    assistantMessageId,
+  );
+}
+
 function prepareDesktopChatRegenerateRequest(
   request: RegenerateDesktopChatRequest,
   deps: UiHandlerDeps,
@@ -4893,20 +5002,33 @@ function prepareDesktopChatRegenerateRequest(
   const invalidModel = invalidRegenerationModelResult(modelId, deps, correlationId);
   if (invalidModel !== undefined) return invalidModel;
   const executionAdmission = captureGatewayGeneration(deps);
-  const visibleTurn = latestRegenerableTurn(
-    deps.store.listMessages(chat.id),
-    request.assistantMessageId,
-  );
-  if (isRouteResult(visibleTurn)) return visibleTurn;
-  const turn = latestRegenerableTurn(
-    deps.store.listGatewayMessages(chat.id, "", CHAT_HISTORY_READ_LIMIT),
-    request.assistantMessageId,
-  );
+  const turn = storedRegenerableTurn(deps, chat.id, request.assistantMessageId);
   if (isRouteResult(turn)) return turn;
-  const memoryRequest = regenerateMemoryRequest(request, turn);
+  const memoryRequest = regenerateTurnRequest(deps, request, turn);
+  const unsupported = regeneratedPayloadFailure(memoryRequest, modelId, deps, correlationId);
+  if (unsupported !== undefined) return unsupported;
   const memoryContext = resolveDesktopMemoryContext(deps, memoryRequest, normalizedProjectPath);
   if (isRouteResult(memoryContext)) return memoryContext;
   return { request, chat, modelId, turn, memoryRequest, memoryContext, executionAdmission };
+}
+
+// The model may have been changed since the question was asked: one that cannot read its image is
+// refused by name, never given the question without it.
+function regeneratedPayloadFailure(
+  request: SendDesktopChatRequest,
+  modelId: string,
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): RouteResult | undefined {
+  const validation = validateConversationPayload({
+    modelId,
+    modelCapabilities: modelCapabilityRegistry(deps),
+    attachments: request.attachments,
+    documentContext: request.documentContext,
+  });
+  if (validation.ok) return undefined;
+  logRegenerationAttachmentRefusal(deps, modelId, 400, "attachments-unsupported", correlationId);
+  return { status: 400, body: errorBody(validation.code, validation.message) };
 }
 
 function invalidRegenerationModelResult(
@@ -4953,6 +5075,7 @@ async function buildRegenerateContext(
   readonly messages: readonly GatewayConversationMessage[];
   readonly maxOutputTokens?: number;
   readonly memory: ConversationMemoryResultWire;
+  readonly documentDeliveries: readonly ConversationDocumentDeliveryWire[];
 }> {
   const { modelId, turn, memoryRequest } = prepared;
   const executionRequest = await prepareDesktopChatPrompt(
@@ -4966,18 +5089,25 @@ async function buildRegenerateContext(
   );
   // The assembly admits the memory and narrows it to what the prompt carries: the answer's memory
   // comes only from it (#4698 review).
-  const assembly = buildRegenerateGatewayAssembly(
+  const assembly = assemblyWithConversationImages(
     deps,
     executionRequest,
-    memory,
     modelId,
-    turn.beforeAssistant,
+    buildRegenerateGatewayAssembly(
+      deps,
+      executionRequest,
+      memory,
+      modelId,
+      turn.beforeAssistant,
+      correlationId,
+    ),
     correlationId,
   );
   return {
     messages: assembly.messages,
     ...gatewayAssemblyOutputAllocation(assembly),
     memory: assembly.memory,
+    documentDeliveries: assembly.documentDeliveries,
   };
 }
 
@@ -5006,25 +5136,79 @@ function validateRegenerateCommit(
   return current.assistant;
 }
 
+function statesCutAnswer(message: ChatMessage | undefined): boolean {
+  return message?.toolTranscript?.cutAnswers !== undefined;
+}
+
+// The turn message as it reads now, whenever it states or just withdrew a cut answer.
+function cutRecordMessage(
+  deps: UiHandlerDeps,
+  id: string,
+  statedBefore: boolean,
+): readonly ChatMessage[] {
+  const stored = deps.store.findMessageById(id);
+  return stored !== undefined && (statedBefore || statesCutAnswer(stored)) ? [stored] : [];
+}
+
+function createKeptResponseVersion(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatRegenerate,
+  assistantId: string,
+  kept: { readonly answer: KeptChatAnswer; readonly correlationId: string },
+): ChatMessage {
+  const mark = (): void => {
+    markCutAnswer(deps, prepared.turn.user.id, kept.answer, kept.correlationId);
+  };
+  // A cut answer is marked before it is written. A finished one withdraws an old record only once
+  // it is written: a version that is refused must leave the stored answer marked.
+  if (kept.answer.cut !== undefined) mark();
+  const version = deps.store.createAssistantResponseVersion(
+    assistantId,
+    kept.answer.content,
+    Date.now(),
+  );
+  // The version is written by now. A withdrawal that fails leaves it marked, which claims too
+  // little and never too much, so the turn does not fail for it.
+  if (kept.answer.cut === undefined) {
+    try {
+      mark();
+    } catch (error) {
+      emitServerDiagnostic(
+        deps.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: kept.correlationId,
+          operation: "chat.regeneration.cut-record",
+          source: "chat.regeneration.post-commit",
+          error,
+          redact: (message) => String(deps.redactor(message)),
+        }),
+      );
+    }
+  }
+  return version;
+}
+
 function commitRegeneratedChatTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatRegenerate,
   delivered: {
     readonly memory: ConversationMemoryResultWire;
     readonly response: NormalizedResponse;
+    readonly documentDeliveries: readonly ConversationDocumentDeliveryWire[];
     readonly correlationId: string | undefined;
   },
 ): RouteResult {
   const { memory, response } = delivered;
   const { chat, modelId, memoryRequest } = prepared;
-  const redactedContent = completedChatContent(deps, response, modelId);
+  const answer = keptChatAnswer(deps, response, modelId);
+  const redactedContent = answer.content;
   const currentAssistant = validateRegenerateCommit(deps, prepared);
   if (isRouteResult(currentAssistant)) return currentAssistant;
-  const assistantMessage = deps.store.createAssistantResponseVersion(
-    currentAssistant.id,
-    redactedContent,
-    Date.now(),
-  );
+  const statedBefore = statesCutAnswer(deps.store.findMessageById(prepared.turn.user.id));
+  const assistantMessage = createKeptResponseVersion(deps, prepared, currentAssistant.id, {
+    answer,
+    correlationId: delivered.correlationId ?? UNKNOWN_CORRELATION_ID,
+  });
   const updatedChat = commitChatAfterTurn(
     deps,
     chat,
@@ -5046,9 +5230,13 @@ function commitRegeneratedChatTurn(
     status: 200,
     body: {
       chat: updatedChat,
-      messages: [assistantMessage],
+      messages: browserChatMessages([
+        assistantMessage,
+        ...cutRecordMessage(deps, prepared.turn.user.id, statedBefore),
+      ]),
       usage: response.usage,
       memory: { ...memory, actions: [] },
+      ...turnDeliveryReceipts(memoryRequest, delivered.documentDeliveries),
     },
   };
 }
@@ -5062,7 +5250,11 @@ async function assembleAndCallRegeneration(
   signal: AbortSignal,
   correlationId: string | undefined,
 ): Promise<
-  | { readonly response: NormalizedResponse; readonly memory: ConversationMemoryResultWire }
+  | {
+      readonly response: NormalizedResponse;
+      readonly memory: ConversationMemoryResultWire;
+      readonly documentDeliveries: readonly ConversationDocumentDeliveryWire[];
+    }
   | RouteResult
 > {
   const { modelId, executionAdmission } = prepared;
@@ -5070,6 +5262,7 @@ async function assembleAndCallRegeneration(
     messages,
     maxOutputTokens,
     memory: admittedMemory,
+    documentDeliveries,
   } = await buildRegenerateContext(deps, prepared, memory, correlationId, signal);
   if (requestSignalAborted(signal)) return requestCancelledResult();
   const model = bufferedModelAtProviderBoundary(
@@ -5096,7 +5289,7 @@ async function assembleAndCallRegeneration(
     }),
     signal,
   );
-  return { response, memory: memoryAsDelivered(deps, admittedMemory) };
+  return { response, memory: memoryAsDelivered(deps, admittedMemory), documentDeliveries };
 }
 
 async function persistRegeneratedChatTurn(
@@ -5120,18 +5313,32 @@ async function persistRegeneratedChatTurn(
     );
     if (isRouteResult(response)) return response;
     if (requestSignalAborted(signal)) return requestCancelledResult();
-    return commitRegeneratedChatTurn(deps, prepared, {
-      memory: response.memory,
-      response: response.response,
-      correlationId,
-    });
+    return commitRegeneratedChatTurn(deps, prepared, { ...response, correlationId });
   } catch (error) {
-    return signal.aborted
-      ? requestCancelledResult()
-      : desktopChatErrorResult(error, deps, correlationId);
+    if (signal.aborted) return requestCancelledResult();
+    const refused = desktopChatErrorResult(error, deps, correlationId);
+    if (error instanceof ConversationAttachmentStoreError)
+      logRegenerationAttachmentRefusal(
+        deps,
+        modelId,
+        refused.status,
+        "attachments-unavailable",
+        correlationId,
+      );
+    return refused;
   } finally {
     releaseSession();
   }
+}
+
+function logRegenerationAttachmentRefusal(
+  deps: UiHandlerDeps,
+  modelId: string,
+  status: number,
+  reason: "attachments-unavailable" | "attachments-unsupported",
+  correlationId: string | undefined,
+): void {
+  logChatRejection("chat.regeneration.rejected", correlationId, modelId, deps, status, reason);
 }
 
 function regenerationSessionEnded(ctx: RouteContext, deps: UiHandlerDeps): RouteResult | undefined {

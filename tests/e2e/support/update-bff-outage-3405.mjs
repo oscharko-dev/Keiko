@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { runCli, runUiCli } from "../../../packages/keiko-cli/dist/index.js";
 import { buildUiHandlerDeps } from "../../../packages/keiko-server/dist/index.js";
 import { KEIKO_PRODUCT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
 
 const PACKAGE_NAME = "@oscharko-dev/keiko";
-const FIXTURE_INSTALL_ROOT = `/usr/local/lib/node_modules/${PACKAGE_NAME}`;
 const LIFECYCLE_COMMANDS = new Set(["start", "stop", "restart"]);
 
 const io = {
@@ -95,7 +96,13 @@ function metadataFetch(targetVersion) {
           name: `Keiko ${targetVersion}`,
           html_url: `https://github.com/oscharko-dev/keiko/releases/tag/v${targetVersion}`,
           published_at: "2026-09-05T00:00:00.000Z",
-          body: "- Exercises a real BFF outage without mutating an installation",
+          body:
+            "### Before you update\n- Keep a copy of your database.\n" +
+            "### New\n- Exercises a real BFF outage without mutating an installation.\n" +
+            Array.from({ length: 14 }, (_, index) => `- Improvement ${String(index + 1)}`).join(
+              "\n",
+            ) +
+            "\n### Known limits\n- The release page lists all supported platforms.",
         }),
       );
     }
@@ -109,6 +116,14 @@ function pendingOperation() {
   });
 }
 
+// A global npm installation of its own: the update prepares the new version beside it.
+function fixtureInstallRoot(stateDir) {
+  const nodeModules = join(dirname(stateDir), "npm-global", "lib", "node_modules");
+  const root = join(nodeModules, PACKAGE_NAME);
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+
 function createHarnessHandlerDeps(options) {
   const stateDir = options.env.KEIKO_STATE_DIR;
   if (typeof stateDir !== "string" || stateDir.length === 0) {
@@ -116,7 +131,7 @@ function createHarnessHandlerDeps(options) {
   }
   const targetVersion = nextPatchVersion(KEIKO_PRODUCT_VERSION);
   const facts = {
-    packageRoot: FIXTURE_INSTALL_ROOT,
+    packageRoot: fixtureInstallRoot(stateDir),
     packageName: PACKAGE_NAME,
     packageManagerHint: "npm",
     installScope: "global",

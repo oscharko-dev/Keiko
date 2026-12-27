@@ -30,6 +30,25 @@ function snapshot(): CodingRuntimeSnapshot {
 }
 
 describe("coding runtime context usage projection", () => {
+  it("still states what a run told once about the project's agents when it has ended (#4974)", () => {
+    const eventHub = new CodingRuntimeEventHub();
+    const state = new CodingRuntimeOrchestratorState({
+      eventHub,
+      now: (): Date => new Date(AT),
+      pendingPermission: (): undefined => undefined,
+      effectiveMode: (): "governed-assist" => "governed-assist",
+    });
+    const refusedProjectAgents = [{ name: "bench", reason: "unsupported" }] as const;
+    const running = snapshot();
+    expect(state.publicSnapshot(running)).not.toHaveProperty("refusedProjectAgents");
+    expect(state.publish(running, "native-project-agents-refused", { refusedProjectAgents })).toBe(
+      true,
+    );
+    const ended = { ...running, state: "succeeded" as const, revision: 2, terminalAt: AT };
+    expect(state.publish(ended)).toBe(true);
+    expect(state.publicSnapshot(ended)).toMatchObject({ state: "succeeded", refusedProjectAgents });
+  });
+
   it("omits context usage until a runtime reports it", () => {
     const state = new CodingRuntimeOrchestratorState({
       eventHub: new CodingRuntimeEventHub(),

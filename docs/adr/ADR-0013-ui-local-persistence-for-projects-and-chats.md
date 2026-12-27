@@ -277,6 +277,11 @@ in `src/ui/store/schema.ts` applies migrations idempotently, checking the curren
 bumping `user_version` to the new count. Migrations run inside a transaction; a failure rolls
 back and surfaces a typed `UiStoreMigrationError`.
 
+**One table outside the runner (#4885).** `chat_answer_cuts` (which stored answers the model cut
+at its length limit) is created with `IF NOT EXISTS` after the migrations, without a version
+number, so an older build that knows no such table still opens the store. It holds a closed reason
+and a fingerprint, cascades with its message and may gain no column; see ADR-0128.
+
 **v1 schema (initial):**
 
 ```sql
@@ -654,7 +659,7 @@ parameters for mutable entities), preserving static-export compatibility per ADR
 | 14 | `POST` | `/api/projects` | — | Body: `{ path: string, name?: string }`. Validates path (D6). Returns `201 { project: Project & { available: boolean } }`. |
 | 15 | `PATCH` | `/api/projects` | `?path=...` | Body: `{ name?: string, favorite?: boolean }`. Returns `{ project: Project & { available: boolean } }`. 404 if unknown. |
 | 16 | `DELETE` | `/api/projects` | `?path=...` | Cascades to chats + messages via `ON DELETE CASCADE`. Returns `204`. 404 if unknown. |
-| 17 | `GET` | `/api/chats` | `?projectPath=...` | Returns `{ chats: Chat[] }` for the given project. 400 if `projectPath` is missing. |
+| 17 | `GET` | `/api/chats` | `?projectPath=...` | Returns `{ chats: Chat[] }` for the given project. 400 if `projectPath` is missing, except with `history=1`: that answers pages of the chats of every folder (ADR-0114). |
 | 18 | `POST` | `/api/chats` | — | Body: `{ projectPath: string, title: string, selectedModel: string, branchLabel?: string }`. `selectedModel` must be an existing capability registry id with `kind === "chat"`. Returns `201 { chat: Chat }`. 404 if project unknown. |
 | 19 | `PATCH` | `/api/chats` | `?id=...` | Body: `{ title?: string, selectedModel?: string, branchLabel?: string, status?: string }`. If present, `selectedModel` must be an existing capability registry id with `kind === "chat"`. Returns `{ chat: Chat }`. 404 if unknown. |
 | 20 | `DELETE` | `/api/chats` | `?id=...` | Cascades to messages. Returns `204`. 404 if unknown. |
@@ -680,7 +685,7 @@ count) and states that it cannot be undone. Cancel, Escape and a backdrop click 
 
 Native checkboxes support selecting individual conversations or all conversations in the current
 filtered tab. A shared Delete selected action snapshots only those visible selections. Changing
-project, tab or search clears selection; hidden conversations cannot enter the operation. The purge
+the tab or search clears selection; hidden conversations cannot enter the operation. The purge
 reuses the existing project-scoped DELETE request and its matching irreversible-confirmation
 contract, with at most four requests in flight. Attachment custody cleanup, serialized chat turns,
 and server access validation remain enforced. Each successful purge publishes the existing
@@ -966,9 +971,8 @@ button answers only after the person ticked a box that names the deletion: no pa
 click count, which depend on timing, language or font, decides it. That confirmation needs the paired app session that reading Coding History
 needs: without it the route answers `404 CODING_HISTORY_UNAVAILABLE` before it looks for tasks
 (ADR-0141 D6). A confirmed removal is then decided and written inside the Coding runtime's serial
-lane, so no run can start in between. A run of this repository that is executing, awaits the
-acknowledgement of its recovery or holds the runtime slot unsettled refuses it with
-`409 ACTIVE_RUN_CONFLICT`, so a run's history never vanishes under it; a run whose repository is not
+lane, so no run can start in between. A run of this repository that is executing or holds the
+runtime slot unsettled refuses it with `409 ACTIVE_RUN_CONFLICT`, so a run's history never vanishes under it; a run whose repository is not
 known counts as this repository's. A run of another repository never refuses it, and a settled run
 of this repository that still holds the slot after its undo window does not either: the removal
 reaps it. The removed repository's own undo window closes only after the removal committed, so a
@@ -1002,3 +1006,9 @@ proves neither, so the registration is refused with `409 PROJECT_LOCATION_UNREAD
 stays where it is: restore access to the old location or remove its registration, then register the
 folder again. A registration the operating system can no longer name stays listed as unavailable and
 removable.
+
+An ambient launch from a registered project keeps the existing opening time. It resolves a
+different spelling of the launch directory through the project registration's canonical workspace
+identity. An older project without a workspace manifest retains its existing row and its stored
+opening time when the resolved directory matches. A folder explicitly selected for launch counts
+as opened.

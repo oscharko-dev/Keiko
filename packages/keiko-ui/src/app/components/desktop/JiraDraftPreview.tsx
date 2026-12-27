@@ -177,7 +177,12 @@ function ItemRelations({ item }: { readonly item: JiraDraftTreeItem }): ReactNod
       : [t("chat.jira.draft.requirements", { ids: item.requirementIds.join(", ") })]),
     ...(item.parentFieldId === undefined || parent === undefined
       ? []
-      : [t("chat.jira.draft.parent", { fieldId: item.parentFieldId, target: parent })]),
+      : [
+          t("chat.jira.draft.parent", {
+            fieldId: jiraNameOf(names, "fields", item.parentFieldId) ?? item.parentFieldId,
+            target: parent,
+          }),
+        ]),
     ...item.links.map((link) =>
       t(
         link.direction === "outward" ? "chat.jira.draft.linkOutward" : "chat.jira.draft.linkInward",

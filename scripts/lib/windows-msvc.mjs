@@ -1,8 +1,8 @@
-// Script-owned MSVC toolchain resolution (#3072/#3075/#3084). The ONE home of the vswhere →
-// vcvars64 import that every Windows native compile in this repository resolves through:
-// the portable launcher, both runtime helpers and the runtime attestation. The approved runtime
-// helpers import their exact toolchain, including when a Developer Command Prompt is already
-// active. No workflow step persists this environment.
+// Script-owned MSVC toolchain resolution (#3072/#3075/#3084), the ONE home of the vswhere import.
+// The launcher, the setup bootstrap and the runtime helpers are built with the admitted toolchain,
+// also from an active Developer Command Prompt. The attestation generator, although its carrier
+// ships, and some native test harnesses still use the general `resolveWindowsMsvcEnv`. No workflow
+// step persists this environment.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, win32 } from "node:path";
@@ -235,6 +235,17 @@ function usesRuntimeSdk(env, version) {
 
 function windowsPathIdentity(path) {
   return withoutTrailingSeparators(win32.normalize(path)).toLowerCase();
+}
+
+export function assertWindowsRuntimeResourceCompiler(env, compiler) {
+  const sdkRoot = env.WindowsSdkDir ?? "";
+  const expected = win32.join(sdkRoot, "bin", runtimeToolchain.windowsSdk.version, "x64", "rc.exe");
+  if (
+    !win32.isAbsolute(sdkRoot) ||
+    windowsPathIdentity(compiler) !== windowsPathIdentity(expected)
+  ) {
+    throw new Error("The resource compiler is outside the approved Windows SDK.");
+  }
 }
 
 function verifyRuntimeTool(env, name, args, expectedVersion) {

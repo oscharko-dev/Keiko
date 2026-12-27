@@ -12,9 +12,10 @@ This evidence pack covers the selected-window state added for Epic #2055.
 
 ## Local proof
 
-- `npm run test:e2e:workspace-selection-2060`
-  boots the packaged CLI UI, seeds content-free Project / Plugins / Automations windows,
-  selects them with the real workspace marquee gesture, and captures the seven governed modes.
+- `npm run test:e2e:workspace-selection-2060` boots the packaged CLI UI, seeds Chat History,
+  Coding History and Settings, selects them with the real workspace marquee gesture, and captures
+  the seven governed modes. The historical captures below show the Project, Plugins and Automations
+  windows that #4876 retired.
 - `packages/keiko-ui/src/app/components/desktop/windows/WindowFrame.a11y.test.tsx`
   covers the default and selected window frame states with `jest-axe`.
 - `packages/keiko-ui/src/app/components/desktop/windows/WindowFrame.test.tsx`

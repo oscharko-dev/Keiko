@@ -149,7 +149,7 @@ describe("forking the loaded coding task", () => {
     const { result } = await loaded();
 
     act(() => {
-      result.current.beginFork("m-3");
+      result.current.beginFork(message("m-3", "user"));
     });
 
     expect(result.current.fork).toEqual({
@@ -159,14 +159,26 @@ describe("forking the loaded coding task", () => {
     });
   });
 
+  it("can pick a human turn loaded from an earlier page", async () => {
+    const { result } = await loaded();
+    const earlier = message("older-than-newest-page", "user");
+    expect(result.current.detail?.messages).not.toContainEqual(earlier);
+    act(() => result.current.beginFork(earlier));
+    expect(result.current.fork).toMatchObject({ taskId: "chat-one", beforeMessageId: earlier.id });
+  });
+
   it.each([
-    ["an assistant message", "m-2"],
-    ["a message the task does not have", "m-9"],
-  ])("does not fork before %s", async (_name, messageId) => {
+    ["an assistant message", message("m-2", "assistant")],
+    ["a different task", { ...message("m-9", "user"), chatId: "different-chat" }],
+    [
+      "an automatic continuation",
+      { ...message("m-3", "user"), taskType: "scheduled-continuation" },
+    ],
+  ])("does not fork before %s", async (_name, before) => {
     const { result } = await loaded();
 
     act(() => {
-      result.current.beginFork(messageId);
+      result.current.beginFork(before);
     });
 
     expect(result.current.fork).toBeNull();
@@ -221,7 +233,7 @@ describe("forking the loaded coding task", () => {
   it("ends when the person starts a new task instead", async () => {
     const { result } = await loaded();
     act(() => {
-      result.current.beginFork("m-1");
+      result.current.beginFork(message("m-1", "user"));
     });
 
     await act(async () => {
@@ -353,7 +365,7 @@ describe("continuing an imported coding task", () => {
     const { result } = await loaded();
 
     act(() => {
-      result.current.beginFork("m-3");
+      result.current.beginFork(message("m-3", "user"));
     });
 
     expect(result.current.fork).toEqual({

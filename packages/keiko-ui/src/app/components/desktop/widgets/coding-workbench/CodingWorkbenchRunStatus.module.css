@@ -8,7 +8,7 @@
   gap: var(--space-1) var(--space-3);
   min-width: 0;
   /* Sits in the composer dock, on the composer's left edge (#4586). */
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-1);
   color: var(--text-secondary);
   font-size: var(--text-caption);
   line-height: var(--leading-normal);
@@ -28,24 +28,42 @@
 .cmpRunStatusIndicator {
   flex: 0 0 auto;
   align-self: center;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
+  inline-size: var(--space-4);
+  block-size: var(--space-4);
+  border-radius: var(--radius-pill);
   background: var(--text-tertiary);
 }
 
 .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator {
-  width: 0.875rem;
-  height: 0.875rem;
-  border: 2px solid var(--border-subtle);
-  border-top-color: var(--text-accent);
+  inline-size: var(--space-6);
+  block-size: var(--space-6);
+  border: var(--space-1) solid var(--border-subtle);
+  border-top-color: var(--feedback-info);
   background: transparent;
   animation: run-status-spin 0.9s linear infinite;
 }
 
-/* A run held for the person's decision marks its dot in the attention colour. */
-.cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator {
-  background: var(--warn);
+.cmpRunStatus[data-run-state="succeeded"] .cmpRunStatusIndicator,
+.cmpRunStatus[data-run-state="idle"][data-ready="true"] .cmpRunStatusIndicator {
+  background: var(--feedback-success);
+}
+
+.cmpRunStatus[data-run-state="failed"] .cmpRunStatusIndicator {
+  background: var(--feedback-danger);
+}
+
+.cmpRunStatus[data-run-state="cancelled"] .cmpRunStatusIndicator,
+.cmpRunStatus[data-run-state="paused"] .cmpRunStatusIndicator {
+  background: var(--feedback-info);
+}
+
+.cmpRunStatus[data-attention="true"] .cmpRunStatusIndicator,
+.cmpRunStatus[data-unverified="true"] .cmpRunStatusIndicator {
+  background: var(--feedback-warning);
+}
+
+.cmpRunStatus[data-unverified="true"] .cmpRunStatusSummary {
+  color: var(--feedback-warning);
 }
 
 @keyframes run-status-spin {
@@ -57,7 +75,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cmpRunStatus[data-working="true"] .cmpRunStatusIndicator {
     animation: none;
-    border-color: var(--text-accent);
+    border-color: var(--feedback-info);
   }
 }
 
@@ -75,28 +93,53 @@
   overflow-wrap: anywhere;
 }
 
-.cmpRunStatusNote {
+.cmpRunStatus > .cmpRunStatusNote {
   flex: 1 1 100%;
+}
+
+.cmpRunStatusNote {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.cmpProcessGuardHint {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1);
+.cmpRunStatusNote[role="alert"] {
+  color: var(--feedback-danger);
 }
 
-.cmpProcessGuardHint > svg {
-  flex: 0 0 auto;
-  inline-size: var(--space-4);
-  block-size: var(--space-4);
+.cmpRunStatus > section {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.cmpProtectionLink {
+  display: inline-block;
+  min-block-size: 24px;
+  color: var(--text-accent);
+  font-size: var(--text-body-sm);
+  line-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Under the notice's words, as in the design system; in the details it runs on with the text. */
+.cmpRunStatus > section .cmpProtectionLink {
+  font-size: 12.5px;
+  margin-block-start: var(--space-3);
+}
+
+.cmpProtectionLink:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .cmpRunStatusReadiness {
-  /* Keep the disclosure on its own row as the live status text changes width. */
-  flex: 1 1 100%;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+.cmpRunStatusReadiness[open] {
+  flex-basis: 100%;
 }
 
 .cmpRunStatusReadiness > summary {
@@ -115,9 +158,10 @@
   color: var(--text-primary);
 }
 
+/* The dock clips what stands out on its left edge, so the ring stays inside the control. */
 .cmpRunStatusReadiness > summary:focus-visible {
   outline: var(--focus-w) solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: calc(-1 * var(--focus-w));
 }
 
 .cmpRunStatusReadiness > p {

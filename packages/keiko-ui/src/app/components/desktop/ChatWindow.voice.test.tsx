@@ -16,6 +16,7 @@ import type { ChatSessionApi, SendMessageOutcome } from "./hooks/useChatSession"
 import * as api from "@/lib/api";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { Chat, ModelCapability, VoiceCapabilityResolution } from "@/lib/types";
+import { chatCutAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 // Every text synthesized so far. Negative pins compare texts, independent of the request's other
 // arguments (signal, turn correlation), so a new argument never turns them vacuous.
@@ -172,6 +173,7 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn(),
     openProject: vi.fn(),
@@ -800,7 +802,7 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
 
     const dialogSwitch = await screen.findByRole("switch", { name: "Voice dialogue mode" });
     // The typed composer owns the chip before dialogue starts.
-    expect(screen.getByRole("button", { name: "Remove attachment spec.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeInTheDocument();
 
     await userEvent.click(dialogSwitch);
 
@@ -811,13 +813,30 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
     );
     // Exactly one reachable chip: the inert normal-layer copy is out of the accessibility tree.
     const removeButtons = within(box).getAllByRole("button", {
-      name: "Remove attachment spec.txt",
+      name: "Remove spec.txt",
     });
     expect(removeButtons).toHaveLength(1);
     expect(within(box).getByText("Sent with your next spoken turn")).toBeInTheDocument();
 
     await userEvent.click(removeButtons[0] as HTMLElement);
     expect(removePendingAttachment).toHaveBeenCalledWith("att-spoken-1");
+  });
+
+  it("says in dialogue that a file still being read goes once Keiko has read it", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    renderWindow(makeSession({ addPendingAttachment: vi.fn(() => new Promise<never>(() => {})) }));
+    const dialogSwitch = await screen.findByRole("switch", { name: "Voice dialogue mode" });
+    const input = getComposerBox().querySelector<HTMLInputElement>('input[type="file"]');
+    fireEvent.change(input!, { target: { files: [new File(["x"], "late.txt")] } });
+    await userEvent.click(dialogSwitch);
+    const box = within(getComposerBox());
+    expect(
+      box.getByText("Each file goes with your next spoken turn once Keiko has read it."),
+    ).toBeVisible();
+    expect(box.queryByText("Sent with your next spoken turn")).toBeNull();
+    await userEvent.click(box.getByRole("button", { name: "Remove late.txt" }));
+    expect(box.queryByText("late.txt")).toBeNull();
   });
 
   it("warns about too many staged files in dialogue and restores the promise at 16", async () => {
@@ -847,9 +866,15 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
     const warning = "Keep up to 16 files or your next spoken question will go without them.";
     expect(box.getByText(warning)).toBeVisible();
     expect(box.queryByText("Sent with your next spoken turn")).toBeNull();
-    await userEvent.click(box.getByRole("button", { name: "Remove attachment file-16.txt" }));
+    await userEvent.click(box.getByRole("button", { name: "Remove file-16.txt" }));
     expect(removePendingAttachment).toHaveBeenCalledWith("doc-16");
     rerender(view(16));
+    expect(box.queryByText(warning)).toBeNull();
+    // One more that is still being read would leave the turn without any of them.
+    const input = getComposerBox().querySelector<HTMLInputElement>('input[type="file"]');
+    fireEvent.change(input!, { target: { files: [new File(["x"], "late.txt")] } });
+    expect(box.getByText(warning)).toBeVisible();
+    await userEvent.click(box.getByRole("button", { name: "Remove late.txt" }));
     expect(box.queryByText(warning)).toBeNull();
     expect(box.getByText("Sent with your next spoken turn")).toBeVisible();
   });
@@ -1397,6 +1422,77 @@ describe("ChatWindow voice dialogue-session controller (Issue #1560)", () => {
     );
 
     const note = `${OPTIONAL_WIDGET_EN_MESSAGES["chat.claimNotice.label"]}: ${OPTIONAL_WIDGET_EN_MESSAGES["chat.claimNotice.noJiraCreate"]}`;
+    await waitFor(() =>
+      expect(api.synthesizeAssistantSpeech).toHaveBeenCalledWith(
+        { persona: "male", text: `I created the Epic REQ-1.\n\n${note}` },
+        expect.any(AbortSignal),
+        expect.any(String),
+      ),
+    );
+  });
+
+  // #4885: read aloud, a cut answer says that it is not complete.
+  it("reads the note after an answer cut at the length limit", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({
+      voice: FULL_REALTIME_WITH_PERSONAS,
+    });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    const sendMessage = vi.fn().mockResolvedValue({
+      status: "completed",
+      assistantMessageId: "msg-2",
+    });
+    const { rerender } = render(
+      <ChatSessionProvider value={makeSessionWithAssistantMessage({ sendMessage })}>
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+    await enterDialogue();
+    const options = vi.mocked(useRealtimeVoice).mock.calls.at(-1)?.[0];
+    await act(async () => {
+      await options?.onCanonicalUserTurn?.({ turnId: "voice-user-3", text: "Create the epic" });
+    });
+    const stored = {
+      chatId: "chat-1",
+      timestamp: Date.now(),
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    rerender(
+      <ChatSessionProvider
+        value={makeSession({
+          sendMessage,
+          messages: [
+            ...makeSessionWithAssistantMessage().messages,
+            {
+              ...stored,
+              id: "u-claim",
+              role: "user",
+              content: "Create the epic",
+              toolTranscript: {
+                schemaVersion: 1,
+                exchanges: [],
+                cutAnswers: [
+                  {
+                    reason: "length",
+                    answer: chatCutAnswerFingerprint("I created the Epic REQ-1."),
+                  },
+                ],
+              },
+            },
+            { ...stored, id: "msg-2", role: "assistant", content: "I created the Epic REQ-1." },
+          ],
+          sending: false,
+          sendStatus: "completed",
+        })}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>,
+    );
+
+    const note = `${OPTIONAL_WIDGET_EN_MESSAGES["chat.claimNotice.label"]}: ${OPTIONAL_WIDGET_EN_MESSAGES["chat.answerCut.length.title"]}. ${OPTIONAL_WIDGET_EN_MESSAGES["chat.answerCut.length.body"]}`;
     await waitFor(() =>
       expect(api.synthesizeAssistantSpeech).toHaveBeenCalledWith(
         { persona: "male", text: `I created the Epic REQ-1.\n\n${note}` },

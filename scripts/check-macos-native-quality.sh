@@ -16,7 +16,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/keiko-native-quality.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
-common=(-std=c17 -Wall -Wextra -Wpedantic -Werror -arch "$architecture")
+# The deployment target of the release build (MACOS_MINIMUM_VERSION_FLAG): an API newer than it
+# fails here, on the pull request.
+minimum="-mmacosx-version-min=13.0"
+common=(-std=c17 -Wall -Wextra -Wpedantic -Werror "$minimum" -arch "$architecture")
 launcher_define="-DKEIKO_PORTABLE_TARGET=\"${target}\""
 launcher="$root/native/portable-launcher/keiko-portable-launcher.c"
 helper="$root/native/portable-launcher/macos-keychain-helper.c"
@@ -60,13 +63,13 @@ fi
 # Secure workspace read helper: warnings-as-errors compile with its release flag set,
 # Clang static analyzer, and the executable protocol/boundary harness.
 secure_read="$root/native/secure-workspace-read/secure_workspace_read.c"
-secure_read_flags=(-std=c11 -Wall -Wextra -Werror -O2 -D_DARWIN_C_SOURCE -arch "$architecture")
+secure_read_flags=(-std=c11 -Wall -Wextra -Werror -O2 -D_DARWIN_C_SOURCE "$minimum" -arch "$architecture")
 clang "${secure_read_flags[@]}" "$secure_read" -o "$scratch/secure-workspace-read"
 clang --analyze "${secure_read_flags[@]}" "$secure_read" -o /dev/null
 node "$root/native/secure-workspace-read/test-protocol.mjs"
 
 runtime_root="$root/native/runtime-supervisor/macos"
-runtime_flags=(-std=c11 -Wall -Wextra -Werror -O2 -D_DARWIN_C_SOURCE -arch "$architecture")
+runtime_flags=(-std=c11 -Wall -Wextra -Werror -O2 -D_DARWIN_C_SOURCE "$minimum" -arch "$architecture")
 supervisor="$runtime_root/keiko_runtime_supervisor.c"
 fixture="$runtime_root/qualification_fixture.c"
 clang "${runtime_flags[@]}" "$supervisor" -o "$scratch/keiko-runtime-supervisor"
@@ -111,7 +114,7 @@ fi
 node "$runtime_root/test-protocol.mjs"
 
 extension_root="$runtime_root/system-extension"
-objective_c_flags=(-fobjc-arc -fblocks -Wall -Wextra -Werror -O2 -arch "$architecture")
+objective_c_flags=(-fobjc-arc -fblocks -Wall -Wextra -Werror -O2 "$minimum" -arch "$architecture")
 extension="$extension_root/keiko_runtime_monitor.m"
 manager="$extension_root/keiko_system_extension_manager.m"
 extension_frameworks=(-lEndpointSecurity -lbsm -framework Security -framework CoreFoundation)

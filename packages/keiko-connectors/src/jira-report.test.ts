@@ -588,6 +588,8 @@ describe("arguments", () => {
       ["estimateFieldId"],
     ],
     [{ reportId: "not-a-uuid" }, ["reportId"]],
+    [{ projectKey: "REP", sprintCount: 3 }, ["sprintBoardId"]],
+    [{ epicKey: "REP-1", sprintBoardId: 7 }, ["epicKey", "sprintBoardId"]],
   ] as const)("names the invalid arguments of %j", (args, invalid) => {
     expect(parseJiraReportArgs(args as CatalogJsonObject)).toBeUndefined();
     expect(invalidJiraReportArguments(args as CatalogJsonObject)).toEqual(invalid);

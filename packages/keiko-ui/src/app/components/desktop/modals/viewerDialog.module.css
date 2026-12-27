@@ -5,6 +5,13 @@
   block-size: min(920px, 100%);
 }
 
+/* A short text, a list of keys or a question: the window is as tall as what it says. */
+.cmpViewerCompact {
+  inline-size: min(640px, 100%);
+  block-size: auto;
+  max-block-size: min(920px, 100%);
+}
+
 /* The window takes the focus only to hand it on: the controls inside carry the visible ring. */
 .cmpViewer:focus {
   outline: none;
@@ -99,6 +106,17 @@
   block-size: calc(100% / var(--viewer-reading-zoom, 1));
   transform: scale(var(--viewer-reading-zoom, 1));
   transform-origin: 0 0;
+}
+
+/* A compact window has no height of its own to divide, so its content is laid out at the reading
+   scale instead of being painted larger: it counts for the window's height and scrolls inside it. */
+.cmpViewerCompact .cmpViewerReadingScale {
+  flex: 0 1 auto;
+  inline-size: auto;
+  block-size: auto;
+  min-block-size: 0;
+  zoom: var(--viewer-reading-zoom, 1);
+  transform: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -23,6 +23,9 @@ A stable release starts from a reviewed, unpublished version already integrated 
    evidence that must be regenerated from the actual release source. Account for every integrated
    change since the previous stable release, not only the last feature PR. Published catalog rows,
    historical release notes and independent platform-runtime versions are not rewritten.
+   It also carries the version's `CHANGELOG.md` entry; without it the pull request's release checks
+   fail. A [search quality result](search-quality.md) belongs to it when search changed; a missing
+   one is reported and does not fail the checks.
 2. Land that signed pull request through the protected `dev` delivery path, with the required
    checks passing on its exact head and every review conversation resolved. A feature PR may carry
    the release preparation; an additional version-only PR is not required. The catalog's durable
@@ -40,10 +43,19 @@ A stable release starts from a reviewed, unpublished version already integrated 
    request and the build identity. The remaining qualification and publish jobs release that build
    to npm and GitHub and verify the results. Nothing polls, and no second owner action is needed
    for a successful request.
+   A release pull request builds the release files itself, next to its CI (`portable-assets.yml`).
+   When the released tree is identical to its head, the tag build takes those files, starts the npm
+   package on each platform, and assembles, attests and publishes them (ADR-0178 D10). Merge it after that build succeeded; merged
+   earlier, or with any other tree, the tag build builds the files as before. It does so too when only the
+   failed jobs of the pull request's build were re-run, so re-run that build whole.
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
-   continues it (a failed tag build is re-run whole, never with "Re-run failed jobs": the npm root
-   and the portable bundle must come from one attempt, and the publisher refuses a mix), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
+   continues it (for a failed tag build "Re-run failed jobs" is enough when the tagged commit holds
+   `scripts/lib/portable-stage-attempt.mjs`; a tag cut earlier is re-run whole. The assembly and the
+   publisher accept targets staged in an earlier attempt of the same run, never a newer one, and each
+   stays bound to the run, the commit, the tag and its digest; a tag build whose
+   failed jobs all executed zero steps under a pinned runner-failure annotation has them re-run automatically,
+   up to three attempts at once and eight through the scheduled sweep, ADR-0161), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
    retried automatically: press the button again. The only exception is a failed first publish attempt whose
    failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
    advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run
@@ -57,7 +69,7 @@ A stable release starts from a reviewed, unpublished version already integrated 
    `dev` with the version (`.github/workflows/npm-folder-publish.yml`). The workflow refuses a
    version whose product release or npm package does not exist and a version that already has its
    prerelease. It qualifies `keiko-macos-arm64.npm.zip`, `keiko-macos-x64.npm.zip` and
-   `keiko-windows-x64.npm.zip` by starting each on its own platform (`macos-15`, `macos-15-intel`,
+   `keiko-windows-x64.npm.zip` by starting each on its own platform (`macos-26`, `macos-15-intel`,
    `windows-2025`), and only when all three pass and each ZIP is byte for byte the one its leg
    tested, attests their build provenance and publishes them with their `.sha256` files as the
    GitHub prerelease `npm-folder-<version>` (tag on the commit of `v<version>`, never marked latest).
@@ -87,9 +99,10 @@ follow-up.
 
 Release-impact metadata is governed by the [release-impact runbook](release-impact-runbook.md) and
 validated from [`release-impact.catalog.json`](../../release-impact.catalog.json). Publish metadata
-must be reviewed by a release owner before it is used for a stable package release. GitHub Release
-notes are generated from that same structured catalog, so the updater can keep consuming metadata
-without parsing prose.
+must be reviewed by a release owner before it is used for a stable package release. The text of the
+GitHub Release is the version's `CHANGELOG.md` entry, written from that catalog. The updater shows
+up to 512 list lines of that text as its patch notes (earlier versions show the first 12) and takes update decisions from the
+structured metadata only.
 
 Portable archive layout, launcher, and manifest rules are documented in
 [Portable Runtime Artifact Contract](portable-runtime-artifact-contract.md).
@@ -144,12 +157,22 @@ instead; a `dev` build would then either fail the containment check below or bui
 commit. It refuses before minting anything unless the checkout is the built commit and clean, the
 commit is contained in that same resolved release source branch, every required check has passed
 on that exact commit, and the structured review metadata names a release owner from the resolved
-allowlist. This evaluation command does not validate a GitHub approval comment or require the
-stable workflow's owner dispatch. The normal stable workflow follows signed delivery into protected
+allowlist. It runs the [search quality check](search-quality.md), which refuses only when it is set to block. This evaluation
+command validates no release approval comment and does not require the stable workflow's owner
+dispatch; only a search-quality waiver has its approval checked. The normal stable workflow follows signed delivery into protected
 `dev` and an allowlisted owner's release-button request. The evaluation command then publishes the
 four downloads plus
-`keiko-portable-evaluation-manifest.json` at `v<version>` as the Latest release, with both the
-first-launch instructions and the governed catalog notes in its body.
+`keiko-portable-evaluation-manifest.json` at `v<version>` as the Latest release. Its body is
+exactly the version's `CHANGELOG.md` entry at the built commit. The entry must include the line below for a stable
+evaluation build. The [first-launch guide](portable-launch-setup-guide.md) gives the setup steps.
+
+```markdown
+- This unsigned evaluation build requires first-launch approval on macOS and may show a SmartScreen warning on Windows.
+```
+
+Evaluation beta bodies include the built commit's changelog entry alongside their signing status,
+setup instructions and asset checksums. The supersession edit adds a pointer to a previous beta's
+existing body. The separate `npm-folder-<version>` transport lists its own component archives.
 
 Stable npm publication happens only after the supplied bundle has been validated, uploaded, signed,
 and re-downloaded over the same unauthenticated URL a customer uses. A broken or unevidenced
@@ -227,7 +250,8 @@ or subscription-auth approval yields `redistribution-unapproved`, with no global
 
 The `Portable assets` workflow (`.github/workflows/portable-assets.yml`) automates the
 build-and-test half of the portable release path. On every `v*` tag push (and on manual dispatch)
-it:
+it does the following. A tag push whose release pull request built the files of the identical tree takes
+those files after verifying their attestation, in place of steps 2 to 4 (ADR-0178 D10).
 
 1. Judges `npm run check:portable-approvals` and `npm run check:release-required-workflows` once
    per event (#4810) in its `release-inputs` job: a `v*` tag judges both, a manual dispatch
@@ -404,7 +428,7 @@ reviewed as 1.1.6 with its own transport prerelease `coding-runtime-1.1.6`; that
 secure-read helper `65cc98c3…`, the bytes Keiko 1.5.4 approves. It was published to npm on
 2026-11-20 for 1.5.4, whose manifest names no Windows runtime package: a Windows npm installation of
 1.5.4 gets its Coding Workbench with `npm install @oscharko-dev/keiko-coding-runtime-win32-x64@1.1.6`
-beside Keiko (proven in a Windows guest as a standard user). From 1.5.5 on the server approves the
+beside Keiko. From 1.5.5 on the server approves the
 bytes a release ships (see above) and refuses 1.1.6. The Windows package for 1.5.5 therefore takes
 1.1.7, with its own transport prerelease `coding-runtime-1.1.7`; it carries the same OpenCode 2.2.5
 and the same native bytes as the 1.5.5 portable release. The two macOS packages stay at 1.1.5: the
@@ -799,12 +823,13 @@ linker and does not prove Plug'n'Play support. Linux npm runtime availability is
 coding engine remains on the packaged lane described by ADR-0140. The Windows package is published
 since 2026-11-20 and completes coding runs on Windows 11 as a standard user.
 
-Release notes are generated from the current version's approved catalog entries by
-`scripts/release-impact-notes.mjs` and published in GitHub Releases. Preview them with
-`npm run release:plan -- --tag latest`. From 1.6.0 on, the release-cut pull request also writes the
-curated `CHANGELOG.md` entry from the same approved catalog rows and checks that the GitHub Release
-notes say the same ([release policy](release-policy.md)). Preserve source issue/PR references in
-the catalog, deduplicate equivalent user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as the release evidence supports.
+The text of the GitHub Release is the `CHANGELOG.md` entry of the released version, read from the
+tagged commit and published without its `## x.y.z` line. The release-cut pull request writes that
+entry from the current version's approved catalog rows ([release policy](release-policy.md)).
+Publishing stops when the entry is missing or empty. Preview the text with
+`npm run release:plan -- --tag latest`. Preserve source issue/PR references, deduplicate equivalent
+user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as
+the release evidence supports.
 
 ## Triggering
 
@@ -845,8 +870,8 @@ it, because each step is a security setting:
 3. Create the environment `release-tagging` with a deployment branch policy that allows `dev` only.
    Add the environment secret `KEIKO_RELEASE_TAG_APP_PRIVATE_KEY` (the private key) and the environment
    variable `KEIKO_RELEASE_TAG_APP_CLIENT_ID` (the App's client ID). Do not add a custom deployment
-   protection rule: the jobs reference it with `deployment: false`, and GitHub documents that such a
-   job fails at once in an environment that has one.
+   protection rule: the jobs reference it with `deployment: false`, which GitHub documents as
+   [not compatible with such a rule](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
 4. Add the App to the bypass list of the tag ruleset "Owner-only tag changes".
 
 Until then, `release-candidate.yml` still decides every candidate; an eligible one fails in its tag
@@ -890,14 +915,20 @@ the tag still identifies its immutable workflow SHA, resolves the exact successf
 attempt, and then executes the full release plan and publish gates.
 
 `npm run release:plan -- --tag latest` validates version consistency, publish manifests and
-release-impact metadata, resolves the applicable portable-asset inputs, and prints the generated
-GitHub Release notes without publishing. It exits before `runReleaseGates`; a successful preview is
+release-impact metadata, resolves the applicable portable-asset inputs, and prints the GitHub
+Release text without publishing. It exits before `runReleaseGates`; a successful preview is
 not a build, test, SBOM, installation-smoke or publication qualification.
 
 The actual publish path runs `npm run prepack` through `runReleaseGates`, in addition to the
 workflow's exact-commit required checks and qualification jobs. Its artifact, supply-chain and
 registry-install checks remain mandatory. Governed portable beta tags stay on the separate
 prerelease orchestration path and are never accepted as stable `latest` publishes.
+
+The `publish` job checks search quality after checkout and toolchain verification, before
+installing dependencies or touching publication. The release-cut pull request runs the same gate
+through its existing release-only checks. Run `node scripts/check-release-search-quality.mjs` locally
+on the committed candidate to see whether a [measurement document](search-quality.md) is missing.
+The publish preflight rechecks the evidence for local recovery and a resumed npm publication.
 
 ## Publish control
 
@@ -987,7 +1018,8 @@ The script:
   compatibility path,
 - keeps `npm run smoke:portable-launch-setup` green for deterministic launch/setup evidence and
   validates staged target directories when `--stage-root` is supplied,
-- generates GitHub Release notes from reviewed release-impact metadata,
+- takes the GitHub Release text from the version's `CHANGELOG.md` entry, and requires reviewed
+  release-impact metadata that renders without unsafe public content,
 - requires `HEAD` to match `v<package.json version>` for stable `latest` publishes,
 - rejects `--allow-untagged` when `--tag latest` is selected,
 - rejects credential-bearing registry URLs before logging or release-note generation,
@@ -1000,7 +1032,7 @@ The script:
   tarball-local `file:` archives under `vendor/` and are never resolved from the registry,
 - verifies the root npm package version and selected dist-tag,
 - runs mandatory npm and Yarn registry install smokes,
-- creates or updates the matching GitHub Release with generated release-impact notes,
+- creates or updates the matching GitHub Release with that changelog entry,
 - marks stable `--tag latest` publishes as GitHub `Latest`.
 
 Prerelease package versions are blocked from publishing with the `latest` dist-tag, and the
@@ -1153,14 +1185,14 @@ This exception is limited to tag verification. `release/1.0` PR branch protectio
 require `Review dependency diff (dev/main)` before a hotfix can merge.
 
 The GitHub Release entry is owned by `scripts/release-publish.mjs`; do not create it manually as
-a separate step. Default user-facing bullets omit issue and PR numbers. Catalog ids, approval
-references, source issue/PR references, affected state stores, remediation, registry, and dist-tag
-details are retained in a collapsed technical metadata section for entries that are public by
-default. Non-observable `internal-only` entries stay out of the public GitHub Release body.
-Release-note generation fails closed when public notes contain obvious local filesystem paths,
-private key material, or common secret-token patterns. Re-running `npm run release:publish -- --tag
+a separate step. Its body is the version's `CHANGELOG.md` entry and nothing else; the downloads are
+the release's assets. Catalog ids, approval references and the other technical fields stay in
+`release-impact.catalog.json`. Publishing fails closed when the entry, or the notes rendered from the
+catalog, contain obvious local filesystem paths, private key material, or common secret-token
+patterns. Re-running `npm run release:publish -- --tag
 latest` is idempotent for already published packages: it verifies npm versions/dist-tags, reruns the
-registry smoke, and updates the GitHub Release metadata from the already-rendered notes snapshot.
+registry smoke, and checks that the published body matches the changelog entry. A resumed
+production draft sets that same body in the edit that makes the draft public.
 
 ## Release alignment (issue #3252)
 

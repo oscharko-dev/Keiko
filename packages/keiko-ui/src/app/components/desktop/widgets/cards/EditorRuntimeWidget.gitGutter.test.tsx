@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { axe } from "jest-axe";
 import { type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { FilesContentResponse, LanguageServiceCapabilities } from "../../../../../lib/types";
 import {
   ApiError,
@@ -17,6 +18,11 @@ import type { EditorDiffSurfaceProps } from "./EditorDiffSurface";
 import EditorRuntimeWidget from "./EditorRuntimeWidget";
 import { notifyGitRepositoryStateInvalidated } from "./git-repository-state-events";
 import { WORKSPACE_FILE_MUTATED_EVENT, workspaceFileMutationDetail } from "./workspace-file-events";
+
+vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/client-diagnostics")>()),
+  reportClientDiagnostic: vi.fn(),
+}));
 
 vi.mock("../../../../../lib/api", async () => {
   const actual =
@@ -39,6 +45,29 @@ vi.mock("./editorHotExitStore", () => ({
 }));
 
 const surface: { props: EditorSurfaceProps | null } = { props: null };
+
+function retryCorrelation(operation: string): string | undefined {
+  const attempt = vi
+    .mocked(reportClientDiagnostic)
+    .mock.calls.map(([, options]) => options?.gitRetryAttemptReport)
+    .find((report) => report?.operation === operation);
+  expect(attempt?.correlationId).toEqual(expect.any(String));
+  return attempt?.correlationId;
+}
+
+function expectRetryOutcome(
+  operation: string,
+  outcome: string,
+  correlationId: string | undefined,
+): void {
+  expect(reportClientDiagnostic).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({
+      correlationId,
+      gitClientOperation: expect.objectContaining({ operation, outcome }),
+    }),
+  );
+}
 
 // Lazily loaded editor chunks reach the `next/dynamic` stand-ins below in declaration order.
 vi.mock(
@@ -191,8 +220,34 @@ beforeEach(() => {
 
 afterEach(() => {
   surface.props = null;
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+
+function statusSettlements(): unknown[] {
+  return vi
+    .mocked(reportClientDiagnostic)
+    .mock.calls.map(([, options]) => options)
+    .filter((options) => options?.gitClientOperation?.operation === "status-read");
+}
+
+function emptyGitEditorResponse(url: URL): object {
+  if (url.pathname.endsWith("/blame")) {
+    return {
+      schemaVersion: "1",
+      path: "src/app.ts",
+      startLine: 1,
+      lines: [],
+      truncated: false,
+      totalLines: 0,
+      totalBytes: 0,
+      maxBytes: 262_144,
+      maxLines: 2_000,
+    };
+  }
+  const scope = url.searchParams.get("scope") === "staged" ? "staged" : "unstaged";
+  return { ...diff(scope), files: [], totalFiles: 0, totalBytes: 0 };
+}
 
 describe("EditorRuntimeWidget Git gutter", () => {
   it("delivers a new same-file debug line after outline navigation and accepts the next outline jump", async () => {
@@ -251,9 +306,69 @@ describe("EditorRuntimeWidget Git gutter", () => {
     });
     await renderEditorWithBlame();
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/Git took too long/)).toBeNull());
+    expect(fetchGitStatus).toHaveBeenCalledTimes(2);
+    const correlationId = retryCorrelation("status-read");
+    expect(fetchGitStatus).toHaveBeenLastCalledWith("/repo", {
+      signal: expect.any(AbortSignal),
+      correlationId,
+    });
+    expectRetryOutcome("status-read", "retry-recovered", correlationId);
     expect(fetchGitBlame).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Git took too long/)).toBeNull();
+  });
+
+  it("keeps the editor Retry focused and busy until its newest read ends", async () => {
+    const timedOut = {
+      ...cleanGitStatus("/repo"),
+      state: "error" as const,
+      available: false,
+      reason: "timeout" as const,
+    };
+    type Status = Awaited<ReturnType<typeof fetchGitStatus>>;
+    const settle: ((status: Status) => void)[] = [];
+    const pendingStatus = (): Promise<Status> =>
+      new Promise((resolve) => {
+        settle.push(resolve);
+      });
+    vi.mocked(fetchGitStatus)
+      .mockResolvedValueOnce(timedOut)
+      .mockImplementationOnce(pendingStatus)
+      .mockImplementationOnce(pendingStatus)
+      .mockResolvedValueOnce(cleanGitStatus("/repo"));
+    await renderEditor();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(retry);
+    expect(fetchGitStatus).toHaveBeenCalledTimes(2);
+
+    // A refresh replaces the running read. The replaced answer arrives late and ends nothing.
+    act(() => {
+      notifyGitRepositoryStateInvalidated("/repo");
+    });
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      settle[0]?.(cleanGitStatus("/repo"));
+    });
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    const correlationId = retryCorrelation("status-read");
+    expect(statusSettlements()).toEqual([
+      expect.objectContaining({
+        correlationId,
+        gitClientOperation: { operation: "status-read", outcome: "retry-superseded" },
+      }),
+    ]);
+
+    await act(async () => {
+      settle[1]?.(timedOut);
+    });
+    expect(retry).toHaveFocus();
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
   });
 
   it("offers a quiet retry for an editor gutter read deadline", async () => {
@@ -270,7 +385,30 @@ describe("EditorRuntimeWidget Git gutter", () => {
     expect(screen.getByText(/Git took too long/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(surface.props?.gitGutterRefreshNonce).toBe(nonce + 1);
-    expect(screen.queryByText(/Git took too long/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("aria-disabled", "true");
+
+    const correlationId = retryCorrelation("diff-read");
+    vi.mocked(fetchGitStructuredDiff).mockRejectedValueOnce(
+      new ApiError("GIT_READ_TIMEOUT", "internal", 504),
+    );
+    const { signal } = new AbortController();
+    await act(async () => {
+      await expect(surface.props?.editorGitGutter?.resolve(signal)).rejects.toMatchObject({
+        code: "GIT_READ_TIMEOUT",
+      });
+    });
+    expect(fetchGitStructuredDiff).toHaveBeenNthCalledWith(
+      3,
+      { root: "/repo", path: "src/app.ts", scope: "staged" },
+      signal,
+      correlationId,
+    );
+    expect(fetchGitStructuredDiff).toHaveBeenLastCalledWith(
+      { root: "/repo", path: "src/app.ts", scope: "unstaged" },
+      signal,
+      correlationId,
+    );
+    expectRetryOutcome("diff-read", "retry-failed", correlationId);
   });
 
   it("retries blame only while the same annotation request remains active", async () => {
@@ -290,12 +428,95 @@ describe("EditorRuntimeWidget Git gutter", () => {
     };
     const first = new AbortController();
     await timeout(first);
-    act(() => first.abort());
+    await act(async () => first.abort());
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(retry).not.toHaveBeenCalled();
     await timeout(new AbortController());
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
+    const correlationId = retryCorrelation("blame-read");
+    const { signal } = new AbortController();
+    await act(async () => {
+      await blame?.resolve(signal, retry);
+    });
+    expect(fetchGitBlame).toHaveBeenLastCalledWith(
+      expect.objectContaining({ root: "/repo", path: "src/app.ts" }),
+      signal,
+      correlationId,
+    );
+    expectRetryOutcome("blame-read", "retry-recovered", correlationId);
+  });
+
+  it.each([
+    ["diff-read", "unavailable", "retry-failed"],
+    ["diff-read", "empty", "retry-recovered"],
+    ["blame-read", "unavailable", "retry-failed"],
+    ["blame-read", "empty", "retry-recovered"],
+  ] as const)("logs %s with %s result as %s", async (operation, state, outcome) => {
+    await renderEditorWithBlame();
+    const retry = vi.fn();
+    const resolve = (signal: AbortSignal): Promise<unknown> | undefined =>
+      operation === "diff-read"
+        ? surface.props?.editorGitGutter?.resolve(signal)
+        : surface.props?.editorBlame?.resolve(signal, retry);
+    const browserApi =
+      await vi.importActual<typeof import("../../../../../lib/api")>("../../../../../lib/api");
+    const unavailable = state === "unavailable";
+    const fetchMock = vi.fn((path: string) => {
+      const url = new URL(path, "http://localhost");
+      const marked = unavailable && url.searchParams.get("scope") !== "staged";
+      return Promise.resolve(
+        Response.json(emptyGitEditorResponse(url), {
+          headers: marked ? { "X-Keiko-Git-Read-Unavailable": "1" } : {},
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const deadline = new ApiError("GIT_READ_TIMEOUT", "internal", 504);
+    vi.mocked(fetchGitStructuredDiff).mockImplementation(browserApi.fetchGitStructuredDiff);
+    vi.mocked(fetchGitBlame).mockImplementation(browserApi.fetchGitBlame);
+    if (operation === "diff-read")
+      vi.mocked(fetchGitStructuredDiff).mockRejectedValueOnce(deadline);
+    else vi.mocked(fetchGitBlame).mockRejectedValueOnce(deadline);
+    await act(async () => {
+      await expect(resolve(new AbortController().signal)).rejects.toBe(deadline);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    const correlationId = retryCorrelation(operation);
+    await act(async () => {
+      await resolve(new AbortController().signal);
+    });
+
+    const settlements = vi
+      .mocked(reportClientDiagnostic)
+      .mock.calls.map(([, options]) => options)
+      .filter((options) => options?.gitClientOperation?.operation === operation);
+    expect(settlements).toEqual([
+      expect.objectContaining({
+        correlationId,
+        gitClientOperation: { operation, outcome },
+        ...(unavailable ? { errorKind: "unavailable" } : {}),
+      }),
+    ]);
+  });
+
+  it("records a manual status retry as superseded when its editor closes", async () => {
+    vi.mocked(fetchGitStatus)
+      .mockResolvedValueOnce({
+        ...cleanGitStatus("/repo"),
+        state: "error",
+        available: false,
+        reason: "timeout",
+      })
+      .mockReturnValueOnce(new Promise(() => undefined));
+    const view = await renderEditor();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fetchGitStatus).toHaveBeenCalledTimes(2));
+    const correlationId = retryCorrelation("status-read");
+
+    view.unmount();
+
+    expectRetryOutcome("status-read", "retry-superseded", correlationId);
   });
 
   it("opens the active file diff in the root-bound internal Git Client", async () => {

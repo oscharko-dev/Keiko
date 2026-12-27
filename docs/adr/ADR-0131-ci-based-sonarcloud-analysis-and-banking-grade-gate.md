@@ -8,7 +8,11 @@ pull request targeting `dev`; amended 2026-11-21 to run the full analysis after 
 2026-12-05 to analyse the files a pull request changed with the same scanner (see "Amendment
 2026-12-05" below, which restores D2 for pull requests on that bounded scope); amended 2026-12-19 to
 run the full analysis of `dev` after CI as a signal, not a release gate (see "Amendment 2026-12-19 —
-the dev analysis is a signal" below).
+the dev analysis is a signal" below); amended 2026-12-22 to add an early, advisory SonarCloud answer
+to a pull request (see "Amendment 2026-12-22" below); amended 2026-12-23 to run the `dev` analysis
+once a night instead of after every merge (see "Amendment 2026-12-23" below); amended 2026-12-25 to
+give the early answer with the local analyzer and to refuse an analysis without coverage (see
+"Amendment 2026-12-25" below).
 
 ## Context
 
@@ -208,7 +212,7 @@ change.
   `typescript-eslint` version) is also checked over the whole tree, so the findings a new rule
   reports in untouched files are repaired in that pull request and never surface first on `dev`
   (#4667). That whole-tree analysis runs in its own required job, `sonar-rules-engine`
-  (`--scope=engine`), beside Core quality: behind lint it outlasted Core quality's 60-minute bound.
+  (`--scope=engine`), beside Core quality, whose bound it outlasted.
   It builds the packages first, as Core quality's typecheck does, because keiko-ui reads the shared
   packages' types through their built declarations. Without an engine change it lints nothing.
 - Once at the end of a pull request, the author runs `npm run gates:sonar`: the real SonarJS
@@ -299,7 +303,80 @@ the requested commit completed, so every release waited for the scan. On 1.5.18 
 - Nothing about pull requests changes: the changed-file analysis of the 2026-12-05 amendment stays
   in `coverage-sonar`, blocking, through the required `ci` aggregate.
 - A manual CI dispatch on `dev` still merges coverage and, once green, is analysed the same way. A
-  `dev` run that ends red is not analysed; the next green run analyses its successor.
+  `dev` run that ends red is not analysed; the next green run analyses its successor. (When it runs
+  changed on 2026-12-23: see the amendment above the next one.)
+
+## Amendment 2026-12-23 — the dev analysis runs at night, never after a merge
+
+Owner decision of 2026-12-23 (#4947): after a merge of a tree the pull request measured, no check runs
+again. The whole-project analysis of `dev` repeated a 25 to 35 minute scan after every merge, although
+the pull request had analysed every changed file and nothing waited for the result.
+
+- `sonar-dev-analysis.yml` runs once a night and by hand. It analyses the newest commit of `dev` whose
+  CI run is green and merged coverage, on that coverage; it measures no coverage itself. It skips a
+  commit that SonarCloud already analysed when its last run was green.
+- SonarCloud marks a pull request's findings against the newest `dev` analysis and documents that one
+  as needing to be current. An analysis of up to a day ago cannot hide a finding of a pull request; it
+  can at most report one that a merge of the last day brought in, and the pull-request gate admits no
+  new finding, so a merge brings in none. A hotfix merge skips that analysis and is the exception.
+- A red run raises an alarm on the notice board (`docs/qa/process-control.md`), because nobody waits
+  for it. A missing run raises one too.
+
+## Amendment 2026-12-22 — an early SonarCloud answer that decides nothing
+
+The first four points below are replaced by the amendment of 2026-12-25; the requirement of the
+fifth stays.
+
+The changed-file verdict of the 2026-12-05 amendment arrives behind the coverage shards, and the
+local scan cannot carry every SonarCloud rule (no `githubactions`, shell, `powershelldre` or taint
+rules). A finding of those rules therefore surfaced only at the end of a run.
+
+- The `Sonar early signal` job analyses the changed files of a pull request of this repository with
+  SonarCloud, with coverage excluded, at the start of the run, and is red on any open issue. A scan that
+  did not finish, or an analysis of another commit, is red and reported as not measured. It stays
+  outside the required `ci` result.
+- It runs the pull request's own code with `SONAR_TOKEN` under the same conditions as
+  `coverage-sonar`: never for a fork or Dependabot pull request, which keeps the local scan. A
+  hotfix keeps it too, because no `coverage-sonar` analysis would follow.
+- `coverage-sonar` needs the job, for order only, and both share one concurrency group (ADR-0157
+  D5), so analyses of a pull request arrive in turn.
+- Until the final analysis is processed, the `SonarCloud Code Analysis` check of a head shows the
+  early one. It says nothing about coverage.
+- The final gate now also requires that SonarCloud's latest analysis was made after its own scan
+  started. A head's commit alone no longer identifies an analysis, because the early one carries the
+  same commit and no coverage. The thresholds of the Banking Grade gate are unchanged.
+
+## Amendment 2026-12-24 — the night counts the whole project
+
+The dev-evidence verifier counted new code only (`sinceLeakPeriod`, `new_violations`). A change to the
+analysis configuration made SonarCloud read the scripts under `design-system/` for the first time, and
+their findings, all in old code, stayed open on `dev` while every pull request and every night was
+green. A pull request cannot show them: its analysis reports only what its own changes introduce.
+
+- `scripts/check-sonar-main-quality-gate.mjs` is also red when `dev` has an open issue anywhere in the
+  project, by the stored `violations` measure or by the issue list. The red run raises the alarm of the
+  nightly analysis on the notice board.
+- The night analyzes an unchanged commit again while the issue list is not empty.
+- Still open: a pull request that changes what SonarCloud analyses is not measured on the whole
+  project before the merge. The free plan of the organization analyzes no branch but `dev`.
+
+## Amendment 2026-12-25 — only an analysis with coverage is published
+
+The early analysis of 2026-12-22 ran with coverage excluded. SonarCloud publishes such an analysis
+like any other: the pull request showed the quality gate as passed with 0.0 % coverage, and it has no
+setting that keeps one analysis off the pull request. A verdict without coverage must not look like a
+pass.
+
+- The `Sonar early signal` job runs the local SonarJS analyzer on the new lines, for every pull
+  request against `dev`, as it did for forks. It asks SonarCloud nothing and holds no credential.
+  SonarCloud's taint, GitHub Actions, shell and PowerShell findings arrive with `coverage-sonar`
+  where that asks SonarCloud; a fork, Dependabot or hotfix pull request has no such analysis.
+- `coverage-sonar` no longer waits for the job. The requirement that SonarCloud's latest analysis be
+  made after the gate's own scan started stays, and a run that cannot name that start is refused.
+- For a change of coverable product source, the pull-request gate is also red when this run's
+  coverage reports recorded new lines and SonarCloud judged none, or when no report is there to
+  compare with. An analysis made without
+  coverage has no rate to fail, and SonarCloud's own gate calls it passed.
 
 ## Consequences
 

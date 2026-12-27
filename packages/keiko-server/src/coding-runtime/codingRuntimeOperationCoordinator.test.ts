@@ -108,6 +108,7 @@ function coordinator(input: {
   readonly activityLog?: ServerLogSink;
   readonly current?: () => CodingRuntimeSnapshot | undefined;
   readonly held?: () => CodingRuntimeSnapshot | undefined;
+  readonly startingRunId?: () => string | undefined;
   // Overridable so a test can drive a PAUSED current snapshot through a controllable resume
   // outcome; every other fixture leaves this at its always-succeeding default, which a running
   // snapshot never even reaches (submitFollowUp only consults it while paused).
@@ -141,6 +142,7 @@ function coordinator(input: {
     taskDispatcher: input.taskDispatcher ?? dispatcher(),
     settleTask: input.settleTask ?? vi.fn(),
     held: input.held,
+    startingRunId: input.startingRunId,
     questionPort: input.port ?? questionPort(),
     manager: manager(
       input.stop ?? vi.fn(() => Promise.resolve({ ok: true as const, status: "stopped" as const })),
@@ -1681,31 +1683,38 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
   });
 
   it.each([
-    ["already-staged", "invalid-intent"],
-    ["nothing-staged", "invalid-intent"],
-    ["nothing-to-undo", "invalid-intent"],
-    ["turn-boundary-missing", "invalid-intent"],
-    ["unsupported", "invalid-intent"],
-    ["workspace-changed", "invalid-intent"],
-    ["not-admitted", "authority-resolution-failed"],
-    ["interrupt-failed", "runtime-failed"],
-    ["revert-failed", "runtime-failed"],
-    ["run-unavailable", "runtime-failed"],
-    ["turn-blocked", "runtime-failed"],
-  ] as const)("answers the refusal %s as %s and releases the request id", async (reason, code) => {
-    let answer: Awaited<ReturnType<Revert>> = { ok: false, reason };
-    const taskDispatcher = withRevert(() => Promise.resolve(answer));
-    const subject = coordinator({ taskDispatcher });
+    ["already-staged", "invalid-intent", "nothing-left"],
+    ["nothing-staged", "invalid-intent", "nothing-left"],
+    ["nothing-to-undo", "invalid-intent", "nothing-left"],
+    ["turn-boundary-missing", "invalid-intent", "not-possible"],
+    ["unsupported", "invalid-intent", "not-possible"],
+    ["workspace-changed", "invalid-intent", "files-changed"],
+    ["index-changed", "invalid-intent", "index-changed"],
+    ["not-admitted", "authority-resolution-failed", undefined],
+    ["interrupt-failed", "runtime-failed", undefined],
+    ["revert-failed", "runtime-failed", undefined],
+    ["run-unavailable", "runtime-failed", undefined],
+    ["turn-blocked", "runtime-failed", undefined],
+  ] as const)(
+    "answers the refusal %s as %s and releases the request id",
+    async (reason, code, said) => {
+      let answer: Awaited<ReturnType<Revert>> = { ok: false, reason };
+      const taskDispatcher = withRevert(() => Promise.resolve(answer));
+      const subject = coordinator({ taskDispatcher });
 
-    await expect(subject.submitRevert("run-1", revertBody())).resolves.toEqual({
-      ok: false,
-      failureCode: code,
-    });
+      await expect(subject.submitRevert("run-1", revertBody())).resolves.toEqual({
+        ok: false,
+        failureCode: code,
+        ...(said === undefined ? {} : { revertRefusalReason: said }),
+      });
 
-    // The refusal released the reservation: the same request id is admitted once it can succeed.
-    answer = applied();
-    await expect(subject.submitRevert("run-1", revertBody())).resolves.toMatchObject({ ok: true });
-  });
+      // The refusal released the reservation: the same request id is admitted once it can succeed.
+      answer = applied();
+      await expect(subject.submitRevert("run-1", revertBody())).resolves.toMatchObject({
+        ok: true,
+      });
+    },
+  );
 
   it("keeps the run alive when an undo stops its turn: the cancelled outcome is dropped", async () => {
     const settleTask = vi.fn();
@@ -1841,6 +1850,19 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
         await expect(subject.revertState("run-1")).resolves.toBeUndefined();
       }
       expect(revertState).toHaveBeenCalledTimes(2);
+    });
+
+    // A run still being started has no turn the runtime could report a diff of.
+    it("asks for no counts of a run that is still starting", async () => {
+      const revertState = vi.fn(() => Promise.resolve(state));
+      const subject = coordinator({
+        taskDispatcher: dispatcher({ revertState }),
+        startingRunId: () => "run-1",
+      });
+
+      await expect(subject.revertState("run-1")).resolves.toBeUndefined();
+
+      expect(revertState).not.toHaveBeenCalled();
     });
 
     // An approval the model asks for during the read leaves the run alive: a failed read is then a

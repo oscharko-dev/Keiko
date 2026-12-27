@@ -65,6 +65,15 @@ export type ChatToolMutationRecord = MutationObservation &
         readonly protocolOutcome: "success" | "error" | null;
       })
   );
+export interface UnconfirmedWriteQuery {
+  readonly chatId: string;
+  readonly operation: string;
+  readonly actionDigest: string;
+  /** The connection the write would go to. */
+  readonly podId: string;
+  /** The turn deciding the write; its own records never count, its barrier covers them. */
+  readonly turnRef: string;
+}
 export type ChatToolMutationPreparation =
   | { readonly kind: "prepared" | "replayed"; readonly record: ChatToolMutationRecord }
   | { readonly kind: "blocked"; readonly reason: "unknown-effect" | "in-flight" | "capacity" };
@@ -131,6 +140,7 @@ export interface ChatToolMutationStore {
     receipt?: GitHubCreationReceipt,
   ) => void;
   readonly gitHubCreationReceipt: (invocationId: string) => GitHubCreationReceipt | undefined;
+  readonly unconfirmedEarlierWrite: (write: UnconfirmedWriteQuery) => boolean;
   /** Read the original item across retries of the same approved draft in this user turn. */
   readonly findJiraDraftRecord?: (
     intent: JiraChatToolMutationIntent,

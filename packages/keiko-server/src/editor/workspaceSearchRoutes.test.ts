@@ -15,6 +15,10 @@ import {
   runNativeWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import {
+  WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES,
+  WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES,
+} from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { DEFAULT_SEARCH_LIMITS, detectWorkspaceAt } from "@oscharko-dev/keiko-workspace";
 import { buildRedactor, createInMemoryUiStore } from "../index.js";
@@ -624,6 +628,45 @@ describe("POST /api/editor/workspace-search/replace-preview", () => {
       newText: "readConfig",
     });
     expect(after).toBe(before);
+  });
+
+  it.each([
+    ["ASCII", "x"],
+    ["escaped", "\u0001"],
+    ["multi-byte", "\u00e9"],
+  ])("previews a replacement of the longest valid length (%s) unchanged", async (_name, unit) => {
+    const path = "/api/editor/workspace-search/replace-preview";
+    const longest = unit.repeat(
+      WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES / Buffer.byteLength(unit, "utf8"),
+    );
+    const accepted = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody({ includeGlobs: ["src/a.ts"], replacement: longest }), path),
+      deps(),
+    );
+    expect(accepted.status).toBe(200);
+    const body = accepted.body as { files: { edits: { newText: string }[] }[] };
+    expect(body.files[0]?.edits.length).toBeGreaterThan(0);
+    expect(body.files[0]?.edits.every((edit) => edit.newText === longest)).toBe(true);
+
+    const refused = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody({ includeGlobs: ["src/a.ts"], replacement: `${longest}x` }), path),
+      deps(),
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({
+      error: { code: "INVALID_REQUEST", message: "replacement too large" },
+    });
+  });
+
+  it("refuses a preview request beyond the body limit before it is parsed", async () => {
+    const oversized = await handleEditorWorkspaceReplacePreview(
+      rawPostContext(
+        " ".repeat(WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES + 1),
+        "/api/editor/workspace-search/replace-preview",
+      ),
+      deps(),
+    );
+    expect(oversized.status).toBe(413);
   });
 
   it("expands regex capture groups independently for every match", async () => {

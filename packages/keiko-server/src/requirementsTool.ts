@@ -7,6 +7,7 @@
 // the bounds that cut, and a cursor until the last page. It is hosted by the existing governed Chat
 // tool catalog like the Jira reads; it adds no tool system of its own.
 
+import { reportKnowledgeToolDelivery } from "./chat-source-delivery-knowledge.js";
 import {
   KNOWLEDGE_REQUIREMENTS_CONTRACT_VERSION,
   KNOWLEDGE_REQUIREMENTS_TOOL_ID,
@@ -733,6 +734,7 @@ function execute(
           : deps.store.findMessageById(context.userMessageId)?.timestamp,
     });
     log(context, parsed, served);
+    reportKnowledgeToolDelivery(deps, store, context, served.data);
     return {
       data: served.data,
       ...(served.data.outcome === "failed" ? { isError: true } : {}),

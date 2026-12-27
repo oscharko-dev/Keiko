@@ -9,9 +9,10 @@
 // memoriaviva/components/format-error).
 
 import type { ChatPathErrorCode } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { replaceIssuerTokens } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 import { ApiError } from "@/lib/api";
-import { readStoredLocale, translate, type I18nTranslate } from "@/lib/i18n";
-import type { MessageKey } from "@/lib/i18n-messages.en";
+import { BROWSER_SESSION_LOST_CODE } from "@/lib/browser-session-wait";
+import { errorTextForSelectedLocale, type ErrorTextKey } from "./format-error-i18n";
 
 export interface UserErrorNotice {
   readonly title: string;
@@ -32,7 +33,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
 ];
 
 function sanitizeMessage(message: string): string {
-  let out = message;
+  let out = replaceIssuerTokens(message, "[REDACTED]");
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, "[REDACTED]");
   }
@@ -144,12 +145,12 @@ function isClarificationNeeded(code: string | undefined): boolean {
 // stream that started and then went silent. Shown for every GATEWAY_TIMEOUT regardless of the
 // raw provider message, so the customer-facing text is consistent and never blames prompt size.
 // An exhausted output budget (a reasoning model spending it before any content) gets the same
-// treatment; both texts live in the i18n catalogs (`chat.error.gateway*`), mirroring the Coding
+// treatment; both texts live in the `format-error-i18n` catalogs (`chat.error.gateway*`), mirroring the Coding
 // Workbench's `codingWorkbench.event.turnFailure.output-exhausted` copy.
 interface GatewayErrorKeys {
-  readonly title: MessageKey;
-  readonly message: MessageKey;
-  readonly remediation: MessageKey;
+  readonly title: ErrorTextKey;
+  readonly message: ErrorTextKey;
+  readonly remediation: ErrorTextKey;
 }
 
 export const GATEWAY_ERROR_KEYS: Readonly<Record<string, GatewayErrorKeys>> = {
@@ -210,6 +211,12 @@ export const GATEWAY_ERROR_KEYS: Readonly<Record<string, GatewayErrorKeys>> = {
     title: "chat.error.gatewayTimeout.title",
     message: "chat.error.gatewayTimeout.message",
     remediation: "chat.error.gatewayTimeout.remediation",
+  },
+  // Keiko's own time limit ran out: the notice must not say the gateway or the model stalled.
+  GATEWAY_CALLER_DEADLINE: {
+    title: "chat.error.timeLimit.title",
+    message: "chat.error.timeLimit.message",
+    remediation: "chat.error.timeLimit.remediation",
   },
   GATEWAY_OUTPUT_EXHAUSTED: {
     title: "chat.error.gatewayOutputExhausted.title",
@@ -363,9 +370,11 @@ export const CHAT_ERROR_CODE_TABLE: Readonly<Record<ChatPathErrorCode, ErrorCode
   GATEWAY_CONTEXT_OVERFLOW: OWN,
   GATEWAY_ATTEMPT_ADMISSION_DENIED: OWN,
   GATEWAY_TIMEOUT: OWN,
+  GATEWAY_CALLER_DEADLINE: OWN,
   GATEWAY_OUTPUT_EXHAUSTED: OWN,
   DESKTOP_CHAT_STREAM_STALLED: OWN,
   CONVERSATION_OVERSIZED_CONTEXT: OWN,
+  CONVERSATION_IMAGE_UNAVAILABLE: OWN,
   CONVERSATION_UNAVAILABLE_MODEL: OWN,
   CONVERSATION_MODEL_NOT_READY: OWN,
   JIRA_AUTHENTICATION_FAILED: OWN,
@@ -382,15 +391,15 @@ export const CHAT_ERROR_CODE_TABLE: Readonly<Record<ChatPathErrorCode, ErrorCode
   STREAMING_UNSUPPORTED: { neverShown: "the client falls back to the buffered request" },
 };
 
-function groupKeyOf(group: ErrorGroup, part: keyof GatewayErrorKeys): MessageKey | undefined {
+function groupKeyOf(group: ErrorGroup, part: keyof GatewayErrorKeys): ErrorTextKey | undefined {
   if (part === "message" && GROUPS_KEEPING_SERVER_MESSAGE.has(group)) return undefined;
-  return `chat.error.group.${group}.${part}` as MessageKey;
+  return `chat.error.group.${group}.${part}` as ErrorTextKey;
 }
 
 function groupKeysForCode(
   code: string | undefined,
   part: keyof GatewayErrorKeys,
-): MessageKey | undefined {
+): ErrorTextKey | undefined {
   if (code === undefined) return undefined;
   const entry = (CHAT_ERROR_CODE_TABLE as Readonly<Record<string, ErrorCodeEntry | undefined>>)[
     code
@@ -398,15 +407,11 @@ function groupKeysForCode(
   return entry !== undefined && "group" in entry ? groupKeyOf(entry.group, part) : undefined;
 }
 
-// This module is not a component, so it cannot take the translate hook; it resolves the selected
-// locale itself and translates through the same pure entry point the provider uses.
-const translateForSelectedLocale: I18nTranslate = (key, values) =>
-  translate(readStoredLocale(), key, values);
-
 // Codes whose server text is English-only but whose notice needs no separate title or remediation:
 // the localized message already names the remedy.
-export const CODE_MESSAGE_KEYS: Readonly<Record<string, MessageKey>> = {
+export const CODE_MESSAGE_KEYS: Readonly<Record<string, ErrorTextKey>> = {
   CONVERSATION_OVERSIZED_CONTEXT: "chat.error.attachmentOversized.message",
+  CONVERSATION_IMAGE_UNAVAILABLE: "chat.error.imageUnavailable.message",
 };
 
 function gatewayErrorText(
@@ -415,9 +420,9 @@ function gatewayErrorText(
 ): string | undefined {
   const own = code === undefined ? undefined : GATEWAY_ERROR_KEYS[code]?.[part];
   const key = own ?? groupKeysForCode(code, part);
-  if (key !== undefined) return translateForSelectedLocale(key);
+  if (key !== undefined) return errorTextForSelectedLocale(key);
   const messageKey = part === "message" && code !== undefined ? CODE_MESSAGE_KEYS[code] : undefined;
-  return messageKey === undefined ? undefined : translateForSelectedLocale(messageKey);
+  return messageKey === undefined ? undefined : errorTextForSelectedLocale(messageKey);
 }
 
 function friendlyMessageForCode(
@@ -435,12 +440,13 @@ function titleForError(message: string, code: string | undefined): string {
     return "Keiko braucht mehr Kontext";
   }
   if (isTooBroadRepositoryQuestion(message, code)) {
-    return "Narrow the connected-source question";
+    return errorTextForSelectedLocale("chat.error.title.tooBroad");
   }
   const gateway = gatewayErrorText(code, "title");
   if (gateway !== undefined) return gateway;
-  if (code !== undefined) return "Request failed";
-  return "Something went wrong";
+  return errorTextForSelectedLocale(
+    code === undefined ? "chat.error.title.unknown" : "chat.error.title.request",
+  );
 }
 
 function remediationForError(message: string, code: string | undefined): string | undefined {
@@ -448,7 +454,7 @@ function remediationForError(message: string, code: string | undefined): string 
     return "Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase.";
   }
   if (isTooBroadRepositoryQuestion(message, code)) {
-    return "Ask about a specific file, folder, symbol, identifier, or exact phrase. For broad questions over large project folders, narrow the Files scope first.";
+    return errorTextForSelectedLocale("chat.error.title.tooBroad.remediation");
   }
   const gateway = gatewayErrorText(code, "remediation");
   if (gateway !== undefined) return gateway;
@@ -456,6 +462,7 @@ function remediationForError(message: string, code: string | undefined): string 
 }
 
 export function formatUserError(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === BROWSER_SESSION_LOST_CODE) return error.message;
   if (error instanceof ApiError) {
     const message = friendlyMessageForCode(
       sanitizeMessage(error.message.trim()),

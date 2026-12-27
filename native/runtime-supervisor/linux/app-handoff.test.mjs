@@ -25,6 +25,7 @@ import {
   commitPacket,
   compileOwnerFixture,
 } from "./test-support.app-owner.mjs";
+import { installNodeRuntime } from "./test-support.node-runtime.mjs";
 import { streamReader } from "../protocol-harness.mjs";
 import { writeExclusivePidFile } from "../../../packages/keiko-cli/dist/state-paths.js";
 import {
@@ -70,22 +71,16 @@ let currentActivation;
 const knownLaunchIds = new Set();
 
 async function fixturePackage(root, launcher, helper, version) {
-  for (const path of ["runtime/native", "runtime/node/bin", "app/dist/cli", ".portable"])
+  for (const path of ["runtime/native", "app/dist/cli", ".portable"])
     await mkdir(join(resources(root), path), { recursive: true, mode: 0o700 });
   await mkdir(dirname(launcherFor(root)), { recursive: true, mode: 0o700 });
   await copyFile(launcher, launcherFor(root));
   await copyFile(helper, helperFor(root));
-  // Use a relocatable Node binary: Homebrew's executable depends on its host libnode dylib.
-  await copyFile(
+  await installNodeRuntime(
     process.env.KEIKO_NATIVE_TEST_NODE ?? process.execPath,
-    join(resources(root), "runtime/node/bin/node"),
+    join(resources(root), "runtime/node"),
   );
-  for (const path of [
-    launcherFor(root),
-    helperFor(root),
-    join(resources(root), "runtime/node/bin/node"),
-  ])
-    await chmod(path, 0o700);
+  for (const path of [launcherFor(root), helperFor(root)]) await chmod(path, 0o700);
   const entry =
     `process.env.KEIKO_HANDOFF_FIXTURE_VERSION=${JSON.stringify(version)};\n` +
     `process.env.KEIKO_HANDOFF_FIXTURE_RESUME="1";\n` +

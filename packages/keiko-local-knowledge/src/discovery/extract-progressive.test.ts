@@ -1,6 +1,7 @@
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import type {
+  ChunkId,
   DocumentId,
   KnowledgeCapsuleId,
   KnowledgeSource,
@@ -10,6 +11,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createCapsule } from "../capsule-lifecycle.js";
+import { insertChunkRow } from "../chunking/chunker-persist.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import { freshStore, sampleCapsuleInput } from "../_support.js";
 import type { PdfDocumentLike, PdfTextContentChunk } from "../parsers/pdf-parser.js";
@@ -424,6 +426,39 @@ function cancellingExtractor(
   };
 }
 
+describe("extractDocument — a progressive extractor that throws", () => {
+  // The words of a path are no proof: only the PDF engine's own error class names a password.
+  it.each([
+    ["EACCES: permission denied, open '/srv/passwords/h.pdf'", "Error", "PARSER_FAILED"],
+    ["No password given", "PasswordException", "ENCRYPTED_DOCUMENT"],
+  ])("classifies %s (%s) as %s", async (message, name, code) => {
+    const content = syntheticDoc(2, 8);
+    const failing: ProgressiveExtractor = {
+      ...cancellingExtractor(new AbortController()),
+      // eslint-disable-next-line require-yield -- the extractor fails before its first window
+      extractWindows: async function* (): AsyncIterable<ProgressiveExtractionWindow> {
+        await Promise.resolve();
+        throw Object.assign(new Error(message), { name });
+      },
+    };
+    const result = await extractDocument(
+      {
+        fs: memoryFs(ROOT, [{ relativePath: "big.synthetic", content }]),
+        store,
+        parserRegistry: createDefaultParserRegistry(),
+        largeDocumentPolicy: policy(),
+        progressiveExtractors: [failing],
+      },
+      {
+        capsuleId,
+        source,
+        file: { relativePath: "big.synthetic", sizeBytes: content.length },
+      },
+    );
+    expect(result.outcome).toMatchObject({ kind: "failed", error: { code } });
+  });
+});
+
 describe("extractDocument — progressive cancellation", () => {
   it("persists partial progress and records a cancelled checkpoint", async () => {
     const content = syntheticDoc(2, 8);
@@ -514,6 +549,77 @@ describe("extractDocument — progressive cancellation", () => {
       { phase: string; page_cursor: number; retry_count: number } | undefined;
     // A paused run resumes without spending a retry; only a run that stopped mid-window does.
     expect(checkpoint).toMatchObject({ phase: "extracted", page_cursor: 2, retry_count: 0 });
+  });
+
+  // The first page carries a warning and, from an earlier run, a passage: the warning still holds,
+  // the passage was cut before the second page was read.
+  it("keeps page warnings and drops passages cut too early when it resumes", async () => {
+    const content = syntheticDoc(2, 8);
+    const parserVersion = "resume-warnings@1";
+    const documentId = documentIdFor({
+      capsuleId,
+      sourceId: source.id,
+      relativePath: "big.synthetic",
+    });
+    const controller = new AbortController();
+    const paused = cancellingExtractor(controller, content.slice(0, 8), parserVersion);
+    const warning = { documentId, severity: "warning", code: "PAGE_TEST", message: "x" } as const;
+    const extract = (extractor: ProgressiveExtractor, signal?: AbortSignal): Promise<unknown> =>
+      extractDocument(
+        {
+          fs: memoryFs(ROOT, [{ relativePath: "big.synthetic", content }]),
+          store,
+          parserRegistry: createDefaultParserRegistry(),
+          largeDocumentPolicy: policy(),
+          progressiveExtractors: [extractor],
+        },
+        {
+          capsuleId,
+          source,
+          file: { relativePath: "big.synthetic", sizeBytes: content.length },
+          ...(signal === undefined ? {} : { parserOptions: buildParserOptions({ signal }) }),
+        },
+      );
+    await extract(
+      {
+        ...paused,
+        extractWindows: async function* (...args): AsyncIterable<ProgressiveExtractionWindow> {
+          for await (const window of paused.extractWindows(...args)) {
+            yield { ...window, diagnostics: [{ ...warning, pageNumber: 1 }] };
+          }
+        },
+      },
+      controller.signal,
+    );
+    const unit = store._internal.db
+      .prepare("SELECT id FROM parsed_units WHERE document_id = :d LIMIT 1")
+      .get({ d: String(documentId) }) as { readonly id: string };
+    insertChunkRow(store._internal.db, {
+      id: "early" as ChunkId,
+      capsuleId,
+      sourceId: source.id,
+      documentId,
+      parsedUnitId: unit.id,
+      orderIndex: 0,
+      tokenCount: 2,
+      safeExcerptHash: "0".repeat(64),
+      chunkingStrategyVersion: "v",
+      characterStart: 0,
+      characterEnd: 8,
+    });
+    await extract(
+      syntheticProgressiveExtractor(
+        { totalPages: 2, pageChars: 8, pagesPerWindow: 1 },
+        parserVersion,
+      ),
+    );
+
+    expect(count(store, "document_text_windows", documentId)).toBe(2);
+    expect(count(store, "chunks", documentId)).toBe(0);
+    const warnings = store._internal.db
+      .prepare("SELECT page_number AS page FROM parser_diagnostics WHERE code = 'PAGE_TEST'")
+      .all();
+    expect(warnings).toEqual([{ page: 1 }]);
   });
 
   async function pauseThenResume(

@@ -57,7 +57,7 @@ describe("isRegisteredLocalRoot (#4404)", () => {
   it("matches the exact registered spelling", () => {
     const root = join(base, "repo");
     mkdirSync(root);
-    expect(isRegisteredLocalRoot(store(root), root)).toBe(true);
+    expect(isRegisteredLocalRoot(store(root), root, undefined)).toBe(true);
   });
 
   it("matches a registration that names the same directory under another spelling", () => {
@@ -65,7 +65,7 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     mkdirSync(root);
     const alias = join(base, "alias");
     symlinkSync(root, alias, "junction");
-    expect(isRegisteredLocalRoot(store(alias), root)).toBe(true);
+    expect(isRegisteredLocalRoot(store(alias), root, undefined)).toBe(true);
   });
 
   it("refuses a directory nobody registered", () => {
@@ -73,7 +73,7 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     const other = join(base, "other");
     mkdirSync(root);
     mkdirSync(other);
-    expect(isRegisteredLocalRoot(store(other), root)).toBe(false);
+    expect(isRegisteredLocalRoot(store(other), root, undefined)).toBe(false);
   });
 
   it("keeps a non-canonical spelling of the selected root unregistered", () => {
@@ -81,15 +81,15 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     mkdirSync(root);
     const alias = join(base, "alias");
     symlinkSync(root, alias, "junction");
-    expect(isRegisteredLocalRoot(store(alias), `${root}${sep}.`)).toBe(false);
-    expect(isRegisteredLocalRoot(store(alias), "repo")).toBe(false);
+    expect(isRegisteredLocalRoot(store(alias), `${root}${sep}.`, undefined)).toBe(false);
+    expect(isRegisteredLocalRoot(store(alias), "repo", undefined)).toBe(false);
   });
 
   it("refuses a selected root that does not exist or is not a directory", () => {
     const file = join(base, "file.txt");
     writeFileSync(file, "x");
-    expect(isRegisteredLocalRoot(store(base), join(base, "missing"))).toBe(false);
-    expect(isRegisteredLocalRoot(store(base), file)).toBe(false);
+    expect(isRegisteredLocalRoot(store(base), join(base, "missing"), undefined)).toBe(false);
+    expect(isRegisteredLocalRoot(store(base), file, undefined)).toBe(false);
   });
 
   it("decides by the other registrations when one cannot be read", () => {
@@ -99,8 +99,12 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     symlinkSync(root, alias, "junction");
     const offline = join(base, "offline-share");
     failingStat.path = offline;
-    expect(isRegisteredLocalRoot(store(join(base, "removed"), offline, alias), root)).toBe(true);
-    expect(isRegisteredLocalRoot(store(join(base, "removed"), offline), root)).toBe(false);
+    expect(
+      isRegisteredLocalRoot(store(join(base, "removed"), offline, alias), root, undefined),
+    ).toBe(true);
+    expect(isRegisteredLocalRoot(store(join(base, "removed"), offline), root, undefined)).toBe(
+      false,
+    );
   });
 
   it("matches only by spelling on a filesystem that reports a zero device or file id", () => {
@@ -112,8 +116,8 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     ]) {
       failingStat.ids.set(root, zero);
       failingStat.ids.set(other, zero);
-      expect(isRegisteredLocalRoot(store(other), root)).toBe(false);
-      expect(isRegisteredLocalRoot(store(root), root)).toBe(true);
+      expect(isRegisteredLocalRoot(store(other), root, undefined)).toBe(false);
+      expect(isRegisteredLocalRoot(store(root), root, undefined)).toBe(true);
     }
   });
 
@@ -122,9 +126,9 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     const other = join(base, "other");
     failingStat.ids.set(root, { dev: 7n, ino: 42n });
     failingStat.ids.set(other, { dev: 8n, ino: 42n });
-    expect(isRegisteredLocalRoot(store(other), root)).toBe(false);
+    expect(isRegisteredLocalRoot(store(other), root, undefined)).toBe(false);
     failingStat.ids.set(other, { dev: 7n, ino: 42n });
-    expect(isRegisteredLocalRoot(store(other), root)).toBe(true);
+    expect(isRegisteredLocalRoot(store(other), root, undefined)).toBe(true);
   });
 
   it("propagates an unexpected failure of the selected root itself", () => {
@@ -133,8 +137,10 @@ describe("isRegisteredLocalRoot (#4404)", () => {
     const alias = join(base, "alias");
     symlinkSync(root, alias, "junction");
     failingStat.path = root;
-    expect(() => isRegisteredLocalRoot(store(alias), root)).toThrow("injected stat failure");
+    expect(() => isRegisteredLocalRoot(store(alias), root, undefined)).toThrow(
+      "injected stat failure",
+    );
     failingStat.code = "ENOENT";
-    expect(isRegisteredLocalRoot(store(alias), root)).toBe(false);
+    expect(isRegisteredLocalRoot(store(alias), root, undefined)).toBe(false);
   });
 });

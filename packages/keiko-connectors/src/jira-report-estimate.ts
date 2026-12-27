@@ -152,6 +152,21 @@ function alternateFor(
   const only = fields.length === 1 ? fields[0] : undefined;
   return only === undefined ? undefined : { id: only.id, name: only.name, unit: "custom-field" };
 }
+/** A sprint history counts in its board's own field; nothing where the board estimates in none. */
+async function namedBoardEstimate(
+  http: JiraReportHttp,
+  board: string | undefined,
+): Promise<Selection | undefined> {
+  if (board === undefined) return undefined;
+  const read = await boardConfiguration(http, { id: Number(board) });
+  const field = read.fields[0];
+  if (field !== undefined) return selected(field, "board-configuration");
+  if (read.failure === undefined) return undefined;
+  return unavailable(
+    "metadata-unavailable",
+    read.failure === "cancelled" || read.failure === "effect-denied" ? read.failure : undefined,
+  );
+}
 async function chosenEstimate(
   http: JiraReportHttp,
   request: JiraReportRequest,
@@ -164,6 +179,8 @@ async function chosenEstimate(
       { id: explicit, name: catalog?.find((item) => item.id === explicit)?.name ?? explicit },
       "explicit-field",
     );
+  const named = await namedBoardEstimate(http, request.sprintBoardId);
+  if (named !== undefined) return named;
   if (request.projectKey === undefined) return timeTracking();
   const boards = await boardFields(http, request.projectKey);
   if (boards.failure === "cancelled" || boards.failure === "effect-denied")
@@ -223,9 +240,9 @@ export async function resolveJiraReportEstimate(
 /**
  * The issue types whose create screen lacks the estimate field although the project offers it on
  * another type's: a hit of such a type that omits the field is an unestimated issue of a type that
- * has no estimate, not a field Jira withheld. Nothing is exempt unless the whole metadata read
- * succeeded (a partial or failed read cannot say which types lack the field), and a field no
- * screen lists, such as an explicit field the metadata does not know, exempts no type.
+ * has no estimate, not a field Jira withheld; the report shows the type as not carrying it. Nothing
+ * is listed unless the whole metadata read succeeded, and a field no screen lists names no type:
+ * what an omission means there is for the delivery probe to say.
  */
 export function jiraReportEstimateNotApplicableTypes(
   required: JiraReportRequiredFields,
@@ -239,4 +256,22 @@ export function jiraReportEstimateNotApplicableTypes(
   )
     return new Set();
   return new Set(screens.filter(([, ids]) => !ids.includes(fieldId)).map(([typeId]) => typeId));
+}
+
+/** What the create screens say about the estimate field, for hits that leave it out. */
+export interface JiraReportEstimateScreens {
+  /** The metadata read failed or was partial: nothing can say why a hit omits the field. */
+  readonly failed: boolean;
+  /** The issue types whose create screen lists the field. */
+  readonly types: ReadonlySet<string>;
+}
+
+export function jiraReportEstimateScreens(
+  required: JiraReportRequiredFields,
+  fieldId: string | undefined,
+): JiraReportEstimateScreens {
+  const listing = [...(required.estimateByType ?? [])].filter(([, ids]) =>
+    (ids as readonly (string | undefined)[]).includes(fieldId),
+  );
+  return { failed: required.reason !== undefined, types: new Set(listing.map(([id]) => id)) };
 }

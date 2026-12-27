@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 // The local UI BFF binds 127.0.0.1 only, applies security headers and CSP to every response,
 // rejects non-loopback Host/Origin headers, dispatches API routes through injected handlers,
 // and serves the static export from a contained root.
 
+import { releaseWindowsProgramProbes } from "./coding-runtime/windowsProgramProbe.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { OperatorCapability } from "./operator-capability.js";
 import { extname, join, resolve, sep } from "node:path";
@@ -26,6 +28,7 @@ import {
   STREAMING,
   type ApiError,
   type RouteContext,
+  type RouteHandler,
 } from "./routes.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
@@ -40,7 +43,11 @@ import {
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
 import { redactRoutePath, ROUTE_TEMPLATE_REDACTOR_ID } from "./observability/route-template.js";
-import { CORRELATION_RESPONSE_HEADER, resolveCorrelationId } from "./correlation.js";
+import {
+  CORRELATION_RESPONSE_HEADER,
+  resolveCorrelationId,
+  UNKNOWN_CORRELATION_ID,
+} from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { isVoiceDictationCapable, isVoiceRealtimeCapable } from "./read-handlers.js";
 import { createVoiceControlPlane } from "./voice-realtime.js";
@@ -49,6 +56,7 @@ import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
+import { carryChatTurn } from "./chat-turn-page.js";
 import { applyRequestReceiveDeadline, type RuntimeLoopbackListener } from "./runtime-loopback.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
@@ -356,11 +364,34 @@ async function runRoute(
     return;
   }
   const routeContext = "slot" in selection ? { ...ctx, workbenchSlot: selection.slot } : ctx;
-  const outcome = await match.definition.handler(routeContext, selection.deps);
-  if (outcome === STREAMING) {
+  const turn = carryChatTurn(routeContext, match.definition.pattern);
+  if (turn.kind === "refused") {
+    writeJson(req, res, turn.result.status, turn.result.body, turn.result.headers);
     return;
   }
-  writeJson(req, res, outcome.status, outcome.body, outcome.headers);
+  const { handler } = match.definition;
+  if (turn.kind === "direct") {
+    await answerRoute(handler, routeContext, selection.deps);
+    return;
+  }
+  try {
+    await answerRoute(handler, turn.ctx, selection.deps);
+  } catch (error) {
+    // The short request was already answered, so the failure reaches the reader on its page.
+    const failed = turn.ctx;
+    const correlationId = failed.correlationId ?? UNKNOWN_CORRELATION_ID;
+    reportTopLevelFailure(failed.req, failed.res, correlationId, handlerDeps, {}, error);
+  }
+}
+
+async function answerRoute(
+  handler: RouteHandler,
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<void> {
+  const outcome = await handler(ctx, deps);
+  if (outcome === STREAMING) return;
+  writeJson(ctx.req, ctx.res, outcome.status, outcome.body, outcome.headers);
 }
 
 // #4673: only the port's holder publishes the capability, once its listener is bound, and withdraws
@@ -378,11 +409,15 @@ function bindOperatorCapability(server: Server, capability: OperatorCapability |
   };
 }
 
-// The ingress refuses before any handler runs or any request body is read. Only Coding Start replays
-// its one request after a session repair (#4673), so only its refusal says so; every other route keeps
-// the shared refusal envelope.
-const PRE_BODY_REPLAY_ROUTES: ReadonlySet<string> = new Set([
+// The ingress refuses before any handler runs or any request body is read. A route whose caller acts
+// on that says so: Coding Start replays its one request after a session repair (#4673), and a Chat
+// send keeps its text, because the same 401 after admission means the server holds the message.
+const PRE_BODY_REFUSAL_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/coding-workbench/runtime/runs",
+  "POST /api/desktop/chat",
+  "POST /api/desktop/chat/stream",
+  "POST /api/desktop/chat/regenerate",
+  "POST /api/chats/messages/grounded",
 ]);
 
 function browserSessionRequiredBody(
@@ -395,7 +430,7 @@ function browserSessionRequiredBody(
     "Connect a browser to use this route.",
     correlationId,
   );
-  return PRE_BODY_REPLAY_ROUTES.has(`${method} ${pattern}`)
+  return PRE_BODY_REFUSAL_ROUTES.has(`${method} ${pattern}`)
     ? { ...body, preBodySessionDenied: true }
     : body;
 }
@@ -799,6 +834,15 @@ function uiSurface(deps: UiServerDeps): ListenerSurface {
   return { port: () => deps.port, runtimeOnly: false };
 }
 
+// The Windows start checks take their time once per Keiko start: begin them before anyone asks.
+function warmWindowsStartChecks(server: Server, deps: UiHandlerDeps): Server {
+  return server
+    .once("listening", () => {
+      deps.codingRuntimeWarmWindowsSupervisor?.(randomUUID());
+    })
+    .once("close", releaseWindowsProgramProbes);
+}
+
 export function createUiServer(deps: UiServerDeps): Server {
   const handlerDeps = deps.handlerDeps ?? fallbackDeps();
   const { voiceControl, liveDictation } = createVoicePlanes(
@@ -850,5 +894,5 @@ export function createUiServer(deps: UiServerDeps): Server {
       );
     }
   });
-  return server;
+  return warmWindowsStartChecks(server, handlerDeps);
 }

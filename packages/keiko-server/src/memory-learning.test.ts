@@ -2,6 +2,7 @@
 // vault, a fake model port that answers the salience call the way a model following the production
 // prompt would. No network.
 
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -535,6 +536,146 @@ describe("memory learning passes", () => {
     );
     expect(learner.calls()).toBe(1);
     expect(bodies(deps, chat)).toEqual(["I prefer tables for numbers."]);
+  });
+
+  // #4885: the person's words of a cut turn count; the unfinished text is never read as an answer.
+  it("learns the person's words of a cut turn without its unfinished answer", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(JSON.stringify(request.messages));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { userId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    deps.store.updateChatToolTranscript(
+      userId,
+      {
+        kind: "answer-cut",
+        cut: { reason: "length", answer: chatTurnEndAnswerFingerprint("Noted.") },
+      },
+      "cut",
+    );
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(sent.join("")).not.toContain("Noted.");
+  });
+
+  it("does not read a grounded answer marked incomplete as an answer (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(JSON.stringify(request.messages));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { assistantId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    const marker = { kind: "incomplete-answer", claim: "cut", impactedAtomIds: [], emittedAtMs: 1 };
+    const found = deps.store.findMessageById.bind(deps.store);
+    vi.spyOn(deps.store, "findMessageById").mockImplementation((id) => {
+      const message = found(id);
+      return message === undefined || id !== assistantId
+        ? message
+        : { ...message, groundedAnswer: { uncertainty: [marker] } as never };
+    });
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(sent.join("")).not.toContain("Noted.");
+  });
+
+  it("joins only the finished answers of a turn, with no gap for the cut one (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(request.messages.map((message) => message.content).join("\n"));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { userId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    for (const [offset, content] of ["Done.", "More."].entries()) {
+      const timestamp = clock + 2 + offset;
+      const row = { ...NO_RUN, chatId: chat.chatId, role: "assistant" as const, content };
+      deps.store.createMessage({ ...row, timestamp });
+    }
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Done.") };
+    deps.store.updateChatToolTranscript(userId, { kind: "answer-cut", cut }, "cut");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(sent.join("")).toContain("Noted.\n\nMore.");
+  });
+
+  it("uses up the record of an earlier version with the answer that holds it (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(request.messages.map((message) => message.content).join("\n"));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    const { userId, assistantId } = writeTurn(deps, chat, "I write Atlas in Rust.");
+    const row = { ...NO_RUN, chatId: chat.chatId, role: "assistant" as const, content: "Half" };
+    deps.store.createMessage({ ...row, timestamp: clock + 2 });
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Half") };
+    deps.store.updateChatToolTranscript(userId, { kind: "answer-cut", cut }, "cut");
+    const found = deps.store.findMessageById.bind(deps.store);
+    vi.spyOn(deps.store, "findMessageById").mockImplementation((id) => {
+      const message = found(id);
+      return message === undefined || id !== assistantId
+        ? message
+        : { ...message, responseVersions: [{ content: "Half" } as never] };
+    });
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(sent.join("")).toContain("Noted.\n\nHalf");
+  });
+
+  it("finds the record of a question that lies before the pending rows (#4885)", async () => {
+    const learner = fakeLearner();
+    const sent: string[] = [];
+    const deps = makeDeps({
+      modelPortFactory: () => ({
+        call: (request, signal): Promise<NormalizedResponse> => {
+          sent.push(request.messages.map((message) => message.content).join("\n"));
+          return learner.port.call(request, signal);
+        },
+      }),
+    });
+    const chat = makeChat(deps);
+    // Two turns overlap: the first question is asked before memory was on, and its cut answer
+    // arrives after the second question, so the pending rows start behind the record.
+    const row = { ...NO_RUN, chatId: chat.chatId };
+    const first = deps.store.createMessage({
+      ...row,
+      role: "user",
+      content: "a",
+      timestamp: clock,
+    });
+    writeTurn(deps, chat, "I live in Hamburg.");
+    deps.store.createMessage({ ...row, role: "assistant", content: "Half", timestamp: clock });
+    const cut = { reason: "length" as const, answer: chatTurnEndAnswerFingerprint("Half") };
+    deps.store.updateChatToolTranscript(first.id, { kind: "answer-cut", cut }, "cut");
+    const learning = deps.store.memoryLearning;
+    const position = learning?.listPending(chat.chatId, 1)[0]?.position;
+    if (learning === undefined || position === undefined) throw new Error("nothing pending");
+    // An earlier pass stopped right after the first question.
+    learning.advance(chat.chatId, position);
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    expect(sent.join("")).toContain("Noted.");
+    expect(sent.join("")).not.toContain("Half");
   });
 
   it("learns nothing while the person has never decided", async () => {

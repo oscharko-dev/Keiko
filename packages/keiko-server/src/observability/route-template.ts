@@ -65,7 +65,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "answer api app-session apply apply-description approval-review approvals approve " +
     "approve-description atlassian-connectors attachments attempt audit authorization " +
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
-    "capabilities capability capsule-sets capsules capture-from-conversation catalog " +
+    "capabilities capability capsule-sets capsules capture-from-conversation catalog certificate " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
     "completions config connect connection connections containers content " +
@@ -75,24 +75,25 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "embedding-migration enablement end " +
     "evaluate events evidence exception-breakpoints execute executions explain export fetch " +
     "figma files focus folder follow-up forget gateway git git-change github-authorization github-connectors " +
-    "git-delivery grounded handoff health history hot-exit human-inputs image " +
+    "git-delivery grounded handoff health history hot-exit human-inputs image images " +
     "impact import inbox index initialize inline-completion instrumentation issue " +
-    "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +
+    "jira-drafts jira-reports jira-templates jobs journey json language leave local local-branch " +
     "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp memories " +
     "servers chat-write-approval memory merge messages model-choice model-policy model-status models " +
     "native-file-dialog navigate open open-browser operations options order orphans packs pair pairing-failure " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
-    "profiles projects prompt-enhancement propose prove pull push " +
+    "profiles projects prompt-enhancement propose protection-notice prove pull push " +
     "quality-intelligence questions re-check read readiness recap reconcile reconciliation " +
-    "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
+    "refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +
-    "repositories request research resume retrieval-settings retrieve retry revert review " +
+    "repositories request research restart resume retrieval-settings retrieve retry revert review " +
     "review-description revoke root roots rotate rotation runs runtime " +
-    "schedules scopes screens screenshot search select selection semantic-tokens session sessions set " +
+    "schedules scopes screens screenshot search select selection semantic-tokens sent-picture session " +
+    "sessions set " +
     "settings setup sign-out skill skills snapshot snapshots snippets sources speak stack " +
     "stage staging state status stop stream streams structured summary switch sync-jobs takeover " +
     "task-workspaces telemetry terminal test-generation text token tombstones tool tool-detail " +
-    "traceability transcribe tree trust turn unpin unstage update validate variables verification verify " +
+    "traceability transcribe tree trust turn turns unpin unprotected-choice unstage update validate variables verification verify " +
     "verify-restart voice watches workflows workspace workspace-search workspace-symbols " +
     "workspace-watch workspaces write"
   ).split(" "),

@@ -92,9 +92,9 @@ export function createScopedWriter(
     }
   };
   return {
-    writeFileUtf8(absolutePath, content): void {
-      assertAllowed(absolutePath);
-      baseWriter.writeFileUtf8(absolutePath, content);
+    writeFileUtf8(...args): void {
+      assertAllowed(args[0]);
+      baseWriter.writeFileUtf8(...args);
     },
     mkdirp(absoluteDir): void {
       if (!canCreateDirectory(absoluteDir, allowedFiles)) {
@@ -102,9 +102,9 @@ export function createScopedWriter(
       }
       baseWriter.mkdirp(absoluteDir);
     },
-    remove(absolutePath): void {
-      assertAllowed(absolutePath);
-      baseWriter.remove(absolutePath);
+    remove(...args): void {
+      assertAllowed(args[0]);
+      baseWriter.remove(...args);
     },
     rename(fromAbsolute, toAbsolute): void {
       assertAllowed(fromAbsolute);

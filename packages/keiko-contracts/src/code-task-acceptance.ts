@@ -3,6 +3,7 @@
 // one contribution bound to its final source/tree SHA. The payload is content-free by contract:
 // ids, digests, counts, outcomes, and repo-relative paths only — never file bodies, prompts,
 // commands, endpoints, or credentials.
+import { containsIssuerToken } from "./issuer-token-shapes.js";
 import {
   CODING_WORKBENCH_ACTION_CLASSES,
   CODING_WORKBENCH_SUPERVISED_ACTION_KINDS,
@@ -124,7 +125,8 @@ export function isCodeTaskContentFreeNote(value: unknown): value is string {
   return (
     typeof value === "string" &&
     CONTENT_FREE_NOTE_PATTERN.test(value) &&
-    !NOTE_SECRET_MARKERS.test(value)
+    !NOTE_SECRET_MARKERS.test(value) &&
+    !containsIssuerToken(value)
   );
 }
 

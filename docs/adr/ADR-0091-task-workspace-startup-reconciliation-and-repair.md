@@ -507,6 +507,14 @@ stays unlocked because its callers (e.g. `repair.ts`) already hold the same
 `ws:<workspaceId>` key for their whole operation before re-entering it — wrapping
 it there again would self-deadlock.
 
+**A row under provision is left alone.** A provision holds `ws:<workspaceId>` while
+`git worktree add` runs (ADR-0093 D1), which can take up to the 30-second
+command limit. A pass that meets a
+row in `provisioning` with a live provisioning lock neither queues behind it nor
+writes it: it reports the row as `locked`, logs the blocked outcome with
+`LOCK_CONTENTION`, and a later pass judges the finished row. Once that lock has
+expired the pass treats the row like any other.
+
 **Worktree-list freshness (PR #3348 review finding, same lock).** The re-read above
 closed the TOCTOU for the persisted store row, but a PR #3348 review pass on this
 change caught that the SAME class of gap still existed one layer down: the git
@@ -547,8 +555,9 @@ order in `mutex.ts`) and never call back into `reconcile()`.
 
 When a live pass cannot write a row because Coding holds the workspace, its report includes the
 closed `runHold` reason without changing the persisted instance. Only the exact admitted actor
-can establish `run-owned`. A reservation or retained Undo remains a write hold, and a durable
-unacknowledged run requires operator action in the Workbench. A missing or broken binding takes
+can establish `run-owned`. A reservation remains a write hold. A settled run's Undo
+window holds every write of the worktree, but not the pass or a selection, which write
+only Keiko's own records (#3904). An interrupted run holds nothing. A missing or broken binding takes
 precedence over every hold, including when a live advisory lock also protects the row.
 
 Conservative means: classify first, restore only if clean. The reconciliation

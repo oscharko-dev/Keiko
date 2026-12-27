@@ -292,7 +292,7 @@ describe("Confluence sync — initial run over the AC fixture space", () => {
       if (provider === undefined) return;
       const adapter = localKnowledgeEmbeddingAdapterForProvider(deps, provider);
       const retrieval = await runLocalKnowledgeRetrieval(
-        { store: opened.store, embeddingAdapter: adapter },
+        { store: opened.store, embeddingAdapter: adapter, centralEmbeddingModel: undefined },
         { text: "How does the deployment pipeline run?", capsuleId: capsule.id, topK: 5 },
       );
       expect(retrieval.noEvidence).toBe(false);

@@ -125,6 +125,30 @@ export function lintPartitions(packageNames, ignores) {
   ];
 }
 
+/**
+ * The partitions of the first of CI's two lint legs; the second leg takes every other one, so a new
+ * package is linted without an entry here. Chosen by name, never by anything a runner measures: both
+ * legs must cut the same list. Balanced on one hosted run of 2026-12-23, about 15 minutes a leg.
+ */
+export const FIRST_LEG_PARTITIONS = Object.freeze([
+  "packages/keiko-connectors",
+  "packages/keiko-contracts",
+  "packages/keiko-local-knowledge",
+  "packages/keiko-server/src/coding-runtime",
+  "packages/keiko-server/src/atlassian",
+  "packages/keiko-server (remainder)",
+  "repository root",
+]);
+
+/** The partitions one leg lints: all of them without a leg, and nothing but "1" or "2" is a leg. */
+export function legPartitions(partitions, leg) {
+  if (leg === undefined || leg === "") return partitions;
+  if (leg !== "1" && leg !== "2") {
+    throw new TypeError(`lint-repository: unsupported KEIKO_LINT_LEG ${leg}`);
+  }
+  return partitions.filter(({ label }) => FIRST_LEG_PARTITIONS.includes(label) === (leg === "1"));
+}
+
 export function workspacePackages(root) {
   return readdirSync(join(root, "packages"), { withFileTypes: true })
     .filter(
@@ -191,7 +215,8 @@ export async function main(deps = {}) {
   };
   const extra = forwardedArgs(argv);
   const { default: config } = await import(pathToFileURL(join(root, "eslint.config.js")).href);
-  const partitions = lintPartitions(workspacePackages(root), globalIgnores(config));
+  const all = lintPartitions(workspacePackages(root), globalIgnores(config));
+  const partitions = legPartitions(all, env.KEIKO_LINT_LEG);
   const peakDirectory = mkdtempSync(join(tmpdir(), "keiko-lint-peak-"));
   const peaks = [];
   const failed = runPartitions(

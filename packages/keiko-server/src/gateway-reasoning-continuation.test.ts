@@ -83,6 +83,18 @@ function upstream(): void {
     ),
   );
 }
+// A follow-up whose earlier reasoning is not held any more is sent as text instead, so
+// what reached the provider tells whether retired reasoning was reconnected.
+async function sendsRetainedReasoning(
+  gateway: ReturnType<typeof gatewayForRuntimeConfig>,
+): Promise<boolean> {
+  if (gateway === undefined) throw new TypeError("Missing gateway fixture");
+  await expect(gateway.chat(request(FOLLOWUP))).resolves.toMatchObject({ content: "Ready." });
+  const body = vi.mocked(fetch).mock.lastCall?.[1]?.body;
+  if (typeof body !== "string") throw new TypeError("Missing provider request body");
+  expect(body).toContain("Continue.");
+  return body.includes(`"reasoning_content":`);
+}
 const INITIAL = [{ role: "user", content: "Inspect." }] as const;
 const FOLLOWUP = [
   ...INITIAL,
@@ -116,11 +128,9 @@ it.each([false, true])(
     const refined = gatewayForRuntimeConfig(source);
     if (refined === undefined) throw new TypeError("Missing refined gateway fixture");
     if (direct !== undefined) expect(refined).toBe(direct);
-    await expect(refined.chat(request(FOLLOWUP))).resolves.toMatchObject({ content: "Ready." });
+    expect(await sendsRetainedReasoning(refined)).toBe(true);
     generation++;
-    await expect(gatewayForRuntimeConfig(source)?.chat(request(FOLLOWUP))).rejects.toThrow(
-      "reasoning history",
-    );
+    expect(await sendsRetainedReasoning(gatewayForRuntimeConfig(source))).toBe(false);
   },
 );
 
@@ -139,7 +149,7 @@ it("does not reconnect retired direct-instance history after a real generation c
   current = CONFIG;
   const rebound = gatewayForRuntimeConfig(source);
   expect(gatewayForConfig(CONFIG)).toBe(rebound);
-  await expect(rebound?.chat(request(FOLLOWUP))).rejects.toThrow("reasoning history");
+  expect(await sendsRetainedReasoning(rebound)).toBe(false);
 });
 
 it("does not resurrect pre-withdrawal state when recovery keeps the generation number", async () => {
@@ -154,7 +164,5 @@ it("does not resurrect pre-withdrawal state when recovery keeps the generation n
   current = { ...CONFIG };
   gatewayForRuntimeConfig(source);
   current = CONFIG;
-  await expect(gatewayForRuntimeConfig(source)?.chat(request(FOLLOWUP))).rejects.toThrow(
-    "reasoning history",
-  );
+  expect(await sendsRetainedReasoning(gatewayForRuntimeConfig(source))).toBe(false);
 });

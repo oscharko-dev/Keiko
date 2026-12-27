@@ -56,7 +56,7 @@ Usage:
   keiko [--help | -h]      Print this help and exit.
   keiko [--version | -v]   Print the version and exit.
   keiko init [OPTIONS]     Add local package.json start/stop scripts.
-  keiko doctor             Diagnose stale global-vs-local launch paths.
+  keiko doctor             Show which Keiko runs and which other installs are stale.
   keiko audit local-state [--state-dir PATH]
                            Audit a local .keiko tree against the at-rest contract (read-only).
   keiko support <export|analyze> [OPTIONS]
@@ -85,6 +85,9 @@ Usage:
   keiko ui [OPTIONS]       Launch the local UI on 127.0.0.1 and print its URL.
   keiko launcher <install|remove|status> [OPTIONS]
                            Manage a user-local OS shortcut for \`keiko start --open\`.
+
+Keiko keeps its data in <start folder>/.keiko. A .keiko folder that Keiko does not recognise yet
+is used only after you confirm it, or with --trust-folder.
 
 Exit codes:
   0  Success
@@ -205,22 +208,25 @@ function deferredSecurityLogCollector(
     }),
     flush: async (): Promise<boolean> => {
       while (pending.length > 0 || drainPromise !== undefined) {
-        await (drainPromise ?? startDrain());
+        await (drainPromise ?? startDrain()); // NOSONAR typescript:S9382 -- one drain at a time keeps the lines in order
       }
       return !unavailable;
     },
   };
 }
 
-async function runWithDeferredSecurityLog(
-  run: (factory: CliSecurityLogSinkFactory) => number | Promise<number>,
+export async function runWithDeferredSecurityLog(
+  run: (
+    factory: CliSecurityLogSinkFactory,
+    flush: DeferredSecurityLogCollector["flush"],
+  ) => number | Promise<number>,
   invocationCorrelationId?: string,
   failure?: DeferredLogFailure,
 ): Promise<number> {
   const collector = deferredSecurityLogCollector(invocationCorrelationId);
   let result: number;
   try {
-    result = await run(collector.factory);
+    result = await run(collector.factory, collector.flush);
   } catch (cause) {
     // Eventless commands never load the server graph. Detached helpers retain their sink after
     // settlement; any later child error starts another serialized drain instead of being stranded.
@@ -252,21 +258,19 @@ function warnSecurityLogSinkUnavailable(cause: unknown, droppedEvents: number): 
   }
 }
 
+function isHelpRequest(argument: string | undefined): boolean {
+  return argument === "--help" || argument === "-h";
+}
+
+// Repair and the launcher read paths from state files, and a refused path leaves its line on every
+// platform. The file sink is loaded only once there is a line to write.
 function runRepairCommand(
   rest: readonly string[],
   io: CliIo,
   env: EnvSource,
 ): number | Promise<number> {
-  // Keep repair's established synchronous return on hosts that cannot invoke the Windows shortcut
-  // helper. Windows loads the existing file sink only after dispatch, never on `keiko --version`.
   const layoutEvidence = installLayoutOverrideEvidence(env);
-  const needsLayoutEvidence = layoutEvidence !== undefined;
-  if (
-    !needsLayoutEvidence &&
-    (process.platform !== "win32" || rest[0] === "--help" || rest[0] === "-h")
-  ) {
-    return runRepairCli(rest, io, env);
-  }
+  if (layoutEvidence === undefined && isHelpRequest(rest[0])) return runRepairCli(rest, io, env);
   return runWithDeferredSecurityLog(
     (securityLogSinkFactory) => runRepairCli(rest, io, env, { securityLogSinkFactory }),
     layoutEvidence?.correlationId,
@@ -278,11 +282,9 @@ function runLauncherCommand(
   io: CliIo,
   env: EnvSource,
 ): number | Promise<number> {
-  const command = rest[0];
-  const needsWindowsHelper = process.platform === "win32" && command === "install";
   const layoutEvidence = installLayoutOverrideEvidence(env);
-  const needsLayoutEvidence = layoutEvidence !== undefined;
-  if (!needsWindowsHelper && !needsLayoutEvidence) return runLauncherCli(rest, io, env);
+  const onlyHelp = rest[0] === undefined || isHelpRequest(rest[0]);
+  if (layoutEvidence === undefined && onlyHelp) return runLauncherCli(rest, io, env);
   return runWithDeferredSecurityLog(
     (securityLogSinkFactory) => runLauncherCli(rest, io, env, { securityLogSinkFactory }),
     layoutEvidence?.correlationId,
@@ -298,11 +300,16 @@ function runSupportCommand(rest: readonly string[], io: CliIo, env: EnvSource): 
   );
 }
 
-function runUiCommand(rest: readonly string[], io: CliIo, env: EnvSource): Promise<number> {
+function runUiCommand(
+  rest: readonly string[],
+  io: CliIo,
+  env: EnvSource,
+  onServing?: () => void,
+): Promise<number> {
   const layoutEvidence = installLayoutOverrideEvidence(env);
-  if (layoutEvidence === undefined) return runUiCli(rest, io, env);
+  if (layoutEvidence === undefined) return runUiCli(rest, io, env, { onServing });
   return runWithDeferredSecurityLog(
-    (activityLogSinkFactory) => runUiCli(rest, io, env, { activityLogSinkFactory }),
+    (activityLogSinkFactory) => runUiCli(rest, io, env, { activityLogSinkFactory, onServing }),
     layoutEvidence.correlationId,
   );
 }
@@ -313,15 +320,14 @@ function runLifecycleCommand(
   io: CliIo,
   env: EnvSource,
 ): number | Promise<number> {
-  const layoutEvidence = installLayoutOverrideEvidence(env);
-  // #3532: start, stop and restart emit stop/escalation evidence on every platform, not only
-  // Windows, so they always receive the deferred sink. It loads the server graph only when an
-  // event is actually written; `status` emits nothing and keeps its synchronous fast path.
-  const needsDeferredLog = command !== "status" || layoutEvidence !== undefined;
-  if (!needsDeferredLog) return runLifecycleCli(command, rest, io, env);
+  // The file sink is loaded only when a lifecycle command writes evidence.
   return runWithDeferredSecurityLog(
-    (securityLogSinkFactory) => runLifecycleCli(command, rest, io, env, { securityLogSinkFactory }),
-    layoutEvidence?.correlationId,
+    (securityLogSinkFactory, flush) =>
+      runLifecycleCli(command, rest, io, env, {
+        securityLogSinkFactory,
+        ...(command === "status" ? { settleStatusEvidence: flush } : {}),
+      }),
+    installLayoutOverrideEvidence(env)?.correlationId,
   );
 }
 
@@ -368,6 +374,12 @@ function runAuditCommand(
   );
 }
 
+const LOGGED_PORTABLE_COMMANDS: ReadonlySet<string | undefined> = new Set([
+  "launch",
+  "setup",
+  "resolve-root",
+]);
+
 function runPortableCommand(
   rest: readonly string[],
   io: CliIo,
@@ -379,9 +391,12 @@ function runPortableCommand(
   const layoutEvidence = installLayoutOverrideEvidence(env);
   // `launch` reaches `keiko start`, whose lifecycle evidence is recorded on every platform (#3532):
   // without the sink a macOS or Linux launch left no health, browser-handoff, failure or
-  // provisioned-config line. The other operations emit only on Windows or after a layout override.
+  // provisioned-config line. `setup` and `resolve-root` read the registration, and a refused path
+  // there leaves its line too. `status` stays free of log lines on every platform.
   const needsDeferredLog =
-    layoutEvidence !== undefined || process.platform === "win32" || command === "launch";
+    layoutEvidence !== undefined ||
+    process.platform === "win32" ||
+    LOGGED_PORTABLE_COMMANDS.has(command);
   if (!needsDeferredLog || noShortcutOperation) {
     return runPortableCli(rest, io, env);
   }
@@ -431,10 +446,15 @@ const COMMAND_HANDLERS: ReadonlyMap<string, CommandHandler> = new Map<string, Co
     "restart",
     (rest, io, env): number | Promise<number> => runLifecycleCommand("restart", rest, io, env),
   ],
-  ["ui", runUiCommand],
+  ["ui", (rest, io, env): number | Promise<number> => runUiCommand(rest, io, env)],
   ["launcher", runLauncherCommand],
   ["portable", runPortableCommand],
 ]);
+
+/** The commands `runCli` dispatches, for the check that runs before them. */
+export function cliCommandNames(): readonly string[] {
+  return [...COMMAND_HANDLERS.keys()];
+}
 
 // Dispatches named subcommands; returns undefined when the name is not recognised.
 function dispatchCommand(
@@ -442,9 +462,13 @@ function dispatchCommand(
   rest: readonly string[],
   io: CliIo,
   env: EnvSource,
+  onServing: (() => void) | undefined,
 ): number | Promise<number> | undefined {
   try {
-    const result = COMMAND_HANDLERS.get(name)?.(rest, io, env);
+    const result =
+      name === "ui"
+        ? runUiCommand(rest, io, env, onServing)
+        : COMMAND_HANDLERS.get(name)?.(rest, io, env);
     return result instanceof Promise
       ? result.catch((error: unknown) => reportSafeArtifactFailure(error, io))
       : result;
@@ -479,10 +503,12 @@ function handleMetaCommand(first: string | undefined, io: CliIo): number | undef
 
 // Returns a number for synchronous commands; the async `run` command returns a Promise.
 // The process shim in index.ts awaits the union before assigning process.exitCode.
+// `onServing` runs when `ui` is about to accept its first request.
 export function runCli(
   args: readonly string[],
   io: CliIo,
   env: EnvSource = {},
+  onServing?: () => void,
 ): number | Promise<number> {
   const first = args[0];
   const meta = handleMetaCommand(first, io);
@@ -494,7 +520,7 @@ export function runCli(
   if (first === "start" || first === "ui") {
     emitDoctorWarning(io);
   }
-  const result = dispatchCommand(first, args.slice(1), io, env);
+  const result = dispatchCommand(first, args.slice(1), io, env, onServing);
   if (result !== undefined) {
     return result;
   }

@@ -12,7 +12,11 @@ import {
   scopeChatToolTurn,
   type ChatToolTurnPort,
 } from "./chat-tool-runtime.js";
-import { currentContentRedactor, withChatContentPolicy } from "./content-redactor.js";
+import {
+  currentContentRedactor,
+  deploymentContentPolicy,
+  withChatContentPolicy,
+} from "./content-redactor.js";
 import { setImmediate as yieldHttpWrites } from "node:timers/promises";
 import { createStreamingRedactor } from "@oscharko-dev/keiko-security/redaction";
 import { currentRedactionSecrets } from "./deps.js";
@@ -51,6 +55,7 @@ import {
   type ChatModelProgress,
   type ChatModelSteps,
 } from "./chat-model-progress.js";
+import { retainDeliveredTurnImages } from "./chat-turn-images.js";
 import {
   endSseStreamIfAuthorityEnded,
   recordSseStreamFrame,
@@ -79,18 +84,18 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   commitChatAfterTurn,
-  completedChatContent,
+  keptChatAnswer,
+  createKeptAssistantMessage,
   buildGatewayAssembly,
   prepareDesktopChatPrompt,
   assemblyWithConversationImages,
-  conversationImageDeliveries,
+  turnDeliveryReceipts,
   buildMemoryResult,
   captureDesktopChatExecutionAdmission,
   desktopChatProviderBoundaryRejectionReason,
   captureAdmittedSnapshot,
   collectMemoryActions,
   completeDesktopChatTurn,
-  createAssistantMessage,
   desktopChatErrorResult,
   emptyMemoryResult,
   failDesktopChatTurn,
@@ -271,6 +276,7 @@ async function streamConversation(
   const publication = createStreamingRedactor(
     (text): string => currentContentRedactor(deps)(text) as string,
     currentRedactionSecrets(deps),
+    { releaseProse: deploymentContentPolicy(deps) === "preserve" },
   );
   const publish = tokenPublisher(ctx, controller, termination);
   try {
@@ -328,22 +334,25 @@ function writeTerminalFrame(ctx: RouteContext, frame: string): void {
 async function persistStreamedTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
-  memory: ConversationMemoryResultWire,
+  assembly: ReturnType<typeof buildGatewayAssembly>,
   turn: StreamedTurn,
   userMessage: ChatMessage,
   signal: AbortSignal,
   correlationId: string,
 ): Promise<DesktopChatSendResponse | undefined> {
   const { request, chat, modelId, memoryContext: context } = prepared;
-  const redactedContent = completedChatContent(deps, turn.response, modelId);
+  const memory = memoryAsDelivered(deps, assembly.memory);
+  const answer = keptChatAnswer(deps, turn.response, modelId);
+  const redactedContent = answer.content;
   const actions = await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
   if (signal.aborted) return undefined;
-  const createdAssistant = createAssistantMessage(
+  const createdAssistant = createKeptAssistantMessage(
     deps,
     request,
-    redactedContent,
+    answer,
     modelId,
     userMessage,
+    correlationId,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
   const [canonicalUser, assistantMessage] = completeDesktopChatTurn(
@@ -352,6 +361,7 @@ async function persistStreamedTurn(
     userMessage,
     createdAssistant,
   );
+  retainDeliveredTurnImages(deps, request, correlationId);
   runPostCommitConversationMemorySideEffects(
     deps,
     { ...request, sourceMessageId: userMessage.id },
@@ -365,9 +375,7 @@ async function persistStreamedTurn(
     messages: browserChatMessages([canonicalUser, assistantMessage]),
     usage: turn.response.usage,
     memory: { ...memory, actions },
-    ...(conversationImageDeliveries(request).length === 0
-      ? {}
-      : { attachmentDeliveries: conversationImageDeliveries(request) }),
+    ...turnDeliveryReceipts(request, assembly.documentDeliveries),
   };
 }
 
@@ -491,7 +499,7 @@ async function streamAndPersist(
   const payload = await persistStreamedTurn(
     deps,
     prepared,
-    memoryAsDelivered(deps, assembly.memory),
+    assembly,
     turn,
     userMessage,
     controller.signal,
@@ -743,6 +751,7 @@ async function buildPreparedStreamAssembly(
         turn.gatewayTurn,
         ctx.correlationId,
       ),
+      ctx.correlationId,
     );
   } catch (error) {
     // A summary call that taught Keiko the model's real window is retried with the whole turn:
@@ -1261,7 +1270,7 @@ async function runAdmittedDesktopChatStream(
   if ("status" in resolved) return resolved;
   const { prepared, preflight } = resolved;
   const messageCountBeforeTurn = deps.store.countMessages(prepared.request.chatId);
-  const admission = admitDesktopChatTurn(deps, prepared);
+  const admission = admitDesktopChatTurn(deps, prepared, ctx.correlationId);
   if (admission.kind !== "admitted") return nonAdmittedStreamOutcome(ctx, admission);
   const executionAdmission = captureStreamExecutionAdmission(ctx, deps, resolved);
   if ("status" in executionAdmission) {

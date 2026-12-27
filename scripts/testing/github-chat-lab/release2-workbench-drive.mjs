@@ -85,7 +85,7 @@ async function approvePending(wb, pending, state, stage) {
     !/merge pull|delete branch|force.push/iu.test(preview),
     "workbench-unexpected-permission",
   );
-  const approve = gate.getByRole("button", { name: "Approve once", exact: true });
+  const approve = gate.getByRole("button", { name: "Allow once", exact: true });
   if (!(await approve.isEnabled().catch(() => false))) return;
   state.approved.add(pending.requestId);
   walkLog({ phase: "workbench-decision", stage, kind: permissionKind(preview) });

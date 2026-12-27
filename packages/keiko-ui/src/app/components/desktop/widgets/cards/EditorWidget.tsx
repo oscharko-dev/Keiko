@@ -73,7 +73,7 @@ import {
   WorkspaceTrustDecisionDialog,
   type WorkspaceTrustDecision,
 } from "../../workspace-trust/WorkspaceTrustSurfaces";
-import { FileIcon } from "../shared/projectTree";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { PaneResizer, paneResizerRatio, type PaneResizerDragPoint } from "../shared/PaneResizer";
 import { type EditorPaletteHost } from "./editorCommands";
 import {
@@ -2127,7 +2127,7 @@ export function EditorWidget({
               }
               aria-hidden="true"
             >
-              <FileIcon name={draggedTab.file} />
+              <FileTypeIcon name={draggedTab.file} />
               <span className="ed-tab-drag-ghost-label">{draggedTab.file}</span>
               <span className="ed-tab-drag-ghost-close">×</span>
             </div>,

@@ -47,6 +47,8 @@ export const REPOSITORY_ITEM_REFUSAL_REASONS = [
   "agent-not-admitted",
   "name-mismatch",
   "restriction-unrepresentable",
+  // The run's tool profile takes no item of the project at all, whatever its definition says.
+  "items-unsupported",
   // #3903 AC2: the project's own opencode.json.
   "config-malformed",
   "config-unsupported-format",
@@ -154,12 +156,24 @@ export interface RepositoryItemContext {
   readonly agentModel?: ((value: string) => string | undefined) | undefined;
 }
 
+type AgentMode = "subagent" | "primary" | "all";
+
+/** What came of the `model` an admitted agent names: exactly one of the two, or a nameless wish. */
+export interface RepositoryAgentModel {
+  /** The gateway-bound model the copy carries. */
+  readonly routed?: string;
+  /** The untrusted text of a model the gateway does not serve; the copy carries none. */
+  readonly wanted?: string;
+}
+
 export type RepositoryItemOutcome =
   | {
       readonly ok: true;
       readonly content: string;
       /** The admitted agent's mode; absent for a command and a skill. */
-      readonly mode?: "subagent" | "primary";
+      readonly mode?: AgentMode;
+      /** Present when the admitted agent names a model of its own. */
+      readonly model?: RepositoryAgentModel;
       readonly strippedAuthorityKeyCount: number;
       readonly strippedOtherKeyCount: number;
     }
@@ -178,6 +192,31 @@ interface PreparedItem {
   readonly body: string;
 }
 
+const AGENT_RESTRICTION_KEYS = ["permission", "permissions", "tools"] as const;
+
+/**
+ * What a definition of an agent asks for beyond describing it. Read for a definition no copy is
+ * made of: what it switches off or restricts must still hold for the name. Fails closed.
+ */
+export function repositoryAgentWithholding(rawText: string): "disabled" | "restricted" | undefined {
+  const prepared = prepareItem(rawText);
+  if (!prepared.ok) return "restricted";
+  const { entries } = prepared.value;
+  if (isDisabledAgent(entries)) return "disabled";
+  return AGENT_RESTRICTION_KEYS.some((key) => entryNamed(entries, key) !== undefined)
+    ? "restricted"
+    : undefined;
+}
+
+function isDisabledAgent(entries: readonly FrontmatterEntry[]): boolean {
+  return ["disable", "disabled"].some((key) => {
+    const entry = entryNamed(entries, key);
+    const scalar = entry === undefined ? undefined : scalarOf(entry);
+    // YAML spells the same boolean `true`, `True` and `TRUE`.
+    return scalar?.ok === true && scalar.value.toLowerCase() === "true";
+  });
+}
+
 export function sanitizeRepositoryItem(
   kind: RepositoryItemKind,
   name: string,
@@ -187,14 +226,18 @@ export function sanitizeRepositoryItem(
   const prepared = prepareItem(rawText);
   if (!prepared.ok) return prepared;
   const { entries, body } = prepared.value;
+  // An agent needs no prompt of its own; a command or a skill without a text does nothing.
+  if (body.length === 0 && kind !== "agent") return { ok: false, reason: "body-empty" };
   const read = readFields(kind, name, entries, body, context);
   if (!read.ok) return read;
   const allowed = new Set(ALLOWED_KEYS[kind]);
   if (read.value.fields.some(([key]) => key === "model")) allowed.add("model");
   const stripped = entries.filter(({ key }) => !allowed.has(key));
   const authority = stripped.filter(({ key }) => AUTHORITY_KEY_NAMES.has(key)).length;
+  const model = kind === "agent" ? repositoryAgentModel(entries, context) : undefined;
   return {
     ok: true,
+    ...(model === undefined ? {} : { model }),
     content: renderItem(read.value.fields, body),
     ...(read.value.mode === undefined ? {} : { mode: read.value.mode }),
     strippedAuthorityKeyCount: authority,
@@ -211,7 +254,6 @@ function prepareItem(rawText: string): Step<PreparedItem> {
   const entries = parseEntries(split.value.frontmatter);
   if (!entries.ok) return entries;
   const body = split.value.body.replace(/^(?:[ \t]*\n)+/u, "").trimEnd();
-  if (body.length === 0) return refuse("body-empty");
   return ok({ entries: entries.value, body });
 }
 
@@ -343,18 +385,38 @@ function descriptionReader(kind: RepositoryItemKind): (value: string) => Step<st
 
 /**
  * An agent's own `model`, kept only as the gateway-bound model it names (#3903 AC1): the copy then
- * routes the agent through the Model Gateway. A model the gateway does not serve is dropped like
- * any other authority key, and the agent keeps the run's model.
+ * routes the agent through the Model Gateway. A model the gateway does not serve is dropped, the
+ * agent keeps the run's model or the one a configuration document gives it, and the outcome names the wish so that the person is told.
  */
 function agentModelField(
   entries: readonly FrontmatterEntry[],
   context: RepositoryItemContext,
 ): Step<Field | undefined> {
-  const entry = entryNamed(entries, "model");
-  if (entry === undefined || context.agentModel === undefined) return ok(undefined);
-  const scalar = scalarOf(entry);
-  const routed = scalar.ok ? context.agentModel(scalar.value) : undefined;
+  const routed = repositoryAgentModel(entries, context)?.routed;
   return ok(routed === undefined ? undefined : (["model", JSON.stringify(routed)] as const));
+}
+
+// YAML spells "no value" as nothing, `~` or `null`; an empty text asks for no model either.
+const NO_MODEL = /^(?:~|null|Null|NULL|""|'')?$/u;
+
+function namesNoModel({ value, continuation }: FrontmatterEntry): boolean {
+  // An empty block scalar (`|`, `>-`) is an empty text.
+  const first = BLOCK_SCALAR_INDICATOR.test(stripInlineComment(value)) ? "" : value;
+  const written = [first, ...continuation].map(stripInlineComment).filter((line) => line !== "");
+  return NO_MODEL.test(written.join(" "));
+}
+
+function repositoryAgentModel(
+  entries: readonly FrontmatterEntry[],
+  context: RepositoryItemContext,
+): RepositoryAgentModel | undefined {
+  const entry = entryNamed(entries, "model");
+  if (entry === undefined || context.agentModel === undefined) return undefined;
+  if (namesNoModel(entry)) return undefined;
+  const scalar = scalarOf(entry);
+  if (!scalar.ok) return {};
+  const routed = context.agentModel(scalar.value);
+  return routed === undefined ? { wanted: scalar.value } : { routed };
 }
 
 function enumReader(allowed: readonly string[]): (value: string) => Step<string> {
@@ -376,7 +438,7 @@ function nameReader(value: string): Step<string> {
 
 interface ReadFields {
   readonly fields: readonly Field[];
-  readonly mode?: "subagent" | "primary";
+  readonly mode?: AgentMode;
 }
 
 function collectFields(steps: readonly Step<Field | undefined>[]): Step<readonly Field[]> {
@@ -400,13 +462,19 @@ function readFields(
   return skillFields(name, entries);
 }
 
+// The rendered mode back as its word; an agent that names none is a subagent.
+function agentMode(rendered: string | undefined): AgentMode {
+  if (rendered === "primary" || rendered === "all") return rendered;
+  return "subagent";
+}
+
 // A custom agent Keiko cannot select as the session's primary agent is only useful as a subagent,
 // so an agent that names no mode is admitted as one (the producer's own default would be primary).
 function agentFields(
   entries: readonly FrontmatterEntry[],
   context: RepositoryItemContext,
 ): Step<ReadFields> {
-  const mode = optionalField(entries, "mode", enumReader(["subagent", "primary"]));
+  const mode = optionalField(entries, "mode", enumReader(["subagent", "primary", "all"]));
   if (!mode.ok) return mode;
   const fields = collectFields([
     optionalField(entries, "description", descriptionReader("agent")),
@@ -417,7 +485,7 @@ function agentFields(
     agentRuleList(entries),
   ]);
   if (!fields.ok) return fields;
-  const effective = mode.value?.[1] === "primary" ? "primary" : "subagent";
+  const effective = agentMode(mode.value?.[1]);
   return ok({ fields: [...fields.value, ["mode", effective] as const], mode: effective });
 }
 
@@ -528,7 +596,7 @@ function completeRule(rule: PermissionRule): boolean {
 
 function disablesTools(tools: FrontmatterEntry | undefined): boolean {
   if (tools === undefined) return false;
-  return [tools.value, ...tools.continuation].some((line) => /\bfalse\b/u.test(line));
+  return [tools.value, ...tools.continuation].some((line) => /\bfalse\b/iu.test(line));
 }
 
 type PermissionLine =
@@ -618,6 +686,13 @@ const PERMISSION_PATTERN_LINE = new RegExp(
   "u",
 );
 
+// `false` beside a named agent would switch the session to it, so it is left to the agent's mode.
+function subagentFlag(flag: Step<Field | undefined>, namesAgent: boolean): Step<Field | undefined> {
+  if (!flag.ok || flag.value === undefined) return flag;
+  const [, value] = flag.value;
+  return ok(namesAgent && value === "false" ? undefined : (["subagent", value] as const));
+}
+
 function flushPatternRules(block: PermissionBlock): void {
   const open = block.open;
   if (open !== undefined && open.denies.length > 0)
@@ -645,7 +720,7 @@ function commandFields(
   const fields = collectFields([
     optionalField(entries, "description", descriptionReader("command")),
     agent,
-    flag.ok && flag.value !== undefined ? ok(["subagent", flag.value[1]] as const) : flag,
+    subagentFlag(flag, agent.ok && agent.value !== undefined),
   ]);
   return fields.ok ? ok({ fields: fields.value }) : fields;
 }

@@ -29,6 +29,7 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
+import { requireCreatedChild } from "./nativeChildCreation.js";
 import { createCodingRuntimeLineParser } from "./codingRuntimeProcessIo.js";
 import {
   RuntimeDescendantTracker,
@@ -832,6 +833,7 @@ function spawnDevLaneChild(
     shell: false,
     stdio: devLaneStdio(options),
   });
+  requireCreatedChild(child);
   if (child.stdout === null || child.stderr === null)
     throw new TypeError("dev-lane-runtime-pipes-unavailable");
   return {

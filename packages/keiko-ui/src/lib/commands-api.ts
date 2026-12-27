@@ -1,6 +1,6 @@
 /**
  * Typed fetch wrapper for the four /api/commands/* BFF routes (Issue #1387).
- * Mirrors lib/terminal-api.ts: same-origin relative paths, CSRF header on
+ * Uses same-origin relative paths, a CSRF header on
  * state-changing methods, no response-body logging.
  */
 

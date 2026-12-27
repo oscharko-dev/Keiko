@@ -1,4 +1,5 @@
 import {
+  type ReasoningDemandStore,
   Gateway,
   type ContextWindowReport,
   type GatewayConfig,
@@ -20,6 +21,13 @@ const GATEWAY_LOG_DEPS = { log: processServerLogSink() };
 
 type ContextWindowReporter = (report: ContextWindowReport) => void;
 
+// Where learned reasoning demands are kept; the server names the folder of its UI database at start.
+let reasoningDemands: ReasoningDemandStore | undefined;
+
+export function configureReasoningDemands(store: ReasoningDemandStore): void {
+  reasoningDemands = store;
+}
+
 function newGateway(
   config: GatewayConfig,
   spendBudget?: GatewaySpendBudget,
@@ -31,6 +39,7 @@ function newGateway(
     ...GATEWAY_LOG_DEPS,
     spendBudget,
     reasoningHistorySource,
+    ...(reasoningDemands === undefined ? {} : { reasoningDemands }),
     ...(configurationCorrelationId === undefined ? {} : { configurationCorrelationId }),
     ...(onContextWindowReported === undefined ? {} : { onContextWindowReported }),
   });

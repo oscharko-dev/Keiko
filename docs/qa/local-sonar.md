@@ -13,13 +13,32 @@ whose tree holds an uncommitted or untracked change: the tree it analyzes is the
 that leaves the machine.
 
 Since the ADR-0131 amendment of 2026-11-21 the full SonarCloud analysis runs only after
-integration, on every push to `dev`. Since the amendment of 2026-12-05 a pull request targeting
+integration, once a night on `dev` (amendment of 2026-12-23). Since the amendment of 2026-12-05 a pull request targeting
 `dev` is also analysed by SonarCloud itself on its changed files, in `coverage-sonar` after the
-coverage shards, and fails on a finding, on a scanner warning and on the Banking Grade gate. That
+coverage shards, and fails on a finding, on a scanner warning and on the Banking Grade gate. That job
+builds the packages before it scans, as the early signal does. This command builds them only when
+`keiko-contracts` is not built or the last build of this command did not finish, and never with a gates
+volume,
+so build first after changing or adding a package. That
 answer arrives only when the coverage shards have finished; a finding this command reports costs a
 minute. This scan is
 not the same analyzer build as SonarCloud's and does not report scanner warnings, so a `PASS` here
 does not predict the pull-request analysis for every rule.
+
+## The early signal in pull-request CI
+
+The `Sonar early signal` job answers minutes into a pull-request run against `dev`, instead of behind
+the coverage shards (#4931). It runs the scan above with `--new-lines` and lacks SonarCloud's taint
+rules (`tssecurity`, `jssecurity`) and its `githubactions`, shell and `powershelldre` rules. It is
+red on a finding and says "not measured", without turning red, when the analyzer did not finish.
+
+It asks SonarCloud nothing: an analysis without coverage is published on the pull request as passed
+with 0.0 % coverage (ADR-0131, amended 2026-12-25). The job is not part of the required `ci` result
+and decides nothing. For a pull request of this repository that is no hotfix, `coverage-sonar` analyses
+the head with coverage and judges it. A pull request whose changed files are all excluded in
+`sonar-project.properties` (a `.h` file, say) gets no SonarCloud analysis, and the nightly leaves
+those files out as well. Fork and Dependabot pull requests get no SonarCloud analysis, and an
+admitted hotfix skips that job; the nightly analysis of `dev` takes both.
 
 ## Why this exists — the gap it closes
 
@@ -117,7 +136,7 @@ merge, to be repaired by the next, unrelated pull request. The pull request that
 repairs every finding it reports instead. A local run gives both answers at once; CI splits them
 with `--scope`: Core quality runs `--scope=changed` (the diff alone), and the required
 `sonar-rules-engine` job runs `--scope=engine` (the whole tree, only after an engine change), since
-the whole-tree analysis behind lint outlasted Core quality's 60-minute bound. Each lint group is split into even parts of at most
+the whole-tree analysis outlasted Core quality's bound. Each lint group is split into even parts of at most
 `SONAR_RULES_GROUP_MAX_FILES` (400) files, analysed one after another, each in its own process with
 the 12 GB heap: one type-aware program over the server package's files alone ran out of memory. A
 TypeScript project nested in a package or folder (`tests/e2e/servers`) is a group of its own: its
@@ -133,7 +152,7 @@ belongs on its line as a `NOSONAR` comment that names the rule, or the code is c
 
 A green `check:sonar-rules` therefore says **nothing** about these. Only a real analyzer does, which
 is what this command runs. The full analysis on `dev` demands **zero** unresolved issues, so a
-single MINOR of this class turns `dev` red after the merge.
+single MINOR of this class turns the nightly `dev` analysis red.
 
 PR #4276 also confirmed that `NOSONAR` must be on the diagnostic's **primary start line**, not a
 later line in its range. For an object-property async function, S7503 starts at the property name,
@@ -243,11 +262,25 @@ complete substitute: SonarCloud's `shelldre:S7679` (bind a positional parameter 
 `shelldre:S7688` (`[[` over `[`) have no shellcheck equivalent, so review changed shell by hand
 against those two as well.
 
+**HTML has no proven verdict.** The local runner now selects SonarCloud's profile for HTML
+(`Web:*`) too, but its findings on `design-system/*.html` have not been compared with SonarCloud's.
+The pull request's hosted SonarCloud check supplies that verdict.
+
+**It cannot measure whole rule families.** SonarCloud's "Sonar way comprehensive" activates rules
+this server has no analyzer for: PowerShell, GitHub Actions, shell and Docker Compose. It also runs
+the taint analysis (`jssecurity` / `tssecurity`, for example `S8707`, a path built from a command
+line argument), more Docker, secrets and Python rules, and a newer JavaScript analyzer (`S7757` also
+reports a static value assigned in a constructor after other statements, which this server misses).
+PR #4923 passed this scan and SonarCloud then reported 27 findings. Two were Dockerfile rules the
+scan had not selected and now runs; the other 25 are of the kinds above. Every report therefore
+names what it did not measure. For a changed file of these kinds, only SonarCloud answers.
+
 **It is not the full analysis.** The complete verdict stays with SonarCloud on `dev` after
 integration ([`local-gates.md`](local-gates.md)). These things differ by construction:
 
 - the quality **profile** is SonarQube's built-in "Sonar way comprehensive", the one SonarCloud
-  applies to this project for JavaScript, TypeScript, CSS, JSON and YAML. A fresh SonarQube defaults
+  applies to this project. The runner selects it for JavaScript, TypeScript, CSS, JSON, YAML, Docker,
+  Python, HTML, XML, text and secrets. A fresh SonarQube defaults
   to the smaller "Sonar way core", which leaves `S9381` and `S9382` inactive, so `run-sonar.sh`
   selects comprehensive on every run and fails closed if the image lacks it. A built-in profile
   changes with its analyzer, so the pinned image's and SonarCloud's can differ: SonarCloud dropped
@@ -297,12 +330,12 @@ is real, and the organisation's profile can change.
 
 ## Troubleshooting
 
-| Symptom                                                                                     | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Port 9234 is already allocated                                                              | Another analyzer is active. Run with an unused `KEIKO_LOCAL_SONAR_PORT` as shown above; do not stop or delete an unrelated server.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `could not obtain a local analysis token`                                                   | The selected server's persisted password and credential file disagree. Stop that same port, remove only its repository/port-scoped `sonar-data` volume and reported credential file, then re-run. Never delete a different Compose project's volume.                                                                                                                                                                                                                                                                                                                                                                     |
-| The server never becomes healthy                                                            | SonarQube needs roughly 2 GB. Raise Docker Desktop's memory limit, then re-run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `no installed dependencies are visible to the scanner` / `workspace packages are not built` | SonarJS resolves types through TypeScript; a worktree has an empty `node_modules`, so type-dependent rules (S2871, S4043, …) would stay silent and the run could PASS on code CI reports (#4351). The runner exits 2 instead. It mounts a populated gates `node_modules` volume read-only when it finds one (`KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME=<compose project>_gates-node-modules` names it; the gates compose project and `keiko-gates` are tried), else run `npm ci` in the checkout; then `npm run build:packages` (in the gates container when `node_modules` is a volume). `--check-types` tests this alone. |
-| `base origin/dev cannot be resolved`                                                        | Fetch first (`git fetch origin`). Because the diff cannot be determined, analysis and verdict fail closed to the whole project.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `no diff against origin/dev`                                                                | The diff is known to be empty. Analysis covers the whole project because Sonar cannot accept an empty inclusion, but the verdict remains filtered to zero changed files.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| The scan is slow on the first run                                                           | Expected: the analyzer downloads its Node runtime once into a cached volume. Later runs reuse it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Symptom                                                                                     | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Port 9234 is already allocated                                                              | Another analyzer is active. Run with an unused `KEIKO_LOCAL_SONAR_PORT` as shown above; do not stop or delete an unrelated server.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `could not obtain a local analysis token`                                                   | The selected server's persisted password and credential file disagree. Stop that same port, remove only its repository/port-scoped `sonar-data` volume and reported credential file, then re-run. Never delete a different Compose project's volume.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| The server never becomes healthy                                                            | SonarQube needs roughly 2 GB. Raise Docker Desktop's memory limit, then re-run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `no installed dependencies are visible to the scanner` / `workspace packages are not built` | SonarJS resolves types through TypeScript; a worktree has an empty `node_modules`, so type-dependent rules (S2871, S4043, …) would stay silent and the run could PASS on code CI reports (#4351). The runner exits 2 instead. It mounts a populated gates `node_modules` volume read-only when it finds one (`KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME=<compose project>_gates-node-modules` names it; the gates compose project and `keiko-gates` are tried), else run `npm ci` in the checkout; then `npm run build:packages` (in the gates container when `node_modules` is a volume). A scan of a checkout with its own `node_modules` builds the packages itself when `keiko-contracts` is not built or the last build of this command did not finish. `--check-types` tests this alone. |
+| `base origin/dev cannot be resolved`                                                        | Fetch first (`git fetch origin`). Because the diff cannot be determined, analysis and verdict fail closed to the whole project.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `no diff against origin/dev`                                                                | The diff is known to be empty. Analysis covers the whole project because Sonar cannot accept an empty inclusion, but the verdict remains filtered to zero changed files.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| The scan is slow on the first run                                                           | Expected: the analyzer downloads its Node runtime once into a cached volume. Later runs reuse it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |

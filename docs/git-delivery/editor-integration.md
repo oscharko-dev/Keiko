@@ -24,11 +24,9 @@ Git affordances to the governed Git delivery surfaces or API clients:
 - Use `/api/git/status` and `/api/git/diff` for clean/dirty/conflict/read-only diff states.
 - Use the Files widget Git status strip as the editor entry point into governed delivery; it opens
   `governedGit` with the trusted `repositoryRoot` from the read-only status response.
-- Use the Runtime workspace window from Issue #1389 as the discovery hub for Files/Git diff,
-  command tasks, container diagnostics, and governed Git Delivery windows. The hub opens existing
-  windows only; it performs no Git, command, or container execution itself.
-- Use `governedGit`, `governedPullRequest`, and `governedMerge` windows for write-capable delivery
-  flows.
+- Use the Git window for repository changes and its Merge action for governed merges.
+- Workbench pull request description review opens the governed Pull Request card for its verified
+  run workspace.
 - Use `fetchGitDelivery*` API helpers for any mutating or previewable delivery operation.
 - Do not add new server routes that execute Git write commands outside `packages/keiko-server/src/gitDelivery/`.
 - Do not widen terminal or command-runner Git permissions to cover delivery workflows.

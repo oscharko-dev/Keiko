@@ -11,6 +11,7 @@ export {
 } from "./retrieval-runner.js";
 export {
   embeddingIdentityMatchesCentralModel,
+  isSameCentralModel,
   logCentralEmbeddingRefusals,
   storedEmbeddingProviderMatches,
   type CentralEmbeddingModel,

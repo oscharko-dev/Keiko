@@ -100,7 +100,7 @@ describe("SafeMarkdown — code block", () => {
     render(<SafeMarkdown source={"```typescript\nconst x = 1;\n```"} />);
     const pre = document.querySelector("pre");
     expect(pre).not.toBeNull();
-    const copyBtn = screen.getByRole("button", { name: "Copy code block" });
+    const copyBtn = screen.getByRole("button", { name: "Copy code" });
     expect(copyBtn).toBeDefined();
     const langBadge = document.querySelector(".sm-code-lang");
     expect(langBadge?.textContent).toBe("typescript");
@@ -128,7 +128,7 @@ describe("SafeMarkdown — code block", () => {
     render(<SafeMarkdown source={`\`\`\`typescript\n${source}\n\`\`\``} />);
 
     expect(document.querySelector(".sm-code-line-src")?.textContent).toBe(source);
-    fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(source);
     });
@@ -157,7 +157,7 @@ describe("SafeMarkdown — manual code actions", () => {
     const headers = document.querySelectorAll<HTMLElement>(".sm-code-block-header");
     expect(headers).toHaveLength(2);
     for (const header of headers) {
-      expect(within(header).getByRole("button", { name: "Copy code block" })).toBeInTheDocument();
+      expect(within(header).getByRole("button", { name: "Copy code" })).toBeInTheDocument();
       expect(within(header).queryByRole("button", { name: "Apply to editor" })).toBeNull();
     }
   });
@@ -178,12 +178,12 @@ describe("SafeMarkdown — copy button interaction", () => {
     });
 
     render(<SafeMarkdown source={"```js\nconsole.log('hi');\n```"} />);
-    const copyBtn = screen.getByRole("button", { name: "Copy code block" });
+    const copyBtn = screen.getByRole("button", { name: "Copy code" });
     fireEvent.click(copyBtn);
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith("console.log('hi');");
     });
-    expect(await screen.findByText("Code copied")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
 
     // Restore original descriptor
     if (clipboardDescriptor !== undefined) {
@@ -196,7 +196,7 @@ describe("SafeMarkdown — copy button interaction", () => {
 // 3a. Copy button is a safe no-op when navigator.clipboard is undefined
 // ---------------------------------------------------------------------------
 describe("SafeMarkdown — copy button without clipboard API", () => {
-  it("does not throw when navigator.clipboard is undefined (non-secure context)", () => {
+  it("does not throw when navigator.clipboard is undefined (non-secure context)", async () => {
     const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", {
       value: undefined,
@@ -204,11 +204,9 @@ describe("SafeMarkdown — copy button without clipboard API", () => {
     });
 
     render(<SafeMarkdown source={"```js\nconsole.log('hi');\n```"} />);
-    const copyBtn = screen.getByRole("button", { name: "Copy code block" });
+    const copyBtn = screen.getByRole("button", { name: "Copy code" });
     expect(() => fireEvent.click(copyBtn)).not.toThrow();
-    expect(
-      screen.getByText("Clipboard unavailable. Select the code manually and copy it."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Not copied. Select the text and copy it.")).toBeInTheDocument();
 
     // Restore original descriptor
     if (clipboardDescriptor !== undefined) {
@@ -227,11 +225,9 @@ describe("SafeMarkdown — copy button without clipboard API", () => {
     });
 
     render(<SafeMarkdown source={"```js\nconsole.log('hi');\n```"} />);
-    fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
 
-    expect(
-      await screen.findByText("Clipboard access failed. Select the code manually and copy it."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Not copied. Select the text and copy it.")).toBeInTheDocument();
 
     if (clipboardDescriptor !== undefined) {
       Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
@@ -289,10 +285,7 @@ describe("SafeMarkdown — repository references", () => {
     const reference = screen.getByRole("button", {
       name: "Open packages/keiko-harness/src/context.ts at lines 50-57 in editor",
     });
-    expect(reference.querySelector(".fi-img")).toHaveAttribute(
-      "src",
-      "/assets/icons/typescript.svg",
-    );
+    expect(reference.querySelector(".fi-img")).toHaveAttribute("data-file-type", "typescript");
     fireEvent.click(reference);
 
     expect(openReference).toHaveBeenCalledWith({
@@ -320,11 +313,8 @@ describe("SafeMarkdown — repository references", () => {
       name: "Open packages/keiko-ui/package.json in editor",
     });
 
-    expect(tsReference.querySelector(".fi-img")).toHaveAttribute(
-      "src",
-      "/assets/icons/typescript.svg",
-    );
-    expect(jsonReference.querySelector(".fi-img")).toHaveAttribute("src", "/assets/icons/json.svg");
+    expect(tsReference.querySelector(".fi-img")).toHaveAttribute("data-file-type", "typescript");
+    expect(jsonReference.querySelector(".fi-img")).toHaveAttribute("data-file-type", "json");
   });
 
   it("disambiguates all 96 same-basename references across Markdown table cells", () => {
@@ -435,11 +425,8 @@ describe("SafeMarkdown — repository references", () => {
 
     expect(lockReference).toHaveTextContent("package-lock.json:1-48");
     expect(packageReference).toHaveTextContent("package.json");
-    expect(lockReference.querySelector(".fi-img")).toHaveAttribute("src", "/assets/icons/json.svg");
-    expect(packageReference.querySelector(".fi-img")).toHaveAttribute(
-      "src",
-      "/assets/icons/json.svg",
-    );
+    expect(lockReference.querySelector(".fi-img")).toHaveAttribute("data-file-type", "lock");
+    expect(packageReference.querySelector(".fi-img")).toHaveAttribute("data-file-type", "json");
 
     fireEvent.click(lockReference);
     expect(openReference).toHaveBeenCalledWith({
@@ -659,6 +646,25 @@ describe("SafeMarkdown — table", () => {
     expect(document.querySelector("tbody")).not.toBeNull();
     expect(document.body.textContent).toContain("Alice");
     expect(document.body.textContent).toContain("30");
+  });
+
+  it("copies a finished table as the page shows it, and offers no copy while it streams", async () => {
+    const src = "| Name | Where |\n| --- | --- |\n| Alice | [source: api] src/a.ts:1 known |";
+    const { rerender } = render(<SafeMarkdown source={src} streaming />);
+    expect(screen.queryByRole("button", { name: "Copy table" })).toBeNull();
+    rerender(<SafeMarkdown source={src} />);
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
+      await screen.findByRole("button", { name: "Copied" });
+      const shown = [...document.querySelectorAll("td")].map(({ textContent }) =>
+        textContent.replace(/\s+/gu, " ").trim(),
+      );
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(`Name\tWhere\n${shown.join("\t")}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -1024,7 +1030,7 @@ describe("SafeMarkdown spaced source table", () => {
     expect(cells[0]?.textContent).toBe(`${path}\u202f:\u202f182`);
     expect(cells[1]?.querySelector("code")?.textContent).toBe(path);
     expect(cells[1]?.textContent).toBe(`${path}\u202f:\u202f182`);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(within(screen.getByRole("table")).queryByRole("button")).toBeNull();
   });
 
   it("preserves a CJK filename containing a space in a complete code-wrapped location", () => {
@@ -1037,7 +1043,7 @@ describe("SafeMarkdown spaced source table", () => {
         openRepositoryReference={opened}
       />,
     );
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button"));
     expect(opened).toHaveBeenCalledWith(
       expect.objectContaining({ path, lineStart: 182, lineEnd: 182 }),
     );
@@ -1053,7 +1059,7 @@ describe("SafeMarkdown spaced source table", () => {
         openRepositoryReference={opened}
       />,
     );
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button"));
     expect(opened).toHaveBeenCalledWith(
       expect.objectContaining({ path, lineStart: 182, lineEnd: 182 }),
     );
@@ -1069,7 +1075,7 @@ describe("SafeMarkdown spaced source table", () => {
         openRepositoryReference={opened}
       />,
     );
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button"));
     expect(opened).toHaveBeenCalledWith(
       expect.objectContaining({ path, lineStart: 182, lineEnd: 182 }),
     );
@@ -1085,7 +1091,7 @@ describe("SafeMarkdown spaced source table", () => {
         openRepositoryReference={opened}
       />,
     );
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button"));
     expect(opened).toHaveBeenCalledWith(
       expect.objectContaining({
         root: "/synthetic/handbook",

@@ -88,7 +88,11 @@ export interface ReplacementReadPort {
 }
 
 export type ReplacementRefusalCode =
-  "INVALID_EDITS" | "CONTENT_HASH_MISMATCH" | "PRECONDITION_REQUIRED" | "LIMIT_EXCEEDED";
+  | "INVALID_EDITS"
+  | "CONTENT_HASH_MISMATCH"
+  | "PRECONDITION_REQUIRED"
+  | "LIMIT_EXCEEDED"
+  | "EDIT_WRITE_NOT_APPLIED";
 
 /**
  * Why a replacement changeset was refused before any editor action existed: body-free evidence for
@@ -162,6 +166,9 @@ type Step =
 /** The digest a file that does not exist yet is bound to: a created file or a rename target. */
 export const EMPTY_CONTENT_SHA256 = secureWorkspaceTextDigest("");
 
+export const FILE_DIRECTORY_TRANSITION_GUIDANCE =
+  "Keiko changed no files. The edit replaces a file with a folder or a folder with a file. Send two edits: remove the old files first, then create the new files. If an empty folder remains at the destination, ask the person to clear it.";
+
 const RESULT_CEILING_MESSAGE = `larger than ${String(SECURE_WORKSPACE_TEXT_READ_MAX_BYTES)} bytes, which no governed read could return; split the edits or narrow replaceAll.`;
 
 export function isReplacementChangeset(
@@ -199,6 +206,8 @@ export async function materializeReplacementChangeset(
 ): Promise<ReplacementMaterialization> {
   const planned = planSteps(changeset);
   if ("status" in planned) return planned;
+  if (process.platform === "win32" && fileDirectoryTransition(changeset))
+    return refused("EDIT_WRITE_NOT_APPLIED", "path-conflict", FILE_DIRECTORY_TRANSITION_GUIDANCE);
   const changes: FileChange[] = [];
   for (const step of planned.steps) {
     const outcome = await materializeStep(read, changeset.files, step, signal);
@@ -281,6 +290,19 @@ function assembled(changes: readonly FileChange[]): ReplacementMaterialization {
     status: "materialized",
     changeset: { patch, files: bindings, selectedFiles: bindings.map((binding) => binding.file) },
   };
+}
+
+function fileDirectoryTransition(changeset: CodingToolReplacementChangeset): boolean {
+  const renames = changeset.renames ?? [];
+  const removed = [...(changeset.deletions ?? []), ...renames.map(({ from }) => from)];
+  const created = [
+    ...renames.map(({ to }) => to),
+    ...changeset.edits.filter(({ oldString }) => oldString === "").map(({ file }) => file),
+  ].map((path) => path.toLowerCase());
+  return removed.some((path) => {
+    const prior = path.toLowerCase();
+    return created.some((next) => next.startsWith(prior + "/") || prior.startsWith(next + "/"));
+  });
 }
 
 // Structural validation before any file is read: every path plays one role, a renamed-away path is

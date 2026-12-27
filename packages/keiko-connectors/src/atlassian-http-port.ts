@@ -65,7 +65,8 @@ export type AtlassianHttpPort = (request: AtlassianHttpRequest) => Promise<Atlas
 // credential-blind and header-blind: a decoded UTF-8 body (JSON from the connector's own
 // allowlisted host), the byte count actually read, a truncation flag, and — for 429/5xx backoff
 // only — the `Retry-After` header parsed into a non-negative millisecond number. The sole private
-// version exception is a bounded strong applicationrole ETag under its fixed CAS request flag;
+// version exception is the bounded applicationrole version (a strong ETag, or the bare digest Jira
+// Data Center sends) under its fixed CAS request flag;
 // it never enters tool results or logs. No generic response header map is exposed.
 
 // Hard ceiling on one serialized JSON request body (ADR-0128 D3 bounded egress). The composers
@@ -79,7 +80,12 @@ export const ATLASSIAN_HTTP_REQUEST_BODY_MAX_BYTES = 1_000_000;
 export const ATLASSIAN_HTTP_UPLOAD_MAX_BYTES = 24 * 1024 * 1024;
 /** Private native collection version. Never a tool argument, receipt or diagnostic field. */
 export function isAtlassianApplicationRoleVersion(value: unknown): value is string {
-  return typeof value === "string" && /^"[\x21\x23-\x5b\x5d-\x7e]{1,254}"$/u.test(value);
+  // Either a strong quoted ETag, or the bare digest Jira Data Center sends. Jira 10.3 answers 412
+  // to the quoted form of its own digest, so the value goes back exactly as it came. Never "*",
+  // a weak tag or a list: those would make the write unconditional or ambiguous.
+  return (
+    typeof value === "string" && /^(?:"[\x21\x23-\x5b\x5d-\x7e]{1,254}"|[0-9a-f]{32})$/u.test(value)
+  );
 }
 export type AtlassianApplicationRoleRequest = "version" | { readonly ifMatch: string };
 export interface AtlassianHttpUpload {
@@ -142,7 +148,7 @@ export type AtlassianHttpBodyResult =
       readonly bodyText: string;
       /** Exact bytes only for an admitted successful email-template ZIP download. */
       readonly archiveBytes?: Uint8Array<ArrayBuffer>;
-      /** Strong bounded ETag only for an explicitly admitted applicationrole collection GET. */
+      /** Bounded version, only for an explicitly admitted applicationrole collection GET. */
       readonly applicationRoleVersion?: string;
       // Bytes actually read from the stream (≤ maxBodyBytes).
       readonly bodyBytes: number;

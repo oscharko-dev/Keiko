@@ -1,3 +1,4 @@
+import { installationDenialCause } from "./launch-directory.js";
 import {
   chatAuthorityFixture,
   CHAT_AUTHORITY_TEST_NOW,
@@ -11,6 +12,8 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  unlinkSync,
+  symlinkSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -43,6 +46,7 @@ import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/c
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
+import * as gatewayCache from "./gateway-instance-cache.js";
 import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
 import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
@@ -189,7 +193,6 @@ function seedShutdownRecoveries(uiDbPath: string): void {
         patchByteCount: 0,
         modelRequestCount: 0,
       },
-      undefined,
       slot,
     );
   }
@@ -961,11 +964,11 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
   });
 
   it.each([
-    ["open", false, "refused"],
-    ["closed", true, "faulted"],
+    ["open", false],
+    ["closed", true],
   ] as const)(
-    "counts all restarted recoveries with the public store %s",
-    async (_label, closeFirst, runtimeShutdown) => {
+    "counts no run an earlier process left as active, with the public store %s",
+    async (_label, closeFirst) => {
       const records: ServerLogEvent[] = [];
       const options = {
         configPath: undefined,
@@ -985,16 +988,19 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
           state: "recovery-required",
         });
       }
-      if (closeFirst) {
-        deps.store.close();
-        await expect(deps.dispose?.()).rejects.toThrow();
-      } else {
-        await expect(deps.dispose?.()).resolves.toBeUndefined();
-      }
+      if (closeFirst) deps.store.close();
+      await expect(deps.dispose?.()).resolves.toBeUndefined();
       const shutdown = records.filter((event) => event.op === "server.runtime.shutdown");
       expect(shutdown).toMatchObject([
-        { extra: { state: "started", activeRunCount: 2 } },
-        { extra: { state: "completed", activeRunCount: 2, runtimeShutdown, cleanup: "completed" } },
+        { extra: { state: "started", activeRunCount: 0 } },
+        {
+          extra: {
+            state: "completed",
+            activeRunCount: 0,
+            runtimeShutdown: "ended",
+            cleanup: "completed",
+          },
+        },
       ]);
       expect(shutdown[0]?.correlationId).toBe(shutdown[1]?.correlationId);
     },
@@ -2351,7 +2357,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
         adapter,
         { capsuleIds: [capsuleId] },
         "encrypted heading citations",
-        { topK: 3 },
+        { topK: 3, centralEmbeddingModel: undefined },
       );
       expect(outcome.references.some((ref) => ref.citation.sectionPath?.[0] === heading)).toBe(
         true,
@@ -2403,6 +2409,78 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     // resources; `dispose` closes the shared sqlite handle that backs the store and the vault
     // together (deps.ts PersistenceBundle.dispose).
     await deps.dispose?.();
+  });
+
+  // After a restart a new tab takes the project opened last. A start that renewed the time of the
+  // folder Keiko was started in moved every "New chat" there.
+  it("counts a launch folder the person names as opened, even when it is known", async () => {
+    const launchDir = tmp("launch-named-");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-named-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-named-") },
+      uiDbPath: join(tmp("db-launch-named-"), "keiko-ui.db"),
+      initialProjectPath: launchDir,
+      initialProjectTrustSource: "explicit-launcher-selection",
+    } as const;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      await first.dispose?.();
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps(options);
+      expect(second.store.listProjects()[0]?.lastOpenedAt).toBe(3_000);
+      await second.dispose?.();
+      expect(
+        sink.events
+          .filter((event) => event.op === "project.launch-directory.seeded")
+          .map((event) => event.extra?.outcome),
+      ).toEqual(["registered", "registered"]);
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
+  });
+
+  it("does not count a start as opening an already registered launch directory", async () => {
+    const launchDir = tmp("launch-again-");
+    const workedIn = tmp("launch-worked-in-");
+    const dbPath = join(tmp("db-launch-again-"), "keiko-ui.db");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-again-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-again-") },
+      uiDbPath: dbPath,
+      initialProjectPath: launchDir,
+    };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      expect(first.store.listProjects()[0]?.lastOpenedAt).toBe(1_000);
+      clock.mockReturnValue(2_000);
+      first.store.createProject(workedIn);
+      await first.dispose?.();
+
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps(options);
+      const opened = new Map(second.store.listProjects().map((p) => [p.path, p.lastOpenedAt]));
+      expect(opened.get(launchDir)).toBe(1_000);
+      expect(opened.get(workedIn)).toBe(2_000);
+      expect(second.preferredProjectPath).toBe(launchDir);
+      await second.dispose?.();
+      expect(
+        sink.events
+          .filter((event) => event.op === "project.launch-directory.seeded")
+          .map((event) => event.extra?.outcome),
+      ).toEqual(["registered", "kept"]);
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
   });
 
   // #4371 F21: the launch directory is the default project only when the read surface lets the
@@ -2481,6 +2559,94 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       }
     });
   }
+
+  // #4847: the UI data folder of an explicit `--ui-db` holds more than the database (the gateway
+  // configuration and managed checkouts), so the folder and everything in it is Keiko's own.
+  it("names the folder of an explicit UI database as a data folder", async () => {
+    const data = realpathSync(tmp("db-folder-"));
+    mkdirSync(join(data, "nested"));
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-folder-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-folder-") },
+      uiDbPath: join(data, "keiko-ui.db"),
+    });
+
+    try {
+      expect(installationDenialCause(data)).toBe("keiko-data-folder");
+      expect(installationDenialCause(join(data, "nested"))).toBe("keiko-data-folder");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps the learned reasoning demands beside the UI database", async () => {
+    const configured = vi
+      .spyOn(gatewayCache, "configureReasoningDemands")
+      .mockImplementation(() => undefined);
+    const state = tmp("db-demands-");
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-demands-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-demands-") },
+      uiDbPath: join(state, "keiko-ui.db"),
+    });
+    try {
+      const deployment = "a".repeat(64);
+      configured.mock.calls[0]?.[0].add(deployment);
+      const file = join(state, "reasoning-demands.json");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([deployment]);
+      expect(configured).toHaveBeenCalledOnce();
+    } finally {
+      configured.mockRestore();
+      await deps.dispose?.();
+    }
+  });
+
+  it("keeps refusing what a linked data folder pointed to at startup", async () => {
+    const root = realpathSync(tmp("db-linked-"));
+    const first = join(root, "first");
+    const second = join(root, "second");
+    const link = join(root, "memory-link");
+    for (const folder of [first, second]) mkdirSync(folder);
+    symlinkSync(first, link, "junction");
+    vi.stubEnv("KEIKO_MEMORY_DIR", link);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-linked-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-linked-") },
+      uiDbPath: join(tmp("db-db-linked-"), "keiko-ui.db"),
+    });
+
+    try {
+      // Re-pointed before the first root check: only the composition has seen the first target.
+      unlinkSync(link);
+      symlinkSync(second, link, "junction");
+      expect(installationDenialCause(first)).toBe("keiko-data-folder");
+      expect(installationDenialCause(second)).toBe("keiko-data-folder");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("does not turn the home folder into a data folder when the UI database lies in it", async () => {
+    const home = realpathSync(tmp("db-home-"));
+    mkdirSync(join(home, "work"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-db-home-"),
+      env: { KEIKO_STATE_DIR: tmp("state-db-home-") },
+      uiDbPath: join(home, "keiko-ui.db"),
+    });
+
+    try {
+      expect(installationDenialCause(join(home, "work"))).toBeUndefined();
+    } finally {
+      await deps.dispose?.();
+    }
+  });
 
   // ADR-0121 D9: a Keiko that runs inside its own program folder (folder packages, managed portable
   // launch) holds program files and, in a team package, the gateway token; it starts with no

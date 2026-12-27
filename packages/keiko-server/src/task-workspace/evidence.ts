@@ -156,7 +156,9 @@ export function appendWorkspaceLifecycleEvidence(
   onPersistFailure: (error: unknown) => void,
 ): string | undefined {
   try {
-    const safe = deepRedactStrings(record, redact) as WorkspaceLifecycleEvidenceRecord;
+    const safe = deepRedactStrings(record, redact, {
+      keepFixedValues: true,
+    }) as WorkspaceLifecycleEvidenceRecord;
     return store.put(safe.event.eventId, JSON.stringify(safe, null, 2));
   } catch (error) {
     onPersistFailure(error);

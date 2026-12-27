@@ -283,6 +283,25 @@ describe("rendering the Checks section (F57)", () => {
       ].join("\n"),
     });
   });
+  // FU-1221-37.1: two packages, both checked by "test": the list has to say which is which.
+  it("names the package each check ran in", () => {
+    const [template] = RECORDS;
+    if (template === undefined) throw new TypeError("fixture record missing");
+    const records = [
+      { ...template, packageDir: "." },
+      { ...template, packageDir: "packages/web" },
+    ];
+    const { markdown } = renderDraftDeliveryChecks(listed(records));
+    expect(markdown).toContain("| Check | Package | Result |");
+    expect(markdown).toContain("| project root |");
+    expect(markdown).toContain("| `packages/web` |");
+    // Every row has the added column, the one of the install and of a check without a folder too.
+    const mixed = renderDraftDeliveryChecks(listed([...RECORDS, ...records])).markdown;
+    const rows = mixed.split("\n").filter((line) => line.startsWith("| "));
+    expect(rows.some((row) => row.startsWith("| dependency install | "))).toBe(true);
+    expect(new Set(rows.map((row) => row.split(" | ").length))).toEqual(new Set([6]));
+  });
+
   it("says so instead of listing anything when the evidence could not be read", () => {
     expect(
       renderDraftDeliveryChecks({ status: "unavailable", reason: "evidence-missing" }),

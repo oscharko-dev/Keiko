@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { AtlassianHttpBodyPort } from "./atlassian-http-port.js";
-import type { AtlassianWriteHttpRequest } from "./atlassian-write-http.js";
+import {
+  ATLASSIAN_READ_RESPONSE_MAX_BYTES,
+  type AtlassianWriteHttpRequest,
+} from "./atlassian-write-http.js";
 import { executeAdmittedJiraRequest } from "./jira-request-admission.js";
 import { requestFor } from "./jira-managed-mutations.js";
 import { jiraAgileRequests } from "./jira-agile-request.js";
@@ -117,7 +120,7 @@ describe("private Jira request admission over the existing HTTP owner", () => {
         method: "GET",
         url: GET.url,
         signal: f.signal,
-        maxBodyBytes: 262144,
+        maxBodyBytes: ATLASSIAN_READ_RESPONSE_MAX_BYTES,
       });
       expect(request.timeoutMs).toBeLessThanOrEqual(30000);
     }

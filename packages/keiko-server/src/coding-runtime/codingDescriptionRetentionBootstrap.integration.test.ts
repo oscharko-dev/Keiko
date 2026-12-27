@@ -69,9 +69,9 @@ function seedOwnedLedger(path: string): void {
   const runs = createCodingRuntimeRunStore(db);
   const jobs = createCodingRuntimeDescriptionJobStore(db);
   const { terminalAt: _terminalAt, ...active } = snapshot(ACTIVE);
-  runs.create({ ...active, state: "starting" }, undefined, 4);
-  runs.create(snapshot(RETAINED), undefined, 4);
-  runs.create(snapshot(DISPATCHED), undefined, 4);
+  runs.create({ ...active, state: "starting" }, 4);
+  runs.create(snapshot(RETAINED), 4);
+  runs.create(snapshot(DISPATCHED), 4);
   runs.create(snapshot(PRUNED, EARLIER));
   runs.create(snapshot(ABSENT, EARLIER));
   for (const runId of [ACTIVE, PRUNED, ABSENT, DISPATCHED]) {

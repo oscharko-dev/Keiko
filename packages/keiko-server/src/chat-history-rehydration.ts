@@ -1,4 +1,6 @@
 import { chatMessagePromptContent } from "./conversation-prompt.js";
+import { CUT_ANSWER_NOTE, cutAnswerIds } from "./chat-cut-answers.js";
+import { newlineCursor } from "@oscharko-dev/keiko-contracts/line-offsets";
 import { countContextTokens } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { rehydrateMessage } from "@oscharko-dev/keiko-workflows/context-budget";
 import {
@@ -131,10 +133,11 @@ function matchingExcerpts(
   ).normalize("NFKC");
   const starts = new Set<number>();
   // Patterns are built from escaped literals; offsets stay in the original normalized text.
+  const lines = newlineCursor(safe);
   for (const match of safe.matchAll(
     new RegExp(terms.map((term) => term.pattern.source).join("|"), "giu"),
   )) {
-    const paragraphStart = safe.lastIndexOf("\n", match.index) + 1;
+    const paragraphStart = lines.lineStart(match.index);
     starts.add(paragraphStart + Math.floor((match.index - paragraphStart) / 360) * 360);
   }
   const candidates: SourceExcerpt[] = [];
@@ -294,12 +297,14 @@ function scanUnit(
   allowEarlyStop: boolean,
 ): boolean {
   state.unitsVisited++;
+  const cut = cutAnswerIds(unit, (user) => user.toolTranscript?.cutAnswers);
   for (let part = unit.length - 1; part >= 0; part--) {
     const message = unit[part];
     if (state.scannedChars >= MAX_SCAN_CHARS) break;
     if (message === undefined || state.seenMessages.has(message.id)) continue;
     state.seenMessages.add(message.id);
-    scanMessage(state, message, input, order ?? { timestamp: message.timestamp, rowid: 0 }, part);
+    const at = order ?? { timestamp: message.timestamp, rowid: 0 };
+    scanMessage(state, message, input, at, part, cut.has(message.id));
   }
   return continueRecallScan(state, input.terms.length, allowEarlyStop);
 }
@@ -337,6 +342,7 @@ function scanMessage(
   input: RecallScanInput,
   chronology: GatewayHistoryOrder,
   part: number,
+  cut: boolean,
 ): void {
   state.order += 1;
   if (input.excludedIds.has(message.id) || message.content === input.query) return;
@@ -363,7 +369,7 @@ function scanMessage(
       selectCandidate(
         state.candidates,
         message,
-        excerpt,
+        { excerpt, note: cut ? CUT_ANSWER_NOTE : undefined },
         input.terms,
         state.order + index / (MAX_REHYDRATED_MESSAGES + 1),
         chronology,
@@ -375,14 +381,17 @@ function scanMessage(
 function selectCandidate(
   candidates: RehydrationCandidate[],
   message: ChatMessage,
-  excerpt: string,
+  source: { readonly excerpt: string; readonly note: string | undefined },
   terms: readonly RecallTerm[],
   order: number,
   chronology: GatewayHistoryOrder,
   part: number,
 ): void {
+  const { excerpt, note } = source;
+  // The note is shown, never scored or matched.
+  const shown = note === undefined ? excerpt : `${excerpt} ${note}`;
   const candidate = {
-    line: `${message.role} [${message.id}]: ${excerpt}`,
+    line: `${message.role} [${message.id}]: ${shown}`,
     excerpt,
     score: terms.filter((term) => term.pattern.test(excerpt)).length,
     order,

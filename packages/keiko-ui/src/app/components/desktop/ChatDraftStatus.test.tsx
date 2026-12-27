@@ -1,7 +1,8 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { markAppSessionChanged } from "@/lib/app-session-state";
 import { readChatDraft, writeChatDraft } from "@/lib/chat-draft-api";
 import { ChatDraftStatus } from "./ChatDraftStatus";
 import { useChatDraft, type ChatDraftPersistence } from "./hooks/useChatDraft";
@@ -173,5 +174,78 @@ describe("quiet private draft persistence", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("saved draft could not be loaded");
     expect(screen.getByRole("button", { name: "Retry loading draft" })).toBeVisible();
     expect(writeChatDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Chat composer form of the draft notice", () => {
+  it("keeps the text apart from its actions, so a button label never wraps into the sentence", () => {
+    render(
+      <ChatDraftStatus
+        composer
+        persistence={persistence({ phase: "failed", hasUnsavedChanges: true })}
+      />,
+    );
+    const card = screen.getByRole("alert");
+    const text = within(card).getByText(/could not be saved/u);
+    const retry = screen.getByRole("button", { name: "Retry draft save" });
+    expect(text.querySelector("button")).toBeNull();
+    expect(text).not.toContainElement(retry);
+    expect(card).toHaveAccessibleName("Draft not saved");
+  });
+
+  // messages.html#mapping: a save or load failed → Error; a draft another window changed waits on
+  // the person → Warning.
+  it.each([
+    ["failed", "danger", "Draft not saved"],
+    ["unavailable", "danger", "Draft not saved"],
+    ["load-failed", "danger", "Saved draft not loaded"],
+    ["conflict", "warn", "Choose which draft to keep"],
+  ] as const)("shows %s as the shared compact card, level %s", (phase, tone, title) => {
+    render(
+      <ChatDraftStatus composer persistence={persistence({ phase, hasUnsavedChanges: true })} />,
+    );
+    const card = screen.getByRole("alert");
+    expect(card).toHaveAttribute("data-compact");
+    expect(card).toHaveAttribute("data-tone", tone);
+    expect(card).toHaveAccessibleName(title);
+    expect(within(card).getAllByRole("button")).toHaveLength(phase === "conflict" ? 2 : 1);
+  });
+
+  it.each([
+    ["BROWSER_SESSION_REQUIRED", true],
+    ["DENIED", false],
+  ])("marks a save refused with %s as waiting for the browser: %s", async (code, waiting) => {
+    vi.mocked(writeChatDraft).mockRejectedValue(new ApiError(code, "Refused", 401));
+    const seen: Array<boolean | undefined> = [];
+    function Probe(): React.JSX.Element {
+      const state = useChatDraft("chat");
+      seen.push(state.persistence.awaitsBrowser);
+      return (
+        <>
+          <button type="button" onClick={() => state.setText(`${state.text} kept`)}>
+            Type
+          </button>
+          <button type="button" onClick={() => void state.controller.save("chat")}>
+            Flush
+          </button>
+        </>
+      );
+    }
+    render(<Probe />);
+    await waitFor(() => expect(readChatDraft).toHaveBeenCalled());
+    await act(async () => {});
+    await userEvent.click(screen.getByRole("button", { name: "Type" }));
+    await userEvent.click(screen.getByRole("button", { name: "Flush" }));
+    await waitFor(() => expect(writeChatDraft).toHaveBeenCalled());
+    await waitFor(() => expect(seen.at(-1)).toBe(waiting));
+    // A session received since the refusal ends the wait before the draft is read again.
+    const reads = vi.mocked(readChatDraft).mock.calls.length;
+    act(() => markAppSessionChanged());
+    await userEvent.click(screen.getByRole("button", { name: "Type" }));
+    expect(seen).toContain(false);
+    // A refused draft is read again then, also when no redemption announced the session.
+    if (waiting) {
+      await waitFor(() => expect(vi.mocked(readChatDraft).mock.calls).toHaveLength(reads + 1));
+    }
   });
 });

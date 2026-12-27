@@ -41,6 +41,11 @@ import {
 export { EDITOR_AGENT_TARGET_PATH_MAX_BYTES, isContainedAgentPath };
 
 export const EDITOR_AGENT_SCHEMA_VERSION = "1" as const;
+
+/** A Workbench review bridge belongs to one run, even when two windows share a root. */
+export function workbenchEditSessionId(runId: string): string {
+  return "coding-workbench-edit-" + runId;
+}
 export const EDITOR_AGENT_CHANGESET_MAX_FILES = 50;
 /**
  * The size of one governed file change: the UTF-8 bytes of one changeset's unified diff, of one

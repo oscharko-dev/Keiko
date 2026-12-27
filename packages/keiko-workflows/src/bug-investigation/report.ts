@@ -7,6 +7,7 @@
 // redaction. renderBugMarkdownReport produces the CLI text path. Pure: no IO, no clock; the caller
 // injects durationMs and counters.
 
+import { verificationVerdictText } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { redact } from "@oscharko-dev/keiko-security";
 import type { PatchFileChange } from "@oscharko-dev/keiko-tools";
 import type { VerificationAuditSummary } from "@oscharko-dev/keiko-verification";
@@ -147,7 +148,7 @@ function verificationLines(report: BugInvestigationReport): readonly string[] {
   if (report.verified.verification !== undefined) {
     return [
       "## Verification (verified)",
-      `Status: ${report.verified.verification.overallStatus}`,
+      `Status: ${verificationVerdictText(report.verified.verification)}`,
       "",
     ];
   }

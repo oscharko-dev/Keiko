@@ -21,6 +21,11 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "keiko_workspace_read",
 ]);
 
+/** Whether a tool is known to leave the workspace alone; an unknown one may have changed it. */
+export function isReadOnlyWorkspaceTool(tool: string): boolean {
+  return READ_ONLY_TOOLS.has(tool);
+}
+
 function latestEventCursor(events: readonly CodingWorkbenchRuntimeSseEvent[]): string | null {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
@@ -58,7 +63,7 @@ function settledWorkspaceToolCount(feed: UseCodingWorkbenchSafeActivityResult["f
   for (const turn of feed?.turns ?? []) {
     for (const tool of turn.tools) {
       if (tool.state === "pending" || tool.state === "running") continue;
-      if (!READ_ONLY_TOOLS.has(tool.tool)) count += 1;
+      if (!isReadOnlyWorkspaceTool(tool.tool)) count += 1;
     }
   }
   return count;
@@ -94,7 +99,10 @@ export function changesRefreshSignal(
 export function changesSignalWithUndo(
   signal: string | null,
   undoStaged: boolean | undefined,
+  returns = 0,
 ): string | null {
-  if (undoStaged === undefined) return signal;
-  return `${signal ?? "-"}|u${undoStaged ? "1" : "0"}`;
+  // After the run the person's own commit or discard changes the list too.
+  const returned = returns === 0 ? signal : `${signal ?? "-"}|r${String(returns)}`;
+  if (undoStaged === undefined) return returned;
+  return `${returned ?? "-"}|u${undoStaged ? "1" : "0"}`;
 }

@@ -7,9 +7,15 @@
 // scraped from free text, and a reference that is unknown or ambiguous is refused, never guessed.
 
 import {
+  JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX,
+  JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX,
   JIRA_REQUIREMENT_LABEL_PREFIX,
+  JIRA_REQUIREMENT_REVISION_LABEL_PREFIX,
+  JIRA_REQUIREMENT_TRACE_CRITERION_LINE,
+  JIRA_REQUIREMENT_TRACE_DIGEST_LINE,
   JIRA_REQUIREMENT_TRACE_FOOTER_START,
   JIRA_REQUIREMENT_TRACE_FOOTER_END,
+  JIRA_REQUIREMENT_TRACE_REFERENCE_LINE,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { redact } from "@oscharko-dev/keiko-security";
@@ -23,10 +29,9 @@ import {
 } from "./requirementInventory.js";
 
 export const REQUIREMENT_TRACE_MARKER_LABEL = "keiko-requirement";
-export const REQUIREMENT_DOCUMENT_LABEL_PREFIX = "keiko-doc-";
+export const REQUIREMENT_DOCUMENT_LABEL_PREFIX = JIRA_REQUIREMENT_DOCUMENT_LABEL_PREFIX;
 export const REQUIREMENT_LABEL_PREFIX = JIRA_REQUIREMENT_LABEL_PREFIX;
-export const REQUIREMENT_REVISION_LABEL_PREFIX = "keiko-rev-";
-const CRITERION_LABEL_PREFIX = "keiko-ac-";
+export const REQUIREMENT_REVISION_LABEL_PREFIX = JIRA_REQUIREMENT_REVISION_LABEL_PREFIX;
 /** The first lines of the footer; a later edit replaces the block from here to its end line. */
 export const REQUIREMENT_TRACE_FOOTER_START = JIRA_REQUIREMENT_TRACE_FOOTER_START;
 /** The footer's last line: text a person writes after it is never part of the generated block. */
@@ -171,11 +176,11 @@ function footerGroup(
   const { entry } = unit;
   return [
     `Requirement: ${entry.id} · ${plain(entry.title, redactor)}`,
-    `Reference: ${requirementReference(entry)}`,
-    ...(criterion === undefined ? [] : [`Acceptance criterion: ${criterion.id}`]),
+    `${JIRA_REQUIREMENT_TRACE_REFERENCE_LINE}${requirementReference(entry)}`,
+    ...(criterion === undefined ? [] : [`${JIRA_REQUIREMENT_TRACE_CRITERION_LINE}${criterion.id}`]),
     `Source: ${locationOf(unit, redactor)}`,
     `Document digest: ${shortRequirementDigest(unit.source.documentDigest)}`,
-    `Requirement digest: ${shortRequirementDigest(entry.digest)}`,
+    `${JIRA_REQUIREMENT_TRACE_DIGEST_LINE}${shortRequirementDigest(entry.digest)}`,
     `Quality findings: ${unit.findings.length === 0 ? "none" : unit.findings.join(", ")}`,
   ];
 }
@@ -200,7 +205,7 @@ export function requirementTrace(
     labels.add(requirementLabel(unit.entry.id));
     labels.add(revisionLabel(unit.entry.digest));
     if (criterion !== undefined)
-      labels.add(`${CRITERION_LABEL_PREFIX}${criterion.id.replace("/", "-")}`);
+      labels.add(`${JIRA_REQUIREMENT_CRITERION_LABEL_PREFIX}${criterion.id.replace("/", "-")}`);
   }
   const groups = resolved.map((item) => footerGroup(item, redactor).join("\n"));
   return {

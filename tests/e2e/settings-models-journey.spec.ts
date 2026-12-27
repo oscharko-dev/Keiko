@@ -110,8 +110,9 @@ test("Settings > Models: every control reaches the server and shows its result @
 
   // The chat default stays visible and retrieval has its own independent controls.
   await expect(settings.getByRole("heading", { name: "Model roles" })).toBeVisible();
-  await expect(settings.getByText("Last used chat model")).toBeVisible();
-  await expect(settings.getByRole("button", { name: "Choose reranker" })).toBeVisible();
+  // No chat model is active yet, so the role names none.
+  await expect(settings.getByTestId("model-role-chat")).toHaveText("Last used chat model");
+  await expect(settings.getByRole("button", { name: /^Reranker: / })).toBeVisible();
 
   // Activate: the row's one action runs the check on the server.
   const row = chatRow(settings);
@@ -124,6 +125,8 @@ test("Settings > Models: every control reaches the server and shows its result @
   ).toBeVisible();
   await expect(row.getByTestId(`model-status-${E2E_CHAT_MODEL_ID}`)).toHaveText(/Active/u);
   await expect.poll(() => serverSaysActive(request)).toBe(true);
+  // The model list the page reloads after the check names the model a new chat starts with.
+  await expect(settings.getByTestId("model-role-chat")).toHaveText(E2E_CHAT_MODEL_ID);
 
   // Check again: a second check on the same row.
   await row.getByRole("button", { name: "Check again" }).click();
@@ -150,7 +153,7 @@ test("Settings > Models: every control reaches the server and shows its result @
 
   // Deactivate: the server forgets the activation and the row offers Activate again.
   menu = await openRowMenu(page, row);
-  await menu.getByRole("menuitem", { name: "Deactivate" }).click();
+  await menu.getByRole("menuitem", { name: /^Deactivate/ }).click();
   await expect(row.getByTestId(`model-status-${E2E_CHAT_MODEL_ID}`)).toHaveText(/Not active/u);
   await expect(row.getByRole("button", { name: "Activate" })).toBeVisible();
   await expect.poll(() => serverSaysActive(request)).toBe(false);

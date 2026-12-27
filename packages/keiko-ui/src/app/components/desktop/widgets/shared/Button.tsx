@@ -6,11 +6,12 @@ import styles from "./Button.module.css";
 
 // The one product button (design-system/components.html#buttons). Every surface that adopts it gets
 // the same heights, paddings and states: one primary per surface, a bordered default, a soft accent
-// for the one step that moves something forward, a ghost and a danger outline. Sizes come from the
-// control-height tokens, so a list of rows can never mix two button heights (Settings → Models,
+// for the one step that moves something forward, a ghost, a danger outline and a quiet delete that
+// is neutral until the pointer or the keyboard focus is on it. Sizes come from the control-height
+// tokens, so a list of rows can never mix two button heights (Settings → Models,
 // design-system/settings-models.html#buttons).
 
-type ButtonVariant = "default" | "primary" | "accent" | "ghost" | "danger";
+type ButtonVariant = "default" | "primary" | "accent" | "ghost" | "danger" | "quiet-destructive";
 type ButtonSize = "sm" | "md";
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {

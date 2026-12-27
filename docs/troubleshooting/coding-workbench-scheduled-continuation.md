@@ -31,6 +31,8 @@ Keiko continues a task only while Keiko runs, and only when the runtime slot is 
   operator's task.
 - `retrying`: the task woke less than a minute ago, or the previous wake of this schedule was
   missed and the next attempt backs off (one minute, doubling, at most an hour).
+- `unprotected-choice` (Windows): the sandbox helper does not start, or its start check got no
+  answer, and nobody has allowed runs without it since Keiko started. A wake asks nobody.
 
 A wake whose schedule did not fire within two minutes is a miss. Three misses in a row pause the
 schedule, recorded with `initiator=missed-wakes`. The usual causes are a task whose retained
@@ -63,7 +65,9 @@ was resumed. The lines hold digests and counts only, never a schedule's name or 
 **Resolution**
 
 For `run-active` and `retrying`, no action is needed: the wake starts by itself. For
-`workspace-inactive`, open the task's workspace. A schedule paused after missed wakes resumes with
+`workspace-inactive`, open the task's workspace. For `unprotected-choice`, start a run in the
+Workbench and answer its question, or have IT allow `keiko-runtime-supervisor.exe`; Keiko looks
+again after at most an hour. A schedule paused after missed wakes resumes with
 Resume in the Workbench once the task runs normally again; a schedule that is no longer wanted is
 removed with Delete. Do not edit the retained session store by hand: its audit is a safety boundary,
 and Keiko removes an entry it has refused or that has expired.

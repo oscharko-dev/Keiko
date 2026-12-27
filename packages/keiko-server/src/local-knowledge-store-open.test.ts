@@ -16,6 +16,8 @@ import { dirname, join } from "node:path";
 
 import {
   createCapsule,
+  getCapsule,
+  holdPodForIndexing,
   listCapsules,
   resolveKnowledgeStorePath,
   searchVectorIndex,
@@ -291,5 +293,36 @@ describe("openKnowledgeStoreForDeps wires the store's activity log", (): void =>
         },
       }),
     );
+  });
+});
+
+describe("runs that an open must not take for abandoned", () => {
+  // A connector sync and a manual refresh index without an entry in the registry.
+  it("leaves a run alone while this process holds its pod", () => {
+    const fixture = buildDepsFixture();
+    const capsuleId = "cap-synced" as Parameters<typeof holdPodForIndexing>[0];
+    const first = openKnowledgeStoreForDeps(fixture.deps);
+    seedCapsule(first, "cap-synced");
+    first.store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, status, total_documents, processed_documents, failed_documents, skipped_documents, cancellation_requested) VALUES ('job-sync', 'cap-synced', '[]', 1, 'running', 1, 0, 0, 0, 0)",
+      )
+      .run();
+    first.close();
+    const reopened = (): readonly unknown[] => {
+      const opened = openKnowledgeStoreForDeps(fixture.deps, { recover: true });
+      const job = opened.store._internal.db.prepare("SELECT status FROM indexing_jobs").get();
+      const state = getCapsule(opened.store, capsuleId)?.lifecycleState;
+      opened.close();
+      return [job, state];
+    };
+    const release = holdPodForIndexing(capsuleId);
+    try {
+      expect(reopened()).toEqual([{ status: "running" }, "ready"]);
+    } finally {
+      release();
+    }
+    expect(reopened()).toEqual([{ status: "failed" }, "error"]);
+    fixture.cleanup();
   });
 });

@@ -177,6 +177,63 @@ describe("AddConnectorForm — inline verify after save", () => {
   });
 });
 
+describe("Jira Pod creation that cannot succeed says why (#4905)", () => {
+  async function create(client: AddConnectorClient): Promise<ReturnType<typeof vi.fn>> {
+    const close = vi.fn();
+    render(<AddConnectorForm client={client} onCreated={vi.fn()} onClose={close} jiraLive />);
+    await fillJira(userEvent.setup());
+    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    return close;
+  }
+
+  it.each([
+    ["VALIDATION_FAILED", "Keiko did not accept these details."],
+    ["CREDENTIAL_LIMIT_EXCEEDED", "There is no room for another connection."],
+    ["CREATION_CONFLICT", "This connection was already being created."],
+    ["INTERNAL", "The connection could not be added."],
+  ])("names the cause of %s instead of only offering a retry", async (code, sentence) => {
+    await create(
+      makeClient({
+        createConnector: vi.fn(async () => {
+          throw new ApiError(code, "server detail", 400);
+        }),
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("server detail");
+  });
+
+  it("sends a pasted token and address without their surrounding spaces", async () => {
+    const client = makeClient({ createConnector: vi.fn(async () => CREATED_JIRA) });
+    render(<AddConnectorForm client={client} onCreated={vi.fn()} onClose={vi.fn()} jiraLive />);
+    await userEvent.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
+    await userEvent.type(screen.getByLabelText("Address"), " https://127.0.0.1:18443/jira ");
+    await userEvent.type(screen.getByLabelText("Access token"), ` ${TOKEN} `);
+    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await waitFor(() => expect(client.createConnector).toHaveBeenCalledOnce());
+    expect(vi.mocked(client.createConnector).mock.calls[0]?.[0]).toMatchObject({
+      apiToken: TOKEN,
+      baseUrl: "https://127.0.0.1:18443/jira",
+    });
+  });
+
+  it("stays open and explains a sign-in proxy instead of closing without a word", async () => {
+    const close = await create(
+      makeClient({
+        createConnector: vi.fn(async () => CREATED_JIRA),
+        verifyConnector: vi.fn(async () => ({
+          authRef: CREATED_JIRA.authRef,
+          status: "auth-unverified" as const,
+        })),
+        listConnectors: vi.fn(async () => [CREATED_JIRA]),
+      }),
+    );
+    const status = await screen.findByTestId("acx-verify-status");
+    expect(status).toHaveAttribute("data-status", "auth-unverified");
+    expect(close).not.toHaveBeenCalled();
+  });
+});
+
 describe("Jira Live Pod creation", () => {
   it("accepts an HTTPS target without an email and submits one private PAT request", async () => {
     const user = userEvent.setup();

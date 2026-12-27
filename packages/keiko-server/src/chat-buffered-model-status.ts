@@ -4,6 +4,7 @@ import type { GatewayRetryObserver } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { chatModelWaitTrace, type ChatModelWaitPolicy } from "./chat-model-wait.js";
+import { readSourceDeliveries } from "./chat-source-delivery-store.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { errorBody } from "./route-error.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
@@ -221,5 +222,12 @@ export function handleReadDesktopChatModelStatus(
   const statusKey = ctx.url.searchParams.get("statusKey");
   if (statusKey === null || !STATUS_KEY.test(statusKey))
     return { status: 400, body: errorBody("BAD_REQUEST", "Provide the request's status key.") };
-  return { status: 200, body: readBufferedChatModelStatus(deps.store, statusKey) };
+  const deliveries = readSourceDeliveries(deps.store, statusKey);
+  return {
+    status: 200,
+    body: {
+      ...readBufferedChatModelStatus(deps.store, statusKey),
+      ...(deliveries.length === 0 ? {} : { deliveries }),
+    },
+  };
 }

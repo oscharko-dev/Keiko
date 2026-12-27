@@ -1,12 +1,13 @@
 // Re-grades the large-project step of S10 from a SAVED run, offline (#4369): no model and no new Keiko
 // turn. The answer and the `jira.report` exchanges come from the retained Chat state of the run
-// (`keiko-jira-live-chat-*/ui.db`), the figures from Jira itself through JQL counts as the session's
+// (`keiko-jira-live-chat-*`), the figures from Jira itself through JQL counts as the session's
 // oracle reader sees them. Use it after an oracle fix instead of repeating a model run.
 // Usage: node regrade-large-project.mjs <session-directory> <retained-chat-state-directory>
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isMainModule } from "../../../lib/is-main-module.mjs";
+import { retainedChatStateDatabase } from "../chat-state-database.mjs";
 import { loadSession } from "../lab-client.mjs";
 import { journeyContext } from "./journeys.mjs";
 import { LARGE_PROJECT, largeProjectPart } from "./large-project.mjs";
@@ -30,7 +31,7 @@ export function savedLargeTurn(messages) {
 
 /** The messages of a retained state, in order, with the stored tool transcript parsed. */
 export function savedMessages(stateDirectory) {
-  const database = new DatabaseSync(join(resolve(stateDirectory), "ui.db"), { readOnly: true });
+  const database = new DatabaseSync(retainedChatStateDatabase(stateDirectory), { readOnly: true });
   try {
     return database
       .prepare("select role, content, tool_transcript_json from chat_messages order by timestamp")

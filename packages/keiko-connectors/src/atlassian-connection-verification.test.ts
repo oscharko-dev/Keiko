@@ -105,8 +105,8 @@ describe("verifyAtlassianConnection — closed status union", () => {
     [302, "redirect-refused"],
     [301, "redirect-refused"],
     [404, "unreachable"],
-    [429, "unreachable"],
-    [500, "unreachable"],
+    [429, "busy"],
+    [500, "busy"],
   ])("maps HTTP %i to %s", async (status, expected) => {
     const { port, requests } = recordingPort(response(status));
     const outcome = await verifyAtlassianConnection(port, {

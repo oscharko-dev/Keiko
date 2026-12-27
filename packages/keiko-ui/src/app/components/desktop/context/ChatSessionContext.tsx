@@ -6,8 +6,10 @@ import type { ChatSessionApi } from "../hooks/useChatSession";
 
 type ChatSessionActionKeys =
   | "clearError"
+  | "sayBrowserWait"
   | "clearNotice"
   | "setDraft"
+  | "noteDraft"
   | "setSelectedModel"
   | "openNewChat"
   | "openProject"
@@ -73,6 +75,7 @@ interface ChatSessionProviderProps {
 export function ChatSessionProvider({ value, children }: ChatSessionProviderProps): ReactNode {
   const actions = useMemo<ChatSessionActions>(
     () => ({
+      noteDraft: value.noteDraft,
       setDraft: value.setDraft,
       setSelectedModel: value.setSelectedModel,
       openNewChat: value.openNewChat,
@@ -107,12 +110,15 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       clearLatestMemory: value.clearLatestMemory,
       forgetMemoryAction: value.forgetMemoryAction,
       ...(value.clearError === undefined ? {} : { clearError: value.clearError }),
+      ...(value.sayBrowserWait === undefined ? {} : { sayBrowserWait: value.sayBrowserWait }),
       ...(value.clearNotice === undefined ? {} : { clearNotice: value.clearNotice }),
     }),
     [
       value.clearError,
+      value.sayBrowserWait,
       value.clearNotice,
       value.setDraft,
+      value.noteDraft,
       value.setSelectedModel,
       value.openNewChat,
       value.openProject,
@@ -196,12 +202,13 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       groundingScopeTransition: value.groundingScopeTransition,
       canonicalVoiceTurnRequiresRetry: value.canonicalVoiceTurnRequiresRetry,
       regeneratingMessageId: value.regeneratingMessageId,
+      loadEarlierMessages: value.loadEarlierMessages,
       error: value.error,
       notice: value.notice,
+      attachmentWarning: value.attachmentWarning,
       latestGrounded: value.latestGrounded,
       pendingAttachments: value.pendingAttachments,
       lastSentDocuments: value.lastSentDocuments,
-      ...(value.lastSentImages === undefined ? {} : { lastSentImages: value.lastSentImages }),
       memoryEnabled: value.memoryEnabled,
       memoryBudgetTokens: value.memoryBudgetTokens,
       latestMemory: value.latestMemory,
@@ -228,12 +235,13 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.groundingScopeTransition,
       value.canonicalVoiceTurnRequiresRetry,
       value.regeneratingMessageId,
+      value.loadEarlierMessages,
       value.error,
       value.notice,
+      value.attachmentWarning,
       value.latestGrounded,
       value.pendingAttachments,
       value.lastSentDocuments,
-      value.lastSentImages,
       value.memoryEnabled,
       value.memoryBudgetTokens,
       value.latestMemory,

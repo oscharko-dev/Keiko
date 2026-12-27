@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { writeExclusivePidFile } from "./state-paths.js";
+import { launchWitnessAddress } from "./ui-launch-witness.js";
 import { terminateUiProcess } from "./ui-process-stop.js";
 
 const tempRoots: string[] = [];
@@ -154,8 +155,48 @@ describe("terminateUiProcess", () => {
       completeness: "complete",
       loss: "none",
       windowsTreeKill: "succeeded",
+      identitySource: "process-query",
     });
   });
+
+  // PowerShell is refused: no command line can be read. The pipe of this launch is the proof.
+  it.each([true, false])(
+    "on Windows ends a hanging UI by its launch witness alone (held: %s)",
+    async (held) => {
+      const stateDir = makeStateDir();
+      writeOwnedPid(stateDir, 77);
+      const { sink, events } = recordingSink();
+      const asked: string[] = [];
+      let alive = true;
+      const killWindowsTree = vi.fn(() => {
+        alive = false;
+        return "succeeded" as const;
+      });
+      const outcome = await terminateUiProcess({
+        pid: 77,
+        stateDir,
+        stopTimeoutMs: 1,
+        platform: "win32",
+        sleep: () => Promise.resolve(),
+        isProcessAlive: () => alive,
+        killProcess: vi.fn(),
+        killWindowsTree,
+        securityLogSink: sink,
+        escalate: true,
+        launchId: TEST_LAUNCH_ID,
+        verifyLaunchIdentity: () => false,
+        launchWitnessHeld: (address) => {
+          asked.push(address);
+          return Promise.resolve(held);
+        },
+      });
+      expect(asked).toEqual([launchWitnessAddress(77, TEST_LAUNCH_ID)]);
+      expect(killWindowsTree).toHaveBeenCalledTimes(held ? 1 : 0);
+      expect(outcome).toEqual({ confirmed: held, escalated: held });
+      const escalated = events.find((event) => event.op === "cli.lifecycle.stop-escalated");
+      expect(escalated?.extra?.identitySource).toBe(held ? "launch-witness" : undefined);
+    },
+  );
 
   it("on Windows does not SIGKILL when tree-kill refuses the current pid", async () => {
     const stateDir = makeStateDir();

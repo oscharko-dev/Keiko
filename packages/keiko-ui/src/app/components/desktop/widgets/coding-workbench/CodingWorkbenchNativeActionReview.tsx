@@ -9,6 +9,10 @@ import type {
   CodingWorkbenchNativeJiraWriteReview,
 } from "@oscharko-dev/keiko-contracts";
 import { JIRA_MANAGED_ACTION_TYPES } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  isCodingWorkbenchNativeEdit,
+  isUnshownCodingWorkbenchNativeEdit,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { jiraActionFacts } from "../../jiraActionFacts";
 import { DraftFields } from "../../JiraDraftPreview";
@@ -18,6 +22,8 @@ import { jiraCallLabel } from "../../jira-tool-presentation";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { cx } from "./codingWorkbenchLabels";
+import { CodingWorkbenchNativeEditReview } from "./CodingWorkbenchNativeEditReview";
+import { changedFileCount } from "./nativeEditDiff";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
@@ -29,22 +35,20 @@ const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey
   websearch: "codingWorkbench.approval.native.permission.websearch",
   execute: "codingWorkbench.approval.native.permission.execute",
   opencode_worktree_create: "codingWorkbench.approval.native.permission.worktree",
+  opencode_worktree_remove: "codingWorkbench.approval.native.permission.worktreeRemove",
   opencode_schedule: "codingWorkbench.approval.native.permission.schedule",
 };
 
-// What Approve does depends on the permission: a command runs in the task workspace, an edit
-// changes the listed files, web access leaves the machine (Full access only), and a Code Mode
+// What Approve does depends on the permission: a command runs in the task workspace, web access leaves the machine (Full access only), and a Code Mode
 // program (its text is the resource) runs in OpenCode's script sandbox, and a new worktree becomes
 // a managed task workspace of its own (#3903 AC4). Every other permission keeps the generic wording.
 const HELP_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
   shell: "codingWorkbench.approval.native.help.shell",
-  edit: "codingWorkbench.approval.native.help.edit",
-  write: "codingWorkbench.approval.native.help.edit",
-  patch: "codingWorkbench.approval.native.help.edit",
   webfetch: "codingWorkbench.approval.native.help.internet",
   websearch: "codingWorkbench.approval.native.help.internet",
   execute: "codingWorkbench.approval.native.help.execute",
   opencode_worktree_create: "codingWorkbench.approval.native.help.worktree",
+  opencode_worktree_remove: "codingWorkbench.approval.native.help.worktreeRemove",
   opencode_schedule: "codingWorkbench.approval.native.help.schedule",
 };
 
@@ -93,6 +97,12 @@ export function nativeActionTitle(
     );
   if (action.githubThread !== undefined)
     return t("codingWorkbench.approval.native.permission.githubThread");
+  if (action.changes !== undefined) {
+    const count = changedFileCount(action.changes);
+    return count === 1
+      ? t("codingWorkbench.approval.native.edit.titleOne")
+      : t("codingWorkbench.approval.native.edit.title", { count: String(count) });
+  }
   return nativePermissionLabel(action.permission, t);
 }
 
@@ -110,6 +120,8 @@ export function nativeActionNamesResource(
   action: CodingWorkbenchNativeActionReview | undefined,
 ): boolean {
   if (action?.githubReview !== undefined) return true;
+  // A file name is not a change: an edit is decided on the change itself or not at all.
+  if (isCodingWorkbenchNativeEdit(action)) return !isUnshownCodingWorkbenchNativeEdit(action);
   return action?.resources.some((resource) => resource.trim().length > 0) ?? false;
 }
 
@@ -133,6 +145,8 @@ export function CodingWorkbenchNativeActionReview({
   if (action.jira !== undefined) return <JiraWriteReview jira={action.jira} t={t} />;
   if (action.githubThread !== undefined)
     return <GitHubThreadResolution thread={action.githubThread} t={t} />;
+  if (action.changes !== undefined)
+    return <CodingWorkbenchNativeEditReview changes={action.changes} t={t} />;
   const help = ownMessageKey(HELP_MESSAGE_KEYS, action.permission);
   return (
     <fieldset
@@ -142,31 +156,46 @@ export function CodingWorkbenchNativeActionReview({
       {ownMessageKey(PERMISSION_MESSAGE_KEYS, action.permission) === undefined && (
         <p className={styles.approvalResearchDetail}>{action.permission}</p>
       )}
-      {action.resources.length === 0 ? (
+      <NativeResources resources={action.resources} t={t} />
+      {isCodingWorkbenchNativeEdit(action) ? null : (
         <p className={styles.approvalResearchDetail}>
-          {t("codingWorkbench.approval.native.noResources")}
+          {t(help ?? "codingWorkbench.approval.native.help")}
         </p>
-      ) : (
-        <ul
-          className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
-          aria-label={t("codingWorkbench.approval.native.resources")}
-          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded model-selected text must be keyboard-scrollable
-          tabIndex={0}
-        >
-          {action.resources.map((resource, index) => (
-            <li
-              className={cx(styles.approvalChangedFile, styles["cmp-approval-native-resource"])}
-              key={`${String(index)}:${resource}`}
-            >
-              {resource}
-            </li>
-          ))}
-        </ul>
       )}
-      <p className={styles.approvalResearchDetail}>
-        {t(help ?? "codingWorkbench.approval.native.help")}
-      </p>
     </fieldset>
+  );
+}
+
+/** What the action names, line by line, in one bounded block that the keyboard can scroll. */
+function NativeResources({
+  resources,
+  t,
+}: {
+  readonly resources: readonly string[];
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  if (resources.length === 0)
+    return (
+      <p className={styles.approvalResearchDetail}>
+        {t("codingWorkbench.approval.native.noResources")}
+      </p>
+    );
+  return (
+    <ul
+      className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
+      aria-label={t("codingWorkbench.approval.native.resources")}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded model-selected text must be keyboard-scrollable
+      tabIndex={0}
+    >
+      {resources.map((resource, index) => (
+        <li
+          className={cx(styles.approvalChangedFile, styles["cmp-approval-native-resource"])}
+          key={`${String(index)}:${resource}`}
+        >
+          {resource}
+        </li>
+      ))}
+    </ul>
   );
 }
 

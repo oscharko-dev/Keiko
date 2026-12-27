@@ -45,7 +45,7 @@ importing the publisher. The lane uses a local twin and synthetic repositories, 
 no customer endpoint, credentials, or export. `smoke:install` uses the same staged package and Yarn
 machinery.
 
-The `Coding Workbench customer-shape qualification` workflow also runs this command on macOS 15
+The `Coding Workbench customer-shape qualification` workflow also runs this command on macOS 26
 for relevant `dev` pull requests. This measures the candidate before a release tag is requested.
 It reports closed Git attestation facts for the selected Xcode toolchain and the system Command
 Line Tools before the browser run, without printing either executable path.
@@ -61,7 +61,7 @@ the local LiteLLM twin; inspect the runtime start or handshake code before chang
 
 The tag's release can use the pull request's qualification when the tag tree equals the tree on
 the merged pull request's head. It requires one successful GitHub Actions check named
-**Qualify staged Coding Workbench on macOS 15**, bound to a pull-request run of
+**Qualify staged Coding Workbench on macOS 26**, bound to a pull-request run of
 `coding-workbench-customer-shape.yml` in this repository on that head. The publisher verifies the
 same evidence independently before accepting a skipped release job. A change to the tagged tree
 or absent, ambiguous or unreadable evidence means the macOS qualification runs again. Publication

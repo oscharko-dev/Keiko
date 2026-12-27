@@ -1,3 +1,6 @@
+import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
+import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
+import { CODING_SESSION_READ_FAILURE_CODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { randomBytes } from "node:crypto";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -73,8 +76,16 @@ import {
   type RuntimeCapabilityStore,
 } from "./runtimeCapabilityStore.js";
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
-import { verifyRuntimeReapReceipt, type RuntimeReapReceipt } from "./runtimeProcessSupervisor.js";
-import { projectRuntimeAuthorityValue } from "./runtimeAuthorityProjection.js";
+import {
+  verifyRuntimeReapReceipt,
+  verifyRuntimeRootExitReceipt,
+  type RuntimeReapReceipt,
+  type RuntimeRootExitReceipt,
+} from "./runtimeProcessSupervisor.js";
+import {
+  projectRuntimeAuthorityValue,
+  projectRuntimeWorkspace,
+} from "./runtimeAuthorityProjection.js";
 import {
   CodingRunPauseGate,
   type CodingRunPauseCall,
@@ -458,6 +469,7 @@ const CODING_RUNTIME_AUTHORITY_REVALIDATION_REFUSED_OPERATION = defineActivityLo
         "runtime-supervisor-image-path",
         "runtime-supervisor-refused",
         "runtime-path-lookup-denied",
+        ...CODING_SESSION_READ_FAILURE_CODES,
       ],
     },
   },
@@ -607,7 +619,7 @@ export interface CodingRuntimeTrustedContext {
   readonly taskId: string;
   readonly projectId: string;
   readonly projectDigest: string;
-  readonly workspaceId: string;
+  readonly workspaceId: PrivateWorkspaceId;
   readonly workspaceRoot: string;
   /**
    * `"folder"` for an ordinary directory bound without a repository (owner decision 2026-10-30):
@@ -759,7 +771,8 @@ export class CodingRuntimeAuthorityService {
   // The instant the most recently minted run's Authority Envelope runs out of time (F9, #3873): its
   // `expiresAt`, or its `maxRuntimeMs` after minting, whichever comes first.
   private mintedRuntimeDeadline:
-    { readonly runId: string; readonly deadlineMs: number } | undefined;
+    | { readonly runId: string; readonly deadlineMs: number; readonly expiresAtMs: number }
+    | undefined;
   private heldRuntimeState: CodingWorkbenchRuntimeState = {
     schemaVersion: "1",
     state: "idle",
@@ -937,7 +950,7 @@ export class CodingRuntimeAuthorityService {
     const { runId, envelope, authorityRef, capabilities, context, nowIso } = input;
     const treeBindingId = randomBytes(32).toString("hex");
     this.activeAuthorityRef = authorityRef;
-    this.mintedRuntimeDeadline = { runId, deadlineMs: runtimeDeadlineMs(envelope, nowIso) };
+    this.mintedRuntimeDeadline = mintedDeadline(runId, envelope, nowIso);
     this.activeGitDeliveryAuthority = {
       runId,
       envelopeDigest: authorityRef.envelopeDigest,
@@ -1237,6 +1250,8 @@ export class CodingRuntimeAuthorityService {
     live: () => boolean,
     now: () => number = Date.now,
   ): CodingRunPausePass {
+    // Read again each time a waiter's timer fires: a pause moves the boundary.
+    const deadline = (): number | undefined => this.runtimeDeadline(runId, now());
     // The run's own time limit bounds the hold: a pause never extends the authority the person
     // accepted, so the hold ends when the run's envelope runs out.
     return this.pauseGate.enter(
@@ -1248,7 +1263,9 @@ export class CodingRuntimeAuthorityService {
           !this.envelopeDurationExhausted(runId, now()) &&
           live(),
         resumed: () => this.runtimeState.state === "running" && this.runtimeState.runId === runId,
-        deadlineMs: this.runtimeDeadline(runId),
+        get deadlineMs(): number | undefined {
+          return deadline();
+        },
         now,
       },
       call,
@@ -1297,12 +1314,16 @@ export class CodingRuntimeAuthorityService {
     live: () => boolean,
     now: () => number = Date.now,
   ): CodingRunLiveness {
+    // Read again each time a waiter's timer fires: a pause moves the boundary.
+    const deadline = (): number | undefined => this.runtimeDeadline(runId, now());
     const owns = (): boolean =>
       this.runtimeState.runId === runId && !this.envelopeDurationExhausted(runId, now()) && live();
     return this.livenessWatches.watch({
       admits: () => owns() && WORK_ADMITTING_STATES.has(this.runtimeState.state),
       holds: () => owns() && WORK_HOLDING_STATES.has(this.runtimeState.state),
-      deadlineMs: this.runtimeDeadline(runId),
+      get deadlineMs(): number | undefined {
+        return deadline();
+      },
       now,
     });
   }
@@ -1312,10 +1333,25 @@ export class CodingRuntimeAuthorityService {
     return this.pauseGate.held;
   }
 
-  /** Server-private lifetime boundary already accepted at minting; never a new grant or TTL. */
-  public runtimeDeadline(runId: string): number | undefined {
+  /**
+   * The lifetime boundary accepted at minting, moved by the time the run has been paused; never a
+   * new grant or TTL.
+   */
+  public runtimeDeadline(runId: string, nowMs = Date.now()): number | undefined {
     const deadline = this.mintedRuntimeDeadline;
-    return deadline?.runId === runId ? deadline.deadlineMs : undefined;
+    return deadline?.runId === runId
+      ? this.registry.activeClock.deadlineMs(runId, deadline.deadlineMs, nowMs)
+      : undefined;
+  }
+
+  /** The run's `expiresAt` as it stands now, for the holders of a copy made at minting. */
+  public activeExpiresAt(runId: string, issuedAt: string, nowMs = Date.now()): string {
+    return this.registry.activeClock.expiresAt(runId, issuedAt, nowMs);
+  }
+
+  /** The time the run has been paused until `nowMs`; it is not working time. */
+  public pausedMs(runId: string, nowMs = Date.now()): number {
+    return this.registry.activeClock.pausedMs(runId, nowMs);
   }
 
   /**
@@ -1330,8 +1366,8 @@ export class CodingRuntimeAuthorityService {
    */
   public envelopeDurationExhausted(runId: string, nowMs = Date.now()): boolean {
     if (this.lastModelCallRefusal(runId) === "repair-runtime-limit") return true;
-    const deadline = this.mintedRuntimeDeadline;
-    return deadline?.runId === runId && Number.isFinite(nowMs) && nowMs >= deadline.deadlineMs;
+    const deadlineMs = this.runtimeDeadline(runId, nowMs);
+    return deadlineMs !== undefined && Number.isFinite(nowMs) && nowMs >= deadlineMs;
   }
 
   /**
@@ -1690,7 +1726,23 @@ export class CodingRuntimeAuthorityService {
       this.activeAuthorityRef?.runId !== runId
     )
       return false;
-    if (!this.settleStateAfterObservedReap(runId, nowIso)) return false;
+    return this.releaseRevokedSlot(runId, nowIso);
+  }
+
+  /** Only the separately bound Windows root receipt may release a revoked run without
+   * proving descendant absence. It cannot be used as evidence of complete tree cleanup. */
+  public confirmRootExit(runId: string, receipt: RuntimeRootExitReceipt, nowIso: string): boolean {
+    if (
+      this.reapPending?.runId !== runId ||
+      this.activeAuthorityRef?.runId !== runId ||
+      !verifyRuntimeRootExitReceipt(receipt, runId, this.reapPending.treeBindingId)
+    )
+      return false;
+    return this.releaseRevokedSlot(runId, nowIso);
+  }
+
+  private releaseRevokedSlot(runId: string, nowIso: string): boolean {
+    if (!this.settleAfterTermination(runId, nowIso)) return false;
     this.activeAuthorityRef = undefined;
     this.activeGitDeliveryAuthority = undefined;
     this.activeTreeBindingId = undefined;
@@ -1772,12 +1824,54 @@ export class CodingRuntimeAuthorityService {
   ): boolean {
     const terminal = isTerminalRuntimeState(target);
     if (terminal && runId !== undefined && !this.revokeBeforeTerminate(runId)) return false;
+    if (runId !== undefined) this.clockTransition(runId, target, candidate.updatedAt);
     this.runtimeState = candidate;
     if (terminal && this.reapPending?.runId !== runId) {
       this.activeAuthorityRef = undefined;
       this.activeGitDeliveryAuthority = undefined;
     }
     return true;
+  }
+
+  // Stops the run's clock on a pause and starts it again when the pause ends. The capabilities are
+  // renewed each time rather than stretched: while paused they end at the pause's upper limit.
+  private clockTransition(
+    runId: string,
+    target: CodingWorkbenchRuntimeStateName,
+    nowIso: string,
+  ): void {
+    const paused = this.runtimeState.state === "paused";
+    if (paused === (target === "paused")) return;
+    const clock = this.registry.activeClock;
+    const nowMs = Date.parse(nowIso);
+    if (paused) clock.resume(runId, nowMs);
+    else clock.pause(runId, nowMs);
+    if (!isTerminalRuntimeState(target)) this.renewForClock(runId, nowMs);
+  }
+
+  // While the clock stands the capabilities end at the pause's upper limit, afterwards at the
+  // issued expiry plus the time it stood.
+  private renewForClock(runId: string, nowMs: number): void {
+    const minted = this.mintedRuntimeDeadline;
+    if (minted?.runId !== runId || this.reapPending?.runId === runId) return;
+    const clock = this.registry.activeClock;
+    // A run whose time is already up, or past the pause's upper limit, gets nothing renewed.
+    if (clock.deadlineMs(runId, minted.deadlineMs, nowMs) <= nowMs) return;
+    const creditMs = clock.isStopped(runId)
+      ? CODING_RUN_PAUSE_CREDIT_MAX_MS
+      : clock.pausedMs(runId, nowMs);
+    this.capabilities.renewRun(runId, minted.expiresAtMs + creditMs);
+  }
+
+  /**
+   * A governed tool starts, or stops, waiting in place for a decision only a person can make. The
+   * run stays admitted, but the waiting is not working time.
+   */
+  public awaitDecision(runId: string, waiting: boolean, nowIso: string): void {
+    if (this.activeAuthorityRef?.runId !== runId) return;
+    const nowMs = Date.parse(nowIso);
+    this.registry.activeClock.awaitDecision(runId, waiting, nowMs);
+    this.renewForClock(runId, nowMs);
   }
 
   private currentGitDeliveryAuthority(nowIso: string): ActiveGitDeliveryRunAuthority | undefined {
@@ -1796,9 +1890,15 @@ export class CodingRuntimeAuthorityService {
       return undefined;
     }
     if (!this.registry.revalidateRetainedRuntime(reference, nowIso).ok) return undefined;
+    const authority = narrowAuthorityToMode(active.authority, this.activeEffectiveMode);
+    // Git delivery checks this expiry itself: a pause moves it, like every limit of the run.
+    const nowMs = Date.parse(nowIso);
     return {
       ...active,
-      authority: narrowAuthorityToMode(active.authority, this.activeEffectiveMode),
+      authority: {
+        ...authority,
+        expiresAt: this.activeExpiresAt(active.runId, authority.expiresAt, nowMs),
+      },
     };
   }
 
@@ -1869,19 +1969,19 @@ export class CodingRuntimeAuthorityService {
     return undefined;
   }
 
-  private settleStateAfterObservedReap(runId: string, nowIso: string): boolean {
+  private settleAfterTermination(runId: string, nowIso: string): boolean {
     if (this.runtimeState.state === "recovery-required") {
-      return this.applyObservedReapIdle(nowIso);
+      return this.applyTerminationIdle(nowIso);
     }
     const transitions = REAP_SETTLEMENT_TRANSITIONS[this.runtimeState.state];
     if (transitions === undefined) return false;
     for (const target of transitions) {
       if (!this.transition(runId, target, nowIso)) return false;
     }
-    return this.applyObservedReapIdle(nowIso);
+    return this.applyTerminationIdle(nowIso);
   }
 
-  private applyObservedReapIdle(nowIso: string): boolean {
+  private applyTerminationIdle(nowIso: string): boolean {
     const candidate = transitionedState(this.runtimeState, "idle", nowIso, undefined);
     if (!validateCodingWorkbenchRuntimeState(candidate).ok) return false;
     this.runtimeState = candidate;
@@ -2009,6 +2109,15 @@ function startIntentDigest(
   return sha256Hex(canonicalise(intent));
 }
 
+function mintedDeadline(
+  runId: string,
+  envelope: CodingWorkbenchRuntimeAuthorityEnvelope,
+  nowIso: string,
+): { readonly runId: string; readonly deadlineMs: number; readonly expiresAtMs: number } {
+  const expiresAtMs = Date.parse(envelope.authority.expiresAt);
+  return { runId, deadlineMs: runtimeDeadlineMs(envelope, nowIso), expiresAtMs };
+}
+
 // When a minted envelope runs out of time (F9, #3873): its `expiresAt`, or `maxRuntimeMs` after the
 // mint, whichever comes first. An unreadable instant yields NaN, which no clock reaches, so a run is
 // never said to have run out of time on a deadline nobody can read.
@@ -2048,8 +2157,7 @@ function buildRuntimeAuthority(
   nonce: string,
   approvalDigest: string,
 ): CodingWorkbenchRuntimeAuthorityEnvelope {
-  const rootDigest = sha256Hex(context.workspaceRoot);
-  const identity = projectedIdentity(context, rootDigest);
+  const identity = projectedIdentity(context);
   const branch = projectedBranch(context.branch);
   const modelProfile = {
     ...context.modelProfile,
@@ -2089,17 +2197,14 @@ function buildRuntimeAuthority(
   };
 }
 
-function projectedIdentity(
-  context: CodingRuntimeTrustedContext,
-  rootDigest: string,
-): {
+function projectedIdentity(context: CodingRuntimeTrustedContext): {
   readonly localUser: string;
   readonly taskId: string;
   readonly workspace: CodingWorkbenchAuthorityEnvelope["workspace"];
   readonly binding: CodingWorkbenchRuntimeExecutionBinding;
 } {
   const taskId = projectRuntimeAuthorityValue("task", context.taskId);
-  const workspaceId = projectRuntimeAuthorityValue("workspace", context.workspaceId);
+  const { workspaceId, workspaceRootDigest: rootDigest } = projectRuntimeWorkspace(context);
   return {
     localUser: projectRuntimeAuthorityValue("operator", context.operatorId),
     taskId,

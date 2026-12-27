@@ -34,8 +34,11 @@ const APPROVED_ROOT_SRC_SHA256 = new Map([
   // The bin facade owns installation-dependent paths and the final process disposition. It binds
   // those paths to the executing package through the CLI's tested normalization/evidence helper,
   // and its natural exit lets late detached-helper security events finish their activity-log
-  // drain. The hash is re-pinned to this reviewed content; the next unreviewed edit still fails.
-  ["src/cli/index.ts", "72fe0ca5e2041e4fdb79dc409ce3d331c2a3430489105f2c98c4e86f7081a273"],
+  // drain. Only the `ui` server command, whose teardown is complete there, ends a process that a
+  // child's inherited pipe would keep alive (#4944). It dispatches through the CLI's state-folder
+  // check, so no command reads a `.keiko` that Keiko does not recognise before the person confirms it.
+  // The hash is re-pinned to this reviewed content; the next unreviewed edit still fails.
+  ["src/cli/index.ts", "7ca9816e0062c316443b945d2cab47219fd35564fe6e7b2ce13f5aae16c045b9"],
 ]);
 
 function listFilesRecursively(rootDir, prefix = "") {

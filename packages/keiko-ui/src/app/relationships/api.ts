@@ -16,6 +16,7 @@ import type {
   RelationshipValidationError,
 } from "@oscharko-dev/keiko-contracts";
 import { RELATIONSHIP_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/relationships";
+import { sessionRead } from "../../lib/inflight-reads";
 
 // Shared user-facing copy for transport-level failures. The server is started
 // via `keiko ui` (the CLI has no `serve` subcommand) — keep the hint accurate
@@ -258,7 +259,7 @@ export async function listRelationships(
   if (query.targetId !== undefined) params.set("targetId", query.targetId);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.cursor !== undefined) params.set("cursor", query.cursor);
-  const res = await fetch(`/api/relationships?${params.toString()}`);
+  const res = await sessionRead(`/api/relationships?${params.toString()}`);
   const data = await parseApiResponse<{
     entries: ApiRelationship[];
     truncated: boolean;
@@ -269,7 +270,7 @@ export async function listRelationships(
 
 // ─── Route 4: GET /api/relationships/:id ──────────────────────────────────────
 export async function getRelationship(id: string): Promise<ApiRelationship> {
-  const res = await fetch(`/api/relationships/${encodeURIComponent(id)}`);
+  const res = await sessionRead(`/api/relationships/${encodeURIComponent(id)}`);
   const data = await parseApiResponse<{ relationship: ApiRelationship }>(res);
   return data.relationship;
 }
@@ -322,7 +323,7 @@ export async function getDependencies(
   if (opts.maxNodes !== undefined) params.set("maxNodes", String(opts.maxNodes));
   if (opts.maxRelationships !== undefined)
     params.set("maxRelationships", String(opts.maxRelationships));
-  const res = await fetch(
+  const res = await sessionRead(
     `/api/relationships/${encodeURIComponent(id)}/dependencies?${params.toString()}`,
   );
   const data = await parseApiResponse<{ report: DependencyReport }>(res);
@@ -346,20 +347,20 @@ export async function getImpact(
   if (opts.maxNodes !== undefined) params.set("maxNodes", String(opts.maxNodes));
   if (opts.maxRelationships !== undefined)
     params.set("maxRelationships", String(opts.maxRelationships));
-  const res = await fetch(`/api/relationships/impact?${params.toString()}`);
+  const res = await sessionRead(`/api/relationships/impact?${params.toString()}`);
   const data = await parseApiResponse<{ report: DependencyReport }>(res);
   return data.report;
 }
 
 // ─── Route 9: GET /api/relationships/:id/explain ──────────────────────────────
 export async function getExplain(id: string): Promise<ExplainResult> {
-  const res = await fetch(`/api/relationships/${encodeURIComponent(id)}/explain`);
+  const res = await sessionRead(`/api/relationships/${encodeURIComponent(id)}/explain`);
   return parseApiResponse<ExplainResult>(res);
 }
 
 // ─── Route 10: GET /api/relationships/health ──────────────────────────────────
 export async function getHealth(): Promise<HealthResult> {
-  const res = await fetch("/api/relationships/health");
+  const res = await sessionRead("/api/relationships/health");
   return parseApiResponse<HealthResult>(res);
 }
 

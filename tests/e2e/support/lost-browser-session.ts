@@ -8,10 +8,13 @@ import type { Page } from "@playwright/test";
 export async function refuseLostSessionReads(
   page: Page,
   patterns: readonly (string | RegExp)[],
+  // The session ends once this settles; a read asked before then waits and is refused at that moment.
+  lost: Promise<void> = Promise.resolve(),
 ): Promise<() => Promise<void>> {
   for (const pattern of patterns) {
-    await page.route(pattern, (route) =>
-      route.fulfill({
+    await page.route(pattern, async (route) => {
+      await lost;
+      await route.fulfill({
         status: 401,
         json: {
           error: {
@@ -20,8 +23,8 @@ export async function refuseLostSessionReads(
             correlationId: "lost-browser-session",
           },
         },
-      }),
-    );
+      });
+    });
   }
   // A later pairing restores the session: the reads reach the real BFF again.
   return async (): Promise<void> => {

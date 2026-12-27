@@ -52,6 +52,19 @@ export {
   type ToolCode,
 } from "./errors.js";
 
+// ─── Container engines that are installed but not running ───────────────────────────
+export {
+  CONTAINER_ENGINE_QUESTIONS,
+  localDockerEngineAnswer,
+  selectedEngine,
+  servedBackends,
+  servedHostBackends,
+  type ContainerEngineAnswer,
+  type ContainerEngineContext,
+  type ContainerEngineQuestions,
+  type ServedBackends,
+} from "./container-engines.js";
+
 // ─── Sandbox decisions + env build + command allowlist ──────────────────────────────
 export {
   buildSandboxEnv,

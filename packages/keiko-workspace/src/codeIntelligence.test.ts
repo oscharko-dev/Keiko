@@ -2218,8 +2218,14 @@ describe("lookupCodeIntelligenceAtoms", () => {
       FIXED_NOW(),
     );
     expect(atoms).toHaveLength(500);
-    // Full serialized pre-optimization output: identities, order, scores, edges and timestamps.
-    expect(createHash("sha256").update(JSON.stringify(atoms)).digest("hex")).toBe(
+    // Equal scores follow the file, not the ids, which carry the chat's scope.
+    expect(atoms.map((atom) => atom.lineRange?.startLine)).toEqual(
+      Array.from({ length: 500 }, (_, line) => line + 1),
+    );
+    // Full serialized pre-optimization output: identities, scores, edges and timestamps. The pin was
+    // taken when ids ordered equal scores, so the atoms are put in that order for it.
+    const byId = [...atoms].sort((a, b) => a.stableId.localeCompare(b.stableId));
+    expect(createHash("sha256").update(JSON.stringify(byId)).digest("hex")).toBe(
       "3deaabe9197d16f202576dd9af0f20d1cb80c2833b6d924ed0ef0b710befe17a",
     );
     // Each definition supplies its geometry once for the atom and once for each endpoint.

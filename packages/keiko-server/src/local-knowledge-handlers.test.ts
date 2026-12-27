@@ -15,6 +15,9 @@ import { Readable } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  holdPodForIndexing,
+  readActiveCentralEmbeddingEpoch,
+  updateCapsuleState,
   addSourceToCapsule,
   createCapsule,
   createCapsuleSet,
@@ -26,12 +29,14 @@ import {
   upsertExtractionCheckpoint,
   type OcrAdapter,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { seedCapsuleWithVectors } from "@oscharko-dev/keiko-local-knowledge/testing";
 import type {
   CapsuleHealth,
   CapsuleLargeDocumentHealth,
   DocumentId,
   CapsuleSetId,
   KnowledgeCapsuleId,
+  KnowledgePodSummary,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
@@ -76,6 +81,8 @@ import {
   stripTrailingSlashes,
   awaitDetachedCapsuleIndexing,
 } from "./local-knowledge-handlers.js";
+import { announceKeikoDataFolders } from "./keiko-data-folders.js";
+import { scopeStateFailure } from "./local-knowledge-grounded-qa.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
@@ -1236,6 +1243,64 @@ describe("local-knowledge handlers", () => {
 
     expect(result.status).toBe(409);
     expect(JSON.stringify(result.body)).toContain("already running");
+  });
+
+  it("refuses to connect one of Keiko's own folders (#4847)", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    seedStore(tmp).store.close();
+    const own = join(tmp, "keiko-state");
+    mkdirSync(own, { recursive: true });
+    announceKeikoDataFolders([own]);
+
+    const result = await handleConnectLocalKnowledgeCapsule(
+      {
+        ...baseCtx(tmp, "POST", { scope: { kind: "folder", rootPath: own, recursive: true } }),
+        params: { capsuleId: "cap-1" },
+      },
+      depsFor(tmp),
+    );
+    announceKeikoDataFolders([]);
+
+    expect(result.status).toBe(400);
+    expect(JSON.stringify(result.body)).toContain("denied");
+  });
+
+  it("stops offering and searching a pod once one of its sources is refused", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const seeded = seedStore(tmp);
+    const root = join(tmp, "manuals");
+    mkdirSync(root, { recursive: true });
+    addSourceToCapsule(seeded.store, seeded.capId, {
+      id: "src-later-refused" as KnowledgeSourceId,
+      displayName: "Manuals",
+      tags: [],
+      scope: { kind: "folder", rootPath: root, recursive: true },
+    });
+    updateCapsuleState(seeded.store, seeded.capId, "ready");
+    const capsule = getCapsule(seeded.store, seeded.capId);
+    if (capsule === undefined) throw new Error("seeded capsule missing");
+    const selected = { capsules: [capsule] } as unknown as Parameters<typeof scopeStateFailure>[1];
+    expect(scopeStateFailure(seeded.store, selected)).toBeUndefined();
+
+    announceKeikoDataFolders([root]);
+    const failure = scopeStateFailure(seeded.store, selected);
+    seeded.store.close();
+    const listed = await handleListLocalKnowledgeCapsules(
+      knowledgePodsCtx(tmp, "GET"),
+      depsFor(tmp),
+    );
+    announceKeikoDataFolders([]);
+    const again = await handleListLocalKnowledgeCapsules(baseCtx(tmp, "GET"), depsFor(tmp));
+
+    expect(failure?.reason).toBe("stale-capsule");
+    expect(listed.body).toMatchObject({
+      capsules: [{ lifecycleState: "stale" }],
+      knowledgePods: [{ readiness: "stale" }],
+    });
+    // Nothing is stored: once the folder is allowed again the pod answers as before.
+    expect(again.body).toMatchObject({ capsules: [{ lifecycleState: "ready" }] });
   });
 
   it("refuses a source path in a denied location (deny list)", async () => {
@@ -2501,6 +2566,70 @@ describe("local-knowledge handlers", () => {
     expect(JSON.stringify(result.body)).not.toContain("doc-1#u0#c3");
   });
 
+  // One pod left behind by a change of the search model: the set still answers from the other. Both
+  // left behind: it answers nothing. A broken pod outside the set has no say in either.
+  it("tells a set with a pod left behind from one that no longer answers", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    const { embeddingModelIdentity, modelUsePolicy } = getCapsule(store, capId) ?? {};
+    if (embeddingModelIdentity === undefined || modelUsePolicy === undefined) {
+      throw new TypeError("expected the seeded pod");
+    }
+    const another = (id: string, modelId: string): KnowledgeCapsuleId => {
+      createCapsule(store, {
+        id: capsuleId(id),
+        displayName: id,
+        tags: [],
+        retrievalEffort: "default",
+        outputMode: "snippets",
+        answerGroundingPolicy: "require-citations",
+        modelUsePolicy,
+        embeddingModelIdentity: { ...embeddingModelIdentity, modelId },
+        lifecycleState: "ready",
+        storageReference: `capsules/${id}`,
+      });
+      return capsuleId(id);
+    };
+    const left = another("cap-left", "earlier-model");
+    const leftToo = another("cap-left-too", "earlier-model");
+    another("cap-broken", embeddingModelIdentity.modelId);
+    const set = (id: string, capsuleIds: readonly KnowledgeCapsuleId[]): void => {
+      createCapsuleSet(store, { id: id as CapsuleSetId, displayName: id, tags: [], capsuleIds });
+    };
+    set("set-one", [capId, left]);
+    set("set-all", [left, leftToo]);
+    const failed = another("cap-failed", "earlier-model");
+    updateCapsuleState(store, failed, "error");
+    set("set-failed", [left, failed]);
+    store._internal.db
+      .prepare("UPDATE capsules SET model_use_policy_json = '{' WHERE id = 'cap-broken'")
+      .run();
+    store.close();
+
+    const result = await handleListLocalKnowledgeCapsuleSets(
+      knowledgePodsCtx(tmp, "GET"),
+      depsFor(tmp),
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const { knowledgePods } = result.body as {
+      readonly knowledgePods: readonly KnowledgePodSummary[];
+    };
+    const state = Object.fromEntries(
+      knowledgePods.map((pod) => [
+        pod.id,
+        [pod.readiness === "stale", pod.retrieval.embeddingCompatibilityStatus],
+      ]),
+    );
+    expect(state).toEqual({
+      "set-one": [false, "incompatible"],
+      "set-all": [true, "incompatible"],
+      // It keeps the state it has: a failed run is not "needs processing".
+      "set-failed": [false, "incompatible"],
+    });
+  });
+
   it("redacts legacy capsule-set display names in opt-in pod-set list responses", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
@@ -3040,17 +3169,58 @@ describe("local-knowledge handlers", () => {
     expect(jobs[2]).toMatchObject({ status: "succeeded", processed_documents: 1 });
   });
 
-  it("rebinds capsule embedding identity before full-reembed when the configured model changed", async () => {
+  // "Retry failed files" on a pod an earlier model left behind, with no failed file: the pod still
+  // has to be moved, or the button does nothing and the pod keeps refusing questions.
+  it.each(["full-reembed", "repair-failed"])(
+    "moves the pod to the configured model with %s when that model changed",
+    async (mode) => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const docsRoot = join(tmp, "docs");
+      mkdirSync(docsRoot, { recursive: true });
+      writeFileSync(
+        join(docsRoot, "policy.md"),
+        "# Policy\n\n" + "Policy alpha beta gamma delta epsilon.\n".repeat(20),
+        "utf8",
+      );
+
+      const { store, capId } = seedStore(tmp);
+      addSourceToCapsule(store, capId, {
+        id: "src-1" as never,
+        displayName: "Policies",
+        tags: [],
+        scope: { kind: "folder", rootPath: docsRoot, recursive: true },
+      });
+      store.close();
+
+      const result = await handleReindexLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "POST", { mode }), params: { capsuleId: "cap-1" } },
+        depsFor(tmp, "text-embedding-3-large"),
+      );
+
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      const inspect = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      const capsule = getCapsule(inspect, capId);
+      inspect.close();
+
+      expect(capsule?.embeddingModelIdentity.modelId).toBe("text-embedding-3-large");
+      expect(capsule?.embeddingModelIdentity.vectorDimensions).toBe(3072);
+      expect(capsule?.embeddingModelIdentity.embeddingSpaceFingerprint).toMatch(
+        /^keiko-embedding-space-fingerprint-v1:[a-f0-9]{24}$/u,
+      );
+    },
+  );
+
+  // The model is chosen and checked before the run starts. A change of the search model of all pods
+  // that completes during that check must win: the pod keeps the index and the model it has.
+  it("refuses a full re-embed whose model was replaced while it was being checked", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
     const docsRoot = join(tmp, "docs");
     mkdirSync(docsRoot, { recursive: true });
-    writeFileSync(
-      join(docsRoot, "policy.md"),
-      "# Policy\n\n" + "Policy alpha beta gamma delta epsilon.\n".repeat(20),
-      "utf8",
-    );
-
+    writeFileSync(join(docsRoot, "policy.md"), "# Policy\n\nAlpha beta gamma.\n", "utf8");
     const { store, capId } = seedStore(tmp);
     addSourceToCapsule(store, capId, {
       id: "src-1" as never,
@@ -3059,24 +3229,75 @@ describe("local-knowledge handlers", () => {
       scope: { kind: "folder", rootPath: docsRoot, recursive: true },
     });
     store.close();
-
+    const deps = depsFor(tmp, "text-embedding-3-large");
+    const answer = deps.localKnowledgeEmbeddingRequest;
+    if (answer === undefined) throw new Error("expected the embedding seam");
+    let cutOver = false;
     const result = await handleReindexLocalKnowledgeCapsule(
       { ...baseCtx(tmp, "POST", { mode: "full-reembed" }), params: { capsuleId: "cap-1" } },
-      depsFor(tmp, "text-embedding-3-large"),
+      {
+        ...deps,
+        localKnowledgeEmbeddingRequest: (request) => {
+          if (!cutOver) {
+            cutOver = true;
+            const other = openKnowledgeStore({
+              dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+            });
+            const epoch = readActiveCentralEmbeddingEpoch(other) + 1;
+            const active = centralEmbeddingModel(gatewayConfig("text-embedding-3-large"));
+            other._internal.db
+              .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+              .run({ k: "central_embedding:active", v: JSON.stringify({ ...active, epoch }) });
+            other.close();
+          }
+          return answer(request);
+        },
+      },
     );
 
-    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(cutOver).toBe(true);
+    expect(result.status).toBe(409);
     const inspect = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
     });
-    const capsule = getCapsule(inspect, capId);
-    inspect.close();
-
-    expect(capsule?.embeddingModelIdentity.modelId).toBe("text-embedding-3-large");
-    expect(capsule?.embeddingModelIdentity.vectorDimensions).toBe(3072);
-    expect(capsule?.embeddingModelIdentity.embeddingSpaceFingerprint).toMatch(
-      /^keiko-embedding-space-fingerprint-v1:[a-f0-9]{24}$/u,
+    const job = inspect._internal.db
+      .prepare("SELECT status, last_error_code AS code FROM indexing_jobs WHERE capsule_id = :c")
+      .get({ c: String(capId) });
+    expect(job).toEqual({ status: "failed", code: "SEARCH_MODEL_CHANGED" });
+    expect(getCapsule(inspect, capId)?.embeddingModelIdentity.modelId).toBe(
+      "text-embedding-3-small",
     );
+    inspect.close();
+  });
+
+  it("tells the pod page whether a pod that is being processed still answers", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    await seedCapsuleWithVectors(store, {
+      displayName: "Again",
+      capsuleId: "cap-again",
+      sourceId: "src-again",
+    });
+    updateCapsuleState(store, "cap-again" as KnowledgeCapsuleId, "indexing");
+    updateCapsuleState(store, capId, "indexing");
+    store.close();
+    const healthOf = async (id: string): Promise<CapsuleHealth> => {
+      const answered = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: id } },
+        depsFor(tmp),
+      );
+      return (answered.body as { readonly health: CapsuleHealth }).health;
+    };
+
+    expect(await healthOf("cap-again")).not.toHaveProperty("answersWhileIndexing");
+    const release = holdPodForIndexing("cap-again" as KnowledgeCapsuleId, () => true);
+    try {
+      expect((await healthOf("cap-again")).answersWhileIndexing).toBe(true);
+      expect(await healthOf(String(capId))).not.toHaveProperty("answersWhileIndexing");
+    } finally {
+      release();
+    }
   });
 
   // #4821: one central embedding model. A pod still pinned to another configured embedding model is
@@ -3095,63 +3316,141 @@ describe("local-knowledge handlers", () => {
     };
   }
 
-  it("moves a pod left on an older model onto the active central model on full-reembed even when its own is still configured", async () => {
+  // Every way to process the pod ends on the model questions are asked with; keeping the older one
+  // would leave the pod at "needs processing" after the person processed it.
+  it.each([
+    ["the full re-embed", "full-reembed"],
+    ["a refresh", "changed-files"],
+    ["Process now", undefined],
+  ] as const)(
+    "moves a pod left on an older model onto the active central model with %s even when its own is still configured",
+    async (_name, mode) => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const docsRoot = join(tmp, "docs");
+      mkdirSync(docsRoot, { recursive: true });
+      writeFileSync(
+        join(docsRoot, "policy.md"),
+        "# Policy\n\n" + "Policy alpha beta gamma delta epsilon.\n".repeat(20),
+        "utf8",
+      );
+      const { store, capId } = seedStore(tmp);
+      addSourceToCapsule(store, capId, {
+        id: "src-1" as never,
+        displayName: "Policies",
+        tags: [],
+        scope: { kind: "folder", rootPath: docsRoot, recursive: true },
+      });
+      // The large model is the active central model, as a completed change records it (#4821); the
+      // pod was left on its older model. A store without such a record adopts its pods' model instead.
+      store._internal.db
+        .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
+        .run({
+          k: "central_embedding:active",
+          v: JSON.stringify(centralEmbeddingModel(centralLargeConfig())),
+        });
+      store.close();
+      const deps = depsFor(tmp, centralLargeConfig());
+
+      const before = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
+        deps,
+      );
+      expect(
+        (before.body as { readonly health: CapsuleHealth }).health.embeddingCompatibility,
+      ).toMatchObject({
+        status: "incompatible",
+        reason: "pinned-model-not-central",
+        pinnedModelId: "text-embedding-3-small",
+        currentModelId: "text-embedding-3-large",
+      });
+
+      const ctx = {
+        ...baseCtx(tmp, "POST", mode === undefined ? { confirm: true } : { mode }),
+        params: { capsuleId: "cap-1" },
+      };
+      const result = await (mode === undefined
+        ? startIndexingToTerminal(ctx, deps)
+        : handleReindexLocalKnowledgeCapsule(ctx, deps));
+
+      expect(result.status, JSON.stringify(result.body)).toBe(mode === undefined ? 202 : 200);
+      const inspect = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      const capsule = getCapsule(inspect, capId);
+      inspect.close();
+      expect(capsule?.embeddingModelIdentity.modelId).toBe("text-embedding-3-large");
+      expect(centralEmbeddingModel(centralLargeConfig())).toEqual({
+        modelId: "text-embedding-3-large",
+        provider: embeddingProviderIdentityForTest("https://gateway.example.test/v1"),
+      });
+    },
+  );
+
+  // The model keeps its name and its endpoint but answers with other vectors. Keeping the pod's own
+  // identity would end every further run on the same mismatch.
+  it("moves a pod to the vectors its model answers with now when Process now is pressed again", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
     tempDirs.push(tmp);
     const docsRoot = join(tmp, "docs");
     mkdirSync(docsRoot, { recursive: true });
-    writeFileSync(
-      join(docsRoot, "policy.md"),
-      "# Policy\n\n" + "Policy alpha beta gamma delta epsilon.\n".repeat(20),
-      "utf8",
-    );
-    const { store, capId } = seedStore(tmp);
+    writeFileSync(join(docsRoot, "policy.md"), "# Policy\n\nAlpha beta gamma.\n", "utf8");
+    const { store, capId, dbPath } = seedStore(tmp);
     addSourceToCapsule(store, capId, {
       id: "src-1" as never,
       displayName: "Policies",
       tags: [],
       scope: { kind: "folder", rootPath: docsRoot, recursive: true },
     });
-    // The large model is the active central model, as a completed change records it (#4821); the
-    // pod was left on its older model. A store without such a record adopts its pods' model instead.
-    store._internal.db
-      .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (:k, :v)")
-      .run({
-        k: "central_embedding:active",
-        v: JSON.stringify(centralEmbeddingModel(centralLargeConfig())),
-      });
     store.close();
-    const deps = depsFor(tmp, centralLargeConfig());
+    let deps = depsFor(tmp);
+    const process = (): Promise<RouteResult> =>
+      startIndexingToTerminal(
+        { ...baseCtx(tmp, "POST", { confirm: true }), params: { capsuleId: "cap-1" } },
+        deps,
+      );
+    const pod = (): {
+      readonly state: string | undefined;
+      readonly dimensions: number | undefined;
+    } => {
+      const inspect = openKnowledgeStore({ dbPath });
+      const capsule = getCapsule(inspect, capId);
+      inspect.close();
+      return {
+        state: capsule?.lifecycleState,
+        dimensions: capsule?.embeddingModelIdentity.vectorDimensions,
+      };
+    };
+    await process();
+    expect(pod()).toEqual({ state: "ready", dimensions: 1536 });
 
-    const before = await handleGetLocalKnowledgeCapsule(
-      { ...baseCtx(tmp, "GET"), params: { capsuleId: "cap-1" } },
-      deps,
-    );
-    expect(
-      (before.body as { readonly health: CapsuleHealth }).health.embeddingCompatibility,
-    ).toMatchObject({
-      status: "incompatible",
-      reason: "pinned-model-not-central",
-      pinnedModelId: "text-embedding-3-small",
-      currentModelId: "text-embedding-3-large",
-    });
-
-    const result = await handleReindexLocalKnowledgeCapsule(
-      { ...baseCtx(tmp, "POST", { mode: "full-reembed" }), params: { capsuleId: "cap-1" } },
-      deps,
-    );
-
-    expect(result.status, JSON.stringify(result.body)).toBe(200);
-    const inspect = openKnowledgeStore({
-      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
-    });
-    const capsule = getCapsule(inspect, capId);
-    inspect.close();
-    expect(capsule?.embeddingModelIdentity.modelId).toBe("text-embedding-3-large");
-    expect(centralEmbeddingModel(centralLargeConfig())).toEqual({
-      modelId: "text-embedding-3-large",
-      provider: embeddingProviderIdentityForTest("https://gateway.example.test/v1"),
-    });
+    deps = depsFor(tmp);
+    deps = {
+      ...deps,
+      localKnowledgeEmbeddingRequest: (request): Promise<OpenAIEmbeddingOutcome> =>
+        Promise.resolve({
+          ok: true as const,
+          value: {
+            vector: Float32Array.from({ length: 768 }, (_, index) => (index + 1) / 1000),
+            modelId: request.modelId,
+          },
+        }),
+    };
+    writeFileSync(join(docsRoot, "policy.md"), "# Policy\n\nAlpha beta delta.\n", "utf8");
+    await process();
+    expect(pod().state).toBe("error");
+    // A move that was stopped changed nothing and leaves the pod answering from its old index. The
+    // next run must still move it, not repeat the mismatch.
+    const stopped = openKnowledgeStore({ dbPath });
+    stopped._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-stopped', :c, :sources, :now, :now, 'cancelled', 0, 0, 0, 0, NULL, NULL, NULL, 1)",
+      )
+      .run({ c: String(capId), sources: JSON.stringify(["src-1"]), now: Date.now() });
+    updateCapsuleState(stopped, capId, "ready");
+    stopped.close();
+    await process();
+    expect(pod()).toEqual({ state: "ready", dimensions: 768 });
   });
 
   it("wires opt-in contextual retrieval through the normal indexing handler", async () => {
@@ -4080,6 +4379,47 @@ describe("local-knowledge handlers", () => {
 
     const body = detail.body as { readonly largeDocumentHealth: CapsuleLargeDocumentHealth };
     expect(body.largeDocumentHealth.capabilities.ocr).toBe("failing");
+  });
+
+  // A move onto another search model dropped the index and was stopped: the documents wait for it.
+  it("reads the sources whose documents lost their index when failed files are retried", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    for (const [name, status] of [
+      ["dropped", "pending"],
+      ["healthy", "extracted"],
+    ] as const) {
+      const rootPath = join(tmp, "docs", name);
+      mkdirSync(rootPath, { recursive: true });
+      writeFileSync(join(rootPath, "policy.md"), `# Policy ${name}\n\nText.\n`, "utf8");
+      addSourceToCapsule(store, capId, {
+        id: `src-${name}` as KnowledgeSourceId,
+        displayName: name,
+        tags: [],
+        scope: { kind: "folder", rootPath, recursive: true },
+      });
+      store._internal.db
+        .prepare(
+          "INSERT INTO documents (id, capsule_id, source_id, document_path, size_bytes, media_type, content_hash, parser_id, parser_version, last_extracted_at, status, safe_display_name) VALUES (:id, :c, :s, 'policy.md', 10, 'text/markdown', 'aa', 'text', '1', 10, :status, 'policy.md')",
+        )
+        .run({ id: `doc-${name}`, c: capId, s: `src-${name}`, status });
+    }
+    store.close();
+
+    const result = await handleReindexLocalKnowledgeCapsule(
+      { ...baseCtx(tmp, "POST", { mode: "repair-failed" }), params: { capsuleId: "cap-1" } },
+      depsFor(tmp),
+    );
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const inspect = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const jobs = inspect._internal.db
+      .prepare("SELECT source_ids_json AS ids FROM indexing_jobs")
+      .all();
+    inspect.close();
+    expect(jobs).toEqual([{ ids: '["src-dropped"]' }]);
   });
 
   it("limits repair-failed reindex jobs to sources with failed documents", async () => {

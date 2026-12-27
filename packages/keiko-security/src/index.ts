@@ -41,6 +41,8 @@ export {
   containsCredentialShape,
   createAuditRedactor,
   deepRedactStrings,
+  distinctiveSecrets,
+  type DeepRedactOptions,
   isCredentialKeyName,
   objectContainsCredentialKey,
   REDACTION_PLACEHOLDER,
@@ -203,24 +205,74 @@ export {
   readWindowsProcessCommandLine,
 } from "./windows-process-identity.js";
 export type { WindowsProcessIdentityOptions } from "./windows-process-identity.js";
-export { WINDOWS_URL_OPENER_TIMEOUT_MS, resolveWindowsUrlOpener } from "./windows-url-opener.js";
+export {
+  resolveWindowsUrlOpener,
+  WINDOWS_URL_OPENER_SUCCESS_STATUS,
+  WINDOWS_URL_OPENER_TIMEOUT_MS,
+} from "./windows-url-opener.js";
 export {
   BROWSER_HANDOFF_DIRECTORY_NAME,
+  BrowserOpenerError,
+  startBrowserOpener,
+  browserOpenerExitFailure,
   browserHandoffUrl,
+  deliverBrowserHandoff,
   BROWSER_HANDOFF_PAGE_TTL_MS,
   isBrowserHandoffPageName,
   startBrowserHandoffSweeper,
   sweepBrowserHandoffPages,
   writeBrowserHandoffPage,
   type BrowserHandoffPageOptions,
+  type BrowserOpenerFailure,
 } from "./browser-handoff-page.js";
+export {
+  MACOS_URL_OPENER_TIMEOUT_MS,
+  resolveMacUrlOpener,
+  type MacBrowserApp,
+  type MacUrlOpener,
+} from "./macos-url-opener.js";
 export {
   currentWindowsVaultCustody,
   secureWindowsVaultDirectory,
 } from "./windows-vault-custody.js";
 export type { WindowsVaultCustodyOutcome } from "./windows-vault-custody.js";
-export { setWindowsProgramObserver } from "./windows-powershell-program.js";
-export type { WindowsProgramObserver } from "./windows-powershell-program.js";
+export {
+  windowsCreationUnavailable,
+  windowsHostResourcesExhausted,
+} from "./windows-process-creation.js";
+export {
+  askWindowsPowerShellAgain,
+  forgetWindowsPowerShellForTest,
+  windowsPowerShellHost,
+  type WindowsPowerShellHost,
+} from "./windows-powershell-host.js";
+export {
+  emitWindowsProgramUnavailable,
+  NO_POWERSHELL_MODULE_SEARCH,
+  runBoundedPowerShellProgram,
+  runBoundedPowerShellProgramAsync,
+  setWindowsProgramObserver,
+  watchSilentWindowsPowerShell,
+  windowsModuleImport,
+  windowsProgramDidNotRun,
+  windowsHostNeverAnswered,
+  windowsHostStillStarting,
+  WindowsProgramHostStartError,
+  WindowsProgramNotRunError,
+  WindowsProgramWorkTimeoutError,
+} from "./windows-powershell-program.js";
+export type {
+  BoundedPowerShellResult,
+  BoundedPowerShellRun,
+  ConstrainedPowerShellProgram,
+  WindowsProgramObserver,
+} from "./windows-powershell-program.js";
+export {
+  detachUnconfirmedWindowsProgram,
+  waitForWindowsProgramStart,
+  WINDOWS_PROGRAM_START_MS,
+  type WindowsProgramStart,
+} from "./windows-program-start.js";
 export type { WindowsBrowserApp, WindowsUrlOpener } from "./windows-url-opener.js";
 export type {
   WindowsShortcutCommandOptions,

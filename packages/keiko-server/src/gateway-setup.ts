@@ -31,6 +31,7 @@ import {
   createDefaultEmbeddingCapability,
   findConfiguredCapability,
   GatewayError,
+  TimeoutError,
   MODEL_REASONING_EFFORTS,
   isLikelyEmbeddingModelId,
   isVoiceCapability,
@@ -48,6 +49,7 @@ import {
   selectSpeechToTextModel,
   toSafeObject,
   validateBaseUrl,
+  withHostCertificates,
   PROVIDER_ENDPOINT_STYLES,
   REALTIME_AUTH_MODES,
   toolCallingConfigurationFingerprint,
@@ -85,11 +87,13 @@ import {
   classifyOutboundHost,
   gatewayFetch,
   readJsonCapped,
+  tlsAuthority,
   GatewayResponseBodyValidationError,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
   EnvSource,
   GatewayConfig,
+  HostCertificate,
   ModelCapability,
   ModelReasoningEffort,
   ModelProviderConfig,
@@ -124,6 +128,8 @@ import { CONVERSATION_SYSTEM_PROMPT } from "./conversation-prompt.js";
 import type { ServerLogSink } from "./observability/index.js";
 import { logAutomaticCatalog, type CatalogBackgroundAttempt } from "./gateway-startup-activity.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { changedCertificates, readCompanyCertificateChange } from "./gateway-certificate.js";
+import { logCertificateTrustChange } from "./gateway-certificate-log.js";
 import {
   classifyFigmaTransportError,
   FigmaConnectorError,
@@ -567,10 +573,16 @@ function validateLinkLocalGatewayBaseUrl(baseUrl: string, env: EnvSource): Route
 // must never be derived from a generic env-to-egress mapping -- only from this one call site --
 // or every other `currentGatewayEgressConfig` consumer (reranker, voice, update-preflight,
 // local-knowledge connectors) would silently inherit the override too.
-function egressForCandidateValidation(
+export function egressForCandidateValidation(
   deps: Pick<UiHandlerDeps, "config" | "gatewayConfig" | "env" | "egress">,
+  certificates?: readonly HostCertificate[],
 ): GatewayEgressConfig | undefined {
-  const base = currentGatewayEgressConfig(deps);
+  const general = currentGatewayEgressConfig(deps);
+  // A named list is authoritative, also when it is empty: an empty one means "removed".
+  const base =
+    certificates === undefined
+      ? withHostCertificates(general, deps.gatewayConfig?.current()?.gatewayCertificates)
+      : { ...general, hostCertificates: certificates };
   if (!envFlagEnabled(deps.env, ALLOW_LINK_LOCAL_GATEWAY_ENV)) return base;
   return { ...base, allowLinkLocalAndMetadata: true };
 }
@@ -580,7 +592,7 @@ function candidateBaseUrls(baseUrl: string): readonly string[] {
   const candidates = [primary];
   try {
     const url = new URL(primary);
-    if (url.hostname.endsWith(".services.ai.azure.com")) {
+    if (isAzureModelHost(url.hostname)) {
       const openAiV1 = `${url.origin}/openai/v1`;
       if (url.pathname === "" || url.pathname === "/") {
         candidates.push(`${url.origin}/openai/v1`);
@@ -598,6 +610,16 @@ function candidateBaseUrls(baseUrl: string): readonly string[] {
     }
   }
   return Array.from(new Set(candidates));
+}
+
+// Both Azure model hosts serve the OpenAI-compatible routes under /openai/v1, never under /v1. The
+// portal hands out the bare resource address, so that is where setup has to look.
+function isAzureModelHost(hostname: string): boolean {
+  return hostname.endsWith(".services.ai.azure.com") || hostname.endsWith(".openai.azure.com");
+}
+
+function isAzureModelBaseUrl(baseUrl: string): boolean {
+  return URL.canParse(baseUrl) && isAzureModelHost(new URL(baseUrl).hostname);
 }
 
 function isAzureFoundryBaseUrl(baseUrl: string): boolean {
@@ -1539,7 +1561,14 @@ function operatorPolicyBlocks(config: GatewayConfig | undefined): Record<string,
     ...(config?.codingOutageWindowMs === undefined
       ? {}
       : { codingOutageWindowMs: config.codingOutageWindowMs }),
+    ...certificateBlock(config),
   };
+}
+
+function certificateBlock(config: GatewayConfig | undefined): Record<string, unknown> {
+  return config?.gatewayCertificates === undefined
+    ? {}
+    : { gatewayCertificates: config.gatewayCertificates };
 }
 
 function rawCapabilityIsVoice(value: unknown): boolean {
@@ -1675,10 +1704,16 @@ function withInheritedEgress(
   rawConfig: Record<string, unknown>,
   egress: GatewayEgressConfig | undefined,
 ): Record<string, unknown> {
-  if (egress === undefined || Object.hasOwn(rawConfig, "egress")) {
-    return rawConfig;
-  }
-  return { ...rawConfig, egress };
+  if (egress === undefined) return rawConfig;
+  // A model egress names its company certificates; the file keeps those in their own block, which
+  // no other outbound tool reads.
+  const { hostCertificates, ...general } = egress;
+  const raw =
+    hostCertificates === undefined
+      ? rawConfig
+      : { ...rawConfig, gatewayCertificates: hostCertificates };
+  if (Object.hasOwn(raw, "egress") || Object.keys(general).length === 0) return raw;
+  return { ...raw, egress: general };
 }
 
 function modelsEndpoint(baseUrl: string): string {
@@ -2509,7 +2544,7 @@ export async function discoverGatewayRerankers(
     provider.baseUrl,
     provider.apiKey,
     provider.apiKeyHeaderName ?? DEFAULT_API_KEY_HEADER_NAME,
-    currentGatewayEgressConfig(deps),
+    provider.egress ?? currentGatewayEgressConfig(deps),
     correlationId,
   ] as const;
   const discovered = await awaitSetupOperation(
@@ -2824,7 +2859,7 @@ function discoverConfiguredGatewayCatalog(
       provider.baseUrl,
       provider.apiKey,
       provider.apiKeyHeaderName,
-      config.egress,
+      modelEgress(config),
       correlationId,
       trace,
       {
@@ -2838,7 +2873,7 @@ function discoverConfiguredGatewayCatalog(
       provider.baseUrl,
       provider.apiKey,
       provider.apiKeyHeaderName,
-      config.egress,
+      modelEgress(config),
       correlationId,
     ),
     signal,
@@ -2900,6 +2935,7 @@ function discoveredProviderConfig(
     ],
     circuitBreaker: config.circuitBreaker,
     ...(config.egress === undefined ? {} : { egress: config.egress }),
+    ...certificateBlock(config),
   });
   const sourceId = connection.apiKeySourceModelId ?? connection.modelId;
   return id === sourceId
@@ -3188,7 +3224,7 @@ function linkLocalGatewayOverrideOptions(env: EnvSource): ParseGatewayConfigOpti
     : {};
 }
 
-function validateSetupConnection(
+export function validateSetupConnection(
   baseUrl: string,
   apiKey: string,
   apiKeyHeaderName: string,
@@ -3235,8 +3271,7 @@ const PROBE_FAILURE_UNCLASSIFIED = 0;
 function probeCodeSeverity(code: string | undefined): number {
   if (code === ERROR_CODES.AUTHENTICATION) return 4;
   if (code === ERROR_CODES.RATE_LIMIT) return 3;
-  // A candidate's own smoke deadline surfaces as CANCELLED when it fires while the gateway sleeps
-  // before a retry: the same "never answered" fact as a TIMEOUT, ranked the same (PR #3602 review).
+  // A cancelled candidate never answered either, so it ranks like a TIMEOUT (PR #3602 review).
   if (
     code !== undefined &&
     (SETUP_NETWORK_ERROR_CODES.has(code) || code === ERROR_CODES.CANCELLED)
@@ -3261,6 +3296,10 @@ function probeFailureSeverity(evidence: ProbeFailureEvidence): number {
   return codeSeverity === PROBE_FAILURE_UNCLASSIFIED
     ? probeStatusSeverity(evidence.httpStatus)
     : codeSeverity;
+}
+
+function isModelRejection({ code, httpStatus }: ProbeFailureEvidence): boolean {
+  return code === ERROR_CODES.UNKNOWN_MODEL || httpStatus === 400 || httpStatus === 404;
 }
 
 function mostSevereProbeFailure(
@@ -3332,6 +3371,11 @@ async function passingCandidates(
 function allProbesFailedError(failures: readonly ProbeFailureEvidence[]): Error {
   const error = new Error("no discovered model accepted the chat-completions smoke test");
   const worst = mostSevereProbeFailure(failures);
+  // Every model was answered with "not this one": on Azure that means none of the listed base
+  // models is deployed under its own name.
+  Object.assign(error, {
+    modelsRejected: failures.length > 0 && failures.every(isModelRejection),
+  });
   // Every probe ended without a verdict (an overloaded or unreachable gateway): the aggregate says
   // so, so a walk over the catalog does not take a lone 503 for a rejection (#4351).
   if (worst === undefined)
@@ -3386,12 +3430,9 @@ interface ChatSmokeAdmission {
 }
 
 // A per-candidate smoke failure that must be KEPT unverified rather than dropped (PR #3602
-// review): a rate limit, any existing `SETUP_NETWORK_ERROR_CODES` network-failure code (this
-// candidate's own `AbortSignal.timeout` deadline below can legitimately surface as either
-// `TimeoutError` or `CancelledError` — `Gateway.chat()`'s retry loop notices an already-fired
-// caller signal at the top of its backoff sleep and reports cancellation even though the deadline,
-// not a real cancel, is what fired it — both codes are already covered by that set), or a transient
-// HTTP status an intermediating proxy (e.g. the field customer's LiteLLM) answers with under load.
+// review): a rate limit, a cancellation, any existing `SETUP_NETWORK_ERROR_CODES` network-failure
+// code (this candidate's own `AbortSignal.timeout` deadline below surfaces as a timeout wherever it
+// fires, in the request or in the gateway's retry backoff), or a transient HTTP status an intermediating proxy (e.g. the field customer's LiteLLM) answers with under load.
 // Reuses `transientGatewayStatus` — the SAME "gateway is overloaded, not broken" policy the
 // tool-calling probe already classifies by — instead of a second private status list. Anything else
 // is real evidence the candidate does not work and stays dropped.
@@ -3409,7 +3450,7 @@ function isUnverifiedSmokeFailure(evidence: ProbeFailureEvidence): boolean {
 function isModelLevelNoVerdict(evidence: ProbeFailureEvidence): boolean {
   const { code, httpStatus } = evidence;
   if (code === ERROR_CODES.RATE_LIMIT || code === ERROR_CODES.CANCELLED) return true;
-  if (code === ERROR_CODES.TIMEOUT) return true;
+  if (code === ERROR_CODES.TIMEOUT || code === ERROR_CODES.CALLER_DEADLINE) return true;
   if (code !== undefined && SETUP_NETWORK_ERROR_CODES.has(code)) return false;
   return httpStatus !== undefined && transientGatewayStatus(httpStatus);
 }
@@ -4040,6 +4081,8 @@ interface SetupRequest {
   readonly figmaAccessToken: string | undefined;
   readonly verifyGateway: boolean;
   readonly verifyFigmaCredential: boolean;
+  /** The added company certificates after this save, when it adds or removes one (FU-1224-06.15). */
+  readonly gatewayCertificates?: readonly HostCertificate[] | undefined;
 }
 
 interface SetupModelLists {
@@ -6747,10 +6790,7 @@ function discoveryHttpStatus(cause: unknown): number | undefined {
 }
 
 function discoveryTimedOut(cause: unknown): boolean {
-  return (
-    (cause instanceof Error && cause.name === "TimeoutError") ||
-    (cause instanceof GatewayError && cause.code === ERROR_CODES.TIMEOUT)
-  );
+  return (cause instanceof Error && cause.name === "TimeoutError") || cause instanceof TimeoutError;
 }
 
 function discoveryAnswerIsUnusable(cause: unknown): boolean {
@@ -6798,6 +6838,12 @@ function metadataFailureOutcome(
   return discoveryProgrammingFailure(cause) ? "failed" : "unavailable";
 }
 
+// A parsed configuration keeps the company certificates beside its general egress; a call to a
+// model gateway needs both.
+function modelEgress(config: GatewayConfig): GatewayEgressConfig | undefined {
+  return withHostCertificates(config.egress, config.gatewayCertificates);
+}
+
 async function discoverSetupModels(
   input: SetupVerificationInput,
   validationConfig: GatewayConfig,
@@ -6813,7 +6859,7 @@ async function discoverSetupModels(
         input.baseUrl,
         input.apiKey,
         input.apiKeyHeaderName,
-        validationConfig.egress,
+        modelEgress(validationConfig),
         input.correlationId,
         trace,
       ),
@@ -7409,7 +7455,7 @@ async function walkChatCandidates(
   gatewayOrder: readonly string[],
 ): Promise<ChatAdmission> {
   const dropped: string[] = [...wildcardIds];
-  let lastError: unknown;
+  const refusals: unknown[] = [];
   for (const [index, id] of order.entries()) {
     input.signal?.throwIfAborted();
     try {
@@ -7431,13 +7477,21 @@ async function walkChatCandidates(
       // is loaded on that gateway.
       if (setupFailureWithoutVerdict(error))
         return withoutVerdictAdmission(id, order.slice(index + 1), dropped, gatewayOrder);
-      lastError = error;
+      refusals.push(error);
       // The gateway rejected every model of this step, including the ones the request asserted a
       // capability for: they are reported as dropped, and the walk never tests them again.
       dropped.push(id, ...(index === 0 ? asserted : []));
     }
   }
-  throw lastError;
+  throw walkFailure(refusals);
+}
+
+// The last step's error speaks for the walk, but every step must have been a rejection for the
+// walk to count as "no model answered" (see `foundNoModel`).
+function walkFailure(refusals: readonly unknown[]): unknown {
+  const last = refusals.at(-1);
+  if (isRecord(last)) Object.assign(last, { modelsRejected: refusals.every(foundNoModel) });
+  return last;
 }
 
 function setupFailureEvidence(error: unknown): ProbeFailureEvidence {
@@ -8443,6 +8497,8 @@ function setupFailureResult(
 
 const SETUP_CANDIDATE_NETWORK_FAILURE =
   "The local setup service could not reach the provider endpoint. Check internet access, VPN/proxy/firewall, and the base URL.";
+const SETUP_CANDIDATE_CERTIFICATE_FAILURE =
+  "This computer does not trust the gateway's certificate. Add your company's certificate to connect.";
 const SETUP_CANDIDATE_AUTH_FAILURE =
   "The provider rejected the credential. Check the API key, endpoint URL, and project/model access.";
 const SETUP_CANDIDATE_RATE_LIMIT_FAILURE =
@@ -8464,6 +8520,7 @@ const SETUP_NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
   "UND_ERR_SOCKET",
   ERROR_CODES.TRANSPORT,
   ERROR_CODES.TIMEOUT,
+  ERROR_CODES.CALLER_DEADLINE,
   ERROR_CODES.PROXY_UNREACHABLE,
   ERROR_CODES.PROXY_AUTH_REQUIRED,
   ERROR_CODES.PROXY_EGRESS_FAILED,
@@ -8482,8 +8539,8 @@ const TEMPORARY_SETUP_ERROR_CODES: ReadonlySet<string> = new Set([
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_SOCKET",
   ERROR_CODES.TIMEOUT,
-  // The per-candidate smoke deadline firing during the gateway's retry backoff (PR #3602 review):
-  // a whole round that ends this way is deferred exactly like one that timed out.
+  ERROR_CODES.CALLER_DEADLINE,
+  // A whole round that was cancelled is deferred exactly like one that timed out (PR #3602 review).
   ERROR_CODES.CANCELLED,
 ]);
 
@@ -8604,12 +8661,13 @@ async function verifySubmittedFigmaCredential(
   }
 }
 
-function deploymentNamesRequiredResult(): RouteResult {
+function deploymentNamesRequiredResult(correlationId?: string): RouteResult {
   return {
     status: 400,
     body: errorBody(
       "GATEWAY_DEPLOYMENTS_REQUIRED",
-      "Azure AI Foundry endpoints require deployment names from the Deployments tab.",
+      "Azure endpoints require deployment names from the Deployments tab.",
+      correlationId,
     ),
   };
 }
@@ -8676,8 +8734,66 @@ function finalizeVerifiedCandidate(
   request: SetupSubmission,
 ): RouteResult {
   return publishGatewaySetupWhenApproved(request.embeddingSelection, verified.config, deps, () =>
-    publishVerifiedCandidate(verified, current, deps, gatewayConfig, request),
+    publishVerifiedCandidate(
+      withCertificatesInUse(verified),
+      current,
+      deps,
+      gatewayConfig,
+      request,
+    ),
   );
+}
+
+// A certificate stays only while a connection uses its address: a changed address is asked again.
+function certificatesInUse(
+  config: GatewayConfig,
+  certificates: readonly HostCertificate[],
+): readonly HostCertificate[] {
+  const used = new Set(
+    [...config.providers, ...(config.reranker === undefined ? [] : [config.reranker])]
+      .filter((connection) => connection.baseUrl.startsWith("https://"))
+      .map((connection) => tlsAuthority(new URL(connection.baseUrl))),
+  );
+  return certificates.filter((entry) => used.has(entry.authority));
+}
+
+function reportCertificateChange(
+  current: GatewayConfig | undefined,
+  next: GatewayConfig,
+  correlationId: string | undefined,
+): void {
+  const before = new Set((current?.gatewayCertificates ?? []).map((entry) => entry.caPath));
+  const after = next.gatewayCertificates ?? [];
+  const added = after.filter((entry) => !before.has(entry.caPath)).length;
+  const removed = before.size - (after.length - added);
+  if (added > 0) logCertificateTrustChange("added", added, correlationId);
+  if (removed > 0) logCertificateTrustChange("removed", removed, correlationId);
+}
+
+// Pruned once, so that the file and the running configuration name the same certificates.
+function withCertificatesInUse(verified: VerifiedSetup): VerifiedSetup {
+  const { gatewayCertificates } = verified.config;
+  if (gatewayCertificates === undefined) return verified;
+  const inUse = certificatesInUse(verified.config, gatewayCertificates);
+  return { ...verified, config: { ...verified.config, gatewayCertificates: inUse } };
+}
+
+function verifiedSetupFile(
+  verified: VerifiedSetup,
+  current: GatewayConfig | undefined,
+  deps: UiHandlerDeps,
+  storagePath: string,
+  correlationId: string | undefined,
+): Record<string, unknown> {
+  const raw = withDiskGatewayEgress(
+    verified.rawConfig,
+    storagePath,
+    deps,
+    current === undefined,
+    correlationId,
+  );
+  const { gatewayCertificates } = verified.config;
+  return gatewayCertificates === undefined ? raw : { ...raw, gatewayCertificates };
 }
 
 function publishVerifiedCandidate(
@@ -8688,18 +8804,13 @@ function publishVerifiedCandidate(
   request: SetupRequest,
 ): RouteResult {
   persistGatewayConfig(
-    withDiskGatewayEgress(
-      verified.rawConfig,
-      gatewayConfig.storagePath,
-      deps,
-      current === undefined,
-      request.correlationId,
-    ),
+    verifiedSetupFile(verified, current, deps, gatewayConfig.storagePath, request.correlationId),
     gatewayConfig.storagePath,
     deps,
     request.correlationId,
   );
   gatewayConfig.set(verified.config, true, request.correlationId);
+  reportCertificateChange(current, verified.config, request.correlationId);
   for (const modelId of verified.testedModelIds) {
     gatewayConfig.recordVerifiedCapability(
       modelId,
@@ -8798,7 +8909,7 @@ async function trySetupCandidate(
     discovery: seams.discovery,
     // The verified and published bindings must resolve against the same operator overrides.
     env: { ...deps.env },
-    egress: egressForCandidateValidation(deps),
+    egress: egressForCandidateValidation(deps, request.gatewayCertificates),
     figmaAccessToken: request.figmaAccessToken,
     current,
     diagnostics: deps.diagnostics,
@@ -9132,31 +9243,32 @@ function validateWorkflowEligibleModelIds(
   };
 }
 
+const SETUP_CODE_FAILURES: ReadonlyMap<string, string> = new Map<string, string>([
+  // The transport layer names it TLS_CA_FAILURE, the gateway adapter GATEWAY_TLS_CA_FAILURE.
+  [ERROR_CODES.TLS_CA_FAILURE, SETUP_CANDIDATE_CERTIFICATE_FAILURE],
+  ["TLS_CA_FAILURE", SETUP_CANDIDATE_CERTIFICATE_FAILURE],
+  [ERROR_CODES.AUTHENTICATION, SETUP_CANDIDATE_AUTH_FAILURE],
+  [ERROR_CODES.RATE_LIMIT, SETUP_CANDIDATE_RATE_LIMIT_FAILURE],
+  [ERROR_CODES.UNKNOWN_MODEL, SETUP_CANDIDATE_MODEL_FAILURE],
+]);
+
+const SETUP_STATUS_FAILURES: ReadonlyMap<number, string> = new Map([
+  [401, SETUP_CANDIDATE_AUTH_FAILURE],
+  [403, SETUP_CANDIDATE_AUTH_FAILURE],
+  [429, SETUP_CANDIDATE_RATE_LIMIT_FAILURE],
+  [404, SETUP_CANDIDATE_MODEL_FAILURE],
+]);
+
 function setupCandidateError(error: unknown): string {
   const code = setupErrorCode(error);
-  if (code === ERROR_CODES.AUTHENTICATION) {
-    return SETUP_CANDIDATE_AUTH_FAILURE;
-  }
-  if (code === ERROR_CODES.RATE_LIMIT) {
-    return SETUP_CANDIDATE_RATE_LIMIT_FAILURE;
-  }
-  if (code === ERROR_CODES.UNKNOWN_MODEL) {
-    return SETUP_CANDIDATE_MODEL_FAILURE;
-  }
+  const named = code === undefined ? undefined : SETUP_CODE_FAILURES.get(code);
+  if (named !== undefined) return named;
   if (code !== undefined && SETUP_NETWORK_ERROR_CODES.has(code)) {
     return SETUP_CANDIDATE_NETWORK_FAILURE;
   }
   const status = setupHttpStatus(error);
-  if (status === 401 || status === 403) {
-    return SETUP_CANDIDATE_AUTH_FAILURE;
-  }
-  if (status === 429) {
-    return SETUP_CANDIDATE_RATE_LIMIT_FAILURE;
-  }
-  if (status === 404) {
-    return SETUP_CANDIDATE_MODEL_FAILURE;
-  }
-  return bodyFreeVerificationFailure();
+  const byStatus = status === undefined ? undefined : SETUP_STATUS_FAILURES.get(status);
+  return byStatus ?? bodyFreeVerificationFailure();
 }
 
 function withWorkflowEligibilityPatch(request: SetupRequest, config: GatewayConfig): GatewayConfig {
@@ -9198,10 +9310,12 @@ function saveExistingConfigUpdate(
 ): RouteResult {
   const workflowEligibilityError = validateWorkflowEligibleModelIds(request, current);
   if (workflowEligibilityError !== undefined) return workflowEligibilityError;
-  const updatedCurrent = withImageFlagPatch(
-    request,
-    withWorkflowEligibilityPatch(request, current),
-  );
+  const updatedCurrent = {
+    ...withImageFlagPatch(request, withWorkflowEligibilityPatch(request, current)),
+    ...(request.gatewayCertificates === undefined
+      ? {}
+      : { gatewayCertificates: request.gatewayCertificates }),
+  };
   const declarations = readMetadataGatewayDeclarations(updatedCurrent, gatewayConfig, deps.env);
   const rawConfig = applyVoiceProviders(
     rawConfigFromCurrent(updatedCurrent, request.figmaAccessToken, request.timeoutMs),
@@ -9217,6 +9331,7 @@ function saveExistingConfigUpdate(
     const update = { ...prepared, raw };
     publishExistingGatewayUpdate(update, gatewayConfig, deps, request.correlationId);
     const { config } = prepared;
+    reportCertificateChange(current, config, request.correlationId);
     logVoiceSetupResolution(config, request.correlationId);
     recordGatewaySetupAudit(deps, request, config, "existing-config-updated");
     return setupSuccessResult(
@@ -9323,7 +9438,7 @@ async function verifyAndSaveGatewaySetup(
   }
   const baseUrlCandidates = candidateBaseUrls(request.baseUrl);
   if (shouldRequireDeploymentNames(request, baseUrlCandidates, deps.env)) {
-    return deploymentNamesRequiredResult();
+    return deploymentNamesRequiredResult(request.correlationId);
   }
   const attempted = await attemptSetupCandidates(
     baseUrlCandidates,
@@ -9428,7 +9543,53 @@ function temporaryAdmissionOrFailure(
       failures.push({ baseUrl: temporary?.baseUrl ?? request.baseUrl, error });
     }
   }
-  return setupFailureResult(candidateFailureMessages(failures), request.correlationId);
+  return exhaustedCandidatesResult(request, failures);
+}
+
+// An Azure resource lists its base models, never what is deployed. When every
+// candidate ended at "no model answered", the deployment names are what is missing. Any other end,
+// such as a rejected key, a certificate, an outage or a cancellation, is named instead.
+function needsAzureDeploymentNames(
+  request: SetupSubmission,
+  failures: readonly SetupCandidateFailure[],
+): boolean {
+  if (request.deploymentNames.length !== 0 || !isAzureModelBaseUrl(request.baseUrl)) return false;
+  return failures.length > 0 && failures.every(({ error }) => foundNoModel(error));
+}
+
+function foundNoModel(error: unknown): boolean {
+  // A probe round speaks through all its models, not only through the most severe one.
+  if (isRecord(error) && typeof error.modelsRejected === "boolean") return error.modelsRejected;
+  return candidateErrorMessage(error) === SETUP_CANDIDATE_MODEL_FAILURE;
+}
+
+function exhaustedCandidatesResult(
+  request: SetupSubmission,
+  failures: readonly SetupCandidateFailure[],
+): RouteResult {
+  return needsAzureDeploymentNames(request, failures)
+    ? deploymentNamesRequiredResult(request.correlationId)
+    : unverifiedSetupResult(failures, request.correlationId);
+}
+
+// The certificate case has its own code, so that setup can offer to add one.
+function unverifiedSetupResult(
+  failures: readonly SetupCandidateFailure[],
+  correlationId: string | undefined,
+): RouteResult {
+  const errors = candidateFailureMessages(failures);
+  const untrusted = failures.some(
+    (failure) => candidateErrorMessage(failure.error) === SETUP_CANDIDATE_CERTIFICATE_FAILURE,
+  );
+  if (!untrusted) return setupFailureResult(errors, correlationId);
+  return {
+    status: 502,
+    body: errorBody(
+      "GATEWAY_CERTIFICATE_UNTRUSTED",
+      `Credentials could not be verified. ${errors.join(" ")}`,
+      correlationId,
+    ),
+  };
 }
 
 function candidateErrorMessage(error: unknown): string {
@@ -9460,6 +9621,39 @@ export async function handleGatewaySetup(
   return runGatewaySetup(ctx, deps, gatewayConfig, bodyResult.parsed, action?.revision);
 }
 
+// An added certificate is only proven by connecting with it, so that verifies the gateway. Removing
+// one must not depend on a connection that may only work with it.
+function withCompanyCertificate(
+  request: SetupRequest,
+  body: unknown,
+  configPath: string,
+  current: GatewayConfig | undefined,
+): SetupRequest | RouteResult {
+  if (!isRecord(body) || body.gatewayCertificate === undefined) return request;
+  const change = request.baseUrl.startsWith("https://")
+    ? readCompanyCertificateChange(
+        body.gatewayCertificate,
+        configPath,
+        tlsAuthority(new URL(request.baseUrl)),
+      )
+    : "refused";
+  if (change === "refused" || change === undefined) {
+    return {
+      status: 400,
+      body: errorBody(
+        "BAD_REQUEST",
+        "Choose the certificate file again. Keiko holds no copy of it.",
+        request.correlationId,
+      ),
+    };
+  }
+  return {
+    ...request,
+    gatewayCertificates: changedCertificates(current?.gatewayCertificates, change),
+    verifyGateway: request.verifyGateway || change.caPath !== undefined,
+  };
+}
+
 async function runGatewaySetup(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -9475,7 +9669,11 @@ async function runGatewaySetup(
     deps,
     ctx.correlationId,
   );
-  const request = readSetupRequest(body, deps.env, current, storedView, ctx.correlationId);
+  const read = readSetupRequest(body, deps.env, current, storedView, ctx.correlationId);
+  if ("status" in read) {
+    return read;
+  }
+  const request = withCompanyCertificate(read, body, gatewayConfig.storagePath, current);
   if ("status" in request) {
     return request;
   }

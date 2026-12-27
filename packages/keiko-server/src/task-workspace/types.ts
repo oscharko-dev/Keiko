@@ -50,6 +50,11 @@ export interface WorkspaceProvisionRequest {
    */
   readonly operatorApprovedRepair?: boolean | undefined;
   /**
+   * The caller already holds the `ws:` mutex key of the row this call writes. Set only by the repair
+   * service; every other caller leaves the key to provisioning, which takes it itself.
+   */
+  readonly holdsWorkspaceKey?: true | undefined;
+  /**
    * The server's write guard for an existing row of this task: it runs inside the critical section
    * before the reuse or drift write, and again after the provisionability check's last await before
    * the row moves to `provisioning`. From then on the row is neither active nor free of its
@@ -102,11 +107,11 @@ export interface RecordVerifiedHeadInput {
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
   // The caller's bound on how long this restamp may take. The port serializes on the workspace's
-  // `ws:` key and `WorkspaceMutexRegistry.runExclusive` has no cancellation, so a wedged holder of
+  // `ws:` key and does not hand this signal to `WorkspaceMutexRegistry.runExclusive`, so a wedged holder of
   // that key would otherwise leave this promise pending forever — and the git-delivery seam awaits
   // it AFTER the commit and its evidence are already durable, so an unbounded wait leaves a
-  // successful commit's request hanging (CodeRabbit, PR #3381). The port cannot shorten the wait it
-  // is queued behind, but it CAN refuse to act on a decision the caller has stopped waiting for: it
+  // successful commit's request hanging (CodeRabbit, PR #3381). The port does not shorten the wait
+  // it is queued behind, but it refuses to act on a decision the caller has stopped waiting for: it
   // checks the signal once the key is acquired and again immediately before the write, so an
   // abandoned attempt never persists anything after the deadline.
   readonly signal?: AbortSignal | undefined;
@@ -198,8 +203,8 @@ export interface WorkspaceProvisioningServiceDeps extends WorkspaceActivityLogSe
   // Optional: how long a provisioning/activation lock stays valid before it is treated as stale.
   readonly lockTtlMs?: number | undefined;
   // In-process serializer shared across all mutating workspace services (#449, ADR-0093 D1): provision
-  // takes the `prov:<repo>:<task>` key, activate the `ws:<workspaceId>` key, so concurrent same-resource
-  // mutations queue instead of racing. Must be the SAME instance the lifecycle/repair/cleanup services
+  // takes the `ws:<workspaceId>` key and then its `repo:` and `prov:<repo>:<task>` keys, activate the
+  // `ws:` key, so concurrent same-resource mutations queue instead of racing. Must be the SAME instance the lifecycle/repair/cleanup services
   // hold so they serialize against each other on the shared `ws:` keyspace.
   readonly mutex: WorkspaceMutexRegistry;
 }
@@ -231,7 +236,10 @@ export type WorkspaceWrite =
   // The pointer moves onto a Local checkout, which is switched to `branch` in place.
   | ({ readonly kind: "local-checkout" } & LocalWorkspaceSelection)
   // A workspace changes state under whoever uses it (pause, handoff, repair).
-  | { readonly kind: "workspace-transition"; readonly workspaceId: string };
+  | { readonly kind: "workspace-transition"; readonly workspaceId: string }
+  // Binds or re-verifies a workspace: it writes Keiko's own records and never a file, so a settled
+  // run's Undo window does not hold it (#3904). Reading a task is never blocked by an offered Undo.
+  | { readonly kind: "workspace-binding"; readonly workspaceId: string };
 
 /**
  * The server's one guard of a workspace write (`workspace-write-guard.ts`); it throws to refuse the
@@ -250,6 +258,8 @@ export interface SetActiveWorkspaceRequest {
   readonly requestedBy: string;
   // When true, the activation acquires the workspace lock for the actor (cross-actor exclusivity).
   readonly acquireLock: boolean;
+  /** The person chose this workspace themselves; asked only when it is their own folder. */
+  readonly placeChosen?: boolean | undefined;
   readonly checkoutRelease?: (() => void) | undefined;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
@@ -307,11 +317,17 @@ export interface WorkspaceLifecycleService {
   readonly prepareLocalSelection?: ((root: string) => Promise<void>) | undefined;
   readonly verifyLocalSelection?:
     ((selection: LocalWorkspaceSelection, workspaceId?: string) => void) | undefined;
+  /**
+   * Refuses the person's own folder at this root before a selection gives up anything for it, when
+   * this Workbench last worked in a worktree there and the person did not choose the folder (#4931).
+   */
+  readonly assertOwnFolder?: ((repositoryRoot: string, placeChosen: boolean) => void) | undefined;
   readonly selectLocal?:
     | ((
         request: LocalWorkspaceSelection & {
           readonly requestedBy: string;
           readonly correlationId?: string;
+          readonly placeChosen?: boolean | undefined;
         },
       ) => ActiveWorkspaceView)
     | undefined;
@@ -321,6 +337,7 @@ export interface WorkspaceLifecycleService {
         readonly root: string;
         readonly requestedBy: string;
         readonly correlationId?: string;
+        readonly placeChosen?: boolean | undefined;
       }) => ActiveWorkspaceView)
     | undefined;
   // List the persisted instances for an already-resolved repository root.
@@ -374,7 +391,8 @@ export interface WorkspaceLifecycleServiceDeps extends WorkspaceActivityLogSeam 
   readonly store: WorkspaceInstanceStore;
   readonly activePointerStore: ActiveWorkspacePointerStore;
   /** Whether the workspace's repository still belongs to the project registry at selection. */
-  readonly repositoryRegistered?: ((repositoryRoot: string) => boolean) | undefined;
+  readonly repositoryRegistered?:
+    ((repositoryRoot: string, correlationId: string | undefined) => boolean) | undefined;
   // The Keiko-owned managed worktree root. Active binding re-proves persisted paths are still
   // contained before exposing them to task-bound surfaces.
   readonly managedRoot: string;

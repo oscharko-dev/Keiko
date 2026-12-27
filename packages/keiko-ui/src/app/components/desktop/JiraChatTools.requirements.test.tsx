@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
 import type {
@@ -7,6 +7,10 @@ import type {
   ChatTurnState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import {
+  KEIKO_INVENTORY_CALL_ID_PREFIX,
+  KNOWLEDGE_DOCUMENTS_TOOL_ID,
+} from "@oscharko-dev/keiko-contracts/runtime/knowledge-turn-coverage";
 import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { JiraChatTools } from "./JiraChatTools";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
@@ -203,6 +207,28 @@ const COVERAGE_COPY = {
 } as const;
 
 describe("durable Knowledge coverage notice", () => {
+  it("does not report Keiko's own first page of a large Pod as an unfinished read", async () => {
+    const listing = (id: string): ChatToolExchange => {
+      const receipt = knowledgeReceipt(
+        {
+          outcome: "succeeded",
+          view: "inventory",
+          totals: { documentCount: 600 },
+          items: [],
+          nextCursor: "inventory-next",
+        },
+        { view: "inventory" },
+        KNOWLEDGE_DOCUMENTS_TOOL_ID,
+      );
+      return { ...receipt, call: { ...receipt.call, id } };
+    };
+    await renderCoverage("en", [listing(`${KEIKO_INVENTORY_CALL_ID_PREFIX}1`)]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    await renderCoverage("en", [listing("model-call")]);
+    expect(screen.getByRole("alert")).toHaveTextContent(COVERAGE_COPY.en.read);
+  });
+
   it.each([
     ["en", "completed"],
     ["de", "completed"],

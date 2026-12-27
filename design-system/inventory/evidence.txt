@@ -1,8 +1,8 @@
 Source index · 6d0c959fa · evidence
 Key and migration rules in ../AUDIT.md
 
-packages/keiko-ui/src/app/components/desktop/AnswerCopyButton.tsx
-components AnswerCopyButton
+packages/keiko-ui/src/app/components/desktop/copy/CopyButton.tsx
+components CopyButton CopyFrame
 
 packages/keiko-ui/src/app/components/desktop/ChatConnectorsControl.tsx
 components ChatConnectorsControl

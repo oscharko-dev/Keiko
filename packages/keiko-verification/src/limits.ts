@@ -26,11 +26,29 @@ function memoryEnforced(
   return limits.maxMemoryBytes !== undefined && processTreeMemoryEnforced === true;
 }
 
+function appliedNetwork(
+  limits: VerificationResourceLimits,
+  networkEnforced: boolean,
+  windowsHost: boolean,
+): ResourceLimitDecision {
+  const networkOffNote = windowsHost
+    ? "Windows Workbench used the host network without OS-level isolation."
+    : NETWORK_OFF_NOTE;
+  return {
+    dimension: "network",
+    limit: windowsHost ? "inherit" : limits.network,
+    enforced: networkEnforced,
+    note: networkEnforced ? NETWORK_ON_NOTE : networkOffNote,
+    breached: undefined,
+  };
+}
+
 export function buildAppliedLimits(
   limits: VerificationResourceLimits,
   breached: BreachedDimension,
   networkEnforced = false,
   processTreeMemoryEnforced?: boolean,
+  windowsHost = false,
 ): readonly ResourceLimitDecision[] {
   const memEnforced = memoryEnforced(limits, processTreeMemoryEnforced);
   return [
@@ -55,12 +73,6 @@ export function buildAppliedLimits(
       note: memEnforced ? undefined : MEMORY_OFF_NOTE,
       breached: breached === "memory" ? true : undefined,
     },
-    {
-      dimension: "network",
-      limit: limits.network,
-      enforced: networkEnforced,
-      note: networkEnforced ? NETWORK_ON_NOTE : NETWORK_OFF_NOTE,
-      breached: undefined,
-    },
+    appliedNetwork(limits, networkEnforced, windowsHost),
   ];
 }

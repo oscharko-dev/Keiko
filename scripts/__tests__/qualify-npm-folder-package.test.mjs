@@ -348,11 +348,12 @@ describe("shellInvocation (#4503)", () => {
   const file = String.raw`C:\Users\kstd\Keiko npm folder\Keiko\Start Keiko.cmd`;
 
   it("leaves the start file quoted after cmd /s removed the outer quotes", () => {
-    const { command, args, verbatim } = shellInvocation(file, "win32");
+    const { command, args, verbatim, env } = shellInvocation(file, "win32");
     expect(command).toBe("cmd.exe");
     expect(args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
     expect(verbatim).toBe(true);
-    expect(commandCmdRuns(args)).toBe(`"${file}"`);
+    expect(commandCmdRuns(args)).toBe('"%KEIKO_LAB_WRAPPER%"');
+    expect(env).toEqual({ KEIKO_LAB_WRAPPER: file });
   });
 
   it("would leave the path bare in the single-quoted form, which cmd splits at the first space", () => {
@@ -364,6 +365,7 @@ describe("shellInvocation (#4503)", () => {
       command: "sh",
       args: ["/a b/Start Keiko.command"],
       verbatim: false,
+      env: {},
     });
   });
 });

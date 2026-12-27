@@ -1,8 +1,8 @@
-# Local reproduction of the Linux gate environment (Issue #2699).
+# A Linux machine with the pinned toolchain for work by hand (Issue #2699): an interactive shell, one
+# test file, and the wall-clock pins no hosted run judges.
 #
-# Purpose: run the checks that most often turn our required CI red BEFORE pushing, on the same
-# Linux userland the runners use. Two thirds of our failing CI runs were reproducible locally —
-# each one cost a full ~123 weighted runner-minute cycle to discover.
+# The pull request's CI runs locally in another image, which follows GitHub's Ubuntu runner:
+# docker/gates/ci-runner.Dockerfile, through `npm run ci:local`.
 #
 # Runs as the image's non-root `node` user: nothing here needs root, and a local gate container that
 # writes into a bind-mounted checkout should not do so as uid 0.
@@ -10,7 +10,8 @@
 # What this image is NOT: the D12 measurement environment. That one is its own pinned container
 # (`npm run perf:evidence:regen`), and it is a developer machine rather than CI — the wall-clock
 # budgets are calibrated for linux/arm64 with >=14 logical cores, which no hosted runner offers
-# (ADR-0156 D6). This image runs the deterministic gates; see docs/qa/local-gates.md.
+# (ADR-0156 D6). See docs/qa/local-gates.md.
+#
 # Git is built from the upstream release tarball in its own stage, because the product's lazy-fetch
 # guard needs git 2.45 or newer (the release that honours GIT_NO_LAZY_FETCH, packages/keiko-tools
 # git-worktree-snapshot-node.ts) and Debian bookworm ships 2.39 with no newer build in bookworm or

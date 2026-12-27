@@ -119,7 +119,7 @@ function emitRestamp(
 // The caller's deadline, honoured at the two points where it can still change the outcome: once the
 // `ws:` key is finally held (the wait this bound exists for), and again immediately before the write.
 //
-// `runExclusive` cannot be cancelled, so an abandoned attempt still runs to completion — this only
+// The wait itself is not given the signal, so an abandoned attempt still runs to completion — this only
 // makes sure it runs to a NO-OP. The second check is what carries the guarantee: without it, an
 // attempt that acquired the key after its caller gave up would observe a head and persist it, so a
 // baseline the caller no longer knows about would appear minutes after the request it belonged to.

@@ -59,6 +59,14 @@ export function createBrowserApprovalKey(
   );
 }
 
+/** The identifier of a window authorization, derived from its public key on both sides. */
+export async function windowApprovalId(key: BrowserApprovalPublicKey): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(["window", key.x, key.y]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `bra_${hex.slice(0, 32)}`;
+}
+
 function assertChallengeBinding(
   challenge: BrowserApprovalChallenge,
   binding: BrowserChallengeBinding,

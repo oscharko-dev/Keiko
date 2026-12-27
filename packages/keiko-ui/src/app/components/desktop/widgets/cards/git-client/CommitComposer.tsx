@@ -37,7 +37,7 @@ import {
 import { Icons } from "../../../Icons";
 import { repositoryOfCommitDraftRevision } from "./commitDraftRevision";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { CodeList, MutationOutcome, StatusPill } from "./git-client-ui";
+import { CodeList, GitRetryButton, MutationOutcome, StatusPill } from "./git-client-ui";
 import {
   COMMIT_HEADER_STYLE,
   COMMIT_PANEL_STYLE,
@@ -48,10 +48,10 @@ import {
   FLOW_ROW_STYLE,
   MONO_INLINE_STYLE,
   PREVIEW_STYLE,
-  PRIMARY_BTN,
   SECONDARY_BTN,
   SUBTLE_TEXT_STYLE,
   summaryFieldStyle,
+  WRAPPING_PRIMARY_BTN,
 } from "./git-client-styles";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -100,6 +100,7 @@ interface CommitComposerProps {
   readonly previewDraft: string | null;
   readonly previewRequestRevision?: number | null;
   readonly previewError: string | null;
+  readonly previewBusy?: boolean;
   readonly previewRevision: number;
   readonly layout?: CommitComposerLayout | undefined;
   readonly onPreview: (messageDraft: string) => void;
@@ -445,7 +446,11 @@ function PrimaryCommitAction({
     return (
       <button
         type="button"
-        style={{ ...PRIMARY_BTN, width: "100%", ...disabledStyle(!canOpenBranchDialog) }}
+        style={{
+          ...WRAPPING_PRIMARY_BTN,
+          width: "100%",
+          ...disabledStyle(!canOpenBranchDialog),
+        }}
         disabled={!canOpenBranchDialog}
         aria-describedby={hintId}
         onClick={(event) => onCreateBranch?.(event.currentTarget)}
@@ -458,7 +463,7 @@ function PrimaryCommitAction({
     <button
       type="button"
       style={{
-        ...PRIMARY_BTN,
+        ...WRAPPING_PRIMARY_BTN,
         width: "100%",
         ...disabledStyle(commitDisabled || operation !== undefined),
       }}
@@ -837,10 +842,12 @@ function CommitDraftSuggestionSlot({
 
 function PreviewErrorBlock({
   previewError,
+  busy,
   onRetry,
   t,
 }: {
   readonly previewError: string | null;
+  readonly busy: boolean;
   readonly onRetry: () => void;
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
@@ -861,9 +868,12 @@ function PreviewErrorBlock({
           the debounce effect below only reruns on a message/revision change, none of which a
           plain retry click produces — so Commit could stay disabled indefinitely with no
           recovery action. */}
-      <button type="button" style={{ ...SECONDARY_BTN, alignSelf: "flex-start" }} onClick={onRetry}>
-        {t("commitComposer.preview.retry")}
-      </button>
+      <GitRetryButton
+        label={t("commitComposer.preview.retry")}
+        busy={busy}
+        style={{ alignSelf: "flex-start" }}
+        onRetry={onRetry}
+      />
     </div>
   );
 }
@@ -1060,6 +1070,7 @@ function CommitEditorActions(props: CommitEditorActionsProps): ReactNode {
 interface CommitFeedbackProps {
   readonly state: CommitComposerState;
   readonly previewError: string | null;
+  readonly previewBusy: boolean;
   readonly previewId: string;
   readonly branchName: string | undefined;
   readonly outcome: GitMutationOutcome | null;
@@ -1073,6 +1084,7 @@ function CommitFeedback(props: CommitFeedbackProps): ReactNode {
     <>
       <PreviewErrorBlock
         previewError={props.state.hasStaged ? props.previewError : null}
+        busy={props.previewBusy}
         onRetry={props.onRetryPreview}
         t={props.t}
       />
@@ -1097,7 +1109,6 @@ interface DraftGenerationController {
 
 interface CommitComposerController {
   readonly state: CommitComposerState;
-  readonly previewFresh: boolean;
   readonly summary: string;
   readonly body: string;
   readonly hintId: string;
@@ -1481,7 +1492,6 @@ function useCommitComposerController(
   useCommitPreviewRefresh(props, state);
   return {
     state,
-    previewFresh,
     summary: fields.summary,
     body: fields.body,
     hintId,
@@ -1530,7 +1540,8 @@ function CommitComposerContents({
       />
       <CommitFeedback
         state={controller.state}
-        previewError={controller.previewFresh ? props.previewError : null}
+        previewError={props.previewError}
+        previewBusy={props.previewBusy === true}
         previewId={controller.previewId}
         branchName={props.branchName}
         outcome={props.outcome}

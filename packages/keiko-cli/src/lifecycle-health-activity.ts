@@ -9,6 +9,8 @@ export type LifecycleHealthOutcome =
   | "healthy"
   | "process-exited"
   | "health-timeout"
+  // Windows: the started process lives but reported nothing yet, so it was left to go on starting.
+  | "still-starting"
   | "identity-mismatch"
   | "spawn-refused"
   | "state-dir-unavailable"
@@ -44,6 +46,7 @@ const LIFECYCLE_HEALTH_OPERATION = defineActivityLogOperation({
         "healthy",
         "process-exited",
         "health-timeout",
+        "still-starting",
         "identity-mismatch",
         "spawn-refused",
         "state-dir-unavailable",
@@ -71,6 +74,22 @@ const LIFECYCLE_HEALTH_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+function healthErrorKind(outcome: LifecycleHealthOutcome): ActivityLogErrorKind {
+  switch (outcome) {
+    case "health-timeout":
+    case "still-starting":
+    case "busy":
+      return "timeout";
+    case "identity-mismatch":
+    case "stale-version":
+      return "conflict";
+    case "state-dir-unavailable":
+      return "permission-denied";
+    default:
+      return "unavailable";
+  }
+}
+
 export function emitLifecycleHealth(
   sink: SecurityLogSink | undefined,
   phase: "start" | "tracked",
@@ -79,17 +98,13 @@ export function emitLifecycleHealth(
   signs?: { readonly lifeSigns: number; readonly unreadableSigns: number },
   healthRetries?: number,
 ): void {
-  let errorKind: ActivityLogErrorKind = "unavailable";
-  if (outcome === "health-timeout" || outcome === "busy") errorKind = "timeout";
-  if (outcome === "identity-mismatch" || outcome === "stale-version") errorKind = "conflict";
-  if (outcome === "state-dir-unavailable") errorKind = "permission-denied";
   emitSecurityLogEvent(
     sink,
     activityLogEvent(
       LIFECYCLE_HEALTH_OPERATION,
       {
         level: outcome === "healthy" ? "info" : "warn",
-        ...(outcome === "healthy" ? {} : { errorKind }),
+        ...(outcome === "healthy" ? {} : { errorKind: healthErrorKind(outcome) }),
       },
       {
         phase,
@@ -104,4 +119,56 @@ export function emitLifecycleHealth(
       },
     ),
   );
+}
+
+const LIFECYCLE_STATUS_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "cli.lifecycle.status-projected",
+  category: "diagnostic",
+  owner: "keiko-cli",
+  emitter: "lifecycle-health-activity.emitLifecycleStatus",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["reported", "health-unavailable", "identity-unverified"],
+    },
+    endpointSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["tracked-process", "requested"],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "process-lifecycle",
+  failureClasses: ["process-startup"],
+  proofIds: ["cli.lifecycle.status-projected.endpoint"],
+  releaseImpact: "patch",
+});
+
+interface StatusProjection {
+  readonly outcome: "reported" | "health-unavailable" | "identity-unverified";
+  readonly endpointSource: "tracked-process" | "requested";
+}
+
+export function emitLifecycleStatus(
+  sink: SecurityLogSink | undefined,
+  projection: StatusProjection,
+): void {
+  const { outcome } = projection;
+  const envelope =
+    outcome === "reported"
+      ? { level: "info" as const }
+      : {
+          level: "warn" as const,
+          errorKind:
+            outcome === "identity-unverified" ? ("conflict" as const) : ("unavailable" as const),
+        };
+  emitSecurityLogEvent(sink, activityLogEvent(LIFECYCLE_STATUS_OPERATION, envelope, projection));
 }

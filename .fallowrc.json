@@ -6,6 +6,7 @@
       "**/*.generated.js",
       "**/*.generated.mjs",
       "**/*.generated.css",
+      "packages/keiko-ui/src/app/components/desktop/files/fileTypeColours.module.css",
       "packages/keiko-ui/src/lib/i18n-messages*.ts",
       "packages/keiko-ui/src/**/*-i18n.en.ts",
       "packages/keiko-ui/src/**/*-i18n.de.ts",

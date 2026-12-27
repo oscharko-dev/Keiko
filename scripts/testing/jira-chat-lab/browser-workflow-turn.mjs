@@ -244,7 +244,9 @@ async function configuredWorkflowChat(page, context, chatId, podId, options) {
 
 async function selectWorkflowModel(page, region, context, chat) {
   if (chat.selectedModel === context.modelId) return;
-  await region.getByRole("combobox", { name: /^(?:Models|Modelle)$/u }).click();
+  await region
+    .getByRole("combobox", { name: /^(?:Models$|Modelle$|Chat model: |Chat-Modell: )/u })
+    .click();
   const [response] = await Promise.all([
     page.waitForResponse((candidate) => {
       const url = new URL(candidate.url());

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildVerificationSummary, renderMarkdownSummary, summarizeForAudit } from "./summary.js";
+import { verificationOverallStatus } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { buildAppliedLimits } from "./limits.js";
 import { DEFAULT_VERIFICATION_LIMITS } from "./types.js";
 import type { VerificationReport, VerificationResult, VerificationStatus } from "./types.js";
@@ -31,9 +32,7 @@ function report(results: readonly VerificationResult[]): VerificationReport {
   return {
     workspaceRoot: "/ws",
     results,
-    overallStatus: results.every((r) => r.status === "passed" || r.status === "skipped")
-      ? "passed"
-      : "failed",
+    overallStatus: verificationOverallStatus(results),
     startedAtMs: 0,
     durationMs: 100,
     counts: {
@@ -164,8 +163,25 @@ describe("renderMarkdownSummary", () => {
     expect(md).not.toContain(SECRET);
   });
 
+  it("heads a report with a step left out as not fully checked", () => {
+    const md = renderMarkdownSummary(report([result(), result({ status: "skipped" })]));
+    expect(md).toContain("### Verification: not fully checked");
+  });
+
   it("shows an em dash for a null exit code", () => {
     const md = renderMarkdownSummary(report([result({ status: "cancelled", exitCode: null })]));
     expect(md).toContain("| test | cancelled | — |");
+  });
+});
+
+describe("the Markdown header of a run with a check that did not run", () => {
+  it.each<[readonly VerificationStatus[], string]>([
+    [["passed", "skipped"], "### Verification: not fully checked"],
+    [["passed", "denied"], "### Verification: not run (not verified (denied))"],
+    [["cancelled"], "### Verification: cancelled (cancelled)"],
+    [["skipped"], "### Verification: not fully checked"],
+  ])("%j reads %s", (statuses, header) => {
+    const markdown = renderMarkdownSummary(report(statuses.map((status) => result({ status }))));
+    expect(markdown.split("\n")[0]).toBe(header);
   });
 });

@@ -1,5 +1,7 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "../../hooks/useAskAgainOnSessionReturn";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -52,7 +54,7 @@ import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
-import { FileIcon } from "../shared/projectTree";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { FilePreview } from "./FilePreview";
 import { ViewerDialog } from "../../modals/ViewerDialog";
 import {
@@ -60,6 +62,7 @@ import {
   type FilesNavigationRead,
 } from "@/lib/files-navigation-evidence";
 import { FilesRootBar } from "./FilesRootBar";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { SupportReportButton } from "../../SupportReportButton";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { isGitReadTimeout } from "@/lib/http";
@@ -76,6 +79,12 @@ import {
   type FilesWidgetTranslate,
 } from "./files-widget-i18n";
 import { useWorkspaceWatch } from "./useWorkspaceWatch";
+import {
+  beginGitReadRetry,
+  settleGitReadRetry,
+  type GitReadRetryReport,
+} from "./git-client/git-client-operation-diagnostics";
+import { GitReadRetry } from "./git-client/git-client-ui";
 import { WORKSPACE_FILE_MUTATED_EVENT, workspaceFileMutationDetail } from "./workspace-file-events";
 import selectableTextStyles from "./shared/selectableText.module.css";
 import presentationStyles from "./FilesPresentation.module.css";
@@ -108,7 +117,7 @@ interface FilesWidgetBaseProps {
     activeDirectoryPath?: string | null,
   ) => void;
   // Called when the user opens a different machine path from the root bar. The window host
-  // persists it into cfg.root so the new root survives reload (widgets/index.tsx). When omitted,
+  // persists it into cfg.root so the new root survives reload (widgets/SelectionAwareWorkspaceHosts.tsx). When omitted,
   // the root bar is hidden (the widget is then locked to its configured/fallback root).
   readonly onRootChange?: (root: string) => void;
   readonly onOpenGitDelivery?: ((root: string) => void) | undefined;
@@ -201,6 +210,8 @@ function markedGitPath(path: string, markedPaths: ReadonlySet<string>): boolean 
 interface DirectoryState {
   readonly correlationId?: string | undefined;
   readonly expectedRefusal?: boolean;
+  /** Refused only because the browser has to connect again; read again once it has. */
+  readonly sessionWait?: boolean;
   readonly entries: readonly FilesTreeEntry[];
   readonly truncated: boolean;
   readonly loading: boolean;
@@ -226,6 +237,8 @@ function directoryReadState(
 
 interface GitStatusState {
   readonly timedOut?: boolean;
+  /** A manual Retry is reading again; what failed stays on screen until that read settled. */
+  readonly retrying?: boolean;
   readonly loading: boolean;
   readonly status: GitRepositoryStatusResponse | null;
   readonly error: string | null;
@@ -241,8 +254,14 @@ interface GitDiffState {
 
 interface GitDiffViewerState {
   readonly diff: GitDiffState | null;
-  readonly open: (path: string, gitPath: string) => boolean;
+  readonly open: (path: string, gitPath: string, retried?: GitReadRetryReport) => boolean;
   readonly close: () => void;
+}
+
+// A retry keeps saying what failed, and its button keeps the focus, while it reads again.
+function loadingDiff(current: GitDiffState | null, path: string, retry: boolean): GitDiffState {
+  if (retry && current !== null) return { ...current, loading: true };
+  return { path, loading: true, response: null, error: null };
 }
 
 /** Only the pending read that still owns the viewer may publish its result. */
@@ -264,20 +283,23 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
     return release;
   }, [root, close, release]);
 
-  const open = (path: string, gitPath: string): boolean => {
+  const open = (path: string, gitPath: string, retried?: GitReadRetryReport): boolean => {
     if (root === null) return false;
     release();
     const controller = new AbortController();
-    const correlationId = newClientCorrelationId();
+    // A retry's own id goes with its request, so the server's lines join its attempt.
+    const correlationId = retried?.correlationId ?? newClientCorrelationId();
     pending.current = controller;
-    setDiff({ path, loading: true, response: null, error: null });
+    setDiff((current) => loadingDiff(current, path, retried !== undefined));
 
     const settle = (response: GitRepositoryDiffResponse | null, error: unknown): void => {
       if (pending.current !== controller) {
         reportFilesScopeDecision(correlationId, { decision: "request-superseded" });
+        retried?.superseded();
         return;
       }
       pending.current = null;
+      settleGitReadRetry(retried, response, error);
       // An unavailable answer carries an empty diff, which must not read as "nothing changed".
       const failed = response?.available !== true;
       setDiff({
@@ -307,7 +329,6 @@ function GitDiffFailureNotice({
   readonly state: GitDiffState;
   readonly onRetry: (gitPath: string) => void;
 }): ReactNode {
-  const t = useTranslate();
   const tGit = useFilesWidgetTranslate();
   const { error, retry } = state;
   if (retry === undefined) return null;
@@ -322,9 +343,12 @@ function GitDiffFailureNotice({
         {error === null ? (
           <output>{tGit(retry.timedOut ? "git.diff.timedOut" : "git.diff.unavailable")}</output>
         ) : null}
-        <button type="button" className="files-retry" onClick={() => onRetry(retry.gitPath)}>
-          {t("gitDelivery.action.retry")}
-        </button>
+        <GitReadRetry
+          read="gitDiff"
+          busy={state.loading}
+          className={`files-retry ${presentationStyles.cmpHitTarget}`}
+          onRetry={() => onRetry(retry.gitPath)}
+        />
       </div>
     </>
   );
@@ -384,7 +408,7 @@ function pendingEntryDraftIcon(kind: PendingEntry["kind"], entryDraft: string): 
       </span>
     );
   }
-  return <FileIcon name={entryDraft.length > 0 ? entryDraft : "new-file"} />;
+  return <FileTypeIcon name={entryDraft.length > 0 ? entryDraft : "new-file"} />;
 }
 
 interface ContextMenuState {
@@ -537,6 +561,53 @@ function directoryRefusalMessage(error: unknown, t: FilesWidgetTranslate): strin
   }
 }
 
+function DirectoryFailure({
+  state,
+  indent,
+  onRetry,
+  t,
+}: {
+  readonly state: DirectoryState | undefined;
+  readonly indent: number;
+  readonly onRetry: () => void;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  // The wait for a connected browser is said once for the window (`FilesSessionWait`).
+  if (state === undefined || state.error === null || state.sessionWait === true) return null;
+  return (
+    <div className="files-error" role="alert" style={{ marginLeft: indent }}>
+      <span>{state.error}</span>
+      {state.expectedRefusal === true ? null : (
+        <>
+          <button
+            type="button"
+            className={`files-retry ${presentationStyles.cmpHitTarget}`}
+            onClick={onRetry}
+          >
+            {t("filesWidget.directory.retry")}
+          </button>
+          <SupportReportButton correlationId={state.correlationId} compact />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One calm notice above the tree, however many folders wait for a connected browser. */
+function FilesSessionWait({
+  directories,
+}: {
+  readonly directories: Readonly<Record<string, DirectoryState>>;
+}): ReactNode {
+  if (!Object.values(directories).some((state) => state.sessionWait === true)) return null;
+  return (
+    <div className={presentationStyles.cmpSessionWait}>
+      {/* A folder that is still refused keeps the notice; its next answer takes it away. */}
+      <BrowserSessionWait holds />
+    </div>
+  );
+}
+
 // A viewer is titled with the file's name; its folder stands in the meta line.
 function pathTail(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -636,12 +707,41 @@ function isFailedGitStatus(status: GitStatusState["status"]): boolean {
   return status?.available === false && (status.reason === "git-error" || isGitReadTimeout(status));
 }
 
+function hasFailedStatusRead(state: GitStatusState): boolean {
+  return state.timedOut === true || state.error !== null || isFailedGitStatus(state.status);
+}
+
+// A refresh keeps the last answer on screen, but not a failed one, unless a person asked for the
+// refresh: then the failure and its button stay until the answer is there.
+function startStatusRead(
+  current: GitStatusState,
+  sameRoot: boolean,
+  manual: boolean,
+): GitStatusState {
+  const retrying =
+    sameRoot && (manual || current.retrying === true) && hasFailedStatusRead(current);
+  if (retrying) return { ...current, loading: true, retrying };
+  const status = sameRoot && !isFailedGitStatus(current.status) ? current.status : null;
+  return { loading: true, status, error: null };
+}
+
+// An older read that settles does not end a Retry whose own, later read is still running. The
+// Retry ends with its own answer, whatever was asked for after it.
+function settledStatusRead(
+  current: GitStatusState,
+  retryReadRuns: boolean,
+): Pick<GitStatusState, "loading" | "retrying"> {
+  const retrying = current.retrying === true && retryReadRuns;
+  return { loading: retrying, retrying };
+}
+
 function gitStatusSummary(
   state: GitStatusState,
   t: I18nTranslate,
   tGit: FilesWidgetTranslate,
 ): string | null {
-  if (state.loading && state.status === null) return t("filesWidget.gitStatus.loading");
+  if (state.loading && !state.retrying && state.status === null)
+    return t("filesWidget.gitStatus.loading");
   if (state.timedOut) return tGit("git.status.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
   const status = state.status;
@@ -745,8 +845,9 @@ interface FilesTreeRead {
   readonly response: FilesTreeResponse;
   readonly correlationId: string;
 }
-const filesTreeRequests = new Map<string, Promise<FilesTreeRead>>();
-const gitStatusRequests = new Map<string, Promise<GitRepositoryStatusResponse>>();
+const filesTreeRequests = new Map<string, SharedRead<FilesTreeRead>>();
+const gitStatusRequests = new Map<string, SharedRead<GitRepositoryStatusResponse>>();
+const gitStatusRetryIds = new Map<string, string>();
 
 function reportRootResolution(correlationId: string, replaced: boolean): void {
   reportFilesScopeDecision(correlationId, {
@@ -784,50 +885,100 @@ function claimDirectoryRead(
   };
 }
 
+interface SharedRead<T> {
+  readonly request: Promise<T>;
+  startedThisTurn: boolean;
+  following?: Promise<T> | undefined;
+}
+
+// One read per key runs at a time. Sibling windows that ask in the same turn share it. A caller of
+// a later turn has a later reason to read (a navigation, a change on disk), so it may not take the
+// older answer: all such callers share one read that follows the running one, however that ends.
+function shareRead<T>(
+  slots: Map<string, SharedRead<T>>,
+  key: string,
+  start: () => Promise<T>,
+): Promise<T> {
+  const existing = slots.get(key);
+  if (existing === undefined) return startSharedRead(slots, key, start);
+  if (existing.startedThisTurn) return existing.request;
+  const next = (): Promise<T> => shareRead(slots, key, start);
+  existing.following ??= existing.request.then(next, next);
+  return existing.following;
+}
+
+function startSharedRead<T>(
+  slots: Map<string, SharedRead<T>>,
+  key: string,
+  start: () => Promise<T>,
+): Promise<T> {
+  const slot: SharedRead<T> = {
+    request: start().finally(() => {
+      if (slots.get(key) === slot) slots.delete(key);
+    }),
+    startedThisTurn: true,
+  };
+  slots.set(key, slot);
+  queueMicrotask(() => {
+    slot.startedThisTurn = false;
+  });
+  return slot.request;
+}
+
+// A root that now resolves elsewhere has no use for the reads asked of its old target, and must not
+// wait behind them.
+function dropSharedTreeReads(root: string): void {
+  for (const key of filesTreeRequests.keys()) {
+    if (key.startsWith(`${root}\u0000`)) filesTreeRequests.delete(key);
+  }
+}
+
 function readSharedFilesTree(
   root: string,
   path: string,
   navigation?: FilesNavigationRead,
-  fresh = false,
 ): Promise<FilesTreeRead> {
-  const correlationId = navigation?.correlationId ?? newClientCorrelationId();
-  const key = `${root}\u0000${path}\u0000${fresh ? correlationId : (navigation?.correlationId ?? "")}`;
-  const existing = filesTreeRequests.get(key);
-  if (existing !== undefined) return existing;
-  const request = observeFilesDirectoryRead(
-    (readCorrelation) => fetchFilesTree(root, path, readCorrelation),
-    navigation ?? { correlationId, settle: (): void => undefined },
-  )
-    .then((response): FilesTreeRead => ({ response, correlationId }))
-    .finally(() => {
-      filesTreeRequests.delete(key);
-    });
-  filesTreeRequests.set(key, request);
-  return request;
+  const key = `${root}\u0000${path}\u0000${navigation?.correlationId ?? ""}`;
+  return shareRead(filesTreeRequests, key, () => {
+    const correlationId = navigation?.correlationId ?? newClientCorrelationId();
+    return observeFilesDirectoryRead(
+      (readCorrelation) => fetchFilesTree(root, path, readCorrelation),
+      navigation ?? { correlationId, settle: (): void => undefined },
+    ).then((response): FilesTreeRead => ({ response, correlationId }));
+  });
 }
 
 // The server ends a whole Git read after 60 s (GIT_HTTP_READ_DEADLINE_MS, #4795). Files gives up a
 // little later, so a read the server never answers leaves the shared slot and the next refresh
-// starts a fresh one instead of joining the stalled request.
+// starts a fresh one instead of waiting behind the stalled request.
 const FILES_GIT_STATUS_DEADLINE_MS = 75_000;
 
-function readSharedGitStatus(root: string): Promise<GitRepositoryStatusResponse> {
-  const existing = gitStatusRequests.get(root);
-  if (existing !== undefined) return existing;
+// A manual Retry passes its correlation id, which goes with the request the retry waits for.
+function readSharedGitStatus(
+  root: string,
+  correlationId?: string,
+): Promise<GitRepositoryStatusResponse> {
+  if (correlationId !== undefined) gitStatusRetryIds.set(root, correlationId);
+  return shareRead(gitStatusRequests, root, () => startGitStatusRead(root));
+}
+
+function startGitStatusRead(root: string): Promise<GitRepositoryStatusResponse> {
   const deadline = new AbortController();
+  const correlationId = gitStatusRetryIds.get(root);
+  gitStatusRetryIds.delete(root);
   const timer = setTimeout(() => {
     // Free the slot at once: a request that ignores the abort must not be joined again.
-    if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
+    gitStatusRequests.delete(root);
     deadline.abort(new DOMException("Git status read deadline", "TimeoutError"));
   }, FILES_GIT_STATUS_DEADLINE_MS);
-  const request = fetchGitStatus(root, { includeIgnored: true, signal: deadline.signal }).finally(
-    () => {
-      clearTimeout(timer);
-      if (gitStatusRequests.get(root) === request) gitStatusRequests.delete(root);
-    },
-  );
-  gitStatusRequests.set(root, request);
-  return request;
+  const options = {
+    includeIgnored: true,
+    signal: deadline.signal,
+    ...(correlationId === undefined ? {} : { correlationId }),
+  };
+  return fetchGitStatus(root, options).finally(() => {
+    clearTimeout(timer);
+  });
 }
 
 interface TreeMutationKeyOptions {
@@ -1055,6 +1206,9 @@ export function FilesWidget({
   const treeTooltipPointerRef = useRef({ x: 0, y: 0 });
   const directoryLoadSeqRef = useRef(0);
   const directoryReadOwnersRef = useRef(new Map<string, symbol>());
+  // Each read of a folder is numbered; an answer replaces only one that was asked for earlier.
+  const directoryReadNumberRef = useRef(0);
+  const shownDirectoryReadRef = useRef(new Map<string, number>());
   useEffect(() => {
     const owners = directoryReadOwnersRef.current;
     return (): void => {
@@ -1084,6 +1238,15 @@ export function FilesWidget({
     error: null,
   });
   const gitStatusRootRef = useRef<string | null>(null);
+  const shownStatusReadRef = useRef(0);
+  const latestStatusReadRef = useRef(0);
+  const retryStatusReadRef = useRef(0);
+  useEffect(
+    () => (): void => {
+      gitStatusRootRef.current = null;
+    },
+    [],
+  );
   const [gitStatusRevision, setGitStatusRevision] = useState(0);
   // File-operation state (new file/folder, rename, delete). `pendingEntry` drives the single inline
   // input reused for all three create/rename flows; `menu` is the right-click context menu; `confirm`
@@ -1119,6 +1282,13 @@ export function FilesWidget({
   const invalidateGitStatus = useCallback((): void => {
     setGitStatusRevision((revision) => revision + 1);
   }, []);
+  const noteStatusRefusal = useAskAgainOnSessionReturn(invalidateGitStatus);
+  const statusRetryRef = useRef<GitReadRetryReport | null>(null);
+  const retryGitStatus = useCallback((): void => {
+    statusRetryRef.current?.superseded();
+    statusRetryRef.current = beginGitReadRetry("status-read");
+    invalidateGitStatus();
+  }, [invalidateGitStatus]);
 
   // Ask the host whether `path` may be renamed, moved, or deleted. `true` when no host is attached:
   // absence of an owner of open buffers is not a veto. A host that prompts resolves only after the
@@ -1180,6 +1350,11 @@ export function FilesWidget({
     [clearTreeTooltipTimer],
   );
 
+  const [startingFolderAttempt, setStartingFolderAttempt] = useState(0);
+  const noteStartingFolderRefusal = useAskAgainOnSessionReturn(() => {
+    setStartingFolderAttempt((attempt) => attempt + 1);
+  });
+
   useEffect(() => {
     if (configuredRoot !== null) return;
     let cancelled = false;
@@ -1189,14 +1364,16 @@ export function FilesWidget({
         const first = startingProjectPaths(payload.projects)[0];
         setFallbackRoot(first ?? null);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        noteStartingFolderRefusal(error);
         if (!cancelled) setFallbackRoot(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [configuredRoot]);
+  }, [configuredRoot, noteStartingFolderRefusal, startingFolderAttempt]);
 
+  const refusedForSessionRef = useRef(new Set<string>());
   const resetVisibleFiles = useCallback((): void => {
     setSelectedPath(null);
     closeGitDiff();
@@ -1205,6 +1382,7 @@ export function FilesWidget({
     setDirectories({});
     setDirectoryRenderLimits({});
     directoryAccessOrderRef.current = [];
+    refusedForSessionRef.current.clear();
   }, [closeGitDiff]);
 
   const observeRoot = useCallback(
@@ -1220,6 +1398,7 @@ export function FilesWidget({
       }
       if (changedRoot) {
         directoryLoadSeqRef.current += 1;
+        dropSharedTreeReads(requestRoot);
         resetVisibleFiles();
         visitDirectory(null);
       }
@@ -1282,20 +1461,28 @@ export function FilesWidget({
     },
     [touchDirectoryAccess],
   );
+  const askDirectoriesAgainRef = useRef<() => void>(() => undefined);
+  const noteSessionRefusal = useAskAgainOnSessionReturn(() => {
+    askDirectoriesAgainRef.current();
+  });
   const failDirectoryRead = useCallback(
     (path: string, error: unknown): void => {
+      noteSessionRefusal(error);
+      const sessionWait = isBrowserSessionWait(error);
+      if (sessionWait) refusedForSessionRef.current.add(path);
       const refusal = directoryRefusalMessage(error, tGit);
       patchDirectory(path, {
         error: refusal ?? t("filesWidget.error.unableToReadFolder"),
         expectedRefusal: refusal !== null,
+        sessionWait,
         correlationId: correlationIdOf(error),
       });
     },
-    [patchDirectory, t, tGit],
+    [noteSessionRefusal, patchDirectory, t, tGit],
   );
 
   const loadDirectory = useCallback(
-    async function readDirectory(path: string, fresh = false): Promise<void> {
+    async function readDirectory(path: string): Promise<void> {
       const requestSeq = directoryLoadSeqRef.current;
       const requestRoot = apiRoot;
       const requestResolvedRoot = observedRootRef.current?.resolved;
@@ -1304,22 +1491,22 @@ export function FilesWidget({
         return;
       }
       const owner = claimDirectoryRead(directoryReadOwnersRef.current, path);
-      const isStale = (): boolean =>
-        requestSeq !== directoryLoadSeqRef.current ||
-        requestRoot !== apiRootRef.current ||
-        !owner.isCurrent();
+      const isForeign = (): boolean =>
+        requestSeq !== directoryLoadSeqRef.current || requestRoot !== apiRootRef.current;
+      const readNumber = ++directoryReadNumberRef.current;
+      // Another root's answer, or one asked for before the answer that is shown, is dropped.
+      const isOvertaken = (answered: string): boolean =>
+        isForeign() ||
+        readNumber < (shownDirectoryReadRef.current.get(path) ?? 0) ||
+        readRootSuperseded(requestResolvedRoot, observedRootRef.current?.resolved, answered);
       patchDirectory(path, { loading: true });
       try {
         const { response, correlationId } = await readSharedFilesTree(
           apiRoot,
           path,
           takeNavigationRead(path),
-          fresh,
         );
-        if (
-          isStale() ||
-          readRootSuperseded(requestResolvedRoot, observedRootRef.current?.resolved, response.root)
-        ) {
+        if (isOvertaken(response.root)) {
           reportFilesScopeDecision(correlationId, {
             decision: "request-superseded",
             mutationSurface: "files",
@@ -1328,13 +1515,16 @@ export function FilesWidget({
         }
         if (
           !observeDirectoryRoot(path, requestRoot, response.root, correlationId, (): void => {
-            void readDirectory("", true);
+            void readDirectory("");
           })
         )
           return;
+        shownDirectoryReadRef.current.set(path, readNumber);
         publishDirectoryRead(path, response);
       } catch (error: unknown) {
-        if (isStale()) return;
+        if (isForeign() || !owner.isCurrent()) return;
+        // An older listing that answers later must not replace this newer failure.
+        shownDirectoryReadRef.current.set(path, readNumber);
         failDirectoryRead(path, error);
       } finally {
         owner.release();
@@ -1349,6 +1539,14 @@ export function FilesWidget({
       failDirectoryRead,
     ],
   );
+
+  useEffect(() => {
+    askDirectoriesAgainRef.current = (): void => {
+      const refused = [...refusedForSessionRef.current];
+      refusedForSessionRef.current.clear();
+      for (const path of refused) void loadDirectory(path);
+    };
+  }, [loadDirectory]);
 
   useEffect(() => {
     const observed = observedRootRef.current;
@@ -1381,44 +1579,43 @@ export function FilesWidget({
       setGitStatusState({ loading: false, status: null, error: null });
       return;
     }
-    const previousRoot = gitStatusRootRef.current;
-    gitStatusRootRef.current = gitStatusTargetRoot;
-    let cancelled = false;
-    setGitStatusState((current) => ({
-      loading: true,
-      // A refresh keeps the last answer on screen, but never a failed one: that would show
-      // "unavailable" while Keiko is reading again.
-      status:
-        previousRoot === gitStatusTargetRoot && !isFailedGitStatus(current.status)
-          ? current.status
-          : null,
-      error: null,
-    }));
-    void readSharedGitStatus(gitStatusTargetRoot)
+    const root = gitStatusTargetRoot;
+    const sameRoot = gitStatusRootRef.current === root;
+    gitStatusRootRef.current = root;
+    const retried = statusRetryRef.current;
+    statusRetryRef.current = null;
+    setGitStatusState((current) => startStatusRead(current, sameRoot, retried !== null));
+    const readNumber = ++latestStatusReadRef.current;
+    if (retried !== null) retryStatusReadRef.current = readNumber;
+    // Any answer newer than the one shown is shown, so constant changes still update the line.
+    void readSharedGitStatus(root, retried?.correlationId)
       .then((status) => {
-        if (!cancelled) {
-          setGitStatusState({
-            loading: false,
-            status,
-            error: null,
-            timedOut: isGitReadTimeout(status),
-          });
+        if (gitStatusRootRef.current !== root || readNumber < shownStatusReadRef.current) {
+          retried?.superseded();
+          return;
         }
+        shownStatusReadRef.current = readNumber;
+        settleGitReadRetry(retried, isFailedGitStatus(status) ? status : {});
+        setGitStatusState((current) => ({
+          ...settledStatusRead(current, readNumber < retryStatusReadRef.current),
+          status,
+          error: null,
+          timedOut: isGitReadTimeout(status),
+        }));
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          setGitStatusState({
-            loading: false,
-            status: null,
-            timedOut: isGitReadTimeout(error),
-            error: errorMessage(error, t),
-          });
-        }
+        retried?.failed(error);
+        if (gitStatusRootRef.current !== root || readNumber < shownStatusReadRef.current) return;
+        noteStatusRefusal(error);
+        shownStatusReadRef.current = readNumber;
+        setGitStatusState((current) => ({
+          ...settledStatusRead(current, readNumber < retryStatusReadRef.current),
+          status: null,
+          timedOut: isGitReadTimeout(error),
+          error: errorMessage(error, t),
+        }));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [gitStatusRevision, gitStatusTargetRoot, t]);
+  }, [gitStatusRevision, gitStatusTargetRoot, noteStatusRefusal, t]);
 
   useEffect(() => {
     const onFocus = (): void => invalidateGitStatus();
@@ -2119,7 +2316,7 @@ export function FilesWidget({
       <div className="tr-row-wrap" key={entry.path}>
         <div className="tr-dir-line" style={{ paddingLeft: treeIndent(depth) }}>
           <button
-            className="tr-caret-btn"
+            className={`tr-caret-btn ${presentationStyles.cmpHitTarget}`}
             type="button"
             tabIndex={-1}
             disabled={!entry.readable}
@@ -2277,13 +2474,7 @@ export function FilesWidget({
         <span className="tr-caret tr-caret-ghost" aria-hidden="true">
           <ChevronRIcon size={11} />
         </span>
-        {visibility.muted ? (
-          <span className={`fi-fallback ${presentationStyles.cmpIcon}`}>
-            <FileGlyphIcon size={14} />
-          </span>
-        ) : (
-          <FileIcon name={entry.name} />
-        )}
+        <FileTypeIcon name={entry.name} quiet={visibility.muted} />
         <span className={`tr-name ${presentationStyles.cmpName}`} id={nameId}>
           {entry.name}
         </span>
@@ -2319,7 +2510,7 @@ export function FilesWidget({
         ) : null}
         {change !== undefined && entry.readable ? (
           <button
-            className="tr-git-diff"
+            className={`tr-git-diff ${presentationStyles.cmpHitTarget}`}
             type="button"
             onClick={(event) => {
               event.stopPropagation();
@@ -2355,7 +2546,7 @@ export function FilesWidget({
           <FolderIcon size={14} />
         </span>
       ) : (
-        <FileIcon name={entryDraft.length > 0 ? entryDraft : entry.name} />
+        <FileTypeIcon name={entryDraft.length > 0 ? entryDraft : entry.name} />
       );
       return renderInlineEditor(
         depth,
@@ -2406,19 +2597,12 @@ export function FilesWidget({
               : t("filesWidget.directory.noProjectAvailable")}
           </output>
         ) : null}
-        {state?.error !== null && state?.error !== undefined ? (
-          <div className="files-error" role="alert" style={{ marginLeft: treeIndent(depth) }}>
-            <span>{state.error}</span>
-            {state.expectedRefusal === true ? null : (
-              <>
-                <button type="button" className="files-retry" onClick={() => retryDirectory(path)}>
-                  {t("filesWidget.directory.retry")}
-                </button>
-                <SupportReportButton correlationId={state.correlationId} compact />
-              </>
-            )}
-          </div>
-        ) : null}
+        <DirectoryFailure
+          state={state}
+          indent={treeIndent(depth)}
+          onRetry={() => retryDirectory(path)}
+          t={t}
+        />
         {/* Truncation notice sits ABOVE the rows so it is visible as soon as the folder opens
           (audit C353 — below 1000 rows it sat ~24,000px outside the viewport). The count comes
           from the response instead of a hardcoded "1000": the server also truncates early when
@@ -2544,14 +2728,14 @@ export function FilesWidget({
         onClose={closeGitDiff}
         testId="files-diff-viewer"
       >
-        {state.loading ? (
+        {state.loading && state.retry === undefined ? (
           <output className="fpv-state" style={NATIVE_BLOCK_STYLE}>
             {t("filesWidget.diff.loading")}
           </output>
         ) : null}
         <GitDiffFailureNotice
           state={state}
-          onRetry={(gitPath) => openGitDiff(state.path, gitPath)}
+          onRetry={(gitPath) => openGitDiff(state.path, gitPath, beginGitReadRetry("diff-read"))}
         />
         {state.response?.truncated === true ? (
           <div className="fpv-banner">
@@ -2617,7 +2801,7 @@ export function FilesWidget({
     return (
       <>
         <button
-          className="files-refresh"
+          className={`files-refresh ${presentationStyles.cmpTool}`}
           type="button"
           onClick={() => startNewEntry("new-file", currentDirectoryPath)}
           title={t("filesWidget.newFile")}
@@ -2626,7 +2810,7 @@ export function FilesWidget({
           <FileGlyphIcon size={13} />
         </button>
         <button
-          className="files-refresh"
+          className={`files-refresh ${presentationStyles.cmpTool}`}
           type="button"
           onClick={() => startNewEntry("new-folder", currentDirectoryPath)}
           title={t("filesWidget.newFolder")}
@@ -2656,7 +2840,7 @@ export function FilesWidget({
     >
       {renderMutationButtons()}
       <button
-        className="files-refresh"
+        className={`files-refresh ${presentationStyles.cmpTool}`}
         type="button"
         onClick={refreshCurrentDirectory}
         title={t("filesWidget.refresh")}
@@ -2678,7 +2862,7 @@ export function FilesWidget({
         data-state={state}
         aria-hidden={gitSummary === null ? true : undefined}
         style={{
-          height: 33,
+          minHeight: 33,
           flexShrink: 0,
           visibility: gitSummary === null ? "hidden" : undefined,
         }}
@@ -2695,14 +2879,17 @@ export function FilesWidget({
         >
           {gitSummary ?? "\u00a0"}
         </span>
-        {gitStatusState.timedOut ? (
-          <button type="button" className="files-retry" onClick={invalidateGitStatus}>
-            {t("gitDelivery.action.retry")}
-          </button>
+        {hasFailedStatusRead(gitStatusState) ? (
+          <GitReadRetry
+            read="gitStatus"
+            busy={gitStatusState.loading}
+            className={`files-retry ${presentationStyles.cmpHitTarget}`}
+            onRetry={retryGitStatus}
+          />
         ) : null}
         {canOpenGitDelivery ? (
           <button
-            className="files-root-up"
+            className={`files-root-up ${presentationStyles.cmpHitTarget}`}
             style={{ width: 24, height: 24, marginLeft: "auto" }}
             type="button"
             onClick={() => onOpenGitDelivery?.(gitDeliveryRoot)}
@@ -2946,6 +3133,7 @@ export function FilesWidget({
           {t("filesWidget.tree.unreadableLinkReason")}
         </span>
       ) : null}
+      <FilesSessionWait directories={directories} />
       {renderRootTree()}
       {renderContextMenu()}
       {renderDeleteDialog()}

@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import {
@@ -24,9 +24,11 @@ describe("BFF route authority", () => {
     { method: "GET", path: "/api/files/tree", status: 200 },
     { method: "POST", path: "/api/files/create", status: 201 },
     { method: "GET", path: "/api/chats", status: 200 },
+    // A send refused here stored nothing, and says so: the window keeps the text (lab find D6).
+    { method: "POST", path: "/api/desktop/chat", status: 400, refusedAtTheDoor: true },
   ])(
     "requires a paired browser before dispatching $method $path",
-    async ({ method, path, status }) => {
+    async ({ method, path, status, refusedAtTheDoor }) => {
       const { channel, cookie } = createPairedBrowserFixture();
       const activityLog = createBufferedServerLogSink();
       const handlerDeps: UiHandlerDeps = {
@@ -71,7 +73,11 @@ describe("BFF route authority", () => {
         const request = { method, ...(body === undefined ? {} : { body }) };
         const refused = await fetch(url, { ...request, headers });
         expect(refused.status).toBe(401);
-        expect(await refused.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+        const answer: unknown = await refused.json();
+        expect(answer).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+        expect((answer as { preBodySessionDenied?: true }).preBodySessionDenied).toBe(
+          refusedAtTheDoor,
+        );
         const refusal = activityLog.events.find(
           (event) => event.op === "bff.route-authority.refused",
         );
@@ -97,7 +103,7 @@ describe("BFF route authority", () => {
         });
         expect(paired.status).toBe(status);
         await paired.arrayBuffer();
-        if (method === "POST") expect((await stat(entry)).isFile()).toBe(true);
+        if (path === "/api/files/create") expect((await stat(entry)).isFile()).toBe(true);
       } finally {
         await closeUiTestServer(server);
         await rm(root, { recursive: true, force: true });
@@ -146,5 +152,26 @@ describe("BFF route authority", () => {
         extra: { routeTemplate: pattern, reason, completeness: "complete", loss: "none" },
       }),
     );
+  });
+});
+
+describe("what restarts an open window's quiet time (ADR-0141 D5)", () => {
+  it.each([
+    { headers: {}, uses: 0 },
+    { headers: { "x-keiko-person-action": "1" }, uses: 1 },
+  ])("counts $uses use for an admitted write with these headers", ({ headers, uses }) => {
+    const { channel, cookie } = createPairedBrowserFixture();
+    const noteUse = vi.fn();
+    const req = new IncomingMessage(new Socket());
+    req.method = "POST";
+    req.headers = { cookie, ...headers };
+    const deps = {
+      codingAppSessionChannel: { ...channel, browserApproval: { noteUse } as never },
+      activityLog: createBufferedServerLogSink(),
+    };
+    expect(checkBffRouteAuthority(deps, req, { authority: "human", pattern: "/api/test" })).toBe(
+      true,
+    );
+    expect(noteUse).toHaveBeenCalledTimes(uses);
   });
 });

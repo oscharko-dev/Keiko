@@ -9,7 +9,7 @@
  *    target set.
  * 2. The publish set is EXACTLY four assets — three target ZIPs plus the Windows setup companion.
  *    Stray loose binaries inside artifacts are never published.
- * 3. SHA-256 checksums for all four assets are computed locally and embedded in the release body.
+ * 3. SHA-256 checksums for all four assets are computed locally. Betas list them in the body.
  * 4. On a darwin host BOTH macOS bundles (arm64 and x64) are verified the way Gatekeeper judges
  *    them before anything is published: `codesign --verify --deep --strict` must pass for each,
  *    and the historical "code has no resources but signature indicates they must be present"
@@ -29,9 +29,8 @@
  * `v<version>` as an ordinary release carrying the Latest badge, instead of a beta prerelease.
  * Every check above applies unchanged — same lane, same artifacts, same seal verification, same
  * atomic tag binding, same draft-first flow; what differs is the tag, the Latest/prerelease flag,
- * and notes that state the unsigned evaluation status to a customer rather than to a tester. This
- * is the release owner's scope decision for Keiko's first public download release, bounded by
- * ADR-0121 D1 (the reviewed release-impact entry records the `evaluation` signing status).
+ * and the body, which is the stable changelog entry alone. The manifest records provenance and
+ * the reviewed release-impact entry records the `evaluation` signing status (ADR-0121).
  *
  * This script still owns only the GitHub Release surface; `release:publish` owns npm. Running it
  * with `--public-release` is what puts the downloads on the tag that `release:publish` then
@@ -68,9 +67,9 @@ import {
 // release.yml owns the required-check list and check:release-required-workflows validates it —
 // this reader is the existing accessor, so the local lane cannot drift from the workflow.
 import { envValue, releaseRequiredChecks } from "./check-release-required-workflow-names.mjs";
-// The governed release notes have ONE producer. A public release must carry them as well as the
-// install instructions; rendering a second set here would let the two drift (Codex finding on
-// #3054).
+// The text of a release has ONE source, the version's CHANGELOG.md entry, and the catalog's notes
+// stay the gate on it; a second producer here would let the two lanes drift (#3054, #4871).
+import { changelogEntryForRelease } from "./lib/changelog-release.mjs";
 import { renderReleaseImpactNotesFromRoot } from "./release-impact-notes.mjs";
 
 const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
@@ -91,6 +90,8 @@ const PUBLISH_ASSETS = [
 const MACOS_SEALED_ASSETS = PUBLISH_ASSETS.filter((asset) =>
   asset.file.startsWith("keiko-macos-"),
 ).map((asset) => asset.file);
+const EVALUATION_SIGNING_NOTE =
+  "- This unsigned evaluation build requires first-launch approval on macOS and may show a SmartScreen warning on Windows.";
 const DAMAGED_SIGNATURE_TEXT = "code has no resources but signature indicates they must be present";
 const POLL_INTERVAL_MS = 30_000;
 const MAX_WAIT_MS = 60 * 60 * 1000;
@@ -491,7 +492,7 @@ function assertRunMatchesRelease(commitSha, version, tag, publicRelease) {
  */
 function assertStagingJobsSucceeded(runId) {
   const { jobs } = ghJson(["run", "view", runId, "--json", "jobs"]);
-  const staging = jobs.filter((job) => job.name.startsWith("Stage portable asset"));
+  const staging = jobs.filter((job) => job.name.startsWith("Stage and smoke portable asset"));
   if (staging.length !== 3) {
     fail(`expected 3 staging jobs, found ${String(staging.length)} — refusing to publish.`);
   }
@@ -499,10 +500,15 @@ function assertStagingJobsSucceeded(runId) {
   if (failed.length > 0) {
     fail(`staging jobs failed: ${failed.map((job) => job.name).join(", ")}`);
   }
-  // The secure-read adversarial harness runs beside staging, not inside it (#4931), so a staged
-  // target no longer implies that its harness passed: each target's harness must succeed too.
+  // The macOS stages run the secure-read adversarial harness themselves. Windows runs it beside its
+  // stage (#4931), so that harness job must succeed too.
   const harness = jobs.filter((job) => job.name.startsWith("Secure-read adversarial harness"));
-  if (harness.length !== 3 || harness.some((job) => job.conclusion !== "success")) {
+  if (harness.length !== 1) {
+    fail(
+      `expected 1 secure-read harness job, found ${String(harness.length)} — refusing to publish.`,
+    );
+  }
+  if (harness.some((job) => job.conclusion !== "success")) {
     fail("the secure-read adversarial harness did not pass on every target — refusing to publish.");
   }
 }
@@ -626,27 +632,7 @@ function verifyMacosAssetSeal(publishDir, file) {
   log(`${file} bundle seal verified (codesign --verify --deep --strict).`);
 }
 
-/**
- * The heading and status paragraph. Both modes publish the SAME artifacts from the SAME evaluation
- * lane and state the same waived signing honestly; they differ in what the release claims to be.
- * ADR-0121 D1 bounds the public form: the reviewed release-impact entry records the `evaluation`
- * signing status, and these notes state it with the first-launch steps it implies.
- */
-function releaseHeading(input) {
-  if (input.publicRelease) {
-    return [
-      `# Keiko ${input.version}`,
-      "",
-      "Keiko's first public download release. Pick your platform below, unzip, and start it —",
-      "Node.js and the OpenCode sidecar are already inside; nothing else has to be installed.",
-      "",
-      "**Unsigned evaluation build (ADR-0121 D1, ADR-0163 D9).** The bundles are sealed, so macOS",
-      "will not report a damaged app, but they carry no Apple Developer ID, no notarization and no",
-      "Windows trusted publisher yet. That is why the first launch needs the one extra confirmation",
-      "described below. Every integrity digest, containment and provenance check stays enforced.",
-      "",
-    ];
-  }
+function evaluationBetaHeading(input) {
   return [
     `# Keiko ${input.version} — evaluation prerelease ${input.tag}`,
     "",
@@ -657,27 +643,33 @@ function releaseHeading(input) {
   ];
 }
 
-/**
- * The reviewed catalog bullets for this version. A public release is the customer's only view of
- * what changed, so it carries both: the install instructions this lane owns, and the governed
- * notes `release:publish` would otherwise have written. A beta never carried them and still
- * does not.
- */
-function catalogNotesSection(input) {
-  if (!input.publicRelease) return [];
+// The catalog must still render before the stable changelog entry can be published.
+function publicReleaseText(section) {
   const rendered = renderReleaseImpactNotesFromRoot(repoRoot, { tag: "latest" });
   if (!rendered.ok || rendered.notes.trim() === "") {
     fail(
       `the governed release notes for this version could not be rendered: ${(rendered.failures ?? []).join("; ")}`,
     );
   }
-  return ["## What changed", "", rendered.notes.trim(), ""];
+  // ADR-0121 requires the stable evaluation release notes to disclose its signing status.
+  if (!section.split("\n").includes(EVALUATION_SIGNING_NOTE)) {
+    fail(
+      `add this disclosure to the version's CHANGELOG.md entry before publishing an evaluation build:\n${EVALUATION_SIGNING_NOTE}`,
+    );
+  }
+  return section;
 }
 
 export function releaseBody(input) {
+  const text = changelogEntryForRelease(input.changelog, input.version);
+  if (!text.ok) fail(text.failure);
+  if (input.publicRelease) return publicReleaseText(text.section);
   return [
-    ...releaseHeading(input),
-    ...catalogNotesSection(input),
+    ...evaluationBetaHeading(input),
+    "## What changed",
+    "",
+    text.section,
+    "",
     "## Install on macOS",
     "",
     "1. Download and unzip; double-click `Keiko.app` inside the extracted folder (moving it to",
@@ -766,9 +758,10 @@ function assertTagRefStillAtBuiltCommit(tag, commitSha) {
   }
 }
 
-function publishDraftRelease(tag, commitSha) {
+function publishDraftRelease(tag, commitSha, body) {
   assertTagRefStillAtBuiltCommit(tag, commitSha);
-  gh(["release", "edit", tag, "--draft=false"]);
+  const notes = body === undefined ? [] : ["--notes", body];
+  gh(["release", "edit", tag, "--draft=false", ...notes]);
   log(`published ${tag}.`);
 }
 
@@ -1034,9 +1027,17 @@ function assertReleaseOwnerApproved(repository) {
   }
   if (result.status !== 0) {
     fail(
-      `the release-owner approval for this version did not verify; refusing to publish it as the latest release.\n${String(result.stdout ?? "")}${String(result.stderr ?? "")}`,
+      `the release-owner approval for this version did not verify, or check:release-impact failed as below; refusing to publish it as the latest release.\n${String(result.stdout ?? "")}${String(result.stderr ?? "")}`,
     );
   }
+  printSearchNotice(result.stdout);
+}
+
+// The preflight's output is captured, so a passing run would otherwise drop the search notice.
+function printSearchNotice(output) {
+  const lines = String(output ?? "").split("\n");
+  for (const line of lines.filter((entry) => entry.includes("search-quality: NOTICE")))
+    console.log(line);
 }
 
 /**
@@ -1217,6 +1218,15 @@ function evaluationManifestFor(input) {
   });
 }
 
+function builtChangelog(commitSha) {
+  return gh([
+    "api",
+    `repos/{owner}/{repo}/contents/CHANGELOG.md?ref=${commitSha}`,
+    "-H",
+    "Accept: application/vnd.github.raw+json",
+  ]);
+}
+
 function runPublishSteps(input) {
   const { workDir, publishDir, options, repository, tag, runId, view, hasPendingDraft } = input;
   const digests = publishedAssetDigests(publishDir);
@@ -1226,6 +1236,7 @@ function runPublishSteps(input) {
     tag,
     repository,
     checksums: checksumLines(digests),
+    changelog: builtChangelog(view.headSha),
     sealVerification: verifyMacosSeal(publishDir, options.publicRelease),
     commitSha: view.headSha,
     runId,
@@ -1258,7 +1269,7 @@ function runPublishSteps(input) {
     }),
   });
   markPreviousSuperseded(previousTag, tag, repository);
-  publishDraftRelease(tag, view.headSha);
+  publishDraftRelease(tag, view.headSha, options.publicRelease ? body : undefined);
   log(
     `DONE - ${tag} is live with 4 verified assets${options.publicRelease ? " and is the latest release" : ""}.`,
   );

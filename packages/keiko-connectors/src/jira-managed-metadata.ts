@@ -129,6 +129,8 @@ function projectDirectoryEntry(value: unknown): JiraProjectDirectoryEntry | unde
   return { id: raw.id, key: raw.key, name: raw.name };
 }
 
+const JIRA_PROJECT_DIRECTORY_MAX = 5_000;
+
 /** Jira Data Center's native project directory is unpaginated. */
 export function jiraProjectDirectory(
   items: readonly unknown[] | undefined,
@@ -136,8 +138,13 @@ export function jiraProjectDirectory(
   | { readonly ok: true; readonly projects: readonly JiraProjectDirectoryEntry[] }
   | { readonly ok: false; readonly reason: "malformed-payload" | "bounds-exceeded" } {
   if (items === undefined) return { ok: false, reason: "malformed-payload" };
-  if (items.length > 1000) return { ok: false, reason: "bounds-exceeded" };
-  const projects = projectJiraCollection(items, 1000, projectDirectoryEntry, "id");
+  if (items.length > JIRA_PROJECT_DIRECTORY_MAX) return { ok: false, reason: "bounds-exceeded" };
+  const projects = projectJiraCollection(
+    items,
+    JIRA_PROJECT_DIRECTORY_MAX,
+    projectDirectoryEntry,
+    "id",
+  );
   if (projects === undefined) return { ok: false, reason: "malformed-payload" };
   projects.sort((left, right) => left.key.localeCompare(right.key, "en"));
   return { ok: true, projects };

@@ -12,7 +12,12 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
-import { readOwnerPrivateFile } from "./ownerPrivateStateFile.js";
+import {
+  OWNER_CHECK_GAPS,
+  ModelMemoryFileUnread,
+  readModelMemoryFile,
+  type OwnerCheckGap,
+} from "./ownerPrivateStateFile.js";
 import { savePrivateJson } from "./private-json.js";
 
 /**
@@ -98,7 +103,8 @@ export type ActivationRemovalReason = Extract<
   "deactivated" | "invalidated" | "configuration-changed"
 >;
 
-const ACTIVATION_CHANGES = ["restored", "discarded", "saved"] as const;
+// `kept`: the record could not be read just now, so it stays as it is and is read again later.
+const ACTIVATION_CHANGES = ["restored", "discarded", "saved", "kept"] as const;
 
 const MODEL_ACTIVATION_PERSISTENCE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -121,6 +127,13 @@ const MODEL_ACTIVATION_PERSISTENCE_OPERATION = defineActivityLogOperation({
       values: ACTIVATION_DISCARD_REASONS,
     },
     count: { type: "integer", dataClass: "count", required: true },
+    // Only when the record was read although the owner check of Windows had no answer.
+    ownerCheck: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: OWNER_CHECK_GAPS,
+    },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -151,7 +164,10 @@ export interface RestoredActivation {
 }
 
 export interface ModelActivationMemory {
-  /** Reads the record once at start and returns the activations whose binding still holds. */
+  /**
+   * Reads the record at start and returns the activations whose binding still holds. While the
+   * record is `unread`, a later call reads it again.
+   */
   readonly restore: (
     providers: readonly ModelProviderConfig[],
     correlationId: string,
@@ -166,6 +182,13 @@ export interface ModelActivationMemory {
     /** `withheld` records removals only: nothing new is written (a change that failed midway). */
     additions?: "allowed" | "withheld",
   ) => void;
+  /** Whether the record could not be read yet; it is then on disk, unchanged and unused. */
+  readonly unread: () => boolean;
+  /**
+   * This process proved or was told that a model is not activated. While the record is `unread`,
+   * its entry of that model no longer counts, so a later read never brings the model back.
+   */
+  readonly forget: (modelId: string, reason: ActivationRemovalReason) => void;
   /**
    * Whether the durable record equals the activated set the last `sync` was given. False after a
    * write that failed: the old record may still hold a model a person took out of use, and the
@@ -302,6 +325,11 @@ interface StoredFileOutcome {
   readonly kind: "file";
   readonly file: StoredFile;
 }
+interface ReadRecord {
+  /** Absent when the file could not be read just now: nothing is known about the record. */
+  readonly outcome?: ReadOutcome | undefined;
+  readonly ownerCheck?: OwnerCheckGap | undefined;
+}
 
 /** The stored entry count as the file declares it, never capped: a discard reports what it lost. */
 function entryCountOf(record: Record<string, unknown>): number {
@@ -397,6 +425,9 @@ class FileModelActivationMemory implements ModelActivationMemory {
   private rewritePending = false;
   /** The pending rewrite only drops entries the reader skipped: a failed write never withdraws. */
   private droppedOnly = false;
+  private recordUnread = false;
+  /** Models this process found not activated while the record was unread, by digest. */
+  private readonly forgotten = new Map<string, ActivationRemovalReason>();
   private readonly installation: string;
 
   public constructor(private readonly options: ModelActivationMemoryOptions) {
@@ -407,7 +438,9 @@ class FileModelActivationMemory implements ModelActivationMemory {
     providers: readonly ModelProviderConfig[],
     correlationId: string,
   ): readonly RestoredActivation[] {
-    const outcome = this.read(correlationId);
+    const { outcome, ownerCheck } = this.read(correlationId);
+    if (outcome === undefined) return [];
+    this.recordUnread = false;
     const { counts, restored } = this.classify(outcome, providers);
     const entries = new Map(restored.map(({ entry }) => [entry.modelDigest, entry]));
     this.durable = entries;
@@ -423,8 +456,10 @@ class FileModelActivationMemory implements ModelActivationMemory {
       ]),
     );
     this.commitBindings();
-    this.logChange("restored", undefined, restored.length, correlationId);
-    for (const [reason, count] of counts) this.logChange("discarded", reason, count, correlationId);
+    this.forgotten.clear();
+    this.logChange("restored", undefined, restored.length, correlationId, ownerCheck);
+    for (const [reason, count] of counts)
+      this.logChange("discarded", reason, count, correlationId, ownerCheck);
     // A record every entry of which was restored is already what the file should hold: rewriting it
     // is redundant, and a failed redundant write must never withdraw a valid record.
     // A missing file writes nothing; every other discard, even one of zero entries, rewrites.
@@ -444,6 +479,15 @@ class FileModelActivationMemory implements ModelActivationMemory {
       modelId: provider.modelId,
       activatedAt: entry.activatedAt,
     }));
+  }
+
+  public unread(): boolean {
+    return this.recordUnread;
+  }
+
+  public forget(modelId: string, reason: ActivationRemovalReason): void {
+    if (this.recordUnread)
+      this.forgotten.set(modelDigest(this.options.installationId, modelId), reason);
   }
 
   public recorded(): boolean {
@@ -487,6 +531,8 @@ class FileModelActivationMemory implements ModelActivationMemory {
     this.reportCapacity(overflow, correlationId);
     const removed = this.removalsByReason(next, reason, removalReasons);
     const removedCount = [...removed.values()].reduce((sum, count) => sum + count, 0);
+    // Still unread, the record is given up only for a change that must reach the disk.
+    if (this.recordUnread && this.forgotten.size > 0) this.rewritePending = true;
     const stale = this.rewritePending;
     if (saved === 0 && removedCount === 0 && !stale) {
       // Nothing to write, but a rebind to an identical stored value is still worth remembering.
@@ -500,8 +546,17 @@ class FileModelActivationMemory implements ModelActivationMemory {
       this.unrecorded = false;
       this.rewritePending = false;
       this.droppedOnly = false;
+      this.giveUpUnread(correlationId);
       this.logWritten(removed, saved, correlationId);
     } else this.afterFailedWrite(next, removed, saved, correlationId);
+  }
+
+  /** The record was replaced without ever being read: how many entries it held is not known. */
+  private giveUpUnread(correlationId: string): void {
+    if (!this.recordUnread) return;
+    this.recordUnread = false;
+    this.forgotten.clear();
+    this.logChange("discarded", "unreadable", 0, correlationId, undefined, "unknown");
   }
 
   /** Reports what the bound refused, on every path, once per distinct count of this instance. */
@@ -673,6 +728,7 @@ class FileModelActivationMemory implements ModelActivationMemory {
     this.unrecorded = false;
     this.rewritePending = false;
     this.droppedOnly = false;
+    this.giveUpUnread(correlationId);
     this.logRemovals(removed, correlationId);
     if (next.size > 0 && this.write(next, correlationId)) {
       this.durable = new Map(next);
@@ -729,6 +785,8 @@ class FileModelActivationMemory implements ModelActivationMemory {
       (candidate) =>
         modelDigest(this.options.installationId, candidate.modelId) === entry.modelDigest,
     );
+    const forgotten = this.forgotten.get(entry.modelDigest);
+    if (forgotten !== undefined) return { reason: forgotten };
     if (provider === undefined) return { reason: "configuration-changed" };
     if (configurationDigest(provider) !== entry.configurationDigest)
       return { reason: "configuration-changed" };
@@ -737,16 +795,33 @@ class FileModelActivationMemory implements ModelActivationMemory {
     return { provider };
   }
 
-  private read(correlationId: string): ReadOutcome {
-    if (!existsSync(this.options.path)) return { kind: "none" };
+  private read(correlationId: string): ReadRecord {
+    if (!existsSync(this.options.path)) return { outcome: { kind: "none" } };
+    let ownerCheck: OwnerCheckGap | undefined;
     try {
-      const raw = readOwnerPrivateFile(this.options.path, MAX_FILE_BYTES);
-      if (raw === undefined) return { kind: "none" };
-      return parseFile(raw, this.installation);
+      const record = readModelMemoryFile(
+        this.options.path,
+        MAX_FILE_BYTES,
+        this.recordUnread ? "request" : "start",
+      );
+      if (record === undefined) return { outcome: { kind: "none" } };
+      ownerCheck = record.ownerCheck;
+      return { outcome: parseFile(record.bytes, this.installation), ownerCheck };
     } catch (error) {
+      if (error instanceof ModelMemoryFileUnread) return this.keepUnread(error, correlationId);
       reportActivationFailure(this.options, "gateway.activation.restore", error, correlationId);
-      return { kind: "unreadable", entries: 0 };
+      return { outcome: { kind: "unreadable", entries: 0 }, ownerCheck };
     }
+  }
+
+  /** Reported once per process: every later change tries the read again. */
+  private keepUnread(error: ModelMemoryFileUnread, correlationId: string): ReadRecord {
+    if (!this.recordUnread) {
+      reportActivationFailure(this.options, "gateway.activation.restore", error, correlationId);
+      this.logChange("kept", undefined, 0, correlationId, undefined, "unknown");
+    }
+    this.recordUnread = true;
+    return {};
   }
 
   private write(entries: ReadonlyMap<string, StoredActivation>, correlationId: string): boolean {
@@ -769,6 +844,8 @@ class FileModelActivationMemory implements ModelActivationMemory {
     reason: ActivationDiscardReason | undefined,
     count: number,
     correlationId: string,
+    ownerCheck?: OwnerCheckGap,
+    completeness: "complete" | "unknown" = "complete",
   ): void {
     this.options.log.write(
       activityLogEvent(
@@ -778,7 +855,8 @@ class FileModelActivationMemory implements ModelActivationMemory {
           change,
           ...(reason === undefined ? {} : { reason }),
           count,
-          completeness: "complete",
+          ...(ownerCheck === undefined ? {} : { ownerCheck }),
+          completeness,
           loss: "none",
         },
       ),

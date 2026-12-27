@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
 import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
@@ -10,8 +10,10 @@ import {
   insideKeikoDataFolderAsync,
   overlapsKeikoDataFolder,
   overlapsKeikoDataFolderAsync,
+  uiDatabaseFolder,
 } from "./launch-directory.js";
 import { isRegisteredLocalRoot, keikoOwnRootRefused } from "./task-workspace/canonical-root.js";
+import { folderView } from "./task-workspace/folder-workspace.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -184,9 +186,9 @@ describe("Keiko's own data folders (#4847)", () => {
           { path: project },
         ],
       };
-      expect(isRegisteredLocalRoot(store as never, root)).toBe(false);
-      expect(isRegisteredLocalRoot(store as never, install)).toBe(true);
-      expect(isRegisteredLocalRoot(store as never, project)).toBe(true);
+      expect(isRegisteredLocalRoot(store as never, root, undefined)).toBe(false);
+      expect(isRegisteredLocalRoot(store as never, install, undefined)).toBe(true);
+      expect(isRegisteredLocalRoot(store as never, project, undefined)).toBe(true);
       expect(keikoOwnRootRefused(state, "bind-correlation")).toBe(true);
       const lines = activityLog.events.filter((event) => event.op === "workspace.root.denied");
       expect(lines.map((line): unknown => line.extra?.reason)).toEqual([
@@ -208,5 +210,74 @@ describe("a place beside Keiko's data (#4847)", () => {
     expect(await insideKeikoDataFolderAsync(project)).toBe(false);
     expect(await insideKeikoDataFolderAsync(state)).toBe(true);
     expect(await insideKeikoDataFolderAsync(join(state, "nested"))).toBe(true);
+  });
+
+  it("records a refused restore of a data folder under the request that asked (#4847)", () => {
+    const { uiData } = layout();
+    const activityLog = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: activityLog, level: "info" }));
+    try {
+      const store = { listProjects: (): { path: string }[] => [{ path: uiData }] };
+      const instances = {
+        getById: (): unknown => ({ workspaceKind: "folder", repositoryRoot: uiData }),
+      };
+      const view = folderView(store as never, instances as never, "folder-1", "restore-request");
+      expect(view).toEqual({ cause: "root-unregistered" });
+      const lines = activityLog.events.filter((event) => event.op === "workspace.root.denied");
+      expect(lines.map((line) => line.correlationId)).toEqual(["restore-request"]);
+    } finally {
+      resetServerLogger();
+    }
+  });
+
+  it("refuses the new target of a re-pointed data folder link and keeps refusing the old one", async () => {
+    const { root } = layout();
+    const first = join(root, "first-state");
+    const second = join(root, "second-state");
+    const third = join(root, "third-state");
+    const link = join(root, "state-link");
+    for (const folder of [first, second, third]) mkdirSync(folder);
+    symlinkSync(first, link, "junction");
+    vi.stubEnv("KEIKO_STATE_DIR", link);
+    expect(pathDenialCause(first)).toBe("keiko-data-folder");
+    unlinkSync(link);
+    symlinkSync(second, link, "junction");
+    // Each check asks alone after its own change: a name the other one resolved would answer for both.
+    expect(await pathDenialCauseAsync(second)).toBe("keiko-data-folder");
+    unlinkSync(link);
+    symlinkSync(third, link, "junction");
+    expect(pathDenialCause(third)).toBe("keiko-data-folder");
+    expect(pathDenialCause(second)).toBe("keiko-data-folder");
+    // The running server still holds the databases it opened under the first target.
+    expect(pathDenialCause(first)).toBe("keiko-data-folder");
+  });
+});
+
+describe("the folder of the UI database (#4887)", () => {
+  it("is a data folder wherever a person put the database", () => {
+    const folder = join(sep, "srv", "keiko-db");
+    expect(uiDatabaseFolder(join(folder, "keiko-ui.db"), join(sep, "home", "a"))).toBe(folder);
+  });
+
+  it("is not named when it is the home folder itself", () => {
+    const home = join(sep, "home", "a");
+    expect(uiDatabaseFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
+  });
+
+  it("is not named when it is a folder around the home folder", () => {
+    const around = join(sep, "home");
+    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), join(around, "a"))).toBeUndefined();
+  });
+
+  it("is not named when it is the home folder under another, linked name", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-linked-home-"));
+    roots.push(root);
+    const home = join(root, "home");
+    const link = join(root, "link");
+    mkdirSync(home);
+    symlinkSync(home, link, "junction");
+
+    expect(uiDatabaseFolder(join(home, "keiko-ui.db"), link)).toBeUndefined();
+    expect(uiDatabaseFolder(join(link, "keiko-ui.db"), home)).toBeUndefined();
   });
 });

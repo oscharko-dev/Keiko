@@ -552,8 +552,8 @@ function managedTaskWorktreeRoot(
 /**
  * How long a governed commit will wait for its verified-head restamp before giving up on it.
  *
- * The restamp serializes on the workspace's `ws:` key, and `WorkspaceMutexRegistry.runExclusive` has
- * no cancellation — so the wait is bounded by whatever holds that key, not by the git spawn (which
+ * The restamp serializes on the workspace's `ws:` key, and its port does not cancel that wait
+ * — so the wait is bounded by whatever holds that key, not by the git spawn (which
  * the adapter already times out). Ten seconds is far longer than any healthy holder of that key
  * (a reconcile of one row, a repair, a cleanup) and far shorter than a client's patience: it is a
  * containment bound for a wedged holder, not a performance budget. Whatever the restamp fails to

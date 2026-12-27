@@ -1,9 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { PLAN_PATH } from "../lib/process-control-plan.mjs";
 import {
   api,
   ceilingViolations,
@@ -137,20 +138,17 @@ describe("ceilingViolations", () => {
 
   it("holds at the ceilings and fails just above them", () => {
     expect(ceilingViolations(healthy)).toEqual([]);
-    const atCeiling = { failed: 53, succeeded: 47, successVerdictMinutes: { median: 85 } };
-    expect(ceilingViolations(atCeiling)).toEqual([]);
-    const above = { failed: 54, succeeded: 46, successVerdictMinutes: { median: 86 } };
-    const violations = ceilingViolations(above);
-    expect(violations).toHaveLength(2);
-    expect(violations[0]).toContain("54/100");
-    expect(violations[1]).toContain("86 min");
+    expect(ceilingViolations({ successVerdictMinutes: { median: 85 } })).toEqual([]);
+    const violations = ceilingViolations({ successVerdictMinutes: { median: 86 } });
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toContain("86 min");
   });
 
-  it("names the ceilings it checks", () => {
-    expect(Object.keys(CEILINGS).sort()).toEqual([
-      "failedShareOfDecided",
-      "successVerdictMedianMinutes",
-    ]);
+  it("names the ceilings it checks, and the failed share is judged by the process control", () => {
+    expect(Object.keys(CEILINGS)).toEqual(["successVerdictMedianMinutes"]);
+    const plan = JSON.parse(readFileSync(resolve(import.meta.dirname, "../..", PLAN_PATH), "utf8"));
+    const share = plan.characteristics.find(({ id }) => id === "red-pull-request-runs");
+    expect(share.accepted).toBeLessThanOrEqual(0.53);
   });
 });
 
@@ -313,7 +311,7 @@ describe("command line", () => {
   const failing = [
     run({ id: 3, conclusion: "failure" }),
     run({ id: 4, conclusion: "failure" }),
-    run({ id: 5 }),
+    run({ id: 5, updated_at: "2026-11-20T11:30:00Z" }),
   ];
 
   it("publishes a healthy window as exit 0 into the step summary", async () => {

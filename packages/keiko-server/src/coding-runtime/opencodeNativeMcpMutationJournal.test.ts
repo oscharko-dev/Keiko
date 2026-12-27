@@ -528,6 +528,26 @@ it("retains known Jira identities before recovery without treating an error resu
   });
 });
 
+it("settles a dispatched write Jira refused as rejected, and permits a corrected call", () => {
+  const f = fixture();
+  const { permit, retain } = jiraPermit(f);
+  expect(permit.dispatch?.()).toBe(true);
+  retain(jiraResult("rejected"));
+  permit.reject?.();
+  expect(f.store.chatToolMutations?.find(permit.invocationId)).toMatchObject({
+    phase: "settled",
+    outcome: "rejected",
+    protocolOutcome: null,
+  });
+  expect(
+    f.reopen().prepare({
+      ...jiraRequest,
+      callId: "corrected",
+      argumentsValue: { issueKey: "SYN-1", body: "Corrected comment" },
+    }).kind,
+  ).toBe("prepared");
+});
+
 it("retains preflight refusal and permits a corrected new call only after the unopened gate is released", () => {
   const f = fixture();
   const { permit, retain } = jiraPermit(f);

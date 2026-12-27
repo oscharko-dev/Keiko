@@ -9,12 +9,10 @@ import { restoredConnectionScope, resolvedFilesRoot } from "../hooks/workspaceAc
 import { connPath, relLabel, englishConnectionTranslate } from "./connectionUtils";
 import type { AppWindow, Connection, ConnectingState } from "./types";
 import type { WorkspaceApi } from "../hooks/useWorkspace.types";
-import {
-  useChatWindowFlows,
-  useChatWindowRuntimes,
-  type ChatWindowRuntimeTarget,
-  type ChatWindowFlowIntensity,
-} from "./chatWindowActivity";
+import { useChatWindowRuntimes, type ChatWindowRuntimeTarget } from "./chatWindowActivity";
+import { clearParticles, emitParticles, samplePath } from "./connectionParticles";
+import { useConnectionDeliveries, type DeliveringEdge } from "./useConnectionDeliveries";
+import styles from "./ConnectionFlow.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const GitIcon = Icons.git;
@@ -26,7 +24,13 @@ interface ConnectionsLayerProps {
   readonly api: WorkspaceApi;
 }
 
-type FlowIntensity = ChatWindowFlowIntensity;
+type FlowIntensity = "light" | "heavy";
+
+const HEAVY_PASSAGES = 4;
+
+function intensityOf(delivery: DeliveringEdge | undefined): FlowIntensity {
+  return (delivery?.at(-1)?.passages ?? 0) >= HEAVY_PASSAGES ? "heavy" : "light";
+}
 
 export interface ResolvedConn {
   readonly c: Connection;
@@ -92,7 +96,10 @@ function resolveConnection(
   scope: ChatConnectedScope | null | undefined,
   t: I18nTranslate,
 ): ResolvedConn {
-  const path = connPath(a, b);
+  // A data channel is drawn from its source to Keiko's end, so whatever moves along it moves
+  // towards Keiko, from whichever end the person drew it.
+  const [source, sink] = dataSink(a, b) === a ? [b, a] : [a, b];
+  const path = connPath(source, sink);
   return {
     c,
     d: path.d,
@@ -116,11 +123,13 @@ const DATA_SOURCE_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 function isDataChannel(a: AppWindow, b: AppWindow): boolean {
-  const types = [a.type, b.type];
-  const chatSide = types.includes("chat");
-  const sourceSide =
-    a.type === "chat" ? DATA_SOURCE_TYPES.has(b.type) : DATA_SOURCE_TYPES.has(a.type);
-  return chatSide && sourceSide;
+  return dataSink(a, b) !== undefined;
+}
+
+// Keiko's end of a source edge (the chat), undefined for every other pair.
+function dataSink(a: AppWindow, b: AppWindow): AppWindow | undefined {
+  if (a.type === "chat" && DATA_SOURCE_TYPES.has(b.type)) return a;
+  return b.type === "chat" && DATA_SOURCE_TYPES.has(a.type) ? b : undefined;
 }
 
 function chatWindowId(a: AppWindow, b: AppWindow): string | undefined {
@@ -329,42 +338,51 @@ function tempPath(connecting: ConnectingState, wins: readonly AppWindow[]): Temp
   };
 }
 
-// The moving particles for an active data channel. Each rides the edge path via <animateMotion>.
-// Heavy exchanges send a denser, faster swarm; light exchanges a single slower particle. Rendered
-// only when motion is allowed — reduced-motion users get the static "active" stroke instead.
-function FlowParticles({
-  pathId,
-  intensity,
+// The points of the deliveries on one connection. A moved window clears them: they would travel a
+// line that is no longer there.
+const FlowStream = memo(function FlowStream({
+  d,
+  delivery,
 }: {
-  readonly pathId: string;
-  readonly intensity: FlowIntensity;
+  readonly d: string;
+  readonly delivery: DeliveringEdge | undefined;
 }): ReactNode {
-  const count = intensity === "heavy" ? 3 : 1;
-  const dur = intensity === "heavy" ? 1.1 : 2.2;
-  return (
-    <>
-      {Array.from({ length: count }, (_, i) => (
-        <circle
-          key={i}
-          className="conn-particle"
-          r={intensity === "heavy" ? 3 : 2.4}
-          aria-hidden="true"
-        >
-          <animateMotion
-            dur={`${String(dur)}s`}
-            repeatCount="indefinite"
-            begin={`${String((dur / count) * i)}s`}
-            rotate="auto"
-            keyPoints="0;1"
-            keyTimes="0;1"
-            calcMode="linear"
-          >
-            <mpath href={`#${pathId}`} />
-          </animateMotion>
-        </circle>
-      ))}
-    </>
-  );
+  const layer = useRef<HTMLDivElement>(null);
+  const sent = useRef(0);
+  useEffect(() => {
+    const element = layer.current;
+    return (): void => {
+      if (element !== null) clearParticles(element);
+    };
+  }, [d]);
+  useEffect(() => {
+    if (layer.current === null || delivery === undefined) return;
+    for (const { sequence, passages } of delivery) {
+      if (sequence <= sent.current) continue;
+      sent.current = sequence;
+      emitParticles(layer.current, styles["cmpFlowPoint"] ?? "", d, passages);
+    }
+  }, [d, delivery]);
+  return <div ref={layer} className={styles["cmpFlowStream"]} aria-hidden="true" />;
+});
+
+// With reduced motion the direction is shown standing still: chevrons towards Keiko, near the
+// ends, where the label in the middle leaves the line free.
+function StillDirection({ d }: { readonly d: string }): ReactNode {
+  const points = samplePath(d);
+  return [0.08, 0.17, 0.9].map((part) => {
+    const point = points[Math.round(part * (points.length - 1))];
+    if (point === undefined) return null;
+    return (
+      <path
+        key={part}
+        className="conn-path"
+        data-chevron="true"
+        d="M-5,-7 L4,0 L-5,7"
+        transform={`translate(${String(point.x)} ${String(point.y)}) rotate(${String((point.angle * 180) / Math.PI)})`}
+      />
+    );
+  });
 }
 
 interface ConnectionEdgeProps {
@@ -383,18 +401,17 @@ const ConnectionEdge = memo(function ConnectionEdge({
   intensity,
   reducedMotion,
 }: ConnectionEdgeProps): ReactNode {
-  const pathId = `conn-path-${item.c.id}`;
   return (
     <g>
       <path
-        id={pathId}
-        className="conn-path"
+        id={`conn-path-${item.c.id}`}
+        className={active ? `conn-path ${styles["cmpDelivering"] ?? ""}` : "conn-path"}
         d={item.d}
-        data-active={active ? "true" : undefined}
+        data-delivering={active ? "true" : undefined}
         data-intensity={active ? intensity : undefined}
         data-reduced-motion={active && reducedMotion ? "true" : undefined}
       />
-      {active && !reducedMotion ? <FlowParticles pathId={pathId} intensity={intensity} /> : null}
+      {active && reducedMotion ? <StillDirection d={item.d} /> : null}
     </g>
   );
 });
@@ -430,6 +447,10 @@ export function connectionBadgeAriaLabel(
   return label;
 }
 
+function badgeClass(active: boolean): string {
+  return active ? `conn-badge ${styles["cmpBadgeDelivering"] ?? ""}` : "conn-badge";
+}
+
 // GEN-PERF-WORKSPACE-006 — memoized badge; same identity contract as ConnectionEdge
 // (the arm/disarm/remove callbacks are referentially stable in the parent).
 const ConnectionBadge = memo(function ConnectionBadge({
@@ -446,7 +467,7 @@ const ConnectionBadge = memo(function ConnectionBadge({
   return (
     <button
       type="button"
-      className="conn-badge"
+      className={badgeClass(active)}
       data-active={active ? "true" : undefined}
       data-intensity={active ? intensity : undefined}
       data-armed={armed ? "true" : undefined}
@@ -479,7 +500,6 @@ const ConnectionBadge = memo(function ConnectionBadge({
 function ConnectionsLayerImpl({ wins, conns, connecting, api }: ConnectionsLayerProps): ReactNode {
   const t = useTranslate();
   const runtimes = useChatWindowRuntimes();
-  const chatWindowFlows = useChatWindowFlows();
   const reducedMotion = usePrefersReducedMotion();
   const { armedId, arm, disarm, autoCancelledNonce } = useArmedRemove();
   // GEN-UI-A11Y-015 — one shared polite live region for the badge layer. It announces the silent
@@ -505,6 +525,7 @@ function ConnectionsLayerImpl({ wins, conns, connecting, api }: ConnectionsLayer
     () => resolveConnectionsCached(resolveCacheRef.current, wins, conns, { runtimes, t }),
     [wins, conns, runtimes, t],
   );
+  const delivering = useConnectionDeliveries(items, runtimes);
   const onConfirmRemove = useCallback(
     (id: string): void => {
       disarm();
@@ -516,20 +537,12 @@ function ConnectionsLayerImpl({ wins, conns, connecting, api }: ConnectionsLayer
     const windowRects = wins.filter((win) => win.minimized !== true).map(windowRect);
     const ids = new Set<string>();
     for (const item of items) {
-      const flow =
-        item.chatWindowId === undefined ? undefined : chatWindowFlows.get(item.chatWindowId);
-      if (
-        shouldRenderConnectionBadgeAgainstRects(
-          item,
-          windowRects,
-          flow?.flowing === true && item.dataChannel,
-        )
-      ) {
+      if (shouldRenderConnectionBadgeAgainstRects(item, windowRects, delivering.has(item.c.id))) {
         ids.add(item.c.id);
       }
     }
     return ids;
-  }, [chatWindowFlows, items, wins]);
+  }, [delivering, items, wins]);
   const temp = connecting !== null ? tempPath(connecting, wins) : null;
   return (
     <>
@@ -542,22 +555,23 @@ function ConnectionsLayerImpl({ wins, conns, connecting, api }: ConnectionsLayer
           viewBox="-10000 -10000 20000 20000"
           preserveAspectRatio="xMidYMid meet"
         >
-          {items.map((it) => {
-            const flow =
-              it.chatWindowId === undefined ? undefined : chatWindowFlows.get(it.chatWindowId);
-            return (
-              <ConnectionEdge
-                key={it.c.id}
-                item={it}
-                active={flow?.flowing === true && it.dataChannel}
-                intensity={flow?.intensity ?? "light"}
-                reducedMotion={reducedMotion}
-              />
-            );
-          })}
+          {items.map((it) => (
+            <ConnectionEdge
+              key={it.c.id}
+              item={it}
+              active={delivering.has(it.c.id)}
+              intensity={intensityOf(delivering.get(it.c.id))}
+              reducedMotion={reducedMotion}
+            />
+          ))}
           {temp !== null ? <path className="conn-path conn-temp" d={temp.d} /> : null}
           {temp !== null ? <circle className="conn-dot" cx={temp.ex} cy={temp.ey} r="5" /> : null}
         </svg>
+        {reducedMotion
+          ? null
+          : items.map((it) => (
+              <FlowStream key={it.c.id} d={it.d} delivery={delivering.get(it.c.id)} />
+            ))}
       </div>
       {/* Audit C123 (workspace--visual) — the remove badge is the ONLY affordance to detach a
           connection, but .conn-layer sits at z-index 0 below every window: a badge whose edge
@@ -571,14 +585,12 @@ function ConnectionsLayerImpl({ wins, conns, connecting, api }: ConnectionsLayer
         </div>
         {items.map((it) => {
           if (!visibleBadgeIds.has(it.c.id)) return null;
-          const flow =
-            it.chatWindowId === undefined ? undefined : chatWindowFlows.get(it.chatWindowId);
           return (
             <ConnectionBadge
               key={it.c.id}
               item={it}
-              active={flow?.flowing === true && it.dataChannel}
-              intensity={flow?.intensity ?? "light"}
+              active={delivering.has(it.c.id)}
+              intensity={intensityOf(delivering.get(it.c.id))}
               armed={armedId === it.c.id}
               onArm={arm}
               onDisarm={disarm}

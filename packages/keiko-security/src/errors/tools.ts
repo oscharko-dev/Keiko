@@ -111,8 +111,18 @@ export class PatchApplyError extends ToolError {
   readonly code = TOOL_CODES.PATCH_APPLY_FAILED;
   readonly path: string;
 
-  constructor(message: string, path: string, secrets: readonly string[] = []) {
+  readonly rollbackIncomplete: boolean;
+
+  constructor(
+    message: string,
+    path: string,
+    secrets: readonly string[] = [],
+    failure?: { readonly cause: unknown; readonly rollbackIncomplete: boolean },
+  ) {
     super(message, secrets);
     this.path = path;
+    this.rollbackIncomplete = failure?.rollbackIncomplete ?? false;
+    // Keep Error.cause available to the bounded class-only diagnostic projection, off the wire.
+    if (failure !== undefined) Object.defineProperty(this, "cause", { value: failure.cause });
   }
 }

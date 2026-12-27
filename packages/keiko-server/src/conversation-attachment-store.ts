@@ -42,12 +42,16 @@ export interface ConversationAttachmentBinding {
 
 export interface ConversationAttachmentPut extends ConversationAttachmentBinding {
   readonly bytes: Buffer;
+  /** Joins what the upload removed to the upload's own request; never stored. */
+  readonly correlationId?: string | undefined;
 }
 
 interface StoredAttachment extends ConversationAttachmentBinding {
   readonly schemaVersion: 1;
   readonly createdAt: number;
   readonly expiresAt: number;
+  /** Set once a committed turn gave the image to the model: that turn, not the composer, owns it. */
+  readonly deliveredAt?: number;
   readonly contentBase64: string;
 }
 
@@ -56,7 +60,21 @@ export interface ConversationAttachmentStore {
     readonly ref: string;
     readonly expiresAt: number;
   };
-  readonly resolve: (ref: string, binding: ConversationAttachmentBinding) => Buffer;
+  /** `correlationId` is the reading turn's: an image found expired is recorded on its timeline. */
+  readonly resolve: (
+    ref: string,
+    binding: ConversationAttachmentBinding,
+    correlationId?: string,
+  ) => Buffer;
+  /**
+   * Hands a staged image to the committed turn that gave it to the model. It stays sealed for the
+   * rest of its unchanged window, so the same question can be answered again with it. An answer that
+   * took longer than that window finds nothing left to keep, which is no failure.
+   */
+  readonly markDelivered: (ref: string, binding: ConversationAttachmentBinding) => void;
+  /** Deletes every expired (and corrupt) record; `nextExpiryAt` is when the next live one expires. */
+  readonly purgeExpired: () => { readonly nextExpiryAt?: number | undefined };
+  /** The composer lets go of a staged image. One that a committed turn owns stays with that turn. */
   readonly deleteBound: (ref: string, binding: ConversationAttachmentBinding) => void;
   /**
    * Deletes every record bound to one chat (and corrupt custody) and returns how many records could
@@ -97,7 +115,12 @@ export interface CreateConversationAttachmentStoreOptions {
    * keeps the vault exactly as silent as before this change.
    */
   readonly securityLogSink?: SecurityLogSink | undefined;
+  /** Hears of images this store gave up on its own, never of those a person or a chat removed. */
+  readonly onRemoved?: ((reason: AttachmentRemovalReason, count: number) => void) | undefined;
 }
+
+/** `expired` counts records past their lifetime and corrupt ones, `made-room` those a new one replaced. */
+export type AttachmentRemovalReason = "expired" | "made-room";
 
 export class ConversationAttachmentStoreError extends Error {
   public constructor() {
@@ -159,6 +182,7 @@ function hasStoredAttachmentNumbers(record: Record<string, unknown>): boolean {
     isNonNegativeSafeInteger(record.sessionRotationCount) &&
     isPositiveSafeInteger(record.sizeBytes) &&
     record.sizeBytes <= MAX_ATTACHMENT_BYTES &&
+    (record.deliveredAt === undefined || isNonNegativeSafeInteger(record.deliveredAt)) &&
     hasValidStoredTimeline(record.createdAt, record.expiresAt)
   );
 }
@@ -270,14 +294,26 @@ function classifyForPurge(vault: LocalSecretVault, ref: string): PurgeScanOutcom
   }
 }
 
+interface DeliveredAttachment {
+  readonly ref: string;
+  readonly sizeBytes: number;
+  readonly deliveredAt: number;
+}
+
 interface LiveAttachmentUsage {
   readonly contentBytes: number;
   readonly entries: number;
+  readonly delivered: readonly DeliveredAttachment[];
+  readonly nextExpiryAt?: number | undefined;
 }
 
-function currentLiveUsage(vault: LocalSecretVault, now: number): LiveAttachmentUsage {
+function currentLiveUsage(runtime: AttachmentStoreRuntime, now: number): LiveAttachmentUsage {
+  const vault = runtime.getVault();
   let contentBytes = 0;
   let entries = 0;
+  const gone: string[] = [];
+  let nextExpiryAt: number | undefined;
+  const delivered: DeliveredAttachment[] = [];
   for (const ref of vault.list()) {
     const outcome = classifyForPurge(vault, ref);
     // A record that cannot be read right now proves nothing about whose it is: an upload neither
@@ -286,20 +322,46 @@ function currentLiveUsage(vault: LocalSecretVault, now: number): LiveAttachmentU
     if (outcome.kind === "corrupt") {
       // This dedicated vault cannot safely resolve a malformed record. Remove it without logging
       // body-bearing parse context so it can neither consume quota nor block later valid uploads.
-      vault.delete(ref);
+      gone.push(ref);
       continue;
     }
     const { stored } = outcome;
     if (stored.expiresAt <= now) {
-      vault.delete(ref);
+      gone.push(ref);
     } else {
+      nextExpiryAt = Math.min(nextExpiryAt ?? stored.expiresAt, stored.expiresAt);
       // A wall-clock rollback can make a valid record appear future-created. It remains live and
       // authority-bound; the content-byte and cardinality caps bound its quota impact until expiry.
       contentBytes += stored.sizeBytes;
       entries += 1;
+      if (stored.deliveredAt !== undefined)
+        delivered.push({ ref, sizeBytes: stored.sizeBytes, deliveredAt: stored.deliveredAt });
     }
   }
-  return { contentBytes, entries };
+  giveUp(runtime, "expired", gone);
+  return { contentBytes, entries, delivered, nextExpiryAt };
+}
+
+// An image kept only so its question can be asked again never blocks a new one: the oldest of them
+// make room. Without enough of them the quota refuses the upload and nothing is given up.
+function makeRoom(
+  runtime: AttachmentStoreRuntime,
+  usage: LiveAttachmentUsage,
+  sizeBytes: number,
+): boolean {
+  let entries = usage.entries;
+  let contentBytes = usage.contentBytes;
+  const evicted: string[] = [];
+  const oldestFirst = [...usage.delivered].sort((a, b) => a.deliveredAt - b.deliveredAt);
+  while (entries >= MAX_LIVE_ENTRIES || contentBytes + sizeBytes > runtime.totalContentBytes) {
+    const next = oldestFirst.shift();
+    if (next === undefined) return false;
+    evicted.push(next.ref);
+    entries -= 1;
+    contentBytes -= next.sizeBytes;
+  }
+  giveUp(runtime, "made-room", evicted);
+  return true;
 }
 
 interface AttachmentStoreRuntime {
@@ -308,6 +370,7 @@ interface AttachmentStoreRuntime {
   readonly ttlMs: number;
   readonly totalContentBytes: number;
   readonly mintRef: () => string;
+  readonly onRemoved: (reason: AttachmentRemovalReason, count: number) => void;
 }
 
 function putAttachment(
@@ -321,11 +384,8 @@ function putAttachment(
   if (!hasValidStoredTimeline(createdAt, expiresAt)) {
     throw new ConversationAttachmentStoreError();
   }
-  const usage = currentLiveUsage(vault, createdAt);
-  if (
-    usage.entries >= MAX_LIVE_ENTRIES ||
-    usage.contentBytes + input.sizeBytes > runtime.totalContentBytes
-  ) {
+  const usage = currentLiveUsage(runtime, createdAt);
+  if (!makeRoom(runtime, usage, input.sizeBytes)) {
     throw new ConversationAttachmentStoreError();
   }
   const ref = runtime.mintRef();
@@ -357,7 +417,7 @@ function resolveAttachment(
   const { stored, bytes } = readStored(vault, ref);
   const now = runtime.now();
   if (stored.expiresAt <= now) {
-    vault.delete(ref);
+    giveUp(runtime, "expired", [ref]);
     throw new ConversationAttachmentStoreError();
   }
   // A clock rollback makes a valid record appear future-created. Keep it quota-bound and sealed,
@@ -367,18 +427,41 @@ function resolveAttachment(
   return bytes;
 }
 
+function boundLiveRecord(
+  runtime: AttachmentStoreRuntime,
+  ref: string,
+  binding: ConversationAttachmentBinding,
+): StoredAttachment {
+  if (!REF_PATTERN.test(ref)) throw new ConversationAttachmentStoreError();
+  const { stored } = readStored(runtime.getVault(), ref);
+  if (stored.expiresAt <= runtime.now() || !sameBinding(stored, binding)) {
+    throw new ConversationAttachmentStoreError();
+  }
+  return stored;
+}
+
 function deleteBoundAttachment(
+  runtime: AttachmentStoreRuntime,
+  ref: string,
+  binding: ConversationAttachmentBinding,
+): void {
+  if (boundLiveRecord(runtime, ref, binding).deliveredAt !== undefined) return;
+  runtime.getVault().delete(ref);
+}
+
+function markAttachmentDelivered(
   runtime: AttachmentStoreRuntime,
   ref: string,
   binding: ConversationAttachmentBinding,
 ): void {
   const vault = runtime.getVault();
   if (!REF_PATTERN.test(ref)) throw new ConversationAttachmentStoreError();
+  if (!vault.has(ref)) return;
   const { stored } = readStored(vault, ref);
-  if (stored.expiresAt <= runtime.now() || !sameBinding(stored, binding)) {
-    throw new ConversationAttachmentStoreError();
-  }
-  vault.delete(ref);
+  if (stored.expiresAt <= runtime.now()) return;
+  if (!sameBinding(stored, binding)) throw new ConversationAttachmentStoreError();
+  if (stored.deliveredAt !== undefined) return;
+  vault.set(ref, JSON.stringify({ ...stored, deliveredAt: runtime.now() }));
 }
 
 interface PurgeScope {
@@ -419,14 +502,35 @@ function stageChatsAttachmentDeletion(
 
 // A removal deletes its images after its rows, so an image skipped here could not be found again
 // by retrying it: every image is attempted, and the first failure is raised once all were (#4667).
-function deleteEvery(vault: LocalSecretVault, refs: readonly string[]): void {
+function deleteEvery(
+  vault: LocalSecretVault,
+  refs: readonly string[],
+  onDeleted?: () => void,
+): void {
   for (const [index, ref] of refs.entries()) {
     try {
       vault.delete(ref);
+      onDeleted?.();
     } catch (error) {
-      deleteRestKeepingFirst(vault, refs.slice(index + 1), error);
+      deleteRestKeepingFirst(vault, refs.slice(index + 1), error, onDeleted);
       throw error;
     }
+  }
+}
+
+// Every image that went is counted, also when another one could not be deleted.
+function giveUp(
+  runtime: AttachmentStoreRuntime,
+  reason: AttachmentRemovalReason,
+  refs: readonly string[],
+): void {
+  let count = 0;
+  try {
+    deleteEvery(runtime.getVault(), refs, () => {
+      count += 1;
+    });
+  } finally {
+    if (count > 0) runtime.onRemoved(reason, count);
   }
 }
 
@@ -435,25 +539,31 @@ function deleteRestKeepingFirst(
   vault: LocalSecretVault,
   refs: readonly string[],
   first: unknown,
+  onDeleted?: () => void,
 ): void {
   try {
-    deleteEvery(vault, refs);
+    deleteEvery(vault, refs, onDeleted);
   } catch {
     throw first;
   }
 }
 
+export function conversationAttachmentStoreDir(runtimeStateDir: string): string {
+  return join(runtimeStateDir, STORE_DIR);
+}
+
 function openAttachmentVault(options: CreateConversationAttachmentStoreOptions): LocalSecretVault {
+  const storeDir = conversationAttachmentStoreDir(options.runtimeStateDir);
   return createShardedLocalSecretVault({
     key: resolveLocalVaultKey({
       env: options.env,
-      vaultDir: join(options.runtimeStateDir, STORE_DIR),
+      vaultDir: storeDir,
       envVarName: KEY_ENV,
       keychainService: KEY_SERVICE,
       keyfileName: KEY_FILE,
       sink: options.securityLogSink,
     }).key,
-    storeDir: join(options.runtimeStateDir, STORE_DIR),
+    storeDir,
     sink: options.securityLogSink,
   });
 }
@@ -471,12 +581,26 @@ export function createConversationAttachmentStore(
   }
   const mintRef =
     options.mintRef ?? ((): string => `chat-attachment:${randomBytes(32).toString("hex")}`);
-  const runtime: AttachmentStoreRuntime = { getVault, now, ttlMs, totalContentBytes, mintRef };
+  const runtime: AttachmentStoreRuntime = {
+    getVault,
+    now,
+    ttlMs,
+    totalContentBytes,
+    mintRef,
+    onRemoved: options.onRemoved ?? ((): void => undefined),
+  };
 
   return {
     put: (input): { readonly ref: string; readonly expiresAt: number } =>
       putAttachment(runtime, input),
     resolve: (ref, binding): Buffer => resolveAttachment(runtime, ref, binding),
+    markDelivered: (ref, binding): void => {
+      markAttachmentDelivered(runtime, ref, binding);
+    },
+    purgeExpired: (): ReturnType<ConversationAttachmentStore["purgeExpired"]> => {
+      const { nextExpiryAt } = currentLiveUsage(runtime, now());
+      return { nextExpiryAt };
+    },
     deleteBound: (ref, binding): void => {
       deleteBoundAttachment(runtime, ref, binding);
     },

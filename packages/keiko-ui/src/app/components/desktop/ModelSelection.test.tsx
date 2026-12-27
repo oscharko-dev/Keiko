@@ -80,6 +80,7 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     regeneratingMessageId: undefined,
     error: undefined,
     setDraft: vi.fn(),
+    noteDraft: vi.fn(() => 0),
     setSelectedModel: vi.fn(),
     openNewChat: vi.fn(),
     openProject: vi.fn(),
@@ -533,7 +534,9 @@ describe("ChatWindow mini composer (AC #2)", () => {
       true, // mini=true
     );
     expect(screen.getByRole("textbox", { name: "Chat message" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Models" })).toHaveTextContent("inherited-model");
+    expect(
+      screen.getByRole("combobox", { name: "Chat model: inherited-model" }),
+    ).toBeInTheDocument();
   });
 
   it("renders the no-model alert in mini mode when noEligibleModels is true", () => {

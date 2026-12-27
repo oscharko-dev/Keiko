@@ -1,0 +1,225 @@
+{
+  "maxAgeHours": 24,
+  "signers": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILB+PasWb4vLKZkS5fBFQIW05AadUS3AhjMVOqhylvuu keiko-mac-proof"
+  ],
+  "checks": [
+    {
+      "id": "mac-arm64-secure-read",
+      "job": "portable-secure-read",
+      "leg": {
+        "platform_target": "macos-arm64"
+      },
+      "macos": "27.",
+      "redControl": {
+        "step": "Compile and functionally qualify the real secure-read helper",
+        "reason": "portable-secure-read-smoke: workspace escape did not fail closed"
+      },
+      "steps": [
+        "Verify pull-request merge candidate consistency",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Compile and functionally qualify the real secure-read helper",
+        "Typecheck the complete package graph"
+      ],
+      "history": [
+        {
+          "date": "2026-12-22",
+          "change": "introduced",
+          "calibration": {
+            "tree": "6a3788d7e3b7d4a8cc2f2d9e8e257c0ec91c75ef",
+            "ourMac": "green",
+            "github": "green",
+            "redControls": [
+              "a reader that accepts every path",
+              "another program in place of the reader"
+            ],
+            "where": "the job's commands on the Mac itself, macOS 27.0.1, not yet in the VM"
+          }
+        },
+        {
+          "date": "2026-12-23",
+          "change": "the job gained the package typecheck with release 1.8.0",
+          "calibration": {
+            "tree": "89cccfe050bc7acfdc5270f562306dc9a547f095",
+            "ourMac": "green",
+            "github": "green",
+            "redControls": ["a reader that accepts every path"],
+            "where": "the job's steps in the disposable VM, guest macOS 27.3.1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mac-arm64-smoke",
+      "job": "cross-platform-smoke",
+      "leg": {
+        "os": "macos-latest",
+        "leg": "full"
+      },
+      "macos": "27.",
+      "hostedRelease": true,
+      "redControl": {
+        "step": "Verify productive native sources on macOS",
+        "reason": "macos-native-quality: FAIL - invalid invocation did not fail closed"
+      },
+      "steps": [
+        "Verify pull-request merge candidate consistency",
+        "Verify governed Node.js and npm toolchain",
+        "Install dependencies",
+        "Verify productive native sources on macOS",
+        "Provision the approved USearch native runtime",
+        "Verify local paths, timezone and runtime selection on this OS",
+        "Build",
+        "Prepare packaged CLI",
+        "Build UI (static export)",
+        "Prepare trusted Corepack from the locked dependency tree",
+        "Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)",
+        "Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)",
+        "Installable-package smoke with native optional dependencies"
+      ],
+      "history": [
+        {
+          "date": "2026-12-25",
+          "change": "introduced",
+          "calibration": {
+            "tree": "887e9202d3138a2da7af0ac9defc7dfcee5bf017",
+            "ourMac": "green",
+            "github": "green",
+            "redControls": ["a keychain helper that accepts an invalid invocation"],
+            "where": "the job's steps in the disposable VM, guest macOS 27.3.1, with the cure for the macOS scan of zombie processes applied in the guest; a tree without it is red at the native step"
+          }
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "processors": ["arm64"],
+    "jobs": [
+      {
+        "id": "linux-coverage-packages-{shard}",
+        "job": "coverage-packages",
+        "name": "Coverage shard (packages {shard}/6)",
+        "legs": [
+          {
+            "shard": 1
+          },
+          {
+            "shard": 2
+          },
+          {
+            "shard": 3
+          },
+          {
+            "shard": 4
+          },
+          {
+            "shard": 5
+          },
+          {
+            "shard": 6
+          }
+        ],
+        "steps": [
+          "Verify pull-request merge candidate consistency",
+          "Verify governed Node.js and npm toolchain",
+          "npm ci --ignore-scripts",
+          "Setup Linux sandbox isolation",
+          "Provision the USearch HNSW runtime (Epic",
+          "Measure package coverage shard"
+        ],
+        "files": [
+          {
+            "artifact": "coverage-blob-packages-{shard}",
+            "name": "blob-{shard}-6.json",
+            "to": ".vitest-reports"
+          },
+          {
+            "artifact": "ci-test-failures-packages-{shard}",
+            "name": "packages-{shard}.json",
+            "to": "RUNNER_TEMP/ci-test-failures",
+            "whenFull": true
+          }
+        ]
+      },
+      {
+        "id": "linux-coverage-ui",
+        "job": "coverage-ui",
+        "name": "Coverage suite (keiko-ui)",
+        "legs": [{}],
+        "steps": [
+          "Verify pull-request merge candidate consistency",
+          "Verify governed Node.js and npm toolchain",
+          "npm ci --ignore-scripts",
+          "Setup Linux sandbox isolation",
+          "Provision the USearch HNSW runtime (Epic",
+          "Build internal packages so workspace dist resolves",
+          "Measure keiko-ui coverage"
+        ],
+        "files": [
+          {
+            "artifact": "coverage-report-ui",
+            "name": "lcov.info",
+            "to": "packages/keiko-ui/coverage"
+          },
+          {
+            "artifact": "coverage-report-ui",
+            "name": "coverage-summary.json",
+            "to": "packages/keiko-ui/coverage"
+          },
+          {
+            "artifact": "ci-test-failures-ui",
+            "name": "ui.json",
+            "to": "RUNNER_TEMP/ci-test-failures",
+            "whenFull": true
+          }
+        ]
+      },
+      {
+        "id": "linux-coverage-scripts-{shard}",
+        "job": "coverage-scripts",
+        "name": "Coverage shard (scripts {shard}/3)",
+        "legs": [
+          {
+            "shard": 1
+          },
+          {
+            "shard": 2
+          },
+          {
+            "shard": 3
+          }
+        ],
+        "steps": [
+          "Verify pull-request merge candidate consistency",
+          "Verify governed Node.js and npm toolchain",
+          "npm ci --ignore-scripts",
+          "Setup Linux sandbox isolation",
+          "Provision the USearch HNSW runtime (Epic",
+          "Build internal packages so workspace dist resolves",
+          "Measure script coverage shard"
+        ],
+        "files": [
+          {
+            "artifact": "coverage-blob-scripts-{shard}",
+            "name": "blob-{shard}-3.json",
+            "to": ".vitest-reports"
+          },
+          {
+            "artifact": "ci-test-failures-scripts-{shard}",
+            "name": "scripts-{shard}.json",
+            "to": "RUNNER_TEMP/ci-test-failures",
+            "whenFull": true
+          }
+        ]
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-23",
+        "change": "introduced",
+        "calibration": "pending: compare one run of our Mac with GitHub's for the same tree, and let the red control go red"
+      }
+    ]
+  }
+}

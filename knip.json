@@ -15,6 +15,7 @@
       "entry": [
         "src/**/*.ts!",
         "scripts/*.mjs!",
+        "scripts/testing/accessibility-lab/{run,playwright.config,*.spec}.mjs",
         "scripts/testing/coding-workbench-lab/*.mjs",
         "scripts/testing/chat-skills-lab/run.mjs",
         "scripts/testing/chat-skills-lab/serve.mjs",
@@ -40,6 +41,7 @@
         "scripts/testing/jira-chat-lab/mixed-chat.mjs",
         "scripts/testing/jira-chat-lab/preflight.mjs",
         "scripts/testing/jira-chat-lab/qualify-fields.mjs",
+        "scripts/testing/jira-chat-lab/report-figures.mjs",
         "scripts/testing/jira-chat-lab/restricted-chat.mjs",
         "scripts/testing/jira-chat-lab/seed-content.mjs",
         "scripts/testing/jira-chat-lab/seed.mjs",

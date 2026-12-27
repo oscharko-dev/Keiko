@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type {
   CodingWorkbenchMode,
@@ -46,6 +46,15 @@ import {
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { listRetainedSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
+import {
+  answerUnguardedChoice,
+  openUnguardedCheckQuestion,
+  requireUnguardedRunChoice,
+  resetUnguardedChoice,
+  settleUnguardedRunQuestion,
+  unguardedAllowed,
+} from "./unguardedRunChoice.js";
 import { wakeHostBesideOtherWorkbenches } from "./codingRuntimeControlPlane.js";
 import {
   createRetainedSessionStore,
@@ -1428,16 +1437,116 @@ describe("waking a task when its schedule is due", () => {
     expect(h.starts).toHaveLength(2);
   });
 
-  it("does not count a start that lost the slot to another run as a miss", async () => {
+  it("does not count a start that lost the slot as a miss", async () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
     h.state.next = { ok: false, refusal: "active-run-conflict" };
 
     await h.wakes.tick();
+    h.clock.value += 60_001;
+    await h.wakes.tick();
 
-    expect(wakeOutcomes(h)).toEqual(["refused"]);
+    expect(wakeOutcomes(h).filter((outcome) => outcome !== "waiting")).toEqual([
+      "refused",
+      "refused",
+    ]);
     expect(lines(h, "coding-runtime.schedule.wake")[0]).toMatchObject({
       refusal: "active-run-conflict",
+    });
+  });
+
+  describe("a wake that would work without the Windows sandbox", () => {
+    beforeEach(() => {
+      resetUnguardedChoice();
+      // The refusal of the scripted host stands for the question the real one leaves open.
+      expect(() => {
+        requireUnguardedRunChoice("spawn-refused", "corr-refused-wake");
+      }).toThrow();
+    });
+
+    it("waits for the person's choice, says so once and starts after the yes", async () => {
+      const h = harness();
+      h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+      h.state.next = { ok: false, refusal: "unprotected-choice-required" };
+
+      for (let minute = 0; minute < 30; minute += 1) {
+        await h.wakes.tick();
+        h.clock.value += 60_001;
+      }
+
+      expect(h.starts).toHaveLength(1);
+      expect(wakeOutcomes(h)).toEqual(["refused", "waiting"]);
+      expect(lines(h, "coding-runtime.schedule.wake")[1]).toMatchObject({
+        wait: "unprotected-choice",
+      });
+      expect(h.wakes.list(TASK, "corr-list-choice")).toMatchObject({
+        ok: true,
+        schedules: [{ id: "aut_a", status: "active", wait: "unprotected-choice" }],
+      });
+
+      allowUnguardedForTest("run");
+      h.state.next = { ok: true, runId: WAKE_RUN_ID, mode: "governed-assist" };
+      await h.wakes.tick();
+      expect(h.starts).toHaveLength(2);
+    });
+
+    it("speaks for every schedule, and a yes to project checks starts none", async () => {
+      const h = harness();
+      h.retain([
+        { id: "aut_a", dueAt: NOW - 2 },
+        { id: "aut_b", dueAt: NOW - 1 },
+      ]);
+      h.state.next = { ok: false, refusal: "unprotected-choice-required" };
+      await h.wakes.tick();
+      openUnguardedCheckQuestion("run-asks", "spawn-refused");
+      answerUnguardedChoice({ subject: "check", decision: "allow", runId: "run-asks" });
+      expect(unguardedAllowed("check")).toBe(true);
+      h.clock.value += 60_001;
+      await h.wakes.tick();
+      expect(h.starts).toHaveLength(1);
+    });
+
+    it("starts once Windows starts the helper, without an answer", async () => {
+      const h = harness();
+      h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+      h.state.next = { ok: false, refusal: "unprotected-choice-required" };
+      await h.wakes.tick();
+      h.clock.value += 60_001;
+      await h.wakes.tick();
+      expect(h.starts).toHaveLength(1);
+
+      settleUnguardedRunQuestion();
+      await h.wakes.tick();
+      expect(h.starts).toHaveLength(2);
+    });
+
+    it("looks at the sandbox again after an hour, still without a miss", async () => {
+      const h = harness();
+      h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+      h.state.next = { ok: false, refusal: "unprotected-choice-required" };
+      for (let hour = 0; hour <= MAX_MISSES; hour += 1) {
+        await h.wakes.tick();
+        h.clock.value += 60 * 60_000;
+      }
+      expect(h.starts).toHaveLength(MAX_MISSES + 1);
+      expect(wakeOutcomes(h)).not.toContain("missed");
+      expect(wakeOutcomes(h)).not.toContain("auto-paused");
+    });
+
+    it("counts a wake that became a run before the launch met the refusal", async () => {
+      const h = harness();
+      h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+      h.state.next = {
+        ok: false,
+        refusal: "unprotected-choice-required",
+        runId: "run-wake-refused",
+      };
+      for (let attempt = 0; attempt < MAX_MISSES + 2; attempt += 1) {
+        await h.wakes.tick();
+        h.clock.value += 4 * 3_600_000;
+      }
+      expect(h.starts).toHaveLength(MAX_MISSES);
+      expect(wakeOutcomes(h)).toContain("auto-paused");
     });
   });
 

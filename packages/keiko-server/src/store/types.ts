@@ -1,3 +1,4 @@
+import type { ApplyDeps } from "@oscharko-dev/keiko-tools";
 import type { ChatToolTranscriptUpdate } from "./chatToolTranscript.js";
 import type { ChatToolMutationStore } from "./chatToolMutationTypes.js";
 import type { ChatReadGrantStore } from "../atlassian/chatReadGrantState.js";
@@ -13,6 +14,7 @@ import type { JiraReportExportStore } from "./jiraReportExports.js";
 // import+export split so UiStore interface can reference these types in its own field signatures.
 // Drop .js extension: the package.json exports key is ./bff-wire (no extension), NodeNext matches
 // the literal specifier so the extension must match exactly.
+import type { ChatTurnImage } from "./chatTurnImages.js";
 import type { CodingHistoryStore } from "./codingHistory.js";
 import type { MarkdownSkillStore } from "./markdownSkills.js";
 import type { BrowserApprovalStore } from "./browserApprovals.js";
@@ -24,6 +26,7 @@ import type {
   ChatDraft,
   ChatDraftUpdate,
   CodingWorkbenchDraftUpdate,
+  ChatCutAnswer,
   ChatMessage,
   ChatTurnState,
   CreateChatOptions,
@@ -180,7 +183,21 @@ export interface ChatHistoryPage extends ChatsResponse {
   readonly nextCursor?: string;
 }
 
+/** A question and the records saying that answers of it are unfinished, without its content. */
+export interface CutQuestion {
+  readonly id: string;
+  readonly cutAnswers: readonly ChatCutAnswer[];
+}
+
+/** One page of a conversation, oldest row first. */
+export interface ChatMessagePage {
+  readonly messages: readonly ChatMessage[];
+  /** The oldest row of this page, present while the conversation goes back further. */
+  readonly earlierCursor?: string;
+}
+
 export interface UiStore {
+  readonly patchCleanup?: ApplyDeps["cleanupStore"];
   readonly jiraReportExports?: JiraReportExportStore;
   readonly chatToolReadGrants?: ChatReadGrantStore;
   /** #4213: whether memory was on for a message, and how far each Chat has been learned. */
@@ -207,8 +224,9 @@ export interface UiStore {
   ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
+  /** One page of a project's chats, or of the chats of every project when `projectPath` is absent. */
   readonly listChatHistory: (
-    projectPath: string,
+    projectPath: string | undefined,
     limit: number,
     cursor?: number,
   ) => ChatHistoryPage;
@@ -249,6 +267,14 @@ export interface UiStore {
   readonly deleteChat: (id: string) => void;
 
   readonly listMessages: (chatId: string, limit?: number) => readonly ChatMessage[];
+  /** One page, oldest row first; undefined when `beforeId` names no row of this chat. */
+  readonly listMessagePage: (
+    chatId: string,
+    limit: number,
+    beforeId?: string,
+  ) => ChatMessagePage | undefined;
+  /** The questions before a row that record an answer of theirs as cut, oldest first. */
+  readonly listCutQuestions: (chatId: string, beforeId: string) => readonly CutQuestion[];
   readonly listMessagesPrefix: (chatId: string, limit: number) => readonly ChatMessage[];
   readonly listGatewayMessages: (
     chatId: string,
@@ -279,6 +305,13 @@ export interface UiStore {
   ) => boolean;
   readonly countMessages: (chatId: string) => number;
   readonly findMessageById: (id: string) => ChatMessage | undefined;
+  /** Server-private: the images a user turn gave the model. Never part of a message projection. */
+  readonly recordTurnImages: (
+    messageId: string,
+    images: readonly ChatTurnImage[],
+    correlationId?: string,
+  ) => void;
+  readonly readTurnImages: (messageId: string) => readonly ChatTurnImage[];
   readonly precedingUserForChatResponse: (
     chatId: string,
     assistantId: string,

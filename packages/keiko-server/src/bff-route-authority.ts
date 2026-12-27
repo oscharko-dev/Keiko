@@ -3,7 +3,10 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
+import {
+  notePersonAction,
+  resolveAppSessionReadAuthority,
+} from "./coding-app-session/appSessionReadAuthority.js";
 import { isBffInternalDispatch } from "./bff-internal-dispatch.js";
 import { isOperatorCapabilityRequest } from "./operator-capability.js";
 import { resolveCorrelationId } from "./correlation.js";
@@ -139,6 +142,7 @@ function admission(deps: AuthorityDeps, req: IncomingMessage, route: RouteIdenti
 function admitHumanSession(deps: AuthorityDeps, req: IncomingMessage): Admission {
   const session = resolveAppSessionReadAuthority(deps, req, { refreshInactivity: false });
   if (session === undefined) return "missing-human-authority";
+  notePersonAction(deps, req, session.sessionId);
   const isSessionLive = deps.codingAppSessionChannel?.isSessionLive;
   if (isSessionLive !== undefined) {
     bindRequestStreamAuthority(

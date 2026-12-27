@@ -86,7 +86,7 @@ setServerLogger(createServerLogger({ sink: log, level: "debug" }));
 const deps = buildUiHandlerDeps({
   configPath,
   evidenceDir: join(directory, "evidence"),
-  uiDbPath: join(directory, "ui.db"),
+  uiDbPath: join(directory, "ui-db", "ui.db"),
   env: {
     ...hermeticOutboundEnv,
     KEIKO_STATE_DIR: directory,

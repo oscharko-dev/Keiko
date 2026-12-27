@@ -1,3 +1,4 @@
+import { CHAT_CUT_ANSWERS_MAX } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   jiraOperationBindingForTool,
   jiraOperationForTool,
@@ -50,7 +51,10 @@ afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   vi.restoreAllMocks();
 });
-function fixture(): {
+function fixture(
+  redactString: (value: string) => string = (value) =>
+    value.replaceAll("private-token", "[REDACTED]"),
+): {
   store: UiStore;
   db: DatabaseSync;
   id: string;
@@ -60,9 +64,7 @@ function fixture(): {
   const db = new DatabaseSync(":memory:");
   runMigrations(db);
   const logs = createBufferedServerLogSink();
-  const store = buildUiStoreOverDatabase(db, {
-    redactString: (value) => value.replaceAll("private-token", "[REDACTED]"),
-  });
+  const store = buildUiStoreOverDatabase(db, { redactString });
   disposals.push(() => {
     store.close();
   });
@@ -103,6 +105,24 @@ function persistedCall(store: UiStore, id: string): ChatToolExchange["call"] | u
   return store.findMessageById(id)?.toolTranscript?.exchanges[0]?.call;
 }
 describe("ordinary Chat structured tool transcript", () => {
+  it.each([
+    ["local", "mcp_local_files_read_ab12"],
+    ["jira", "jira_issue"],
+    ["read", "read_file"],
+  ])("stores a call whose tool name contains the configured key %s", (key, name) => {
+    const { store, id } = fixture((value) => value.replaceAll(key, "[REDACTED]"));
+    store.updateChatToolTranscript(
+      id,
+      { kind: "started", call: { id: "call-1", name, arguments: { text: `a ${key} b` } } },
+      "key-named-tool-proof",
+    );
+    expect(persistedCall(store, id)).toEqual({
+      id: "call-1",
+      name,
+      arguments: { text: "a [REDACTED] b" },
+    });
+  });
+
   it("keeps runtime calls rollback-compatible and rejects unknown call origins", () => {
     const { store, db, id } = fixture();
     store.updateChatToolTranscript(
@@ -453,6 +473,161 @@ describe("ordinary Chat structured tool transcript", () => {
     expect(line).not.toContain("jira_create");
   });
 
+  it("keeps one record per cut answer, also after the turn completed, and logs the reason only", () => {
+    const { store, db, id, logs } = fixture();
+    db.prepare("UPDATE chat_messages SET client_turn_state = 'completed' WHERE id = ?").run(id);
+    const first = { reason: "length", answer: "3:0000000a" } as const;
+    const second = { reason: "length", answer: "4:0000000b" } as const;
+    for (const cut of [first, first, second])
+      store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([first, second]);
+    expect(() => {
+      store.updateChatToolTranscript(
+        id,
+        { kind: "answer-cut", cut: { reason: "length", answer: "the answer text" } },
+        "cut",
+      );
+    }).toThrow("Invalid cut answer record");
+    const event = logs.events.filter((entry) => entry.op === "chat.tool-transcript.updated").at(-1);
+    const line = formatActivityLogProofLine(event ?? {});
+    expectActivityLogProof("chat.tool-transcript.updated.line", line);
+    expect(line).toContain("answer-cut");
+    expect(line).toContain("length");
+    expect(line).not.toContain("0000000b");
+  });
+
+  // 1.9.0 refuses a transcript with a key it does not know, which would cost the whole chat after a
+  // downgrade. A table it does not read costs nothing.
+  it("keeps cut records out of the stored transcript and removes them with their message", () => {
+    const { store, db, id } = fixture();
+    const column = (): unknown =>
+      db.prepare("SELECT tool_transcript_json AS json FROM chat_messages WHERE id = ?").get(id)
+        ?.json;
+    const cut = { reason: "length", answer: "3:0000000a" } as const;
+    store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    expect(column()).toBeNull();
+    store.updateChatToolTranscript(id, { kind: "started", call }, "keep");
+    expect(column()).not.toContain("cutAnswers");
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+    db.prepare("DELETE FROM chat_messages WHERE id = ?").run(id);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_answer_cuts").get()?.n).toBe(0);
+  });
+
+  it("skips a cut row it cannot read and says so once", () => {
+    const { store, db, id, logs } = fixture();
+    const cut = { reason: "length", answer: "3:0000000a" } as const;
+    store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    db.prepare("INSERT INTO chat_answer_cuts (message_id, answer, reason) VALUES (?, ?, ?)").run(
+      id,
+      "4:0000000b",
+      "a-newer-reason",
+    );
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual([cut]);
+    const warned = logs.events.filter(
+      (entry) => entry.op === "chat.tool-transcript.marker-omitted",
+    );
+    expect(warned).toHaveLength(1);
+    // Another unreadable row is another finding.
+    db.prepare("INSERT INTO chat_answer_cuts (message_id, answer, reason) VALUES (?, ?, ?)").run(
+      id,
+      "5:0000000c",
+      "another-reason",
+    );
+    store.findMessageById(id);
+    expect(
+      logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
+    ).toHaveLength(2);
+  });
+
+  // The reading of a page asks only for the records, and must not lose an unreadable one unseen.
+  it("says once that it skipped a cut row when it reads a question for a page", () => {
+    const { store, db, id, chatId, logs } = fixture();
+    db.prepare("INSERT INTO chat_answer_cuts (message_id, answer, reason) VALUES (?, ?, ?)").run(
+      id,
+      "6:0000000d",
+      "a-newer-reason",
+    );
+    const later = store.createMessage({
+      chatId,
+      role: "assistant",
+      content: "Later",
+      timestamp: 2000,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    expect(store.listCutQuestions(chatId, later.id)).toEqual([{ id, cutAnswers: [] }]);
+    const other = store.createChat(process.cwd(), "Other", "synthetic");
+    const elsewhere = store.createMessage({
+      chatId: other.id,
+      role: "assistant",
+      content: "Elsewhere",
+      timestamp: 3000,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+    expect(store.listCutQuestions(other.id, elsewhere.id)).toEqual([]);
+    // A row of another chat is no anchor either.
+    expect(store.listCutQuestions(chatId, elsewhere.id)).toEqual([]);
+    expect(
+      logs.events.filter((entry) => entry.op === "chat.tool-transcript.marker-omitted"),
+    ).toHaveLength(1);
+  });
+
+  it("leaves the Chat's history revision alone, which the answer itself moves", () => {
+    const { store, db, id } = fixture();
+    const revision = (): unknown => db.prepare("SELECT history_revision AS n FROM chats").get()?.n;
+    const before = revision();
+    store.updateChatToolTranscript(
+      id,
+      { kind: "answer-cut", cut: { reason: "length", answer: "3:0000000a" } },
+      "cut",
+    );
+    expect(revision()).toBe(before);
+  });
+
+  it("creates the cut table in a store that is already on the current version", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    db.exec("DROP TABLE chat_answer_cuts");
+    runMigrations(db);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM chat_answer_cuts").get()?.n).toBe(0);
+    db.close();
+  });
+
+  it("never evicts a cut record and withdraws one only for its own text", () => {
+    const { store, db, id } = fixture();
+    const cuts = Array.from({ length: CHAT_CUT_ANSWERS_MAX }, (_, index) => ({
+      reason: "length" as const,
+      answer: `1:${index.toString(16).padStart(8, "0")}`,
+    }));
+    for (const cut of cuts) store.updateChatToolTranscript(id, { kind: "answer-cut", cut }, "cut");
+    expect(() => {
+      store.updateChatToolTranscript(
+        id,
+        { kind: "answer-cut", cut: { reason: "length", answer: "2:000000ff" } },
+        "cut",
+      );
+    }).toThrow("Too many cut answers");
+    db.prepare("UPDATE chat_messages SET client_turn_state = 'completed' WHERE id = ?").run(id);
+    const [first, ...others] = cuts;
+    store.updateChatToolTranscript(
+      id,
+      { kind: "answer-whole", answer: first?.answer ?? "" },
+      "whole",
+    );
+    expect(store.findMessageById(id)?.toolTranscript?.cutAnswers).toEqual(others);
+    expect(() => {
+      store.updateChatToolTranscript(id, { kind: "answer-whole", answer: "some text" }, "whole");
+    }).toThrow("Invalid cut answer record");
+  });
+
   // Owner decision 2026-11-24: trimming the conversation to the model's window is shown, never
   // silent. Only the count is stored and logged.
   function storedElision(store: UiStore, id: string): unknown {
@@ -624,6 +799,54 @@ function saveApproval(f: ReturnType<typeof fixture>, view: ChatToolWriteApproval
     "write-transcript",
   );
 }
+
+// A verdict is kept per message: the same approval text under another message is a new question.
+describe("an approval checked once is not trusted under another message", () => {
+  function secondMessage(f: ReturnType<typeof fixture>): string {
+    return f.store.createMessage({
+      chatId: f.chatId,
+      role: "user",
+      content: "Read Jira",
+      timestamp: 1001,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }).id;
+  }
+
+  it("refuses a whole stored transcript copied onto another message", () => {
+    const f = fixture();
+    startWrite(f);
+    expect(persistedCall(f.store, f.id)).toBeDefined();
+    const other = secondMessage(f);
+    f.db
+      .prepare(
+        `UPDATE chat_messages SET tool_transcript_json =
+           (SELECT tool_transcript_json FROM chat_messages WHERE id = ?) WHERE id = ?`,
+      )
+      .run(f.id, other);
+    expect(() => f.store.findMessageById(other)).toThrow();
+  });
+
+  it("refuses an exchange copied into another message's transcript", () => {
+    const f = fixture();
+    startWrite(f);
+    expect(persistedCall(f.store, f.id)).toBeDefined();
+    const other = secondMessage(f);
+    f.store.updateChatToolTranscript(other, { kind: "started", call }, "write-transcript");
+    // Appended beside another call, so the whole stored text is one that was never checked.
+    f.db
+      .prepare(
+        `UPDATE chat_messages SET tool_transcript_json = json_insert(tool_transcript_json,
+           '$.exchanges[#]', json((SELECT json_extract(tool_transcript_json, '$.exchanges[0]')
+             FROM chat_messages WHERE id = ?))) WHERE id = ?`,
+      )
+      .run(f.id, other);
+    expect(() => f.store.findMessageById(other)).toThrow();
+  });
+});
 
 type GitHubApprovalView = Extract<
   NonNullable<ChatToolExchange["approval"]>,

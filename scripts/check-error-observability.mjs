@@ -116,290 +116,42 @@ function catchFunctionName(node) {
 }
 
 // Exact, reviewed clean-up boundaries only. A naming convention is not authority to discard a
-// failure: every exception must identify one source file and one function, with its reason kept
-// beside the gate. Additions are review-visible and cannot accidentally exempt a same-named catch
-// elsewhere.
-const REVIEWED_FAILURE_PATH_EXEMPTIONS = new Map(
-  Object.entries({
-    "packages/keiko-tools/src/git-mutation-node.ts:reportConversionCleanup":
-      "A cleanup report port that throws cannot replace the conversion's result; the lost report, like an absent port, surfaces only as the closed Node process warning KEIKO_GIT_CONVERSION_CLEANUP_UNREPORTED (the same accepted gap as KEIKO_GIT_CLEANUP_UNREPORTED); the port the server wires (logGitIndexCleanupIncomplete) is a plain log write that does not throw (#4573).",
-    "packages/keiko-tools/src/git-mutation-node.ts:sequencerRefusal":
-      "An unreadable merge, cherry-pick or revert state is returned with its error as the closed refusal sequencer-unreadable; the caller refuses the commit with it and records it on the registered git.delivery.commit-refused line (failureKind, frames and causeChain of the error, the mutation's correlation id). An unreadable state is refused like one that is present; nothing is committed (#4573).",
-    "packages/keiko-workspace/src/gitConversionSandbox.ts:withGitConversionSandbox":
-      "A private conversion Git directory that cannot be removed is passed to the caller's onCleanupFailure port, which the staging runner records as git.index-transaction.cleanup-incomplete (directories 1, the error's failureKind, frames and causeChain, the operation's correlation id). The conversion's own result is never replaced by a cleanup failure (#4573).",
-    "packages/keiko-workspace/src/gitIndexTransaction.ts:stepFailed":
-      "A cleanup step that threw is counted into the GitIndexCleanupReport / GitRefLockCleanupReport the caller's log port receives (git.index-transaction.cleanup-incomplete, with the mutation's correlation id); the settled transaction result is never replaced by a cleanup failure and the error class is intentionally not recorded, because every class leaves the same leftover (#4491).",
-    "packages/keiko-tools/src/git-mutation-node.ts:deliverCommitRefusal":
-      "A log port that throws cannot replace the closed commit refusal it was told about; the lost line surfaces only as the closed Node process warning KEIKO_GIT_COMMIT_REFUSAL_UNREPORTED, which no product code forwards to the Activity Log today (the same accepted gap as KEIKO_GIT_CLEANUP_UNREPORTED); the port the server wires (logGitCommitRefused) is a plain log write that does not throw (#4491).",
-    "packages/keiko-workspace/src/gitIndexTransaction.ts:attempt":
-      "A lock or directory check that threw is treated as an unreleased lock in the cleanup report the caller's log port receives (git.index-transaction.cleanup-incomplete); the check cannot change the settled result (#4491).",
-    "packages/keiko-workspace/src/gitIndexTransaction.ts:deliverCleanupReport":
-      "A report port that throws cannot replace the settled transaction result; the failure surfaces only as the closed Node process warning KEIKO_GIT_CLEANUP_UNREPORTED. No product code forwards process warnings to the Activity Log today, so a throwing or absent port is a known observability gap: the port the server wires (logGitIndexCleanupIncomplete) is a plain log write that does not throw, and the gap is accepted rather than hidden (#4491).",
-    "packages/keiko-server/src/coding-runtime/opencodeTurnIndex.ts:readAt":
-      "A throwing index read inside a governed transaction becomes the closed state `failed`; readGovernedTransitions reports it as the closed reason `index-read-failed` and RuntimeGitService.mutateIndex writes it as `indexUnproven` on the registered git.runtime-action line of the mutation's correlation id, after which the Undo owns nothing the read could not prove. The I/O error class is intentionally not recorded, because every class leaves the same unproven state (#4491).",
-    "packages/keiko-server/src/editor/windowsStepSupervisor.ts:realDrivePath":
-      "A folder whose real path cannot be resolved cannot be shown to be the folder a grant reads, so it is no folder: a named toolchain home is left out, a step's own toolchain folder is refused before launch, and an unresolvable profile leaves profileKnown=false on the registered Windows step supervisor line and refuses every step. A protected credential location (a file or a folder) that cannot be resolved keeps its named path in every comparison. The I/O error class is intentionally not recorded, because every class leads to the same fail-closed outcome (#4496).",
-    "packages/keiko-server/src/editor/windowsStepSupervisor.ts:listEntryNames":
-      "An unlistable toolchain folder cannot be shown free of credentials, so it is refused fail-closed. The refusal reason `unlistable` is closed and counted in readRootRefusedUnlistableCount on the registered Windows step supervisor line; the I/O error class is intentionally not recorded, because every class leads to the same refusal (#4496).",
-    "packages/keiko-server/src/mcp/mcpCredentialRelay.ts:startsToolCall":
-      "Pure classification of a relayed MCP body. A body that is not JSON is read as one that may start a tool call (fail closed), so it passes the run's pause gate and authority like one; the MCP server then refuses it, and the exchange records its outcome on the registered coding-runtime.mcp-relay line with the run's correlation id. No parser diagnostic or body text is recorded (#4698).",
-    "packages/keiko-connectors/src/atlassian-sync-classify.ts:parseAtlassianJsonValue":
-      "Pure bounded JSON syntax validation returns unavailable data. Write transport, sync classification, and Jira/Confluence sync adapters propagate malformed-payload. Existing action/live-search and SyncRun owners project atlassian.action.outcome; real transition, live-search, both provider metadata and item-sync regressions reconstruct failures. Managed Jira arrays delegate to mcp.managed.lifecycle, proven through the real gateway/binder/SDK with malformed JSON. This replaces the retired legacy parseJsonRecord catch; no generic parser exemption.",
-    "packages/keiko-connectors/src/atlassian-verification-probe.ts:parseAtlassianVerificationProbe":
-      "Pure bounded remote-JSON validation returns the closed invalid-response outcome, never remote text or a parser diagnostic. The credential route owns atlassian.connection.checked; the real Cloud client/route integration asserts exactly one registered invalid-response event for Jira and Confluence HTML responses.",
-    "packages/keiko-cli/src/ui.ts:prepareUiProcessScope":
-      "Native identity refusal precedes all durable writers. Fixed content-free CLI stderr reports the refusal and startup returns before constructing state; actual absent-port and SQLite controls verify this boundary.",
-    "packages/keiko-security/src/native-process-scope.ts:retirePort":
-      "Best-effort close during initial admission refusal or after permanent port retirement. Failure grants no authority, does not assert successful closure and cannot reactivate a failed port.",
-    "packages/keiko-security/src/native-process-scope.ts:exchange":
-      "A failed bounded lookup permanently retires the port. Existing process start/heartbeat exposes unavailable observation; guarded storage refusal uses existing writer-loss evidence. Metadata grants no ownership and liveness remains unknown. Logging through guarded I/O here would recurse.",
-    "packages/keiko-security/src/process-scope.ts:localLiveness":
-      "This read-only kernel predicate distinguishes confirmed ESRCH from unknown. Unknown retains persistent ownership and cannot authorize reclamation; it is never converted to death.",
-    "packages/keiko-security/src/process-scope.ts:observation":
-      "A failed observation callback returns the closed unavailable state emitted by the existing process start/heartbeat owner; it cannot restore a failed channel or grant authority.",
-    "packages/keiko-security/src/process-scope.ts:liveness":
-      "A failed process probe returns unknown to the persistent-state owner. Existing locks and publication guards retain ownership rather than treating callback failure as process death.",
-    "packages/keiko-security/src/process-scope.ts:createProcessScope":
-      "A failed file-owner callback returns no UID. The existing guarded-I/O owner refuses access and owns its failure evidence; logging from this lower-level ownership probe would recursively require the same authorization.",
-    "packages/keiko-server/src/grounded-preselection-reranker.ts:rerankGroundedCandidates":
-      "The catch preserves the original error in PreselectionRerankerResult.failure. The connected-context owner persists failureKind, frames and causeChain on selection-details; cancellation is rethrown.",
-    "packages/keiko-server/src/grounded-repo-semantic-search.ts:fingerprintPreflight":
-      "A failed metadata or containment probe returns unavailable and admits no fingerprint read. The existing semantic freshness observer records the resulting unavailableFileCount on the connected-context source/selection evidence.",
-    "packages/keiko-server/src/grounded-worktree-recency.ts:admittedPath":
-      "A failed fresh containment or safe-file metadata probe is the fail-closed false result of this path eligibility predicate; it cannot admit a recency path or source read.",
-    "packages/keiko-server/src/atlassian/jiraDraftBatchPrompt.ts:parsedObject":
-      "Pure parsing of one JSON candidate inside a model answer: a candidate that is not JSON is skipped. An answer without a usable object is a refused page; the batch owner retries it with a correction and records the page outcome and failure on atlassian.jira-draft-batch.",
-    "packages/keiko-ui/src/app/components/desktop/jira-tool-outcome.ts:webLink":
-      "Pure parsing of a stored browse link: a malformed or non-web link maps to no link, and the issue key is still shown unlinked. It performs no navigation or request.",
-    "packages/keiko-workflows/src/bug-investigation/failure-parse.ts:sourceFile":
-      "Pure pasted file-URL parsing maps malformed, unsupported or hostile locations to no frame; it performs no filesystem operation or source admission.",
-    "packages/keiko-workspace/src/structuralAdapterRequestContext.ts:currentCandidateContentSnapshot":
-      "A failed fresh file snapshot cannot certify retained source reuse; the existing live reader revalidates it. Path-denial, workspace-escape and request-stop errors are rethrown before this fail-closed metadata predicate returns absent.",
-    "packages/keiko-workspace/src/workspaceIndexStreaming.ts:StreamingWorkspaceIndex.loadSnapshot":
-      "The observed index adapter owns durable load-failure evidence. The request marks acceleration unavailable, returns no cached result and retains fresh live traversal; an expired request remains fenced by structural execution control.",
-    "packages/keiko-workspace/src/workspaceIndexStreaming.ts:StreamingWorkspaceIndex.finalize":
-      "The observed index adapter owns durable save-failure evidence. The request marks acceleration unavailable and stops publication; already collected live source evidence and request cancellation remain authoritative.",
-    "packages/keiko-workspace/src/workspaceIndexContent.ts:decodeWorkspaceIndexContent":
-      "#4457: a stored lane text that does not inflate within its bound to its recorded length and SHA-256 is a cache miss, never content: the streaming index counts a dropped record (indexSearchMode=persistent-reconciled on the existing completion-details line) and the file is read live through the redacting reader.",
-    "packages/keiko-model-gateway/src/http.ts:dispatchGatewayPost":
-      "gatewayFetch writes the registered http.gateway-fetch.failed line (closed errorKind, endpoint class, policy reason) for every failure before it rethrows; this catch only maps that already recorded failure to the calling adapter's closed outcome (cancelled, timeout, egress code, transport), which the embedding, speech-to-text and text-to-speech adapters return as their failed result.",
-    "packages/keiko-activity-log/src/reader/support-analyze.ts:registeredRecordClassification":
-      "The catch deterministically classifies hostile persisted evidence as incomplete or corrupt.",
-    "packages/keiko-sandbox/src/darwin-git.ts:chooseAttestedDarwinGit":
-      "A rejected selected Git retries only the fixed Command Line Tools candidate under identical attestation. The runtime.confinement.spawned line records the chosen closed source; a second refusal still throws.",
-    "packages/keiko-cli/src/ui.ts:safeCliErrorKind":
-      "The catch bounds a hostile error classifier to the closed unknown kind before durable logging.",
-    "packages/keiko-cli/src/ui.ts:runShutdownHook":
-      "The caught hook failure returns as its closed kind, which the process.exiting line records.",
-    "packages/keiko-cli/src/gateway-service.ts:resolveRunHelper":
-      "The caught resolution failure is carried unchanged in HelperResolution; runAction rethrows it inside its own catch, which persists the registered helper-unavailable failure line with the error's closed kind.",
-    "packages/keiko-cli/src/windows-smart-app-control.ts:probeSmartAppControlState":
-      "#4569: only the trusted resolver's own refused-system-root and missing-reg.exe errors become the closed unknown that portable.launch.failed records as smartAppControl; every other error propagates. The probe is a diagnostic read after a start already failed and never the owner of the refusal, which keeps its single line on the surface that uses the system root (pinned by the hostile shortcut host root test in portable.test.ts).",
-    "packages/keiko-cli/src/node-support.ts:declaredNodeRange":
-      "An absent, unreadable or invalid own manifest declares no Node.js range; the verdict becomes the closed unknown value that process.started records as nodeSupport. Start is never refused on it.",
-    "packages/keiko-server/src/connected-document-reader.ts:containDocument":
-      "A path that cannot be resolved or contained is refused as outside-scope before any byte is read. The owner of the request counts the refusal on its registered line: deniedCount on search.connected-context.document-details, or the closed reason scope-denied on folder.files.operation. The error class is intentionally not recorded, because every class leads to the same refusal (#4757).",
-    "packages/keiko-server/src/connected-document-reader.ts:statDocument":
-      "A document whose metadata cannot be read becomes the closed omission tool-unavailable, or budget-exhausted past the deadline. The owner of the request records it on its registered line with the request's correlation id: unavailableCount or budgetExhaustedCount on search.connected-context.document-details, or the closed reason unreadable on folder.files.operation (#4757).",
-    "packages/keiko-server/src/connected-document-reader.ts:readDocumentBytes":
-      "documentReadFailure rethrows a cancellation and turns every other read failure into the closed omission budget-exhausted, outside-scope or tool-unavailable. The owner of the request records it on search.connected-context.document-details or folder.files.operation with the request's correlation id (#4757).",
-    "packages/keiko-server/src/launch-directory.ts:resolveSystemName":
-      "The resolution failure becomes a closed outcome: an absent path (ENOENT/ENOTDIR) keeps its lexical spelling, which insideProgramFolder still compares, and every other failure is `failed`, which the denying checks read as cannot-be-shown-outside and refuse. Callers record that refusal on the registered body-free workspace-root denial line. The predicate only adds refusals to the read surface and grants nothing.",
-    "packages/keiko-server/src/launch-directory.ts:resolveSystemNameAsync":
-      "The non-blocking twin of resolveSystemName with the same closed outcome: ENOENT/ENOTDIR keep the lexical spelling insideProgramFolder still compares, every other failure is `failed`, which the denying checks read as cannot-be-shown-outside and refuse. Every asynchronous caller that refuses a request or marks a project unreadable (Files roots, the folder dialog, the clone destination, project creation, the project listing and the chat envelope) asks through pathDeniedAsyncRecorded or the request-scoped projectReadable, which write that refusal once per denied path and request on the registered body-free workspace-root denial line (closed reason, no path) with the request's correlation id. The one unrecorded asynchronous use is the file-search eligibility filter for a nested Git root (canExposeFileSearchGitRoot): it silently leaves a denied nested root out of the results, which is an ordinary exclusion, not a refusal. The predicate itself grants nothing.",
-    "packages/keiko-server/src/editor/windowsStepNode.ts:privateStepNode":
-      "The caught copy failure is carried unchanged in the refused PrivateStepNode's failure after the partial copy is removed; privateStepNodeFor persists it through emitServerDiagnostic (operation verification.step-node-copy, with frames and the request's correlation id) and refuses the run with StepNodePinMismatchError. No unpinned Node.js ever runs.",
-    "packages/keiko-tools/src/git-mutation-node.ts:execUnbornBranch":
-      "A failed HEAD or snapshot read or an unavailable ref lock throws before anything is written. failureFromUnbornBranchThrow maps it to a closed GitDeliveryExecutionResult: a ref lock another process holds (EEXIST) is `failed` with errorCode `conflict`; a lock that cannot be created for another reason (for example EACCES) and any Git read failure are `failed` with `precondition-failed`; a timeout or cancellation keeps its own `timeout` or `aborted` result; any other throw (for example a denied command) stays `internal-error`. The governed mutation owner records that result in the git delivery evidence ledger under the action's actionId (not on the Activity Log by correlation id). The re-point never runs on an unproven branch.",
-    "packages/keiko-activity-log/src/activity-log-readiness.ts:activityLogCatalogCoherent":
-      "A formatter rejection becomes the closed catalog-mismatch reason the readiness line persists.",
-    "packages/keiko-activity-log/src/server-logger.ts:isMandatoryActivityLogEvent":
-      "A hostile registration accessor makes the event ordinary instead of failing the emitting call.",
-    "packages/keiko-contracts/src/observability.ts:registrationMatchesCanonical":
-      "The contract boundary converts hostile proxy access into a registration mismatch rejection.",
-    "packages/keiko-sandbox/src/seatbelt-execution-root.ts:copyRuntimeGatewayFilesystem":
-      "Pure filesystem capability validation returns absent data. The owning planner returns gateway-filesystem-isolation-unsupported or the confinement producer throws runtime-gateway-policy-invalid before execution.",
-    "packages/keiko-server/src/coding-runtime/opencodeScheduledWakeTurn.ts:fireVerdict":
-      "The catch returns the failed verdict with its error; settleWatch persists it on the registered coding-runtime.schedule.lease line (outcome failed, frames, causeChain), holds the lease again and cancels the wake turn (#4271).",
-    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:decodeSnapshotHelperResponse":
-      "Malformed rich helper frames become the closed protocol-invalid result and transient bytes are wiped. The governed read owner persists the failed coding-runtime.workspace-read line with its purpose and path hash, never response content.",
-    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:SecureWorkspaceTextReadPortImpl.nativeRun":
-      "The private one-shot process failure becomes the existing closed processRunFailure result. The guarded native primitive owner in codingToolReadEditPorts records that actual refusal on coding-runtime.workspace-read; the new path has no model-facing or native-host ingress.",
-    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:decodeNativeHelperResponse":
-      "Pure KSS3 frame validation becomes protocol-invalid, and response bytes are wiped. The guarded native primitive owner records the closed refusal on the existing coding-runtime.workspace-read line before returning it.",
-    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.ts:nativeListResult":
-      "Pure directory payload validation becomes protocol-invalid with no partial entries, and bytes are wiped. The same guarded native primitive owner records the closed refusal through coding-runtime.workspace-read.",
-    "packages/keiko-server/src/coding-runtime/nativeWriteGate.ts:realpathOfExistingAncestor":
-      "A folder that does not exist yet (or cannot be resolved) is keyed by the real path of its nearest resolvable ancestor with the rest appended, so a native and a human write that name it the same way still compare alike. It is an ordinary path condition, not a failure: the key decides only which writes wait for each other (a wait that runs out is refused and logged as write-gate-timeout on coding-runtime.revert.refused); an alias through a link below an unresolvable folder is not recognized as the same folder, so those two writes are not ordered (#4573).",
-    "packages/keiko-server/src/coding-runtime/opencodeRevert.ts:fileSignatureOrUnknown":
-      "A file that cannot be read when a turn's first native edit is admitted has an explicitly unknown start. It is handled like a file only a shell command changed: no expectation, its Undo witness is `unverifiable`, and a later Restore of it is refused and recorded on the registered coding-runtime.revert.refused line (reason workspace-changed, the run's correlation id). Nothing is restored over a file the start could not prove (#4573).",
-    "packages/keiko-server/src/coding-runtime/opencodeRevertGuard.ts:readSettled":
-      "A failed read of the files after a native revert is retried a bounded number of times; when it still fails the post-check has no evidence, and the revert is recorded as uncertain on the registered coding-runtime.revert.refused line (reason outcome-uncertain, uncertainReason unreadable, the closed errorKind of the last read failure, and the correlation id of the request, or the unknown id where none exists). It is never reported as applied or as failed (#4573).",
-    "packages/keiko-verification/src/detect.ts:readPackageManifest":
-      "An absent, unreadable, oversized, malformed or denied package.json (including a workspace-escape or denied-path refusal of the read) is no manifest. Script detection then detects no scripts (the plan marks those kinds skipped, as before #4573), and a bound package-script step treats it as a changed script table: the step is denied and recorded on the registered editor.verification.script-binding line (outcome scripts-changed, the run's correlation id). No script runs from a manifest the approval digest could not be proven on; the closed outcome does not name which read condition it was.",
-    "packages/keiko-verification/src/orchestrator.ts:packageManagerPath":
-      "A package manager that cannot be resolved on the host leaves `npm_execpath` out of the bound script's environment, as npm's own environment omits it when absent. It is an ordinary environment condition, not a failure: the bound bytes, the sandbox and the step's own result are unchanged, and a bound script step reports its outcome on the registered editor.verification.script-binding line (#4573).",
-    "packages/keiko-tools/src/exec.ts:realWindowsSearchPathEntry":
-      "A missing or unreadable PATH entry is an ordinary search-path condition, not a failure: it has no real folder, stays as written and changes no grant (#4492).",
-    "packages/keiko-contracts/src/observability.ts:activityLogEvent":
-      "A validation failure becomes the rejection sentinel the sink drops with one bounded notice.",
-    "packages/keiko-model-gateway/src/http.ts:logEndpointClass":
-      "The logging reducer drops an invalid endpoint instead of retaining raw URL content.",
-    "packages/keiko-security/src/fs-hardening.ts:closeDescriptorIgnoringErrors":
-      "Best-effort close after the primary filesystem result is already fixed.",
-    "packages/keiko-security/src/fs-hardening.ts:directoryGuardStillMatches":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-server/src/coding-runtime/productionWorkspaceHeadReader.ts:hasNoSymbolicLinkComponents":
-      "A failed no-follow path probe is the fail-closed false result of this filesystem trust-boundary predicate.",
-    "packages/keiko-server/src/coding-runtime/secureWorkspaceTextReadAbsence.ts:probeComponent":
-      "A failed no-follow metadata probe is returned as the closed failed component and reported as the probe-failed verdict, which the secure read hands to the governed read's coding-runtime.workspace-read line as `absence`: only ENOENT below real directories is read as absent, the helper's own denial stays the answer for every other failure, and the log says which kind of probe failure left it standing without the path or the error text.",
-    "packages/keiko-security/src/fs-hardening.ts:closeDirectoryGuards":
-      "Individual close failures are aggregated and propagated as one closed safe-file error.",
-    "packages/keiko-security/src/fs-hardening.ts:samePathNode":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-security/src/fs-hardening.ts:linkedArchiveMatches":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-security/src/fs-hardening.ts:movedArchiveMatches":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-security/src/fs-hardening.ts:pathHasIdentity":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-security/src/fs-hardening.ts:directoryGuardStillOwnerOnly":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-security/src/fs-hardening.ts:processIsAlive":
-      "The catch maps the closed ESRCH result while conservatively treating unknown failures as alive.",
-    "packages/keiko-security/src/fs-hardening.ts:releasePublicationOwnerAfterFailure":
-      "Best-effort rollback after the owning publication failure is already emitted and propagated.",
-    "packages/keiko-security/src/safe-artifact-directory-mutation-runtime.ts:parseExpectedIdentity":
-      "Invalid untrusted integer input is rejected by the helper protocol before mutation.",
-    "packages/keiko-security/src/safe-artifact-directory-mutation-runtime.ts:runSafeArtifactDirectoryMutation":
-      "The isolated helper maps mutation failure to a closed process exit code returned to its owner.",
-    "packages/keiko-security/src/safe-artifact-directory-mutation.ts:directoryMatches":
-      "A failed identity read is the fail-closed false result of this isolated helper predicate.",
-    "packages/keiko-security/src/safe-artifact-directory-mutation.ts:entryMatches":
-      "A failed identity read refuses the unlink as an entry mismatch in this isolated helper.",
-    "packages/keiko-security/src/safe-artifact-directory-mutation.ts:readRequest":
-      "Malformed helper-protocol input is rejected before any filesystem mutation.",
-    "packages/keiko-security/src/secret-vault.ts:safeErrorProperty":
-      "A hostile error accessor is reduced to absent data before the registered failure event.",
-    "packages/keiko-server/src/grounded-orchestrator.ts:connectedContextFailureKind":
-      "A hostile error classifier is reduced to the closed unknown kind before the failure event.",
-    "packages/keiko-activity-log/src/server-log.ts:safeArtifactErrorKind":
-      "A hostile prototype trap is reduced to absent data inside the last-resort log sink.",
-    // #3530 segmented Activity Log store: fail-closed probes, and failure outcomes that a registered
-    // storage event persists.
-    "packages/keiko-activity-log/src/activity-log-store.ts:regularFileStat":
-      "A vanished or unreadable entry is classified as absent from the Activity Log listing.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:readPinRecord":
-      "An unreadable pin record protects nothing; the caller removes it and persists pin.expired invalid-record.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:processIsAlive":
-      "The catch maps the closed ESRCH result while conservatively treating unknown failures as alive.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:lastCompleteLineOp":
-      "An unparsable tail line is classified as carrying no seal line.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:lineSeq":
-      "An unparsable line is classified as carrying no sequence number.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:activityLogSegmentSeqSpan":
-      "An unreadable span is reported as unknown in the registered quota-exhaustion marker.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:activityLogFreeBytes":
-      "Free space that cannot be measured is reported as absent, never as plenty.",
-    // #3554 store policy (review comment 4050604711 on PR #3554): every outcome below is one branch
-    // of resolveActivityLogStorePolicy's fail-safe fallback, and any branch that actually changes what
-    // governs the store is reported through the registered activity-log.policy.conflict line the very
-    // next time this process writes.
-    "packages/keiko-activity-log/src/activity-log-store.ts:readActivityLogPolicyRecord":
-      "An unreadable or corrupt policy record is treated as absent; the caller republishes it, or " +
-      "adopts a live peer's record and persists activity-log.policy.conflict when it still differs.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:publishPolicy":
-      "A failed publish — including the expected exclusive-create race loss — is reported false; the " +
-      "caller re-reads the record and persists activity-log.policy.conflict when its own values differ.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:repairPolicy":
-      "A failed removal of an already-corrupt or already-gone record is not retried; the publish that " +
-      "follows, or a peer's own resolution, is what actually decides the store's governing policy.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:replacePolicy":
-      "A failed removal of the stale record does not block the replacement publish that follows; " +
-      "whether it lands or a racing peer's does, the outcome is what activity-log.policy.conflict reports.",
-    "packages/keiko-activity-log/src/activity-log-store.ts:resolveActivityLogStorePolicy":
-      "Any unexpected filesystem failure falls back to this process's own requested values, " +
-      "unpersisted — the same ungoverned behavior the store had before this policy existed.",
-    // #3531 segment-manifest store: derived, rebuildable metadata. Every outcome below is counted in
-    // the registered support.manifest.rebuilt event, and nothing is ever trusted after a failure.
-    "packages/keiko-activity-log/src/reader/support-segment-manifest.ts:parseSegmentManifest":
-      "A stored manifest that is not JSON is invalid; it is rebuilt from its sealed segment, never trusted.",
-    "packages/keiko-activity-log/src/reader/support-segment-manifest.ts:ensureSegmentManifestDirectory":
-      "A store that cannot be created keeps manifests in memory; support.manifest.rebuilt persists persisted=false.",
-    "packages/keiko-activity-log/src/reader/support-segment-manifest.ts:readStoredSegmentManifest":
-      "An unreadable or invalid stored manifest is rebuilt from its segment; support.manifest.rebuilt counts it.",
-    "packages/keiko-activity-log/src/reader/support-segment-scan.ts:persistManifest":
-      "A manifest that cannot be written serves the pass from memory; support.manifest.rebuilt counts the failure.",
-    "packages/keiko-activity-log/src/reader/support-segment-scan.ts:removeOrphanManifests":
-      "An orphan manifest that cannot be removed is counted by support.manifest.rebuilt and retried next pass.",
-    // #3533 SupportIncident store: the same fail-closed probes as the Activity Log pin records.
-    "packages/keiko-activity-log/src/support-incident-store.ts:regularFileState":
-      "A vanished or unreadable entry is classified as absent from the incident store listing.",
-    "packages/keiko-activity-log/src/support-incident-store.ts:readRecord":
-      "An unreadable incident record describes nothing; the next sweep removes it and persists support.incident.expired invalid-record.",
-    "packages/keiko-activity-log/src/server-log.ts:activeLogKey":
-      "A directory that cannot be resolved is keyed by its lexical path; opening it still fails closed.",
-    "packages/keiko-activity-log/src/server-log.ts:closeQuietly":
-      "Best-effort close of a descriptor the writer has already stopped using.",
-    "packages/keiko-activity-log/src/server-log.ts:currentSegmentSize":
-      "A failed identity read makes the caller treat the segment as mutated and fail closed.",
-    "packages/keiko-activity-log/src/server-log.ts:sharesInode":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-activity-log/src/server-log.ts:pathMissing":
-      "The catch classifies the closed ENOENT result of an existence probe.",
-    "packages/keiko-activity-log/src/server-log.ts:readSealedTail":
-      "An unreadable tail is persisted as tailState unknown in the registered recovery event.",
-    "packages/keiko-activity-log/src/server-log.ts:finishInterruptedSeal":
-      "The catch returns a failed recovery outcome the registered segment.recovered event persists.",
-    "packages/keiko-activity-log/src/server-log.ts:settleOrphanDescriptor":
-      "Best-effort fsync and read-only mode on a recovered segment; the sealing rename still decides.",
-    "packages/keiko-activity-log/src/server-log.ts:recoverOrphanedSegment":
-      "The catch returns a failed recovery outcome the registered segment.recovered event persists.",
-    "packages/keiko-activity-log/src/server-log.ts:removePinRecordQuietly":
-      "A failed removal is persisted by the registered pin.expired event and retried after a backoff.",
-    "packages/keiko-activity-log/src/activity-log-readiness.ts:storageCheck":
-      "A throwing storage check becomes the closed storage-check-failed reason the readiness line persists.",
-    "packages/keiko-activity-log/src/server-log.ts:listingOrUndefined":
-      "An unlistable directory becomes a storage-unavailable outcome the registered pin events persist.",
-    "packages/keiko-activity-log/src/server-log.ts:tightenLegacyFile":
-      "A legacy file that cannot be narrowed stays in place; the retention event persists the failure.",
-    "packages/keiko-activity-log/src/server-log.ts:removeRetentionTarget":
-      "A failed deletion is persisted by the registered retention event and retried after a backoff.",
-    "packages/keiko-activity-log/src/server-log.ts:withdrawSegment":
-      "A segment left in place is this process's abandoned segment; maintenance seals it with evidence.",
-    "packages/keiko-activity-log/src/server-log.ts:restrictSealedMode":
-      "Best-effort read-only mode after a successful seal; the segment stays owner-private.",
-    "packages/keiko-activity-log/src/server-log.ts:descriptorAtPath":
-      "A failed identity read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-activity-log/src/server-log.ts:persistPostWriteMutation":
-      "The mutation evidence stays queued; the caller reports the event whose location is unknown.",
-    "packages/keiko-activity-log/src/server-log.ts:createPin":
-      "The catch returns the closed storage-unavailable rejection the registered pin.created event persists.",
-    "packages/keiko-activity-log/src/server-log.ts:ownedDirectory":
-      "A failed ownership read is the fail-closed false result of this trust-boundary predicate.",
-    "packages/keiko-activity-log/src/server-log.ts:batchIsWritable":
-      "An unformattable batch is deferred to its caller before any line is written.",
-    "packages/keiko-activity-log/src/server-log.ts:syncActiveSegment":
-      "A failed fsync is returned as the closed durability-uncertain deferral of the batch.",
-    "packages/keiko-server/src/coding-runtime/opencodeRipgrepLaunch.ts:isFile":
-      "A metadata probe failure other than a missing path is the fail-closed true result of this ripgrep-provider predicate: the entry leaves the degraded PATH. coding-runtime.ripgrep.resolved records the launch outcome without paths.",
-    "packages/keiko-local-knowledge/src/bounded-ooxml-package.ts:readBoundedOoxmlPackage":
-      "The catch returns the closed classifyOoxmlZipError reason (cancelled, budget or malformed) as the read result; the Jira attachment owner refuses the file as unscannable and records it on jira.attachment.source with refusal=unscannable (#4176).",
-    "packages/keiko-server/src/atlassian/jiraAttachmentContentPolicy.ts:inflateBounded":
-      "zlib rejects data that is not one bounded zlib stream; the catch returns undefined, the content policy refuses the file as unscannable, and jira.attachment.source records refusal=unscannable under the request correlation (#4176).",
-    "packages/keiko-local-knowledge/src/parsers/pptx-parser.ts:asyncParse":
-      "The catch returns the closed classifyOoxmlZipError parser diagnostic (cancelled, budget, inflate bound or malformed archive) as the parser result; the indexing owner records it on indexing.document.extraction-failed with its failureKind. This is the same parser boundary docx and xlsx hold in the legacy register (#4180).",
-  }),
+// failure: every exception must identify one source file and one function, with its reason. The list
+// is data beside the gate, sorted by path and owner; additions are review-visible and cannot
+// accidentally exempt a same-named catch elsewhere.
+const EXEMPTIONS_PATH = "scripts/check-error-observability-exemptions.json";
+
+/** One reviewed reason per `path:owner`; a duplicate, a missing reason or a foreign field fails the gate. */
+export function parseFailurePathExemptions(text) {
+  const exemptions = new Map();
+  for (const entry of JSON.parse(text)) {
+    const { path, owner, reason, ...rest } = entry;
+    const key = `${path}:${owner}`;
+    const complete = [path, owner, reason].every(
+      (value) => typeof value === "string" && value.trim() !== "",
+    );
+    if (!complete || Object.keys(rest).length > 0 || exemptions.has(key))
+      throw new Error(`${EXEMPTIONS_PATH}: invalid or duplicate entry ${key}`);
+    exemptions.set(key, reason);
+  }
+  return exemptions;
+}
+
+const REVIEWED_FAILURE_PATH_EXEMPTIONS = parseFailurePathExemptions(
+  readFileSync(resolve(REPO_ROOT, EXEMPTIONS_PATH), "utf8"),
 );
 
-const EVIDENCE_MANIFEST_LOCK_OWNER = "packages/keiko-evidence/src/store.ts";
 REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
-  `${EVIDENCE_MANIFEST_LOCK_OWNER}:releaseManifestLock`,
-  "A failed release returns its closed EvidenceWriteError. Local acquisition propagates it. A completed update retains its exact owner stamp for retry and emits KEIKO_EVIDENCE_LOCK_RELEASE_PENDING once if both inline attempts fail. The locking tests cover failure to read or unlink, idle exclusive retry, and another live owner.",
+  "packages/keiko-server/src/repository-relay/npmConfigText.ts:unquoted",
+  "Pure syntax rule of npm's own configuration format: a quoted value that is not JSON is kept as the text it is, which is what npm does. Nothing failed, so there is nothing to report, and the value (it can be a credential) must never reach a diagnostic (#4885).",
 );
 REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
-  `${EVIDENCE_MANIFEST_LOCK_OWNER}:warnPendingManifestLockRelease`,
-  "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery.",
+  "packages/keiko-tools/src/container-engines.ts:podmanAnswer",
+  "The question whether the installed Podman answers has three closed answers; a question that throws is the answer `refused` or, on its time limit, `unanswered`. The server records every asked engine with its answer as engineState on the registered container-engine line of the check's correlation id. The engine counts as not present, so the check takes the next allowed way or is refused; it never runs unconfined (#4885).",
+);
+REVIEWED_FAILURE_PATH_EXEMPTIONS.set(
+  "packages/keiko-verification/src/npmTrust.ts:extraCertificates",
+  "Node itself warns and carries on without an unreadable NODE_EXTRA_CA_CERTS file, and npm does the same. The file adds no trust, so a connection that needs it ends in the closed refusal registry-certificate-invalid, which the dependency line of the check records with the certificate error's code (#4885).",
 );
 
 function isReviewedFailurePath(path, owner) {
@@ -740,7 +492,7 @@ export function unregisteredFailurePathViolations(source, path = "fixture.ts") {
 // listed per file, enclosing owner and kind in a committed register that may only shrink: a finding
 // beyond its register count fails the gate wherever it is, and a register entry the tree no longer
 // has fails it too, until `--prune-register` lowers the entry. Nothing adds to the register; a new
-// failure path is fixed, or reviewed into REVIEWED_FAILURE_PATH_EXEMPTIONS with its reason.
+// failure path is fixed, or reviewed into check-error-observability-exemptions.json with its reason.
 
 export const FAILURE_PATH_REGISTER_PATH = "docs/observability/legacy-failure-path-register.json";
 const FAILURE_PATH_KINDS = new Set(["unregistered-catch", "raw-console-catch"]);

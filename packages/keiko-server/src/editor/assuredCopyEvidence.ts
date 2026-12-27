@@ -25,6 +25,8 @@ const ASSURED_COPY_COMPLETED = defineActivityLogOperation({
     },
     copiedEntryCount: { type: "integer", dataClass: "count", required: true },
     skippedLinkCount: { type: "integer", dataClass: "count", required: true },
+    // Entries gone between the listing and their copy: a file somebody replaced meanwhile.
+    vanishedEntryCount: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -39,6 +41,7 @@ const ASSURED_COPY_COMPLETED = defineActivityLogOperation({
 export interface AssuredCopyCounts {
   readonly copiedEntryCount: number;
   readonly skippedLinkCount: number;
+  readonly vanishedEntryCount: number;
 }
 
 export function recordAssuredCopyCompleted(
@@ -53,6 +56,7 @@ export function recordAssuredCopyCompleted(
         outcome: "copied",
         copiedEntryCount: counts.copiedEntryCount,
         skippedLinkCount: counts.skippedLinkCount,
+        vanishedEntryCount: counts.vanishedEntryCount,
         completeness: "complete",
         loss: "none",
       },

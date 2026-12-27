@@ -92,6 +92,11 @@ KiB, 2,000 lines, 256 author characters, and 512 summary characters. Blame flows
 requesting local UI and is never copied into evidence, audit records, diagnostics, or model context
 unless the separately governed Issue #2234 projection explicitly selects a bounded field.
 
+The HTTP status, blame, branch-list, history, remotes and structured diff handlers share the request
+cancellation of the raw diff handler. The summary does not: its cached read serves several clients.
+A client disconnect or caller abort cancels the repository probe and the active Git process.
+The route settles with a correlated 499 cancellation, and any incomplete Git output is discarded.
+
 All four wire parsers (diff request/response and blame request/response) are deterministic,
 closed-shape, all-errors-collected at the envelope level, and throw-free even for accessor-hostile
 input. Paths reject absolute, backslash-shaped, empty-segment, dot-segment, traversal-shaped, NUL,

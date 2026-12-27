@@ -74,9 +74,9 @@
         background: currentColor;
       }
       .stt.ready {
-        color: var(--accent-text);
-        border: 1px solid var(--accent-line);
-        background: var(--accent-dim);
+        color: var(--feedback-success);
+        border: 1px solid color-mix(in oklch, var(--feedback-success) 40%, transparent);
+        background: color-mix(in oklch, var(--feedback-success) 12%, transparent);
       }
       .stt.draft {
         color: var(--warn);

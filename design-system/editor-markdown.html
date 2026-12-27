@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="keiko-editor-views.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       /* view switch (top-right of the markdown editor) */
       .vsw {
@@ -267,6 +268,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -287,7 +289,7 @@
         </div>
         <div class="ev-frame mdframe" id="mdDemo" data-view="split">
           <div class="ev-tabs">
-            <div class="ev-tab on"><span class="ev-ft md">MD</span>review.md</div>
+            <div class="ev-tab on"><span data-file="review.md" data-size="16"></span>review.md</div>
             <span class="grow"></span>
             <span style="display: flex; align-items: center; padding: 0 10px">
               <span class="vsw" role="group" aria-label="Markdown view">
@@ -478,7 +480,7 @@
         </div>
         <div class="ev-frame mdframe" data-view="split">
           <div class="ev-tabs">
-            <div class="ev-tab on"><span class="ev-ft md">MD</span>AGENTS.md</div>
+            <div class="ev-tab on"><span data-file="AGENTS.md" data-size="16"></span>AGENTS.md</div>
             <span class="grow"></span
             ><span style="display: flex; align-items: center; padding: 0 10px"
               ><span class="vsw"
@@ -571,7 +573,7 @@
         </div>
         <div class="ev-frame">
           <div class="ev-tabs">
-            <div class="ev-tab on"><span class="ev-ft md">MD</span>review.md</div>
+            <div class="ev-tab on"><span data-file="review.md" data-size="16"></span>review.md</div>
             <span class="grow"></span
             ><span style="display: flex; align-items: center; padding: 0 10px"
               ><span class="vsw"

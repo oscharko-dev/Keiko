@@ -204,7 +204,13 @@ cmd_start() {
   fi
 
   echo "Starting Keiko UI on ${LOOPBACK_DISPLAY} ..."
-  nohup node "$ENTRY" ui --port "$PORT" --host "$HOST" >>"$LOG_FILE" 2>&1 &
+  # Started in the repository this script belongs to, the server is told that folder's `.keiko` by
+  # name: the script has just written into it, and the code running here is that repository's own.
+  local -a named=()
+  if [[ -z "${KEIKO_STATE_DIR:-}" && "$PWD" -ef "$ROOT" ]]; then
+    named=("KEIKO_STATE_DIR=$ROOT/.keiko")
+  fi
+  nohup env ${named[@]+"${named[@]}"} node "$ENTRY" ui --port "$PORT" --host "$HOST" >>"$LOG_FILE" 2>&1 &
   pid=$!
   echo "$pid" >"$PID_FILE"
 

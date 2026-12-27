@@ -7,8 +7,9 @@ import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 
 import { checkProperty, type Random } from "../../../../tests/support/property-testing.js";
 import {
-  commonExactTerms,
+  candidateKey,
   dedupeLexicalCandidates,
+  fuseCandidates,
   keepDenseLeaders,
   keepLexicalCopy,
   type FusedCandidate,
@@ -180,6 +181,21 @@ describe("rare-exact flag across copies of one passage (#4882)", () => {
     );
   });
 
+  it("keeps the copy that ranks best in the keyword lane, since either counts in full", () => {
+    const strict = lexical("p", { coverage: 0.2, holdsRareExactTerm: true });
+    const recovered = lexical("p", { coverage: 0.9, viaOrFallback: true });
+    const plain = lexical("p", { coverage: 0.5 });
+    for (const copies of [
+      [strict, recovered, plain],
+      [recovered, plain, strict],
+      [plain, recovered, strict],
+      [strict, plain, recovered],
+    ]) {
+      const [kept] = dedupeLexicalCandidates(copies, new Set([candidateKey(strict)]));
+      expect(kept).toMatchObject({ coverage: 0.9, holdsRareExactTerm: true });
+    }
+  });
+
   it("keeps the first copy unchanged and never invents the flag", () => {
     expect(keepLexicalCopy(undefined, plainCopy, preferHigherCoverage)).toBe(plainCopy);
     const other = lexical("p", { coverage: 0.1 });
@@ -190,29 +206,80 @@ describe("rare-exact flag across copies of one passage (#4882)", () => {
     const strict = lexical("p", { viaOrFallback: false });
     const fallback = lexical("p", { viaOrFallback: true, holdsRareExactTerm: true });
 
-    const [kept] = dedupeLexicalCandidates([fallback, strict]);
+    const [kept] = dedupeLexicalCandidates([fallback, strict], new Set());
 
     expect(kept?.viaOrFallback).toBe(false);
     expect(kept?.holdsRareExactTerm).toBe(true);
   });
 });
 
-describe("commonExactTerms (#4882)", () => {
-  const held = (count: number, term: string): { terms: readonly string[] }[] =>
-    Array.from({ length: count }, () => ({ terms: [term] }));
+// FU-1219-53.1: the dense lane enters a passage first, and only the second part of the question knows
+// that it holds a rare identifier.
+describe("fuseCandidates", () => {
+  const dense = ["a", "b", "c", "p"].map((id, index) => ({
+    capsuleId,
+    chunkId: id,
+    laneId: "lane",
+    score: 0.9 - index * 0.1,
+    laneKey: "lane",
+  }));
 
-  it("counts a term held by at most three passages as rare", () => {
-    const common = commonExactTerms([...held(3, "US327"), ...held(4, "FY26")], 20);
-
-    expect(common.has("US327")).toBe(false);
-    expect(common.has("FY26")).toBe(true);
+  it.each([
+    ["plain copy first", [lexical("p"), lexical("p", { holdsRareExactTerm: true })]],
+    ["flagged copy first", [lexical("p", { holdsRareExactTerm: true }), lexical("p")]],
+  ])("keeps the rare-term flag of a passage the dense lane holds, %s", (_order, copies) => {
+    const kept = dedupeLexicalCandidates(copies, new Set(dense.map(candidateKey)));
+    const fused = fuseCandidates(dense, kept, 10);
+    const passage = fused.find((candidate) => candidate.chunkId === "p");
+    expect(passage).toMatchObject({ denseRank: 4, holdsRareExactTerm: true });
   });
 
-  it("uses the lane limit when it is below three", () => {
-    const common = commonExactTerms([...held(2, "A005"), ...held(1, "SN30")], 1);
+  // FU-1219-57.1: "Where is E410 mentioned?" shares only its identifier with the passage it asks for.
+  it("ranks the keyword-only passage of a rare identifier with the dense lane's best", () => {
+    const named = lexical("named", { coverage: 0.4, holdsRareExactTerm: true });
+    const order = fuseCandidates(dense, [named], 10).map((candidate) => candidate.chunkId);
+    expect(order.slice(0, 2).sort()).toEqual(["a", "named"]);
+  });
 
-    expect(common.has("A005")).toBe(true);
-    expect(common.has("SN30")).toBe(false);
-    expect(commonExactTerms([], 20).size).toBe(0);
+  it("counts a recovered copy in full too once the passage holds a rare identifier", () => {
+    const recovered = lexical("p", { coverage: 0.4, viaOrFallback: true });
+    const scoreOf = (copy: LexicalCandidate): number =>
+      fuseCandidates(dense, [copy], 10).find((candidate) => candidate.chunkId === "p")?.score ?? 0;
+    expect(scoreOf({ ...recovered, holdsRareExactTerm: true }) - scoreOf(recovered)).toBeCloseTo(
+      1 / 61,
+    );
+  });
+
+  it("still scales a passage without a rare identifier by the share of the question it holds", () => {
+    const fused = fuseCandidates(dense, [lexical("shared-word", { coverage: 0.4 })], 10);
+    expect(fused.at(-1)?.chunkId).toBe("shared-word");
+  });
+});
+
+// Several parts of one question can find the same passage (#4842): the copy that adds most to it in
+// fusion keeps the credit.
+describe("dedupeLexicalCandidates", () => {
+  const strict = lexical("p", { coverage: 0.2, viaOrFallback: false });
+  const recovered = lexical("p", { coverage: 1, viaOrFallback: true });
+  const keptOf = (
+    copies: readonly LexicalCandidate[],
+    denseHeld: boolean,
+  ): LexicalCandidate | undefined =>
+    dedupeLexicalCandidates(copies, new Set(denseHeld ? copies.map(candidateKey) : []))[0];
+
+  it("keeps the recovered copy of a keyword-only passage when it covers far more", () => {
+    expect(keptOf([strict, recovered], false)).toBe(recovered);
+    expect(keptOf([recovered, strict], false)).toBe(recovered);
+  });
+
+  it("keeps the strict copy where the dense lane holds the passage too", () => {
+    expect(keptOf([strict, recovered], true)).toBe(strict);
+    expect(keptOf([recovered, strict], true)).toBe(strict);
+  });
+
+  it("keeps the copy that ranks first in the keyword lane when both weigh the same", () => {
+    const half = lexical("p", { coverage: 0.5, viaOrFallback: false });
+    expect(keptOf([recovered, half], false)).toBe(recovered);
+    expect(keptOf([half, recovered], false)).toBe(recovered);
   });
 });

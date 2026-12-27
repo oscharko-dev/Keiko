@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 
@@ -282,6 +282,24 @@ describe("diffs in a model answer", () => {
     renderAnswer("```diff\n@@ -1 +1 @@\n-a\n+b\n```");
     expect(document.querySelector(".rv-path")?.textContent).toBe("Diff");
     expect(document.body.textContent).not.toContain("(unknown)");
+  });
+
+  it.each([
+    ["Copy code", "@@ -1 +1 @@\n-a\n+b", ""],
+    ["Copy code", "-removed\n+added", ""],
+    ["Copy code", "--- a/a.ts\n+++ b/a.ts\n@@ ... @@\n-a\n+b", ""],
+    ["Copy changes as a patch", "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b", "\n"],
+  ])("offers to %s for a diff that can be applied only with its file", async (name, diff, end) => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      renderAnswer(`\`\`\`diff\n${diff}\n\`\`\``);
+      fireEvent.click(screen.getByRole("button", { name }));
+      await screen.findByRole("button", { name: "Copied" });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(`${diff}${end}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("styles a bare -old/+new diff without any header", () => {

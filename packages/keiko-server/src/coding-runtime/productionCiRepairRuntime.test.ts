@@ -1,3 +1,4 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -61,7 +62,7 @@ function binding(snapshot: CodingRuntimeSnapshot): VerifiedCommitRuntimeBinding 
       taskId: "task-1",
       projectId: "project-1",
       projectDigest: snapshot.taskDigest,
-      workspaceId: "workspace-1",
+      workspaceId: privateWorkspaceId("workspace-1"),
       workspaceRoot: workspace.root,
       branchRef: "feature/issue-1",
       branchHeadDigest: DIGEST,
@@ -100,9 +101,7 @@ function binding(snapshot: CodingRuntimeSnapshot): VerifiedCommitRuntimeBinding 
 function recover(snapshots: CodingRuntimeSnapshotStore): CodingRuntimeSnapshot {
   const source = snapshots.get("run-1");
   if (source?.draftDelivery === undefined) throw new Error("Missing initial draft");
-  snapshots.markNonterminalRecoveryRequired(AT);
-  snapshots.acknowledgeRecovery("run-1", AT);
-  // Linked successor creation settles this acknowledged predecessor atomically with its insert.
+  snapshots.closeInterruptedRuns(AT);
   const {
     draftDelivery,
     verifiedCommitResult: _receipt,

@@ -1,0 +1,91 @@
+// Which pods an indexing run is writing right now, in this process.
+//
+// An indexing run and the search-model cutover (#4821) both replace the rows of a pod. A run pins
+// the pod's model and keeps snapshots of the rows it replaces, so a cutover in between would hand it
+// a pod whose rows it no longer owns: comparing model names cannot tell two cutovers in a row from
+// none. The two therefore never overlap: the cutover refuses a pod that is held here, and the
+// migration run waits for it. A second indexing run of the same pod waits for the first.
+//
+// The job table cannot answer this: a run that can be continued after a restart keeps its row
+// `running` while nothing writes the pod.
+
+import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+
+import type { CentralEmbeddingModel } from "../retrieval/central-embedding-model.js";
+
+interface PodHold {
+  /** Whether the pod's stored index is complete right now, although the run is writing it. */
+  readonly indexIsComplete: () => boolean;
+  /** The model questions are asked with now, when the starter of the run can tell. */
+  readonly searchModel: SearchModelReader | undefined;
+}
+
+/** Read at every question: a cutover or a new configuration can change the model during a run. */
+export type SearchModelReader = () => CentralEmbeddingModel | undefined;
+
+const HOLDS = new Map<string, Set<PodHold>>();
+const RELEASE_WAITERS = new Map<string, Set<() => void>>();
+
+/**
+ * Marks the pod as being indexed until the returned function is called. Safe to call twice. A run
+ * that says nothing about the index it leaves in place keeps questions waiting.
+ */
+export function holdPodForIndexing(
+  capsuleId: KnowledgeCapsuleId,
+  indexIsComplete: () => boolean = () => false,
+  searchModel?: SearchModelReader,
+): () => void {
+  const key = String(capsuleId);
+  const holds = HOLDS.get(key) ?? new Set<PodHold>();
+  HOLDS.set(key, holds);
+  const hold: PodHold = { indexIsComplete, searchModel };
+  holds.add(hold);
+  return (): void => {
+    if (!holds.delete(hold) || holds.size > 0) return;
+    HOLDS.delete(key);
+    const waiters = RELEASE_WAITERS.get(key) ?? [];
+    RELEASE_WAITERS.delete(key);
+    for (const resume of waiters) resume();
+  };
+}
+
+/**
+ * Whether a run is writing the pod in this process and every one says that the index in place is
+ * complete. False without a run here: nothing can vouch for the rows an interrupted run left.
+ */
+export function runningIndexIsComplete(capsuleId: KnowledgeCapsuleId): boolean {
+  const holds = HOLDS.get(String(capsuleId));
+  return holds !== undefined && [...holds].every((hold) => hold.indexIsComplete());
+}
+
+/** The model questions are asked with while a run writes the pod, when its starter named one. */
+export function runningSearchModel(
+  capsuleId: KnowledgeCapsuleId,
+): CentralEmbeddingModel | undefined {
+  const holds = [...(HOLDS.get(String(capsuleId)) ?? [])];
+  return holds.find((hold) => hold.searchModel !== undefined)?.searchModel?.();
+}
+
+export function isPodBeingIndexed(capsuleId: KnowledgeCapsuleId): boolean {
+  return HOLDS.has(String(capsuleId));
+}
+
+/** Resolves once no indexing run writes the pod, or when the signal aborts. */
+export async function waitUntilPodIsIdle(
+  capsuleId: KnowledgeCapsuleId,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const key = String(capsuleId);
+  if (signal?.aborted === true || !HOLDS.has(key)) return;
+  await new Promise<void>((resolve) => {
+    const waiters = RELEASE_WAITERS.get(key) ?? new Set<() => void>();
+    RELEASE_WAITERS.set(key, waiters);
+    const settle = (): void => {
+      waiters.delete(settle);
+      signal?.removeEventListener("abort", settle);
+      resolve();
+    };
+    waiters.add(settle);
+    signal?.addEventListener("abort", settle, { once: true });
+  });
+}

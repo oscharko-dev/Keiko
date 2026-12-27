@@ -308,6 +308,28 @@ describe("resolveWindowsSystemExecutable", () => {
 });
 
 describe("resolveWindowsPowerShellExecutable", () => {
+  it.each(["EMFILE", "EAGAIN", "ENOMEM", "ENFILE"] as const)(
+    "reports %s during executable inspection with a separate resource code and no path",
+    (code) => {
+      const unavailable = Object.assign(new Error("PRIVATE_inspection_directory"), {
+        code,
+        path: "PRIVATE_inspection_directory",
+      });
+      const inspect = (): never => {
+        throw unavailable;
+      };
+      try {
+        resolveWindowsPowerShellExecutable({}, inspect, TRUSTED_SYSTEM_ROOT);
+        expect.unreachable("PowerShell inspection failed");
+      } catch (error) {
+        expect(error).toBeInstanceOf(WindowsSystemBinaryMissingError);
+        expect(error).toMatchObject({ inspectionResourceCode: code });
+        expect(error).not.toHaveProperty("path");
+        expect((error as Error).message).not.toContain("PRIVATE_inspection_directory");
+      }
+    },
+  );
+
   it("pins the exact inbox PowerShell 5.1 executable segments", () => {
     const checked: string[] = [];
 

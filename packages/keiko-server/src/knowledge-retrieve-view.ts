@@ -5,20 +5,27 @@
 // result bound and the Activity Log line are the existing ones.
 
 import {
+  getCapsule,
   readCitationExcerpt,
   searchVectorsForScope,
   type KnowledgeStore,
   type SearchOutcome,
   type VectorIndexOptions,
 } from "@oscharko-dev/keiko-local-knowledge";
-import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
+import {
+  findConfiguredCapability,
+  type OpenAIEmbeddingAdapter,
+  type GatewayConfig,
+} from "@oscharko-dev/keiko-model-gateway";
 import type {
   CitationReference,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { effectiveContextWindow } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
+import type { GroundingLimits } from "./deps.js";
 import {
   knowledgeDocumentRevision,
   knowledgeDocumentScope,
@@ -37,26 +44,35 @@ import {
   type KnowledgeEmbeddingEpoch,
 } from "./knowledge-embedding-epoch.js";
 import {
+  KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX,
+  knowledgeAdmissionRefusal,
   knowledgeToolFailure,
   type KnowledgeToolEnvironment,
   type KnowledgeToolRead,
 } from "./knowledge-tool-execution.js";
 
-/** Passages one search returns: enough to answer, small enough for a small model's window. */
+// A search returns as many of the best passages as a grounded answer is written from, as far as the
+// reading model's window and the tool result hold them: never fewer than the floor, which a small
+// window takes too, and never more than one result page.
 export const KNOWLEDGE_RETRIEVE_PASSAGES = 8;
+export const KNOWLEDGE_RETRIEVE_PASSAGES_MAX = 20;
 export const KNOWLEDGE_RETRIEVE_EXCERPT_CHARS = 1200;
+/** Room for the result's own fields beside its passages. */
+const RESULT_ENVELOPE_BYTES = 1024;
 /** Two searches in a row that add nothing new end the follow-ups of the turn. */
 const EMPTY_SEARCH_STREAK_MAX = 2;
 const RRF_K = 60;
 const QUERY_CHARS_MAX = 200;
 
 const SEARCH_FURTHER =
-  "If they do not answer the question, search again with a different wording, a narrower term or one part of the question. Use view read with a passage's documentScope and revisionDigest for more of its document.";
+  "If they do not answer the question, search again with a different wording, a narrower term or one part of the question; the same words return the next best passages. Use view read with a passage's documentScope and revisionDigest for more of its document.";
 const NEXT_STEP = {
   foundCitable: `Answer from these passages and cite each with its cite marker. ${SEARCH_FURTHER}`,
   found: `Answer from these passages and name their documents. ${SEARCH_FURTHER}`,
   stale:
     "No passage you had not seen. Answer from what you have, or search once more with clearly different words: one more search without new passages ends the searches of this turn.",
+  staleInRun:
+    "No passage you had not seen. Answer from what you have, or search with clearly different words.",
   none: "No passage matched. Search again with other words, or say that the attached documents do not contain it.",
   spent:
     "The searches of this turn are used up. Answer from the passages you have and say what is still missing.",
@@ -87,7 +103,7 @@ const NO_EMBEDDINGS: OpenAIEmbeddingAdapter = {
 };
 
 /** Rank fusion across scope groups; a passage found by several keeps its best contribution. */
-function fuseGroups(outcomes: readonly SearchOutcome[]): readonly Reference[] {
+function fuseGroups(outcomes: readonly SearchOutcome[], limit: number): readonly Reference[] {
   const scored = new Map<string, { readonly reference: Reference; score: number }>();
   for (const outcome of outcomes) {
     outcome.references.forEach((reference, rank) => {
@@ -104,7 +120,7 @@ function fuseGroups(outcomes: readonly SearchOutcome[]): readonly Reference[] {
         right.score - left.score ||
         String(left.reference.chunkId).localeCompare(String(right.reference.chunkId)),
     )
-    .slice(0, KNOWLEDGE_RETRIEVE_PASSAGES)
+    .slice(0, limit)
     .map((entry) => entry.reference);
 }
 
@@ -251,6 +267,7 @@ async function searchGroups(
   const { deps, context } = environment;
   assertKnowledgeEmbeddingEpoch(deps, input.store, input.epoch);
   const { adapter } = input;
+  const { LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES } = await groundedAnswerModule();
   const outcomes: SearchOutcome[] = [];
   for (const group of scopeGroups(environment)) {
     outcomes.push(
@@ -263,7 +280,7 @@ async function searchGroups(
         },
         input.query,
         {
-          topK: KNOWLEDGE_RETRIEVE_PASSAGES,
+          topK: LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES,
           signal: context.signal,
           ...(input.vectorIndex === undefined ? {} : { vectorIndex: input.vectorIndex }),
           logContext: { correlationId: context.correlationId },
@@ -300,6 +317,27 @@ export function searchUnavailable(search: GroupSearch): boolean {
   );
 }
 
+function staleStep(turn: KnowledgeRetrievalTurn): string {
+  return turn.longTask ? NEXT_STEP.staleInRun : NEXT_STEP.stale;
+}
+
+// A Chat turn has one budget of searches and stops after two without a new passage. A Coding run's
+// message can be a long task: only searches in a row without a new passage spend its budget, which
+// keeps the guard against a runaway loop and lets a task that keeps finding go on.
+function spentSearches(turn: KnowledgeRetrievalTurn): number {
+  return (turn.longTask ? turn.emptyStreak : turn.searches) + turn.inFlight;
+}
+
+function stoppedWithoutNewPassages(turn: KnowledgeRetrievalTurn): boolean {
+  return !turn.longTask && turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX;
+}
+
+// What is left once this result is delivered: in a run a new passage gives the whole budget back.
+function remainingSearches(turn: KnowledgeRetrievalTurn, fresh: number): number {
+  const spent = turn.longTask && fresh > 0 ? 0 : spentSearches(turn);
+  return Math.max(0, KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - spent);
+}
+
 function nextStep(
   turn: KnowledgeRetrievalTurn,
   returned: number,
@@ -308,7 +346,7 @@ function nextStep(
 ): string {
   if (remaining === 0) return NEXT_STEP.spent;
   if (returned === 0) return NEXT_STEP.none;
-  if (fresh === 0) return NEXT_STEP.stale;
+  if (fresh === 0) return staleStep(turn);
   // Only a turn a grounded answer owns gives passages a cite marker to name.
   return turn.citationBase === undefined ? NEXT_STEP.found : NEXT_STEP.foundCitable;
 }
@@ -320,11 +358,11 @@ function queryOf(args: CatalogJsonObject): string | undefined {
 
 function admitSearch(turn: KnowledgeRetrievalTurn): KnowledgeToolRead | undefined {
   // Searches of one round run side by side: the running ones hold their place in the budget.
-  if (turn.searches + turn.inFlight >= KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX)
+  if (spentSearches(turn) >= KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX)
     return {
       data: { ...knowledgeToolFailure("retrieval-budget-spent").data, nextStep: NEXT_STEP.spent },
     };
-  if (turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX)
+  if (stoppedWithoutNewPassages(turn))
     return { data: { ...knowledgeToolFailure("no-new-evidence").data, nextStep: NEXT_STEP.stale } };
   return undefined;
 }
@@ -340,10 +378,16 @@ export async function retrieveView(
   const refused = admitSearch(turn);
   if (refused !== undefined) return refused;
   turn.inFlight += 1;
-  try {
-    return await settledRetrieve(environment, turn, query);
-  } finally {
+  const releaseReservation = (): void => {
     turn.inFlight -= 1;
+  };
+  try {
+    // The place is held until the search is counted or refused: given back here, a search started
+    // in between would find neither the place taken nor the search counted.
+    return { ...(await settledRetrieve(environment, turn, query)), releaseReservation };
+  } catch (error) {
+    releaseReservation();
+    throw error;
   }
 }
 
@@ -355,6 +399,132 @@ export function snapshotReferences(
 ): readonly Reference[] {
   const inSnapshot = new Set(documents.map((document) => String(document.documentId)));
   return references.filter((reference) => inSnapshot.has(String(reference.citation.documentId)));
+}
+
+class KnowledgeAdmissionLost extends Error {
+  constructor(readonly reason: "denied" | "source-changed") {
+    super("The selected sources may no longer be read.");
+  }
+}
+
+// Off until the reranked order is measured with the customer's reranker: the model's search then
+// keeps the fused order. Paging, the passage count and the size fit work on any order.
+const RERANK_MODEL_SEARCH = false as boolean;
+
+// The reranker of a grounded answer, over the candidates of this search. It hands back the whole
+// ranking, with what the reranker did not judge behind it, so a later search can go on below the
+// passages already read.
+async function rankedReferences(
+  environment: KnowledgeToolEnvironment,
+  limits: GroundingLimits,
+  search: { readonly epoch: KnowledgeEmbeddingEpoch; readonly query: string },
+  candidates: readonly Reference[],
+): Promise<readonly Reference[]> {
+  if (!RERANK_MODEL_SEARCH || candidates.length === 0) return candidates;
+  const { deps, store, context, snapshot } = environment;
+  const { referenceRerankerForScope } = await groundedAnswerModule();
+  const capsules = snapshot.scopes
+    .flatMap((scope) => scope.capsuleIds)
+    .flatMap((capsuleId) => getCapsule(store, capsuleId) ?? []);
+  const reranker = referenceRerankerForScope(
+    deps,
+    store,
+    { capsules },
+    {
+      ...limits,
+      maxPromptReferences: Math.max(limits.maxPromptReferences, limits.maxRerankCandidates),
+    },
+    {
+      correlationId: context.correlationId,
+      // Before every send: a detached Pod or a removed source sends nothing to the reranker.
+      assertCurrent: (): void => {
+        const refusal = knowledgeAdmissionRefusal(environment);
+        if (refusal !== undefined) throw new KnowledgeAdmissionLost(refusal);
+        assertKnowledgeEmbeddingEpoch(deps, store, search.epoch);
+      },
+    },
+  );
+  const ranked = await reranker.rerank({
+    query: { conversationId: context.chatId, text: search.query },
+    references: candidates,
+    signal: context.signal,
+  });
+  const judged = new Set(ranked.references.map(passageId));
+  return [
+    ...ranked.references,
+    ...candidates.filter((candidate) => !judged.has(passageId(candidate))),
+  ];
+}
+
+async function currentModelConfig(
+  environment: KnowledgeToolEnvironment,
+): Promise<GatewayConfig | undefined> {
+  const { currentGatewayConfig } = await groundedAnswerModule();
+  return currentGatewayConfig(environment.deps);
+}
+
+function modelWindowTokens(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  config: GatewayConfig | undefined,
+): number | undefined {
+  if (turn.modelWindowTokens !== undefined) return turn.modelWindowTokens;
+  const modelId = environment.context.knowledgeReviewModelId?.();
+  if (modelId === undefined || config === undefined) return undefined;
+  const capability = findConfiguredCapability(config, modelId);
+  return capability === undefined ? undefined : effectiveContextWindow(capability);
+}
+
+// A passage of the excerpt length per as many tokens keeps the result near a quarter of the window.
+function passageCount(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  limits: GroundingLimits,
+  config: GatewayConfig | undefined,
+): number {
+  const most = Math.min(limits.maxPromptReferences, KNOWLEDGE_RETRIEVE_PASSAGES_MAX);
+  const window = modelWindowTokens(environment, turn, config);
+  if (window === undefined) return most;
+  const fits = Math.floor(window / KNOWLEDGE_RETRIEVE_EXCERPT_CHARS);
+  return Math.min(most, Math.max(KNOWLEDGE_RETRIEVE_PASSAGES, fits));
+}
+
+interface Page {
+  readonly references: readonly Reference[];
+  readonly items: readonly CatalogJsonObject[];
+}
+
+// Whole passages only, in ranking order, as far as the tool result holds them.
+function fittedPassages(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  references: readonly Reference[],
+): Page {
+  const projections: Projections = new Map();
+  const items: CatalogJsonObject[] = [];
+  let bytes = RESULT_ENVELOPE_BYTES;
+  for (const reference of references) {
+    const item = passageData(environment, reference, turn, projections);
+    bytes += Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
+    if (bytes > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX && items.length > 0) break;
+    items.push(item);
+  }
+  return { references: references.slice(0, items.length), items };
+}
+
+// The best passages; once the model has all of those, the next best it has not seen. "Has all of
+// those" is judged on what fits a result: a passage cut off for its size is still to be read.
+function nextPage(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  ranked: readonly Reference[],
+  count: number,
+): Page {
+  const unseen = (reference: Reference): boolean => !turn.seen.has(passageId(reference));
+  const best = fittedPassages(environment, turn, ranked.slice(0, count));
+  if (best.references.some(unseen)) return best;
+  const next = ranked.filter(unseen).slice(0, count);
+  return next.length === 0 ? best : fittedPassages(environment, turn, next);
 }
 
 /**
@@ -378,7 +548,7 @@ async function searchForTurn(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   query: string,
-): Promise<GroupSearch & { readonly epoch: KnowledgeEmbeddingEpoch }> {
+): Promise<GroupSearch & { readonly epoch: KnowledgeEmbeddingEpoch; readonly query: string }> {
   const { deps, store, vectorIndex } = environment;
   const { captureScopedKnowledgeEmbeddingEpoch, createEmbeddingAdapter } =
     await groundedAnswerModule();
@@ -388,15 +558,40 @@ async function searchForTurn(
   const created = createEmbeddingAdapter(deps);
   // Keep the keyword lane available when there is no configured embedding adapter.
   const adapter = "status" in created ? NO_EMBEDDINGS : created;
+  const redacted = environment.redact(query);
   const result = await searchGroups(environment, {
     store,
     vectorIndex,
-    query: environment.redact(query),
+    query: redacted,
     epoch,
     adapter,
   });
   assertKnowledgeEmbeddingEpoch(deps, store, epoch);
-  return { ...result, epoch };
+  return { ...result, epoch, query: redacted };
+}
+
+// What a search found, ranked as a grounded answer ranks it, as far as one result holds it.
+async function rankedPage(
+  environment: KnowledgeToolEnvironment,
+  turn: KnowledgeRetrievalTurn,
+  search: Awaited<ReturnType<typeof searchForTurn>>,
+): Promise<Page | KnowledgeAdmissionLost> {
+  const { LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES, currentGroundingLimits } =
+    await groundedAnswerModule();
+  const candidates = snapshotReferences(
+    environment.snapshot.documents,
+    fuseGroups(search.outcomes, LOCAL_KNOWLEDGE_RETRIEVAL_CANDIDATES),
+  );
+  const limits = currentGroundingLimits(environment.deps);
+  let ranked: readonly Reference[];
+  try {
+    ranked = await rankedReferences(environment, limits, search, candidates);
+  } catch (error) {
+    if (error instanceof KnowledgeAdmissionLost) return error;
+    throw error;
+  }
+  const count = passageCount(environment, turn, limits, await currentModelConfig(environment));
+  return nextPage(environment, turn, ranked, count);
 }
 
 async function settledRetrieve(
@@ -409,16 +604,11 @@ async function settledRetrieve(
   if (refusedForReindex(outcomes)) return knowledgeToolFailure("pods-need-reindex");
   // A failed search is not a search without evidence: it neither counts nor ends the searching.
   if (searchUnavailable(search)) return knowledgeToolFailure("retrieval-unavailable");
-  const references = snapshotReferences(environment.snapshot.documents, fuseGroups(outcomes));
-  const projections: Projections = new Map();
-  const items = references.map((reference) =>
-    passageData(environment, reference, turn, projections),
-  );
+  const page = await rankedPage(environment, turn, search);
+  if (page instanceof KnowledgeAdmissionLost) return knowledgeToolFailure(page.reason);
+  const { references, items } = page;
   const fresh = items.filter((item) => item.isNew === true).length;
-  const remaining = Math.max(
-    0,
-    KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - (turn.searches + turn.inFlight),
-  );
+  const remaining = remainingSearches(turn, fresh);
   return {
     data: {
       outcome: "succeeded",

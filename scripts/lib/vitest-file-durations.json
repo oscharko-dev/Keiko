@@ -60,7 +60,7 @@
     "packages/keiko-cli/src/launcher-toctou.test.ts": 0.6,
     "packages/keiko-cli/src/launcher.test.ts": 0.5,
     "packages/keiko-cli/src/lifecycle-browser-default.test.ts": 4.8,
-    "packages/keiko-cli/src/lifecycle-browser-opener-windows.test.ts": 0.9,
+    "packages/keiko-cli/src/lifecycle-browser-opener.test.ts": 0.9,
     "packages/keiko-cli/src/lifecycle-diagnostics.test.ts": 0.6,
     "packages/keiko-cli/src/lifecycle-failure-reasons.test.ts": 2.7,
     "packages/keiko-cli/src/lifecycle-health-owner.test.ts": 0.7,

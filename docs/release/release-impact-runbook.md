@@ -87,6 +87,13 @@ The current root package version must have at least one reviewed `latest` entry 
 
 When a previous stable tag contains a bundled release-impact catalog, `npm run check:release-impact` compares published rows from that tag against the current catalog. Published rows must remain byte-for-byte equivalent after JSON normalization; corrections and superseding records are additive and must reference retained catalog entry ids.
 
+An npm installation reads this catalog out of the version it is about to install (ADR-0099, npm updates). The update is
+refused when the target version has no reviewed entry, when any stable entry is invalid or duplicated, or when one names
+a version above the target. A version between the installed one and the target that has no entry is not noticed there:
+its changes would be missing from what the person reads, so every published stable version needs its entry. A release that migrates a
+store must say in `stateImpact` that the previous version cannot open that store afterwards: the update window shows it
+before the update, and Keiko does not go back to the old version once a store was migrated.
+
 ## Deduplication
 
 Before adding a release-note bullet:
@@ -96,7 +103,7 @@ Before adding a release-note bullet:
 3. Prefer the broadest accurate issue/PR as the source when several implementation slices support one outcome.
 4. Mark narrow implementation details as `internal-only` unless they create observable impact.
 
-Duplicate default patch-note bullets fail `npm run check:release-impact`. During release-note generation, issue or PR references are stripped from default user-facing bullets and retained in the technical traceability footer for entries that are public by default, so duplicate human-facing notes are collapsed before GitHub Release metadata is written. Non-observable `internal-only` entries and entries with `defaultPatchNotes: false` stay out of the public GitHub Release body, including the technical details block.
+Duplicate default patch-note bullets fail `npm run check:release-impact`. During release-note generation, issue or PR references are stripped from default user-facing bullets, so duplicate human-facing notes are collapsed; the references stay in the catalog. Non-observable `internal-only` entries and entries with `defaultPatchNotes: false` stay out of the rendered notes. The GitHub Release body itself is the version's `CHANGELOG.md` entry, which the release cut writes from these rows ([release policy](release-policy.md#changelog)).
 
 ## Exceptions
 
@@ -119,4 +126,4 @@ Run:
 npm run check:release-impact
 ```
 
-`npm run release:plan -- --tag beta` and `npm run release:publish -- --tag <tag>` also run the release-impact gate. The release plan prints the generated GitHub Release notes between `BEGIN KEIKO RELEASE NOTES` and `END KEIKO RELEASE NOTES` markers without publishing a live release. Release-note generation fails closed when public notes contain obvious local filesystem paths, private key material, or common secret-token patterns. The gate fails when metadata is missing, invalid, contradictory, duplicated, not reviewed, not bundled, or not tied to the current package version.
+`npm run release:plan -- --tag beta` and `npm run release:publish -- --tag <tag>` also run the release-impact gate. The release plan prints the GitHub Release text, the version's `CHANGELOG.md` entry, between `BEGIN KEIKO RELEASE NOTES` and `END KEIKO RELEASE NOTES` markers without publishing a live release. Both the rendered catalog notes and that entry fail closed when they contain obvious local filesystem paths, private key material, or common secret-token patterns. The gate fails when metadata is missing, invalid, contradictory, duplicated, not reviewed, not bundled, or not tied to the current package version.

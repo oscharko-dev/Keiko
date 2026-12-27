@@ -185,16 +185,19 @@ describe("relationships API — graph route contracts", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/relationships?lifecycle=active&type=depends-on&sourceKind=workflow-run&targetKind=workspace-path&sourceId=src+1&targetId=target%2F1&limit=50&cursor=cursor+1",
+      undefined,
     );
-    expect(fetchMock).toHaveBeenCalledWith("/api/relationships/rel%201");
+    expect(fetchMock).toHaveBeenCalledWith("/api/relationships/rel%201", undefined);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/relationships/rel%201/dependencies?direction=both&maxDepth=3&maxNodes=40&maxRelationships=20",
+      undefined,
     );
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/relationships/impact?endpointKind=workflow-run&endpointId=run+1&direction=outgoing&maxDepth=2&maxNodes=10&maxRelationships=5",
+      undefined,
     );
-    expect(fetchMock).toHaveBeenCalledWith("/api/relationships/rel%201/explain");
-    expect(fetchMock).toHaveBeenCalledWith("/api/relationships/health");
+    expect(fetchMock).toHaveBeenCalledWith("/api/relationships/rel%201/explain", undefined);
+    expect(fetchMock).toHaveBeenCalledWith("/api/relationships/health", undefined);
   });
 
   it("preserves relationship denial envelopes and rejects invalid JSON responses", async () => {

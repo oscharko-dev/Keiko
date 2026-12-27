@@ -737,6 +737,23 @@ describe("thinking continuation readiness (#4059)", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("accepts reasoning that uses a key which is one of Keiko's own words", async () => {
+    let calls = 0;
+    const fetchImpl = vi.fn(() => {
+      const round = calls++;
+      const answer = { ...message(round), reasoning_content: "I should read it first." };
+      return Promise.resolve(
+        jsonResponse({
+          choices: [{ finish_reason: round === 2 ? "stop" : "tool_calls", message: answer }],
+        }),
+      );
+    }) as typeof fetch;
+    const keyed = { ...provider, apiKey: "read" };
+    await expect(
+      probeGatewayToolCalling({ ...config, providers: [keyed] }, keyed, fetchImpl),
+    ).resolves.toBe("verified");
+  });
+
   it("refuses another configured provider's credential without replaying altered opaque state", async () => {
     const secret = "synthetic-other-provider-credential";
     const fetchImpl = vi.fn(() =>

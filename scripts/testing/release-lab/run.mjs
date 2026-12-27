@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLabEntryPoint } from "./entry-point.mjs";
 import { namesConcreteTitle } from "./journey-match.mjs";
 import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
@@ -79,6 +80,7 @@ function specStatus(spec) {
   if (verdicts.length === 0) return "skipped";
   if (verdicts.includes("unexpected")) return "failed";
   if (verdicts.includes("flaky")) return "flaky";
+  if (spec.tests.some((test) => test.expectedStatus === "failed")) return "failed";
   return verdicts.every((verdict) => verdict === "expected") ? "passed" : "skipped";
 }
 
@@ -207,13 +209,30 @@ function main(argv) {
   writeFileSync(join(run.out, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
   writeFileSync(join(run.out, "summary.md"), summaryMarkdown(result));
   process.stdout.write(`release-lab: report in ${run.out}\n`);
-  // A run in which nothing passed proves nothing, even when nothing failed.
-  if (result.globalErrors > 0 || result.counts.passed === 0) return 2;
-  const red = playwright.status !== 0 || result.counts.failed > 0 || result.counts.flaky > 0;
-  return red ? 1 : 0;
+  return releaseLabExitCode(result, playwright.status);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function hasTimeAdvanceProof(journeys) {
+  const checks = journeys
+    .filter((journey) => journey.id === "J22")
+    .flatMap((journey) => journey.cases)
+    .filter(
+      (entry) => entry.spec === "user-findings.spec.ts" && entry.title.startsWith("uf-4630 "),
+    );
+  return checks.length === 1 && checks[0].outcome === "passed";
+}
+
+export function releaseLabExitCode(result, playwrightStatus) {
+  // A run in which nothing passed proves nothing, even when nothing failed.
+  if (result.globalErrors > 0 || result.counts.passed === 0) return 2;
+  const red = playwrightStatus !== 0 || result.counts.failed > 0 || result.counts.flaky > 0;
+  if (red) return 1;
+  if (result.counts.skipped > 0) return 2;
+  if (result.grep === "@smoke" && !hasTimeAdvanceProof(result.journeys)) return 2;
+  return 0;
+}
+
+if (isLabEntryPoint(import.meta.url)) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

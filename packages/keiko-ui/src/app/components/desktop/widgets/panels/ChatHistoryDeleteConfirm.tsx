@@ -4,12 +4,15 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { Chat } from "@/lib/types";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { NATIVE_DIALOG_STYLE } from "../../native-element-styles";
+import { Button } from "../shared/Button";
 
 const FOCUSABLE = "button:not([disabled])";
 
 interface ChatHistoryDeleteConfirmProps {
   /** Snapshot taken when the dialog opened: the list may shift while it is shown. */
   readonly targets: readonly Chat[];
+  /** Tells chats of the same title apart. */
+  readonly nameOf: (chat: Chat) => string;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -59,6 +62,7 @@ function useConfirmDialogBehaviour(
  */
 export function ChatHistoryDeleteConfirm({
   targets,
+  nameOf,
   onConfirm,
   onCancel,
 }: ChatHistoryDeleteConfirmProps): ReactNode {
@@ -71,7 +75,7 @@ export function ChatHistoryDeleteConfirm({
 
   const body =
     targets.length === 1 && first !== undefined
-      ? t("chat.history.confirm.bodyOne", { title: first.title })
+      ? t("chat.history.confirm.bodyOne", { title: nameOf(first) })
       : t("chat.history.confirm.bodyMany", { count: targets.length });
 
   return (
@@ -93,12 +97,12 @@ export function ChatHistoryDeleteConfirm({
           {body}
         </p>
         <div className="mc-dialog-actions">
-          <button ref={cancelRef} type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>
+          <Button ref={cancelRef} onClick={onCancel}>
             {t("common.cancel")}
-          </button>
-          <button type="button" className="lk-btn lk-btn-danger" onClick={onConfirm}>
+          </Button>
+          <Button variant="danger" onClick={onConfirm}>
             {t("chat.history.confirm.confirm")}
-          </button>
+          </Button>
         </div>
       </dialog>
     </div>

@@ -333,7 +333,11 @@ describe("custom agent sanitization", () => {
     expect(admitted(sanitize("agent", "---\nmode: primary\n---\nbody")).mode).toBe("primary");
   });
 
-  it.each(["all", "Primary", "agent", "true", "'sub agent'"])("refuses mode %j", (mode) => {
+  it("honours all, the producer's own word for both", () => {
+    expect(admitted(sanitize("agent", "---\nmode: all\n---\nbody")).mode).toBe("all");
+  });
+
+  it.each(["Primary", "agent", "true", "'sub agent'"])("refuses mode %j", (mode) => {
     expect(refusal(sanitize("agent", `---\nmode: ${mode}\n---\nbody`))).toBe("value-invalid");
   });
 
@@ -401,10 +405,15 @@ describe("custom agent sanitization", () => {
     expect(outcome.content).toBe('---\ndescription: "Crlf"\nmode: subagent\n---\nBody\nMore\n');
   });
 
-  it("refuses an empty or blank body", () => {
-    expect(refusal(sanitize("agent", "---\ndescription: a\n---\n"))).toBe("body-empty");
-    expect(refusal(sanitize("agent", "---\ndescription: a\n---\n \n\t\n"))).toBe("body-empty");
-    expect(refusal(sanitize("agent", ""))).toBe("body-empty");
+  it("admits an agent without a prompt of its own", () => {
+    const outcome = admitted(sanitize("agent", "---\ndescription: a\n---\n \n\t\n"));
+    expect(outcome.content).toBe('---\ndescription: "a"\nmode: subagent\n---\n\n');
+  });
+
+  it.each(["command", "skill"] as const)("refuses an empty or blank body of a %s", (kind) => {
+    expect(refusal(sanitize(kind, "---\ndescription: a\n---\n"))).toBe("body-empty");
+    expect(refusal(sanitize(kind, "---\ndescription: a\n---\n \n\t\n"))).toBe("body-empty");
+    expect(refusal(sanitize(kind, ""))).toBe("body-empty");
   });
 
   it("bounds a file to its byte limit, counted in UTF-8", () => {

@@ -243,7 +243,7 @@ required set in the same change.
 
 **CI.** The job `repository-relay` of
 [`coding-workbench-customer-shape.yml`](../../.github/workflows/coding-workbench-customer-shape.yml)
-runs the whole set on a hosted macOS 15 runner (#4519). The runner's account is an administrator,
+runs the whole set on a hosted macOS 26 runner (#4519). The runner's account is an administrator,
 so it only sets up: it creates a standard account, gives it its own copy of the checkout, Node.js
 and the JDK in its home folder, prints the account's groups and fails if the account is in
 `admin`. The test then runs as that account with the evidence file in its home, and the job passes

@@ -48,11 +48,16 @@ export const CODING_JIRA_SERVER_NAME = "jira";
 
 /**
  * A draft batch reads the Chat's Knowledge Pods and runs on the Chat turn's model, neither of which
- * a Coding run has; its staged drafts are a Chat surface (#4173).
+ * a Coding run has; its staged drafts are a Chat surface (#4173). Staging goes with them: a run has
+ * no `jira.draft`, so nothing could create what was staged.
  */
 export const CODING_JIRA_READS = JIRA_MANAGED_READ_TOOLS.filter(
-  (tool): tool is Exclude<(typeof JIRA_MANAGED_READ_TOOLS)[number], "jira.draft-batch"> =>
-    tool !== "jira.draft-batch",
+  (
+    tool,
+  ): tool is Exclude<
+    (typeof JIRA_MANAGED_READ_TOOLS)[number],
+    "jira.draft-batch" | "jira.draft-stage"
+  > => tool !== "jira.draft-batch" && tool !== "jira.draft-stage",
 );
 
 export type CodingJiraTool =

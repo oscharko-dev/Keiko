@@ -35,6 +35,9 @@ export interface JiraReportRequest {
   readonly asOf: string | undefined;
   readonly parentFieldIds: readonly string[];
   readonly requirementIds: readonly string[];
+  /** A sprint history of this board: the tickets of its latest `sprintCount` closed sprints. */
+  readonly sprintBoardId?: string | undefined;
+  readonly sprintCount?: number | undefined;
   /** Readable names Keiko listed for derived requirement identifiers; see `JiraReportRequirementIds`. */
   readonly requirementLabels?: Readonly<Record<string, string>> | undefined;
 }
@@ -87,6 +90,8 @@ export interface JiraReportSession {
   pageCount: number;
   bytes: number;
   transientFailures: number;
+  /** How often Jira was asked whether it delivers the estimate field at all. */
+  estimateProbeCount: number;
   initFailures: number;
   incomplete: JiraReportIncompleteReason | undefined;
   failure: JiraReportFailureReason | undefined;
@@ -134,6 +139,7 @@ export function jiraReportIssueCost(issue: JiraReportIssue): number {
     issue.statusName.length +
     issue.typeName.length +
     (issue.parentKey?.length ?? 0) +
+    (issue.assignee === undefined ? 0 : issue.assignee.id.length + issue.assignee.name.length) +
     issue.linkedKeys.reduce((sum, key) => sum + key.length, 0) +
     issue.requirementIds.reduce((sum, id) => sum + id.length, 0) +
     issue.labels.reduce((sum, label) => sum + label.length, 0) +
@@ -145,7 +151,8 @@ export function jiraReportIssueCost(issue: JiraReportIssue): number {
     issue.linkedKeys.length +
     issue.deviations.length +
     issue.requirementIds.length +
-    issue.labels.length;
+    issue.labels.length +
+    (issue.sprintTrace?.facts.length ?? 0);
   return ISSUE_BASE_BYTES + CHARACTER_BYTES * text + ENTRY_BYTES * entries;
 }
 
@@ -213,6 +220,7 @@ export function createJiraReportSession(input: {
     pageCount: 0,
     bytes: 0,
     transientFailures: 0,
+    estimateProbeCount: 0,
     initFailures: 0,
     incomplete: undefined,
     failure: undefined,

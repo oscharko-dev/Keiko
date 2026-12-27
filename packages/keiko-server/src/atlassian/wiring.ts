@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { createConnectorCredentialRetirementJournal } from "../connector-credential-retirement.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
@@ -200,6 +201,20 @@ function atlassianRetirementJournal(
   );
 }
 
+/** A check no process is left to finish would keep its Pod unusable; it is released at start. */
+function releaseInterruptedChecks(
+  options: BuildAtlassianConnectorCredentialDepsOptions,
+  custody: AtlassianCredentialCustody,
+): void {
+  try {
+    custody.releaseInterruptedVerifications(() => {
+      recordConnectionCheck(options, randomUUID(), "verification-aborted", "applied", "startup");
+    });
+  } catch (error) {
+    reportProbeFailure(randomUUID(), error, "atlassian.interrupted-check-release");
+  }
+}
+
 export function buildAtlassianConnectorCredentialDeps(
   options: BuildAtlassianConnectorCredentialDepsOptions,
 ): AtlassianConnectorCredentialDeps {
@@ -223,6 +238,7 @@ export function buildAtlassianConnectorCredentialDeps(
   maintainVault = (): void => {
     custody.humanInputs?.sweepExpired();
   };
+  releaseInterruptedChecks(options, custody);
   const owner: CredentialTransportOwner = {
     options,
     listenerPorts,
@@ -667,13 +683,17 @@ function observePort<
 }
 
 /** A credential change thrown out of the probe port: body-free class and frames only. */
-function reportProbeFailure(correlationId: string, error: unknown): void {
+function reportProbeFailure(
+  correlationId: string,
+  error: unknown,
+  source = "atlassian.identity-probe",
+): void {
   emitServerDiagnostic(
     undefined,
     serverDiagnosticFromError({
       correlationId,
       operation: "atlassian.connection.checked",
-      source: "atlassian.identity-probe",
+      source,
       error,
       redact: () => "server-operation-failed",
     }),

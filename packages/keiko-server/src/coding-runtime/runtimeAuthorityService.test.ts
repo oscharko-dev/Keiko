@@ -1,3 +1,5 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
 import { createHash } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
@@ -15,7 +17,10 @@ import {
   validateCodingWorkbenchRuntimeAuthorityFacts,
   validateCodingWorkbenchRuntimeState,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { planLongLivedRuntimeSandbox } from "@oscharko-dev/keiko-sandbox";
+import {
+  planLongLivedRuntimeSandbox,
+  planWindowsGatewayRuntimeSandbox,
+} from "@oscharko-dev/keiko-sandbox";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -47,6 +52,7 @@ import {
   CLOSED_RUNTIME_LAUNCH_PROFILE,
   createRuntimeProcessSupervisor,
   type RuntimeReapReceipt,
+  type RuntimeTreeExitResult,
 } from "./runtimeProcessSupervisor.js";
 
 const NOW = "2026-07-11T12:00:00.000Z";
@@ -54,6 +60,16 @@ const ROOT = "/managed/project/task-2252";
 const DIGEST = "a".repeat(64);
 
 async function reapReceipt(runId: string, treeBindingId: string): Promise<RuntimeReapReceipt> {
+  const result = await shutdownReceipt(runId, treeBindingId, false);
+  if (result.status !== "reaped") throw new Error("expected reap proof");
+  return result.receipt;
+}
+
+async function shutdownReceipt(
+  runId: string,
+  treeBindingId: string,
+  rootOnly: boolean,
+): Promise<RuntimeTreeExitResult> {
   const qualification = {
     platform: "win32" as const,
     arch: "x64" as const,
@@ -64,22 +80,27 @@ async function reapReceipt(runId: string, treeBindingId: string): Promise<Runtim
     qualifications: [qualification],
     backend: {
       identity: qualification,
+      processGuardUnavailable: () => rootOnly,
+      rootExitWithoutTable: () => rootOnly,
       spawnOwnedTree: () => ({
+        ...(rootOnly ? { isolation: () => "process-guard-unavailable" as const } : {}),
         treeId: `tree-${runId}`,
         stdout: new PassThrough(),
         stderr: new PassThrough(),
         onTreeExit: (): void => undefined,
       }),
       signalTree: (): void => undefined,
-      waitForCompleteTreeExit: (): Promise<true> => Promise.resolve(true),
-      reconcileTreeExit: (): Promise<true> => Promise.resolve(true),
+      waitForCompleteTreeExit: (): Promise<boolean> => Promise.resolve(!rootOnly),
+      reconcileTreeExit: (): Promise<boolean> => Promise.resolve(!rootOnly),
     },
-    planSandbox: (request) =>
-      planLongLivedRuntimeSandbox(
-        request,
-        { bubblewrap: false, unshare: false, seatbelt: true, docker: false, podman: false },
-        "darwin",
-      ),
+    planSandbox: rootOnly
+      ? planWindowsGatewayRuntimeSandbox
+      : (request): ReturnType<typeof planLongLivedRuntimeSandbox> =>
+          planLongLivedRuntimeSandbox(
+            request,
+            { bubblewrap: false, unshare: false, seatbelt: true, docker: false, podman: false },
+            "darwin",
+          ),
   });
   const launched = supervisor.spawnOwnedTree({
     runId,
@@ -100,9 +121,7 @@ async function reapReceipt(runId: string, treeBindingId: string): Promise<Runtim
     },
   });
   if (!launched.ok) throw new Error("expected qualified test launch");
-  const result = await supervisor.waitForCompleteTreeExit(launched.tree, 1);
-  if (result.status !== "reaped") throw new Error("expected reap proof");
-  return result.receipt;
+  return supervisor.waitForCompleteTreeExit(launched.tree, 1);
 }
 
 const TREE_BINDINGS = new WeakMap<CodingRuntimeAuthorityService, string>();
@@ -182,7 +201,7 @@ function context(): CodingRuntimeTrustedContext {
     taskId: "task-2252",
     projectId: "project-1",
     projectDigest: DIGEST,
-    workspaceId: "workspace-1",
+    workspaceId: privateWorkspaceId("workspace-1"),
     workspaceRoot: ROOT,
     branchRef: "issue-2252",
     branchHeadDigest: DIGEST,
@@ -630,7 +649,58 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(authority.admitModelCall(capability, Date.parse(NOW)).ok).toBe(false);
   });
 
-  it("holds a paused run's call past the tool and header bounds until Resume, and ends it at the run's deadline", async () => {
+  it("leaves a wait for a person's decision out of the run's time, capabilities included", () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    const issued = authority.runtimeDeadline("run-1", Date.parse(NOW));
+    if (issued === undefined) throw new Error("expected a run deadline");
+    const later = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
+
+    authority.awaitDecision("run-1", true, NOW);
+    expect(authority.runtimeDeadline("run-1", Date.parse(later(3_600_000)))).toBe(
+      issued + 3_600_000,
+    );
+    // Still admitted while it waits, also past the issued expiry.
+    expect(authority.admitModelCall(minted.modelGatewayCapability, issued + 1_000)).toMatchObject({
+      ok: true,
+    });
+    authority.awaitDecision("run-1", false, later(3_600_000));
+    expect(authority.runtimeDeadline("run-1", Date.parse(later(7_200_000)))).toBe(
+      issued + 3_600_000,
+    );
+  });
+
+  it("renews nothing for a wait that opens after the run's time ran out", () => {
+    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      capabilities,
+    );
+    const minted = mint(authority, intent, false);
+    if (!minted.ok) throw new Error("expected mint");
+    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+    expect(authority.transition("run-1", "running", NOW)).toBe(true);
+    const issued = authority.runtimeDeadline("run-1", Date.parse(NOW));
+    if (issued === undefined) throw new Error("expected a run deadline");
+    const renew = vi.spyOn(capabilities, "renewRun");
+    authority.awaitDecision("run-1", true, new Date(issued + 1).toISOString());
+    expect(renew).not.toHaveBeenCalled();
+  });
+
+  it("holds a paused run's call past the tool and header bounds until Resume, and ends it at the pause's upper bound", async () => {
     vi.useFakeTimers({ now: Date.parse(NOW) });
     try {
       const capabilities = createInMemoryRuntimeCapabilityStore();
@@ -677,19 +747,21 @@ describe("CodingRuntimeAuthorityService", () => {
       await expect(model).resolves.toBe("resumed");
       expect(vi.getTimerCount()).toBe(0);
 
-      // A pause that outlasts the run's own time limit ends the hold: a pause never extends the
-      // authority the person accepted.
+      // The paused time is no working time (FU-1214-13.1): the limit the run had when it paused
+      // does not end the hold, the pause's own upper bound does.
       expect(authority.pause("run-1", new Date().toISOString())).toMatchObject({ ok: true });
       const late = whilePaused(
         authority,
         minted.toolFacadeCapability,
         new AbortController().signal,
       );
-      const deadlineMs = authority.runtimeDeadline("run-1");
-      if (deadlineMs === undefined) throw new Error("expected a run deadline");
-      await vi.advanceTimersByTimeAsync(deadlineMs - Date.now() - 1);
+      const oldDeadlineMs = authority.runtimeDeadline("run-1");
+      if (oldDeadlineMs === undefined) throw new Error("expected a run deadline");
+      await vi.advanceTimersByTimeAsync(oldDeadlineMs - Date.now() + 60_000);
       expect(authority.heldByPause()).toBe(1);
-      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(
+        CODING_RUN_PAUSE_CREDIT_MAX_MS + CODING_RUN_PAUSE_HOLD_MAX_MS,
+      );
       await expect(late).resolves.toBe("ended");
       expect(authority.heldByPause()).toBe(0);
       expect(vi.getTimerCount()).toBe(0);
@@ -1007,10 +1079,9 @@ describe("CodingRuntimeAuthorityService", () => {
     const resumeAuthority = service();
     expect(mint(resumeAuthority)).toMatchObject({ ok: true });
     expect(resumeAuthority.pause("run-1", NOW)).toMatchObject({ ok: true });
-    expect(resumeAuthority.resume("run-1", "supervised-coding", afterRuntimeBudget)).toEqual({
-      ok: false,
-      reason: "authority-budget-exceeded",
-    });
+    expect(
+      resumeAuthority.resume("run-1", "supervised-coding", "2026-07-12T14:00:00.000Z"),
+    ).toEqual({ ok: false, reason: "authority-expired" });
   });
 
   // #3873 review (PR #3876): a CI-repair refusal for the repair's runtime limit, which counts the
@@ -1137,7 +1208,8 @@ describe("CodingRuntimeAuthorityService", () => {
       ok: false,
       reason: "authority-resolution-failed",
     });
-    expect(authority.resume("run-1", "governed-assist", context().expiresAt)).toEqual({
+    // The envelope's end, moved by the pause's upper bound of a day.
+    expect(authority.resume("run-1", "governed-assist", "2026-07-12T13:00:00.000Z")).toEqual({
       ok: false,
       reason: "authority-expired",
     });
@@ -2048,6 +2120,32 @@ describe("CodingRuntimeAuthorityService", () => {
     expect(result.ok).toBe(state === "running");
   });
 
+  it("accepts only a separate root-only receipt for the exact revoked plain tree", async () => {
+    const authority = service();
+    const minted = mint(authority);
+    if (!minted.ok) throw new Error("expected mint");
+    const runId = minted.authorityRef.runId;
+    const valid = await shutdownReceipt(runId, treeBinding(authority), true);
+    const foreign = await shutdownReceipt(runId, "d".repeat(64), true);
+    expect(valid.status).toBe("root-exited");
+    if (valid.status !== "root-exited" || foreign.status !== "root-exited")
+      throw new Error("expected root exit");
+    expect(authority.confirmRootExit(runId, valid.receipt, NOW)).toBe(false);
+    expect(authority.revokeBeforeTerminate(runId)).toBe(true);
+    expect(resolve(authority, minted.authorityRef)).toEqual({ ok: false, reason: "revoked" });
+    expect(authority.confirmReaped(runId, valid.receipt, NOW)).toBe(false);
+    expect(authority.confirmRootExit(runId, { ...valid.receipt }, NOW)).toBe(false);
+    expect(authority.confirmRootExit(runId, foreign.receipt, NOW)).toBe(false);
+    expect(authority.confirmRootExit("other", valid.receipt, NOW)).toBe(false);
+    expect(authority.confirmRootExit(runId, valid.receipt, NOW)).toBe(true);
+    expect(authority.confirmRootExit(runId, valid.receipt, NOW)).toBe(false);
+    expect(authority.state().state).toBe("idle");
+    expect(resolve(authority, minted.authorityRef)).toEqual({
+      ok: false,
+      reason: "authority-resolution-failed",
+    });
+  });
+
   it("revokes stop/takeover authority and releases the active-run slot only after reap proof", async () => {
     let nextRun = 0;
     const authority = new CodingRuntimeAuthorityService(
@@ -2370,6 +2468,31 @@ describe("CodingRuntimeAuthorityService fail-closed mint and release guards", ()
     expect(
       authority.authenticateCapability(minted.toolFacadeCapability, "tool-facade", Date.parse(NOW)),
     ).toMatchObject({ ok: true });
+  });
+
+  it("refuses both issued local capabilities once the run ends", () => {
+    const authority = runService();
+    const minted = mint(authority);
+    if (!minted.ok) throw new Error("mint");
+    const credentials = [
+      [minted.modelGatewayCapability, "model-gateway"],
+      [minted.toolFacadeCapability, "tool-facade"],
+    ] as const;
+    for (const [credential, audience] of credentials) {
+      expect(authority.authenticateCapability(credential, audience, Date.parse(NOW))).toMatchObject(
+        {
+          ok: true,
+        },
+      );
+    }
+    expect(authority.revokeBeforeTerminate(minted.authorityRef.runId)).toBe(true);
+    for (const [credential, audience] of credentials) {
+      expect(authority.authenticateCapability(credential, audience, Date.parse(NOW))).toMatchObject(
+        {
+          ok: false,
+        },
+      );
+    }
   });
 
   it("abandons only an unlaunched starting run and returns the slot to idle", () => {
@@ -2791,4 +2914,105 @@ describe("accepted pending-spawn authority", () => {
       ).toMatchObject({ runtimeState: "starting" });
     },
   );
+});
+
+describe("a pause costs no working time (FU-1214-13.1)", () => {
+  const HOUR = 3_600_000;
+  const at = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
+
+  function clocked(): {
+    readonly authority: CodingRuntimeAuthorityService;
+    readonly capability: string;
+  } {
+    const authority = new CodingRuntimeAuthorityService(
+      new EditorAgentAuthorityRegistry(),
+      () => "run-1",
+      () => "nonce-1",
+      undefined,
+      createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.now() }),
+    );
+    const minted = mint(authority);
+    if (!minted.ok) throw new Error("mint");
+    return { authority, capability: minted.toolFacadeCapability };
+  }
+
+  const delegate = (
+    authority: CodingRuntimeAuthorityService,
+    capability: string,
+    id: string,
+    nowIso: string,
+  ): ReturnType<CodingRuntimeAuthorityService["resolveCapabilityForDelegation"]> =>
+    authority.resolveCapabilityForDelegation({ ...budgetDelegation(capability, id, 1), nowIso });
+
+  it("leaves the full rest of the time after a pause of three hours", () => {
+    const { authority, capability } = clocked();
+    // 45 of the run's 60 seconds are used when it pauses.
+    expect(authority.pause("run-1", at(45_000))).toMatchObject({ ok: true });
+    expect(authority.resume("run-1", "supervised-coding", at(3 * HOUR + 45_000))).toMatchObject({
+      ok: true,
+    });
+    const resumed = 3 * HOUR + 45_000;
+    expect(delegate(authority, capability, "d-1", at(resumed + 14_000)).ok).toBe(true);
+    expect(authority.runtimeDeadline("run-1", Date.parse(at(resumed)))).toBe(
+      Date.parse(at(3 * HOUR + 60_000)),
+    );
+    expect(delegate(authority, capability, "d-2", at(resumed + 16_000))).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("moves the expiry Git delivery checks by the pause", () => {
+    const { authority } = clocked();
+    const issued = authority.gitDeliveryAuthorityPort().current(at(1_000))?.authority.expiresAt;
+    expect(authority.pause("run-1", at(45_000))).toMatchObject({ ok: true });
+    expect(authority.resume("run-1", "supervised-coding", at(3 * HOUR + 45_000))).toMatchObject({
+      ok: true,
+    });
+    const resumed = authority.gitDeliveryAuthorityPort().current(at(3 * HOUR + 46_000));
+    expect(Date.parse(resumed?.authority.expiresAt ?? "")).toBe(
+      Date.parse(issued ?? "") + 3 * HOUR,
+    );
+  });
+
+  it("ends the authority of a run paused for longer than the upper bound", () => {
+    const { authority, capability } = clocked();
+    expect(authority.pause("run-1", at(1_000))).toMatchObject({ ok: true });
+    expect(authority.resume("run-1", "supervised-coding", at(26 * HOUR))).toMatchObject({
+      ok: false,
+    });
+    expect(authority.admitModelCall(capability, Date.parse(at(26 * HOUR))).ok).toBe(false);
+  });
+
+  it("lets no call pass while paused, although the clock stands still", async () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const { authority, capability } = clocked();
+      expect(authority.pause("run-1", at(1_000))).toMatchObject({ ok: true });
+      await vi.advanceTimersByTimeAsync(3 * HOUR);
+      let passed = "held";
+      void whilePaused(authority, capability, new AbortController().signal).then((outcome) => {
+        passed = outcome;
+      });
+      await vi.advanceTimersByTimeAsync(2 * HOUR);
+      expect(passed).toBe("held");
+      expect(delegate(authority, capability, "d-1", at(5 * HOUR))).toMatchObject({ ok: false });
+      expect(authority.resume("run-1", "supervised-coding", at(5 * HOUR))).toMatchObject({
+        ok: true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(passed).toBe("resumed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A restart keeps no authority: the pause of the old process cannot be taken up by the new one.
+  it("has nothing to resume after a restart in the middle of a pause", () => {
+    const { authority, capability } = clocked();
+    expect(authority.pause("run-1", at(1_000))).toMatchObject({ ok: true });
+    const restarted = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
+    expect(restarted.resume("run-1", "supervised-coding", at(2_000))).toMatchObject({ ok: false });
+    expect(restarted.admitModelCall(capability, Date.parse(at(2_000))).ok).toBe(false);
+    expect(restarted.runtimeDeadline("run-1")).toBeUndefined();
+  });
 });

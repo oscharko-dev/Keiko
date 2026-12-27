@@ -30,6 +30,10 @@ function windowsCompilerFlags() {
   ];
 }
 
+// The oldest macOS every native file we compile must start on. Without it the compiler takes the
+// build machine's own version, so a newer runner would silently lock older Macs out.
+export const MACOS_MINIMUM_VERSION_FLAG = "-mmacosx-version-min=13.0";
+
 const supported = new Map([
   [
     "macos-arm64",
@@ -43,7 +47,7 @@ const supported = new Map([
         "-Werror",
         "-O2",
         "-D_DARWIN_C_SOURCE",
-        "-mmacosx-version-min=13.0",
+        MACOS_MINIMUM_VERSION_FLAG,
         "-arch",
         "arm64",
       ],
@@ -61,7 +65,7 @@ const supported = new Map([
         "-Werror",
         "-O2",
         "-D_DARWIN_C_SOURCE",
-        "-mmacosx-version-min=13.0",
+        MACOS_MINIMUM_VERSION_FLAG,
         "-arch",
         "x86_64",
       ],

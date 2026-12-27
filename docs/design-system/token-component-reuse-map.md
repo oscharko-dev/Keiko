@@ -23,7 +23,7 @@ Rebuild or restart the development server after changing token bindings or their
 The binding manifest preserves source order, media conditions and fallbacks without duplicating
 the palette or adding another runtime theme mechanism.
 
-PDF and Terminal windows compose the common action ancestor from `TerminalWidget.module.css`.
+The PDF window composes the common action ancestor from `TerminalWidget.module.css`.
 Only that ancestor class is shared; each window retains its own scope, focus and disabled-state
 styles. The compatibility register now contains 37 sources: the prior migration removed eight stale
 entries, and retiring the Knowledge Pod create-dialog stylesheet removed one further source.

@@ -496,17 +496,19 @@ function extraCaCertificates(caBundlePath?: string): readonly string[] {
   const paths = [process.env.NODE_EXTRA_CA_CERTS, caBundlePath].filter(
     (path): path is string => path !== undefined && path.trim().length > 0,
   );
-  return paths.flatMap((path) => {
-    const certs = readCertificateFile(path);
-    // Warn once when a configured path yields no certificates so the operator
-    // can tell the file is missing or unreadable without throwing at startup.
-    if (certs.length === 0 && !warnedCaBundlePaths.has(path)) {
-      warnedCaBundlePaths.add(path);
-      // eslint-disable-next-line no-console
-      console.warn(`[keiko-model-gateway] CA bundle at ${path} could not be read or is empty`);
-    }
-    return certs;
-  });
+  return paths.flatMap(warnedCertificates);
+}
+
+function warnedCertificates(path: string): readonly string[] {
+  const certs = readCertificateFile(path);
+  // Warn once when a configured path yields no certificates so the operator
+  // can tell the file is missing or unreadable without throwing at startup.
+  if (certs.length === 0 && !warnedCaBundlePaths.has(path)) {
+    warnedCaBundlePaths.add(path);
+    // eslint-disable-next-line no-console
+    console.warn(`[keiko-model-gateway] CA bundle at ${path} could not be read or is empty`);
+  }
+  return certs;
 }
 
 type CaCertificateSource = "default" | "system" | "bundled" | "extra";
@@ -549,6 +551,25 @@ export function gatewayTrustedCaCertificates(caBundlePath?: string): readonly st
   );
   trustedCaCertificateCache.set(cacheKey, certificates);
   return certificates;
+}
+
+/** The `host:port` a company certificate is added for; the default HTTPS port is written out. */
+export function tlsAuthority(target: URL): string {
+  return `${target.hostname}:${target.port === "" ? "443" : target.port}`;
+}
+
+// What the TLS peer of `target` is checked against: the usual authorities plus the certificates a
+// person added for exactly this address. A proxy hop never gets these.
+function targetCaCertificates(
+  target: URL,
+  egress: OutboundHttpEgressConfig | undefined,
+): readonly string[] {
+  const usual = gatewayTrustedCaCertificates(egress?.caBundlePath);
+  if (target.protocol !== "https:") return usual;
+  const authority = tlsAuthority(target);
+  const added = egress?.hostCertificates?.filter((entry) => entry.authority === authority) ?? [];
+  if (added.length === 0) return usual;
+  return [...usual, ...added.flatMap((entry) => warnedCertificates(entry.caPath))];
 }
 
 // Exposed for tests to reset the one-time warning set between runs.
@@ -856,7 +877,7 @@ function fetchWithCaBundle(
   lookup?: LookupFunction,
 ): Promise<Response> {
   return fetchNodeDirect(url, init, responseLimit, {
-    ca: [...gatewayTrustedCaCertificates(egress?.caBundlePath)],
+    ca: [...targetCaCertificates(new URL(url), egress)],
     lookup,
   });
 }
@@ -956,23 +977,32 @@ interface NoProxyRule {
   readonly port: string | undefined;
 }
 
+// The target's host comes from the WHATWG URL parser, which writes an IPv6 address in its one short
+// form. A rule's address goes through the same parser, so `0:0:0:0:0:0:0:1` and `::1` are the same
+// rule. An address that parser refuses (one with a zone, which no URL can name) matches nothing.
+function canonicalIpv6(address: string): string | undefined {
+  const authority = `http://[${address}]/`;
+  return isIP(address) === 6 && URL.canParse(authority)
+    ? normalizeHost(new URL(authority).hostname)
+    : undefined;
+}
+
 // A `NO_PROXY` rule is a host part and an optional port. An IPv6 literal is bracketed when it
 // carries a port (`[::1]:8443`) and may be bracketed or bare without one; the address is validated,
 // so a malformed `[*]` stays a literal that matches nothing. Any other `name:port` splits at its
-// one colon.
+// one colon. The port is a number, so `:0443` and `:443` name the same one.
 function parseNoProxyRule(rule: string): NoProxyRule {
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/u.exec(rule);
-  if (bracketed !== null) {
-    const address = bracketed[1] ?? "";
-    return isIP(address) === 6
-      ? { host: address, port: bracketed[2] }
-      : { host: rule, port: undefined };
-  }
-  if (isIP(rule) === 6) return { host: rule, port: undefined };
-  const named = /^([^:]+):(\d+)$/u.exec(rule);
+  const address = canonicalIpv6(bracketed?.[1] ?? rule);
+  if (address !== undefined) return { host: address, port: rulePort(bracketed?.[2]) };
+  const named = bracketed === null ? /^([^:]+):(\d+)$/u.exec(rule) : null;
   return named === null
     ? { host: rule, port: undefined }
-    : { host: named[1] ?? rule, port: named[2] };
+    : { host: named[1] ?? rule, port: rulePort(named[2]) };
+}
+
+function rulePort(digits: string | undefined): string | undefined {
+  return digits === undefined ? undefined : String(Number(digits));
 }
 
 function noProxyRuleMatches(rawRule: string, host: string, port: string): boolean {
@@ -1018,7 +1048,8 @@ function parseProxyUrl(raw: string): URL {
   return url;
 }
 
-function proxyForTarget(
+/** The forward proxy a target is reached through: by the target's scheme, unless `noProxy` exempts it. */
+export function proxyForTarget(
   target: URL,
   egress: OutboundHttpEgressConfig | undefined,
 ): string | undefined {
@@ -1394,14 +1425,20 @@ function startTargetTls(
   });
 }
 
+// The authorities for the two TLS hops of a tunnelled request.
+interface TunnelCa {
+  readonly proxy: readonly string[];
+  readonly target: readonly string[];
+}
+
 async function createTlsTunnel(
   target: URL,
   proxy: URL,
-  ca: readonly string[],
+  ca: TunnelCa,
   signal: AbortSignal | undefined,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<tls.TLSSocket> {
-  const socket = await openProxySocket(proxy, ca, signal);
+  const socket = await openProxySocket(proxy, ca.proxy, signal);
   // pinProxiedConnectTarget (ADR-0038 D6): when set, the CONNECT authority is the address Keiko
   // itself resolved and vetted, not the hostname — the proxy dials exactly that address instead of
   // re-resolving DNS on its own, closing the DNS-rebinding TOCTOU gap a pre-proxy-only lookup
@@ -1427,7 +1464,7 @@ async function createTlsTunnel(
     );
   }
   socket.resume();
-  return startTargetTls(target, socket, ca, signal);
+  return startTargetTls(target, socket, ca.target, signal);
 }
 
 // Includes this call's pinning posture (#3156 pool-identity follow-up to the DNS-rebinding fix
@@ -1698,14 +1735,14 @@ async function fetchHttpsViaProxy(
   target: URL,
   init: PreparedRequestInit,
   proxy: URL,
-  ca: readonly string[],
+  ca: TunnelCa,
   responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<Response> {
   const staticBody = init.prepareBody === undefined ? await bodyToWire(init.body) : undefined;
   const originalHeaders =
     init.prepareHeaders === undefined ? dispatchHeaderRecord(init) : undefined;
-  const tunnelKey = httpsProxyTunnelKey(target, proxy, ca, pinnedAddress);
+  const tunnelKey = httpsProxyTunnelKey(target, proxy, ca.target, pinnedAddress);
   // The key now carries this call's pinning posture (see httpsProxyTunnelKey above), so an idle
   // pooled entry is only ever a cache hit here when it was established under the IDENTICAL
   // posture -- unpinned reusing unpinned, or pinned reusing the same vetted address -- never a
@@ -1735,10 +1772,11 @@ function fetchViaProxy(
   responseLimit: ResponseByteLimit,
   pinnedAddress: LookupAddress | undefined,
 ): Promise<Response> {
-  const ca = gatewayTrustedCaCertificates(egress?.caBundlePath);
+  const proxyCa = gatewayTrustedCaCertificates(egress?.caBundlePath);
+  const ca = { proxy: proxyCa, target: targetCaCertificates(target, egress) };
   return target.protocol === "https:"
     ? fetchHttpsViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress)
-    : fetchHttpViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress);
+    : fetchHttpViaProxy(target, init, proxy, proxyCa, responseLimit, pinnedAddress);
 }
 
 // `pinnedAddresses` is set exactly when gatewayFetch itself resolved DNS for this target (no
@@ -2614,8 +2652,8 @@ async function nextRead(
 // The data payloads of complete SSE lines, up to `data: [DONE]`, which sets `ended.done`.
 //
 // `complete` marks lines the provider terminated with a newline. A complete line that is not JSON is
-// a deterministic fault of the provider's frame (GatewayResponseBodyValidationError, not retried as a
-// transport cut). The unterminated remainder at the end of the body can be a connection cut mid-frame,
+// a fault of that one answer (GatewayResponseBodyValidationError, retried by attempt count and never
+// as a transport cut). The unterminated remainder at the end of the body can be a connection cut mid-frame,
 // so its SyntaxError stays a plain transport-class fault.
 function* dataPayloads(
   lines: readonly string[],

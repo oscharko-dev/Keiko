@@ -70,6 +70,8 @@ export interface WorkspacePathAbsenceRequest {
   /** Already validated by the caller: non-empty `/`-separated components, none `.`, `..` or empty. */
   readonly relativePath: string;
   readonly signal?: AbortSignal | undefined;
+  /** An optional installed helper may disappear, but its parent directories must remain intact. */
+  readonly missingLeafOnly?: boolean;
   /** Test seam; production uses `node:fs/promises` `lstat`. */
   readonly lstat?: WorkspacePathLstat | undefined;
 }
@@ -107,6 +109,7 @@ async function walkBelowRoot(
     if (request.signal?.aborted === true) return "aborted";
     current = join(current, directory);
     const verdict = chainVerdict(await probeComponent(probe, current), rootDevice);
+    if (verdict === "absent" && request.missingLeafOnly === true) return "root-unusable";
     if (verdict !== undefined) return verdict;
   }
   return finalVerdict(await probeComponent(probe, join(current, relativePath.slice(slash + 1))));

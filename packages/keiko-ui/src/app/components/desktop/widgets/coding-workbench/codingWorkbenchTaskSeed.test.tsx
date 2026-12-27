@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { createHash } from "node:crypto";
 import { useCallback, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -397,6 +398,23 @@ async function readyReview(
 }
 
 describe("private Chat handoff through Workbench layout reload", () => {
+  // #4885: a restored handoff says that the answer was cut, for a regenerated version as well.
+  it("restores the note of an answer the model cut at its length limit", async () => {
+    const text = "Later regenerated answer";
+    const answer = chatTurnEndAnswerFingerprint(text);
+    custody.readSource.mockResolvedValue({
+      messages: [historicalAssistant("Original private Chat reply")],
+      handoffTurn: { cutAnswers: [{ reason: "length", answer }] },
+    });
+    const source = { ...HANDOFF_SOURCE, version: 2, turnUserMessageId: "user-1" };
+    const cfg = { taskSeedReference: JSON.stringify(source), taskSeedId: source.id };
+    const view = renderHook(() =>
+      useWindowTaskSeed(cfg, { windowId: "w-1", updateCfg: () => undefined }),
+    );
+    await waitFor(() => expect(view.result.current.seed?.text).toContain("not complete"));
+    expect(view.result.current.seed?.text).toContain(text);
+  });
+
   it("keeps a reused slot's source transient until the claim is acknowledged", async () => {
     const original = "Original private Chat reply";
     const live = realHandoffWindow(original);
@@ -430,7 +448,10 @@ describe("private Chat handoff through Workbench layout reload", () => {
       if (confirmed === undefined) throw new Error("Expected the acknowledged handoff reference");
       return persistedHandoffWindow({ ...live, cfg: { ...live.cfg, ...confirmed[0] } });
     });
-    expect(layout.cfg).toEqual({ workbenchSlot: 1, taskSeedReference: reference });
+    expect(layout.cfg).toEqual({
+      ...allocatedCodingWindow(1, undefined).cfg,
+      taskSeedReference: reference,
+    });
     view.unmount();
     custody.write.mockClear();
     // The claim reached durable storage, but the browser can still lose its layout acknowledgement.
@@ -953,7 +974,7 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
     const { view, releaseRead, acknowledgeClaim } = await renderUnconfirmedHandoff();
     const live = view.result.current.winsById.get("coding-slot-1");
     if (live === undefined) throw new Error("Expected the live Workbench handoff slot");
-    expect(persistedHandoffWindow(live).cfg).toEqual({ workbenchSlot: 1 });
+    expect(persistedHandoffWindow(live).cfg).toEqual(allocatedCodingWindow(1, undefined).cfg);
     expect(custody.write).not.toHaveBeenCalled();
     expect(browserWouldWarnOnUnload()).toBe(true);
     await act(async () => releaseRead());
@@ -1018,7 +1039,7 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
     });
     custody.read.mockReturnValue(pendingRead);
     const layout = persistedHandoffWindow(realHandoffWindow("Selected reply"));
-    expect(layout.cfg).toEqual({ workbenchSlot: 1 });
+    expect(layout.cfg).toEqual(allocatedCodingWindow(1, undefined).cfg);
     const view = renderWorkbenchClose(layout);
     await waitFor(() => expect(custody.read).toHaveBeenCalledWith("coding-handoff-slot-1"));
     let closed = Promise.resolve(false);
@@ -1090,9 +1111,9 @@ describe("explicit workspace close of a pending Workbench handoff", () => {
       finishRead?.();
       await expect(closed).resolves.toBe(false);
     });
-    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg).toEqual({
-      workbenchSlot: 1,
-    });
+    expect(view.result.current.workspace.winsById.get(layout.id)?.cfg).toEqual(
+      allocatedCodingWindow(1, undefined).cfg,
+    );
     expect(custody.write).toHaveBeenCalledExactlyOnceWith("coding-handoff-slot-1", {
       text: "",
       expectedRevision: empty.revision,

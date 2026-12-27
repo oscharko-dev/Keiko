@@ -73,7 +73,7 @@ These four boundaries are co-designed in ADR-0028.
 ### Command boundary
 
 - A `Command` is a typed record with `id`, `label`, `category`, `authority`, optional `shortcut`, optional `disabled()`, and `run()`.
-- Commands are registered in `keiko-ui` via the existing `buildCommands` extension in `AppShell.tsx` plus contextual commands from focused windows.
+- Commands are registered in `keiko-ui` via `buildAppShellCommands` in `AppShellCommandPalette.tsx` plus contextual commands from focused windows.
 - The substrate checks shortcut conflicts at startup; conflicting shortcuts crash the build (fail-closed at first user action).
 
 ### Event boundary

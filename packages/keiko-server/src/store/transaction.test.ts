@@ -43,4 +43,29 @@ describe("nested store transactions", () => {
     expect(db.isTransaction).toBe(false);
     expect(db.prepare("SELECT id FROM records").all()).toEqual([]);
   });
+
+  it("runs no queued effect after SQLite ended the whole transaction inside a caught inner write", () => {
+    using db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE records (id TEXT PRIMARY KEY);
+ CREATE TRIGGER refuse BEFORE INSERT ON records WHEN NEW.id='inner'
+ BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END`);
+    const published: string[] = [];
+    expect(() => {
+      withImmediateTransaction(db, () => {
+        afterCommit(db, () => {
+          published.push("outer");
+        });
+        expect(() => {
+          withImmediateTransaction(db, () => {
+            db.exec("INSERT INTO records VALUES ('inner')");
+          });
+        }).toThrow("disk full");
+        // The operation carries on: its next write is a transaction of its own.
+        withImmediateTransaction(db, () => {
+          db.exec("SELECT 1");
+        });
+      });
+    }).toThrow("no transaction is active");
+    expect(published).toEqual([]);
+  });
 });

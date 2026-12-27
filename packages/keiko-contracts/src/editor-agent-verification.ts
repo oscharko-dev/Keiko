@@ -26,8 +26,10 @@ import { EDITOR_VERIFICATION_SCHEMA_VERSION, isVerificationKind } from "./editor
 import {
   countMatchesStatus,
   matchesOverallStatus,
+  parseVerificationDependencyOutcome,
   VERIFICATION_FAILURE_MESSAGE_MAX_CHARS,
   VERIFICATION_MAX_FAILURE_LOCATIONS,
+  type VerificationDependencyOutcome,
   type VerificationFailureLocation,
   type VerificationKind,
   type VerificationReport,
@@ -78,6 +80,9 @@ export interface RedactedVerificationReport {
   readonly durationMs: number;
   readonly counts: Readonly<Record<VerificationStatus, number>>;
   readonly steps: readonly RedactedVerificationStep[];
+  // Why every step was skipped when the project's packages could not be installed; without it the
+  // overall status contradicts the steps and the reader below would refuse the whole report.
+  readonly dependencies?: VerificationDependencyOutcome | undefined;
 }
 
 export type EditorAgentVerificationDisposition = "denied" | "review-required";
@@ -154,6 +159,14 @@ function projectCounts(
   };
 }
 
+function projectDependencies(
+  dependencies: VerificationReport["dependencies"],
+): Pick<RedactedVerificationReport, "dependencies"> {
+  if (dependencies === undefined) return {};
+  const { state, refusalReason } = dependencies;
+  return { dependencies: { state, ...(refusalReason === undefined ? {} : { refusalReason }) } };
+}
+
 // Map a full VerificationReport (already producer-redacted: `redacted: true`, `outputSummary` a
 // digest) into the content-free wire shape. Drops outputSummary/command/args/scriptName/exitCode by
 // omission, keeping only the enums, counts, durations, and structured locations an agent needs to act.
@@ -165,6 +178,7 @@ export function toRedactedVerificationReport(
     durationMs: report.durationMs,
     counts: projectCounts(report.counts),
     steps: report.results.map(redactStep),
+    ...projectDependencies(report.dependencies),
   };
 }
 
@@ -421,8 +435,19 @@ function parseReport(value: unknown): RedactedVerificationReport | null {
     steps.push(step);
   }
   const counts = parseCounts(value.counts, steps);
-  if (counts === null || !matchesOverallStatus(value.overallStatus, steps)) return null;
-  return { overallStatus: value.overallStatus, durationMs: value.durationMs, counts, steps };
+  const dependencies =
+    value.dependencies === undefined
+      ? undefined
+      : parseVerificationDependencyOutcome(value.dependencies);
+  if (counts === null || dependencies === null) return null;
+  if (!matchesOverallStatus(value.overallStatus, steps, dependencies)) return null;
+  return {
+    overallStatus: value.overallStatus,
+    durationMs: value.durationMs,
+    counts,
+    steps,
+    ...(dependencies === undefined ? {} : { dependencies }),
+  };
 }
 
 function parseNotRun(value: Record<string, unknown>): EditorAgentVerificationResult | null {

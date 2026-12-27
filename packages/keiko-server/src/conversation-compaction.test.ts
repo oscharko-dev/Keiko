@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 // PR4-W2 hard gates (ADR-0055 D3 / D6). These pin the budget-aware semantics:
 //  - profile-backed many short turns above the legacy 24-turn threshold stay verbatim when they
 //    fit the effective budget and do NOT equal the sliced legacy projection.
@@ -625,4 +626,33 @@ describe("structured Chat tool transcript selection", () => {
     expect(result?.content).toContain("observation-unavailable");
     expect(result?.content).not.toContain("succeeded");
   });
+});
+
+// #4885: a summary of older turns must not turn an unfinished answer into facts or decisions.
+it("takes no decision into the summary from an answer cut at the length limit", () => {
+  const said = `Decision: drop table A ${"x".repeat(420_000)}`;
+  const turns = (cut: boolean): ChatMessage[] => [
+    {
+      ...msg("user", "What now?", 0),
+      ...(cut
+        ? {
+            toolTranscript: {
+              schemaVersion: 1 as const,
+              exchanges: [],
+              cutAnswers: [
+                { reason: "length" as const, answer: chatTurnEndAnswerFingerprint(said) },
+              ],
+            },
+          }
+        : {}),
+    },
+    msg("assistant", said, 1),
+    msg("user", CURRENT_INSTRUCTION, 2),
+  ];
+  expect(requiredSystemContent(conversationForGatewayWithCompaction(turns(false)))).toContain(
+    "drop table A",
+  );
+  expect(requiredSystemContent(conversationForGatewayWithCompaction(turns(true)))).not.toContain(
+    "drop table A",
+  );
 });

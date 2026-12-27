@@ -11,6 +11,7 @@ import {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { jqlClause } from "./jira-report-jql.js";
 import { compareCodePoints } from "./jira-report-order.js";
+import { JIRA_REPORT_SPRINTS_DEFAULT, JIRA_REPORT_SPRINTS_MAX } from "./jira-report-sprints.js";
 import type { JiraReportRequest } from "./jira-report-session.js";
 
 export const JIRA_REPORT_SECTION_PAGE_MAX = 100;
@@ -64,6 +65,8 @@ const SCOPE_KEYS: ReadonlySet<string> = new Set([
   "parentFieldIds",
   "requirementIds",
   "requirementsFromPods",
+  "sprintBoardId",
+  "sprintCount",
 ]);
 const PAGE_KEYS = ["section", "startAt", "maxResults"] as const;
 const NEW_KEYS: ReadonlySet<string> = new Set([...SCOPE_KEYS, ...PAGE_KEYS]);
@@ -115,8 +118,25 @@ function scopeOf(args: CatalogJsonObject): ReportScope | undefined {
   if (project === null || epic === null || clause === null) return undefined;
   // A clause that was only ordering adds no scope; without a project or Epic nothing would be left.
   const effective = clause === undefined || clause.length === 0 ? undefined : clause;
-  if (project === undefined && effective === undefined && epic === undefined) return undefined;
+  if (project === undefined && effective === undefined && epic === undefined) {
+    // A board names its own scope: the tickets of its latest sprints.
+    if (args.sprintBoardId === undefined) return undefined;
+  }
   return { projectKey: project, jql: effective, epicKey: epic };
+}
+/** A board id for a sprint history, with the number of closed sprints to read. */
+function sprintScopeOf(
+  args: CatalogJsonObject,
+): Pick<JiraReportRequest, "sprintBoardId" | "sprintCount"> | null {
+  const { sprintBoardId, sprintCount } = args;
+  if (sprintBoardId === undefined) return sprintCount === undefined ? {} : null;
+  const count = page(sprintCount, JIRA_REPORT_SPRINTS_DEFAULT, 1, JIRA_REPORT_SPRINTS_MAX);
+  // An Epic's members are read by their own queries, which a sprint clause does not compose with.
+  if (!isBoardId(sprintBoardId) || count === undefined || args.epicKey !== undefined) return null;
+  return { sprintBoardId: String(sprintBoardId), sprintCount: count };
+}
+function isBoardId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 function optionalDate(value: unknown): string | undefined | null {
   if (value === undefined) return undefined;
@@ -136,6 +156,7 @@ function givenScope(args: CatalogJsonObject): JiraReportContinuationScope {
 function newReport(args: CatalogJsonObject): JiraReportArgs | undefined {
   if (!Object.keys(args).every((key) => NEW_KEYS.has(key))) return undefined;
   const scope = scopeOf(args);
+  const sprint = sprintScopeOf(args);
   const view = pageOf(args);
   const estimate = optionalField(args.estimateFieldId);
   const asOf = optionalDate(args.asOf);
@@ -148,6 +169,7 @@ function newReport(args: CatalogJsonObject): JiraReportArgs | undefined {
   );
   if (
     scope === undefined ||
+    sprint === null ||
     view === undefined ||
     estimate === null ||
     asOf === null ||
@@ -160,6 +182,7 @@ function newReport(args: CatalogJsonObject): JiraReportArgs | undefined {
     kind: "new",
     request: {
       ...scope,
+      ...sprint,
       given: givenScope(args),
       estimateFieldId: estimate,
       asOf,
@@ -234,6 +257,9 @@ const ARGUMENT_CHECKS: Readonly<Record<string, (value: unknown) => boolean>> = {
   requirementIds: (value) =>
     stringList(value, JIRA_REPORT_REQUIREMENT_ID_MAX, REQUIREMENT_ID) !== undefined,
   requirementsFromPods: (value) => optionalFlag(value) !== null,
+  sprintBoardId: isBoardId,
+  sprintCount: (value) =>
+    page(value, JIRA_REPORT_SPRINTS_DEFAULT, 1, JIRA_REPORT_SPRINTS_MAX) !== undefined,
   reportId: (value) => typeof value === "string" && REPORT_ID.test(value),
   section: (value) => sectionOf(value) !== undefined,
   startAt: (value) => startOf(value) !== undefined,
@@ -255,7 +281,14 @@ export function invalidJiraReportArguments(args: CatalogJsonObject): readonly st
   );
   const invalid = [...new Set(named.map((key) => argumentName(key)))].sort(compareCodePoints);
   if (invalid.length > 0) return invalid.slice(0, INVALID_ARGUMENTS_MAX);
-  return args.reportId === undefined && scopeOf(args) === undefined ? ["jql", "projectKey"] : [];
+  if (args.reportId !== undefined) return [];
+  return scopeOf(args) === undefined ? ["jql", "projectKey"] : clashingSprintArguments(args);
+}
+/** Each valid on its own: a sprint count needs a board, and an Epic has no sprint history. */
+function clashingSprintArguments(args: CatalogJsonObject): readonly string[] {
+  if (args.sprintBoardId === undefined)
+    return args.sprintCount === undefined ? [] : ["sprintBoardId"];
+  return args.epicKey === undefined ? [] : ["epicKey", "sprintBoardId"];
 }
 
 /**

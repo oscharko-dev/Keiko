@@ -121,10 +121,30 @@ function targetSupportLaunchers(target) {
 // The stable tag build attempt authorize names: the portable assets and, since #4931, the npm root
 // come from that one attempt. runPublish sets it from the npm qualification fixture.
 let fixtureBuildAttempt = 1;
+// The commit and run the portable manifests name: the tag build's, unless a test says otherwise.
+const tagBuildNamed = Object.freeze({ commitSha: HEAD_SHA, runId: 123456789 });
+const PULL_REQUEST_BUILD = Object.freeze({ commitSha: "b".repeat(40), runId: 900 });
+let fixtureBuild = tagBuildNamed;
+let fixtureTagBuiltTargets = [];
+// Targets a later attempt staged again, by platform target.
+let fixtureRestagedAttempts = {};
+
+function buildNamedBy(target) {
+  return fixtureTagBuiltTargets.includes(target.platformTarget) ? tagBuildNamed : fixtureBuild;
+}
+
+function buildAttemptOf(target) {
+  return fixtureRestagedAttempts[target.platformTarget] ?? fixtureBuildAttempt;
+}
 
 function authorizedBuildAttempt(env) {
   const attempt = Number(env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT);
   return Number.isSafeInteger(attempt) && attempt > 0 ? attempt : 1;
+}
+
+// The attempt that staged the portable targets: a test's own, or the one authorize names.
+function fixtureStageAttempt(stageAttempt, env) {
+  return stageAttempt ?? authorizedBuildAttempt(env);
 }
 
 function portableManifest(target, archivePath, assetId) {
@@ -137,10 +157,10 @@ function portableManifest(target, archivePath, assetId) {
   ];
   const provenanceText = `${JSON.stringify({
     artifact: target.assetName,
-    buildWorkflowAttempt: fixtureBuildAttempt,
-    buildWorkflowRunId: 123456789,
+    buildWorkflowAttempt: buildAttemptOf(target),
+    buildWorkflowRunId: buildNamedBy(target).runId,
     packageVersion: RELEASE_VERSION,
-    sourceCommitSha: HEAD_SHA,
+    sourceCommitSha: buildNamedBy(target).commitSha,
     subjectDigest: archiveSha256,
     target: target.platformTarget,
     nativeHelpers: nativeHelpers.map(nativeHelperProvenance),
@@ -201,12 +221,12 @@ function portableManifestObject(
   return {
     schemaVersion: 1,
     product: portableProduct(),
-    release: { releaseId: 0, releaseTag, stable: true, commitSha: HEAD_SHA },
+    release: { releaseId: 0, releaseTag, stable: true, commitSha: buildNamedBy(target).commitSha },
     artifact: {
       ...portableArtifact(target, assetId, archiveSize, archiveSha256),
       uncompressedSizeBytes,
     },
-    provenance: portableProvenance(provenanceSha256),
+    provenance: portableProvenance(target, provenanceSha256),
     runtime: portableRuntime(target),
     runtimeActivation,
     ...(runtimeAttestation === undefined ? {} : { runtimeAttestation }),
@@ -263,7 +283,7 @@ function portableNativeHelper(target, name) {
       responseMagic: supervisor ? "KRS1" : "KSS1",
     },
     source: {
-      commitSha: HEAD_SHA,
+      commitSha: buildNamedBy(target).commitSha,
       path: supervisor
         ? target.nodePlatform === "linux"
           ? "native/runtime-supervisor"
@@ -356,14 +376,14 @@ function portableArtifact(target, assetId, archiveSize, archiveSha256) {
   };
 }
 
-function portableProvenance(provenanceSha256) {
+function portableProvenance(target, provenanceSha256) {
   return {
-    sourceCommitSha: HEAD_SHA,
+    sourceCommitSha: buildNamedBy(target).commitSha,
     rootPackageVersion: RELEASE_VERSION,
     rootPackageTarballSha256: DIGEST_B,
     packagedAppTreeSha256: DIGEST_C,
-    buildWorkflowRunId: 123456789,
-    buildWorkflowAttempt: fixtureBuildAttempt,
+    buildWorkflowRunId: buildNamedBy(target).runId,
+    buildWorkflowAttempt: buildAttemptOf(target),
     provenanceStatementPath: "evidence/provenance.intoto.jsonl",
     provenanceStatementSha256: provenanceSha256,
   };
@@ -695,12 +715,12 @@ function ghReleaseApiStubLines() {
     // GitHub immutable releases (2026-09-14): the publisher creates its draft through the REST API and
     // takes the id from that answer, then reads the draft by id; the by-tag endpoint cannot see it.
     '  if (argv.includes("--method") && argv.includes("POST") && argv.some((a) => typeof a === "string" && /^repos\\/[^/]+\\/[^/]+\\/releases$/.test(a))) {',
-    "    setState({ publisherDraft: true });",
+    "    setState({ publisherDraft: true, releaseBody: argv.find((arg) => arg.startsWith('body=')).slice(5) });",
     `    writeFileSync(1, JSON.stringify({ id: 987654321, tag_name: \`v\${VERSION}\`, draft: true, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, assets: [] }));`,
     "    process.exit(0);",
     "  }",
     '  if (argv[1] && argv[1].endsWith("/releases/987654321")) {',
-    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().publisherDraft === true, prerelease: false, assets: state().uploadedAssets || [] }));`,
+    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().publisherDraft === true, body: state().snapshotBody ?? state().releaseBody, prerelease: false, assets: state().uploadedAssets || [] }));`,
     "    process.exit(0);",
     "  }",
     '  if (argv[1] && argv[1].includes("/git/ref/tags/")) {',
@@ -761,7 +781,7 @@ function ghDeploymentApiStubLines() {
     "    if (state().publisherDraft === true) { process.stderr.write('gh: Not Found (HTTP 404)\\n'); process.exit(1); }",
     // The release-by-tag endpoint always reports both flags; the prepublished gate requires the
     // published stable shape, so the double states it the way the real API does.
-    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().releaseDraft === true, prerelease: state().releasePrerelease === true, assets: state().uploadedAssets || [] }));`,
+    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().releaseDraft === true, body: state().snapshotBody ?? state().releaseBody, prerelease: state().releasePrerelease === true, assets: state().uploadedAssets || [] }));`,
     "    process.exit(0);",
     "  }",
     '  process.stdout.write(JSON.stringify({ state: "APPROVED", user: { login: "release-owner" } }));',
@@ -777,19 +797,21 @@ function ghReleaseViewStubLines() {
     // leaves a resumable stable-tag DRAFT; a completed one leaves a published release carrying
     // the evidence manifest — the qualified upload path must refuse to edit over either.
     'if (sub === "release" && argv[1] === "view") {',
+    "  if (state().releaseViewUnreadable) { process.stderr.write('HTTP 502'); process.exit(1); }",
     "  if (state().existingReleaseIsDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: [] })); process.exit(0); }",
     "  if (state().existingEvaluationRelease) { writeFileSync(1, JSON.stringify({ isDraft: false, assets: [{ name: 'keiko-portable-evaluation-manifest.json' }] })); process.exit(0); }",
-    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, assets: state().uploadedAssets || [] })); process.exit(0); }",
+    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, body: state().releaseBody, assets: state().uploadedAssets || [] })); process.exit(0); }",
     // A draft an interrupted run of this publisher left behind: resumed under its own title and id.
     "  if (state().resumableDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, name: 'Keiko ' + VERSION, databaseId: 987654321, assets: state().uploadedAssets || [] })); process.exit(0); }",
     "  if (state().publisherDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: state().uploadedAssets || [] })); process.exit(0); }",
-    "  process.exit(1);",
+    "  process.stderr.write('release not found'); process.exit(1);",
     "}",
     'if (sub === "release" && argv[1] === "create") {',
-    "  setState(argv.includes('--draft') ? { publisherDraft: true } : { releasePublished: true });",
+    "  setState({ publisherDraft: argv.includes('--draft'), releasePublished: !argv.includes('--draft'), releaseBody: argv[argv.indexOf('--notes') + 1] });",
     "  process.exit(0);",
     "}",
     'if (sub === "release" && argv[1] === "edit") {',
+    "  if (argv.includes('--notes')) setState({ releaseBody: argv[argv.indexOf('--notes') + 1] });",
     "  if (argv.includes('--draft=false')) setState({ publisherDraft: false, releasePublished: true });",
     "  process.exit(0);",
     "}",
@@ -872,6 +894,7 @@ function gitStubBody() {
   return [
     'log("git");',
     "const sub = argv[0];",
+    'if (sub === "show" && argv[1] === "HEAD:CHANGELOG.md") { process.stdout.write(state().changelog ?? readFileSync("CHANGELOG.md", "utf8")); process.exit(0); }',
     'if (sub === "diff") { process.exit(0); }',
     'if (sub === "rev-parse") { process.stdout.write(' +
       JSON.stringify(HEAD_SHA) +
@@ -1827,6 +1850,61 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
   };
 }
 
+// What GitHub answers about a merged release pull request whose head carries the tag's tree.
+function addPullRequestBuildFacts(env, { runAttempt = 1 } = {}) {
+  const path = env.KEIKO_TEST_NPM_QUALIFICATION_FIXTURE;
+  const qualification = JSON.parse(readFileSync(path, "utf8"));
+  const repository = "oscharko-dev/Keiko";
+  const api = `repos/${repository}`;
+  const { commitSha, runId } = PULL_REQUEST_BUILD;
+  const tree = { commit: { tree: { sha: "c".repeat(40) } } };
+  Object.assign(qualification.api, {
+    [`${api}/commits/${HEAD_SHA}/pulls`]: [
+      {
+        number: 7,
+        merged_at: "2026-12-23T11:00:00Z",
+        merge_commit_sha: HEAD_SHA,
+        base: { ref: "dev" },
+        head: { sha: commitSha, repo: { full_name: repository } },
+      },
+    ],
+    [`${api}/commits/${HEAD_SHA}`]: tree,
+    [`${api}/commits/${commitSha}`]: tree,
+    [`${api}/actions/runs/${String(runId)}`]: {
+      id: runId,
+      run_attempt: runAttempt,
+      event: "pull_request",
+      head_sha: commitSha,
+      path: ".github/workflows/portable-assets.yml",
+      display_title: "PR 7 into dev: release",
+      repository: { full_name: repository },
+      head_repository: { full_name: repository },
+    },
+  });
+  writeFileSync(path, JSON.stringify(qualification));
+}
+
+// Names the build and attempt the fixture's files come from, until `resetFixtureBuild`.
+function useFixtureBuild(
+  env,
+  { stageAttempt, restagedAttempts = {}, pullRequestBuild, tagBuiltTargets = [] },
+) {
+  fixtureBuildAttempt = fixtureStageAttempt(stageAttempt, env);
+  fixtureRestagedAttempts = restagedAttempts;
+  if (pullRequestBuild !== undefined) {
+    fixtureBuild = PULL_REQUEST_BUILD;
+    addPullRequestBuildFacts(env, pullRequestBuild);
+  }
+  fixtureTagBuiltTargets = tagBuiltTargets;
+}
+
+function resetFixtureBuild() {
+  fixtureBuildAttempt = 1;
+  fixtureRestagedAttempts = {};
+  fixtureBuild = tagBuildNamed;
+  fixtureTagBuiltTargets = [];
+}
+
 // Run the real scripts/release-publish.mjs with stub npm/gh/git prepended to PATH.
 // `npmBody` is the stub-`npm` behaviour under test; `initState` seeds the publish state.
 // Returns the exit status, stdout/stderr, and the ordered list of intercepted calls.
@@ -1841,6 +1919,11 @@ export function runPublish({
   extraArgs = [],
   codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
   signingKeyPair = generateKeyPairSync("ed25519"),
+  // Which build and attempt made the portable files:
+  // `stageAttempt` staged the targets, by default the one authorize names; `restagedAttempts` names
+  // targets staged again later; with `pullRequestBuild` a release pull request built the files
+  // (`runAttempt` is that run's latest attempt), except for the `tagBuiltTargets`.
+  ...build
 }) {
   const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
     npmBody,
@@ -1858,7 +1941,7 @@ export function runPublish({
       ...qualificationEnv,
     },
   });
-  fixtureBuildAttempt = authorizedBuildAttempt(env);
+  useFixtureBuild(env, build);
   if (portableAssets) {
     env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
       portableDir,
@@ -1869,7 +1952,7 @@ export function runPublish({
   try {
     return runOrchestrator(env, extraArgs, logFile, stateFile);
   } finally {
-    fixtureBuildAttempt = 1;
+    resetFixtureBuild();
     rmSync(binDir, { recursive: true, force: true });
     rmSync(portableDir, { recursive: true, force: true });
   }

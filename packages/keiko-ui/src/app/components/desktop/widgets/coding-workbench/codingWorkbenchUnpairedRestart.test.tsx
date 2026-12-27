@@ -27,7 +27,7 @@ vi.mock("@/lib/workspace-manifest-api", async (importOriginal) => ({
   fetchWorkspaceManifestAccess: manifestAccessMock,
 }));
 
-const PAIRING_MESSAGE = /Workbench is not paired/u;
+const PAIRING_MESSAGE = /This browser is not connected/u;
 const PER_SURFACE_ERRORS = [/could not be read/u, /could not be loaded/u];
 
 function jsonResponse(body: unknown): Response {

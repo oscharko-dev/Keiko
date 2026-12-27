@@ -25,6 +25,11 @@ Knowledge Pods remain local, with no sharing roadmap or sharing placeholders (ow
 storage does not imply local model providers. Keep existing policy, containment and audit guards.
 See [Knowledge Pods](local-knowledge/knowledge-pods.md) for the compatibility contract.
 
+Connecting or rebinding a broad folder, for example a drive or the home folder, saves nothing until
+the person confirms. The route answers HTTP 200 with `confirmationRequired` (`reason`, `fileCount`,
+`capped`), so a client must check for that field and not treat 200 as done. Sending the request again
+with `confirmBroadFolder: true` connects the folder.
+
 ```bash
 npm install                # install all workspaces from the single root lockfile
 npm run provision:usearch  # ONCE per checkout — see AGENTS.md §2
@@ -88,7 +93,7 @@ README.md); every file it keeps is the archive's, byte for byte. Run
 registry inside an enclosing workspace. The package is no asset of the product release: after a
 release, an owner in `KEIKO_RELEASE_OWNER_GITHUB_LOGINS` runs `.github/workflows/npm-folder-publish.yml`,
 which starts each package on native hardware with
-`scripts/testing/qualify-npm-folder-package.mjs` (`macos-15`, `macos-15-intel`, `windows-2025`) and
+`scripts/testing/qualify-npm-folder-package.mjs` (`macos-26`, `macos-15-intel`, `windows-2025`) and
 publishes the exact tested ZIPs through `scripts/publish-npm-folder-packages.mjs` as the attested
 GitHub prerelease `npm-folder-<version>`. The prerelease is a transport, never latest, and grants no
 update trust. A change to the builder, `scripts/standalone/**`, the script or the workflow runs the
@@ -182,7 +187,7 @@ and the closed `targetClass`; it is no longer an error-level `server.diagnostic.
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime
 request the Coding Workbench gave up on at its own client-side deadline (#4109): the closed `call`
-(`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `recovery-ack`, `pause`,
+(`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `pause`,
 `resume`, `follow-up`, `revert`, `inbox`, `research-revoke`, `question-answer`,
 `question-reject`) and `deadlineMs`, under the failed request's correlation id; a mutation that
 Stop preempted is not a timeout and is not reported. The deadlines come from measurements: 10 s for
@@ -208,7 +213,9 @@ Chat picker and is refused until it is activated anew, and a deactivation while 
 still runs is refused (`gateway.readiness.deactivation` records the closed outcome). Only activated models are offered by the Chat picker and elected as an automatic
 default (Chat create and the Workbench prefer activated models over a better-ranked inactive one);
 a pick or a Send in Chat and a pick or Start in the Coding Workbench never start a basic-chat check.
-The Workbench proves tool calling and context only for an activated model. Startup still probes the
+The Workbench proves tool calling and context only for an activated model, and sends only those
+probes. Only when one of them is definitively refused does one basic-chat check follow, so that a
+refused credential or a removed deployment is not recorded as a missing capability. Startup still probes the
 embedding model in use, and Gateway Setup verifies the model that becomes the default (which
 activates it) and the embedding model in use: the other listed models are configured as listed and
 inactive. Gateway Setup keeps the full verification round for explicitly named deployments;
@@ -241,6 +248,10 @@ Workbench profile describes the model chosen in its picker (`modelId`) and its o
 verification, rather than the gateway-wide state. `model-verification-pending` means that a check of
 that model is already running; a tracked model nobody activated is `conversation-not-ready`;
 `tool-calling-unverified` records an unknown tool capability without dispatching a probe.
+If the selected model's proof expires in an open Workbench, the draft keeps that model even
+when another provider is available. The same applies to a saved choice after a restart.
+Start and Retry remain unavailable until the person selects a ready alternative or renews
+the proof with **Check tool calling**. The Activity Log records the held choice by digest.
 See [ADR-0171](adr/ADR-0171-gateway-readiness-capability-reconciliation.md).
 
 The tool-calling check runs in two steps (#4351, owner decision 2026-11-13): first as production works, the
@@ -686,7 +697,10 @@ prior reasoning is omitted. A qualified provider can explicitly select `reasonin
 `current-turn` restores only assistants after the latest user message. The gateway restores only
 completed responses from bounded, session- and provider-bound transient state, independently of
 `codingReasoningDisplay`; `reasoningHistoryField` selects `reasoning_content` (default) or `reasoning`.
-Missing, expired or ambiguous required state fails closed. Same-generation context refinements
+Where required state is missing (a restart, an ended turn idle for 30 minutes, another scope, the
+size limit reached) or ambiguous, the steps up to the gap go on as one marked user message without reasoning (state
+`folded`); images and files stay with it. The reasoning of the turn that is still running does not
+expire while the turn waits, for at most 24 hours. Same-generation context refinements
 share state; a configuration generation change starts independent state. Full-history providers use a fresh
 native Coding session and the existing history replay instead of resuming/forking incomplete
 protocol state. `gateway.reasoning-history` records only closed state and counts; reasoning never
@@ -701,11 +715,24 @@ its reasoning back, held in memory for the gateway instance (gone with a generat
 persisted or logged beyond the closed states `learned` and `unlearned`) and shown in Settings > Models;
 a second rejection surfaces the original error; an explicit setting always wins; the current turn's
 reasoning is kept in memory for this purpose only and dropped when the turn ends (a final answer, a
-failure or a cancellation of a gateway call; a turn that ends outside the gateway waits for the next
-turn of the session or the 30-minute idle TTL). A learned deployment that rejects a continuation which carried its
-reasoning is answered once without it (the closed retry reason `reasoning-withhold-repair`, still one
-retry per call); when that succeeds the deployment is unlearned, and a second rejection surfaces the
-original error and changes nothing.
+failure or a cancellation of a gateway call; a turn that ends outside the gateway makes no further
+request, so its reasoning goes when a request with tools to the same deployment carries that turn as
+history; otherwise it is no longer used after the 24-hour ceiling of an open turn, counted from its
+last tool call, and leaves memory with the next cleanup after that, by the entry and byte caps, or with
+the gateway; a title, a compaction or a subagent call beside it drops nothing).
+A learned deployment that rejects a continuation which carried its reasoning is answered once
+without it (the closed retry reason `reasoning-withhold-repair`, still one retry per call); when
+that succeeds the deployment is unlearned, and a second rejection surfaces the original error and
+changes nothing.
+A deployment without a setting that rejects a request carrying no reasoning for its earlier steps,
+and that has sent reasoning through this gateway or names reasoning in the rejection, is answered
+once with those steps told as text (the closed retry reason `reasoning-fold-repair`; the restore
+comes first where the current turn's reasoning is complete). When that succeeds at the start of a
+later turn, the deployment gets the reasoning of all earlier turns back from then on, as with
+`required-with-tools`. Where the rejection names reasoning, the demand is kept across restarts as a
+configuration fingerprint in `reasoning-demands.json` beside the UI database (state `learned-kept`);
+otherwise it lasts until the configuration changes or Keiko restarts (state
+`learned-until-restart`).
 
 Commit drafts record model-context bounds, compaction, generation count and reuse as counts and
 flags on `git.commit.draft.completed`. The same event carries body-free normalization version/rule and bullet, trailer, continuation and marker counts for generated and reused drafts. Each attempted generation also records its own result and normalization on `git.commit.draft.attempt.completed`, so a later repair cannot erase earlier evidence; stream startup retries use the existing `gateway.retry.*`

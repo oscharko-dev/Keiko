@@ -24,7 +24,9 @@ export function encodeStoredDocumentContext(
   if (Array.isArray(value) && value.length === 0) return null;
   if (role !== "user" || validatedContext(value) === undefined)
     throw invalidRequest("Document context requires a bounded user attachment.");
-  const projected = validatedContext(deepRedactStrings(value, redactContent));
+  const projected = validatedContext(
+    deepRedactStrings(value, redactContent, { keepFixedValues: true }),
+  );
   if (projected === undefined)
     throw invalidRequest("Redacted document context exceeds its bounds.");
   return JSON.stringify(projected);

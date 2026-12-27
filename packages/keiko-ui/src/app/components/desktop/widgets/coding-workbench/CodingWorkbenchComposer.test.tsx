@@ -66,9 +66,9 @@ const ALTERNATE_MODEL: ModelCapability = {
 
 // The visible label and one-line description of each run authority option, in menu order.
 const RUN_AUTHORITY_OPTIONS_EN = [
-  ["Ask for approval", "Reads freely; asks before every file change and command"],
-  ["Supervised workspace", "Routine edits and vetted project commands run; other commands ask"],
-  ["Full access", "Works without asking within the task's authority; internet only here"],
+  ["Ask for approval", "Reads and searches, with approval for edits and project checks"],
+  ["Supervised workspace", "Routine edits and vetted project checks can run"],
+  ["Full access", "Works without asking within the task’s authority"],
 ] as const;
 
 const GEMMA_MODEL: ModelCapability = {
@@ -146,11 +146,16 @@ describe("Coding Workbench composer", () => {
     resetClientDiagnosticWriter();
   });
 
-  it("uses the dedicated governed-coding glyph for the run-authority mode label (#2694)", () => {
-    renderComposer("idle", composerActions());
+  it.each([
+    ["governed-assist", "M16.4 6.5"],
+    ["supervised-coding", "M2.5 12S6 5.5"],
+    ["autonomous-delivery", "M8 10V7a4 4 0 0 1 8 0"],
+  ] as const)("gives %s its authority glyph", (requestedMode, path) => {
+    renderComposerWithOverrides({ requestedMode });
     const authority = screen.getByRole("combobox", { name: "Run authority" });
-    expect(authority.querySelector('path[d*="M16.4 6.5"]')).toBeInTheDocument();
-    expect(authority.querySelector('path[d*="M13.5 5.5"]')).not.toBeInTheDocument();
+    expect(
+      authority.querySelector(`svg[aria-hidden="true"] path[d^="${path}"]`),
+    ).toBeInTheDocument();
   });
 
   // Repository and branch selection belong to the window above the composer. This pin keeps the
@@ -502,15 +507,19 @@ describe("Coding Workbench composer", () => {
 
     it("cannot be changed while a run is active", async () => {
       const user = userEvent.setup();
+      const locked = connectors({ boundPodId: POD.id });
       render(
-        <TaskStartSection
-          {...composerProps("running", composerActions())}
-          connectors={connectors({ boundPodId: POD.id })}
-        />,
+        <TaskStartSection {...composerProps("running", composerActions())} connectors={locked} />,
       );
 
       const panel = await openMenu(user);
-      for (const row of within(panel).getAllByRole("switch")) expect(row).toBeDisabled();
+      // The rows stay focusable, so the keyboard is not thrown out of the menu; a press does nothing.
+      for (const row of within(panel).getAllByRole("switch")) {
+        expect(row).toHaveAttribute("aria-disabled", "true");
+        await user.click(row);
+      }
+      expect(locked.onServersChange).not.toHaveBeenCalled();
+      expect(locked.onPodChange).not.toHaveBeenCalled();
     });
 
     it.each(["running", "paused", "awaiting-approval"] as const)(
@@ -531,7 +540,7 @@ describe("Coding Workbench composer", () => {
         const panel = await openMenu(user);
         const toggle = within(panel).getByRole("switch", { name: "Administer the Jira instance" });
         expect(toggle).toBeChecked();
-        expect(toggle).toBeDisabled();
+        expect(toggle).toHaveAttribute("aria-disabled", "true");
         await user.click(toggle);
         expect(onJiraAdministrationChange).not.toHaveBeenCalled();
         expect(toggle).toBeChecked();
@@ -611,13 +620,9 @@ describe("Coding Workbench composer", () => {
     renderComposerWithOverrides({});
     await user.click(screen.getByRole("combobox", { name: "Run authority" }));
     const [ask, supervised, full] = screen.getAllByRole("option");
-    expect(ask).toHaveTextContent("Reads freely; asks before every file change and command");
-    expect(supervised).toHaveTextContent(
-      "Routine edits and vetted project commands run; other commands ask",
-    );
-    expect(full).toHaveTextContent(
-      "Works without asking within the task's authority; internet only here",
-    );
+    expect(ask).toHaveTextContent("Reads and searches, with approval for edits and project checks");
+    expect(supervised).toHaveTextContent("Routine edits and vetted project checks can run");
+    expect(full).toHaveTextContent("Works without asking within the task’s authority");
     cleanup();
 
     await loadLocaleMessages("de");
@@ -629,13 +634,13 @@ describe("Coding Workbench composer", () => {
     );
     await user.click(screen.getByRole("combobox", { name: "Rechte für diesen Lauf" }));
     const [askDe, supervisedDe, fullDe] = screen.getAllByRole("option");
-    expect(askDe).toHaveTextContent("Liest frei; fragt vor jeder Dateiänderung und jedem Befehl");
+    expect(askDe).toHaveTextContent(
+      "Liest und sucht. Änderungen und Projektprüfungen brauchen Genehmigung.",
+    );
     expect(supervisedDe).toHaveTextContent(
-      "Routinemäßige Änderungen und geprüfte Projektbefehle laufen; andere Befehle fragen",
+      "Routineänderungen und vorgesehene Projektprüfungen sind möglich",
     );
-    expect(fullDe).toHaveTextContent(
-      "Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis; Internet nur hier",
-    );
+    expect(fullDe).toHaveTextContent("Arbeitet ohne Rückfrage im Rahmen der Aufgabenbefugnis");
   });
 
   // The descriptions live in the menu; the compact chip keeps its single line of label.
@@ -644,16 +649,18 @@ describe("Coding Workbench composer", () => {
 
     const chip = screen.getByRole("combobox", { name: "Run authority" });
     expect(chip).toHaveTextContent("Supervised workspace");
-    expect(chip).not.toHaveTextContent("vetted project commands");
+    expect(chip).not.toHaveTextContent("vetted project checks");
   });
 
   it("explains the whole mode in the control's tooltip, including what no mode ever allows", () => {
     renderComposerWithOverrides({ requestedMode: "supervised-coding" });
 
     const title = screen.getByRole("combobox", { name: "Run authority" }).getAttribute("title");
-    expect(title).toContain("vetted project commands");
-    expect(title).toContain("never by the agent's shell");
-    expect(title).toContain("Files outside the workspace and secret files such as .env and keys");
+    expect(title).toContain("vetted project checks");
+    expect(title).toContain("Commit, push, and pull request each require separate approval");
+    expect(title).toContain(
+      ".env and private keys stay protected from the agent’s direct file access",
+    );
   });
 
   // #3873 live review: the chip showed "gemma-4-…", and neither a tooltip nor the accessible name
@@ -730,9 +737,11 @@ describe("Coding Workbench composer", () => {
     const start = screen.getByRole("button", { name: "Start coding run" });
     await user.click(start);
 
-    const notice = screen.getByRole("alert");
-    expect(notice).toHaveTextContent("This browser session is not paired.");
-    expect(start).toHaveAttribute("aria-describedby", notice.id);
+    const notice = screen
+      .getByText("This browser session is not paired.")
+      .closest("output:not([role])");
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(start).toHaveAttribute("aria-describedby", notice?.id);
     expect(actions.onStart).not.toHaveBeenCalled();
   });
 
@@ -749,16 +758,20 @@ describe("Coding Workbench composer", () => {
       key: "Enter",
     });
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "This paused run is waiting for a required decision.",
-    );
+    expect(
+      screen
+        .getByText(
+          "This paused run is waiting for a required decision. Use the decision action shown above.",
+        )
+        .closest("output:not([role])"),
+    ).toHaveAttribute("data-tone", "hint");
     expect(actions.onSend).not.toHaveBeenCalled();
   });
 
   // #3897 review: a restored run's locked control showed the saved selection, so an Ask or Full
   // access run read "Supervised workspace" with Supervised's description.
   it.each([
-    ["governed-assist", "Ask for approval", "every command asks for approval"],
+    ["governed-assist", "Ask for approval", "asks before file edits and project checks"],
     ["autonomous-delivery", "Full access", "without asking"],
   ] as const)(
     "shows the active %s run's confirmed mode in the locked control, not the saved selection",
@@ -776,7 +789,7 @@ describe("Coding Workbench composer", () => {
       expect(authority).toHaveTextContent(label);
       expect(authority).not.toHaveTextContent("Supervised workspace");
       expect(authority.getAttribute("title")).toContain(description);
-      expect(authority.getAttribute("title")).not.toContain("vetted project commands");
+      expect(authority.getAttribute("title")).not.toContain("vetted project checks");
     },
   );
 
@@ -791,7 +804,7 @@ describe("Coding Workbench composer", () => {
     );
   });
 
-  it("marks only confirmed full access on the authority control", () => {
+  it("describes confirmed full access while keeping the authority chip neutral", () => {
     renderComposerWithOverrides({
       autonomyMode: "autonomous-delivery",
       autonomyLabel: "Full access",
@@ -799,8 +812,8 @@ describe("Coding Workbench composer", () => {
     });
 
     const authority = screen.getByRole("combobox", { name: "Run authority" });
-    expect(authority).toHaveAttribute("aria-describedby");
-    expect(authority.closest("[data-full-access='true']")).not.toBeNull();
+    expect(authority).toHaveAccessibleDescription("Full access");
+    expect(authority.closest("[data-full-access]")).toBeNull();
   });
 
   describe("primary agent switch (#3897)", () => {

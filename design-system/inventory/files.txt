@@ -149,5 +149,5 @@ components RootErrors ReplaceReviews SearchPanel ToggleButton SearchQueryHeader 
 packages/keiko-ui/src/app/components/desktop/widgets/panels/SearchResultList.tsx
 components SearchResultList
 
-packages/keiko-ui/src/app/components/desktop/widgets/shared/projectTree.tsx
-components FileIcon
+packages/keiko-ui/src/app/components/desktop/files/FileTypeIcon.tsx
+components FileTypeIcon

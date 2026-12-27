@@ -212,6 +212,47 @@ function pr4573Exception(fragment) {
 }
 
 describe(".gitleaks.toml allowlists", () => {
+  it("limits the token stylesheet digest to two proofs, one rule and the exact source-hash line", () => {
+    const table = pr4573Exception("SHA-256 of `design-system/keiko-tokens.css`");
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["generic-api-key"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    expect(table.has("commits")).toBe(false);
+    const proofs = [
+      "docs/design-system/evidence/1300/consolidated-fidelity-proof.json",
+      "docs/design-system/evidence/1300/editor/editor-fidelity-proof.json",
+    ];
+    // Exact strings: any widening of a path or of the line shape has to change this test.
+    expect(table.get("paths")).toBe(
+      String.raw`['''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''', '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''']`,
+    );
+    expect(table.get("regexes")).toBe(
+      String.raw`['''^\n?[ \t]*"keiko-tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']`,
+    );
+    const digest = createHash("sha256")
+      .update(readFileSync(new URL("../../design-system/keiko-tokens.css", import.meta.url)))
+      .digest("hex");
+    for (const proof of proofs) {
+      // The exemption goes by shape, so every checked-out line it covers must hold the digest.
+      const text = readFileSync(new URL(`../../${proof}`, import.meta.url), "utf8");
+      const recorded = [...text.matchAll(/"keiko-tokens\.css": "([0-9a-f]{64})"/gu)];
+      expect(recorded.length).toBeGreaterThan(0);
+      for (const [, value] of recorded) expect(value).toBe(digest);
+    }
+    const line = `    "keiko-tokens.css": "${digest}",`;
+    const linePattern = literalArrayPattern(table, "regexes");
+    expect(linePattern.test(line)).toBe(true);
+    for (const other of [
+      line.replace(digest, digest.slice(1)),
+      line.replace(digest, `${digest}0`),
+      line.replace(digest, digest.toUpperCase()),
+      line.replace("keiko-tokens.css", "keiko-tokens.css.secret"),
+      line.replace('",', '", "other": "x",'),
+    ]) {
+      expect(linePattern.test(other)).toBe(false);
+    }
+  });
+
   it("limits the PR #4573 curl fixtures to their two commits, path, rule and exact lines", () => {
     const table = pr4573Exception("synthetic curl basic-auth fixtures");
     expect(table.get("condition")).toBe('"AND"');
@@ -288,6 +329,26 @@ describe(".gitleaks.toml allowlists", () => {
     expect(linePattern.test(line.replace(name, "TOKEN"))).toBe(false);
     expect(linePattern.test(`  ${line}`)).toBe(false);
     expect(linePattern.test(`${line} // trailing`)).toBe(false);
+  });
+
+  it("limits the PR #4970 GitLab look-alikes to their commit, files, rule and plain words", () => {
+    const table = pr4573Exception("counter-examples of the token-shape tests");
+    expect(table.get("condition")).toBe('"AND"');
+    expect(table.get("targetrules")).toBe('["gitlab-pat"]');
+    expect(table.get("regextarget")).toBe('"line"');
+    expect(table.get("commits")).toBe('["20d44c98398bae6c048073c29e0fad8627f60146"]');
+    const pathPattern = literalArrayPattern(table, "paths");
+    const path = "packages/keiko-contracts/src/issuer-token-shapes.ts";
+    expect(pathPattern.test(path)).toBe(true);
+    expect(pathPattern.test(`${path}.bak`)).toBe(false);
+    expect(pathPattern.test(`vendor/${path}`)).toBe(false);
+    const linePattern = literalArrayPattern(table, "regexes");
+    const words = ["glpat", "access-for-build-runners"].join("-");
+    expect(linePattern.test(`  "${words}",`)).toBe(true);
+    // One digit or capital is what a generated token shows; such a line stays a finding.
+    expect(linePattern.test(`  "${words}7",`)).toBe(false);
+    expect(linePattern.test(`  "${words.replace("access", "Access")}",`)).toBe(false);
+    expect(linePattern.test(`  "${["glpat", "a".repeat(20)].join("-")}",`)).toBe(false);
   });
 
   it("limits the PR #4760 provider key to its commit, path, rule and line shape, no literal", () => {

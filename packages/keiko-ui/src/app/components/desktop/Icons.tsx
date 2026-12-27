@@ -547,6 +547,10 @@ export const Icons = {
     <Ico {...p} d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" />
   ),
   italic: (p: IcoProps): ReactNode => <Ico {...p} d="M10 5h8M6 19h8M14.5 5 9.5 19" />,
+  /* Lift: the plug, for a connection that needs setting up. */
+  plug: (p: IcoProps): ReactNode => (
+    <Ico {...p} d="M8.5 4 V8 M15.5 4 V8 M6.8 8 H17.2 V10.8 a5.2 5.2 0 0 1 -10.4 0 Z M12 16 V20.5" />
+  ),
   listBullet: (p: IcoProps): ReactNode => (
     <Ico {...p} d="M9.5 7H20M9.5 12H20M9.5 17H20M5 7h.01M5 12h.01M5 17h.01" />
   ),
@@ -574,7 +578,9 @@ export const Icons = {
   /* Lift: status and model-role glyphs from design/lift-glyphs.js (Settings → Models). Stroke-only
      glyphs carry their subpaths in one path; it renders the same as one path per stroke. */
   success: strokeGlyph("M14.51 3.78 A8.6 8.6 0 1 1 9.49 3.78 M8.1 12.2 l2.6 2.6 L16 9.2"),
+  alert: strokeGlyph("M12.85 6.2 L20 18.6 H4 L11.15 6.2 M12 9 V14 M12 16.8 h.01"),
   error: strokeGlyph("M14.51 3.78 A8.6 8.6 0 1 1 9.49 3.78 M9 9 L15 15 M15 9 L9 15"),
+  warning: strokeGlyph("M12.85 6.2 L20 18.6 H4 L11.15 6.2 M12 9 V14 M12 16.8 h.01"),
   clock: strokeGlyph("M13.84 4.01 A8.2 8.2 0 1 1 10.16 4.01 M12 7.4 V12 L15.4 13.8"),
   llm: strokeGlyph(
     "M13.50 4.50 H17.30 A3.2 3.2 0 0 1 20.50 7.70 V13.30 A3.2 3.2 0 0 1 17.30 16.50 H6.70 A3.2 3.2 0 0 1 3.50 13.30 V7.70 A3.2 3.2 0 0 1 6.70 4.50 H10.50 M8.4 16.5 L6.3 19.8 L11.1 16.5 M 12.00 7.10 L 12.81 9.39 L 15.10 10.20 L 12.81 11.01 L 12.00 13.30 L 11.19 11.01 L 8.90 10.20 L 11.19 9.39 Z",

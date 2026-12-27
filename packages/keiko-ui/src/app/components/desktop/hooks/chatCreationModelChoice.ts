@@ -1,7 +1,13 @@
 import { isSecretShapedString } from "./isSecretShapedString";
 
 export type ChatCreationModelChoice =
-  { readonly kind: "automatic" } | { readonly kind: "explicit"; readonly modelId: string };
+  | { readonly kind: "automatic" }
+  | {
+      readonly kind: "explicit";
+      readonly modelId: string;
+      /** The model of the open Chat, not one the person picked here. */
+      readonly carried?: true;
+    };
 
 export function isPersistableChatCreationModelId(value: unknown): value is string {
   return (
@@ -20,7 +26,9 @@ export function chatCreationModelChoiceOf(
   const modelId = cfg["newChatModelId"];
   if (kind === undefined && modelId === undefined) return undefined;
   if (kind === "automatic" && modelId === undefined) return { kind };
-  if (kind === "explicit" && isPersistableChatCreationModelId(modelId)) return { kind, modelId };
+  if (!isPersistableChatCreationModelId(modelId)) return null;
+  if (kind === "explicit") return { kind, modelId };
+  if (kind === "carried") return { kind: "explicit", modelId, carried: true };
   return null;
 }
 
@@ -29,5 +37,8 @@ export function chatCreationModelConfig(
 ): Readonly<Record<string, string>> {
   if (choice === undefined) return {};
   if (choice.kind === "automatic") return { newChatModelSelection: "automatic" };
-  return { newChatModelSelection: "explicit", newChatModelId: choice.modelId };
+  return {
+    newChatModelSelection: choice.carried === true ? "carried" : "explicit",
+    newChatModelId: choice.modelId,
+  };
 }

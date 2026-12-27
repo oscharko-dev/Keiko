@@ -76,7 +76,6 @@ interface ResumeWorkspaceClient {
   readonly qualifyModel: () => Promise<void>;
   readonly bindIssue: () => Promise<void>;
   readonly start: () => Promise<CodingWorkbenchRuntimeSnapshot>;
-  readonly acknowledgeRecovery: () => Promise<CodingWorkbenchRuntimeSnapshot>;
   readonly retry: () => Promise<CodingWorkbenchRuntimeSnapshot>;
   readonly readPredecessorRunId: (runId: string) => string | undefined;
 }
@@ -223,21 +222,6 @@ function assertNewRun(
   return snapshot.runId;
 }
 
-function assertRecoveryAcknowledged(
-  snapshot: CodingWorkbenchRuntimeSnapshot,
-  expected: QualificationResumeBinding,
-  priorIssue: CodingWorkbenchIssueBinding,
-): void {
-  if (
-    snapshot.runId !== expected.priorRunId ||
-    snapshot.state !== "recovery-required" ||
-    snapshot.recoveryAcknowledged !== true ||
-    !sameIssueBinding(snapshot.issueBinding, priorIssue)
-  ) {
-    throw new Error("qualification continuation recovery acknowledgement is unavailable");
-  }
-}
-
 async function assertWorkspaceUnchanged(
   client: ResumeWorkspaceClient,
   expected: QualificationResumeBinding,
@@ -258,14 +242,8 @@ async function continueRecoveryRequired(
   expected: QualificationResumeBinding,
   priorIssue: CodingWorkbenchIssueBinding,
   mode: CodingWorkbenchMode,
-  priorSnapshot: CodingWorkbenchRuntimeSnapshot,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const acknowledged =
-    priorSnapshot.recoveryAcknowledged === true
-      ? priorSnapshot
-      : await client.acknowledgeRecovery();
-  assertRecoveryAcknowledged(acknowledged, expected, priorIssue);
-  await assertWorkspaceUnchanged(client, expected, "recovery acknowledgement");
+  await assertWorkspaceUnchanged(client, expected, "model qualification");
   const started = await client.retry();
   const startedRunId = assertNewRun(started, expected, priorIssue, mode);
   if (client.readPredecessorRunId(startedRunId) !== expected.priorRunId) {
@@ -284,8 +262,11 @@ export async function resumeExistingIssueWorkspace(
   if (activeBefore === null || !sameWorkspace(activeBefore, expected)) {
     throw new Error("qualification continuation active workspace identity changed");
   }
-  const priorSnapshot = await client.readPriorRun(expected.priorRunId);
-  const priorIssue = assertPriorRun(priorSnapshot, expected, issueNumber);
+  const priorIssue = assertPriorRun(
+    await client.readPriorRun(expected.priorRunId),
+    expected,
+    issueNumber,
+  );
   if (priorIssue.repositoryId !== expected.repositoryId) {
     throw new Error("qualification continuation repository binding changed");
   }
@@ -295,7 +276,7 @@ export async function resumeExistingIssueWorkspace(
   }
   await client.qualifyModel();
   if (expected.priorState === "recovery-required") {
-    return continueRecoveryRequired(client, expected, priorIssue, mode, priorSnapshot);
+    return continueRecoveryRequired(client, expected, priorIssue, mode);
   }
   await client.bindIssue();
   await assertWorkspaceUnchanged(client, expected, "issue bind");
@@ -429,6 +410,22 @@ function continuationInstructions(correction: string | undefined): string {
   return instructions.join(" ");
 }
 
+async function pressAndReadRun(
+  page: Page,
+  name: "Start coding run" | "Retry as a fresh run",
+  endpoint: string,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled({ timeout: 60_000 });
+  const responsePromise = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith(endpoint),
+  );
+  await button.click();
+  const response = await responsePromise;
+  expect(response.ok(), `"${name}" failed with HTTP ${String(response.status())}`).toBe(true);
+  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+}
+
 async function startContinuation(
   page: Page,
   mode: CodingWorkbenchMode,
@@ -436,36 +433,7 @@ async function startContinuation(
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   await selectCodingIssueMode(page, mode);
   await page.getByLabel("Task instructions").fill(continuationInstructions(correction));
-  const startButton = page.getByRole("button", { name: "Start coding run", exact: true });
-  await expect(startButton).toBeEnabled({ timeout: 60_000 });
-  const responsePromise = page.waitForResponse(
-    (response) => response.request().method() === "POST" && response.url().endsWith(RUN_ENDPOINT),
-  );
-  await startButton.click();
-  const response = await responsePromise;
-  expect(response.ok(), `continuation start failed with HTTP ${String(response.status())}`).toBe(
-    true,
-  );
-  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
-}
-
-async function acknowledgeRecovery(
-  page: Page,
-  runId: string,
-): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const endpoint = `${RUN_ENDPOINT}/${encodeURIComponent(runId)}/recovery-ack`;
-  const button = page.getByRole("button", { name: "Acknowledge recovery", exact: true });
-  await expect(button).toBeEnabled({ timeout: 60_000 });
-  const responsePromise = page.waitForResponse(
-    (response) => response.request().method() === "POST" && response.url().endsWith(endpoint),
-  );
-  await button.click();
-  const response = await responsePromise;
-  expect(
-    response.ok(),
-    `recovery acknowledgement failed with HTTP ${String(response.status())}`,
-  ).toBe(true);
-  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+  return pressAndReadRun(page, "Start coding run", RUN_ENDPOINT);
 }
 
 async function retryRecovery(
@@ -477,15 +445,7 @@ async function retryRecovery(
   await selectCodingIssueMode(page, mode);
   await page.getByLabel("Task instructions").fill(continuationInstructions(correction));
   const endpoint = `${RUN_ENDPOINT}/${encodeURIComponent(runId)}/retry`;
-  const button = page.getByRole("button", { name: "Retry as a fresh run", exact: true });
-  await expect(button).toBeEnabled({ timeout: 60_000 });
-  const responsePromise = page.waitForResponse(
-    (response) => response.request().method() === "POST" && response.url().endsWith(endpoint),
-  );
-  await button.click();
-  const response = await responsePromise;
-  expect(response.ok(), `recovery retry failed with HTTP ${String(response.status())}`).toBe(true);
-  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+  return pressAndReadRun(page, "Retry as a fresh run", endpoint);
 }
 
 function readPredecessorRunId(runId: string): string | undefined {
@@ -567,7 +527,6 @@ export async function resumeIssueToDraftPullRequest(
         await ensureWorkflowEligibleModel(page);
         await assertRuntimeReady(page, input.mode);
       },
-      acknowledgeRecovery: () => acknowledgeRecovery(page, input.resume.priorRunId),
       retry: () =>
         retryRecovery(
           page,

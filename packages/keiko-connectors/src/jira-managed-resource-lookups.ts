@@ -5,7 +5,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
-import { jiraComponentSummary } from "./jira-managed-components.js";
+import { jiraComponentListing } from "./jira-managed-components.js";
 import { jiraProjectionTextFits } from "./jira-managed-field-reads.js";
 import { jiraIssueLinkTypeProjection } from "./jira-managed-issue-details.js";
 import { boundJiraReadResult } from "./jira-managed-issue-reads.js";
@@ -70,7 +70,7 @@ const DEFINITIONS: Readonly<Record<LookupRead, Definition>> = {
     path: "component/page",
     mode: "page",
     identity: "id",
-    project: (value) => withProject(value, jiraComponentSummary),
+    project: (value) => withProject(value, jiraComponentListing),
   },
   "jira.link-type": {
     path: "issueLinkType",

@@ -69,22 +69,24 @@ management:
 
 | Workspace chord        | Effect                              |
 | ---------------------- | ----------------------------------- |
-| `Cmd/Ctrl+Arrow`       | Move the frontmost window           |
-| `Alt+Arrow`            | Resize the frontmost window         |
+| `Cmd/Ctrl+Arrow`       | Move the focused window             |
+| `Alt+Arrow`            | Resize the focused window           |
 | `Cmd/Ctrl+Alt+±` / `0` | Window content zoom                 |
 | `Escape`               | Cancel an in-flight connection drag |
 
 `Cmd/Ctrl+Arrow` (Monaco: caret to line/document bounds) and `Alt+Arrow` (Monaco: move line up/down)
-**would** collide with the editor. They do not, because the Workspace handler guards on
-`isFormField(document.activeElement)` and returns early when a form field holds focus. **Monaco's
-editing surface is a `<textarea>`**, so while the user is typing in the editor the Workspace window
-chords are skipped and the keys reach Monaco instead. `Escape` is intentionally exempt from the guard
-but is a no-op unless a connection drag is active, so it never corrupts editor text. This is the
-mechanism that satisfies Acceptance Criterion 2 ("Workspace-global shortcuts do not corrupt editor
-text input"); it is locked by a regression test (see Verification).
+**would** collide with the editor. They do not, because the Workspace handler leaves move and resize
+chords alone while the focused element takes text (`takesTextInput`: a form field, contenteditable,
+an EditContext element or anything inside the editor), and ignores a chord a surface already
+consumed. The editor's input is an EditContext element in Chromium and a `<textarea>` elsewhere.
+The same predicate keeps the Space hand tool and the window clipboard keys away from typed text.
+`Escape` is exempt from the guard but is a no-op unless a connection drag is active, so it never
+corrupts editor text. This satisfies Acceptance Criterion 2 ("Workspace-global shortcuts do not
+corrupt editor text input"); it is locked by regression tests (see Verification).
 
 The Keiko-registered Generate Tests chord (`Cmd/Ctrl+Alt+T`) is an editor action, so it fires only
-when the editor is focused — where the Workspace guard already shields the textarea — and it composes
+when the editor is focused — where the Workspace
+guard already leaves the text surface alone — and it composes
 no Workspace or Monaco built-in chord.
 
 ## Command palette integration

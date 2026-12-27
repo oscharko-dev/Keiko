@@ -6,6 +6,7 @@ import { ToolCatalogError } from "@oscharko-dev/keiko-tool-catalog";
 import { jiraChatEmailTemplateComposition } from "./jiraEmailTemplateComposition.js";
 import { jiraChatAvatarComposition } from "./jiraAvatarComposition.js";
 import { connectorDraftsForStore } from "../store/connectorDrafts.js";
+import { jiraConnectionIdentity } from "./jiraChatConnectionIdentity.js";
 import {
   createJiraDraftStore,
   createJiraReportStore,
@@ -594,7 +595,8 @@ function connection(
   return {
     baseUrl: current.credential.baseUrl,
     deployment: current.credential.deployment,
-    identity: `${current.credential.authRef}:${String(current.credential.generation)}`,
+    identity: jiraConnectionIdentity(current.credential),
+    draftIdentity: current.credential.authRef,
     http: credentials.httpBodyPortFactory(current.credential, context.correlationId, {
       beforeDispatch: () => context.beforeEffect(),
     }),

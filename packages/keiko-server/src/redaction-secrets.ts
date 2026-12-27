@@ -40,6 +40,7 @@ export function configTopologyValues(config: GatewayConfig | undefined): readonl
     if (egress.httpProxy !== undefined) out.push(egress.httpProxy);
     if (egress.httpsProxy !== undefined) out.push(egress.httpsProxy);
     if (egress.caBundlePath !== undefined) out.push(egress.caBundlePath);
+    for (const added of egress.hostCertificates ?? []) out.push(added.caPath);
   };
   addEgressTopology(config.egress);
   for (const provider of config.providers) {
@@ -79,7 +80,8 @@ export function figmaEnvSecretValues(env: EnvSource): readonly string[] {
 
 export function egressSecretValues(egress: GatewayConfig["egress"]): readonly string[] {
   if (egress === undefined) return [];
-  return [egress.httpProxy, egress.httpsProxy, egress.caBundlePath].filter(
+  const added = (egress.hostCertificates ?? []).map((entry) => entry.caPath);
+  return [egress.httpProxy, egress.httpsProxy, egress.caBundlePath, ...added].filter(
     (value): value is string => value !== undefined,
   );
 }

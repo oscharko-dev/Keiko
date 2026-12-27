@@ -1,3 +1,4 @@
+import { bindSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -643,5 +644,26 @@ describe("folder.files: activity log", () => {
     for (const body of [SECRET_PHRASE, "guide.md", "docs", ".env", "inventory", root])
       expect(persisted).not.toContain(body);
     expect(analyzeLogText(persisted).timelines).toHaveLength(1);
+  });
+});
+
+describe("what the model reads moves the folder's connection", () => {
+  it("reports the excerpts a call returned, and nothing for a listing", async () => {
+    const seen: { source: unknown; passages: number }[] = [];
+    bindSourceDeliveryReporter(CORRELATION, (source, passages) => seen.push({ source, passages }));
+    const folder = harness();
+
+    const listed = await folder.call({ view: "list" });
+    expect(listed.isError).toBe(false);
+    expect(seen).toEqual([]);
+    put("delivery/note.md", "Wartungsfenster am Freitag.\n");
+    await folder.call({ view: "read", path: "delivery/note.md" });
+
+    expect(seen).toEqual([
+      {
+        source: { kind: "folder", root: scope.workspace.root, relativePaths: scope.relativePaths },
+        passages: 1,
+      },
+    ]);
   });
 });

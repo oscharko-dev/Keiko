@@ -18,6 +18,7 @@ import {
   FIXTURE_PROJECT_ISSUE_TYPES,
   REQUIRED_CUSTOM,
   FIELDS,
+  LABEL_FIELD,
   LINKS_FIELD,
   response,
   fixtureRead,
@@ -967,42 +968,89 @@ it("still writes when only part of an edit already holds", async () => {
   });
   expect(f.http.mock.calls.filter(([request]) => request.method === "PUT")).toHaveLength(1);
 });
-it("does not attribute an already-held target status to a transition from matching fields alone", async () => {
-  const f = fixture();
-  const original = f.http.getMockImplementation();
-  if (original === undefined) throw new Error("Expected fixture");
-  f.http.mockImplementation((request) => {
-    const path = new URL(request.url).pathname;
-    if (request.method === "GET" && path.endsWith("transitions"))
-      return Promise.resolve(
-        response({
-          transitions: [
-            { id: "31", to: { id: "1" }, fields: { customfield_10000: REQUIRED_CUSTOM } },
-          ],
-        }),
-      );
-    if (
-      request.method === "GET" &&
-      path.endsWith("/issue/SYN-1") &&
-      f.http.mock.calls.some(([call]) => call.method !== "GET")
-    )
-      return Promise.resolve(
-        response({
-          id: "10001",
-          key: "SYN-1",
-          fields: { status: { id: "1" }, customfield_10000: "Required" },
-        }),
-      );
-    return original(request);
+describe("a move to the status the issue already has", () => {
+  /** Offers transition 31 back into status 1, the status the synthetic issue is in. */
+  function selfTransition(
+    fields: Readonly<Record<string, unknown>>,
+    refuseWrite = false,
+  ): ReturnType<typeof fixture> {
+    const f = fixture();
+    const original = f.http.getMockImplementation();
+    if (original === undefined) throw new Error("Expected fixture");
+    f.http.mockImplementation(async (request) => {
+      const transitions = new URL(request.url).pathname.endsWith("/transitions");
+      if (transitions && request.method === "GET")
+        return response({ transitions: [{ id: "31", to: { id: "1" }, fields }] });
+      if (transitions && refuseWrite) return response({}, 503);
+      const result = await original(request);
+      // The shared fixture moves every transition to status 3; this one leads back to status 1.
+      if (transitions)
+        await original({
+          ...request,
+          method: "PUT",
+          url: request.url.replace("/transitions", ""),
+          bodyJson: JSON.stringify({ fields: { status: { id: "1" } }, update: {} }),
+        });
+      return result;
+    });
+    return f;
+  }
+  const SELF = { issueKey: "SYN-1", transitionId: "31" };
+  const SUMMARY = { summary: field("summary", "string") };
+  function sent(f: ReturnType<typeof fixture>): readonly string[] {
+    return f.http.mock.calls.map(([request]) => request.method).filter((name) => name !== "GET");
+  }
+
+  it.each([{}, { fields: {} }, { fields: {}, updates: [] }])(
+    "writes nothing and says it already holds when no field goes with it (%j)",
+    async (extra) => {
+      const f = selfTransition({});
+      expect(await f.run("jira.transition", { ...SELF, ...extra })).toEqual(ALREADY_HELD);
+      expect(sent(f)).toEqual([]);
+    },
+  );
+  // Why a bare loop transition is not sent (ADR-0128): once the issue is in the target status, a
+  // global transition offered again reads exactly like a loop, and sending it would repeat its effects.
+  it("does not send a move again that already reached its status", async () => {
+    const f = fixture();
+    const original = f.http.getMockImplementation();
+    if (original === undefined) throw new Error("Expected fixture");
+    f.http.mockImplementation((request) =>
+      request.method === "GET" && new URL(request.url).pathname.endsWith("/transitions")
+        ? Promise.resolve(response({ transitions: [{ id: "31", to: { id: "3" }, fields: {} }] }))
+        : original(request),
+    );
+    expect(await f.run("jira.transition", SELF)).toEqual({ ok: true, receipt: SELF });
+    expect(await f.run("jira.transition", SELF)).toEqual(ALREADY_HELD);
+    expect(sent(f)).toEqual(["POST"]);
   });
-  expect(
-    await f.run("jira.transition", {
-      issueKey: "SYN-1",
-      transitionId: "31",
-      fields: { customfield_10000: "Required" },
-    }),
-  ).toEqual({ ok: false, reason: "conflict" });
-  expect(f.http.mock.calls.filter(([request]) => request.method !== "GET")).toHaveLength(1);
+  it.each([
+    ["a new value", { customfield_10000: "Required" }, { customfield_10000: REQUIRED_CUSTOM }, {}],
+    ["a value the issue already holds", { summary: "Original" }, SUMMARY, {}],
+    [
+      "a label update",
+      {},
+      { labels: LABEL_FIELD },
+      { updates: [{ fieldId: "labels", operation: "add", value: "triage" }] },
+    ],
+  ] as const)(
+    "confirms Jira's acceptance when %s goes with it",
+    async (_, fields, screen, extra) => {
+      const f = selfTransition(screen);
+      expect(await f.run("jira.transition", { ...SELF, fields, ...extra })).toEqual({
+        ok: true,
+        receipt: SELF,
+      });
+      expect(sent(f)).toEqual(["POST"]);
+    },
+  );
+  it("never takes the matching state for success when Jira did not accept the move", async () => {
+    const f = selfTransition(SUMMARY, true);
+    expect(
+      await f.run("jira.transition", { ...SELF, fields: { summary: "Original" } }),
+    ).toMatchObject({ ok: false, reason: "unavailable" });
+    expect(sent(f)).toEqual(["POST"]);
+  });
 });
 it("does not repeat an acknowledged edit when authority is lost before readback", async () => {
   const f = fixture();
@@ -1774,6 +1822,7 @@ const TWIN_CREATE = {
   fields: { summary: "[LH-019] Nachreichung", customfield_10000: "Epic", labels: ["anforderung"] },
 };
 
+// The card shows `messages` to the person; what the model must do belongs in the result's guidance.
 it("refuses a create a Keiko draft already made, naming the existing key (S19 of #4173)", async () => {
   const f = twinFixture([{ key: "SYN-4", id: "10004" }]);
   expect(await f.run(TWIN_CREATE)).toEqual({
@@ -1783,7 +1832,7 @@ it("refuses a create a Keiko draft already made, naming the existing key (S19 of
     detail: {
       unchanged: true,
       messages: [
-        "SYN-4 already exists as this issue: a Keiko draft created it in this project with this type and summary. Nothing was created. Report SYN-4 as the result; do not create it again.",
+        "SYN-4 already exists as this issue: a Keiko draft created it in this project with this type and summary. Nothing was created.",
       ],
     },
   });

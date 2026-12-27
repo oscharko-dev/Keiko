@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -7,15 +8,17 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  mkdirSync,
 } from "node:fs";
 import { tmpdir, platform as osPlatform } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LAUNCHER_STATE_VERSION,
   MAX_STATE_FILE_BYTES,
   findEntry,
   hashContent,
+  inspectLauncherState,
   loadState,
   parseState,
   removeEntry,
@@ -26,6 +29,34 @@ import {
 } from "./launcher-state.js";
 import { LauncherError } from "./launcher-platforms.js";
 
+const measured = vi.hoisted(() => ({ trailingByte: false }));
+// Stands for a swap between the check and the open: `path` is judged by the file at `seenAs`.
+const swapped = vi.hoisted(() => ({ path: "", seenAs: "" }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    lstatSync: (
+      ...args: Parameters<typeof actual.lstatSync>
+    ): ReturnType<typeof actual.lstatSync> =>
+      actual.lstatSync(args[0] === swapped.path ? swapped.seenAs : args[0], args[1]),
+    // An open that would wait for a writer fails here instead of hanging the test run.
+    openSync: (...args: Parameters<typeof actual.openSync>): number => {
+      const nonblocking =
+        typeof args[1] === "number" && (args[1] & actual.constants.O_NONBLOCK) !== 0;
+      if (args[0] === swapped.path && !nonblocking) throw new Error("open would wait for a writer");
+      return actual.openSync(...args);
+    },
+    fstatSync: (
+      ...args: Parameters<typeof actual.fstatSync>
+    ): ReturnType<typeof actual.fstatSync> => {
+      const stat = actual.fstatSync(...args);
+      if (measured.trailingByte && typeof stat.size === "number") stat.size -= 1;
+      return stat;
+    },
+  };
+});
+
 const tempRoots: string[] = [];
 
 function makeRoot(): string {
@@ -35,6 +66,8 @@ function makeRoot(): string {
 }
 
 afterEach(() => {
+  measured.trailingByte = false;
+  swapped.path = "";
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
@@ -48,6 +81,14 @@ function makeEntry(path: string, content = "x"): LauncherStateEntry {
     createdAt: "2026-06-05T00:00:00.000Z",
   };
 }
+
+it("keeps valid launcher records when whitespace is appended after measurement", () => {
+  const root = makeRoot();
+  const state: LauncherState = { version: 1, entries: [makeEntry(join(root, "Keiko"))] };
+  writeFileSync(join(root, "launcher-state.json"), `${JSON.stringify(state)} `);
+  measured.trailingByte = true;
+  expect(loadState(root, { onWarn: () => undefined })).toEqual(state);
+});
 
 describe("hashContent", () => {
   it("produces 64-char lowercase hex", () => {
@@ -246,4 +287,70 @@ describe("upsertEntry / removeEntry / findEntry", () => {
   it("findEntry returns undefined for unknown path", () => {
     expect(findEntry(initial, "/nope")).toBeUndefined();
   });
+});
+
+describe("an entry whose folder cannot be checked", () => {
+  it.skipIf(osPlatform() === "win32")("is left out without being called tampered", () => {
+    const issues: unknown[] = [];
+    const warnings: string[] = [];
+    const events: unknown[] = [];
+    const home = mkdtempSync(join(tmpdir(), "keiko-launcher-unresolved-"));
+    const unresolved = vi.fn();
+    // A link to itself where the shortcut folder belongs: it can neither be walked nor ruled out.
+    const approved = join(home, ".local", "share", "applications");
+    mkdirSync(join(home, ".local", "share"), { recursive: true });
+    symlinkSync(approved, approved);
+    const entry = {
+      path: join(approved, "Keiko.desktop"),
+      platform: "linux",
+      contentSha256: "0".repeat(64),
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    try {
+      const state = parseState(
+        { version: 1, entries: [entry] },
+        {
+          homedir: home,
+          onUnresolvedEntry: unresolved,
+          onReadIssue: (issue) => issues.push(issue),
+          onWarn: (message) => warnings.push(message),
+          securityLogSink: { write: (event): void => void events.push(event) },
+        },
+      );
+
+      expect(state.entries).toEqual([]);
+      expect(unresolved).toHaveBeenCalledOnce();
+      expect([issues, warnings, events]).toEqual([[], [], []]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("inspectLauncherState", () => {
+  it("calls one shortcut recorded for two platforms damaged and offers neither record", () => {
+    const root = makeRoot();
+    const entry = makeEntry(join(root, "Keiko"));
+    saveState(root, { version: 1, entries: [entry, { ...entry, platform: "darwin" }] });
+    expect(inspectLauncherState(root, {})).toMatchObject({ issue: "damaged", shortcuts: [] });
+  });
+
+  it.skipIf(osPlatform() === "win32")(
+    "calls a state file swapped for a FIFO after the check damaged, without waiting",
+    () => {
+      const root = makeRoot();
+      const file = join(root, "launcher-state.json");
+      const regular = join(root, "regular.json");
+      writeFileSync(regular, "{}");
+      execFileSync("mkfifo", [file]);
+      swapped.path = file;
+      swapped.seenAs = regular;
+      const errors: unknown[] = [];
+      const inspected = inspectLauncherState(root, {
+        onReadIssue: (issue) => errors.push(issue.error),
+      });
+      expect(inspected.issue).toBe("damaged");
+      expect(errors).toEqual([expect.objectContaining({ code: "STATE_NOT_REGULAR" })]);
+    },
+  );
 });

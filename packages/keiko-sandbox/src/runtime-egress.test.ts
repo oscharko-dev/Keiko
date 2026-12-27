@@ -111,6 +111,15 @@ describe("long-lived runtime egress planning", () => {
       args: request.args,
       attestation: { backend: "windows-wfp", platform: "win32" },
     });
+    expect(
+      verifyLongLivedRuntimeSandboxAttestation(
+        {
+          ...plan.attestation,
+          isolation: "process-guard-unavailable",
+        },
+        request,
+      ),
+    ).toBe(false);
     expect(verifyLongLivedRuntimeSandboxAttestation(plan.attestation, request)).toBe(true);
     expect(
       verifyLongLivedRuntimeSandboxAttestation(

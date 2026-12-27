@@ -39,19 +39,22 @@
   outline-offset: 2px;
 }
 
-.cmpSpeed[data-level="fast"] {
+.cmpSpeed[data-level="fast"],
+.cmpSpeedTip[data-level="fast"] {
   --speed: var(--feedback-success);
   --speed-fill: 82;
   --speed-turn: 77deg;
 }
 
-.cmpSpeed[data-level="moderate"] {
+.cmpSpeed[data-level="moderate"],
+.cmpSpeedTip[data-level="moderate"] {
   --speed: var(--feedback-warning);
   --speed-fill: 50;
   --speed-turn: 0deg;
 }
 
-.cmpSpeed[data-level="slow"] {
+.cmpSpeed[data-level="slow"],
+.cmpSpeedTip[data-level="slow"] {
   --speed: var(--feedback-danger);
   --speed-fill: 22;
   --speed-turn: -67deg;
@@ -85,16 +88,13 @@
 }
 
 .cmpSpeedTip {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  z-index: 20;
+  position: fixed;
+  z-index: var(--z-tooltip);
   display: grid;
-  gap: 2px;
+  grid-template-rows: minmax(0, 1fr);
   width: max-content;
   /* start-aligned to the gauge, which sits at the composer's left: never wider than the window */
-  max-width: min(260px, calc(100vw - 16px));
-  padding: 10px 12px;
+  max-width: min(260px, calc(100vw - 2 * var(--space-7)));
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-elevated);
@@ -105,11 +105,14 @@
   line-height: 1.45;
   text-align: left;
   white-space: normal;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--dur-fast),
-    visibility var(--dur-fast);
+}
+
+.cmpSpeedTipContent {
+  display: grid;
+  gap: var(--space-1);
+  min-block-size: 0;
+  overflow: auto;
+  padding: calc(var(--space-3) + var(--space-2)) var(--space-5);
 }
 
 /* a bridge over the gap, so the pointer can move onto the details (WCAG 1.4.13) */
@@ -117,14 +120,11 @@
   content: "";
   position: absolute;
   inset: 100% 0 auto;
-  height: 8px;
+  height: var(--space-4);
 }
 
-.cmpSpeed:hover:not([data-dismissed]) .cmpSpeedTip,
-.cmpSpeed:has(.cmpSpeedFace:focus-visible):not([data-dismissed]) .cmpSpeedTip,
-.cmpSpeed[data-open] .cmpSpeedTip {
-  opacity: 1;
-  visibility: visible;
+.cmpSpeedTip[data-side="below"]::after {
+  inset: auto 0 100%;
 }
 
 .cmpSpeedTipTitle {
@@ -165,8 +165,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cmpSpeed,
   .cmpSpeedFill,
-  .cmpSpeedNeedle,
-  .cmpSpeedTip {
+  .cmpSpeedNeedle {
     transition: none;
   }
 }

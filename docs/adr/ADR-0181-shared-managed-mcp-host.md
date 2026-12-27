@@ -556,10 +556,17 @@ and a search reports how many documents it could not search
 Before synthesis, a turn with selected Knowledge Pods obtains one bounded metadata inventory page
 through the existing catalog offer, binder and dispatch path. It consumes the same authority and
 tool budget as a model-requested read; no extra synthesis allowance or semantic review is implicit.
-The persisted call carries `origin: "runtime"`, and the gateway receives its result as untrusted
+The persisted call is marked by its call id, and the gateway receives its result as untrusted
 context before the actual human message, never as an invented model tool call. History selection
 and token accounting retain that observation. Counts, cursors and partial coverage remain explicit;
 metadata alone neither satisfies content-evidence admission nor suppresses uncited-content warnings.
+The unread pages of this listing are never the model's unfinished work, so an ordinary question about a
+Pod of any size is not asked again. A page the model opens itself still counts, and so does the rest
+of the listing once the turn reviews documents. The stored transcript keeps no call origin, so the
+coverage notice and the log of an early-ended turn recognise the listing by its call id prefix.
+A page that does not hold the whole rest of the list tells the model which documents of how many it
+holds and what is missing, and that a request for the list itself needs the further pages; the tool
+card shows the person both numbers.
 
 **Per-Chat and per-run connector selection (owner decision 2026-11-02).** The person picks, in the
 Chat composer's Connectors menu, which centrally configured MCP servers and which Jira Pod a Chat
@@ -935,7 +942,8 @@ points; they refine D5 and the section above, they do not widen any authority.
   server. Only a deadline the server let pass counts; a call that expired in Keiko's own
   declaration queue never asked the server (`isLocalDeadlineError`) and recycles nothing. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a
   call during backoff fails at once with the closed `backoff` code, recorded as
-  `coding-runtime.mcp-relay` `reconnect-backoff` / `server-hung-recycled`. A revoked relay binding
+  `coding-runtime.mcp-relay` `reconnect-backoff` / `server-hung-recycled`. Equal refusals of one
+  window write one line, then their number (`refusedCallCount`). A revoked relay binding
   answers `binding-revoked` with a fixed message when the caller proves the old capability. The
   shared connection of a bound server is started while the run launches. A harvested OAuth credential
   never replaces one with a later `expires`.

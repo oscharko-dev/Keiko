@@ -10,7 +10,7 @@ import type {
   UpdatePreflightSeverity,
 } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_PREFLIGHT_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/update-preflight";
-import { BULLET_LIMIT, normalizeText, uniqueStrings } from "./update-preflight-registry.js";
+import { boundedReleaseNotes, normalizeText, uniqueStrings } from "./update-preflight-registry.js";
 import type { GitHubReleaseOutcome, RegistryOutcome } from "./update-preflight-registry.js";
 import { blocker, maxSeverity, uniqueBlockers } from "./update-preflight-impact.js";
 import type { CatalogImpactResolution } from "./update-preflight-impact.js";
@@ -19,6 +19,8 @@ interface ReportFields {
   readonly updateAvailable: boolean;
   readonly status: UpdatePreflightReport["status"];
   readonly registryStatus: UpdatePreflightReport["registryStatus"];
+  readonly packageSourceCause?: UpdatePreflightReport["packageSourceCause"];
+  readonly packageSourceHttpStatus?: number;
   readonly releaseMetadataStatus: UpdatePreflightReport["releaseMetadataStatus"];
   readonly installabilitySource?: UpdatePreflightReport["installabilitySource"];
   readonly portableAsset?: UpdatePreflightPortableInstallability;
@@ -67,23 +69,37 @@ function patchNotesFrom(
   targetVersion: string | undefined,
 ): UpdatePreflightPatchNotes | undefined {
   if (release === undefined && impact === undefined) return undefined;
-  const summary = release?.summary ?? patchFallbackSummary(impact, targetVersion);
+  const summary = boundedPatchSummary(release, impact, targetVersion);
   const sections = patchSections(release);
+  const bullets = boundedReleaseNotes(patchBullets(release, impact, summary.text));
+  const details = boundedReleaseNotes(patchDetails(impact));
+  const truncated =
+    release?.notesTruncated === true ||
+    summary.truncated ||
+    (sections === undefined && bullets.truncated) ||
+    details.truncated;
   return {
     collapsed: true,
-    summary,
-    bullets: patchBullets(release, impact, summary),
+    summary: summary.text,
+    bullets: bullets.notes,
     ...(sections !== undefined ? { sections } : {}),
-    details: patchDetails(impact),
+    details: details.notes,
+    ...(truncated ? { truncated: true } : {}),
   };
 }
 
-function patchFallbackSummary(
+function boundedPatchSummary(
+  release: UpdatePreflightReleaseSummary | undefined,
   impact: UpdatePreflightImpactSummary | undefined,
   targetVersion: string | undefined,
-): string {
-  const impactSummary = impact?.entries.at(-1)?.summary;
-  if (impactSummary !== undefined) return impactSummary;
+): { readonly text: string; readonly truncated: boolean } {
+  const fallback = patchVersionSummary(targetVersion);
+  const text = release?.summary ?? impact?.entries.at(-1)?.summary ?? fallback;
+  const { notes, truncated } = boundedReleaseNotes([text]);
+  return { text: notes[0] ?? fallback, truncated };
+}
+
+function patchVersionSummary(targetVersion: string | undefined): string {
   if (targetVersion === undefined) return "No update release notes are available.";
   return `Keiko ${targetVersion} update details are not available.`;
 }
@@ -94,9 +110,9 @@ function patchBullets(
   summary: string,
 ): readonly string[] {
   const summaryKey = normalizeText(summary).toLowerCase();
-  return uniqueStrings([...(release?.notes ?? []), ...(impact?.releaseNoteBullets ?? [])])
-    .filter((note) => normalizeText(note).toLowerCase() !== summaryKey)
-    .slice(0, BULLET_LIMIT);
+  return uniqueStrings([...(release?.notes ?? []), ...(impact?.releaseNoteBullets ?? [])]).filter(
+    (note) => normalizeText(note).toLowerCase() !== summaryKey,
+  );
 }
 
 function patchSections(
@@ -133,6 +149,13 @@ const MANUAL_BLOCKER_CODES = new Set<UpdatePreflightBlocker["code"]>([
   "portable-checksum-mismatch",
   "portable-signing-unverified",
   "portable-sidecar-verification-failed",
+  "package-manager-unavailable",
+  "package-folder-not-writable",
+  "package-disk-space-low",
+  "package-sign-in-required",
+  "package-checksum-mismatch",
+  "package-unreadable",
+  "package-download-failed",
 ]);
 
 function manualRequired(blockers: readonly UpdatePreflightBlocker[]): boolean {
@@ -167,6 +190,12 @@ function buildReport(base: ReportBase, fields: ReportFields): UpdatePreflightRep
     availabilityState: fields.status,
     severity: maxSeverity([fields.severity, ...blockers.map((item) => item.severity)]),
     registryStatus: fields.registryStatus,
+    ...(fields.packageSourceCause === undefined
+      ? {}
+      : { packageSourceCause: fields.packageSourceCause }),
+    ...(fields.packageSourceHttpStatus === undefined
+      ? {}
+      : { packageSourceHttpStatus: fields.packageSourceHttpStatus }),
     releaseMetadataStatus: fields.releaseMetadataStatus,
     userActionRequired,
     affectedStateStores,
@@ -209,6 +238,10 @@ export function degradedRegistryReport(
     updateAvailable: false,
     status: "degraded",
     registryStatus: registry.status,
+    ...(registry.sourceCause === undefined ? {} : { packageSourceCause: registry.sourceCause }),
+    ...(registry.sourceCause === undefined || registry.httpStatus === undefined
+      ? {}
+      : { packageSourceHttpStatus: registry.httpStatus }),
     releaseMetadataStatus: "not-needed",
     severity: "low",
     blockers: [

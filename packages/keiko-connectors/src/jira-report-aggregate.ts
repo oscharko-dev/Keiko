@@ -3,12 +3,19 @@ import { compareIssueKeys } from "@oscharko-dev/keiko-contracts/runtime/comparat
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { jiraReportDataText } from "./jira-report-data-text.js";
 import { compareCodePoints } from "./jira-report-order.js";
+import {
+  jiraReportSprintSeries,
+  type JiraReportSprintPlan,
+  type JiraReportSprintSeries,
+} from "./jira-report-sprints.js";
 
 export { compareCodePoints };
 import type {
   JiraReport,
+  JiraReportAssignee,
   JiraReportCompleteness,
   JiraReportContainer,
+  JiraReportDeviationCount,
   JiraReportDeviationRecord,
   JiraReportEstimate,
   JiraReportIssue,
@@ -20,6 +27,7 @@ import type {
   JiraReportScope,
   JiraReportStatusCount,
   JiraReportStatusCounts,
+  JiraReportTime,
   JiraReportTypeProgress,
 } from "./jira-report-types.js";
 
@@ -33,6 +41,10 @@ export interface JiraReportInput {
   readonly declaredRequirements: readonly string[];
   readonly requirementLabels: Readonly<Record<string, string>>;
   readonly now: Date;
+  readonly sprint?: {
+    readonly boardId: string;
+    readonly plan: Pick<JiraReportSprintPlan, "sprints" | "undated">;
+  };
 }
 
 interface Graph {
@@ -198,6 +210,58 @@ function estimateOf(issues: readonly JiraReportIssue[]): JiraReportEstimate {
   }
   return { total: round6(total), done: round6(done), remaining: round6(total - done), unestimated };
 }
+/** What is left to do on open issues; no figure where there are some and none of them states one. */
+function remainingOf(open: readonly JiraReportIssue[]): {
+  remaining?: number;
+  withoutRemaining: number;
+} {
+  const stated = open.flatMap((issue) => (issue.remaining === undefined ? [] : [issue.remaining]));
+  const withoutRemaining = open.length - stated.length;
+  if (stated.length === 0 && open.length > 0) return { withoutRemaining };
+  return { remaining: round6(stated.reduce((sum, value) => sum + value, 0)), withoutRemaining };
+}
+function timeOf(issues: readonly JiraReportIssue[]): JiraReportTime | null {
+  if (issues.every((issue) => issue.remaining === undefined && issue.spent === undefined))
+    return null;
+  const open = issues.filter((issue) => issue.category !== "done");
+  return {
+    ...remainingOf(open),
+    spent: round6(issues.reduce((sum, issue) => sum + (issue.spent ?? 0), 0)),
+  };
+}
+function assigneeRow(name: string, open: readonly JiraReportIssue[]): JiraReportAssignee {
+  return {
+    name,
+    open: open.length,
+    estimate: estimateOf(open).total,
+    ...remainingOf(open),
+    unestimated: estimateOf(open).unestimated,
+  };
+}
+/** Open issues by the account that holds them; two accounts with one name stay two rows. */
+function byAssigneeOf(open: readonly JiraReportIssue[]): readonly JiraReportAssignee[] {
+  const held = new Map<string, JiraReportIssue[]>();
+  for (const issue of open) {
+    const id = issue.assignee?.id ?? "";
+    const issues = held.get(id) ?? [];
+    issues.push(issue);
+    held.set(id, issues);
+  }
+  const names = [...held.values()].map((issues) => issues[0]?.assignee?.name ?? "");
+  const shared = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  return [...held.entries()]
+    .map(([id, issues]) => {
+      const name = issues[0]?.assignee?.name ?? "";
+      // An id Keiko made up for an account without a handle is not shown as if Jira named it.
+      const shown = id.startsWith("?") ? "?" : id;
+      return assigneeRow(shared.has(name) ? `${name} (${shown})` : name, issues);
+    })
+    .sort(
+      (left, right) =>
+        Number(left.name === "") - Number(right.name === "") ||
+        compareCodePoints(left.name, right.name),
+    );
+}
 function progressOf(
   issues: readonly JiraReportIssue[],
   estimatesAvailable: boolean,
@@ -209,6 +273,7 @@ function progressOf(
     ...(counts satisfies JiraReportStatusCounts),
     donePercent,
     estimate: estimatesAvailable ? estimateOf(issues) : null,
+    time: timeOf(issues),
   };
 }
 function byTypeOf(
@@ -322,6 +387,27 @@ function withoutTemplateOf(
   };
 }
 
+/** Issues per rule and subject, each issue once however often its fields repeat it. */
+function byDetailOf(issues: readonly JiraReportIssue[]): readonly JiraReportDeviationCount[] {
+  const counts = new Map<string, JiraReportDeviationCount>();
+  for (const issue of issues) {
+    const open = issue.category === "done" ? 0 : 1;
+    const seen = new Set<string>();
+    for (const { ruleId, fieldId, subject = fieldId ?? "" } of issue.deviations) {
+      const id = `${ruleId}\u0000${subject}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const held = counts.get(id) ?? { ruleId, subject, open: 0, total: 0 };
+      counts.set(id, { ...held, open: held.open + open, total: held.total + 1 });
+    }
+  }
+  return [...counts.values()].sort(
+    (left, right) =>
+      right.open - left.open ||
+      compareCodePoints(left.ruleId, right.ruleId) ||
+      compareCodePoints(left.subject, right.subject),
+  );
+}
 function complianceOf(
   issues: readonly JiraReportIssue[],
   input: JiraReportInput,
@@ -363,6 +449,7 @@ function complianceOf(
     byRule: [...byRule.entries()]
       .sort(([left], [right]) => compareCodePoints(left, right))
       .map(([ruleId, count]) => ({ ruleId, count })),
+    byDetail: byDetailOf(issues),
     deviations,
   };
 }
@@ -478,8 +565,9 @@ function classOf(graph: Graph, issue: JiraReportIssue): JiraReportIssueClass {
 function rowOf(graph: Graph, issue: JiraReportIssue, today: string): JiraReportRow {
   const classification = classOf(graph, issue);
   const root = graph.rootOf.get(issue.key);
+  const { sprintTrace: _sprintTrace, ...shown } = issue;
   return {
-    issue,
+    issue: shown,
     classification,
     containerKeys: root === undefined ? (graph.linkedTo.get(issue.key) ?? []) : [root],
     overdue:
@@ -503,6 +591,14 @@ function withDigest(report: Omit<JiraReport, "digest">): JiraReport {
   return { digest: sha256Hex(canonicalise(stable)), ...report };
 }
 
+function sprintSeriesOf(
+  issues: readonly JiraReportIssue[],
+  sprint: NonNullable<JiraReportInput["sprint"]>,
+): JiraReportSprintSeries {
+  const traces = issues.flatMap((issue) => issue.sprintTrace ?? []);
+  return jiraReportSprintSeries(sprint.boardId, sprint.plan, traces);
+}
+
 /** The whole report as pure arithmetic over the records; the model never contributes a number. */
 export function buildJiraReport(input: JiraReportInput): JiraReport {
   const issues = [...input.issues].sort((left, right) => compareIssueKeys(left.key, right.key));
@@ -523,10 +619,12 @@ export function buildJiraReport(input: JiraReportInput): JiraReport {
       project: progressOf(issues, estimatesAvailable),
       byType: byTypeOf(issues, estimatesAvailable),
       byStatus: byStatusOf(issues),
+      byAssignee: byAssigneeOf(open),
       unassigned: open.filter((issue) => !issue.assigned).length,
       overdue: rows.filter((row) => row.overdue).length,
     },
     epics,
+    ...(input.sprint === undefined ? {} : { sprints: sprintSeriesOf(issues, input.sprint) }),
     compliance: complianceOf(issues, input),
     coverage: {
       containerRoles: containerRolesOf(graph, issues),

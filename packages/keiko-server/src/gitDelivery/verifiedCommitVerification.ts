@@ -52,7 +52,8 @@ export function commitVerificationReportPassed(
 /**
  * A verification that ran every check to its end and found at least one failing (#3907): failing
  * evidence about the candidate, never a proof. A denied, cancelled, timed-out, limit-breached or
- * entirely skipped run says nothing about the candidate and is neither.
+ * entirely skipped run says nothing about the candidate and is neither. A skipped check beside a
+ * failed one does not take the failure away.
  */
 export function commitVerificationReportFailed(
   report: VerificationReport,

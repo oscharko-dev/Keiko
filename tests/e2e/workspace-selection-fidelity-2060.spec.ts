@@ -14,7 +14,11 @@ const EVIDENCE_DIR = resolve(REPO_ROOT, "docs", "design-system", "evidence", "20
 const PLAYWRIGHT_PLAN_COMMAND =
   "npx playwright test --config tests/e2e/config/playwright.issue-2060-workspace-selection.config.ts --project=chromium";
 
-const WINDOW_IDS = ["issue-2060-project", "issue-2060-plugins", "issue-2060-automations"] as const;
+const WINDOW_IDS = [
+  "issue-2060-chat-history",
+  "issue-2060-coding-history",
+  "issue-2060-settings",
+] as const;
 const SELECTION_VISUAL_SETTLE_TIMEOUT_MS = 500;
 
 const SCREENSHOT_ARTIFACTS = [
@@ -191,8 +195,8 @@ async function seedWorkspace(page: Page, mode: ModeCase): Promise<void> {
         storageKeys.workspace,
         JSON.stringify([
           {
-            id: "issue-2060-project",
-            type: "project",
+            id: "issue-2060-chat-history",
+            type: "chatHistory",
             x: 124,
             y: 118,
             w: 280,
@@ -202,8 +206,8 @@ async function seedWorkspace(page: Page, mode: ModeCase): Promise<void> {
             max: false,
           },
           {
-            id: "issue-2060-plugins",
-            type: "plugins",
+            id: "issue-2060-coding-history",
+            type: "codingHistory",
             x: 432,
             y: 150,
             w: 330,
@@ -213,8 +217,8 @@ async function seedWorkspace(page: Page, mode: ModeCase): Promise<void> {
             max: false,
           },
           {
-            id: "issue-2060-automations",
-            type: "automations",
+            id: "issue-2060-settings",
+            type: "settings",
             x: 792,
             y: 118,
             w: 290,
@@ -406,7 +410,7 @@ function manifest(captures: readonly CaptureRecord[], generatedAt: string): Json
     artifacts: [...SCREENSHOT_ARTIFACTS, ...JSON_ARTIFACTS],
     notes: [
       "Packaged CLI UI renders the real workspace shell and WindowFrame selected state.",
-      "Seeded windows are content-free Project, Plugins, and Automations windows.",
+      "Seeded windows are content-free Chat History, Coding History, and Settings windows.",
       "The behavior proof for Files-window marquee/group-drag/clipboard lives in workspace-multi-selection-2055.spec.ts.",
     ],
     captureCount: captures.length,

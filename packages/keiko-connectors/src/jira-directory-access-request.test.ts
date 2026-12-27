@@ -5,6 +5,8 @@ import { jiraDirectoryAccessRequests } from "./jira-directory-access-request.js"
 
 const ROLE = { key: "jira-software", groups: ["R&D team"], defaultGroups: ["R&D team"] } as const;
 const VERSION = '"native-role-version"';
+/** What Jira Data Center 10.3 really sends and accepts: its own digest, without quotes. */
+const JIRA_VERSION = "341c8b53aad8250a6342b51631353434";
 interface DirectoryFixture {
   readonly http: Mock<AtlassianHttpBodyPort>;
   readonly controller: AbortController;
@@ -80,15 +82,31 @@ describe("fixed directory native transport constructors", () => {
       expect(f.http).toHaveBeenCalledOnce();
     },
   );
-  it.each(["*", "unquoted", 'W/"weak"', '"one", "two"', '"line\nbreak"', `"${"x".repeat(255)}"`])(
-    "refuses invalid CAS token before admission: %s",
-    async (version) => {
-      const f = fixture();
-      expect(await f.ports.roles.write(version, [ROLE], false)).toMatchObject({ ok: false });
-      expect(f.http).not.toHaveBeenCalled();
-      expect(f.beforeEffect).not.toHaveBeenCalled();
-    },
-  );
+  it("sends back Jira's own unquoted version unchanged, which is the only form it accepts", async () => {
+    const f = fixture();
+    expect(await f.ports.roles.write(JIRA_VERSION, [ROLE], false)).toMatchObject({ ok: true });
+    expect(f.http.mock.calls[0]?.[0]).toMatchObject({
+      jiraApplicationRole: { ifMatch: JIRA_VERSION },
+    });
+  });
+  it.each([
+    "*",
+    "unquoted",
+    'W/"weak"',
+    '"one", "two"',
+    '"line\nbreak"',
+    `"${"x".repeat(255)}"`,
+    JIRA_VERSION.slice(1),
+    `${JIRA_VERSION}0`,
+    JIRA_VERSION.toUpperCase(),
+    `${JIRA_VERSION}, ${JIRA_VERSION}`,
+    `${JIRA_VERSION}\r\nX-Injected: 1`,
+  ])("refuses invalid CAS token before admission: %s", async (version) => {
+    const f = fixture();
+    expect(await f.ports.roles.write(version, [ROLE], false)).toMatchObject({ ok: false });
+    expect(f.http).not.toHaveBeenCalled();
+    expect(f.beforeEffect).not.toHaveBeenCalled();
+  });
   it("maps only the fixed role PUT's real 412 to conflict without retry", async () => {
     const f = fixture();
     f.http.mockResolvedValue({

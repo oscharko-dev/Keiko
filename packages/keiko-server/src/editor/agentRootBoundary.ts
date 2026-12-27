@@ -377,13 +377,14 @@ export function resolveEditorAgentRuntimeRoot(
   snapshot: EditorAgentSessionSnapshot,
   access: WorkspaceRootAccess,
   store?: UiStore,
+  purpose: "direct" | "review" = "direct",
 ): EditorAgentRootResolution {
   if (access.canonicalRoot !== snapshot.workspaceRoot) {
     return { ok: false, reason: "root-binding-invalid" };
   }
-  // Managed task roots are registered and identity-proved by their lifecycle authority, not as
-  // ordinary projects in the Editor manifest store. The granted owned-root fs remains mandatory.
-  return access.kind === "managed-task" || store === undefined
+  // Provisioning registers a managed project for browser review. Direct runtime edits prove
+  // the managed root through its lifecycle authority and still require the granted owned-root fs.
+  return (access.kind === "managed-task" && purpose === "direct") || store === undefined
     ? legacySessionRoot(snapshot)
     : storedSessionRoot(snapshot, store, true);
 }

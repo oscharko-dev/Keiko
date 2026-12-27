@@ -70,7 +70,12 @@ it("optional notice module failure preserves the working desktop", async () => {
     const loadFailure = diagnostic.mock.calls.find(([, meta]) => meta?.errorEvidence !== undefined);
     expect(loadFailure?.[0]).toBe("update-startup-notice: presentation-load-failed");
     expect(loadFailure?.[1]).toMatchObject({ kind: "other", errorKind: "unavailable" });
-    fireEvent.click(await screen.findByRole("button", { name: "Updates" }));
+    const updates = await screen.findByRole("button", { name: "Updates" });
+    // The fallback stands in the notice row like the notice itself: its level and its glyph.
+    expect(
+      document.querySelector('.update-notice[data-severity="normal"] .update-notice-icon svg'),
+    ).not.toBeNull();
+    fireEvent.click(updates);
     expect(openUpdates).toHaveBeenCalledOnce();
     const presentations = diagnostic.mock.calls.flatMap(([, meta]) =>
       meta?.updateNotice === undefined ? [] : [meta.updateNotice],

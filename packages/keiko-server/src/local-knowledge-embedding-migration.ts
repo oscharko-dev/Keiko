@@ -17,23 +17,33 @@ import {
   createSqliteAuditSink,
   cutOverEmbeddingMigration,
   deleteCapsule,
+  getCapsule,
   listCapsules,
   listEmbeddingMigrationPods,
   readActiveCentralEmbedding,
   readEmbeddingMigrationTarget,
+  resolveCapsuleModelUsePolicy,
   reembedPodIntoShadow,
   reopenChangedPods,
   isEmptyEmbeddingMigration,
+  isPodBeingIndexed,
+  isSameCentralModel,
   settleInterruptedEmbeddingMigration,
   startEmbeddingMigration,
   storedEmbeddingProviderMatches,
+  waitUntilPodIsIdle,
+  type CentralEmbeddingModel,
   type EmbeddingMigrationPod,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
-import { validateEmbeddingMigrationStartRequest } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
+import {
+  validateEmbeddingMigrationCancelRequest,
+  validateEmbeddingMigrationStartRequest,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   type EmbeddingMigrationPodRequest,
   type EmbeddingMigrationPodStatus,
+  type EmbeddingMigrationRun,
   type EmbeddingMigrationStartRequest,
   type EmbeddingMigrationStatusResponse,
   type KnowledgeCapsuleId,
@@ -66,6 +76,7 @@ import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { errorKindOf, getServerLogger } from "./observability/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
+import { refusesPodSource } from "./local-knowledge-source-access.js";
 
 // ─── Activity Log ────────────────────────────────────────────────────────────
 const MIGRATION_OPERATION_BASE = {
@@ -123,6 +134,17 @@ const MIGRATION_POD_SETTLED_OPERATION = defineActivityLogOperation({
   proofIds: ["embedding-migration.pod-settled.line"],
 });
 
+const MIGRATION_WAITING_OPERATION = defineActivityLogOperation({
+  ...MIGRATION_OPERATION_BASE,
+  op: "embedding-migration.waiting",
+  emitter: "local-knowledge-embedding-migration.waitForPod",
+  fields: { capsuleIdDigest: DIGEST_FIELD },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  proofIds: ["embedding-migration.waiting.line"],
+});
+
 const MIGRATION_CUT_OVER_OPERATION = defineActivityLogOperation({
   ...MIGRATION_OPERATION_BASE,
   op: "embedding-migration.cut-over",
@@ -147,10 +169,12 @@ const REFUSAL_REASONS = [
   "target-not-configured",
   "no-migration",
   "pods-not-ready",
+  "pods-being-indexed",
   "already-running",
   "pod-not-left-behind",
   "cancelled-while-starting",
   "target-changed",
+  "run-changed",
 ] as const;
 type MigrationRefusal = (typeof REFUSAL_REASONS)[number];
 
@@ -183,6 +207,8 @@ const MIGRATION_RUN_FAILED_OPERATION = defineActivityLogOperation({
   op: "embedding-migration.run-failed",
   emitter: "local-knowledge-embedding-migration.reportRunFailure",
   fields: {
+    // Set when one pod chosen for deletion could not be deleted and the change went on.
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
     frames: {
       type: "string-array",
@@ -244,13 +270,19 @@ function logPodSettled(correlationId: string, pod: EmbeddingMigrationPod): void 
   );
 }
 
-function reportRunFailure(deps: UiHandlerDeps, correlationId: string, error: unknown): void {
+function reportRunFailure(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  error: unknown,
+  keptPod?: KnowledgeCapsuleId,
+): void {
   const kind = errorKindOf(error);
   getServerLogger().error(
     activityLogEvent(
       MIGRATION_RUN_FAILED_OPERATION,
       { correlationId, errorKind: "internal" },
       {
+        ...(keptPod === undefined ? {} : { capsuleIdDigest: capsuleLogDigest(keptPod) }),
         failureKind: kind.length <= 64 ? kind : "unknown",
         frames: keikoStackFrames(error),
         causeChain: causeChain(error),
@@ -258,6 +290,8 @@ function reportRunFailure(deps: UiHandlerDeps, correlationId: string, error: unk
       },
     ),
   );
+  // A pod that could not be deleted is no failed run: the log line above records it.
+  if (keptPod !== undefined) return;
   emitServerDiagnostic(
     deps.diagnostics,
     serverDiagnosticFromError({
@@ -272,7 +306,13 @@ function reportRunFailure(deps: UiHandlerDeps, correlationId: string, error: unk
 }
 
 // ─── Background run ──────────────────────────────────────────────────────────
-interface MigrationRun {
+//
+// Every start has an id of its own from the moment it reserves its store, and the store record of the
+// change carries it. The status names it, and a stop has to name it back: a window that still shows
+// an earlier change can never stop, or drop the work of, a newer one.
+interface MigrationRun extends EmbeddingMigrationRun {
+  // The request that started the run: a later stop is linked to it in the log.
+  readonly correlationId: string;
   readonly controller: AbortController;
   readonly done: Promise<void>;
 }
@@ -281,10 +321,35 @@ const RUNS = new Map<string, MigrationRun>();
 // A start reserves its store before its first await, so two concurrent starts never both launch. A
 // cancel that arrives while the start is still verifying the model marks its reservation, and the
 // start then stops before it records anything.
-const STARTING = new Map<string, { cancelled: boolean }>();
+interface MigrationReservation extends EmbeddingMigrationRun {
+  readonly correlationId: string;
+  cancelled: boolean;
+}
+const STARTING = new Map<string, MigrationReservation>();
 
 function embeddingMigrationRunning(dbPath: string): boolean {
   return RUNS.has(dbPath) || STARTING.has(dbPath);
+}
+
+// The change the person sees: the one starting or running here, else the one whose record is open.
+function currentRun(store: KnowledgeStore, dbPath: string): EmbeddingMigrationRun | undefined {
+  const live = STARTING.get(dbPath) ?? RUNS.get(dbPath);
+  if (live !== undefined) return { id: live.id, target: live.target };
+  const record = readEmbeddingMigrationTarget(store);
+  return record === undefined
+    ? undefined
+    : { id: record.runId, target: { modelId: record.identity.modelId } };
+}
+
+// Whether a new start can continue the open change: the configured model is still the recorded one on
+// the same endpoint. Another one drops what was processed and starts over. Necessary, not sufficient:
+// the start's preflight may still find another revision or vector space, and then it starts over too.
+function keepsWorkField(
+  target: CentralEmbeddingModel | undefined,
+  recorded: CentralEmbeddingModel | undefined,
+): Pick<EmbeddingMigrationStatusResponse, "keepsWork"> {
+  if (recorded === undefined) return {};
+  return { keepsWork: target !== undefined && isSameCentralModel(target, recorded) };
 }
 
 export interface EmbeddingSelectionImpact {
@@ -341,25 +406,80 @@ function verifiedTargetProvider(
   return storedEmbeddingProviderMatches(identity.provider, configured) ? provider : undefined;
 }
 
-// Returns false when the verified target is no longer the configured endpoint: the run stops and
-// its pods stay pending for a new start, which verifies the endpoint again.
+// A pod whose documents are being processed right now comes last: its text is still changing, and
+// the others can be embedded meanwhile.
+function nextPendingPod(
+  store: KnowledgeStore,
+  attempted: ReadonlySet<string>,
+): EmbeddingMigrationPod | undefined {
+  const pending = listEmbeddingMigrationPods(store).filter(
+    (entry) =>
+      entry.choice === "reindex" &&
+      entry.state !== "ready" &&
+      !attempted.has(String(entry.capsuleId)),
+  );
+  return pending.find((pod) => !isPodBeingIndexed(pod.capsuleId)) ?? pending[0];
+}
+
+// A waiting change has nothing else to record: without this line it would read like one that hangs.
+async function waitForPod(
+  capsuleId: KnowledgeCapsuleId,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<void> {
+  getServerLogger().info(
+    activityLogEvent(
+      MIGRATION_WAITING_OPERATION,
+      { correlationId },
+      { capsuleIdDigest: capsuleLogDigest(capsuleId), ...BODY_FREE },
+    ),
+  );
+  await waitUntilPodIsIdle(capsuleId, signal);
+}
+
+// The change and an indexing run never write the same pod at once: the cutover waits for the run.
+// Returns the pods it waited for: what the run changed in them is embedded again.
+async function waitForPodsBeingIndexed(
+  store: KnowledgeStore,
+  signal: AbortSignal,
+  correlationId: string,
+): Promise<readonly string[]> {
+  const busy = listEmbeddingMigrationPods(store).filter(
+    (pod) => pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId),
+  );
+  await Promise.all(busy.map((pod) => waitForPod(pod.capsuleId, signal, correlationId)));
+  return busy.map((pod) => String(pod.capsuleId));
+}
+
+// Whether this run's change is no longer the recorded one: another process replaced or ended it.
+function overtaken(store: KnowledgeStore, runId: string): boolean {
+  return readEmbeddingMigrationTarget(store)?.runId !== runId;
+}
+
+// Returns false when the verified target is no longer the configured endpoint: the run stops, its
+// open pods are settled with that reason, and a new start verifies the endpoint again.
 async function reembedPendingPods(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   identity: { readonly modelId: string; readonly provider: string },
+  attempted: Set<string>,
   signal: AbortSignal,
   correlationId: string,
+  runId: string,
 ): Promise<boolean> {
-  const attempted = new Set<string>();
   // Re-listed after every pod: a pod created meanwhile joins the migration and is embedded too.
   for (;;) {
-    const pod = listEmbeddingMigrationPods(store).find(
-      (entry) =>
-        entry.choice === "reindex" &&
-        entry.state !== "ready" &&
-        !attempted.has(String(entry.capsuleId)),
-    );
-    if (pod === undefined || signal.aborted) return true;
+    const pod = nextPendingPod(store, attempted);
+    // An overtaken run stops here: publishing says why.
+    if (pod === undefined || signal.aborted || overtaken(store, runId)) return true;
+    if (isPodBeingIndexed(pod.capsuleId)) {
+      await /* NOSONAR typescript:S9382 -- one pod at a time. */ waitForPod(
+        pod.capsuleId,
+        signal,
+        correlationId,
+      );
+      continue;
+    }
     // Resolved again before every pod: content only ever goes to the endpoint the start verified.
     const provider = verifiedTargetProvider(deps, identity);
     if (provider === undefined) {
@@ -378,19 +498,21 @@ async function reembedPendingPods(
           now: Date.now,
           idSource: randomUUID,
           signal,
+          runId,
           logSink: processServerLogSink(),
           logContext: { jobId: correlationId, capsuleIdDigest: capsuleLogDigest(pod.capsuleId) },
+          sourceRefused: refusesPodSource(store, pod.capsuleId, correlationId),
         },
       );
     if (settled !== undefined) logPodSettled(correlationId, settled);
   }
 }
 
-function cutOver(store: KnowledgeStore, correlationId: string): void {
+function cutOver(store: KnowledgeStore, correlationId: string): boolean {
   const result = cutOverEmbeddingMigration(store);
   if (!result.ok) {
     refuse(correlationId, result.reason, { status: 409, body: {} });
-    return;
+    return false;
   }
   getServerLogger().info(
     activityLogEvent(
@@ -404,10 +526,26 @@ function cutOver(store: KnowledgeStore, correlationId: string): void {
       },
     ),
   );
+  return true;
 }
+
+// Why a run ended before it could publish its change. A stop the person asked for is none of these.
+type RunEndReason = "target-changed" | "target-not-configured" | "unexpected";
 
 // Pods that change while the run embeds others are embedded again, at most this many rounds.
 const MAX_MIGRATION_ROUNDS = 3;
+
+// The last round fails the pods that still changed, and each of them is on record with that reason.
+function needsAnotherRound(
+  store: KnowledgeStore,
+  finalRound: boolean,
+  correlationId: string,
+): boolean {
+  const changed = reopenChangedPods(store, { finalRound });
+  if (!finalRound) return changed.length > 0;
+  for (const pod of changed) logPodSettled(correlationId, pod);
+  return false;
+}
 
 async function reembedAndCutOver(
   deps: UiHandlerDeps,
@@ -415,21 +553,56 @@ async function reembedAndCutOver(
   identity: { readonly modelId: string; readonly provider: string },
   signal: AbortSignal,
   correlationId: string,
-): Promise<void> {
-  for (let round = 1; round <= MAX_MIGRATION_ROUNDS; round += 1) {
-    const reachable = await reembedPendingPods(deps, store, identity, signal, correlationId);
-    if (!reachable || signal.aborted) return;
-    const reopened = reopenChangedPods(store, { finalRound: round === MAX_MIGRATION_ROUNDS });
-    if (reopened === 0 || round === MAX_MIGRATION_ROUNDS) break;
+  runId: string,
+): Promise<RunEndReason | undefined> {
+  let round = 0;
+  // One attempt per pod and round: waiting for one pod never sends another that failed again.
+  const attempted = new Set<string>();
+  for (;;) {
+    const reachable = await reembedPendingPods(
+      deps,
+      store,
+      identity,
+      attempted,
+      signal,
+      correlationId,
+      runId,
+    );
+    if (!reachable) return "target-changed";
+    if (signal.aborted) return undefined;
+    // An overtaken run starts no new wait and reopens no pod of the other change.
+    if (overtaken(store, runId)) break;
+    // Waiting for an indexing run is no round of its own: what the run changed is counted below.
+    const waitedFor = await waitForPodsBeingIndexed(store, signal, correlationId);
+    for (const capsuleId of waitedFor) attempted.delete(capsuleId);
+    if (waitedFor.length > 0) continue;
+    round += 1;
+    if (!needsAnotherRound(store, round === MAX_MIGRATION_ROUNDS, correlationId)) break;
+    attempted.clear();
+  }
+  return publishChange(deps, store, identity, correlationId, runId);
+}
+
+function publishChange(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  identity: { readonly modelId: string; readonly provider: string },
+  correlationId: string,
+  runId: string,
+): RunEndReason | undefined {
+  // Another process replaced or ended this run's change: nothing here is this run's to publish.
+  if (overtaken(store, runId)) {
+    refuse(correlationId, "run-changed", { status: 409, body: {} });
+    return undefined;
   }
   // The configuration can move during the last embedding request: a cutover never publishes a
   // model that is no longer the central one on the verified endpoint, which would retire a working
-  // index for one no question can use. The pods stay ready for a new start.
+  // index for one no question can use. The embedded passages are kept for a new start.
   if (targetNoLongerCentral(deps, identity)) {
     refuse(correlationId, "target-changed", { status: 409, body: {} });
-    return;
+    return "target-changed";
   }
-  cutOver(store, correlationId);
+  return cutOver(store, correlationId) ? undefined : "unexpected";
 }
 
 async function migrateStore(
@@ -437,14 +610,52 @@ async function migrateStore(
   store: KnowledgeStore,
   signal: AbortSignal,
   correlationId: string,
-): Promise<void> {
+): Promise<RunEndReason | undefined> {
   const target = readEmbeddingMigrationTarget(store);
-  if (target === undefined) return;
+  if (target === undefined) return undefined;
   if (verifiedTargetProvider(deps, target.identity) === undefined) {
     refuse(correlationId, "target-not-configured", { status: 409, body: {} });
-    return;
+    return "target-not-configured";
   }
-  await reembedAndCutOver(deps, store, target.identity, signal, correlationId);
+  return reembedAndCutOver(deps, store, target.identity, signal, correlationId, target.runId);
+}
+
+// The pods a run leaves open are settled by the run itself, with its reason. Without this the next
+// status read would call every ended run "interrupted, for example by a restart".
+function settleOpenPods(
+  store: KnowledgeStore,
+  correlationId: string,
+  reason: RunEndReason | "interrupted",
+): void {
+  for (const pod of settleInterruptedEmbeddingMigration(store, reason)) {
+    logPodSettled(correlationId, pod);
+  }
+}
+
+// A run whose change another process replaced settles nothing: those pods are the other run's.
+function settleOwnPods(
+  store: KnowledgeStore,
+  correlationId: string,
+  runId: string | undefined,
+  reason: RunEndReason,
+): void {
+  if (runId !== undefined && overtaken(store, runId)) return;
+  settleOpenPods(store, correlationId, reason);
+}
+
+// The store that failed the run may refuse this write too; the next status read then settles.
+function settleAfterFailure(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore | undefined,
+  correlationId: string,
+  runId: string | undefined,
+): void {
+  if (store === undefined) return;
+  try {
+    settleOwnPods(store, correlationId, runId, "unexpected");
+  } catch (error) {
+    reportRunFailure(deps, correlationId, error);
+  }
 }
 
 // Never rejects: opening the store, the run and closing the store each report a failure on the
@@ -456,12 +667,16 @@ async function runMigration(
 ): Promise<void> {
   let env: ReturnType<typeof openStoreForDeps> | undefined;
   let failed = false;
+  let runId: string | undefined;
   try {
     env = openStoreForDeps(deps);
-    await migrateStore(deps, env.store, signal, correlationId);
+    runId = readEmbeddingMigrationTarget(env.store)?.runId;
+    const reason = await migrateStore(deps, env.store, signal, correlationId);
+    if (reason !== undefined) settleOwnPods(env.store, correlationId, runId, reason);
   } catch (error) {
     failed = true;
     reportRunFailure(deps, correlationId, error);
+    settleAfterFailure(deps, env?.store, correlationId, runId);
   }
   try {
     env?.close();
@@ -470,16 +685,25 @@ async function runMigration(
   }
 }
 
-function launchRun(deps: UiHandlerDeps, dbPath: string, correlationId: string): void {
+function launchRun(
+  deps: UiHandlerDeps,
+  dbPath: string,
+  correlationId: string,
+  { id, target }: EmbeddingMigrationRun,
+): void {
   const controller = new AbortController();
   const done = runMigration(deps, controller.signal, correlationId).finally(() => {
     if (RUNS.get(dbPath)?.controller === controller) RUNS.delete(dbPath);
   });
-  RUNS.set(dbPath, { controller, done });
+  RUNS.set(dbPath, { id, target, correlationId, controller, done });
 }
 
 // ─── Status ──────────────────────────────────────────────────────────────────
-function countFor(store: KnowledgeStore, table: "documents" | "chunks", capsuleId: string): number {
+function countFor(
+  store: KnowledgeStore,
+  table: "documents" | "chunks" | "vectors_shadow",
+  capsuleId: string,
+): number {
   const row = store._internal.db
     .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE capsule_id = :c`)
     .get({ c: capsuleId }) as { readonly n: number };
@@ -491,47 +715,71 @@ function countFor(store: KnowledgeStore, table: "documents" | "chunks", capsuleI
 function isReindexRequired(
   capsule: ReturnType<typeof listCapsules>[number],
   chunkCount: number,
-  active: { readonly modelId: string; readonly provider: string } | undefined,
+  active: CentralEmbeddingModel | undefined,
 ): boolean {
   return (
-    chunkCount > 0 && active !== undefined && !sameModel(capsule.embeddingModelIdentity, active)
+    chunkCount > 0 &&
+    active !== undefined &&
+    !isSameCentralModel(capsule.embeddingModelIdentity, active)
   );
+}
+
+interface PodStatusModels {
+  readonly active: CentralEmbeddingModel | undefined;
+  // The model a change moves to: the running change's own target. Otherwise the configured one, which
+  // the next change the person starts would use.
+  readonly target: CentralEmbeddingModel | undefined;
+  readonly running: boolean;
+  readonly starting: boolean;
+}
+
+// The pod's record counts its vectors only when it settles: while it is embedded, the shadow rows
+// themselves are the progress the person sees.
+function migrationFields(
+  store: KnowledgeStore,
+  pod: EmbeddingMigrationPod | undefined,
+  running: boolean,
+): Partial<EmbeddingMigrationPodStatus> {
+  if (pod === undefined) return {};
+  const embeddedCount =
+    pod.state === "reindexing"
+      ? countFor(store, "vectors_shadow", String(pod.capsuleId))
+      : pod.embeddedCount;
+  const waiting = running && pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId);
+  return {
+    choice: pod.choice,
+    state: pod.state,
+    embeddedCount,
+    ...(pod.errorCode === undefined ? {} : { errorCode: pod.errorCode }),
+    ...(waiting ? { waitingForProcessing: true } : {}),
+  };
+}
+
+function deniesExternalEmbeddings(capsule: ReturnType<typeof listCapsules>[number]): boolean {
+  return resolveCapsuleModelUsePolicy(capsule).operations.externalEmbeddings === "deny";
 }
 
 function podStatuses(
   store: KnowledgeStore,
-  active: { readonly modelId: string; readonly provider: string } | undefined,
+  models: PodStatusModels,
 ): readonly EmbeddingMigrationPodStatus[] {
-  const migration = new Map(
-    listEmbeddingMigrationPods(store).map((pod) => [String(pod.capsuleId), pod]),
-  );
+  // A start that still checks its model has recorded nothing: any record is an earlier run's.
+  const recorded = models.starting ? [] : listEmbeddingMigrationPods(store);
+  const migration = new Map(recorded.map((pod) => [String(pod.capsuleId), pod]));
   return listCapsules(store).map((capsule) => {
-    const pod = migration.get(String(capsule.id));
     const chunkCount = countFor(store, "chunks", String(capsule.id));
+    const onTarget = isSameCentralModel(capsule.embeddingModelIdentity, models.target);
     return {
       capsuleId: String(capsule.id),
       displayName: capsule.displayName,
       documentCount: countFor(store, "documents", String(capsule.id)),
       chunkCount,
-      ...(isReindexRequired(capsule, chunkCount, active) ? { reindexRequired: true } : {}),
-      ...(pod === undefined
-        ? {}
-        : {
-            choice: pod.choice,
-            state: pod.state,
-            embeddedCount: pod.embeddedCount,
-            ...(pod.errorCode === undefined ? {} : { errorCode: pod.errorCode }),
-          }),
+      ...(isReindexRequired(capsule, chunkCount, models.active) ? { reindexRequired: true } : {}),
+      ...(onTarget ? { onTargetModel: true } : {}),
+      ...(deniesExternalEmbeddings(capsule) ? { externalEmbeddingsDenied: true } : {}),
+      ...migrationFields(store, migration.get(String(capsule.id)), models.running),
     };
   });
-}
-
-function sameModel(
-  left: { readonly modelId: string; readonly provider: string } | undefined,
-  right: { readonly modelId: string; readonly provider: string } | undefined,
-): boolean {
-  if (left === undefined || right === undefined) return false;
-  return left.modelId === right.modelId && left.provider === right.provider;
 }
 
 // A record whose run is gone is settled before it is reported: one with no pod left completes with
@@ -541,7 +789,35 @@ function settleRunlessMigration(store: KnowledgeStore, correlationId: string): v
     cutOver(store, correlationId);
     return;
   }
-  settleInterruptedEmbeddingMigration(store);
+  settleOpenPods(store, correlationId, "interrupted");
+}
+
+function targetField(
+  target: CentralEmbeddingModel | undefined,
+): Pick<EmbeddingMigrationStatusResponse, "target"> {
+  if (target === undefined) return {};
+  return { target: { modelId: target.modelId, revision: targetRevision(target) } };
+}
+
+function changeNeeded(
+  target: CentralEmbeddingModel | undefined,
+  active: CentralEmbeddingModel | undefined,
+): boolean {
+  return target !== undefined && active !== undefined && !isSameCentralModel(target, active);
+}
+
+// A start that still checks its model has recorded nothing: an open record is an earlier run's.
+function recordedTarget(store: KnowledgeStore, dbPath: string): CentralEmbeddingModel | undefined {
+  return STARTING.has(dbPath) ? undefined : readEmbeddingMigrationTarget(store)?.identity;
+}
+
+// A start that has reserved its store and not yet launched a run is still checking the model.
+function isStarting(dbPath: string): boolean {
+  return STARTING.has(dbPath) && !RUNS.has(dbPath);
+}
+
+function startingField(starting: boolean): Pick<EmbeddingMigrationStatusResponse, "starting"> {
+  return starting ? { starting: true } : {};
 }
 
 // The active model is reported as the store recorded it, even when it is no longer configured: a
@@ -558,14 +834,32 @@ export function embeddingMigrationStatus(
   const target = centralEmbeddingModel(config);
   const guard = activeCentralEmbeddingModel(config, store);
   const active = readActiveCentralEmbedding(store);
+  const activeConfigured = isSameCentralModel(guard, active);
+  const run = currentRun(store, dbPath);
+  const recorded = recordedTarget(store, dbPath);
+  const starting = isStarting(dbPath);
   return {
     ...(active === undefined ? {} : { active: { modelId: active.modelId } }),
-    activeConfigured: sameModel(guard, active),
-    ...(target === undefined ? {} : { target: { modelId: target.modelId } }),
-    needed: target !== undefined && active !== undefined && !sameModel(target, active),
+    activeConfigured,
+    ...targetField(target),
+    needed: changeNeeded(target, active),
     running,
-    pods: podStatuses(store, active),
+    ...startingField(starting),
+    ...(run === undefined ? {} : { run }),
+    ...keepsWorkField(target, recorded),
+    // Pods are compared with the model that answers, which also names the endpoint an old record of
+    // the active model may lack.
+    pods: podStatuses(store, {
+      active: activeConfigured ? guard : active,
+      target: running ? (recorded ?? target) : (target ?? recorded),
+      running,
+      starting,
+    }),
   };
+}
+
+function targetRevision(target: CentralEmbeddingModel): string {
+  return modelDigest(JSON.stringify([target.modelId, target.provider]));
 }
 
 export async function handleGetEmbeddingMigration(
@@ -609,12 +903,14 @@ function choicesRefusal(
 }
 
 function applyChoices(
+  deps: UiHandlerDeps,
+  correlationId: string,
   store: KnowledgeStore,
   target: Parameters<typeof startEmbeddingMigration>[1],
   choices: readonly EmbeddingMigrationPodRequest[],
-): void {
-  // The migration record is written first, in one transaction. Deletions follow one by one: a
-  // deletion that fails leaves its pod undecided, which the cutover refuses, never a lost record.
+  runId: string,
+): readonly string[] {
+  // The migration record is written first, in one transaction. Deletions follow one by one.
   startEmbeddingMigration(
     store,
     target,
@@ -623,12 +919,25 @@ function applyChoices(
         ? []
         : [{ capsuleId: choice.capsuleId as KnowledgeCapsuleId, choice: choice.choice }],
     ),
+    runId,
   );
+  const notDeleted: string[] = [];
   for (const choice of choices) {
-    if (choice.choice === "delete") {
-      deleteCapsule(store, choice.capsuleId as KnowledgeCapsuleId, createSqliteAuditSink(store));
+    if (choice.choice !== "delete") continue;
+    const capsuleId = choice.capsuleId as KnowledgeCapsuleId;
+    try {
+      deleteCapsule(store, capsuleId, createSqliteAuditSink(store));
+    } catch (error) {
+      // The pod stays, left as it is, and the answer to the start names it. A pod that is gone
+      // although deleting it threw (the audit line failed afterwards) needs neither.
+      reportRunFailure(deps, correlationId, error, capsuleId);
+      const kept = getCapsule(store, capsuleId);
+      if (kept === undefined) continue;
+      startEmbeddingMigration(store, target, [{ capsuleId, choice: "leave" }], runId);
+      notDeleted.push(kept.displayName);
     }
   }
+  return notDeleted;
 }
 
 function logStarted(
@@ -689,6 +998,10 @@ const REFUSAL_RESPONSES: Partial<
     code: "MIGRATION_TARGET_CHANGED",
     message: "The search model changed since you chose. Review the change again.",
   },
+  "run-changed": {
+    code: "MIGRATION_RUN_CHANGED",
+    message: "This search model change has already ended or was replaced by a newer one.",
+  },
 };
 
 function refusalResponse(reason: MigrationRefusal): RouteResult {
@@ -721,13 +1034,19 @@ function startRefusal(
   deps: UiHandlerDeps,
   env: { readonly store: KnowledgeStore; readonly dbPath: string },
   request: EmbeddingMigrationStartRequest,
+  correlationId: string,
 ): { readonly refusal: MigrationRefusal } | { readonly provider: ModelProviderConfig } {
   const choices = request.pods;
   if (RUNS.has(env.dbPath) || STARTING.has(env.dbPath)) return { refusal: "already-running" };
-  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
+  const status = embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId);
   if (status.target === undefined) return { refusal: "no-central-model" };
   // The choices were made for the model the dialog showed; they never apply to another one.
-  if (status.target.modelId !== request.targetModelId) return { refusal: "target-changed" };
+  if (
+    status.target.modelId !== request.targetModelId ||
+    status.target.revision !== request.targetRevision
+  ) {
+    return { refusal: "target-changed" };
+  }
   const refusal = repairRefusal(status, choices) ?? choicesRefusal(env.store, choices);
   if (refusal !== undefined) return { refusal };
   const provider = targetProvider(deps, status.target.modelId);
@@ -740,12 +1059,12 @@ function lateRefusal(
   deps: UiHandlerDeps,
   env: { readonly store: KnowledgeStore; readonly dbPath: string },
   choices: readonly EmbeddingMigrationPodRequest[],
-  reservation: { readonly cancelled: boolean },
+  reservation: { readonly cancelled: boolean; readonly correlationId: string },
 ): MigrationRefusal | undefined {
   if (reservation.cancelled) return "cancelled-while-starting";
   // A full re-index can move a pod left behind onto the active model meanwhile: a repair then
   // never deletes or re-embeds it on the strength of the stale dialog.
-  const status = embeddingMigrationStatus(deps, env.store, env.dbPath);
+  const status = embeddingMigrationStatus(deps, env.store, env.dbPath, reservation.correlationId);
   return repairRefusal(status, choices) ?? choicesRefusal(env.store, choices);
 }
 
@@ -756,7 +1075,7 @@ function targetNoLongerCentral(
   deps: UiHandlerDeps,
   verified: { readonly modelId: string; readonly provider: string },
 ): boolean {
-  if (!sameModel(centralEmbeddingModel(currentGatewayConfig(deps)), verified)) return true;
+  if (!isSameCentralModel(centralEmbeddingModel(currentGatewayConfig(deps)), verified)) return true;
   return verifiedTargetProvider(deps, verified) === undefined;
 }
 
@@ -769,13 +1088,18 @@ async function startMigration(
   const env = openStoreForDeps(deps);
   let reserved = false;
   try {
-    const checked = startRefusal(deps, env, request);
+    const checked = startRefusal(deps, env, request, correlationId);
     if ("refusal" in checked) {
       return refuse(correlationId, checked.refusal, refusalResponse(checked.refusal));
     }
     // Only the start that reserved the store releases it: a refused second start never frees the
     // first one's reservation while that one's preflight is still awaiting.
-    const reservation = { cancelled: false };
+    const reservation: MigrationReservation = {
+      id: randomUUID(),
+      target: { modelId: checked.provider.modelId },
+      correlationId,
+      cancelled: false,
+    };
     STARTING.set(env.dbPath, reservation);
     reserved = true;
     const verified = await verifiedNewCapsuleEmbeddingIdentity(deps, checked.provider);
@@ -786,11 +1110,20 @@ async function startMigration(
     const late = lateRefusal(deps, env, choices, reservation);
     if (late !== undefined) return refuse(correlationId, late, refusalResponse(late));
     logStarted(correlationId, checked.provider.modelId, choices);
-    applyChoices(env.store, verified.identity, choices);
-    launchRun(deps, env.dbPath, correlationId);
+    const { identity } = verified;
+    const notDeleted = applyChoices(
+      deps,
+      correlationId,
+      env.store,
+      identity,
+      choices,
+      reservation.id,
+    );
+    launchRun(deps, env.dbPath, correlationId, reservation);
+    const status = embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId);
     return {
       status: 202,
-      body: embeddingMigrationStatus(deps, env.store, env.dbPath, correlationId),
+      body: notDeleted.length === 0 ? status : { ...status, notDeleted },
     };
   } finally {
     if (reserved) STARTING.delete(env.dbPath);
@@ -809,24 +1142,58 @@ export async function handleStartEmbeddingMigration(
 }
 
 // ─── Cancel ──────────────────────────────────────────────────────────────────
+function parseCancelRequest(body: unknown): string {
+  const parsed = validateEmbeddingMigrationCancelRequest(body);
+  if (!parsed.ok) throw new InvalidRequest(parsed.errors.join(" "));
+  return parsed.value.runId;
+}
+
+// Stops the named run and waits until it has ended. Returns how many shadow rows went with it, or
+// undefined when that run is not the open one any more: it cut over first, or a newer one replaced it.
+async function stopRun(
+  store: KnowledgeStore,
+  dbPath: string,
+  runId: string,
+): Promise<number | undefined> {
+  if (currentRun(store, dbPath)?.id !== runId) return undefined;
+  const starting = STARTING.get(dbPath);
+  if (starting?.id === runId) {
+    // The start sees the mark after its check and records nothing. What an earlier, failed run left
+    // open ends here too: the person stopped the change, not only its latest attempt. Without such a
+    // record the shadow rows belong to a pod that is being moved on its own.
+    starting.cancelled = true;
+    if (readEmbeddingMigrationTarget(store) === undefined) return 0;
+    return cancelEmbeddingMigration(store).droppedShadowRowCount;
+  }
+  const run = RUNS.get(dbPath);
+  run?.controller.abort();
+  await run?.done;
+  if (readEmbeddingMigrationTarget(store)?.runId !== runId) return undefined;
+  return cancelEmbeddingMigration(store).droppedShadowRowCount;
+}
+
 export async function handleCancelEmbeddingMigration(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(async () => {
     const correlationId = correlationIdOrUnknown(ctx.correlationId);
+    const runId = parseCancelRequest(await readJsonObject(ctx.req, ctx.correlationId));
     const env = openStoreForDeps(deps);
     try {
-      const run = RUNS.get(env.dbPath);
-      const starting = STARTING.get(env.dbPath);
-      if (starting !== undefined) starting.cancelled = true;
-      run?.controller.abort();
-      await run?.done;
-      const { droppedShadowRowCount } = cancelEmbeddingMigration(env.store);
+      const started = RUNS.get(env.dbPath) ?? STARTING.get(env.dbPath);
+      const parentCorrelationId = started?.id === runId ? started.correlationId : undefined;
+      const droppedShadowRowCount = await stopRun(env.store, env.dbPath, runId);
+      if (droppedShadowRowCount === undefined) {
+        return refuse(correlationId, "run-changed", refusalResponse("run-changed"));
+      }
       getServerLogger().info(
         activityLogEvent(
           MIGRATION_CANCELLED_OPERATION,
-          { correlationId },
+          {
+            correlationId,
+            ...(parentCorrelationId === undefined ? {} : { parentCorrelationId }),
+          },
           { droppedShadowRowCount, ...BODY_FREE },
         ),
       );

@@ -264,6 +264,7 @@ describe("openPortableRelease", () => {
       draft: true,
       id: 42,
       latestArgs: ["--latest"],
+      notes: OPEN.notes,
       repo: REPO,
       tag: TAG,
     });
@@ -308,6 +309,7 @@ describe("openPortableRelease", () => {
       draft: true,
       id: 388722230,
       latestArgs: ["--latest"],
+      notes: OPEN.notes,
       repo: REPO,
       tag: TAG,
     });
@@ -334,21 +336,30 @@ describe("openPortableRelease", () => {
     const { calls, publisher } = fakePublisher({
       view: answer({ assets: [], databaseId: 7, isDraft: true, name: "Keiko 1.0.1 (v1.0.1)" }),
     });
-    openPortableRelease(publisher, OPEN);
+    expect(() => openPortableRelease(publisher, OPEN)).toThrow(
+      "does not match the CHANGELOG.md entry",
+    );
     expect(calls).toContainEqual(["refuseEvaluationOwnedRelease", TAG]);
     expect(calls.some((call) => call[0] === "runGh")).toBe(false);
   });
 
   it("verifies an already published release instead of creating one", () => {
     const { calls, logs, publisher } = fakePublisher({
-      view: answer({ assets: [], isDraft: false }),
+      view: answer({ assets: [], body: OPEN.notes, isDraft: false }),
     });
     expect(openPortableRelease(publisher, { ...OPEN, latest: false })).toStrictEqual({
+      notes: OPEN.notes,
       published: true,
       repo: REPO,
       tag: TAG,
     });
     expect(calls).toContainEqual(["refuseEvaluationOwnedRelease", TAG]);
+    expect(
+      calls
+        .find((call) => call[2] === "view")
+        .at(-1)
+        .split(","),
+    ).toContain("body");
     expect(calls.some((call) => call[2] === "create")).toBe(false);
     expect(logs).toStrictEqual([`GitHub release ${TAG} is already published; verifying it.`]);
   });
@@ -424,7 +435,14 @@ describe("publishVerifiedPortableRelease", () => {
 
   it("publishes a verified draft as the last GitHub step and returns the public assets", () => {
     const { calls, logs, publisher } = fakePublisher({ publicAssets: verified });
-    const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const releaseInfo = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
     expect(
       publishVerifiedPortableRelease(publisher, releaseInfo, verified, expected),
     ).toStrictEqual(verified);
@@ -441,6 +459,8 @@ describe("publishVerifiedPortableRelease", () => {
         REPO,
         "--verify-tag",
         "--draft=false",
+        "--notes",
+        OPEN.notes,
         "--latest",
       ],
       ["snapshot", TAG, undefined],
@@ -470,7 +490,14 @@ describe("publishVerifiedPortableRelease", () => {
     // Review finding on PR #4464 (P2): the checks went through the expected names one by one, so
     // an asset an earlier run left in the draft became an immutable public download.
     const { calls, publisher } = fakePublisher();
-    const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const releaseInfo = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
     expect(() =>
       publishVerifiedPortableRelease(
         publisher,
@@ -504,7 +531,14 @@ describe("publishVerifiedPortableRelease", () => {
     // folder ZIP that appeared after the draft was verified let the first run go on to npm.
     // The fresh draft read before the edit is clean; only the public release differs.
     const { calls, publisher } = fakePublisher({ publicAssets, snapshots: [verified] });
-    const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const releaseInfo = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
 
     expect(() =>
       publishVerifiedPortableRelease(publisher, releaseInfo, verified, expected),
@@ -514,7 +548,14 @@ describe("publishVerifiedPortableRelease", () => {
 
   describe("asset ids (PR #4464)", () => {
     const withId = (id) => [{ digest: `sha256:${SHA}`, id, name: "keiko-linux-x64.zip" }];
-    const info = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const info = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
 
     it("refuses a draft asset replaced with identical bytes after it was verified", () => {
       // Same name and digest, new GitHub asset id: the signed manifest would name a dead id.
@@ -556,7 +597,14 @@ describe("publishVerifiedPortableRelease", () => {
     // in between became an immutable public download. The draft is read again right before the edit.
     const stray = { digest: `sha256:${SHA}`, name: "notes.txt" };
     const { calls, publisher } = fakePublisher({ snapshots: [[...verified, stray]] });
-    const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const releaseInfo = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
     expect(() =>
       publishVerifiedPortableRelease(publisher, releaseInfo, verified, expected),
     ).toThrow(
@@ -576,7 +624,14 @@ describe("publishVerifiedPortableRelease", () => {
     (_, freshAssets) => {
       // Audit of PR #4464: the second read compared names only, so a replaced asset went public.
       const { calls, publisher } = fakePublisher({ snapshots: [freshAssets] });
-      const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+      const releaseInfo = {
+        draft: true,
+        id: 42,
+        latestArgs: ["--latest"],
+        notes: OPEN.notes,
+        repo: REPO,
+        tag: TAG,
+      };
       expect(() =>
         publishVerifiedPortableRelease(publisher, releaseInfo, verified, expected),
       ).toThrow(
@@ -593,7 +648,14 @@ describe("publishVerifiedPortableRelease", () => {
     publisher.verifyAssets = (assets) => {
       if (assets.length === 0) throw new Error("generic verification failed");
     };
-    const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const releaseInfo = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
     expect(() =>
       publishVerifiedPortableRelease(publisher, releaseInfo, verified, expected),
     ).toThrow(immutableReleaseRepairFailure(TAG, "lacks keiko-linux-x64.zip"));
@@ -601,7 +663,14 @@ describe("publishVerifiedPortableRelease", () => {
 
   it("refuses to publish a draft whose digests do not match", () => {
     const { calls, publisher } = fakePublisher();
-    const releaseInfo = { draft: true, id: 42, latestArgs: ["--latest"], repo: REPO, tag: TAG };
+    const releaseInfo = {
+      draft: true,
+      id: 42,
+      latestArgs: ["--latest"],
+      notes: OPEN.notes,
+      repo: REPO,
+      tag: TAG,
+    };
     expect(() =>
       publishVerifiedPortableRelease(
         publisher,

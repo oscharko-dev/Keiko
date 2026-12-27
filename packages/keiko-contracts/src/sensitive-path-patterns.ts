@@ -121,6 +121,9 @@ export const TOOL_STATE_PATH_DENY_PATTERNS: readonly string[] = Object.freeze([
   // Keiko runtime/evidence state. These files are internal product artifacts, not repository
   // source, and must never be discoverable through connected repository grounding.
   ".keiko",
+  // Private copies can survive a locked file or an interrupted workspace edit.
+  ".keiko-remove.*.tmp",
+  ".*.keiko-write.*.tmp",
   // The data folder of the standalone and npm folder packages (ADR-0121 D9): the same state as
   // `.keiko` (vaults, databases, memory, evidence), kept in the person's home folder.
   ".keiko-standalone",

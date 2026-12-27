@@ -105,7 +105,7 @@ describe("Markdown source boundaries", () => {
           openRepositoryReference={open}
         />,
       );
-      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Open/u })).toBeNull();
       expect(document.body).toHaveTextContent(path);
       expect(open).not.toHaveBeenCalled();
     });
@@ -120,7 +120,7 @@ describe("Markdown source boundaries", () => {
             openRepositoryReference={open}
           />,
         );
-        fireEvent.click(screen.getByRole("button"));
+        fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
         expect(open).toHaveBeenCalledExactlyOnceWith({
           root: "/workspace",
           path,

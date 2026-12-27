@@ -28,7 +28,7 @@ import {
   executionRootSeatbeltEnvironment,
   executionRootSystemReadRoots,
 } from "./backends.js";
-import { resolveDarwinGitExecutable } from "./darwin-git.js";
+import { attestDarwinGitExecutable, resolveDarwinGitExecutable } from "./darwin-git.js";
 import { scanNativeLinkedFiles } from "./native-linked-files.js";
 import { nativeToolchainReadRoots } from "./native-toolchain-roots.js";
 import { currentPlatform, probeBackends } from "./probe.js";
@@ -38,11 +38,12 @@ import {
 } from "./seatbelt-credential-paths.js";
 import {
   copyRuntimeGatewayFilesystem,
+  executionGitPath,
   executionRootSeatbeltProfile,
   nativeWorkspaceSeatbeltRules,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
 } from "./seatbelt-execution-root.js";
-import type { RuntimeGatewayFilesystem } from "./types.js";
+import { EXECUTION_ROOT_GIT_PATHS, type RuntimeGatewayFilesystem } from "./types.js";
 
 const input: RuntimeGatewayConfinementInput = {
   gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
@@ -1728,6 +1729,90 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
       }
     },
     20_000,
+  );
+
+  it.skipIf(!canProveOnThisHost)(
+    "execution-root profile: reads ignored tracked files with Git inside an approved shell script",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const cwd = tree.workspaceRoot;
+        const env = {
+          HOME: cwd,
+          PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
+        };
+        const added = runDetailed(
+          gitExecutable,
+          ["add", "src/app.js"],
+          {
+            ...env,
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_CONFIG_NOSYSTEM: "1",
+          },
+          cwd,
+        );
+        expect(added.status, added.stderr).toBe(0);
+        writeFileSync(join(cwd, ".gitignore"), "src/app.js\n");
+        const args = ["-c", "git ls-files --cached --ignored --exclude-from=.gitignore"];
+        const executionGit = executionGitPath(gitExecutable) ?? EXECUTION_ROOT_GIT_PATHS[0];
+        expect(attestDarwinGitExecutable(executionGit).path).toBe(executionGit);
+        const profile = executionRootSeatbeltProfile(
+          {
+            command: "/bin/sh",
+            args,
+            cwd,
+            network: "none",
+            filesystem: "execution-root",
+            executionGit,
+          },
+          executionRootSystemReadRoots(),
+        );
+        const confined = runDetailed(
+          "/usr/bin/sandbox-exec",
+          ["-p", profile, "/bin/sh", ...args],
+          executionRootSeatbeltEnvironment(env, args, executionGit),
+          cwd,
+        );
+        expect(confined.status, confined.stderr).toBe(0);
+        expect(confined.stdout).toBe("src/app.js");
+      } finally {
+        tree.cleanup();
+      }
+    },
+  );
+
+  it.skipIf(!canProveOnThisHost || !existsSync(join(dirname(process.execPath), "npm")))(
+    "execution-root profile: starts the runtime's npm from an approved shell script",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const cwd = tree.workspaceRoot;
+        const args = ["-c", "npm --version"];
+        const profile = executionRootSeatbeltProfile(
+          { command: "/bin/sh", args, cwd, network: "none", filesystem: "execution-root" },
+          executionRootSystemReadRoots(),
+        );
+        const env = executionRootSeatbeltEnvironment(
+          {
+            HOME: cwd,
+            PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
+            npm_config_offline: "true",
+            npm_config_update_notifier: "false",
+          },
+          args,
+        );
+        const confined = runDetailed(
+          "/usr/bin/sandbox-exec",
+          ["-p", profile, "/bin/sh", ...args],
+          env,
+          cwd,
+        );
+        expect(confined.status, confined.stderr).toBe(0);
+        expect(confined.stdout).toMatch(/^\d+\.\d+\.\d+/u);
+      } finally {
+        tree.cleanup();
+      }
+    },
   );
 
   // #4673 M-3: a verification step writes its execution root, never the repository's Git

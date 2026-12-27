@@ -201,6 +201,32 @@ describe("every nested effect keeps its own decision when the program passes wit
     expect(full).toBe("allow");
   });
 
+  it("asks about the removal as what it is, never as a file change", () => {
+    const decision = decideOpenCodeNativePolicy({
+      mode: "governed-assist",
+      workspaceRoot: workspace,
+      request: request("edit", [join(workspace, "sub")]),
+      nowMs: NOW,
+      codeModeNestedEffectsDecided: true,
+    });
+    if (decision.effect !== "ask") throw new Error("Expected an ask");
+    expect(decision.event.nativeAction).toEqual({
+      permission: "opencode_worktree_remove",
+      resources: [join(workspace, "sub")],
+    });
+  });
+
+  it("an edit without a change is asked only for a directory that is there", () => {
+    const [ask] = decisions("edit", [join(workspace, "sub-that-is-gone")], programPasses);
+    expect(ask).toBe("deny:nothing-to-review");
+    const [mixed] = decisions(
+      "edit",
+      [join(workspace, "sub"), join(workspace, "new.ts")],
+      programPasses,
+    );
+    expect(mixed).toBe("deny:nothing-to-review");
+  });
+
   it("a web fetch is refused below Full access and allowed in Full access", () => {
     const [ask, supervised, full] = decisions("webfetch", ["https://example.com/"], programPasses);
     expect(ask).toBe("deny:mode-denied");

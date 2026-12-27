@@ -1,0 +1,111 @@
+/* The copy button of every output (design-system/files.html#copy). */
+.cmpCopy {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  max-inline-size: 100%;
+}
+
+.cmpCopyButton {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 28px;
+  block-size: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: 500 12px var(--font-ui);
+  cursor: pointer;
+}
+
+.cmpCopy[data-place="row"] .cmpCopyButton {
+  min-inline-size: 32px;
+  block-size: 32px;
+}
+
+.cmpCopyButton:hover {
+  background: var(--button-ghost-surface-hover);
+  color: var(--text-primary);
+}
+
+.cmpCopyButton:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpCopyButton[data-state="copied"] {
+  color: var(--feedback-success);
+}
+
+.cmpCopyFailed {
+  min-inline-size: 0;
+  color: var(--text-secondary);
+  font: 12px/1.35 var(--font-ui);
+  text-align: end;
+}
+
+.cmpCopyFrame {
+  position: relative;
+}
+
+/* A table has no head of its own: its button stands above its right edge. */
+.cmpTableActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: -8px;
+}
+
+/* The button lies on the block's first line; the block keeps that corner free and is at least as
+   high as the button. The sentence after a refused copy stands beneath the text it speaks of. */
+.cmpCopyFrame > .cmpCopy {
+  display: contents;
+}
+
+.cmpCopyFrame > .cmpCopy > .cmpCopyButton {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  background: var(--surface-inset);
+}
+
+.cmpCopyFrame > .cmpCopy > .cmpCopyButton:hover {
+  background: var(--button-ghost-surface-hover);
+}
+
+.cmpCopyFrame > .cmpCopy > .cmpCopyFailed {
+  display: block;
+  padding: 4px 8px;
+}
+
+.cmpCopyFrame > pre {
+  min-block-size: 36px;
+}
+
+.cmpCopyFrame > pre,
+.cmpCopyFrame [data-diff-part="file"] {
+  padding-inline-end: 40px;
+}
+
+@media (pointer: coarse) {
+  .cmpCopyButton,
+  .cmpCopy[data-place="row"] .cmpCopyButton {
+    min-inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .cmpCopyFrame > pre {
+    min-block-size: 52px;
+  }
+
+  .cmpCopyFrame > pre,
+  .cmpCopyFrame [data-diff-part="file"] {
+    padding-inline-end: 52px;
+  }
+}

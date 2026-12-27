@@ -473,6 +473,7 @@ export async function handleSetActiveTaskWorkspace(
         workspaceId,
         requestedBy,
         acquireLock: body.acquireLock === true,
+        placeChosen: placeChosen(body),
         correlationId: ctx.correlationId,
       });
       return {
@@ -489,7 +490,10 @@ async function setAdmittedActiveWorkspace(
   request: SetActiveWorkspaceRequest,
 ): Promise<ActiveWorkspaceView> {
   const { workspaceId, acquireLock, correlationId } = request;
-  assertRepositoryRegistered(deps, workspaceId);
+  assertRepositoryRegistered(deps, workspaceId, correlationId);
+  const target = deps.workspaceProvisioning?.getInstance(workspaceId);
+  if (target?.executionLocation === "local")
+    lifecycle.assertOwnFolder?.(target.repositoryRoot, request.placeChosen === true);
   const checkoutRelease = await reserveStoredLocalSelection(
     deps,
     workspaceId,
@@ -531,9 +535,16 @@ async function reserveStoredLocalSelection(
  * adding the repository brings it back, exactly as for a Local checkout or a folder. Selected, a run
  * started in it would register the repository again unasked (#4667).
  */
-function assertRepositoryRegistered(deps: UiHandlerDeps, workspaceId: string): void {
+function assertRepositoryRegistered(
+  deps: UiHandlerDeps,
+  workspaceId: string,
+  correlationId: string | undefined,
+): void {
   const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
-  if (instance !== undefined && !isRegisteredLocalRoot(deps.store, instance.repositoryRoot)) {
+  if (
+    instance !== undefined &&
+    !isRegisteredLocalRoot(deps.store, instance.repositoryRoot, correlationId)
+  ) {
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   }
 }
@@ -586,6 +597,11 @@ async function withAdmittedSelection<T>(
   } finally {
     release();
   }
+}
+
+/** Only the literal `true` claims the person's choice of their own folder (`OwnFolderChoice`). */
+function placeChosen(body: Record<string, unknown>): boolean {
+  return body.placeChosen === true;
 }
 
 interface InPlaceSelection {
@@ -717,6 +733,7 @@ async function readInPlaceSelection(
     recordUnchangedSelection(deps, current, ctx.correlationId);
     return { body, realRoot: resolved.realRoot, requestedBy, current, release: noReservation };
   }
+  guard.assertOwnFolder?.(resolved.realRoot, placeChosen(body));
   const checkoutRelease =
     branch === undefined
       ? undefined
@@ -779,6 +796,7 @@ function selectLocalCheckout(
       root: realRoot,
       branch,
       requestedBy,
+      placeChosen: placeChosen(body),
       checkoutRelease: selection.checkoutRelease,
       ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
     });
@@ -816,6 +834,7 @@ function folderSelectionIntent(body: Record<string, unknown>): FolderWorkspaceSe
   return {
     root: requireSafeField(body.root, "root"),
     requestedBy: requireSafeField(body.requestedBy, "requestedBy"),
+    ...(placeChosen(body) ? { placeChosen: true as const } : {}),
   };
 }
 
@@ -899,6 +918,7 @@ async function applyClaimedFolderSelection(
         selectFolder({
           root: selection.realRoot,
           requestedBy: selection.requestedBy,
+          placeChosen: placeChosen(body),
           ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
         });
       return { status: 200, body: redacted(deps, { active }) };

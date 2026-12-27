@@ -9,12 +9,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
 import {
+  openCodeNativeCheckDigest,
   decideOpenCodeNativePolicy,
   nativeAuthorityReasonLogValue,
   parseOpenCodeNativePolicyRequest,
@@ -44,6 +45,21 @@ import {
 const WORKSPACE = "/tmp/keiko-native-policy/workspace";
 const NOW = Date.parse("2026-10-23T12:00:00.000Z");
 
+/** What OpenCode attaches to an edit that applies: one unified diff per file. */
+function producerEdit(
+  files: readonly string[],
+): Pick<OpenCodeNativePolicyRequest, "changes" | "patchBytes"> {
+  const changes = files.map((file) => ({
+    file,
+    status: "modified" as const,
+    patch: `Index: ${file}\n--- ${file}\n+++ ${file}\n@@ -1,1 +1,1 @@\n-old\n+new\n`,
+  }));
+  return {
+    changes,
+    patchBytes: changes.reduce((total, { patch }) => total + Buffer.byteLength(patch), 0),
+  };
+}
+
 function request(
   permission: string,
   resources: readonly string[],
@@ -56,6 +72,7 @@ function request(
     permission,
     resources,
     source: { messageID: "msg_1", id: "call_1" },
+    ...(permission === "edit" ? producerEdit(resources) : {}),
     ...overrides,
   };
 }
@@ -146,6 +163,18 @@ describe("native policy request parsing", () => {
     expect(parseOpenCodeNativePolicyRequest({ ...body, patchBytes: 0 })).toMatchObject({
       patchBytes: 0,
     });
+    const change = { file: "src/a.ts", status: "modified", patch: "+ü" };
+    const measured = { ...body, patchBytes: 3 };
+    expect(parseOpenCodeNativePolicyRequest({ ...measured, changes: [change] })).toMatchObject({
+      changes: [change],
+    });
+    expect(parseOpenCodeNativePolicyRequest({ ...measured, changes: null })).not.toHaveProperty(
+      "changes",
+    );
+    // A text other than the one that was measured is no ask at all.
+    expect(
+      parseOpenCodeNativePolicyRequest({ ...body, patchBytes: 4, changes: [change] }),
+    ).toBeUndefined();
     expect(parseOpenCodeNativePolicyRequest({ ...body, patchBytes: null })).not.toHaveProperty(
       "patchBytes",
     );
@@ -391,6 +420,9 @@ describe("native policy effects per autonomy mode", () => {
     expect(workspaceRelative("src/../../a.ts", WORKSPACE)).toBeUndefined();
     expect(workspaceRelative("/etc/passwd", WORKSPACE)).toBeUndefined();
     expect(workspaceRelative("a\0b", WORKSPACE)).toBeUndefined();
+    // A space at the edge belongs to the name, as it does for the tool that uses the name.
+    expect(workspaceRelative("notes.md ", WORKSPACE)).toBe("notes.md ");
+    expect(workspaceRelative(" /etc/passwd", WORKSPACE)).toBe(" /etc/passwd");
   });
 });
 
@@ -422,6 +454,118 @@ describe("native policy asks", () => {
     expect(edit.event.nativeAction?.resources).toEqual(["src/a.ts", "src/b.ts"]);
     const { nativeAction: _n2, type: _t2, ...editProjected } = edit.event;
     expect(validateCodingWorkbenchPermissionRequest(editProjected)).toMatchObject({ ok: true });
+    // The change itself waits with the question, not only the names of its files.
+    const hunk = "@@ -1,1 +1,1 @@\n-old\n+new\n";
+    expect(edit.event.nativeAction?.edit?.changes).toEqual([
+      { path: "src/a.ts", status: "modified", patch: hunk },
+      { path: "src/b.ts", status: "modified", patch: hunk },
+    ]);
+  });
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "never asks about an edit whose change it cannot show in %s",
+    (mode) => {
+      const allowed = decide(mode, "edit", ["src/a.ts"]).effect === "allow";
+      const blind = (patchBytes: number | undefined): OpenCodeNativePolicyDecision =>
+        decideOpenCodeNativePolicy({
+          mode,
+          workspaceRoot: WORKSPACE,
+          request: request("edit", ["src/a.ts"], { changes: undefined, patchBytes }),
+          nowMs: NOW,
+        });
+      if (allowed) {
+        expect(blind(undefined).effect).toBe("allow");
+        return;
+      }
+      expect(blind(undefined)).toMatchObject({
+        effect: "deny",
+        reason: "nothing-to-review",
+        message: expect.stringContaining("no file to change") as string,
+      });
+      expect(blind(9 * 1_048_576)).toMatchObject({
+        effect: "deny",
+        reason: "nothing-to-review",
+        message: expect.stringContaining("several smaller edits") as string,
+      });
+    },
+  );
+});
+
+describe("a file name with a space at its edge", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-edge-space-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform === "win32")("is judged as the file it names", (context) => {
+    writeFileSync(join(root, "notes.md"), "one\n");
+    plantSymlinkOrSkip(context, tmpdir(), join(root, "notes.md "), "dir");
+    const read = (resource: string): OpenCodeNativePolicyDecision =>
+      decideOpenCodeNativePolicy({
+        mode: "autonomous-delivery",
+        workspaceRoot: root,
+        request: request("read", [resource]),
+        nowMs: NOW,
+      });
+    expect(read("notes.md").effect).toBe("allow");
+    for (const name of ["notes.md ", join(root, "notes.md ")])
+      expect(read(name)).toMatchObject({ effect: "deny", reason: "workspace-escape" });
+  });
+
+  it("does not admit the folder beside an accepted one", () => {
+    const enter = (directory: string): OpenCodeNativePolicyDecision =>
+      decideOpenCodeNativePolicy({
+        mode: "autonomous-delivery",
+        workspaceRoot: root,
+        externalRoots: ["/ext/docs"],
+        request: request("external_directory", [directory]),
+        nowMs: NOW,
+      });
+    expect(enter("/ext/docs").effect).toBe("allow");
+    expect(enter("/ext/docs ")).toMatchObject({ effect: "deny", reason: "workspace-escape" });
+  });
+
+  it("is a relative name when the space comes first, never a file of the accepted reference", () => {
+    const read = (...resources: readonly string[]): OpenCodeNativePolicyDecision =>
+      decideOpenCodeNativePolicy({
+        mode: "autonomous-delivery",
+        workspaceRoot: root,
+        externalRoots: ["/ext/docs"],
+        request: request("read", resources),
+        nowMs: NOW,
+      });
+    expect(read("/ext/docs/a.md", "/ext/docs/b.md").effect).toBe("allow");
+    expect(read("/ext/docs/a.md", " /ext/docs/b.md").effect).toBe("deny");
+  });
+});
+
+describe("an edit ask that names no change", () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-edit-ask-"));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  const ask = (...resources: readonly string[]): OpenCodeNativePolicyDecision =>
+    decideOpenCodeNativePolicy({
+      mode: "governed-assist",
+      workspaceRoot: root,
+      request: request("edit", resources, { changes: undefined, patchBytes: undefined }),
+      nowMs: NOW,
+    });
+
+  it("is only asked for the folder a worktree removal deletes", (context) => {
+    mkdirSync(join(root, "worktree"));
+    writeFileSync(join(root, "a.ts"), "one\n");
+    plantSymlinkOrSkip(context, join(root, "worktree"), join(root, "linked"), "dir");
+    expect(ask("worktree")).toMatchObject({
+      effect: "ask",
+      event: { nativeAction: { permission: "opencode_worktree_remove" } },
+    });
+    expect(ask("a.ts")).toMatchObject({ editRefusal: "no-change" });
+    expect(ask("worktree", "a.ts")).toMatchObject({ effect: "deny" });
+    expect(ask("missing")).toMatchObject({ editRefusal: "no-file" });
+    expect(ask("linked")).toMatchObject({ editRefusal: "no-file" });
+    plantSymlinkOrSkip(context, join(root, "a.ts"), join(root, "linked.ts"), "file");
+    expect(ask("linked.ts")).toMatchObject({ editRefusal: "no-change" });
   });
 });
 
@@ -928,6 +1072,21 @@ describe("plan agent notes in the run-private plan directory (#3897)", () => {
     );
   });
 
+  it.skipIf(process.platform === "win32")(
+    "takes a note with a space at its edge for that note, not for its neighbour",
+    () => {
+      withPlan((_root, plan, workspaceFile) => {
+        rmSync(join(plan, "note.md"));
+        linkSync(workspaceFile, join(plan, "note.md"));
+        writeFileSync(join(plan, "note.md "), "note");
+        const edit = (name: string): string =>
+          decideWithPlan("governed-assist", "edit", [join(plan, name)], plan);
+        expect(edit("note.md ")).toBe("allow");
+        expect(edit("note.md")).not.toBe("allow");
+      });
+    },
+  );
+
   // #3897 review: a note path that resolves outside the plan directory (a symbolic link, a hard
   // link or a replaced ancestor naming a workspace file) is an ordinary edit, not a private note.
   // Each link form plants its own tree, so a host that cannot create a file symlink still runs the
@@ -1217,6 +1376,45 @@ describe("checks a passing line also proves (Keiko 1.3.1 qualification)", () => 
     (map: ReadonlyMap<string, string> = LAB_SCRIPTS) =>
     (): ReadonlyMap<string, string> =>
       map;
+
+  it.each([
+    "node.exe .\\test\\sum.test.js",
+    "node .\\tests\\file.spec.ts",
+    "node.exe test\\nested/a.test.cjs",
+  ])("recognizes the relative Windows Node test %s only on Windows", (command) => {
+    expect(openCodeNativeVerificationKind([command], true)).toBe("test");
+    expect(openCodeNativeVerificationKind([command])).toBeUndefined();
+  });
+
+  it.each([
+    "\\test\\a.test.js",
+    "\\\\host\\share\\a.test.js",
+    "C:\\test\\a.test.js",
+    "C:test/a.test.js",
+    "C:/test/a.test.js",
+    "..\\test\\a.test.js",
+    "test/..\\a.test.js",
+    "test\\a.js",
+  ])("leaves %s outside Windows verification", (operand) => {
+    expect(openCodeNativeVerificationKind(["node.exe " + operand], true)).toBeUndefined();
+  });
+
+  it("credits a Windows launcher inside a project check without granting other launchers", () => {
+    const read = scripts(new Map([["check", "NPM.CMD run lint && npx.cmd tsc --noEmit"]]));
+    expect(openCodeNativeCreditedKinds(["npm.cmd run check"], read, true)).toEqual([
+      "lint",
+      "typecheck",
+    ]);
+    expect(openCodeNativeVerificationKind(["npm.cmd run check"])).toBeUndefined();
+    for (const command of [
+      "npm.ps1 test",
+      "node.cmd --test",
+      "npm.cmd test | echo",
+      "npm.cmd test --help",
+    ]) {
+      expect(openCodeNativeVerificationKind([command], true)).toBeUndefined();
+    }
+  });
 
   it("credits every check the lab repository's `npm run check` chains", () => {
     expect(openCodeNativeVerificationKind(["npm run check"])).toBe("test");
@@ -1527,6 +1725,11 @@ describe("one approval for one external read (parity row C08)", () => {
     expect(
       openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"], target)),
     ).toEqual({ target: "/ext/docs/a.md", directories: ["/ext/docs"] });
+    // The card names what the tool opens, also when a name ends with a space.
+    const spaced = { externalTarget: "/ext/docs /a.md " };
+    expect(
+      openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs /*"], spaced)),
+    ).toEqual({ target: "/ext/docs /a.md ", directories: ["/ext/docs "] });
     // Without the target the card cannot name what it approves: nothing is carried.
     expect(
       openCodeExternalDirectoryAsk(ask("external_directory", ["/ext/docs/*"])),
@@ -1605,6 +1808,7 @@ describe("one approval for one external read (parity row C08)", () => {
       writeFileSync(other, "other\n");
       const approval = { target: note, directories: [docs] };
       expect(openCodeExternalReadCovered(ask("read", [other]), approval)).toBe(false);
+      expect(openCodeExternalReadCovered(ask("read", [`${note} `]), approval)).toBe(false);
       expect(openCodeExternalReadCovered(ask("read", [note, other]), approval)).toBe(false);
       expect(openCodeExternalReadCovered(ask("read", []), approval)).toBe(false);
       // A search names a pattern the first card did not show: it is asked on its own.
@@ -2002,5 +2206,26 @@ describe("a Jira Pod the human chose for the run (owner decision 2026-10-30)", (
       expect(
         jira("registry-only").actions.get(mcpToolAction("jira", tool))?.runGrantedRead,
       ).toBeUndefined();
+  });
+});
+
+describe("which line answers a red shell line", () => {
+  // Each of these whole calls can pass without running the named file, so it answers nothing.
+  it.each([
+    ["npx vitest run src/a.test.ts", "npx vitest run"],
+    ["npx jest src/a.test.js", "npx jest"],
+    ["npx playwright test e2e/a.spec.ts", "npx playwright test"],
+    ["npx mocha test/integration/b.test.js", "npx mocha"],
+    ["npm test -- test/integration/b.test.js", "npm test"],
+  ])("does not answer %s with %s", (line, call) => {
+    // One plain digest per line: a line carries no second target that a whole run could meet.
+    expect(openCodeNativeCheckDigest(line, ".")).toMatch(/^[0-9a-f]{64}$/u);
+    expect(openCodeNativeCheckDigest(line, ".")).not.toBe(openCodeNativeCheckDigest(call, "."));
+  });
+
+  it("answers a line with itself, with or without the merged output", () => {
+    expect(openCodeNativeCheckDigest("npx vitest run a.test.ts 2>&1", ".")).toBe(
+      openCodeNativeCheckDigest("npx vitest run a.test.ts", "."),
+    );
   });
 });

@@ -31,12 +31,11 @@ function trackRunControls<Control>(
   const createWithHistory = snapshots.createWithHistory;
   return {
     ...snapshots,
-    create: (initial, releases) => assign(() => snapshots.create(initial, releases)),
+    create: (initial) => assign(() => snapshots.create(initial)),
     ...(createWithHistory === undefined
       ? {}
       : {
-          createWithHistory: (initial, taskId, releases) =>
-            assign(() => createWithHistory(initial, taskId, releases)),
+          createWithHistory: (initial, taskId) => assign(() => createWithHistory(initial, taskId)),
         }),
     delete: (runId): void => {
       snapshots.delete(runId);

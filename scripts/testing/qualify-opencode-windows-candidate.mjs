@@ -15,7 +15,10 @@ import {
   writeCustomerShapeGatewayConfig,
 } from "../lib/customer-shape-litellm-twin.mjs";
 import { openJourneyWorkerCustody } from "./journey-worker-custody.mjs";
-import { withNpmRuntimeFailureEvidence } from "../lib/customer-shape-evidence.mjs";
+import {
+  activityLogLines,
+  withNpmRuntimeFailureEvidence,
+} from "../lib/customer-shape-evidence.mjs";
 import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
   isActivityLogCorrelationId,
@@ -170,6 +173,45 @@ function completedJourney(report, status) {
   return executed.length === 1 && executed[0]?.title === JOURNEY;
 }
 
+function shutdownWasVerified(stateDir) {
+  try {
+    const shutdown = activityLogLines(stateDir).filter(
+      (line) => line?.op === "server.runtime.shutdown",
+    );
+    const [started, completed] = shutdown;
+    const id = started?.correlationId;
+    return (
+      shutdown.length === 2 &&
+      isActivityLogCorrelationId(id) &&
+      id !== ACTIVITY_LOG_UNKNOWN_CORRELATION_ID &&
+      completed.correlationId === id &&
+      started.state === "started" &&
+      completed.state === "completed" &&
+      completed.runtimeShutdown === "ended" &&
+      completed.cleanup === "completed"
+    );
+  } catch {
+    // Missing or unreadable proof leaves the private state in place.
+    return false;
+  }
+}
+
+function reclaimCandidateScratch(scratch, owner, shutdownVerified) {
+  if (!shutdownVerified) {
+    process.stderr.write(
+      "Windows candidate journey kept its private state: no proof of a completed shutdown\n",
+    );
+    return;
+  }
+  try {
+    const current = lstatSync(scratch, { bigint: true, throwIfNoEntry: false });
+    if (!current?.isDirectory() || current.dev !== owner.dev || current.ino !== owner.ino) return;
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    process.stderr.write("Windows candidate journey could not reclaim its private state\n");
+  }
+}
+
 function prepareJourney(scratch, twin, candidate) {
   const inputPath = join(scratch, "candidate.json");
   const configPath = join(scratch, "gateway.json");
@@ -199,14 +241,17 @@ export async function probeCandidate(
     vitestEntry = join(ROOT, "node_modules", "vitest", "vitest.mjs"),
     deadlineMs = PROBE_TIMEOUT_MS,
     report,
+    reclaimScratch = false,
   } = {},
 ) {
-  const { inputPath, reportPath, evidencePath, progressPath, stateDir } = prepareJourney(
-    scratch,
-    twin,
-    candidate,
-  );
+  const owner = reclaimScratch ? lstatSync(scratch, { bigint: true }) : undefined;
+  let canReclaim = false;
   try {
+    const { inputPath, reportPath, evidencePath, progressPath, stateDir } = prepareJourney(
+      scratch,
+      twin,
+      candidate,
+    );
     return await withNpmRuntimeFailureEvidence(
       { stateDir, target: "windows-x64", receiptPath: evidencePath, report },
       async (progress) => {
@@ -217,6 +262,8 @@ export async function probeCandidate(
           vitestEntry,
           deadlineMs,
         });
+        if (owner?.isDirectory() && ["passed", "journey-failed"].includes(journey.outcome))
+          canReclaim = shutdownWasVerified(stateDir);
         Object.assign(progress, readJourneyProgress(progressPath));
         if (journey.outcome !== "passed") {
           progress.workerOutcome = journey.outcome;
@@ -233,6 +280,8 @@ export async function probeCandidate(
     );
   } catch {
     throw new Error("Windows candidate journey failed");
+  } finally {
+    if (owner !== undefined) reclaimCandidateScratch(scratch, owner, canReclaim);
   }
 }
 
@@ -240,22 +289,13 @@ async function qualify() {
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("Windows candidate journey requires the Windows x64 host");
   const candidate = readWindowsCandidateSource(process.argv.slice(2));
-  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-candidate-")));
-  let cleanupProven = true;
+  const twin = await startCustomerShapeLiteLlmTwin();
   try {
-    const twin = await startCustomerShapeLiteLlmTwin();
-    try {
-      cleanupProven = false;
-      const evidence = await probeCandidate(scratch, twin, candidate);
-      cleanupProven = true;
-      process.stdout.write(JSON.stringify(evidence) + "\n");
-    } finally {
-      await twin.close();
-    }
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-candidate-")));
+    const evidence = await probeCandidate(scratch, twin, candidate, { reclaimScratch: true });
+    process.stdout.write(JSON.stringify(evidence) + "\n");
   } finally {
-    // Vitest reports assertion and teardown failures together. A failed probe therefore leaves
-    // private scratch in place until the host can reclaim it, without reporting the path.
-    if (cleanupProven) rmSync(scratch, { recursive: true, force: true });
+    await twin.close();
   }
 }
 

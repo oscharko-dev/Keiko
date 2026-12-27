@@ -8,6 +8,7 @@ import {
   wakeHostBesideOtherWorkbenches,
   type CodingRuntimeHost,
 } from "./codingRuntimeControlPlane.js";
+import { UnguardedChoiceRequiredError } from "./unguardedRunChoice.js";
 import type { ScheduledWakeHost } from "./codingScheduledWakes.js";
 import { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
@@ -30,9 +31,7 @@ describe("coding runtime control plane", () => {
       get: vi.fn(),
       listRecentActive: vi.fn(() => []),
       listAll: vi.fn(() => []),
-      markNonterminalRecoveryRequired: vi.fn(() => []),
-      acknowledgeRecovery: vi.fn(),
-      releaseRecoveryForRetry: vi.fn(),
+      closeInterruptedRuns: vi.fn(() => []),
       delete: vi.fn(),
       listPrunableSettled: vi.fn(() => []),
       deletePruned: vi.fn(),
@@ -101,6 +100,7 @@ describe("coding runtime control plane", () => {
             retryable: false,
           }),
         health: () => ({ status: "stopped" }),
+        releaseApprovalReview: () => undefined,
         pendingApprovalReview: () => undefined,
         result: () => undefined,
       }),
@@ -142,9 +142,7 @@ describe("coding runtime control plane", () => {
         get: vi.fn(),
         listRecentActive: vi.fn(() => []),
         listAll: vi.fn(() => []),
-        markNonterminalRecoveryRequired: vi.fn(() => []),
-        acknowledgeRecovery: vi.fn(),
-        releaseRecoveryForRetry: vi.fn(),
+        closeInterruptedRuns: vi.fn(() => []),
         delete: vi.fn(),
         listPrunableSettled: vi.fn(() => []),
         deletePruned: vi.fn(),
@@ -207,6 +205,36 @@ describe("coding runtime control plane", () => {
     expect(JSON.stringify(line)).not.toContain("snapshot store unavailable");
   });
 
+  it("asks the runtime host's question before a start becomes a run", async () => {
+    const { snapshots, evidence } = minimalControlPlaneSnapshots();
+    const confirmRunProtection = vi.fn(() =>
+      Promise.reject(new UnguardedChoiceRequiredError("blocked")),
+    );
+    const control = createCodingRuntimeControlPlane({
+      snapshots,
+      evidence,
+      workspaceLifecycle: { getActive: () => undefined } as never,
+      serverPrincipal: () => "local-operator",
+      runtimeHost: { ...minimalRuntimeHost(), confirmRunProtection },
+    });
+    await expect(
+      control.orchestrator.start(
+        {
+          requestId: "request-1",
+          taskIntent: "bounded intent",
+          requestedMode: "supervised-coding",
+          expectedWorkspace: { root: "/repository" },
+        },
+        "corr-asked",
+      ),
+    ).resolves.toEqual({ ok: false, failureCode: "unprotected-choice-required" });
+    expect(confirmRunProtection).toHaveBeenCalledExactlyOnceWith(
+      expect.any(AbortSignal),
+      "corr-asked",
+    );
+    expect(snapshots.create).not.toHaveBeenCalled();
+  });
+
   it("allocates a run actor without repeating bootstrap reconciliation or changing a peer feed", () => {
     const { snapshots, evidence } = minimalControlPlaneSnapshots();
     const sweep = vi.fn();
@@ -222,13 +250,13 @@ describe("coding runtime control plane", () => {
       });
       expect(restore).not.toHaveBeenCalled();
       expect(sweep).not.toHaveBeenCalled();
-      expect(snapshots.markNonterminalRecoveryRequired).not.toHaveBeenCalled();
+      expect(snapshots.closeInterruptedRuns).not.toHaveBeenCalled();
     } finally {
       restore.mockRestore();
     }
   });
 
-  it("asks the runtime host to sweep orphaned run state, keeping only unsettled runs", () => {
+  it("asks the runtime host to sweep the state of every run an earlier process left", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
     const snapshots = createCodingRuntimeSnapshotStore(db);
@@ -268,9 +296,11 @@ describe("coding runtime control plane", () => {
 
     expect(sweep).toHaveBeenCalledOnce();
     const isRetained = sweep.mock.calls[0]?.[0];
-    expect(isRetained?.("run-recoverable")).toBe(true);
+    expect(isRetained?.("run-recoverable")).toBe(false);
     expect(isRetained?.("run-settled")).toBe(false);
     expect(isRetained?.("run-unknown")).toBe(false);
+    snapshots.create(row("run-new", "running"));
+    expect(isRetained?.("run-new")).toBe(true);
     db.close();
   });
 
@@ -310,14 +340,13 @@ describe("coding runtime control plane", () => {
         workbenchSlot: slot,
       });
     };
-    const further = vi.fn<(isRetained: (runId: string) => boolean) => void>();
-    plane(1, further);
-    expect(further).not.toHaveBeenCalled();
-
     const primary = vi.fn<(isRetained: (runId: string) => boolean) => void>();
     plane(0, primary);
     expect(primary).toHaveBeenCalledOnce();
     expect(primary.mock.calls[0]?.[0]("run-other-workbench")).toBe(true);
+    const further = vi.fn<(isRetained: (runId: string) => boolean) => void>();
+    plane(1, further);
+    expect(further).not.toHaveBeenCalled();
     db.close();
   });
 
@@ -361,7 +390,8 @@ describe("coding runtime control plane", () => {
     expect(() => createCodingRuntimeControlPlane({ ...common, evidence: failingEvidence })).toThrow(
       "evidence store unavailable",
     );
-    expect(snapshots.get("run-restart")?.state).toBe("recovery-required");
+    // Nothing is closed without its evidence; the next start tries both again.
+    expect(snapshots.get("run-restart")?.state).toBe("running");
 
     const manifests = new Map<string, string>();
     const evidence = createCodingRuntimeEvidenceAggregator({
@@ -427,9 +457,7 @@ describe("coding runtime control plane", () => {
         get: vi.fn(),
         listRecentActive: vi.fn(() => []),
         listAll: vi.fn(() => []),
-        markNonterminalRecoveryRequired: vi.fn(() => []),
-        acknowledgeRecovery: vi.fn(),
-        releaseRecoveryForRetry: vi.fn(),
+        closeInterruptedRuns: vi.fn(() => []),
         delete: vi.fn(),
         listPrunableSettled: vi.fn(() => []),
         deletePruned: vi.fn(),
@@ -560,9 +588,7 @@ function minimalControlPlaneSnapshots(): {
       get: vi.fn(),
       listRecentActive: vi.fn(() => []),
       listAll: vi.fn(() => []),
-      markNonterminalRecoveryRequired: vi.fn(() => []),
-      acknowledgeRecovery: vi.fn(),
-      releaseRecoveryForRetry: vi.fn(),
+      closeInterruptedRuns: vi.fn(() => []),
       delete: vi.fn(),
       listPrunableSettled: vi.fn(() => []),
       deletePruned: vi.fn(),
@@ -595,6 +621,7 @@ function unqualifiedManager(): ReturnType<CodingRuntimeHost["createManager"]> {
     reconcile: () =>
       Promise.resolve({ ok: false, failureCode: "runtime-run-mismatch", retryable: false }),
     health: () => ({ status: "stopped" }),
+    releaseApprovalReview: () => undefined,
     pendingApprovalReview: () => undefined,
     result: () => undefined,
   };

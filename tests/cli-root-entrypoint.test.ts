@@ -15,7 +15,7 @@ const applyAuthoritativeInstallLayout = vi.fn(
     env.KEIKO_LOCAL_STATE_AUDITOR = layout.localStateAuditor;
   },
 );
-const runCli = vi.fn(
+const runCliInTrustedStateFolder = vi.fn(
   (
     _args: readonly string[],
     io: { readonly err: (text: string) => void; readonly out: (text: string) => void },
@@ -29,7 +29,7 @@ const runCli = vi.fn(
 vi.mock("@oscharko-dev/keiko-cli", () => ({
   applyAuthoritativeInstallLayout,
   installProcessGuards,
-  runCli,
+  runCliInTrustedStateFolder,
 }));
 
 const INSTALL_ENV_NAMES = [
@@ -72,7 +72,7 @@ describe("root CLI entrypoint", () => {
       expect(exit).not.toHaveBeenCalled();
       expect(process.exitCode).toBe(0);
       expect(installProcessGuards).toHaveBeenCalledOnce();
-      expect(runCli).toHaveBeenCalledOnce();
+      expect(runCliInTrustedStateFolder).toHaveBeenCalledOnce();
       expect(applyAuthoritativeInstallLayout).toHaveBeenCalledOnce();
       expect(stdout).toHaveBeenCalledWith("stdout");
       expect(stderr).toHaveBeenCalledWith("stderr");

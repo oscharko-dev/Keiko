@@ -1,3 +1,5 @@
+import { sameVerifiedCheckout } from "./verifiedCommitFacts.js";
+import { approvalRequestIsLive } from "../coding-runtime/approvalRequest.js";
 import type {
   GitPublishExecResult,
   GitPublishLifecycleResult,
@@ -36,7 +38,12 @@ import {
   prTargetMatches,
   resolveDraftRepository,
 } from "./draftDeliveryFacts.js";
-import { advanceDraft, currentDraft, retainedRemoteIdentity } from "./draftDeliveryLedger.js";
+import {
+  advanceDraft,
+  currentDraft,
+  draftNow,
+  retainedRemoteIdentity,
+} from "./draftDeliveryLedger.js";
 import { executeGovernedPublish } from "./pushExecution.js";
 import { executeGovernedPullRequest } from "./prExecution.js";
 import { runtimeGitReadDeps } from "./runtimeGitRead.js";
@@ -50,16 +57,44 @@ interface EffectContext {
   readonly proposal: PreparedDraftDelivery;
   readonly claim: GitDeliveryApprovalRequirement;
 }
-function assertCurrentAttempt(effect: EffectContext): void {
-  assertDraftAuthority(effect.context);
+function currentCheckout(effect: EffectContext): boolean {
+  const live = effect.options.context();
+  return live !== undefined && sameVerifiedCheckout(live, effect.context) && live.stillAuthorized();
+}
+
+function liveAttempt(effect: EffectContext): boolean {
+  const { approvalBinding, expiresAtMs } = effect.proposal;
   const current = currentDraft(effect.options, effect.context);
-  if (
-    current?.proposalId !== effect.record.proposalId ||
-    current.revision !== effect.record.revision ||
-    current.proposalDigest !== effect.record.proposalDigest ||
-    current.phase !== effect.record.phase
-  )
-    throw new DraftDeliveryFailure("approval-invalid");
+  return (
+    current?.proposalId === effect.record.proposalId &&
+    current.revision === effect.record.revision &&
+    current.proposalDigest === effect.record.proposalDigest &&
+    current.phase === effect.record.phase &&
+    approvalRequestIsLive(approvalBinding, expiresAtMs, draftNow(effect.options))
+  );
+}
+
+function assertCurrentAttempt(effect: EffectContext, cause?: unknown): void {
+  assertDraftAuthority(effect.context);
+  if (!currentCheckout(effect))
+    throw new DraftDeliveryFailure("remote-drift", undefined, { cause });
+  if (!liveAttempt(effect))
+    throw new DraftDeliveryFailure("approval-invalid", undefined, { cause });
+}
+
+// The one context an effect checks and dispatches with. The push address is proven for this exact
+// object (`DraftDeliveryFactory.checkedPushUrl` refuses every other one, a copy included), so the
+// same object must reach `assertBeforeEffect` and the seams.
+function dispatchContext(effect: EffectContext): DraftDeliveryRunContext {
+  const { context } = effect;
+  return {
+    ...context,
+    stillAuthorized: () =>
+      context.stillAuthorized() &&
+      context.signal?.aborted !== true &&
+      currentCheckout(effect) &&
+      liveAttempt(effect),
+  };
 }
 // An issue-bound run re-reads the frozen issue, the canonical repository and the remote head. An
 // issue-free run's push has no such record: it re-verifies that `origin` is still the remote the run
@@ -98,6 +133,16 @@ async function assertBeforeEffect(effect: EffectContext): Promise<void> {
   )
     throw new DraftDeliveryFailure("remote-drift");
   assertCurrentAttempt(effect);
+}
+// The first check of an effect. `dispatch` folds the checkout and the attempt into one liveness
+// answer, so a change of either would read as lost authority. The refusal names which one changed.
+async function assertBeforeDispatch(effect: EffectContext, dispatch: EffectContext): Promise<void> {
+  try {
+    await assertBeforeEffect(dispatch);
+  } catch (error) {
+    assertCurrentAttempt(effect, error);
+    throw error;
+  }
 }
 function snapshot(effect: EffectContext): ReturnType<typeof readGitRawWorktreeSnapshot> {
   return readGitRawWorktreeSnapshot(
@@ -138,13 +183,17 @@ export async function executeDraftDeliveryEffect(
   claim: GitDeliveryApprovalRequirement,
 ): Promise<DraftDeliveryRecord> {
   const effect = { options, context, record, proposal, claim };
-  await assertBeforeEffect(effect);
-  return proposal.command.kind === "push" ? push(effect) : createPullRequest(effect);
+  const dispatch = { ...effect, context: dispatchContext(effect) };
+  await assertBeforeDispatch(effect, dispatch);
+  return proposal.command.kind === "push"
+    ? push(effect, dispatch)
+    : createPullRequest(effect, dispatch);
 }
-async function push(effect: EffectContext): Promise<DraftDeliveryRecord> {
+// `dispatch` is live only while this attempt is; what follows the remote effect uses `effect`.
+async function push(effect: EffectContext, dispatch: EffectContext): Promise<DraftDeliveryRecord> {
   const { options, context, record, proposal } = effect;
   if (proposal.command.kind !== "push") throw new DraftDeliveryFailure("payload-changed");
-  const seams = options.publishSeams(context);
+  const seams = options.publishSeams(dispatch.context);
   const adapter = seams.publishAdapterFactory?.(context.workspace);
   if (adapter === undefined) throw new DraftDeliveryFailure("provider-failed");
   const result = await executeGovernedPublish(
@@ -155,10 +204,10 @@ async function push(effect: EffectContext): Promise<DraftDeliveryRecord> {
     {
       ...seams,
       snapshotReader: () => pushSnapshot(effect),
-      beforeRemoteDispatch: () => context.stillAuthorized() && context.signal?.aborted !== true,
+      beforeRemoteDispatch: dispatch.context.stillAuthorized,
       publishAdapterFactory: () => ({
         publish: async (request): Promise<GitPublishExecResult> => {
-          await assertBeforeEffect(effect);
+          await assertBeforeEffect(dispatch);
           return adapter.publish(request);
         },
       }),
@@ -202,11 +251,14 @@ function assertDraftPushSucceeded(result: GitPublishLifecycleResult): void {
     );
 }
 
-async function createPullRequest(effect: EffectContext): Promise<DraftDeliveryRecord> {
+async function createPullRequest(
+  effect: EffectContext,
+  dispatch: EffectContext,
+): Promise<DraftDeliveryRecord> {
   const { options, context, record, proposal } = effect;
   if (proposal.command.kind !== "pr-create" || !isPullRequestDraftDeliveryRecord(record))
     throw new DraftDeliveryFailure("payload-changed");
-  const seams = options.pullRequestSeams(context);
+  const seams = options.pullRequestSeams(dispatch.context);
   const adapter = seams.prAdapterFactory?.(context.workspace);
   if (adapter === undefined) throw new DraftDeliveryFailure("provider-failed");
   const result = await executeGovernedPullRequest(
@@ -219,12 +271,12 @@ async function createPullRequest(effect: EffectContext): Promise<DraftDeliveryRe
       policyPacks:
         seams.policyPacks ?? basePinnedPrPolicyPacks("pr-create", record.binding.baseRef),
       snapshotReader: () => snapshot(effect),
-      beforeRemoteDispatch: () => context.stillAuthorized() && context.signal?.aborted !== true,
+      beforeRemoteDispatch: dispatch.context.stillAuthorized,
       prAdapterFactory: () => ({
         updatePullRequest: (request): Promise<GitPrExecResult> =>
           adapter.updatePullRequest(request),
         createPullRequest: async (request): Promise<GitPrExecResult> => {
-          await assertBeforeEffect(effect);
+          await assertBeforeEffect(dispatch);
           return adapter.createPullRequest(request);
         },
       }),

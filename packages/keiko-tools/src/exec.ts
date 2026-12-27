@@ -18,6 +18,7 @@ import {
   redact,
   redactCredentialShapes,
   environmentVariableValue,
+  windowsCreationUnavailable,
   WindowsSystemBinaryMissingError,
   WindowsSystemDirectoryError,
 } from "@oscharko-dev/keiko-security";
@@ -32,6 +33,7 @@ import type {
   WindowsTreeKillResult,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  attestDarwinGitExecutable,
   executionRootSeatbeltEnvironment,
   planIsolatedRun,
   probeBackends,
@@ -39,6 +41,8 @@ import {
   LocalDockerEndpointUnavailableError,
   selectEnforcingBackend,
   type BackendAvailability,
+  type DescendantSweep,
+  type IsolatedRunPlan,
 } from "@oscharko-dev/keiko-sandbox";
 import {
   boundWorkspaceFs,
@@ -67,16 +71,33 @@ import {
   withholdOpenKeyTail,
   type PemScan,
 } from "./pem-boundary-scan.js";
-import { buildWindowsShellInvocation, resolveSystemBinaryPath } from "./windows-shell.js";
 import {
+  buildWindowsShellInvocation,
+  planWindowsShellInvocation,
+  resolveSystemBinaryPath,
+} from "./windows-shell.js";
+import {
+  STEP_PROTECTION,
+  STEP_UNAVAILABLE,
   windowsStepFrames,
   windowsStepLaunch,
   windowsStepRefusal,
   windowsStepTerminateFrame,
   WindowsStepResponses,
   type WindowsStepLaunch,
+  WindowsStepToolchainError,
 } from "./windows-step.js";
-import { planWindowsStepNode, type WindowsStepNodeProbe } from "./windows-step-node.js";
+import {
+  planWindowsStepNode,
+  type WindowsStepNodeInput,
+  type WindowsStepNodeProbe,
+  type WindowsStepNpmCopy,
+} from "./windows-step-node.js";
+import {
+  requiredNpmCopy,
+  retryWithNpmCopy,
+  WindowsStepNpmGrantError,
+} from "./windows-step-npm-copy.js";
 import {
   darwinStepStdio,
   takeDarwinStepCustody,
@@ -85,6 +106,18 @@ import {
   type DarwinStepDescendantPorts,
   type DescendantSweepEvidence,
 } from "./darwin-step-custody.js";
+
+export {
+  closedWindowsStepIssue,
+  closedWindowsNotice,
+  STEP_SUPERVISOR_WAITING,
+  WINDOWS_SCRIPT_REFUSAL,
+  windowsScriptRefusal,
+  windowsStepRefusal,
+  windowsToolchainNotice,
+  withoutToolchainNotice,
+  WindowsStepToolchainError,
+} from "./windows-step.js";
 
 export interface SpawnOptions {
   readonly cwd: string;
@@ -195,6 +228,11 @@ export interface RunCommandDeps {
   // `windows-appcontainer` backend's availability; an execution-root step then runs in a per-run
   // AppContainer without network instead of being refused for a missing container runtime.
   readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
+  // Server-only Windows Workbench admission for an explicitly inherited host step. The server
+  // checks live authority and package-script trust again immediately before this effect.
+  readonly windowsWorkbenchHost?: (() => boolean) | undefined;
+  // Live authority, asked again before a step Windows refused is started from Keiko's npm copy.
+  readonly windowsStepRetry?: (() => boolean) | undefined;
   // Trusted fixed host probes may budget supervisor custody separately from the enclosed command.
   // Ordinary verification steps use one deadline across preparation and execution.
   readonly windowsStepPreparationTimeoutMs?: number | undefined;
@@ -1222,11 +1260,15 @@ interface SpawnTarget {
   // A strict bubblewrap execution-root run's own home inside `cwd`, already created and mounted as
   // the child's /tmp. The run state takes it over, so it is removed when the run settles.
   readonly executionHome?: string | undefined;
+  readonly repositoryGit?: RepositoryGit | undefined;
   // A `windows-appcontainer` step (#4496): what the supervisor copy in `command` is sent, and the
   // removal of that copy. The run state takes it over.
   readonly windowsStep?:
     | {
         readonly launch: WindowsStepLaunch;
+        /** The install folder of the step's npm; absent for Keiko's copy and any other step. */
+        readonly npmHome?: string | undefined;
+        readonly drivesReleased?: (() => boolean) | undefined;
         readonly drives: readonly WindowsStepDrive[];
         readonly release: () => void;
         readonly refused: (code: number, launched: boolean) => void;
@@ -1237,18 +1279,26 @@ interface SpawnTarget {
 // Planning admits the policy, executable and cwd. Windows custody starts only with a reserved slot.
 type SpawnPlan = SpawnTarget | { readonly prepareStep: () => SpawnTarget | Promise<SpawnTarget> };
 
-/** One command's wall-time. Only the asynchronous Windows step opts into pre-spawn timing. */
+/** One command's wall-time, including a Windows step's custody and Workbench host queue wait. */
 class WindowsStepDeadline {
   private readonly start = globalThis.performance.now();
   private executionStart: number | undefined;
   private preparation?: { readonly expiry: AbortController; readonly signal: AbortSignal };
   private timer?: NodeJS.Timeout;
 
+  private readonly commandSignal: AbortSignal;
+  private readonly limitMs: number;
+  private readonly preparationLimitMs: number | undefined;
+
   public constructor(
-    private readonly commandSignal: AbortSignal,
-    private readonly limitMs: number,
-    private readonly preparationLimitMs: number | undefined,
-  ) {}
+    commandSignal: AbortSignal,
+    limitMs: number,
+    preparationLimitMs: number | undefined,
+  ) {
+    this.commandSignal = commandSignal;
+    this.limitMs = limitMs;
+    this.preparationLimitMs = preparationLimitMs;
+  }
 
   public remaining(): number | undefined {
     if (this.preparation === undefined && this.executionStart === undefined) return undefined;
@@ -1399,6 +1449,29 @@ function inheritedFilesystemPolicy(value: unknown): boolean {
   return value === undefined || value === "inherit";
 }
 
+function explicitWorkbenchHostPolicy(policy: SandboxPolicy): boolean {
+  return (
+    policy.network === "inherit" &&
+    policy.filesystem === "inherit" &&
+    policy.homeIsolation !== "inherit" &&
+    (policy.credentialEnvAllowlist?.length ?? 0) === 0
+  );
+}
+
+// The server selects a host step only after establishing that no enforcing backend is served.
+// The callback can veto this one explicit host invocation. It cannot change a sandbox request.
+function validateWindowsWorkbenchHost(input: RunCommandInput, deps: RunCommandDeps): void {
+  if (
+    (deps.platform ?? process.platform) !== "win32" ||
+    !explicitWorkbenchHostPolicy(deps.policy) ||
+    deps.windowsStepPreparationTimeoutMs !== undefined ||
+    deps.sandboxAvailability?.windowsAppContainer === true ||
+    executionRootBackendFor(deps) !== "none"
+  ) {
+    throw new CommandDeniedError("invalid Windows Workbench host execution policy", input.command);
+  }
+}
+
 function resolveSpawnTarget(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -1406,6 +1479,11 @@ function resolveSpawnTarget(
   cwd: string,
   deadline: WindowsStepDeadline,
 ): SpawnPlan {
+  if (deps.windowsWorkbenchHost !== undefined) {
+    validateWindowsWorkbenchHost(input, deps);
+    assertWindowsPreparationLimit(input.timeoutMs ?? deps.policy.defaultTimeoutMs);
+    deadline.beginPreparation();
+  }
   switch (deps.policy.network) {
     case "inherit":
       if (deps.policy.filesystem === "execution-root") {
@@ -1513,6 +1591,88 @@ function releaseSpawnTarget(deps: RunCommandDeps, cwd: string, target: SpawnPlan
   target.windowsStep?.release();
 }
 
+interface RepositoryGit {
+  readonly path?: IsolatedRunPlan["executionGit"];
+  readonly onSwept: DescendantSweepEvidence | undefined;
+}
+
+// Attach only the closed decision to the step's existing end proof. The host error and the
+// candidate path stay out of the evidence callback, including on a failed lookup.
+function recordGitAdmission(
+  onSwept: DescendantSweepEvidence | undefined,
+  gitAdmission: NonNullable<DescendantSweep["gitAdmission"]>,
+  path?: IsolatedRunPlan["executionGit"],
+): RepositoryGit {
+  return {
+    path,
+    onSwept:
+      onSwept === undefined
+        ? undefined
+        : (sweep, durationMs): void => {
+            onSwept({ ...sweep, gitAdmission }, durationMs);
+          },
+  };
+}
+
+// Never resolve Git from a caller's search path. Unlike the native runtime, a verification
+// step needs only its own checkout's index. No selector process, linked worktree or extra root.
+function seatbeltRepositoryGit(
+  deps: RunCommandDeps,
+  cwd: string,
+  availability: BackendAvailability,
+  platform: NodeJS.Platform,
+): RepositoryGit | undefined {
+  if (
+    platform !== "darwin" ||
+    deps.policy.network !== "none" ||
+    deps.policy.filesystem !== "execution-root" ||
+    !deps.policy.envAllowlist.includes("PATH") ||
+    Object.hasOwn(deps.policy.pinnedEnv ?? {}, "PATH") ||
+    selectEnforcingBackend(platform, availability, "execution-root") !== "seatbelt"
+  )
+    return undefined;
+  return localGitDirectory(deps, cwd);
+}
+
+function localGitDirectory(deps: RunCommandDeps, cwd: string): RepositoryGit {
+  const onSwept = deps.onDescendantsSwept;
+  try {
+    const metadata = workspaceFsOf(deps).stat(join(cwd, ".git"));
+    if (!metadata.isDirectory || metadata.isSymbolicLink)
+      return recordGitAdmission(onSwept, "no-checkout");
+  } catch (error) {
+    const absent = error instanceof Error && "code" in error && error.code === "ENOENT";
+    return recordGitAdmission(onSwept, absent ? "no-checkout" : "lookup-failed");
+  }
+  const first = checkAppleGit(
+    onSwept,
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "attested",
+  );
+  return first.path === undefined
+    ? checkAppleGit(
+        onSwept,
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+        "fallback-attested",
+      )
+    : first;
+}
+
+function checkAppleGit(
+  onSwept: DescendantSweepEvidence | undefined,
+  candidate: NonNullable<IsolatedRunPlan["executionGit"]>,
+  admission: "attested" | "fallback-attested",
+): RepositoryGit {
+  try {
+    return attestDarwinGitExecutable(candidate).path === candidate
+      ? recordGitAdmission(onSwept, admission, candidate)
+      : recordGitAdmission(onSwept, "attestation-failed");
+  } catch {
+    // Missing and untrusted candidates are equivalent for admission. Never log the host error.
+    return recordGitAdmission(onSwept, "attestation-failed");
+  }
+}
+
 function planIsolatedSpawnTarget(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -1526,6 +1686,7 @@ function planIsolatedSpawnTarget(
   },
 ): SpawnPlan {
   const { availability, executionHome, platform } = host;
+  const repositoryGit = seatbeltRepositoryGit(deps, cwd, availability, platform);
   const decision = planIsolatedRun(
     {
       command: isolatedInnerExecutable(input.command, executable, deps, availability, platform),
@@ -1534,6 +1695,7 @@ function planIsolatedSpawnTarget(
       network: deps.policy.network,
       filesystem: deps.policy.filesystem ?? "inherit",
       ...(executionHome === undefined ? {} : { executionTmp: executionHome }),
+      executionGit: repositoryGit?.path,
     },
     availability,
     platform,
@@ -1551,6 +1713,7 @@ function planIsolatedSpawnTarget(
     command: resolveWrapperExecutable(decision.command, deps),
     args: isolatedWrapperArgs(decision, deps, cwd, input.command),
     attestation: decision.attestation,
+    repositoryGit,
   };
 }
 
@@ -1576,11 +1739,15 @@ function windowsStepTarget(
   deadline.beginPreparation();
   return {
     prepareStep: () =>
-      prepareWindowsStepTarget(input, deps, cwd, deadline, prepare, (prepared) =>
-        bindWindowsStepTarget(input, deps, hostExecutable(input, deps), decision, {
-          ...supervisor,
-          acquire: prepared.acquire,
-        }),
+      prepareWindowsStepTarget(input, deps, cwd, deadline, supervisor, prepare, (prepared, copy) =>
+        bindWindowsStepTarget(
+          input,
+          deps,
+          hostExecutable(input, deps),
+          decision,
+          { ...supervisor, acquire: prepared.acquire },
+          copy,
+        ),
       ),
   };
 }
@@ -1590,28 +1757,55 @@ async function prepareWindowsStepTarget(
   deps: RunCommandDeps,
   cwd: string,
   deadline: WindowsStepDeadline,
+  supervisor: WindowsStepSupervisor,
   prepare: NonNullable<WindowsStepSupervisor["prepare"]>,
-  bind: (prepared: PreparedWindowsStepSupervisorCopy) => SpawnTarget,
+  bind: (
+    prepared: PreparedWindowsStepSupervisorCopy,
+    npmCopy: WindowsStepNpmCopy | undefined,
+  ) => SpawnTarget,
 ): Promise<SpawnTarget> {
   let prepared: PreparedWindowsStepSupervisorCopy | undefined;
   try {
     deadline.check();
     prepared = await prepare(deadline.signal);
     deadline.check();
+    // Compared after that wait and right before the start; no grant is held yet.
+    const npmCopy =
+      supervisor.npmCopies === undefined
+        ? undefined
+        : await requiredNpmCopy(
+            stepNodeInput(input, deps, resolveExecutable(input, deps), supervisor),
+            supervisor.npmCopies,
+            deadline.signal,
+          );
+    deadline.check();
     // Custody waits on Windows subprocesses. No workspace or toolchain grant can cross that wait.
     if (resolveCwd(deps, input.cwd) !== cwd) {
-      throw new CommandDeniedError(
-        "working directory changed during step preparation",
-        input.command,
-      );
+      throw new CommandDeniedError(STEP_PROTECTION.cwd, input.command);
     }
     validateRunCommandInput(input, deps);
-    return bind(prepared);
+    return bind(prepared, npmCopy);
   } catch (error) {
     const failure = deadline.failure() ?? error;
     await prepared?.discard();
     throw failure;
   }
+}
+
+function stepNodeInput(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  executable: string,
+  supervisor: WindowsStepSupervisor,
+): WindowsStepNodeInput {
+  return {
+    command: input.command,
+    executable,
+    args: input.args,
+    executionRoot: windowsExecutionRoot(workspaceFsOf(deps), deps.workspace.root, input.command),
+    stepNode: supervisor.stepNode,
+    probe: deps.windowsStepNodeProbe ?? nodeWindowsStepNodeProbe,
+  };
 }
 
 function bindWindowsStepTarget(
@@ -1620,29 +1814,23 @@ function bindWindowsStepTarget(
   executable: HostExecutable,
   decision: Extract<ReturnType<typeof planIsolatedRun>, { kind: "wrapped" }>,
   supervisor: WindowsStepSupervisor,
+  npmCopy?: WindowsStepNpmCopy,
 ): SpawnTarget {
   const resolved = executable();
-  const executionRoot = windowsExecutionRoot(
-    workspaceFsOf(deps),
-    deps.workspace.root,
-    input.command,
-  );
-  const plan = planWindowsStepNode({
-    command: input.command,
-    executable: resolved,
-    args: input.args,
-    executionRoot,
-    stepNode: supervisor.stepNode,
-    probe: deps.windowsStepNodeProbe ?? nodeWindowsStepNodeProbe,
-  });
-  const launch = windowsStepLaunch(
-    windowsStepInvocation(input, deps, resolved, plan),
-    plan.kind === "applied" ? plan.grantExecutable : resolved,
-    executionRoot,
-    supervisor,
-    input.command,
-    plan.kind === "applied" ? plan.stepNode.directory : undefined,
-  );
+  const planned = stepNodeInput(input, deps, resolved, supervisor);
+  const plan = planWindowsStepNode({ ...planned, npmCopy });
+  const applied = plan.kind === "applied" ? plan : undefined;
+  const launch: WindowsStepLaunch = {
+    ...windowsStepLaunch(
+      windowsStepInvocation(input, deps, resolved, plan),
+      applied?.grantExecutable ?? resolved,
+      planned.executionRoot,
+      supervisor,
+      input.command,
+      applied?.stepNode.directory,
+    ),
+    npmCopy: applied?.npmCopy,
+  };
   const copy = supervisor.acquire(launch.grants.map((grant) => grant.path));
   // Recorded once the step holds its supervisor copy, so a refused step logs no launch decision.
   try {
@@ -1657,9 +1845,11 @@ function bindWindowsStepTarget(
     attestation: decision.attestation,
     windowsStep: {
       launch,
+      npmHome: applied?.npmHome,
       drives: copy.drives,
       release: onceOnly(copy.release),
       refused: copy.refused,
+      drivesReleased: copy.drivesReleased,
     },
   };
 }
@@ -1671,11 +1861,11 @@ function windowsStepInvocation(
   deps: RunCommandDeps,
   resolved: string,
   plan: ReturnType<typeof planWindowsStepNode>,
-): ReturnType<typeof buildWindowsShellInvocation> {
+): ReturnType<typeof planWindowsShellInvocation> {
   if (plan.kind === "applied" && plan.invocation !== undefined) {
-    return { ...plan.invocation, windowsVerbatimArguments: false };
+    return plan.invocation;
   }
-  return buildWindowsShellInvocation(resolved, input.args, {
+  return planWindowsShellInvocation(resolved, input.args, {
     platform: "win32",
     env: deps.processEnv,
   });
@@ -1829,10 +2019,14 @@ interface RunState {
 }
 
 interface WindowsStepState {
+  readonly optional: WindowsStepLaunch["optional"];
+  readonly npmHome: string | undefined;
+  readonly drivesReleased: (() => boolean) | undefined;
   readonly responses: WindowsStepResponses;
   readonly release: () => void;
   readonly refused: (code: number, launched: boolean) => void;
   control: Writable | undefined;
+  pipeFailed?: true;
   answers: Readable | undefined;
   completion: WindowsStepCompletion | undefined;
   stopCleanup?:
@@ -2251,6 +2445,73 @@ function commandTimedOutAtClose(ctx: ExecContext): boolean {
   );
 }
 
+/** Only a proven non-start. The Workbench must still authorize any host execution. */
+export class WindowsStepUnavailableError extends CommandDeniedError {
+  public readonly reason: keyof typeof STEP_UNAVAILABLE;
+
+  public constructor(command: string, reason: keyof typeof STEP_UNAVAILABLE) {
+    super("isolation unavailable: " + STEP_UNAVAILABLE[reason], command);
+    this.reason = reason;
+  }
+}
+
+function completeGrantRefusal(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  exit: number | null,
+): boolean {
+  return (
+    exit === 1 &&
+    ctx.child.signalCode == null &&
+    ctx.state.spawnConfirmed &&
+    !step.pipeFailed &&
+    step.answers?.readableEnded === true
+  );
+}
+
+function revokedSilently({ child, buffers }: ExecContext): boolean {
+  if (buffers.attempted !== 0) return false;
+  return child.stdout?.readableEnded === true && child.stderr?.readableEnded === true;
+}
+
+// The pinned supervisor revokes partial grants before replying and writes a diagnostic
+// to stderr if revocation fails. Wait for close, clean EOF on all pipes and unmapping.
+function grantRefusal(ctx: ExecContext, step: WindowsStepState, exit: number | null): Error {
+  const command = ctx.input.command;
+  if (!revokedSilently(ctx)) return new CommandDeniedError(STEP_PROTECTION.revoke, command);
+  if (!step.drivesReleased?.()) return new CommandDeniedError(STEP_PROTECTION.release, command);
+  if (step.optional && completeGrantRefusal(ctx, step, exit))
+    return new WindowsStepToolchainError(command, step.optional);
+  return new CommandDeniedError(windowsStepRefusal(8), command);
+}
+
+// Whether the refused attempt left nothing behind: no diagnostic, every pipe closed, every drive
+// letter gone. Only then may the step be started again with other grants.
+function revokedCompletely(ctx: ExecContext, step: WindowsStepState, exit: number | null): boolean {
+  if (!revokedSilently(ctx) || step.drivesReleased?.() !== true) return false;
+  return completeGrantRefusal(ctx, step, exit);
+}
+
+function refusedWindowsStep(
+  ctx: ExecContext,
+  step: WindowsStepState,
+  exit: number | null,
+  refusal: number,
+): Error {
+  const launched = step.responses.launched();
+  step.refused(refusal, launched);
+  if (launched)
+    return new Error(
+      "the Windows step supervisor failed after the step started (" + String(refusal) + ")",
+    );
+  if (step.responses.refusedGrants()) {
+    if (step.npmHome !== undefined && revokedCompletely(ctx, step, exit))
+      return new WindowsStepNpmGrantError(ctx.input.command, step.npmHome);
+    if (step.optional || ctx.buffers.attempted > 0) return grantRefusal(ctx, step, exit);
+  }
+  return new CommandDeniedError(windowsStepRefusal(refusal), ctx.input.command);
+}
+
 // A Windows step's exit code is the one the supervisor reaped; the supervisor's own exit code only
 // says whether it could answer. A refused launch never ran the step (#4496).
 function settledExitCode(ctx: ExecContext, code: number | null): number | null | Error {
@@ -2261,18 +2522,36 @@ function settledExitCode(ctx: ExecContext, code: number | null): number | null |
   // A step Keiko ended itself (an output flood) whose supervisor the grace escalation ended before
   // it reaped: the termination decides the result, as for any other ended command.
   if (ctx.state.terminalReason !== undefined) return code;
-  // Every refusal leaves its closed code on the step's correlation, launched or not (#4492).
-  if (answer.kind === "refused") step.refused(answer.code, step.responses.launched());
-  if (answer.kind === "refused" && !step.responses.launched()) {
-    return new CommandDeniedError(windowsStepRefusal(answer.code), ctx.input.command);
-  }
-  // An error after the launch is no refusal: the step ran, and its outcome is unknown.
-  if (answer.kind === "refused") {
-    return new Error(
-      `the Windows step supervisor failed after the step started (${String(answer.code)})`,
-    );
+  if (answer.kind === "refused") return refusedWindowsStep(ctx, step, code, answer.code);
+  if (answer.kind === "pending" || answer.kind === "prepared") {
+    return missingWindowsStepReply(ctx, step);
   }
   return new Error("the Windows step supervisor ended without reporting the step's exit");
+}
+
+function missingWindowsStepReply(ctx: ExecContext, step: WindowsStepState): CommandDeniedError {
+  step.refused(0, false);
+  return new CommandDeniedError(
+    "isolation unavailable: " + STEP_PROTECTION.stopped,
+    ctx.input.command,
+  );
+}
+
+// Creation may throw or report an error before "spawn". Neither ran the verification command.
+// Code zero is reserved for the host refusal, before the supervisor could issue a protocol code.
+function commandSpawnError(
+  state: RunState,
+  command: string,
+  error: Error,
+  pidlessEvent = false,
+): Error {
+  if (
+    state.windowsStep === undefined ||
+    !windowsCreationUnavailable(error, pidlessEvent ? "no-pid" : "spawn-call")
+  )
+    return error;
+  state.windowsStep.refused(0, false);
+  return new WindowsStepUnavailableError(command, "spawn-refused");
 }
 
 function settleChildProcessError(
@@ -2285,10 +2564,14 @@ function settleChildProcessError(
     ctx.state.childProcessError = error;
     return;
   }
-  if (!ctx.state.spawnConfirmed) {
+  // A supervisor with a PID owns a process even if the spawn event has not arrived yet.
+  const createdStep = ctx.state.windowsStep !== undefined && ctx.child.pid !== undefined;
+  if (!ctx.state.spawnConfirmed && !createdStep) {
     ctx.state.settled = true;
     cleanup(ctx.state, ctx.input.signal);
-    reject(ctx.state.spawnCallbackError ?? error);
+    reject(
+      ctx.state.spawnCallbackError ?? commandSpawnError(ctx.state, ctx.input.command, error, true),
+    );
     return;
   }
   // A ChildProcess can emit "error" after a successful "spawn". That is not proof of exit: keep
@@ -2463,8 +2746,9 @@ function applyHomeIsolation(
   target: SpawnTarget,
   cwd: string,
 ): RunState {
-  const confined = confinedExecutionTarget(target);
-  if (deps.policy.homeIsolation === "inherit" && !confined) {
+  const windowsHost = deps.windowsWorkbenchHost !== undefined;
+  const privateHome = confinedExecutionTarget(target) || windowsHost;
+  if (deps.policy.homeIsolation === "inherit" && !privateHome) {
     const inherited = inheritedHome(env);
     if (inherited !== undefined) {
       env.HOME = inherited;
@@ -2472,10 +2756,10 @@ function applyHomeIsolation(
       return createRunState(undefined, undefined, reservation);
     }
   }
-  const home = deps.home ?? executionHome(cwd, confined);
+  const home = deps.home ?? executionHome(cwd, privateHome);
   const homeDir = target.executionHome ?? home.make();
-  if (confined) prepareConfinedHome(env, cwd, homeDir);
-  if (target.windowsStep !== undefined) prepareWindowsStepHome(env, homeDir);
+  if (privateHome) prepareConfinedHome(env, cwd, homeDir);
+  if (target.windowsStep !== undefined || windowsHost) prepareWindowsStepHome(env, homeDir);
   env.HOME = homeDir;
   env.USERPROFILE = homeDir;
   return createRunState(home, homeDir, reservation);
@@ -2526,6 +2810,45 @@ function reserveWindowsTermination(
   return reservation;
 }
 
+// A refused launch can leave unconnected input and control pipes. settleOnClose
+// handles stdout, stderr and the authoritative creation error.
+function observeUnconnectedPipes(child: Partial<Pick<ChildProcess, "stdio">>): void {
+  child.stdio?.[0]?.on("error", () => undefined);
+  for (const pipe of child.stdio?.slice(3) ?? []) pipe?.on("error", () => undefined);
+}
+
+function beginCommandExecution(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+  deadline: WindowsStepDeadline,
+): void {
+  if (deps.windowsWorkbenchHost !== undefined) {
+    deadline.check();
+    if (!deps.windowsWorkbenchHost()) {
+      throw new CommandDeniedError(
+        "the Windows Workbench step is no longer authorized",
+        input.command,
+      );
+    }
+  }
+  // An admission callback may have observed Stop or consumed the last of the budget.
+  deadline.beginExecution();
+}
+
+function windowsStepState(step: NonNullable<SpawnTarget["windowsStep"]>): WindowsStepState {
+  return {
+    responses: new WindowsStepResponses(),
+    optional: step.launch.optional,
+    npmHome: step.npmHome,
+    drivesReleased: step.drivesReleased,
+    release: step.release,
+    refused: step.refused,
+    control: undefined,
+    answers: undefined,
+    completion: undefined,
+  };
+}
+
 function spawnChild(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -2538,14 +2861,7 @@ function spawnChild(
   try {
     // Held first, so every refusal below releases the supervisor copy through `cleanup`.
     if (target.windowsStep !== undefined) {
-      state.windowsStep = {
-        responses: new WindowsStepResponses(),
-        release: target.windowsStep.release,
-        refused: target.windowsStep.refused,
-        control: undefined,
-        answers: undefined,
-        completion: undefined,
-      };
+      state.windowsStep = windowsStepState(target.windowsStep);
     }
     if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
     // Encoded before the spawn: a supervisor that never receives its frames is never started.
@@ -2562,8 +2878,8 @@ function spawnChild(
     // The step's environment travels in its launch frame. The supervisor itself starts empty, as
     // every native helper does: Windows expands the user's LocalAppData, where its per-user lock
     // lives, through the process's USERPROFILE, and the step's home there refused every step (#4492).
-    deadline.beginExecution();
-    const child = deps.spawn(target.command, target.args, {
+    beginCommandExecution(input, deps, deadline);
+    const child = spawnCommand(deps, input, target, state, {
       cwd,
       env: target.windowsStep === undefined ? env : {},
       shell: false,
@@ -2574,11 +2890,27 @@ function spawnChild(
       ...(target.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
       ...stepDescriptors(target),
     });
-    startConfinedStep(child, { target, deps, state, frames, deadline });
+    if (child.pid !== undefined)
+      startConfinedStep(child, { target, deps, state, frames, deadline });
+    else observeUnconnectedPipes(child);
     return child;
   } catch (error) {
     cleanup(state, input.signal);
     throw asError(error, "spawn failed");
+  }
+}
+
+function spawnCommand(
+  deps: RunCommandDeps,
+  input: RunCommandInput,
+  target: SpawnTarget,
+  state: RunState,
+  options: SpawnOptions,
+): ChildProcess {
+  try {
+    return deps.spawn(target.command, target.args, options);
+  } catch (error) {
+    throw commandSpawnError(state, input.command, asError(error, "spawn failed"));
   }
 }
 
@@ -2610,7 +2942,7 @@ function startConfinedStep(
     child,
     child.pid,
     deps.darwinStepDescendants,
-    deps.onDescendantsSwept,
+    target.repositoryGit?.onSwept ?? deps.onDescendantsSwept,
   );
 }
 
@@ -2633,10 +2965,6 @@ function windowsStepStdio(): ["pipe", "pipe", "pipe", "pipe", "pipe"] {
 
 // The supervisor reads the launch and grants from descriptor 3 and answers on descriptor 4. A
 // missing descriptor is a supervisor that cannot be governed: the spawn fails closed.
-function ignorePipeError(error: Error): Error {
-  return error;
-}
-
 function startWindowsStep(
   child: ChildProcess,
   step: WindowsStepState,
@@ -2653,8 +2981,11 @@ function startWindowsStep(
   step.answers = answers;
   // A supervisor that ended or failed to start closes its pipes (`read ENOTCONN`, #4068); its
   // answer or exit decides the step, and an unheard pipe error would end the server.
-  control.on("error", ignorePipeError);
-  answers.on("error", ignorePipeError);
+  const markFailed = (): void => {
+    step.pipeFailed = true;
+  };
+  control.on("error", markFailed);
+  answers.on("error", markFailed);
   // CreateProcess can return after Stop or expiry. EOF leaves this supervisor with no admitted
   // step. Settlement still waits for the real close and can escalate a supervisor that lingers.
   if (deadline.preventsStepLaunch()) control.end();
@@ -2766,14 +3097,15 @@ function failWindowsStepControl(ctx: ExecContext, message: string): void {
 
 function runSpawnedChild(ctx: ExecContext): Promise<CommandResult> {
   return new Promise<CommandResult>((resolve, reject) => {
-    wireStreams(ctx.child, ctx.buffers, ctx.deps, ctx.state, ctx.input);
     settleOnClose(ctx, resolve, reject);
+    if (ctx.child.pid === undefined) return;
+    wireStreams(ctx.child, ctx.buffers, ctx.deps, ctx.state, ctx.input);
     if (ctx.deadline.preventsStepLaunch()) {
       armTimersAndAbort(ctx);
       return;
     }
     try {
-      if (ctx.child.pid !== undefined) ctx.input.onSpawn?.(ctx.child.pid);
+      ctx.input.onSpawn?.(ctx.child.pid);
     } catch (error) {
       ctx.state.spawnCallbackError = asError(error, "spawn callback failed");
       terminate(ctx.child, ctx.deps, ctx.state, ctx.input, "spawn-callback-error");
@@ -2844,7 +3176,7 @@ function commandEnvironment(
   // Homebrew's ambient OpenSSL configuration lives outside the admitted execution root: one rule
   // in keiko-sandbox decides what a confined step imports (#4878).
   const env = confinedDarwinTarget(target)
-    ? executionRootSeatbeltEnvironment(built, input.args)
+    ? executionRootSeatbeltEnvironment(built, input.args, target.repositoryGit?.path)
     : built;
   if (confinedDarwinTarget(target) && (input.command === "npm" || input.command === "npx")) {
     // npm's bare shell lookup can hit an unreadable caller bin directory in PATH. The system
@@ -2880,6 +3212,37 @@ function prepareRun(
 // CommandCancelledError on abort; otherwise resolves a redacted, byte-capped CommandResult. All
 // failure paths are Promise rejections — the function never throws synchronously.
 export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promise<CommandResult> {
+  const started = globalThis.performance.now();
+  const first = runCommandOnce(input, deps);
+  const supervisor = deps.windowsStepSupervisor;
+  if (supervisor?.npmCopies === undefined) return first;
+  const timeoutMs = input.timeoutMs ?? deps.policy.defaultTimeoutMs;
+  return first.catch((error: unknown) =>
+    retryWithNpmCopy(error, {
+      supervisor,
+      timeoutMs,
+      check: () => {
+        if (input.signal.aborted) throw new CommandCancelledError("command cancelled before spawn");
+        if (deps.windowsStepRetry?.() === false)
+          throw new CommandDeniedError(STEP_PROTECTION.revoked, input.command);
+      },
+      elapsedMs: () => globalThis.performance.now() - started,
+      run: async (windowsStepSupervisor, remainingMs) => {
+        const result = await runCommandOnce(
+          { ...input, timeoutMs: remainingMs },
+          { ...deps, windowsStepSupervisor },
+        );
+        // The refused start and the copy are part of the time the command took.
+        return { ...result, durationMs: Math.round(globalThis.performance.now() - started) };
+      },
+    }),
+  );
+}
+
+async function runCommandOnce(
+  input: RunCommandInput,
+  deps: RunCommandDeps,
+): Promise<CommandResult> {
   let deadline: WindowsStepDeadline | undefined;
   try {
     const runDeadline = new WindowsStepDeadline(
@@ -2893,16 +3256,11 @@ export function runCommand(input: RunCommandInput, deps: RunCommandDeps): Promis
     const executable = hostExecutable(input, deps);
     const cwd = resolveCwd(deps, input.cwd);
     const target = resolveSpawnTarget(input, deps, executable, cwd, runDeadline);
-    return admitSpawnTarget(input, deps, target, cwd, runDeadline)
-      .catch((error: unknown) => {
-        throw asError(error, "command execution failed");
-      })
-      .finally(() => {
-        runDeadline.disarmPreparation();
-      });
+    return await admitSpawnTarget(input, deps, target, cwd, runDeadline);
   } catch (error) {
+    throw asError(error, "command execution failed");
+  } finally {
     deadline?.disarmPreparation();
-    return Promise.reject(asError(error, "command execution failed"));
   }
 }
 

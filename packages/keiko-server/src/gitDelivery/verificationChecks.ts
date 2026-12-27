@@ -1,6 +1,10 @@
 // The run's governed verification history, for the check list of the pull request a Code task
 // delivers (F57, Coding Workbench runs 19–28). Every completed `keiko_verification` call is kept as
-// closed vocabulary and numbers only: never a command, an argument, output, a path or model text.
+// closed vocabulary and numbers only: never a command, an argument, output or model text. The one
+// name from the repository is the package folder the check ran in. It is left out when it is empty or
+// longer than 120 characters, holds a line break, a character without a visible form (control, format,
+// private-use, unassigned) or one of `|`, `<`, `>`, `#` and the backtick, holds the `keiko:` namespace
+// of the pull request's markers, or has a `..` segment.
 // The verified-commit service freezes the history into the commit proof's evidence record, and the
 // draft delivery reads it back from there for the server-owned "Checks" section (ADR-0086 D9).
 
@@ -11,6 +15,8 @@ import type {
   VerificationReport,
   VerificationStatus,
 } from "@oscharko-dev/keiko-contracts";
+import type { VerifiedCommitCheckPackage } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
+import { isVerifiedCommitCheckFolder } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 
 /** How many verification calls one run's history keeps; older ones are counted as omitted. */
 export const VERIFICATION_CHECK_HISTORY_MAX = 24;
@@ -36,6 +42,8 @@ export interface VerificationCheckRecord {
   readonly startedAtMs: number;
   /** The fully staged candidate the verification ran on; absent while the work was not staged. */
   readonly stagedTreeDigest?: string;
+  /** The package folder the check ran in, "." for the project root; absent when not known. */
+  readonly packageDir?: string;
   readonly install?: VerificationCheckInstall;
   readonly steps: readonly VerificationCheckStep[];
 }
@@ -69,11 +77,13 @@ function installRecord(report: VerificationReport): VerificationCheckInstall | u
 export function verificationCheckRecord(
   report: VerificationReport,
   stagedTreeDigest?: string,
+  packageDir?: string,
 ): VerificationCheckRecord {
   const install = installRecord(report);
   return {
     startedAtMs: report.startedAtMs,
     ...(stagedTreeDigest === undefined ? {} : { stagedTreeDigest }),
+    ...(namesFolder(packageDir) ? { packageDir } : {}),
     ...(install === undefined ? {} : { install }),
     steps: report.results.map((result) => ({
       kind: result.kind,
@@ -91,6 +101,47 @@ export function appendVerificationCheck(
   const records = [...history.records, record];
   const dropped = Math.max(0, records.length - VERIFICATION_CHECK_HISTORY_MAX);
   return { records: records.slice(dropped), omitted: history.omitted + dropped };
+}
+
+/**
+ * What a commit proposal may say it covers (FU-1221-37.1): checks Keiko ran itself in a folder it
+ * can name, that passed the whole proof verdict on exactly this staged tree and have not failed
+ * since. A check line of the shell names no folder and may run only a part of a check, so it is
+ * never listed.
+ */
+export class CoveredChecks {
+  private readonly passed = new Map<string, VerifiedCommitCheckPackage>();
+  private runId = "";
+  private tree = "";
+
+  public pass(
+    runId: string,
+    tree: string,
+    report: VerificationReport,
+    packageDir: string | undefined,
+  ): void {
+    if (packageDir === undefined || !isVerifiedCommitCheckFolder(packageDir)) return;
+    if (runId !== this.runId || tree !== this.tree) this.passed.clear();
+    this.runId = runId;
+    this.tree = tree;
+    for (const { kind, status } of report.results) {
+      if (status === "passed") this.passed.set(`${kind} ${packageDir}`, { kind, packageDir });
+    }
+  }
+
+  /** A later result that did not pass takes its kind off the list, in whatever folder it ran. */
+  public fail(report: VerificationReport): void {
+    for (const { kind, status } of report.results) {
+      if (status === "passed" || status === "skipped") continue;
+      for (const [key, check] of this.passed) {
+        if (check.kind === kind) this.passed.delete(key);
+      }
+    }
+  }
+
+  public list(runId: string, tree: string): readonly VerifiedCommitCheckPackage[] {
+    return runId === this.runId && tree === this.tree ? [...this.passed.values()] : [];
+  }
 }
 
 // ─── Reading a history back from evidence: any unexpected shape is refused ─────────────────────
@@ -121,6 +172,21 @@ const isInstallState = oneOf<VerificationDependencyState>([
 ]);
 const isLockfileState = oneOf<VerificationLockfileState>(["present", "created", "absent"]);
 const DIGEST = /^[a-f0-9]{64}$/u;
+// The name lands in a code span of a Markdown table cell: no control or format character, nothing
+// that ends the cell or the span, opens a comment or names an issue.
+const PACKAGE_DIR = /^[^\p{C}\p{Zl}\p{Zp}|`<>#]{1,120}$/u;
+// The namespace of the markers that frame Keiko's own parts of a pull request: a text that holds it
+// is refused there, and an odd folder name must not cost the delivery.
+const MARKER_NAMESPACE = /keiko\s*:/iu;
+
+function namesFolder(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    PACKAGE_DIR.test(value) &&
+    !MARKER_NAMESPACE.test(value) &&
+    !value.split("/").includes("..")
+  );
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -181,15 +247,22 @@ function parseSteps(value: unknown): readonly VerificationCheckStep[] | undefine
     : undefined;
 }
 
+function parsePackageDir(value: unknown): Pick<VerificationCheckRecord, "packageDir"> | undefined {
+  if (value === undefined) return {};
+  return namesFolder(value) ? { packageDir: value } : undefined;
+}
+
 function parseRecord(value: unknown): VerificationCheckRecord | undefined {
   if (!isRecord(value)) return undefined;
   const { startedAtMs, stagedTreeDigest } = value;
+  const where = parsePackageDir(value.packageDir);
   const steps = parseSteps(value.steps);
   // `null` is "no install ran"; `undefined` is an install that failed to parse.
   const install = value.install === undefined ? null : parseInstall(value.install);
   if (
     !isDuration(startedAtMs) ||
     !isOptionalDigest(stagedTreeDigest) ||
+    where === undefined ||
     steps === undefined ||
     install === undefined
   )
@@ -197,6 +270,7 @@ function parseRecord(value: unknown): VerificationCheckRecord | undefined {
   return {
     startedAtMs,
     ...(stagedTreeDigest === undefined ? {} : { stagedTreeDigest }),
+    ...where,
     ...(install === null ? {} : { install }),
     steps,
   };

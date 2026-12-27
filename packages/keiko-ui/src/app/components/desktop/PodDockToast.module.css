@@ -1,0 +1,40 @@
+/* The design system's info toast (components.css .c-toast) at the bottom of the workspace. */
+.cmpToastRegion {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  pointer-events: none;
+}
+
+.cmpToast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  width: max-content;
+  max-width: min(420px, 80vw);
+  border: 1px solid var(--toast-border);
+  border-radius: var(--radius-surface);
+  background: var(--toast-surface);
+  box-shadow: var(--toast-shadow);
+}
+
+.cmpChip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--feedback-info);
+}
+
+.cmpText {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}

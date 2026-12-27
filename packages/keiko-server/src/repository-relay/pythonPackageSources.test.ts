@@ -135,8 +135,8 @@ describe("resolvePythonIndexes", () => {
     ].join("\n");
     const resolved = resolvePythonIndexes({ pip: [pipConf], uv: [] }, {});
     // The configured default is refused: pip must not fall back to PyPI (review of #4877).
-    expect(resolved.pip).toEqual({ extras: [], defaultUnusable: true });
-    expect(resolved.uv).toEqual({ extras: [], defaultUnusable: true });
+    expect(resolved.pip).toEqual({ extras: [], extraUnusable: true, defaultUnusable: true });
+    expect(resolved.uv).toEqual({ extras: [], extraUnusable: true, defaultUnusable: true });
     expect(resolved.refusals).toMatchObject({
       "url-interpolated": 1,
       "credential-too-short": 1,

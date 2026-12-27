@@ -9,6 +9,7 @@ import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contrac
 import type { ChatMessage, CodingHistoryDetail } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import { I18nProvider, I18N_STORAGE_KEY } from "@/lib/i18n";
+import type { CodingWorkbenchAnswers } from "@/lib/useCodingWorkbenchAnswers";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { Timeline } from "./CodingWorkbenchTimeline";
 import { transcriptShows, useRestoredRunTimeline } from "./codingWorkbenchRestoredRun";
@@ -253,12 +254,20 @@ describe("the transcript beside a continuation's timeline", () => {
     earlierFeeds: readonly AvailableCodingSafeActivityFeed[],
     current: AvailableCodingSafeActivityFeed | null = SECOND,
     messages: readonly ChatMessage[] = [request, answer],
+    answers?: CodingWorkbenchAnswers,
   ): ReturnType<typeof useRestoredRunTimeline> {
     return renderHook(() =>
       useRestoredRunTimeline(
         [],
         settled,
-        { status: "ended", feed: current, earlierFeeds, errorCode: null, retry: vi.fn() },
+        {
+          status: "ended",
+          feed: current,
+          earlierFeeds,
+          errorCode: null,
+          retry: vi.fn(),
+          ...(answers === undefined ? {} : { answers }),
+        },
         detailOf(messages),
       ),
     ).result.current;
@@ -279,6 +288,61 @@ describe("the transcript beside a continuation's timeline", () => {
     const cut = feed("run-1", [message("m-1", "user", "2026-07-19T12:00:00.000Z", "Fix the")], []);
     const { shownRun } = shownWith([cut]);
     expect(transcriptShows(shownRun, request)).toBe(true);
+  });
+
+  // Review of #4923: an answer above the feed's budget, and one still being written when the history
+  // was read, stood in the transcript and again in the timeline.
+  describe("an answer the feed carries in part", () => {
+    const LONG = `${"A long answer. ".repeat(40)}The end.`;
+    const stored = historyMessage("h-9", "run-2", "assistant", LONG);
+    const partial: AvailableCodingSafeActivityFeed = feed(
+      "run-2",
+      [
+        {
+          ...message("m-9", "assistant", "2026-07-19T12:06:00.000Z", LONG.slice(0, 60)),
+          truncated: false,
+          fullAnswer: { length: LONG.length, truncated: false },
+        },
+      ],
+      [],
+    );
+    const held = (
+      text: string,
+      state = { truncated: false, failed: false },
+    ): CodingWorkbenchAnswers =>
+      new Map([["m-9", { text, complete: text.length >= LONG.length, ...state }]]);
+    const later = historyMessage("h-10", "run-2", "user", "And now?");
+
+    it("is left out once the timeline shows all of it", () => {
+      const { shownRun } = shownWith([], partial, [stored, later], held(LONG));
+      expect(transcriptShows(shownRun, stored)).toBe(false);
+    });
+
+    it.each([
+      ["not read yet", undefined],
+      ["read in part", held(LONG.slice(0, 200))],
+      ["cut by the server", held(LONG, { truncated: true, failed: false })],
+      ["not readable", held(LONG, { truncated: false, failed: true })],
+    ])("stays readable while the rest is %s", (_name, answers) => {
+      const { shownRun } = shownWith([], partial, [stored, later], answers);
+      expect(transcriptShows(shownRun, stored)).toBe(true);
+    });
+
+    it("is left out when the stored part is the beginning of the answer on screen", () => {
+      const begun = historyMessage("h-9", "run-2", "assistant", LONG.slice(0, 120));
+      const { shownRun } = shownWith([], partial, [begun], held(LONG));
+      expect(transcriptShows(shownRun, begun)).toBe(false);
+    });
+
+    it.each([
+      ["an older message", [historyMessage("h-9", "run-2", "assistant", "A long"), later]],
+      ["another run's message", [historyMessage("h-9", "run-1", "assistant", "A long")]],
+      ["the person's message", [historyMessage("h-9", "run-2", "user", "A long")]],
+      ["other words", [historyMessage("h-9", "run-2", "assistant", "Another answer")]],
+    ])("keeps %s that only looks like a beginning", (_name, messages) => {
+      const { shownRun } = shownWith([], partial, messages, held(LONG));
+      expect(messages.slice(0, 1).every((one) => transcriptShows(shownRun, one))).toBe(true);
+    });
   });
 
   it("keeps the messages an overflowed earlier run's feed no longer holds", () => {

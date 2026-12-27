@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { darwinMemoryPressured, readSysctl } from "./hostMemoryPressure.js";
+import { darwinMemoryPressure, readSysctl } from "./hostMemoryPressure.js";
 
 describe("macOS memory pressure", () => {
   it.each([
-    ["normal", { status: 0, stdout: "1\n" }, false],
-    ["warn", { status: 0, stdout: "2\n" }, true],
-    ["critical", { status: 0, stdout: "4\n" }, true],
-    ["a failed read", { status: 1, stdout: "" }, false],
-    ["a killed read", { status: null, stdout: "" }, false],
-    ["malformed output", { status: 0, stdout: "high" }, false],
-    ["empty output", { status: 0, stdout: "" }, false],
+    ["normal", { status: 0, stdout: "1\n" }, "normal"],
+    ["warn", { status: 0, stdout: "2\n" }, "pressured"],
+    ["critical", { status: 0, stdout: "4\n" }, "critical"],
+    ["an unknown level", { status: 0, stdout: "0\n" }, undefined],
+    ["a failed read", { status: 1, stdout: "1\n" }, undefined],
+    ["a killed read", { status: null, stdout: "" }, undefined],
+    ["malformed output", { status: 0, stdout: "1 high" }, undefined],
+    ["empty output", { status: 0, stdout: "" }, undefined],
   ] as const)("reads %s", (_label, result, expected) => {
-    expect(darwinMemoryPressured(() => result)).toBe(expected);
+    expect(darwinMemoryPressure(() => result)).toBe(expected);
   });
 
   it("reads one fixed sysctl key by absolute path, without a shell, within a second", () => {

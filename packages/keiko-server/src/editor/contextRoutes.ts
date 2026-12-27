@@ -206,13 +206,20 @@ async function localKnowledgeRetrieveResponse(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openStoreForDeps>["store"],
   input: LocalKnowledgeRetrieveInput,
-  signal: AbortSignal,
+  ctx: RouteContext,
 ): Promise<RouteResult> {
   const scope = buildLocalKnowledgeScope(input.capsuleId, input.capsuleSetId);
   if (scope === undefined) {
     return invalidRequest("Exactly one of capsuleId or capsuleSetId is required.");
   }
-  const outcome = await retrieveEditorLocalKnowledge(deps, store, scope, input.queryText, signal);
+  const outcome = await retrieveEditorLocalKnowledge(
+    deps,
+    store,
+    scope,
+    input.queryText,
+    clientAbortSignal(ctx),
+    ctx.correlationId,
+  );
   if (outcome.kind === "conflict") {
     return outcome.routeResult;
   }
@@ -254,7 +261,7 @@ export async function handleEditorLocalKnowledgeRetrieve(
     };
   }
   try {
-    return await localKnowledgeRetrieveResponse(deps, env.store, input, clientAbortSignal(ctx));
+    return await localKnowledgeRetrieveResponse(deps, env.store, input, ctx);
   } finally {
     env.close();
   }

@@ -362,6 +362,7 @@ export type {
   DesktopChatBootstrapResponse,
   DesktopChatSendResponse,
   ConversationDocumentContextWire,
+  ConversationDocumentDeliveryWire,
   ConversationMemoryActionWire,
   ConversationMemoryContextEntryWire,
   ConversationMemoryContextWire,

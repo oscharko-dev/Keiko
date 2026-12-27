@@ -31,6 +31,7 @@ export interface ModelSpeedView {
 
 interface MeterState {
   readonly key: string;
+  readonly joinedInProgress: boolean;
   readonly trace: ModelSpeedTrace;
   readonly level: ModelSpeedLevel | undefined;
   readonly now: number;
@@ -41,8 +42,8 @@ function viewOf(state: MeterState): ModelSpeedView {
   const rate = trace.smoothedTokensPerSecond;
   return {
     elapsedMs: Math.max(0, now - trace.startedAt),
-    phase: trace.firstTokenAt === undefined ? "waiting" : "streaming",
-    firstTokenMs: timeToFirstTokenMs(trace),
+    phase: state.joinedInProgress || trace.firstTokenAt !== undefined ? "streaming" : "waiting",
+    firstTokenMs: state.joinedInProgress ? undefined : timeToFirstTokenMs(trace),
     tokensPerSecond: rate,
     level: rate === undefined ? undefined : level,
     now,
@@ -83,17 +84,18 @@ function useMeterTicks(
 }
 
 /**
- * Measures one model answer while it is `active`: `chars` is the answer text shown so far (it only
- * grows), and a new `answerKey` starts a new measurement. Inactive, it measures nothing and returns
- * undefined, so the indicator is visible only while the model responds.
+ * Measures each model step from its cumulative provider count or, without those frames, the
+ * displayed text. A positive first provider count proves output even if the zero frame was
+ * coalesced. We missed its start, so we can measure subsequent growth but never the first wait.
  */
 export function useModelSpeed(input: {
   readonly active: boolean;
   readonly answerKey: string | undefined;
   readonly chars: number;
+  readonly providerCount?: boolean;
 }): ModelSpeedView | undefined {
   const thresholds = useModelSpeedThresholds();
-  const { active, answerKey, chars } = input;
+  const { active, answerKey, chars, providerCount } = input;
   const key = active && answerKey !== undefined ? answerKey : undefined;
   const [state, setState] = useState<MeterState | undefined>(undefined);
   const thresholdsRef = useRef(thresholds);
@@ -110,22 +112,27 @@ export function useModelSpeed(input: {
     const now = Date.now();
     // Text already shown when a measurement starts (a step after a tool call) is its baseline.
     const baseline = charsRef.current;
+    const trace = startModelSpeedTrace(now, baseline);
+    const joinedInProgress = providerCount === true && trace.baselineChars > 0;
     setState((current) =>
-      current?.key === key
-        ? current
-        : { key, trace: startModelSpeedTrace(now, baseline), level: undefined, now },
+      current?.key === key ? current : { key, trace, joinedInProgress, level: undefined, now },
     );
-  }, [key]);
+  }, [key, providerCount]);
 
   // The answer grew: note its length.
   useEffect(() => {
     if (key === undefined) return;
     const now = Date.now();
-    setState((current) =>
-      current?.key === key
-        ? { ...current, trace: observeModelText(current.trace, chars, now) }
-        : current,
-    );
+    const bounds = thresholdsRef.current;
+    setState((current) => {
+      if (current?.key !== key) return current;
+      const trace = observeModelText(current.trace, chars, now);
+      if (trace === current.trace) return current;
+      const next = { ...current, trace };
+      // The step can end before the next tick. Capture its first qualifying span immediately,
+      // then keep smoothing on the clock so a burst never gets extra weight.
+      return current.level === undefined ? tickMeter(next, key, now, bounds) : next;
+    });
   }, [key, chars]);
 
   useMeterTicks(key, thresholdsRef, setState);

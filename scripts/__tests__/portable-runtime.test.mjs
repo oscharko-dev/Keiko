@@ -2971,6 +2971,14 @@ describe("validatePortableReleaseSet", () => {
     expect(validatePortableReleaseSet(candidateSet(), expected)).toEqual([]);
   });
 
+  // "Re-run failed jobs": two targets come from earlier attempts of the run that now assembles.
+  it("accepts targets staged in different attempts of the same run", () => {
+    const set = candidateSet();
+    set[1].provenance.buildWorkflowAttempt = 2;
+    set[2].provenance.buildWorkflowAttempt = 3;
+    expect(validatePortableReleaseSet(set, { ...expected, runAttempt: 3 })).toEqual([]);
+  });
+
   function stableLaneSet() {
     return PORTABLE_RELEASE_TARGETS.map((target) => assemblerCandidate(target, true));
   }
@@ -3116,9 +3124,17 @@ describe("validatePortableReleaseSet", () => {
       "buildWorkflowRunId",
     ],
     [
-      "run drift",
+      "a target of an attempt newer than the running one",
       (set) => {
         set[2].provenance.buildWorkflowAttempt = 2;
+        return set;
+      },
+      "buildWorkflowAttempt",
+    ],
+    [
+      "a target without an attempt",
+      (set) => {
+        set[2].provenance.buildWorkflowAttempt = 0;
         return set;
       },
       "buildWorkflowAttempt",
@@ -3510,7 +3526,8 @@ describe("portable runtime package scripts", () => {
     );
     // The resource compiler is resolved to an absolute path from the imported vcvars PATH and
     // spawned directly — never looked up implicitly by a bare `run("rc", ...)` (#3075).
-    expect(source).toContain('windowsToolFromPath(env.PATH, "rc.exe")');
+    expect(source).toContain('windowsMsvcToolFromPath(env.PATH, "rc.exe")');
+    expect(source).toContain("assertWindowsRuntimeResourceCompiler(env, resourceCompiler)");
     expect(source).toContain("windowsLauncherResourceSource()");
   });
 

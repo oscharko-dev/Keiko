@@ -508,6 +508,40 @@ describe("createMessage", () => {
     ).toThrow("Grounded answer retrieval activity is invalid.");
   });
 
+  it("stores a Pod answer when a configured key is a word Keiko itself uses", () => {
+    // A local model server accepts any key, so people enter "local". Only free text may change.
+    const redactString = (text: string): string => redact(text, ["local"]);
+    const subject = createInMemoryUiStore({ redactString });
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "keiko-fixed-values-")));
+    subject.createProject(project);
+    const chat = subject.createChat(project, "t", "example-chat-model");
+    const message = subject.createMessage({
+      chatId: chat.id,
+      role: "assistant",
+      content: "Answer",
+      timestamp: 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    });
+
+    const stored = subject.attachGroundedAnswer(
+      message.id,
+      localKnowledgeAnswer({ assistantMessageId: message.id, content: "Runs on localhost." }),
+    ).groundedAnswer;
+
+    expect(stored).toMatchObject({
+      groundingKind: "local-knowledge",
+      contextPack: { kind: "local-knowledge" },
+      retrievalActivity: { pods: [{ modes: ["local-only", "vector"] }] },
+      content: "Runs on [REDACTED]host.",
+    });
+    subject.close();
+    rmSync(project, { recursive: true, force: true });
+  });
+
   it.each([
     'String token = "fixture-value";\nString quoted = "\\\\";',
     'const password = "fixture-value";\r\nconst quoted = "\\\\";',

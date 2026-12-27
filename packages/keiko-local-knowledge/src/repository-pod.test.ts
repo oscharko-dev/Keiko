@@ -29,14 +29,15 @@ import type {
   OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { DEFAULT_EMBEDDING, freshStore } from "./_support.js";
-import { updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
+import { capsuleCanAnswer } from "./capsule-answerability.js";
+import { getCapsule, updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
 import { documentIdFor } from "./discovery/types.js";
 import {
   listRepositoryChunkLineRanges,
@@ -52,7 +53,7 @@ import {
   refreshRepositoryPod,
   type RepositoryPodIndexingDeps,
 } from "./repository-pod.js";
-import { runLocalKnowledgeRetrieval } from "./retrieval/index.js";
+import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
 import type { KnowledgeStore } from "./store.js";
 import { scriptedAdapter } from "./testing.js";
 
@@ -81,6 +82,22 @@ function countingAdapter(): CountingAdapter {
     },
   });
   return { adapter, calls: () => calls };
+}
+
+// A log sink that resolves once a refresh reports that it waits for another one.
+function waitingRefresh(): { readonly logSink: KnowledgeLogSink; readonly waiting: Promise<void> } {
+  let report = (): void => undefined;
+  const waiting = new Promise<void>((resolve) => {
+    report = resolve;
+  });
+  return {
+    waiting,
+    logSink: {
+      write: (event): void => {
+        if (event.op === "indexing.source.refresh-turn") report();
+      },
+    },
+  };
 }
 
 function writeFixture(): void {
@@ -236,6 +253,87 @@ describe("repository_pod_runs ledger table", () => {
 });
 
 describe("repository pod prune", () => {
+  it.each([
+    [
+      "the run's own id",
+      { correlationId: "caller-refresh" },
+      { runId: "waiting-run" },
+      "waiting-run",
+    ],
+    ["the caller's id", { correlationId: "caller-refresh" }, {}, "caller-refresh"],
+  ] as const)("logs a refresh's wait under %s", async (_name, ids, input, expected) => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    const logged: (string | undefined)[] = [];
+    const logSink: KnowledgeLogSink = {
+      write: (event): void => {
+        if (event.op === "indexing.source.refresh-turn") logged.push(event.correlationId);
+      },
+    };
+
+    await Promise.all([
+      refreshRepositoryPod(deps, { runId: "first-run" }),
+      refreshRepositoryPod({ ...deps, ...ids, logSink }, input),
+    ]);
+
+    expect(logged).toStrictEqual([expected, expected]);
+  });
+
+  it("keeps a file that a newer refresh restored while the older one was still scanning", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await refreshRepositoryPod(deps, { runId: "initial-scan" });
+    const path = join(repositoryRoot, "src", "app.ts");
+    unlinkSync(path);
+    const read = nodeWorkspaceFs.openFileReader;
+    if (read === undefined) throw new Error("Missing file reader");
+    const queued = waitingRefresh();
+    let newer: ReturnType<typeof refreshRepositoryPod> | undefined;
+    const workspaceFs: typeof nodeWorkspaceFs = {
+      ...nodeWorkspaceFs,
+      openFileReader: async (...args): ReturnType<typeof read> => {
+        if (newer === undefined && args[0] === join(repositoryRoot, "src", "service.py")) {
+          writeFileSync(path, "export const current = true;", "utf8");
+          newer = refreshRepositoryPod(
+            { ...deps, logSink: queued.logSink },
+            { runId: "newer-scan" },
+          );
+          // Either the newer refresh runs now, or it says that it waits for this one.
+          await Promise.race([newer, queued.waiting]);
+        }
+        return read(...args);
+      },
+    };
+
+    await refreshRepositoryPod({ ...deps, workspaceFs }, { runId: "older-scan" });
+    const latest = await newer;
+
+    expect(latest?.run.counts.addedFiles).toBe(1);
+    expect(vectorIds("src/app.ts").length).toBeGreaterThan(0);
+    expect(readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).has("src/app.ts")).toBe(
+      true,
+    );
+  });
+
+  it("asks which model questions are asked with while it re-indexes", async () => {
+    createShell();
+    const adapter = countingAdapter();
+    await refreshRepositoryPod(indexingDeps(adapter), { runId: "model-initial" });
+    const searchModel = vi.fn(() => ({ modelId: "another", provider: "p" }));
+    await refreshRepositoryPod(
+      indexingDeps(adapter, {
+        force: true,
+        searchModel,
+        onIndexEvent: () => {
+          const pod = getCapsule(store, CAPSULE_ID);
+          if (pod?.lifecycleState === "indexing") expect(capsuleCanAnswer(store, pod)).toBe(false);
+        },
+      }),
+      { runId: "model-again" },
+    );
+    expect(searchModel).toHaveBeenCalled();
+  });
+
   it("deletes documents for a file that was genuinely removed from disk", async () => {
     createShell();
     const adapter = countingAdapter();
@@ -299,22 +397,24 @@ describe("repository pod prune", () => {
     expect(documentRows().map((row) => row.document_path)).toContain("src/worker.go");
   });
 
-  it("preserves the prior baseline and refuses prune after a malformed document", async () => {
+  // The walk is complete although one file cannot be read as a document. Refusing the prune here kept
+  // the text of every deleted file searchable for as long as the repository held one damaged file.
+  it("removes a deleted file although a damaged document fails, and withholds that one", async () => {
     createShell();
     const adapter = countingAdapter();
-    await refreshRepositoryPod(indexingDeps(adapter), { runId: "malformed-initial" });
-    const prior = [...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).entries()];
+    writeFileSync(join(repositoryRoot, "broken.json"), "{}", "utf8");
+    const trackedPaths = new Set([...TRACKED_PATHS, "broken.json"]);
+    await refreshRepositoryPod(indexingDeps(adapter, { trackedPaths }), {
+      runId: "malformed-initial",
+    });
     writeFileSync(join(repositoryRoot, "broken.json"), "{", "utf8");
     writeFileSync(join(repositoryRoot, "src", "app.ts"), "export const changed = true;\n", "utf8");
     unlinkSync(join(repositoryRoot, "src", "worker.go"));
     const events: import("./indexing/index.js").IndexingEvent[] = [];
 
-    const incomplete = await refreshRepositoryPod(
-      indexingDeps(adapter, {
-        trackedPaths: new Set([...TRACKED_PATHS, "broken.json"]),
-        onIndexEvent: (event) => events.push(event),
-      }),
-      { runId: "malformed-incomplete" },
+    const refreshed = await refreshRepositoryPod(
+      indexingDeps(adapter, { trackedPaths, onIndexEvent: (event) => events.push(event) }),
+      { runId: "malformed-refresh" },
     );
 
     expect(
@@ -324,12 +424,17 @@ describe("repository pod prune", () => {
           event.error.code === "DISCOVERY_FAILED:MALFORMED_INPUT",
       ),
     ).toBe(true);
-    expect(incomplete.run.applied).toBe(false);
-    expect(incomplete.run.counts.removedFiles).toBe(0);
-    expect([...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).entries()]).toEqual(
-      prior,
-    );
-    expect(documentRows().map((row) => row.document_path)).toContain("src/worker.go");
+    expect(refreshed.run).toMatchObject({
+      applied: true,
+      outcome: "partial",
+      counts: { removedFiles: 1, changedFiles: 1 },
+    });
+    const baseline = [...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).keys()];
+    expect(baseline).not.toContain("broken.json");
+    expect(baseline).not.toContain("src/worker.go");
+    const documents = documentRows().map((row) => row.document_path);
+    expect(documents).toContain("broken.json");
+    expect(documents).not.toContain("src/worker.go");
   });
 });
 

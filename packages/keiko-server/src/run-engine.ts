@@ -342,13 +342,14 @@ export function probeNetworkIsolationSafely(cwd: string, runId?: string): boolea
 function workflowVerificationDeps(
   root: string,
   runId: string | undefined,
+  signal?: AbortSignal,
 ): {
   readonly verificationEnforcedNetworkAvailable: boolean;
   readonly verificationStepScope: ReturnType<typeof workflowVerificationStepScope>;
 } {
   return {
     verificationEnforcedNetworkAvailable: probeNetworkIsolationSafely(root, runId),
-    verificationStepScope: workflowVerificationStepScope(runId),
+    verificationStepScope: workflowVerificationStepScope(runId, signal),
   };
 }
 
@@ -388,7 +389,7 @@ function dispatchWorkflow(ctx: EngineContext, sink: QueueEventSink, runId: strin
   const commonDeps = {
     model: ports.model,
     ...(ports.spawn === undefined ? {} : { spawn: ports.spawn }),
-    ...workflowVerificationDeps(workspaceRoot(ctx.request), runId),
+    ...workflowVerificationDeps(workspaceRoot(ctx.request), runId, controller.signal),
     sink,
     signal: controller.signal,
     idSource: (): string => runId,
@@ -468,14 +469,14 @@ function dispatchExplain(
 }
 
 // Maps a VerificationStatus to the BFF RunStatus. Verify has no "appliable" snapshot — the gates
-// either pass, fail/deny (terminal), are skipped as a whole, or are cancelled. `passed` and
-// `skipped` → completed: a report whose every step was skipped is an honest verdict the run
-// reached, not a run that broke (KEIKO-0848; the `run:completed` event still carries
-// `overall=skipped`, and the verified-commit path refuses it as `verification-missing`).
-// `cancelled` → cancelled; every other terminal status (failed/denied/timed-out/
-// resource-exceeded) is surfaced as `failed` so the registry stays in a known terminal state.
-function verifyStatusToRun(status: VerificationReport["overallStatus"]): TerminalStatus {
-  if (status === "passed" || status === "skipped") {
+// either pass, fail, are skipped or denied without running, or are cancelled. `passed`, `skipped`
+// and `denied` → completed: a report in which a check did not run is an honest verdict the run
+// reached, not a run that broke (KEIKO-0848, ADR-0137; the `run:completed` event still carries
+// `overall=skipped` or `overall=denied`, and the verified-commit path refuses both).
+// `cancelled` → cancelled; every other terminal status (failed/timed-out/resource-exceeded) is
+// surfaced as `failed` so the registry stays in a known terminal state.
+export function verifyStatusToRun(status: VerificationReport["overallStatus"]): TerminalStatus {
+  if (status === "passed" || status === "skipped" || status === "denied") {
     return "completed";
   }
   if (status === "cancelled") {

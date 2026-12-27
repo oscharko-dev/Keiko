@@ -28,7 +28,7 @@ describe("the revert state read through the real browser validator", () => {
     );
 
     expect(read.revert?.unsettled).toBe(true);
-    expect(screen.getByRole("alert")).toHaveTextContent("Undo is unsettled");
+    expect(screen.getByRole("alert")).toHaveTextContent("The undo is not finished");
   });
 
   it("accepts an incomplete-index state", async () => {

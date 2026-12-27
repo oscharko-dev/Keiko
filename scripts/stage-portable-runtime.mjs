@@ -45,7 +45,8 @@ import {
   writeZipArchiveFromDirectory,
 } from "./lib/zip-archive.mjs";
 import {
-  resolveWindowsMsvcEnv as resolveWindowsMsvcEnvironment,
+  assertWindowsRuntimeResourceCompiler,
+  resolveWindowsRuntimeMsvcEnv,
   windowsToolFromPath as windowsMsvcToolFromPath,
 } from "./lib/windows-msvc.mjs";
 import {
@@ -74,6 +75,7 @@ import {
 } from "./lib/portable-step-node.mjs";
 import { withCyclonedxSerialNumber } from "./lib/cyclonedx-serial-number.mjs";
 import { sha256 } from "./lib/digest.mjs";
+import { MACOS_MINIMUM_VERSION_FLAG } from "./build-secure-workspace-read.mjs";
 import { NPM_PACK_STDIO_MAX_BUFFER } from "./package-surface-pack.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { parseStableVersion } from "./lib/stable-version.mjs";
@@ -2207,18 +2209,25 @@ function macCompilerArch(target) {
   return target.nodeArchitecture === "arm64" ? "arm64" : "x86_64";
 }
 
-function compileMacLauncher(target, destination) {
-  run("cc", [
+export function macLauncherCompileArgs(target, destination) {
+  return [
     "-Os",
     "-Wall",
     "-Wextra",
+    // An API newer than the deployment target must stop the build, not fail on an older macOS.
+    "-Werror=unguarded-availability-new",
+    MACOS_MINIMUM_VERSION_FLAG,
     "-arch",
     macCompilerArch(target),
     `-D${nativeLauncherTargetDefine(target)}`,
     nativeLauncherSource(),
     "-o",
     destination,
-  ]);
+  ];
+}
+
+function compileMacLauncher(target, destination) {
+  run("cc", macLauncherCompileArgs(target, destination));
 }
 
 function compileLinuxLauncher(target, destination) {
@@ -2236,12 +2245,14 @@ function compileLinuxLauncher(target, destination) {
   ]);
 }
 
-// MSVC toolchain resolution lives in scripts/lib/windows-msvc.mjs — the ONE home shared with
-// the secure-workspace-read, runtime-supervisor, and runtime-attestation builders (#3084).
-// These wrappers keep this script's fail-closed exit semantics and its public surface.
-export function resolveWindowsMsvcEnv(baseEnv = process.env) {
+// The launcher uses the same admitted toolchain as the runtime helpers. Keep staging's
+// bounded diagnostic and exit behavior when the toolchain is unavailable.
+function resolveLauncherToolchain() {
   try {
-    return resolveWindowsMsvcEnvironment(baseEnv);
+    const env = resolveWindowsRuntimeMsvcEnv();
+    const resourceCompiler = windowsMsvcToolFromPath(env.PATH, "rc.exe");
+    assertWindowsRuntimeResourceCompiler(env, resourceCompiler);
+    return { env, resourceCompiler };
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -2257,18 +2268,16 @@ function windowsToolFromPath(envPath, tool) {
 
 function compileWindowsLauncher(target, destination, generationId) {
   requireWindowsLauncherIconSource();
-  const env = resolveWindowsMsvcEnv();
+  const { env, resourceCompiler } = resolveLauncherToolchain();
   const tempRoot = mkdtempSync(join(tmpdir(), "keiko-windows-launcher-resource-"));
   try {
     const resourcePath = join(tempRoot, "keiko-portable-launcher.res");
     // /Fo keeps the intermediate object out of the checkout (same fix as compileSetupBootstrap in
     // build-windows-portable-setup.mjs, review 3887051433).
     const objectPath = join(tempRoot, "keiko-portable-launcher.obj");
-    run(
-      windowsToolFromPath(env.PATH, "rc.exe"),
-      ["/nologo", `/fo${resourcePath}`, windowsLauncherResourceSource()],
-      { env },
-    );
+    run(resourceCompiler, ["/nologo", `/fo${resourcePath}`, windowsLauncherResourceSource()], {
+      env,
+    });
     run(
       windowsToolFromPath(env.PATH, "cl.exe"),
       [

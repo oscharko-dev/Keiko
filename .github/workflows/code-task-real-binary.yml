@@ -2,7 +2,9 @@ name: Code task real binary
 
 on:
   schedule:
-    - cron: "30 5 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "7 15 * * *"
   workflow_dispatch: {}
   workflow_call: {}
 
@@ -12,7 +14,7 @@ permissions:
 jobs:
   milestone-1-real-binary:
     name: Milestone 1 real OpenCode (macOS)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

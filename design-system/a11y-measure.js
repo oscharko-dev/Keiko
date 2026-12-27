@@ -55,7 +55,7 @@
     return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
   }
   function ratio(fg, bg) {
-    if (fg === null || bg === null) return NaN;
+    if (fg === null || bg === null) return Number.NaN;
     var a = lum(fg),
       b = lum(bg),
       hi = Math.max(a, b),
@@ -79,7 +79,7 @@
     // colour. That's still distinguishable from an unresolved var() because in that case
     // the expression itself carries the triple. Normalize whitespace before checking.
     var stripped = String(expr).replace(/\s+/gu, "");
-    return computedColor === UNRESOLVED_SENTINEL && stripped.indexOf("rgb(1,2,3)") === -1;
+    return computedColor === UNRESOLVED_SENTINEL && !stripped.includes("rgb(1,2,3)");
   }
 
   function getProbe() {
@@ -104,20 +104,19 @@
 
   var MODES = ["dark", "light", "darkHC", "lightHC"];
   function setMode(m) {
-    if (m === "light" || m === "lightHC") root.setAttribute("data-theme", "light");
-    else root.setAttribute("data-theme", "dark");
+    root.dataset.theme = m === "light" || m === "lightHC" ? "light" : "dark";
     // The user's Auto preference still applies outside this synchronous read.
     // An OS preference for more contrast must not mask failures in normal modes.
-    root.setAttribute("data-hc", m === "darkHC" || m === "lightHC" ? "more" : "audit-normal");
+    root.dataset.hc = m === "darkHC" || m === "lightHC" ? "more" : "audit-normal";
   }
   function snapshot() {
-    return [root.getAttribute("data-theme"), root.getAttribute("data-hc")];
+    return [root.dataset.theme, root.dataset.hc];
   }
   function restore(s) {
-    if (s[0] === null) root.removeAttribute("data-theme");
-    else root.setAttribute("data-theme", s[0]);
-    if (s[1] === null) root.removeAttribute("data-hc");
-    else root.setAttribute("data-hc", s[1]);
+    if (s[0] === undefined) delete root.dataset.theme;
+    else root.dataset.theme = s[0];
+    if (s[1] === undefined) delete root.dataset.hc;
+    else root.dataset.hc = s[1];
   }
 
   // Resolve a CSS colour expression to RGBA in whatever mode is currently set on root.
@@ -151,7 +150,7 @@
     var base = read(check.base || "var(--card)");
     if (fg === null || background === null || base === null) {
       out.unresolved = true;
-      out.ratios[mode] = NaN;
+      out.ratios[mode] = Number.NaN;
       return;
     }
     var bg = background[3] < 1 ? over(background, base) : background;
@@ -182,7 +181,7 @@
     }
     results.forEach(function (out, index) {
       var minimum = checks[index].min;
-      if (out.unresolved) out.min = NaN;
+      if (out.unresolved) out.min = Number.NaN;
       out.pass = out.min >= minimum;
       out.aaa = out.min >= (minimum >= 4.5 ? 7 : 4.5);
     });

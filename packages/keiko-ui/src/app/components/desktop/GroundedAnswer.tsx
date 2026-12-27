@@ -63,6 +63,7 @@ import {
   groundedReindexOverflow,
 } from "./grounded-retrieval-i18n";
 import { Button } from "./widgets/shared/Button";
+import { PodKeywordOnlyNotice } from "./PodKeywordOnlyNotice";
 import {
   ConnectedEvidenceInspection,
   ConnectedRetrievalNotice,
@@ -2072,6 +2073,7 @@ export function GroundedAnswer({
       <div className="grounded-answer">
         <GroundedAnswerWarnings answer={answer} />
         <KnowledgePodReindexNotice answer={answer} />
+        <PodKeywordOnlyNotice activity={answer.retrievalActivity} />
         <GroundedEvidenceDisclosure
           title={t("grounded.title.knowledge")}
           summary={knowledgeEvidenceSummary(citations, contextPack, t)}
@@ -2095,6 +2097,7 @@ export function GroundedAnswer({
       <div className="grounded-answer">
         <GroundedAnswerWarnings answer={answer} />
         <KnowledgePodReindexNotice answer={answer} />
+        <PodKeywordOnlyNotice activity={answer.retrievalActivity} />
         <ConnectedRetrievalNotice contextPack={answer.contextPack.folder} />
         <GroundedEvidenceDisclosure
           reportInspection

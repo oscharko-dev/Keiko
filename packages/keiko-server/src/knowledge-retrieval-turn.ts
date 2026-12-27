@@ -1,5 +1,5 @@
-// The follow-up search state of one Chat turn or one Coding run (#4799). A leaf module: the turn
-// owners import it without loading the retrieval view and its server dependencies.
+// The follow-up search state of one Chat turn, or of one message of a Coding run (#4799). A leaf
+// module: the turn owners import it without loading the retrieval view and its server dependencies.
 
 import type { RetrievalReference } from "@oscharko-dev/keiko-contracts";
 import type { KnowledgeEmbeddingEpoch } from "./knowledge-embedding-epoch.js";
@@ -18,6 +18,10 @@ export interface KnowledgeRetrievalTurn {
   /** Searches admitted and still running; they count against the budget until they settle. */
   inFlight: number;
   emptyStreak: number;
+  /** A Coding run's message, which can be a task of hours; false for a Chat turn. */
+  readonly longTask: boolean;
+  /** The window of the model that reads the passages, where the turn's owner knows it. */
+  modelWindowTokens: number | undefined;
   embeddingEpoch: KnowledgeEmbeddingEpoch | undefined;
   readonly seen: Set<string>;
   /**
@@ -42,11 +46,15 @@ export interface DeliveredPassage {
   readonly excerpt: string;
 }
 
-export function createKnowledgeRetrievalTurn(): KnowledgeRetrievalTurn {
+export function createKnowledgeRetrievalTurn(
+  owner: "chat" | "run" = "chat",
+): KnowledgeRetrievalTurn {
   return {
     searches: 0,
     inFlight: 0,
     emptyStreak: 0,
+    longTask: owner === "run",
+    modelWindowTokens: undefined,
     embeddingEpoch: undefined,
     seen: new Set(),
     citationBase: undefined,

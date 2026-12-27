@@ -119,6 +119,10 @@ function fixture(
 }
 
 beforeEach(() => {
+  // Counted calls and one-time answers belong to one test. Without this, a test that counts Git
+  // starts passes or fails by the order in which the file runs.
+  vi.mocked(execFile).mockReset();
+  vi.mocked(execFileSync).mockReset();
   lifecycleEvidence = [];
   root = realpathSync(mkdtempSync(join(tmpdir(), "keiko local checkout-")));
   db = new DatabaseSync(":memory:");

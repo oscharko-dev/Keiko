@@ -4,6 +4,7 @@ import type {
   WorkspaceRootDescriptor,
   WorkspaceRootRef,
 } from "@oscharko-dev/keiko-contracts";
+import { markAppSessionChanged } from "./app-session-state";
 import {
   fetchWorkspaceManifestAccess,
   fetchWorkspaceManifests,
@@ -21,6 +22,7 @@ const sharedRepair = vi.hoisted(() =>
 );
 
 vi.mock("./coding-app-session-client", () => ({
+  notifyCodingAppSessionActiveSince: vi.fn(),
   codingAppSessionPairingSettled: pairingSettled,
   ensureLocalCodingAppSession: ensureLocalSession,
   notifyCodingAppSessionEstablished: notifySessionChanged,
@@ -54,6 +56,8 @@ function manifest(revision = 1): WorkspaceManifest {
 }
 
 afterEach(() => {
+  // The next test starts in a window whose session was not refused.
+  markAppSessionChanged();
   ensureLocalSession.mockReset();
   ensureLocalSession.mockResolvedValue(false);
   notifySessionChanged.mockReset();

@@ -13,7 +13,7 @@ import {
 // WCAG: role="status" aria-live="polite" for loading/error regions, aria-expanded on the evidence
 // disclosure, focus-visible rings on action links.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
 import Link from "next/link";
 import type { MemoryWindowRecord as MemoryRecord } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -335,7 +335,8 @@ export function MemoryDetail({
   const shownRecordRef = useRef<MemoryRecord | null>(null);
   // The current reader, for a write result that a newer invalidation superseded.
   const loadRef = useRef<(change?: "updated" | "edited") => Promise<void>>(() => Promise.resolve());
-  useEffect(() => {
+  // Set with the commit: a change that arrives as soon as the record is shown must already see it.
+  useLayoutEffect(() => {
     shownRecordRef.current = record;
   }, [record]);
   const savedSuccessor = useRef<string | undefined>(undefined);

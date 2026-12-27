@@ -312,6 +312,9 @@ class AppSessionStreamWriter implements SessionStreamWriter {
     replaced: CodingAppSessionChannelSnapshot,
     newest: CodingAppSessionChannelSnapshot,
   ): CodingAppSessionChannelSnapshot {
+    // A speed sample is expendable. It never replaces pending content or a terminal frame.
+    if (newest.content?.kind === "model-progress" && replaced.content?.kind !== "model-progress")
+      return replaced;
     const result = carryReplacedTextDeltas(replaced, newest);
     this.carriedTextDeltaCount += result.carried;
     if (result.fellBack) this.carryFallbackCount += 1;

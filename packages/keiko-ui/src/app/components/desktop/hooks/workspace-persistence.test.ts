@@ -1,6 +1,17 @@
 import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
+import * as diagnostics from "@/lib/client-diagnostics";
+import { createHash } from "node:crypto";
+import {
+  FOLDER_WORKSPACE_ID_PREFIX,
+  LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
+  TASK_WORKSPACE_ID_DIGEST_LENGTH,
+  TASK_WORKSPACE_ID_PREFIX,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
+import type { PendingTaskPlace } from "./pendingTaskPlace";
+import { secureRandomId } from "@/lib/secure-random";
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { ConnectorPickerWidget } from "../widgets/cards/ConnectorPickerWidget";
@@ -23,6 +34,7 @@ import { isSecretShapedString } from "./isSecretShapedString";
 import { chatReferenceFingerprint } from "../widgets/chatReferenceFingerprint";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { allocatedCodingWindow } from "./codingWorkbenchSlots";
+import { workPlacesOf, workPlacesPatch } from "../widgets/coding-workbench/workbenchWorkPlace";
 
 // These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
@@ -352,6 +364,111 @@ describe("workspace-persistence", () => {
     }
   });
 
+  // Every way a window can stand when New task asks for a worktree, with the ids made the way the
+  // product makes them. The hold must survive each of them, or a reload frees Start.
+  const digest = (seed: string): string => createHash("sha256").update(seed).digest("hex");
+  const workspaceIds = [
+    `${TASK_WORKSPACE_ID_PREFIX}${digest("worktree").slice(0, TASK_WORKSPACE_ID_DIGEST_LENGTH)}`,
+    `${LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX}${digest("local")}`,
+    `${FOLDER_WORKSPACE_ID_PREFIX}${digest("folder")}`,
+  ];
+  const heldAgainst = (previous: string): Required<PendingTaskPlace> => ({
+    request: {
+      root: "/repos/a",
+      baseBranch: "main",
+      taskId: `coding-${secureRandomId("task")}`,
+    },
+    previous,
+    correlationId: newClientCorrelationId(),
+  });
+  const kept = (value: unknown): unknown =>
+    sanitizePersistedWindows([
+      win({ id: "coding-1", type: "coding", cfg: { pendingTaskPlace: value as string } }),
+    ])[0]?.cfg.pendingTaskPlace;
+
+  it.each(workspaceIds)("retains a held worktree asked for from %s (N153)", (previous) => {
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    for (const withUuid of [true, false]) {
+      if (!withUuid)
+        vi.stubGlobal("crypto", {
+          getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+        });
+      const held = JSON.stringify(heldAgainst(previous));
+      const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+      expect(kept(held)).toBe(held);
+      expect(report).not.toHaveBeenCalled();
+      report.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains a held worktree whose random id reads like a card number (N153)", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const digits = JSON.stringify({
+      ...held,
+      request: { ...held.request, taskId: "coding-19711960-5630-4842-ae64-85824ef5b354" },
+    });
+    expect(kept(digits)).toBe(digits);
+  });
+
+  it("keeps the hold without its retry when the layout refuses a part of the request", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    for (const request of [
+      { ...held.request, root: "relative/path" },
+      { ...held.request, baseBranch: "-main" },
+      { ...held.request, taskId: "a b" },
+    ]) {
+      const correlationId = newClientCorrelationId();
+      const entry = JSON.stringify({ ...held, request, correlationId });
+      report.mockClear();
+      for (let save = 0; save < 3; save += 1) {
+        expect(kept(entry)).toBe(JSON.stringify({ previous: held.previous, correlationId }));
+      }
+      expect(report.mock.calls).toEqual([
+        ["[keiko] coding task held workspace saved without retry", { correlationId }],
+      ]);
+      // The saved form survives the next reload as it is, and there is nothing more to say.
+      // A fresh id, as after a real reload: nothing has been said about this hold yet.
+      const stripped = JSON.stringify({
+        previous: held.previous,
+        correlationId: newClientCorrelationId(),
+      });
+      report.mockClear();
+      expect(kept(stripped)).toBe(stripped);
+      expect(report).not.toHaveBeenCalled();
+    }
+    report.mockRestore();
+  });
+
+  it("drops a held entry that is not whole, and says so (N153)", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const quiet = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    expect(kept(undefined)).toBeUndefined();
+    expect(quiet).not.toHaveBeenCalled();
+    quiet.mockRestore();
+    for (const damaged of [
+      "{",
+      "null",
+      "[]",
+      42,
+      JSON.stringify({ ...held, previous: "" }),
+      JSON.stringify({ ...held, previous: "ws a" }),
+      JSON.stringify({ ...held, correlationId: "a b" }),
+      JSON.stringify({ ...held, correlationId: "a_b" }),
+      JSON.stringify({ ...held, request: { root: "/repos/a", baseBranch: "main" } }),
+    ]) {
+      const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+      expect(kept(damaged)).toBeUndefined();
+      expect(report.mock.calls.map(([note]) => note)).toEqual([
+        "[keiko] coding task held workspace entry unreadable",
+      ]);
+      report.mockRestore();
+    }
+  });
+
   // U-3: the marker of a repository a run pinned survives a reload; a layout saved before it existed
   // still loads, and only `true` is kept.
   it("retains the pinned-repository marker and still loads layouts without it", () => {
@@ -381,6 +498,12 @@ describe("workspace-persistence", () => {
       targetBranch: "feature/x",
       targetBranchRoot: "/repos/selected",
       executionLocation: "worktree",
+      executionLocationRoot: "/repos/selected",
+      // Without it a window whose worktree is gone would open its own checkout after a reload.
+      followedWorktreeRoots: ["/repos/selected", "/repos/other"],
+      localWorkRoots: ["/repos/place"],
+      openWorkRoots: ["/repos/asked"],
+      workPlacesRecorded: true,
     };
     const [retained] = sanitizePersistedWindows([
       win({
@@ -397,7 +520,14 @@ describe("workspace-persistence", () => {
       42,
     ]) {
       const [dropped] = sanitizePersistedWindows([
-        { ...win({ id: "coding-1", type: "coding" }), cfg: { repositoryPath } },
+        {
+          ...win({ id: "coding-1", type: "coding" }),
+          cfg: {
+            repositoryPath,
+            executionLocationRoot: repositoryPath,
+            followedWorktreeRoots: [repositoryPath],
+          },
+        },
       ]);
       expect(dropped?.cfg).toEqual({});
     }
@@ -407,6 +537,40 @@ describe("workspace-persistence", () => {
       ]);
       expect(rejected?.cfg).toEqual({});
     }
+  });
+
+  // Empty means "no worktree"; a list that lost an entry must not say the same.
+  it("retains an empty list of followed worktrees", () => {
+    const [retained] = sanitizePersistedWindows([
+      win({ id: "coding-1", type: "coding", cfg: { followedWorktreeRoots: [] } }),
+    ]);
+    expect(retained?.cfg).toEqual({ followedWorktreeRoots: [] });
+    const [damaged] = sanitizePersistedWindows([
+      win({
+        id: "coding-1",
+        type: "coding",
+        cfg: { workPlacesRecorded: true, followedWorktreeRoots: ["/repos/a", "/repos/.env"] },
+      }),
+    ]);
+    expect(damaged?.cfg).toEqual({ workPlacesRecorded: true });
+  });
+
+  // A field the record writes and the layout drops would answer the next start's question by itself.
+  it("brings the whole record of where a window worked through a reload", () => {
+    const record = {
+      complete: true,
+      worktreeRoots: ["/repos/a"],
+      localRoots: ["/repos/b"],
+      openRoots: ["/repos/c"],
+    };
+    const reloaded = (cfg: AppWindow["cfg"]): AppWindow["cfg"] =>
+      sanitizePersistedWindows([win({ id: "coding-1", type: "coding", cfg })])[0]?.cfg ?? {};
+    expect(workPlacesOf(reloaded(workPlacesPatch(record)))).toEqual(record);
+    const damaged = { ...record, openRoots: ["/repos/c", "/repos/.env"] };
+    expect(workPlacesOf(reloaded(workPlacesPatch(damaged)))).toMatchObject({
+      complete: false,
+      openRoots: [],
+    });
   });
 
   it("retains only the closed Coding Workbench Git binding marker", () => {
@@ -581,7 +745,7 @@ describe("workspace-persistence", () => {
 
   it("drops transient windows and preserves PDF preview as a safe shell only", () => {
     const persisted = sanitizePersistedWindows([
-      win({ id: "browser-1", type: "browser", cfg: { url: "https://example.test" } }),
+      win({ id: "browser-1", type: "debug", cfg: { url: "https://example.test" } }),
       win({
         id: "pdf-preview-1",
         type: "pdfCitationPreview",
@@ -598,7 +762,7 @@ describe("workspace-persistence", () => {
           pdfBytes: "JVBERi0xLjQK",
         },
       }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
 
     expect(persisted.map((entry) => entry.id)).toEqual(["pdf-preview-1", "review-1"]);
@@ -620,7 +784,7 @@ describe("workspace-persistence", () => {
     const persisted = sanitizePersistedWindows([
       win({
         id: "review-1",
-        type: "review",
+        type: "agents",
         cfg: {
           runId: "run-123",
           rawEvidence: '{"secret":"must-not-persist"}',
@@ -688,7 +852,7 @@ describe("workspace-persistence", () => {
         },
       }),
       win({ id: "editor-2", type: "editor", cfg: { file: "./.env.example" } }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-2026-06-07-001" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-2026-06-07-001" } }),
     ]);
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
@@ -1069,7 +1233,7 @@ describe("workspace-persistence", () => {
     // outside every allowed ASCII range and be rejected, exactly as the pre-rename
     // charCodeAt(0) comparison did.
     const persisted = sanitizePersistedWindows([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-😀-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-😀-123" } }),
       win({
         id: "figma-json-1",
         type: "figmaJson",
@@ -1077,7 +1241,7 @@ describe("workspace-persistence", () => {
       }),
     ]);
 
-    expect(persisted.find((entry) => entry.id === "review-1")?.cfg).toEqual({});
+    expect(persisted.find((entry) => entry.id === "review-1")).toBeUndefined();
     expect(persisted.find((entry) => entry.id === "figma-json-1")?.cfg).toEqual({
       snapshotRunId: "fs-abc-123",
     });
@@ -1177,16 +1341,14 @@ describe("workspace-persistence", () => {
         type: "editor",
         cfg: { file: "./.env", openFiles: ["./.env", "src/app.ts"] },
       }),
-      win({ id: "review-1", type: "review", cfg: { runId: gitHubToken } }),
-      win({ id: "review-2", type: "review", cfg: { runId: slackToken, rawEvidence: openAiKey } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: gitHubToken } }),
+      win({ id: "review-2", type: "agents", cfg: { runId: slackToken, rawEvidence: openAiKey } }),
     ]);
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
       ["chat-1", { title: "[REDACTED]" }],
       ["files-1", {}],
       ["editor-1", { openFiles: ["src/app.ts"] }],
-      ["review-1", {}],
-      ["review-2", {}],
     ]);
     expect(JSON.stringify(persisted)).not.toContain(openAiKey);
     expect(JSON.stringify(persisted)).not.toContain(gitHubToken);
@@ -1225,7 +1387,7 @@ describe("workspace-persistence", () => {
             descriptionSnapshotDigest: digest,
           },
         }),
-        win({ id: "review-1", type: "review", cfg: { runId: id } }),
+        win({ id: "review-1", type: "agents", cfg: { runId: id } }),
         win({ id: "qi-run-1", type: "qiRun", cfg: { runId: id } }),
         win({ id: "figma-1", type: "figma", cfg: { snapshotRunId: `fs-${id}` } }),
       ],
@@ -1243,7 +1405,6 @@ describe("workspace-persistence", () => {
           descriptionSnapshotDigest: digest,
         },
       ],
-      ["review-1", {}],
       ["qi-run-1", {}],
       ["figma-1", {}],
     ]);
@@ -1342,14 +1503,14 @@ describe("workspace-persistence", () => {
   // straight in and have it persist verbatim, unredacted — even though isSecretShapedString
   // correctly flags it. The prior regression test only covered an invalid-v4 lookalike, which never
   // reached the exemption branch at all and so proved nothing about this path.
-  it("never persists a v4-shaped PAN lookalike typed into the editable review.runId field", () => {
+  it("never persists a v4-shaped PAN lookalike typed into a persisted agent run reference", () => {
     const typedByUser = "deadbeef-cafe-4abe-8853-813867352087";
     expect(isSecretShapedString(typedByUser)).toBe(true);
     const persisted = sanitizePersistedWindows([
-      win({ id: "review-1", type: "review", cfg: { runId: typedByUser } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: typedByUser } }),
     ]);
 
-    expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([["review-1", {}]]);
+    expect(persisted).toEqual([]);
     expect(JSON.stringify(persisted)).not.toContain(typedByUser);
   });
 
@@ -1357,12 +1518,11 @@ describe("workspace-persistence", () => {
     const pan = "4111 1111 1111 1111";
     const persisted = sanitizePersistedWindows([
       win({ id: "chat-1", type: "chat", cfg: { chatId: pan, title: pan } }),
-      win({ id: "review-1", type: "review", cfg: { runId: "4111-1111-1111-1111" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "4111-1111-1111-1111" } }),
     ]);
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
       ["chat-1", { chatId: "[REDACTED]", title: "[REDACTED]" }],
-      ["review-1", {}],
     ]);
   });
 
@@ -1375,7 +1535,7 @@ describe("workspace-persistence", () => {
     const { wins: persisted } = sanitizePersistedWorkspace(
       [
         win({ id: "chat-1", type: "chat", cfg: { chatId: lookalike, title: lookalike } }),
-        win({ id: "review-1", type: "review", cfg: { runId: lookalike } }),
+        win({ id: "review-1", type: "agents", cfg: { runId: lookalike } }),
         win({ id: "figma-1", type: "figma", cfg: { snapshotRunId: lookalike } }),
       ],
       [],
@@ -1383,7 +1543,6 @@ describe("workspace-persistence", () => {
 
     expect(persisted.map((entry) => [entry.id, entry.cfg])).toEqual([
       ["chat-1", { chatId: "[REDACTED]", title: "[REDACTED]" }],
-      ["review-1", {}],
       ["figma-1", {}],
     ]);
     expect(JSON.stringify(persisted)).not.toContain("4111-111111111111");
@@ -1399,25 +1558,25 @@ describe("workspace-persistence", () => {
   it("scrubs secret-shaped config values during browser-local restore", () => {
     const raw = JSON.stringify([
       win({ id: "files-1", type: "files", cfg: { root: `token=${"t".repeat(20)}` } }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
 
     expect(parsePersistedWindows(raw)).toEqual([
       win({ id: "files-1", type: "files", cfg: {} }),
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
   });
 
   it("rejects malformed or unsupported persisted window records on restore", () => {
     const raw = JSON.stringify([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
-      { id: "browser-1", type: "browser", x: 1, y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
+      { id: "browser-1", type: "debug", x: 1, y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
       { id: "bad-1", type: "not-a-window-type", x: 1, y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
-      { id: "bad-2", type: "review", x: "oops", y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
+      { id: "bad-2", type: "agents", x: "oops", y: 2, w: 3, h: 4, z: 5, cfg: {}, max: false },
     ]);
 
     expect(parsePersistedWindows(raw)).toEqual([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
     ]);
   });
 
@@ -1435,8 +1594,8 @@ describe("workspace-persistence", () => {
 
   it("drops stale persisted connections whose endpoints were removed by boundary enforcement", () => {
     const wins = sanitizePersistedWindows([
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
-      win({ id: "browser-1", type: "browser", cfg: { url: "https://example.test" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
+      win({ id: "browser-1", type: "debug", cfg: { url: "https://example.test" } }),
     ]);
     const conns: Connection[] = [
       { id: "c-1", a: "review-1", b: "browser-1" },
@@ -1450,7 +1609,7 @@ describe("workspace-persistence", () => {
 
   it("restores only connections that still point at supported persisted windows", () => {
     const wins = [
-      win({ id: "review-1", type: "review", cfg: { runId: "run-123" } }),
+      win({ id: "review-1", type: "agents", cfg: { runId: "run-123" } }),
       win({ id: "files-1", type: "files", cfg: { root: "/repo" } }),
     ];
     const raw = JSON.stringify([
@@ -2018,5 +2177,114 @@ describe("parallel Coding Workbench windows (owner decision 2026-12-12)", () => 
     const hostile = win({ id: "coding-slot-1", type: "coding", cfg: { workbenchSlot: 42 } });
     const [restored] = sanitizePersistedWindows([hostile]);
     expect(restored?.cfg["workbenchSlot"]).toBeUndefined();
+  });
+});
+
+// A folder path, root or branch is an address. A 13 to 19 digit number in it that passes the card
+// check digit is not a card: replaced by the placeholder, the window lost its chat after a restart.
+describe("saved addresses with a card-shaped number", () => {
+  const folder = "/Users/kim/work/order-1798092053840";
+  const card = "4111111111111111";
+  const cfgOf = (type: AppWindow["type"], cfg: AppWindow["cfg"]): AppWindow["cfg"] | undefined =>
+    sanitizePersistedWindows([win({ id: `${type}-1`, type, cfg })])[0]?.cfg;
+
+  it.each([folder, `C:\\work\\${card}\\app`])("keeps a chat's project path %s", (projectPath) => {
+    expect(cfgOf("chat", { chatId: "chat-1", projectPath })).toMatchObject({ projectPath });
+  });
+
+  it("keeps the folders of the files window and the workbench", () => {
+    expect(cfgOf("files", { root: folder, resolvedRoot: folder })).toMatchObject({
+      root: folder,
+      resolvedRoot: folder,
+    });
+    expect(
+      cfgOf("coding", { repositoryPath: folder, targetBranch: "fix/1798092053840" }),
+    ).toMatchObject({ repositoryPath: folder, targetBranch: "fix/1798092053840" });
+  });
+
+  it("keeps a head branch, an editor file and the files of a saved layout", () => {
+    const branch = "fix/1798092053840";
+    expect(cfgOf("governedPullRequest", { headBranchName: branch })).toEqual({
+      headBranchName: branch,
+    });
+    expect(cfgOf("editor", { file: `orders/${card}.ts` })).toEqual({ file: `orders/${card}.ts` });
+    const file = `orders/${card}.ts`;
+    const layoutJson = JSON.stringify({
+      version: 1,
+      panes: [{ id: "pane-1", file, openFiles: [file] }],
+    });
+    expect(cfgOf("editor", { layoutJson })?.["layoutJson"]).toContain(file);
+  });
+
+  it("keeps the folder a saved editor layout is rooted in", () => {
+    const layoutJson = JSON.stringify({
+      schemaVersion: 2,
+      root: folder,
+      tree: { type: "pane", paneId: "pane-1" },
+      panes: { "pane-1": { activeFile: "a.ts", openFiles: ["a.ts"], tabOrder: ["a.ts"] } },
+    });
+    expect(cfgOf("editor", { layoutJson })?.["layoutJson"]).toContain(folder);
+  });
+
+  // Without a chat id the placeholder stays: a dropped path would let a pending new chat be
+  // created in whichever project is open.
+  it("keeps the placeholder of a chat window that has no chat yet", () => {
+    const cfg = { newChatRequestId: "chat-request-1", projectPath: "[REDACTED]" };
+    expect(cfgOf("chat", cfg)).toEqual(cfg);
+  });
+
+  it("keeps an open editor file named after such a number", () => {
+    expect(cfgOf("editor", { openFiles: [`orders/${card}.ts`] })).toEqual({
+      openFiles: [`orders/${card}.ts`],
+    });
+  });
+
+  it.each([
+    "/srv/AKIAIOSFODNN7EXAMPLE/app",
+    "/home/kim/.ssh/id_ed25519",
+    "https://kim:hunter2hunter2@example.test/repo",
+    "/srv/password=hunter2/app",
+  ])("still redacts a credential in a project path: %s", (projectPath) => {
+    expect(cfgOf("chat", { chatId: "chat-1", projectPath })?.["projectPath"]).toBe("[REDACTED]");
+    expect(
+      cfgOf("chat", { newChatRequestId: "chat-request-1", projectPath })?.["projectPath"],
+    ).toBe("[REDACTED]");
+  });
+
+  it("still redacts a card number that is free text, not an address", () => {
+    expect(cfgOf("chat", { title: card })).toEqual({ title: "[REDACTED]" });
+  });
+
+  it.each([
+    "4111 1111 1111 1111",
+    "card 4111 1111 1111 1111 exp 12/29",
+    "https://pay.example.test/x?card=4111111111111111",
+  ])("still redacts text that is not a folder, typed into a folder field: %s", (value) => {
+    expect(cfgOf("files", { root: value })).toEqual({});
+    expect(cfgOf("chat", { projectPath: value })).toEqual({ projectPath: "[REDACTED]" });
+  });
+
+  it("still refuses card text in a branch field and a URL in a file field", () => {
+    expect(cfgOf("governedPullRequest", { headBranchName: `card ${card}` })).toEqual({});
+    const url = `https://pay.example.test/x#${card}`;
+    expect(cfgOf("editor", { openFiles: [url, "a.ts"] })).toEqual({ openFiles: ["a.ts"] });
+  });
+
+  it("keeps a network share with such a number", () => {
+    const share = `\\\\srv\\share\\${card}`;
+    expect(cfgOf("files", { root: share })).toEqual({ root: share });
+  });
+
+  // Windows saved by an earlier version: the placeholder names no folder. Without it the window
+  // finds its chat by the chat id it still holds.
+  it("drops a project path an earlier version replaced by the placeholder, and says so", () => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    expect(cfgOf("chat", { chatId: "chat-1", projectPath: "[REDACTED]" })).toEqual({
+      chatId: "chat-1",
+    });
+    expect(report).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ errorKind: "validation-failed" }),
+    );
   });
 });

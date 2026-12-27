@@ -5,7 +5,11 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetVoiceDialogueOwnerForTests, useVoiceDialogMode } from "./useVoiceDialogMode";
+import {
+  resetVoiceDialogueOwnerForTests,
+  useVoiceDialogMode,
+  writeVoicePersonaPreference,
+} from "./useVoiceDialogMode";
 import type { VoiceCapabilityResolution } from "@/lib/types";
 import type { VoicePersona } from "@oscharko-dev/keiko-contracts";
 
@@ -260,6 +264,57 @@ describe("useVoiceDialogMode — persona default and persistence", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it.each([true, false])(
+    "speaks with the voice chosen in Settings during an empty capability probe (storage: %s)",
+    (storage) => {
+      const { result, rerender } = renderHook(
+        (options: { capability: VoiceCapabilityResolution | undefined }) =>
+          useVoiceDialogMode(options),
+        { initialProps: { capability: FULL_REALTIME as VoiceCapabilityResolution | undefined } },
+      );
+      act(() => result.current.selectPersona("male"));
+      rerender({ capability: undefined });
+      if (!storage) {
+        vi.stubGlobal("localStorage", {
+          setItem: () => {
+            throw new DOMException("Storage unavailable", "QuotaExceededError");
+          },
+          getItem: () => null,
+        });
+      }
+      try {
+        act(() => writeVoicePersonaPreference("neutral"));
+        rerender({ capability: FULL_REALTIME });
+        expect(result.current.persona).toBe("neutral");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("follows a change another tab stored during an empty probe, and ignores a malformed one", () => {
+    const { result, rerender } = renderHook(
+      (options: { capability: VoiceCapabilityResolution | undefined }) =>
+        useVoiceDialogMode(options),
+      { initialProps: { capability: FULL_REALTIME as VoiceCapabilityResolution | undefined } },
+    );
+    rerender({ capability: undefined });
+    localStorage.setItem(STORAGE_KEY, "female");
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: "female" }));
+    });
+    rerender({ capability: FULL_REALTIME });
+    expect(result.current.persona).toBe("female");
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: "robot" }));
+    });
+    expect(result.current.persona).toBe("female");
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "another", newValue: "neutral" }));
+    });
+    expect(result.current.persona).toBe("female");
   });
 
   it("restores a valid stored persona on mount", () => {

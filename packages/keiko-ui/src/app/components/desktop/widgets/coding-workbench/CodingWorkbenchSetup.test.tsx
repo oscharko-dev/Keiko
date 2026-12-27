@@ -204,7 +204,6 @@ function actions(): CodingWorkbenchRuntimeActions {
     stop: vi.fn(() => Promise.resolve()),
     takeover: vi.fn(() => Promise.resolve()),
     retry: vi.fn(() => Promise.resolve()),
-    acknowledgeRecovery: vi.fn(() => Promise.resolve()),
     pause: vi.fn(() => Promise.resolve()),
     resume: vi.fn(() => Promise.resolve()),
     submitFollowUp: vi.fn(() => Promise.resolve()),
@@ -1074,22 +1073,28 @@ describe("CodingWorkbenchSetup", () => {
   });
 
   it.each([
-    ["payload-missing", "Files required by the coding runtime are missing"],
-    ["payload-tampered", "could not verify the integrity of its coding runtime files"],
-    ["gateway-service-unqualified", "only a release-qualified Keiko package can use"],
-  ] as const)("preserves the known runtime prerequisite in setup: %s", (reason, explanation) => {
-    render(
-      <CodingWorkbenchSetup
-        selectedRoot={undefined}
-        refreshWorkspace={vi.fn(async () => true)}
-        runtimePosture="unavailable"
-        runtimeUnavailableReason={reason}
-      />,
-    );
-    const notice = screen.getByTestId("coding-workbench-setup-runtime-note");
-    expect(notice).toHaveTextContent(explanation);
-    expect(notice).not.toHaveTextContent(/npm install|darwin|Mac/u);
-  });
+    ["payload-missing", "Files required by the coding runtime are missing", "error"],
+    ["payload-tampered", "could not verify the integrity of its coding runtime files", "error"],
+    ["managed-runtime-unverified", "could not verify its bundled coding runtime", "error"],
+    ["gateway-service-unqualified", "only a release-qualified Keiko package can use", "hint"],
+  ] as const)(
+    "preserves the known runtime prerequisite in setup: %s",
+    (reason, explanation, tone) => {
+      render(
+        <CodingWorkbenchSetup
+          selectedRoot={undefined}
+          refreshWorkspace={vi.fn(async () => true)}
+          runtimePosture="unavailable"
+          runtimeUnavailableReason={reason}
+        />,
+      );
+      const notice = screen.getByTestId("coding-workbench-setup-runtime-note");
+      expect(notice).toHaveTextContent(explanation);
+      expect(notice).toHaveAttribute("data-tone", tone);
+      expect(screen.getAllByRole(tone === "error" ? "alert" : "status")).toContain(notice);
+      expect(notice).not.toHaveTextContent(/npm install|darwin|Mac/u);
+    },
+  );
 
   it("derives a content-free idempotent task id from the target branch", () => {
     expect(codingWorkbenchSetupTaskId("dev")).toBe("coding-workbench-dev");
@@ -1341,6 +1346,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
           body: JSON.stringify({
             root: "/repos/plain-folder",
             requestedBy: "studio-operator",
+            placeChosen: true,
             attemptToken: "test-folder-attempt",
           }),
         }),
@@ -1511,6 +1517,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
       {
         root: "/repos/plain-folder",
         requestedBy: "studio-operator",
+        placeChosen: true,
       },
       { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
     );
@@ -1535,6 +1542,7 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
       {
         root: "/repos/plain-folder",
         requestedBy: "studio-operator",
+        placeChosen: true,
         workbenchSlot: 3,
       },
       { isCurrent: expect.any(Function), onUnsettled: expect.any(Function) },
@@ -1564,7 +1572,9 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
 
     await user.click(await bindable());
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/not available in Git/u);
+    const notice = await screen.findByText(/not available in Git/u);
+    expect(screen.getAllByRole("status")).toContain(notice);
+    expect(notice).toHaveAttribute("data-tone", "hint");
     expect(selectFolderMock).not.toHaveBeenCalled();
   });
 

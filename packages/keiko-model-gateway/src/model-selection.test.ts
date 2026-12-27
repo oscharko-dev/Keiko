@@ -992,6 +992,29 @@ describe("resolveCodingSafeSidecarGatewayProfile", () => {
       ),
       reason: "no-tool-calling" as const,
     },
+    // A check that never concluded is not a model that cannot call tools.
+    {
+      label: "tool check never concluded",
+      config: sidecarConfig(
+        [
+          {
+            modelId: "not-checked",
+            baseUrl: "https://provider.example/v1",
+            apiKey: "secret",
+            timeoutMs: 30_000,
+            maxRetries: 3,
+            retryBaseDelayMs: 500,
+          },
+        ],
+        [
+          codingSidecarCapability("not-checked", {
+            toolCalling: false,
+            toolCallingVerification: { ...verifiedToolCallingProof(), status: "unverified" },
+          }),
+        ],
+      ),
+      reason: "tool-calling-unverified" as const,
+    },
     {
       label: "missing credentials",
       config: sidecarConfig(

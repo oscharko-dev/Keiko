@@ -359,7 +359,8 @@ describe("TaskWorkspaceManager", () => {
     await waitFor(() => {
       expect(within(panel).getByRole("alert")).toHaveTextContent(sentence);
     });
-    expect(within(panel).getByRole("alert")).not.toHaveTextContent("still active.");
+    // The server's own English text, which differs from the English sentence in its spelling.
+    expect(within(panel).getByRole("alert")).not.toHaveTextContent("A coding run is still active.");
   });
 
   it("shows a refusal without a known code as the server worded it", () => {

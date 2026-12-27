@@ -22,10 +22,10 @@ describe("ManagedTaskWorkspaceUnavailable", () => {
   it("names an unpaired browser session and does not offer an ineffective retry", () => {
     render(<ManagedTaskWorkspaceUnavailable access="unpaired" onRetry={vi.fn()} />);
 
-    expect(screen.getByRole("note")).toHaveAccessibleName("Browser session not paired");
+    expect(screen.getByRole("note")).toHaveAccessibleName("This browser is not connected");
     expect(
       screen.getByText(
-        "The selected project is available, but this browser has no launcher permission for private task-workspace content. Restart Keiko through its launcher.",
+        "The selected project is available, but its private task-workspace content needs a connected browser. Choose Connect browser to continue.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();

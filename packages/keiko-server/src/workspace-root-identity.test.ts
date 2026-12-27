@@ -1,8 +1,196 @@
-import { describe, expect, it } from "vitest";
+import type * as NodeFs from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
+  findAmbientLaunchProject,
+  inspectWorkspaceRootIdentity,
   workspaceRootObjectIdentityDigestFor,
   workspaceRootObjectIdentityFor,
 } from "./workspace-root-identity.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>();
+  const native = (path: string): string => {
+    if (path.endsWith("unreadable")) {
+      throw Object.assign(new Error("unknown error"), { code: "UNKNOWN" });
+    }
+    if (path.endsWith("forbidden")) {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
+    if (path.endsWith("gone")) {
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    }
+    if (path.endsWith("beneath-a-file")) {
+      throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+    }
+    if (path.endsWith("broken")) throw new Error("no code");
+    return fs.realpathSync.native(path);
+  };
+  return { ...fs, realpathSync: Object.assign(fs.realpathSync.bind(fs), { native }) };
+});
+
+describe("findAmbientLaunchProject", () => {
+  it.each(["gone", "beneath-a-file"])("does not count a stored folder that is %s", (name) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const index = {
+        listProjects: () => [{ path: join(root, name), lastOpenedAt: 1 }],
+        findWorkspaceManifestRecordByRoot: () => undefined,
+        findWorkspaceManifestRecordByProject: () => undefined,
+      } as unknown as Parameters<typeof findAmbientLaunchProject>[0];
+      const onUnreadable = vi.fn();
+
+      expect(findAmbientLaunchProject(index, root, onUnreadable)).toBeUndefined();
+      expect(onUnreadable).not.toHaveBeenCalled();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["unreadable", "forbidden"])("passes over a stored %s folder and counts it", (name) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const project = { path: join(root, name), lastOpenedAt: 1 };
+      const index = {
+        listProjects: () => [project],
+        findWorkspaceManifestRecordByRoot: () => undefined,
+        findWorkspaceManifestRecordByProject: () => undefined,
+      } as unknown as Parameters<typeof findAmbientLaunchProject>[0];
+      const onUnreadable = vi.fn();
+
+      expect(findAmbientLaunchProject(index, root, onUnreadable)).toBeUndefined();
+      expect(onUnreadable).toHaveBeenCalledOnce();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+type LaunchIndex = Parameters<typeof findAmbientLaunchProject>[0];
+
+interface StoredRow {
+  readonly path: string;
+  readonly lastOpenedAt: number;
+}
+
+// Rows without a manifest, as an older database leaves them.
+function legacyIndex(rows: readonly StoredRow[]): LaunchIndex {
+  return {
+    listProjects: () => rows,
+    findWorkspaceManifestRecordByRoot: () => undefined,
+    findWorkspaceManifestRecordByProject: () => undefined,
+  } as unknown as LaunchIndex;
+}
+
+function aliasedFolder(root: string): {
+  readonly folder: string;
+  readonly alias: (name: string) => string;
+} {
+  const folder = join(root, "folder");
+  mkdirSync(folder);
+  return {
+    folder,
+    alias: (name): string => {
+      const path = join(root, name);
+      symlinkSync(folder, path, "junction");
+      return path;
+    },
+  };
+}
+
+describe("findAmbientLaunchProject among older rows", () => {
+  it.skipIf(process.platform === "win32").each([
+    ["first", [20, 10]],
+    ["second", [10, 20]],
+  ] as const)("takes the latest of two rows for one folder (%s)", (latest, times) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const { folder, alias } = aliasedFolder(root);
+      const rows = [
+        { path: alias("first"), lastOpenedAt: times[0] },
+        { path: alias("second"), lastOpenedAt: times[1] },
+      ];
+
+      expect(findAmbientLaunchProject(legacyIndex(rows), folder)?.path).toBe(join(root, latest));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "passes over a stored row whose path the store refuses",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+      try {
+        const { folder, alias } = aliasedFolder(root);
+        const valid = { path: alias("valid"), lastOpenedAt: 1 };
+        const rows = [{ path: "relative/folder", lastOpenedAt: 2 }, valid];
+        const onUnreadable = vi.fn();
+
+        expect(findAmbientLaunchProject(legacyIndex(rows), folder, onUnreadable)).toBe(valid);
+        expect(onUnreadable).not.toHaveBeenCalled();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("leaves a row that already has a manifest to the manifest", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const folder = join(root, "folder");
+      mkdirSync(folder);
+      const index = {
+        ...legacyIndex([{ path: `${folder}/.`, lastOpenedAt: 1 }]),
+        findWorkspaceManifestRecordByProject: () => ({ rootProjects: [] }),
+      } as unknown as LaunchIndex;
+
+      expect(findAmbientLaunchProject(index, folder)).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not swallow a failure that carries no code", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const rows = [{ path: join(root, "broken"), lastOpenedAt: 1 }];
+
+      expect(() => findAmbientLaunchProject(legacyIndex(rows), root)).toThrow("no code");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("registers anew rather than trusting a stale manifest root", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const folder = join(root, "folder");
+      const moved = join(root, "moved");
+      mkdirSync(folder);
+      mkdirSync(moved);
+      const { rootRef } = inspectWorkspaceRootIdentity(folder);
+      // Another spelling of the folder: without the manifest this row would be taken.
+      // The stale root has its own row, which must not be returned either.
+      const rows = [
+        { path: `${folder}/.`, lastOpenedAt: 1 },
+        { path: moved, lastOpenedAt: 2 },
+      ];
+      const index = {
+        ...legacyIndex(rows),
+        findWorkspaceManifestRecordByRoot: () => ({
+          rootProjects: [{ rootRef, projectPath: moved }],
+        }),
+      } as unknown as LaunchIndex;
+
+      expect(findAmbientLaunchProject(index, folder)).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("workspace root object identity", () => {
   it("is stable across path aliases for the same filesystem object", () => {

@@ -355,11 +355,12 @@ function localView(
   store: UiStore,
   instances: WorkspaceInstanceStore,
   workspaceId: string,
+  correlationId: string | undefined,
 ): InPlaceViewResult {
   const persisted = instances.getById(workspaceId);
   if (persisted?.executionLocation !== "local") return { cause: "instance-record-missing" };
   const root = persisted.repositoryRoot;
-  if (!isRegisteredLocalRoot(store, root)) return { cause: "root-unregistered" };
+  if (!isRegisteredLocalRoot(store, root, correlationId)) return { cause: "root-unregistered" };
   if (!isCanonicalLocalRoot(root)) return { cause: "root-not-canonical" };
   const state = readProductionWorkspaceGitState(root, root);
   if (state === undefined) return { cause: "git-state-unreadable" };
@@ -382,6 +383,7 @@ export interface LocalCheckoutLifecycle extends WorkspaceLifecycleService {
     readonly branch: string;
     readonly requestedBy: string;
     readonly correlationId?: string;
+    readonly placeChosen?: boolean | undefined;
   }) => ActiveWorkspaceView;
   readonly selectFolder: (request: FolderSelectionRequest) => ActiveWorkspaceView;
 }
@@ -391,6 +393,8 @@ interface LocalSelectionRequest {
   readonly branch: string;
   readonly requestedBy: string;
   readonly correlationId?: string;
+  /** The person chose their own folder for this Workbench (see `OwnFolderChoice`). */
+  readonly placeChosen?: boolean | undefined;
   /** Reselecting a persisted record: the checkout must still have the identity it was saved with. */
   readonly expectedWorkspaceId?: string;
 }
@@ -402,7 +406,7 @@ function validatedLocalIdentity(store: UiStore, root: string, correlationId?: st
       "UNSAFE_PATH",
       "Keiko keeps its own program or data in this folder. Choose another folder.",
     );
-  if (!isRegisteredLocalRoot(store, root))
+  if (!isRegisteredLocalRoot(store, root, correlationId))
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   let identity: string | undefined;
   try {
@@ -562,6 +566,7 @@ function recordLocalSelection(
     workspaceId: `${LOCAL_PREFIX}${identity}`,
     taskId: `coding-workbench-local-${identity.slice(0, 16)}`,
     correlationId: request.correlationId,
+    placeChoice: request.placeChosen === true ? "person" : undefined,
     baseBranch: request.branch,
   });
 }
@@ -586,7 +591,13 @@ function activateLocalCheckout(
   try {
     return pointerStore.transaction(() => {
       instances.upsert(localInstance(request, identity, head, atIso, previous));
-      pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso, rebinds });
+      pointerStore.set({
+        workspaceId,
+        setBy: request.requestedBy,
+        atIso,
+        rebinds,
+        placeChosen: request.placeChosen === true,
+      });
       if (rebinds) pointerStore.clearPeerSelections?.(workspaceId);
       if (prior.branch !== branch) {
         switchLocalBranch(request, prior, () => {
@@ -814,6 +825,7 @@ function setActiveWithLocal(
     root: instance.repositoryRoot,
     requestedBy: request.requestedBy,
     expectedWorkspaceId: request.workspaceId,
+    placeChosen: request.placeChosen,
     ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
   };
   const deps = [store, instances, pointerStore, getActive, activityLog] as const;
@@ -894,10 +906,11 @@ function inPlaceView(
   store: UiStore,
   instances: WorkspaceInstanceStore,
   workspaceId: string,
+  correlationId: string | undefined,
 ): InPlaceViewResult {
   return workspaceId.startsWith(FOLDER_PREFIX)
-    ? folderView(store, instances, workspaceId)
-    : localView(store, instances, workspaceId);
+    ? folderView(store, instances, workspaceId, correlationId)
+    : localView(store, instances, workspaceId, correlationId);
 }
 
 /**
@@ -922,7 +935,7 @@ function activeViewReader(
     const startedAt = Date.now();
     let result: InPlaceViewResult;
     try {
-      result = inPlaceView(store, instances, pointer.workspaceId);
+      result = inPlaceView(store, instances, pointer.workspaceId, correlationId);
     } catch (cause) {
       invalidationLogger.record(pointer, correlationId, startedAt, "inspection-failed", cause);
       return undefined;
@@ -949,7 +962,7 @@ function boundViewReader(
     const startedAt = activityLog.now();
     let result: InPlaceViewResult;
     try {
-      result = inPlaceView(store, instances, workspaceId);
+      result = inPlaceView(store, instances, workspaceId, correlationId);
     } catch (cause) {
       logInvalidatedLocalWorkspace(
         activityLog,
@@ -1010,6 +1023,7 @@ export function withLocalCheckout(
     adoptTaskBranch: (request): BoundWorkspaceView =>
       adoptLocalTaskBranch(request, instances, pointerStore, getBoundWorkspace),
     prepareLocalSelection: proveGitAnswers,
+    assertOwnFolder: pointerStore.assertOwnFolder,
     verifyLocalSelection: (request, workspaceId): void => {
       verifyLocalSelection(store, request, workspaceId);
     },

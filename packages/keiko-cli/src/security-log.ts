@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  recordActivityLogLoss,
   withActivityLogCorrelation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
@@ -12,6 +13,11 @@ import {
   WindowsSystemBinaryMissingError,
   WindowsSystemDirectoryError,
 } from "@oscharko-dev/keiko-security";
+
+import {
+  cliControlStateConflictsWithTarget,
+  resolveCliControlStateDir,
+} from "./cli-control-state.js";
 
 /** Builds the existing activity-log sink for the state directory selected by one CLI command. */
 export type CliSecurityLogSinkFactory = (stateDir: string) => SecurityLogSink;
@@ -150,6 +156,53 @@ const WINDOWS_LIFECYCLE_OPENER_BINARY_MISSING_OPERATION = defineActivityLogOpera
   fields: WINDOWS_LIFECYCLE_OPENER_FIELDS,
   proofIds: ["security.windows-lifecycle-opener.system-binary-missing.emitted-line"],
 });
+
+const REFUSED_STATE_FILES = [
+  "launcher-records",
+  "portable-registration",
+  "runtime-artifact",
+] as const;
+
+const STATE_PATH_REFUSED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  category: "security",
+  owner: "keiko-cli",
+  emitter: "security-log.emitStatePathRefusal",
+  causal: "none",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["state-file-path-refused"],
+  releaseImpact: "patch",
+  op: "security.state-file.path-refused",
+  fields: {
+    stateFile: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: REFUSED_STATE_FILES,
+    },
+    refusedCount: { type: "integer", dataClass: "count", required: true },
+  },
+  proofIds: ["security.state-file.path-refused.emitted-line"],
+});
+
+/** A state path Keiko could not safely inspect. Body-free: file kind and count. */
+export function emitStatePathRefusal(
+  sink: SecurityLogSink | undefined,
+  stateFile: (typeof REFUSED_STATE_FILES)[number],
+  refusedCount: number,
+  errorKind: "unsafe-target" | "permission-denied" | "unavailable" = "unsafe-target",
+): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      STATE_PATH_REFUSED_OPERATION,
+      { level: "warn", errorKind },
+      { stateFile, refusedCount },
+    ),
+  );
+}
 
 function emitWindowsSystemRootRefusal(
   error: WindowsSystemDirectoryError,
@@ -296,6 +349,34 @@ export function createCliSecurityLogSink(
       // also mutate an otherwise read-only command that emits nothing.
       downstream ??= factory(stateDir);
       downstream.write(withActivityLogCorrelation(event, invocationCorrelationId));
+    },
+  };
+}
+
+/** Use CLI control evidence only when its destination is independent of the selected target. */
+export function createIndependentCliControlLogSink(
+  targetStateDir: string,
+  home: string,
+  factory: CliSecurityLogSinkFactory | undefined,
+  correlationId?: string,
+): SecurityLogSink | undefined {
+  const controlStateDir = resolveCliControlStateDir(process.platform, home);
+  const sink = createCliSecurityLogSink(controlStateDir, factory, correlationId);
+  if (sink === undefined) return undefined;
+  return {
+    write(event): void {
+      let overlaps: boolean;
+      try {
+        overlaps = cliControlStateConflictsWithTarget(controlStateDir, targetStateDir);
+      } catch {
+        recordActivityLogLoss("collector-dropped");
+        return;
+      }
+      if (overlaps) {
+        recordActivityLogLoss("collector-dropped");
+        return;
+      }
+      sink.write(event);
     },
   };
 }

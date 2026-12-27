@@ -276,12 +276,12 @@ jobs:
     ];
 
     it("keeps a suite PR-blocking under the real guard, which never fires on a pull request", () => {
-      const guard = "always() && needs.verified-tree.outputs.tree-verified != 'true'";
+      const guard = "always() && !contains(needs.verified-tree.outputs.proven-gates, ',ui,')";
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(guard))).toBe("runs-per-pr");
     });
 
-    it("does not accept the inverted comparison, which would genuinely skip the job", () => {
-      const inverted = "always() && needs.verified-tree.outputs.tree-verified == 'true'";
+    it("does not accept the guard without its negation, which would genuinely skip the job", () => {
+      const inverted = "always() && contains(needs.verified-tree.outputs.proven-gates, ',ui,')";
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(inverted))).toBe("unwired");
     });
 
@@ -292,7 +292,7 @@ jobs:
 
     it("keeps a suite PR-blocking when the guard is one true disjunct of a wider condition", () => {
       const widened =
-        "always() && (needs.verified-tree.outputs.tree-verified != 'true' || github.event_name == 'schedule')";
+        "always() && (!contains(needs.verified-tree.outputs.proven-gates, ',ui,') || github.event_name == 'schedule')";
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(widened))).toBe("runs-per-pr");
     });
   });
@@ -324,7 +324,7 @@ jobs:
       expect(suiteProtectionClass("test:e2e:scoped", scopedLane(combined))).toBe("runs-per-pr");
     });
 
-    it("does not accept the inverted comparison, which would skip relevant changes", () => {
+    it("does not accept the guard without its negation, which would skip relevant changes", () => {
       const inverted = "needs.change-scope.outputs.browser-engines-relevant == 'false'";
       expect(suiteProtectionClass("test:e2e:scoped", scopedLane(inverted))).toBe("unwired");
     });

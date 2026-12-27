@@ -10,6 +10,7 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { ApiError } from "@/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CapsuleDetail, resumeButtonLabel, staleChunksTone } from "./capsule-detail";
+import { contextualStatusText, runErrorText } from "../run-reason-text";
 import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
 import type {
   CapsuleContextualRetrievalHealth,
@@ -578,7 +579,7 @@ describe("CapsuleDetail — partial source indexing", () => {
           locale === "en" ? "Completed with file errors" : "Mit Dateifehlern abgeschlossen",
         ),
       ).toBeInTheDocument();
-      expect(note).toHaveAttribute("data-tone", "warn");
+      expect(note.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
       expect(status.queryByText(/current source set|aktuellen Quellensatz/u)).toBeNull();
       const t = locale === "en" ? englishT : germanT;
       await openAdvanced(user, t);
@@ -622,6 +623,149 @@ describe("CapsuleDetail — partial source indexing", () => {
       expect(screen.getByRole("img", { name: `${label}: 100%` })).toBeInTheDocument();
     },
   );
+
+  // During the first processing no document answers yet, whatever the failed one says.
+  it("does not say that the other documents answer while the pod answers nothing", async () => {
+    const detail = partialDetail();
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail({
+          ...detail,
+          capsule: { ...detail.capsule, lifecycleState: "indexing" },
+          health: { ...detail.health, lifecycleState: "indexing" },
+        })}
+      />,
+    );
+    expect(
+      await screen.findByText(/^The pod answers once processing is complete\./u),
+    ).toBeVisible();
+    expect(screen.queryByText(/other documents answer/u)).toBeNull();
+  });
+
+  // No search model is connected: nothing is being processed, so nothing completes by itself.
+  it("names the missing search model beside failed files of a ready pod", async () => {
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail(
+          partialDetail({
+            vectorCompatible: false,
+            embeddingCompatibility: {
+              status: "unknown",
+              reason: "gateway-config-missing",
+              pinnedModelId: "old",
+              pinnedProvider: "openai",
+              pinnedVectorDimensions: 8,
+              pinnedVectorMetric: "cosine",
+              message: "server sentence",
+            },
+          }),
+        )}
+      />,
+    );
+    expect(
+      await screen.findByText(/^The pod answers again once its search model is connected\./u),
+    ).toBeVisible();
+  });
+
+  it("asks for the current search model when a paused pod is on an earlier one", async () => {
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail(
+          partialDetail(
+            {
+              vectorCompatible: false,
+              embeddingCompatibility: {
+                status: "incompatible",
+                reason: "pinned-model-not-central",
+                pinnedModelId: "old",
+                pinnedProvider: "openai",
+                pinnedVectorDimensions: 8,
+                pinnedVectorMetric: "cosine",
+                message: "server sentence",
+              },
+            },
+            { status: "cancelled" },
+          ),
+        )}
+      />,
+    );
+    expect(
+      await screen.findByText(/once it is processed with the current search model\./u),
+    ).toBeVisible();
+    expect(screen.queryByText(/once its search model is connected/u)).toBeNull();
+  });
+
+  it("says on the page that a pod was left behind by a change of the search model", async () => {
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail(
+          partialDetail({
+            vectorCompatible: false,
+            embeddingCompatibility: {
+              status: "incompatible",
+              reason: "pinned-model-not-central",
+              pinnedModelId: "old",
+              pinnedProvider: "openai",
+              pinnedVectorDimensions: 8,
+              pinnedVectorMetric: "cosine",
+              message: "server sentence",
+            },
+          }),
+        )}
+      />,
+    );
+    const title = englishT("localKnowledge.detail.partial.earlierModel.title");
+    expect(await screen.findByRole("region", { name: title })).toHaveTextContent(
+      englishT("localKnowledge.compatibility.modelChanged"),
+    );
+    // One notice and one next step: the header's Process now, not a repair of single files.
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says why a failed run failed on the page itself", async () => {
+    const detail = partialDetail(
+      { chunkCount: 0, vectorCount: 0 },
+      { status: "failed", lastError: { code: "MAJORITY_DOCUMENTS_FAILED", message: "server" } },
+    );
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail({
+          ...detail,
+          capsule: { ...detail.capsule, lifecycleState: "error" },
+        })}
+      />,
+    );
+    const title = englishT("localKnowledge.detail.partial.failed.title");
+    expect(await screen.findByRole("region", { name: title })).toHaveTextContent(
+      runErrorText("MAJORITY_DOCUMENTS_FAILED", englishT),
+    );
+  });
+
+  // The newest run stopped before its first document: the run before it says why files failed.
+  it("takes the cause of failed files from the run in which they failed", async () => {
+    const detail = partialDetail(
+      {},
+      {
+        lastError: { code: "EMBEDDING_GATEWAY_UNAVAILABLE", message: "x" },
+      },
+    );
+    const failed = detail.indexingJobs[0]!;
+    const { lastError: _cause, ...rest } = failed;
+    void _cause;
+    const newest: IndexingJobRecord = {
+      ...rest,
+      id: "job-newest" as IndexingJobRecord["id"],
+      status: "cancelled",
+      processedDocuments: 0,
+      failedDocuments: 0,
+    };
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail({ ...detail, indexingJobs: [newest, failed] })}
+      />,
+    );
+    expect(await screen.findByText(/^The files themselves are fine/u)).toBeVisible();
+  });
 
   it("labels a succeeded job with its own file errors in the latest metric and history", async () => {
     const user = userEvent.setup();
@@ -738,7 +882,11 @@ describe("CapsuleDetail — embedding compatibility section", () => {
       expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
     });
     expect(screen.getByText("No embedding provider")).toBeInTheDocument();
-    expect(screen.getByText(/No embedding gateway configuration is loaded/i)).toBeInTheDocument();
+    const notice = screen.getByText(/^No model connection is set up\./u).closest("[data-tone]");
+    // No search model is a setup state: a calm hint with the next step, never a warning.
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(notice).toHaveTextContent("Activate a search model to process documents");
+    expect(screen.queryByText(/No embedding gateway configuration/iu)).toBeNull();
   });
 });
 
@@ -799,7 +947,9 @@ describe("CapsuleDetail — contextual retrieval section", () => {
       });
     });
     expect(
-      screen.getByText("Saved. Full rebuild / rechunk this pod to apply retrieval text changes."),
+      screen.getByText(
+        "Run Full rebuild / rechunk on this pod to apply the retrieval text changes.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -1275,17 +1425,33 @@ describe("CapsuleDetail — vectorCompatible=false", () => {
 
   it("renders stale-reason list items when staleReasons is non-empty", async () => {
     const user = userEvent.setup();
-    const staleReason = "The configured embedding model no longer matches this pod.";
     const detail: CapsuleDetailData = {
       ...FULL_DETAIL,
-      health: { ...BASE_HEALTH, vectorCompatible: false, staleReasons: [staleReason] },
+      health: {
+        ...BASE_HEALTH,
+        vectorCompatible: false,
+        embeddingCompatibility: {
+          status: "incompatible",
+          reason: "pinned-model-not-central",
+          pinnedModelId: "old",
+          pinnedProvider: "openai",
+          pinnedVectorDimensions: 8,
+          pinnedVectorMetric: "cosine",
+          message: "server sentence",
+        },
+        staleReasons: ["server sentence"],
+      },
     };
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} />);
     await openAdvanced(user);
 
-    await waitFor(() => {
-      expect(screen.getByText(staleReason)).toBeInTheDocument();
-    });
+    // A pod left behind waits for the person: "Needs processing", and nothing about it is red.
+    expect(screen.getByLabelText("Status: Needs processing")).toBeInTheDocument();
+    const reasons = await screen.findByRole("list", { name: "Stale reasons" });
+    expect(within(reasons).getAllByRole("listitem")).toHaveLength(1);
+    expect(reasons).toHaveTextContent(/^The pod was processed with a different search model/u);
+    // The server's own English sentence is never the text a person reads.
+    expect(screen.queryByText("server sentence")).toBeNull();
   });
 });
 
@@ -1512,6 +1678,34 @@ function contextualRetrievalHealth(
     ...overrides,
   };
 }
+
+describe("contextual retrieval notice", () => {
+  it.each([
+    ["ready", "ok"],
+    ["disabled", "info"],
+    ["rebuild-required", "warn"],
+    ["degraded", "warn"],
+    ["unavailable", "hint"],
+  ] as const)("shows %s at the level of what it asks of the person", async (status, level) => {
+    const user = userEvent.setup();
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail({
+          ...FULL_DETAIL,
+          health: {
+            ...BASE_HEALTH,
+            contextualRetrieval: contextualRetrievalHealth({ status }),
+          },
+        })}
+      />,
+    );
+    await openAdvanced(user);
+
+    const text = contextualStatusText(status, englishT);
+    const notice = (await screen.findByText(text)).closest("[data-tone]");
+    expect(notice).toHaveAttribute("data-tone", level);
+  });
+});
 
 describe("staleChunksTone", () => {
   it("warns when a rebuild is required, regardless of the degraded count", () => {

@@ -14,10 +14,12 @@ export {
   codingAppSessionAcknowledgement,
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionSentPictureResponse,
   contentFreeCodingAppSessionToolDetailResponse,
   validateCodingAppSessionAnswerResponse,
   validateCodingAppSessionChannelContent,
   validateCodingAppSessionChannelSnapshot,
+  validateCodingAppSessionSentPictureResponse,
   validateCodingAppSessionToolDetailResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 export type {
@@ -25,5 +27,6 @@ export type {
   CodingAppSessionAnswerResponse,
   CodingAppSessionChannelContent,
   CodingAppSessionChannelSnapshot,
+  CodingAppSessionSentPictureResponse,
   CodingAppSessionToolDetailResponse,
 } from "@oscharko-dev/keiko-contracts";

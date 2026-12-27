@@ -10,6 +10,7 @@ export type ConversationAdmissionDisposition =
   | "allowed-untracked"
   | "allowed-fresh"
   | "allowed-cached"
+  | "allowed-without-tools"
   | "model-changed"
   | "generation-changed"
   | "observation-unavailable"
@@ -33,6 +34,7 @@ const CONVERSATION_ADMISSION = defineActivityLogOperation({
         "allowed-untracked",
         "allowed-fresh",
         "allowed-cached",
+        "allowed-without-tools",
         "model-changed",
         "generation-changed",
         "observation-unavailable",

@@ -1,6 +1,6 @@
 import type { GatewayCallRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import { CancelledError, TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { CancelledError, CallerDeadlineError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { depsRoot } from "./request-deps-root.js";
 
 interface ScopedCompactionWork {
@@ -77,7 +77,7 @@ export async function callChatCompactionModel(
     signal.addEventListener("abort", cancel, { once: true });
     timer = setTimeout(() => {
       controller.abort();
-      reject(new TimeoutError("Chat compaction exceeded its time budget."));
+      reject(new CallerDeadlineError("Chat compaction exceeded its time budget."));
     }, timeoutMs);
     timer.unref();
   });

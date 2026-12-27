@@ -101,8 +101,8 @@ export function openCodeNativePluginReadiness(
 }
 
 /**
- * The producer loads plugins a few tens of milliseconds after it starts listening; this bounds the
- * wait to 10 seconds. A loopback list is cheap, so a short interval keeps every run's start from
+ * The producer loads plugins a few tens of milliseconds after it starts listening. The attempt limit
+ * bounds the pauses between reads. Each read takes additional time. The short interval avoids
  * waiting out most of a long one (#3907 AC7: a 200 ms interval cost each start about 80 ms).
  */
 export const OPENCODE_NATIVE_PLUGIN_READINESS_ATTEMPTS = 1_000;

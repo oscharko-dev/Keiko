@@ -1,0 +1,16 @@
+/* The lines below a run note's actions carry the size of the shared message's own text. */
+.cmpNoteText {
+  display: block;
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cmpNoteText:empty {
+  display: none;
+}
+
+.cmpCancelGone {
+  visibility: hidden;
+}

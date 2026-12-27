@@ -25,9 +25,10 @@ import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 
 import type { ChunkingOptions, LocalKnowledgeTokenizer } from "../chunking/index.js";
 import type { ContextualRetrievalOptions } from "./contextual-retrieval.js";
-import type { VectorTable } from "./vector-persist.js";
+import type { VectorInsertRow, VectorTable } from "./vector-persist.js";
 import type { DiscoveryOptions } from "../discovery/index.js";
 import { KnowledgeStoreError } from "../errors.js";
+import type { SearchModelReader } from "./active-runs.js";
 import type { ParserRegistry, ProgressiveExtractor } from "../parsers/index.js";
 import type { AuditEventSink } from "../privacy/index.js";
 import type { KnowledgeLogSink } from "../knowledge-log.js";
@@ -93,6 +94,18 @@ export interface IndexingLogContext {
   readonly documentIdDigest?: string | undefined;
 }
 
+export interface PodModelReplacement {
+  readonly identity: EmbeddingModelIdentity;
+  /** The active-model epoch the identity was chosen under; a later one refuses the replacement. */
+  readonly modelEpoch: number;
+}
+
+export interface PodReplacementIdentity extends PodModelReplacement {
+  // True when the stored text of an unchanged document is good enough and only its vectors are
+  // rebuilt; false when every document is also extracted and chunked again afterwards.
+  readonly reembedOnly: boolean;
+}
+
 // ─── Orchestrator inputs ─────────────────────────────────────────────────────
 export interface IndexingOptions {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -122,6 +135,12 @@ export interface IndexingOptions {
   // chunking-layer incremental skip. Existing chunk and vector rows for in-scope documents
   // are deleted at the start of each document's work.
   readonly force?: boolean;
+  // The search model this run moves the pod onto. The run publishes the new identity together with a
+  // complete replacement index, so an interrupted or failed run leaves the pod as it was.
+  readonly replacementIdentity?: PodReplacementIdentity;
+  // Tells which model questions are asked with now. It differs from the store's record while that
+  // names a model that is no longer configured. Absent → the record.
+  readonly searchModel?: SearchModelReader | undefined;
   // Hard caps are clamped to the scope's contract maxima (64 / 4). Smaller values are
   // accepted so tests can exercise batching boundaries without manufacturing 64 chunks.
   readonly batchSize?: number;
@@ -155,6 +174,12 @@ export interface IndexingOptions {
   // enumeration diff, so the orchestrator's discovery-based prune must stand down. Default false —
   // every existing caller keeps the prune.
   readonly retainUndiscoveredDocuments?: boolean;
+  // The run reads no source: it only moves the pod onto `replacementIdentity`, for a pod whose
+  // sources have nothing new to read.
+  readonly readsNoSource?: boolean;
+  // A crawl cannot tell a page that is gone from one it could not fetch, so a crawled source keeps
+  // undiscovered documents when anything else in the run failed. A folder walk can tell.
+  readonly retainUndiscoveredOnFailure?: boolean;
 }
 
 // ─── Event stream ────────────────────────────────────────────────────────────
@@ -321,6 +346,9 @@ export interface EmbedBatchOptions {
   // Asked inside the write transaction: false skips the vector, because the chunk's text changed
   // while its embedding was requested (#4888). Absent persists every successful outcome.
   readonly isCurrent?: (chunk: ChunkToEmbed) => boolean;
+  // Takes a vector instead of writing it: true when the caller publishes it later, together with the
+  // chunks it belongs to.
+  readonly takeRow?: (row: VectorInsertRow) => boolean;
 }
 
 export interface EmbedBatchResult {

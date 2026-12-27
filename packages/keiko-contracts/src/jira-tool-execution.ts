@@ -1059,3 +1059,20 @@ export function sanitizeJiraMutationLinkAccount(
  * the whole result (`result-contract-failed`, data null, #4354).
  */
 export const JIRA_RESULT_GUIDANCE_MAX_CHARS = 1280;
+
+/**
+ * The fixed instruction to the model after Jira itself refused a change (`detail.fromJira`). A
+ * refusal Keiko made carries other words, so this is also how a card knows that Jira said why.
+ */
+export const JIRA_REJECTED_GUIDANCE =
+  "Jira refused this change and nothing was changed. Correct the fields named in fieldErrors (fieldId, fieldName, message) or messages, then send the corrected change once. If Jira refuses it again, tell the user in plain language which field is the problem and what Jira said.";
+
+/**
+ * Jira refused some items while others are in Jira: "nothing was changed" would be false, so the
+ * words name both and scope the correction to the refused items (#4178).
+ */
+export const JIRA_DRAFT_PARTLY_REJECTED_GUIDANCE =
+  "Jira refused the items marked failed; the items with an issueKey are in Jira. " +
+  "Correct the fields named in each failed item's fieldErrors or messages, then send the corrected draft once: " +
+  "issues already in Jira are recognised, so nothing is created twice. " +
+  "Tell the user in plain language which issues were created and which item Jira refused and why.";

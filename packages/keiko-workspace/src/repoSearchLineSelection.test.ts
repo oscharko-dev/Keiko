@@ -3,6 +3,11 @@ import { DEFAULT_SEARCH_LIMITS } from "./repoSearch.js";
 import type { ContextCoverageTruncationReason } from "@oscharko-dev/keiko-contracts/connected-context";
 
 import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../tests/support/property-testing.js";
+import {
   collectBestLines,
   lexicalQueryGroupKey,
   looksLikeBlockHeader,
@@ -427,33 +432,28 @@ describe("collectBestLines", () => {
 
 /**
  * Asserts that a scan grows linearly with input length instead of quadratically -- the S8786
- * shape every adversarial regression below guards against. The line is timed at `units` and at
- * `2 * units` back-to-back (minimum of two samples each, so one transient stall cannot pass for
- * growth); a linear scan roughly doubles, while the pre-fix quadratic patterns grew ~4x per
- * doubling (measured 18/68/265/1067 ms and 170/717/2976/12085 ms along successive doublings).
- * The ratio is what makes the guard hermetic: an absolute wall-clock budget (1,500 ms before this
- * change) inflates with the parallel test-suite load on a hosted runner -- the comma case that
- * takes ~90 ms here took 1,546 ms in the Node 26 compatibility job of #3394 -- whereas a ratio of
- * two measurements taken under the same load does not.
+ * shape every adversarial regression below guards against. The pre-fix patterns grew ~4x per
+ * doubling (18/68/265/1067 ms and 170/717/2976/12085 ms along successive doublings), so the shared
+ * measurement sees sixteenfold growth where a linear scan shows four. It compares CPU time at two
+ * sizes: an absolute wall-clock budget inflates with the parallel test load of a hosted runner (the
+ * comma case that takes ~90 ms here took 1,546 ms in the Node 26 compatibility job of #3394).
  */
 function assertLinearGrowth(
   scan: (line: string) => boolean,
   build: (units: number) => string,
   units: number,
 ): void {
-  const sampleMs = (line: string): number => {
-    let best = Number.POSITIVE_INFINITY;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const start = performance.now();
+  const size = Math.ceil(units / 2);
+  const scaling = measureScaling({
+    build,
+    run: (line): void => {
       expect(scan(line)).toBe(false);
-      best = Math.min(best, performance.now() - start);
-    }
-    return best;
-  };
-  const small = sampleMs(build(units));
-  const large = sampleMs(build(units * 2));
-  // Below ~20 ms a measurement is dominated by timer and scheduling noise, not by the pattern.
-  expect(large).toBeLessThan(3 * Math.max(small, 20));
+    },
+    size,
+    maximumSize: size,
+  });
+  expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+  expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
 }
 
 describe("looksLikeBlockHeader", () => {
@@ -595,11 +595,7 @@ describe("looksLikeSignatureStart", () => {
   // `RangeError: Maximum call stack size exceeded` inside `RegExp.test` at 4,000 chunks. The
   // comma-list line above never reached this: it has no whitespace, so only one repetition ever
   // matched. `looksLikeTypedCallStart` now evaluates the same predicate in one pass.
-  // 1,600 chunks, not the 200 that first reproduced the finding: below ~20 ms `assertLinearGrowth`
-  // falls back to its noise floor and the comparison degrades into an absolute 60 ms budget, which
-  // would accept a re-introduced quadratic that happens to measure 4 ms and 16 ms. The fixed scan
-  // takes ~27 ms at 1,600 chunks (3.2M characters) and ~54 ms at 3,200 here, so the assertion stays
-  // the growth ratio the helper documents. The retired pattern needed ~19 s for the small sample.
+  // The retired pattern needed ~19 s at 1,600 chunks (3.2M characters), the fixed scan ~27 ms.
   it("resolves an adversarial sparse-whitespace chunked no-paren line in linear time", () => {
     assertLinearGrowth(
       looksLikeSignatureStart,

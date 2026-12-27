@@ -51,7 +51,8 @@ A hotfix is a patch with the smallest change that repairs one urgent defect, not
 board. Every stable release is cut from `dev`, so a hotfix lands on `dev` and its release is cut at
 once, outside the weekly train. A `hotfix/` pull request that carries only the fix and the version
 cut takes the [hotfix lane](../qa/hotfix-lane.md): a lean CI proof with every security gate, which
-the `dev` run and the release reuse instead of measuring the merged tree again. If `dev` already holds an unreleased `feat`, the release carries it
+the `dev` run and the release reuse instead of measuring the merged tree again. A hotfix that commits a
+search-quality record does not get the lane. If `dev` already holds an unreleased `feat`, the release carries it
 and becomes the next minor, because the number must describe the content. A patch of an older
 released line is not available until a maintenance-branch procedure exists in the release
 workflow.
@@ -73,6 +74,20 @@ A release is cut only when all of these hold:
 4. The release owner account has recorded the catalog approval reference
    ([release-impact runbook](release-impact-runbook.md)) and presses the release button; the
    release workflow's own qualification passes. Neither step chooses the version.
+5. The [macOS native boundary](../../.github/workflows/macos-native-boundary.yml) and the
+   [customer-shape qualification](../../.github/workflows/coding-workbench-customer-shape.yml) are
+   green on the head of the release-cut pull request before it merges. Neither is a required check,
+   so auto-merge is enabled only once both are green, and the release button is pressed before
+   anything else lands on `dev`: the release path then reuses the two runs for the identical tree.
+   A qualification it cannot bind to such a run it runs itself, on a hosted macOS arm64 runner.
+
+6. The release pull request, the release request and the publish job run the
+   [search quality check](search-quality.md). It reports, without stopping the release, that search
+   changed since the last stable version on npm and which comparison is missing. Set to block, it
+   requires that committed comparison, after a waived release against the last measured one; a
+   release-owner waiver is then reserved for an urgent fix of a severe customer defect and requires
+   full measurement on the next release. GitHub beta prereleases publish nothing to npm and are not
+   gated.
 
 A train does not leave while a required check is red, a hard blocker is open, or a security
 finding of severity `high` that the train's changes introduced is unrepaired, whether a reviewer,
@@ -82,17 +97,24 @@ CodeQL or the dependency review reported it.
 
 Every release from 1.6.0 on has one curated, user-facing entry in the root `CHANGELOG.md`, written
 for the people who use Keiko and suitable to send to them. The release-cut pull request writes the
-entry from the release's approved catalog rows, and the GitHub Release must carry the same text, so
-there is one source. Until the release tooling renders the GitHub Release notes in these sections
-itself (#4871), the release-cut pull request checks that both say the same. Sections, in this order, each left out when empty:
+entry from the release's approved catalog rows. The publisher takes the GitHub Release text from that
+entry, so there is one source. Sections, in this order, each left out when empty. From 1.10.0 on
+`npm run check:release-impact` fails on another heading or order, on a `## ` line that is no version,
+on a line that is not a list line, and on an obvious local path or a common secret token. It also
+fails when the version in `package.json` has no entry. One change is one line: the Update window of an
+installed Keiko reads the text line by line and would drop the rest of a wrapped one.
 
-| Section           | Catalog categories                               |
-| ----------------- | ------------------------------------------------ |
-| Before you update | `update-notes`, `state-or-compatibility-changes` |
-| Security          | `critical-security`                              |
-| New               | `new-additions`                                  |
-| Improved          | `improvements`, `ui-polish`                      |
-| Fixed             | `fixes`                                          |
+| Section           | Catalog categories                                |
+| ----------------- | ------------------------------------------------- |
+| Before you update | `update-notes`, `state-or-compatibility-changes`  |
+| Security          | `critical-security`, lines that start `Security:` |
+| New               | `new-additions`                                   |
+| Improved          | `improvements`, `ui-polish`                       |
+| Fixed             | `fixes`                                           |
+| Known limits      | `update-notes`                                    |
+
+**Known limits** says plainly what does not work yet or works only partly in this release and
+matters to users. In a section with many lines, lines about the same area stand together.
 
 `internal-only` rows stay out unless the catalog marks them as observable for users; then they go
 into the section their effect belongs to. Each line says in plain language what changed for the user and

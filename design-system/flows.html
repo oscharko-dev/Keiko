@@ -32,6 +32,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="marks.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -132,7 +133,7 @@
               <h3 tabindex="-1">Keiko was restarted</h3>
               <p class="hint">
                 <span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
-                ><span>Connect this browser again. Your chat and draft are kept.</span>
+                ><span>Connect this browser again. Your chats are kept.</span>
               </p>
               <div class="row" data-actions hidden>
                 <button type="button" class="c-btn c-btn--primary" aria-controls="opening">
@@ -154,6 +155,15 @@
             <p>
               <strong>After a restart</strong> Explain a restart only when it is confirmed. A
               remembered browser can reconnect automatically. Preserve unsent work.
+            </p>
+            <p>
+              <strong>Say it once</strong> The banner in the application header says that the
+              browser is not connected. Windows stay quiet. Where something of the person waits
+              (unsent text, or an action they just asked for), that window adds one
+              <a href="messages.html#composer">warning card</a> with <em>Connect browser</em>: under
+              the input it says that the draft stays in this window and stands in place of the
+              draft's own save notice. It has no code and no red, and it goes once the connection is
+              back.
             </p>
             <p>
               <strong>Keyboard and screen reader</strong> Announce the result once. Keep Retry
@@ -288,8 +298,7 @@
         <div class="journey-layout">
           <div class="box stack" data-journey>
             <div class="journey-label">
-              <span class="mark" data-licon="llm" data-size="18" aria-hidden="true"></span
-              ><span>Chat · Settings → Models</span>
+              <span data-mark="chat" data-size="18"></span><span>Chat · Settings → Models</span>
             </div>
             <div id="draft" class="stack" data-stage>
               <h3 tabindex="-1">Activate a model to get started</h3>

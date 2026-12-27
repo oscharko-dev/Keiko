@@ -32,6 +32,7 @@ export const GOVERNED_RUNTIME_WORKFLOWS = Object.freeze([
   ".github/workflows/release-alignment.yml",
   ".github/workflows/nightly-perf-evidence.yml",
   ".github/workflows/code-task-real-binary.yml",
+  ".github/workflows/workbench-journeys.yml",
 ]);
 
 const ESCAPED_NODE_BASELINE = EXPECTED_NODE_BASELINE.replaceAll(".", String.raw`\.`);
@@ -47,7 +48,8 @@ function collectYaml(directory, accumulator = []) {
     if (error?.code === "ENOENT") return accumulator;
     throw error;
   }
-  for (const entry of entries.sort((left, right) => left.localeCompare(right, "en-US"))) {
+  const ordered = entries.toSorted((left, right) => left.localeCompare(right, "en-US"));
+  for (const entry of ordered) {
     const path = join(directory, entry);
     if (statSync(path).isDirectory()) {
       collectYaml(path, accumulator);

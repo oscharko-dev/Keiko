@@ -15,6 +15,7 @@
  * `sideEffects:false`). No loader/worker bootstrap happens here; that is the host's job (#1196).
  */
 import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
+import { CODE_EDITOR_HOST_PROPS } from "./code-editor-host.js";
 import {
   useCallback,
   useEffect,
@@ -370,6 +371,7 @@ function DiffEditorView({ file, themeVariant, onMount }: DiffEditorViewProps): R
       modifiedLanguage={file.language}
       theme={`keiko-editor-${themeVariant}`}
       height={DIFF_HEIGHT}
+      wrapperProps={CODE_EDITOR_HOST_PROPS}
       loading={<div data-testid="keiko-diff-editor-loading" aria-hidden="true" />}
       options={options}
       onMount={onMount}

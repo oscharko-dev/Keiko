@@ -18,6 +18,7 @@ import {
   useManualPodJobPolling,
   type ManualPodStateLabelKeys,
 } from "./manual-pod-job-progress";
+import { PodErrorNotice } from "./pod-error-notice";
 
 const POLL_INTERVAL_MS = 1500;
 
@@ -82,11 +83,7 @@ export function HtmlManualPodRefresh(props: HtmlManualPodRefreshProps): ReactNod
   }
   return (
     <div className="lkd-manual-refresh-trigger">
-      {state.kind === "error" ? (
-        <p className="lk-alert" role="alert">
-          {state.message}
-        </p>
-      ) : null}
+      {state.kind === "error" ? <PodErrorNotice failed="manual" message={state.message} /> : null}
       {state.kind === "confirm" ? (
         <ConfirmRow t={t} onConfirm={beginRefresh} onCancel={() => setState({ kind: "idle" })} />
       ) : (

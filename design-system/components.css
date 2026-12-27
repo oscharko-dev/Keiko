@@ -131,14 +131,14 @@
     color 0.13s,
     border-color 0.13s;
 }
-.c-btn--quiet-destructive:hover,
+.c-btn--quiet-destructive:hover:not(:disabled),
 .c-btn--quiet-destructive:focus-visible,
-.c-iconbtn--destructive:hover,
-.c-iconbtn--destructive:focus-visible {
+.c-iconbtn.c-iconbtn--destructive:hover,
+.c-iconbtn.c-iconbtn--destructive:focus-visible {
   color: var(--feedback-danger);
   background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
 }
-.c-btn--quiet-destructive:hover,
+.c-btn--quiet-destructive:hover:not(:disabled),
 .c-btn--quiet-destructive:focus-visible {
   border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
 }
@@ -214,6 +214,9 @@
   outline: none;
   color: var(--input-text);
   font: 13px var(--font-ui);
+}
+.c-search input::placeholder {
+  color: var(--input-placeholder);
 }
 .c-select {
   position: relative;
@@ -341,6 +344,7 @@
   cursor: pointer;
 }
 .c-seg button[aria-selected="true"],
+.c-seg button[aria-pressed="true"],
 .c-seg button[aria-checked="true"] {
   background: var(--surface-secondary);
   color: var(--text-primary);
@@ -1007,11 +1011,62 @@
   font-size: 12px;
   color: var(--text-accent);
 }
+/* the words of a closable notice are one live region, so its lines are block-level spans */
+output > .c-msg-tt,
+output > .c-msg-tx {
+  display: block;
+}
+/* the one quiet way to the explanation; a notice asks for nothing, so it is never a button */
+.c-msg-link {
+  display: inline-block;
+  min-height: 24px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 24px;
+  color: var(--text-accent);
+  text-underline-offset: 2px;
+}
 .c-msg-act {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 11px;
+}
+.c-msg-details {
+  margin-top: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+.c-msg-details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  list-style: none;
+  cursor: pointer;
+}
+.c-msg-details summary::-webkit-details-marker {
+  display: none;
+}
+.c-msg-details summary .ico {
+  transition: rotate var(--dur-fast);
+}
+.c-msg-details[open] summary .ico {
+  rotate: 180deg;
+}
+.c-msg-details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-5);
+  margin: var(--space-3) 0 0;
+}
+.c-msg-details dd {
+  margin: 0;
+  font-family: var(--font-mono);
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-msg-details summary .ico {
+    transition: none;
+  }
 }
 .c-msg-close {
   flex: none;
@@ -1060,6 +1115,53 @@
 .c-banner .gw {
   flex: 1;
   min-width: 0;
+}
+/* The app notice row allows the action to wrap below the message. */
+.c-banner--notice-row {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--message-border);
+  border-radius: var(--radius-control);
+}
+.c-banner--notice-row .c-banner-content {
+  display: flex;
+  flex: 1 1 max-content;
+  align-items: center;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+.c-banner--notice-row > :not(.c-banner-content) {
+  margin-inline-start: auto;
+}
+/* a state of the whole application, in the header's free middle (messages.html#banners) */
+.c-banner--in-header {
+  gap: 9px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--message-border);
+  border-radius: 8px;
+}
+.c-banner--in-header .gw {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-banner--in-header.c-banner--danger {
+  border-color: var(--message-danger-border);
+}
+/* no room for the line: the mark keeps the level, the action stays (the slot is the container) */
+@container (max-width: 340px) {
+  .c-banner--in-header {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .c-banner--in-header .gw {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
 }
 
 /* SEVERITY MAP — the one place a level becomes a colour (messages.html#mapping).
@@ -1166,4 +1268,322 @@
   margin-top: 7px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+/* Marks (marks.js, "Keiko Icon System.html#colour"): what is Keiko's own carries the brand colour,
+   other products keep theirs. A state never uses the brand colour, it uses --feedback-*. */
+.c-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-primary);
+}
+.c-mark--own {
+  color: var(--accent-text);
+}
+.c-mark img {
+  display: block;
+}
+
+/* Two signs beside the four states: at work now (the only thing that moves), not started yet. */
+.c-live {
+  display: inline-block;
+  position: relative;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.c-live::before,
+.c-live::after {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  content: "";
+}
+.c-live::after {
+  inset: 0;
+  opacity: 0.35;
+  animation: c-breathe 2.4s ease-in-out infinite;
+}
+/* at work, but another sign in the same window already breathes */
+.c-live.still::after {
+  display: none;
+}
+@keyframes c-breathe {
+  50% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-live::after {
+    animation: none;
+  }
+}
+.c-todo {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px;
+  border: 1.5px solid var(--fg-faint);
+  border-radius: 50%;
+}
+
+/* A rule table: a mono head, one line per rule. */
+.sev-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.sev-table th {
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fg-faint);
+  font-weight: 500;
+  padding: 0 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sev-table td {
+  padding: 14px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+  color: var(--fg-muted);
+}
+.sev-table tr:last-child td {
+  border-bottom: 0;
+}
+
+/* A table that has no room side by side: every row becomes a block, its cells carry the column names. */
+@media (max-width: 46rem), (min-width: 901px) and (max-width: 1110px) {
+  .map-table,
+  .map-table tbody,
+  .map-table tr {
+    display: block;
+  }
+  .map-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .map-table tbody tr {
+    border-bottom: 1px solid var(--border-default);
+    padding-block: var(--space-4);
+  }
+  .map-table tbody td {
+    display: block;
+    width: auto;
+    border: 0;
+    padding: var(--space-2) 0;
+  }
+  .map-table tbody td::before {
+    display: block;
+    font-size: var(--text-label);
+    font-weight: var(--weight-semibold);
+    color: var(--text-secondary);
+  }
+  .map-table td[data-th]::before {
+    content: attr(data-th);
+  }
+}
+
+/* ── depth on demand (patterns.html#depth): the same build at every level ─────
+   One line says what it is and its one state, with at most one main button. A click shows the
+   list, another one item, the last one the original. */
+.c-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  container: c-fold / inline-size;
+}
+.c-fold-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.c-fold-toggle {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  align-content: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg);
+  font: 13px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.c-fold-toggle:hover {
+  background: var(--card-2);
+}
+/* Name and state share a baseline; signs and marks sit in the middle of the line. */
+.c-fold-toggle > .ico,
+.c-fold-toggle > .c-live,
+.c-fold-toggle > [data-mark],
+.c-fold-toggle > .c-fold-nosign {
+  flex: none;
+  align-self: center;
+}
+.c-fold-toggle > .ico {
+  color: var(--fg-muted);
+}
+.c-fold-name {
+  min-width: 0;
+  /* A long name wraps beside its sign and mark, never below them. */
+  max-width: calc(100% - 44px);
+  overflow-wrap: anywhere;
+}
+.c-fold-state {
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.c-fold[data-level="error"] > .c-fold-line > .c-fold-toggle > :is(.ico, .c-fold-state) {
+  color: var(--feedback-danger);
+}
+.c-fold[data-level="warning"] > .c-fold-line > .c-fold-toggle > .ico {
+  color: var(--feedback-warning);
+}
+.c-fold[data-level="ok"] > .c-fold-line > .c-fold-toggle > .ico {
+  color: var(--feedback-success);
+}
+.c-fold-arrow {
+  display: inline-flex;
+  flex: none;
+  padding: 6px 4px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.c-fold-arrow .ico {
+  transition: rotate 0.13s;
+}
+.c-fold-line:has(> .c-fold-toggle[aria-expanded="true"]) > .c-fold-arrow .ico {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c-fold-arrow .ico {
+    transition: none;
+  }
+}
+.c-fold-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0 0 6px 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--line);
+}
+.c-fold-body[hidden] {
+  display: none;
+}
+.c-fold-note {
+  margin: 0;
+  padding: 3px 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.c-fold-say {
+  margin: 0;
+  padding: 3px 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.c-fold-raw {
+  margin: 2px 6px;
+}
+.c-fold-raw figcaption {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.c-fold-raw :is(pre, blockquote) {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--card-2);
+  color: var(--fg);
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.c-fold-raw blockquote {
+  margin: 4px 0 0;
+  font: 13px/1.55 var(--font-ui);
+  white-space: normal;
+}
+.c-fold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 6px 2px;
+  margin-inline-start: -11px;
+}
+/* A quiet button has no box to see: the row is pulled back by its border and padding, so that its
+   label starts on the text edge on every wrapped row. A boxed button takes the inset back, so it
+   comes first in its row; after a quiet one it would stand apart. */
+.c-fold-actions > .c-btn:not(.c-btn--ghost) {
+  margin-inline-start: 11px;
+}
+.c-fold-pick {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 0 6px;
+}
+.c-fold-pick > input {
+  margin-top: 10px;
+}
+.c-fold-pick > .c-fold {
+  flex: 1;
+}
+
+.c-fold-nosign {
+  width: 14px;
+  flex: none;
+}
+
+/* One edge per level: the room for a sign exists only where some line of the level has one. */
+:not(:has(> .c-fold > .c-fold-line > .c-fold-toggle > :is(.ico, .c-live)))
+  > .c-fold
+  > .c-fold-line
+  > .c-fold-toggle
+  > .c-fold-nosign,
+.c-fold-pick .c-fold-nosign {
+  display: none;
+}
+
+/* Red words stand on the line that raises the alarm; the lines below keep the red sign. */
+.c-fold-body .c-fold[data-level="error"] > .c-fold-line > .c-fold-toggle > .c-fold-state {
+  color: var(--fg-muted);
+}
+
+/* Narrow places: the arrow stays, a long state may wrap below the name, the button takes its own line. */
+@container c-fold (max-width: 440px) {
+  .c-fold-line {
+    flex-wrap: wrap;
+  }
+  .c-fold-line > .c-fold-toggle {
+    flex-basis: calc(100% - 32px);
+  }
+  .c-fold-line > .c-fold-arrow {
+    order: 1;
+  }
+  .c-fold-line > .c-btn {
+    order: 2;
+    margin: 0 0 4px 28px;
+  }
 }

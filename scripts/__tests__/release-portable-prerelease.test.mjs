@@ -3,6 +3,7 @@ import * as pathModule from "node:path";
 import { readFileSync } from "node:fs";
 import { spawnSync as realSpawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 import { envValue } from "../check-release-required-workflow-names.mjs";
 import {
   assertTagKeepsBetaSequenceMonotonic,
@@ -25,6 +26,21 @@ const PRODUCTION_SCRIPT = pathModule.resolve(
   "..",
   "release-portable-prerelease.mjs",
 );
+
+const PORTABLE_ASSETS_WORKFLOW = parse(
+  readFileSync(
+    pathModule.resolve(import.meta.dirname, "../../.github/workflows/portable-assets.yml"),
+    "utf8",
+  ),
+);
+
+/** The names GitHub gives a matrix job's legs, so a renamed job turns the publisher's tests red. */
+function workflowJobNames(jobId) {
+  const { name, strategy } = PORTABLE_ASSETS_WORKFLOW.jobs[jobId];
+  return strategy.matrix.include.map((leg) =>
+    name.replace("${{ matrix.platform_target }}", leg.platform_target),
+  );
+}
 
 function realSpawn(command, args, options) {
   return realSpawnSync(command, args, { encoding: "utf8", ...options });
@@ -130,10 +146,25 @@ describe("beta tag arithmetic", () => {
   });
 });
 
+const canonicalEvaluationNotes = [
+  "### Before you update",
+  "",
+  "- This unsigned evaluation build requires first-launch approval on macOS and may show a SmartScreen warning on Windows.",
+  "",
+  "### Fixed",
+  "",
+  "- One fix. #1",
+].join("\n");
+
+function fixtureChangelog(version) {
+  return `# Changelog\n\n## ${version}\n\n${canonicalEvaluationNotes}\n`;
+}
+
 describe("releaseBody", () => {
   const input = {
     version: "0.3.0",
     tag: "v0.3.0-beta.2",
+    changelog: fixtureChangelog("0.3.0"),
     repository: "oscharko-dev/Keiko",
     checksums: ["abc123  keiko-macos-arm64.zip"],
     sealVerification: "verified",
@@ -158,27 +189,20 @@ describe("releaseBody", () => {
     expect(releaseBody({ ...input, previousTag: undefined })).not.toContain("Supersedes");
   });
 
-  it("states the unsigned status to a customer in public-release mode and keeps the install steps", () => {
-    // The public release must never quietly drop the honest signing statement: it is the reason
-    // the first launch needs an extra confirmation, and ADR-0121 D1 bounds the evaluation status
-    // on the condition that the notes state it. The prerelease-only sentence must not survive —
-    // this release IS publishable to npm latest.
+  it("states the unsigned status in the public changelog entry", () => {
     const body = releaseBody({
       ...input,
       tag: "v0.3.1",
       version: "0.3.1",
-      previousTag: undefined,
       publicRelease: true,
+      changelog: fixtureChangelog("0.3.1"),
     });
+    expect(body).toBe(canonicalEvaluationNotes);
+  });
 
-    expect(body).toContain("# Keiko 0.3.1");
-    expect(body).toContain("Unsigned evaluation build");
-    expect(body).not.toContain("Not publishable to npm latest");
-    expect(body).not.toContain("evaluation prerelease");
-    // The install steps a non-technical customer follows are the same ones the betas proved.
-    expect(body).toContain("Open Anyway");
-    expect(body).toContain("keiko-windows-x64-setup.exe");
-    expect(body).not.toContain("xattr");
+  it("carries the same changelog entry in the beta alongside its installation details", () => {
+    expect(releaseBody(input)).toContain(canonicalEvaluationNotes);
+    expect(releaseBody(input)).toContain("## Install on macOS");
   });
 });
 
@@ -263,7 +287,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
     }
     const scripted = (overrides.failures ?? []).find(([needle]) => line.includes(needle));
     return scripted === undefined
-      ? { status: 0, stdout: "", stderr: "" }
+      ? { status: 0, stdout: overrides.preflightOutput ?? "", stderr: "" }
       : { status: 1, stdout: "", stderr: scripted[1] };
   }
 
@@ -361,6 +385,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       // The manifest at the BUILT commit, served through the GitHub contents API: by default it
       // agrees with the local checkout; the red paths override it (review finding on #3037).
       ["contents/package.json", JSON.stringify({ version: localVersion })],
+      ["contents/CHANGELOG.md", fixtureChangelog(localVersion)],
       ["run list --workflow", '[{"databaseId":42,"status":"in_progress"}]'],
       [
         "--json status,conclusion,headSha",
@@ -396,12 +421,8 @@ describe("hermetic end-to-end (scripted gh double)", () => {
 
   function goodJobs() {
     return [
-      { name: "Stage portable asset (windows-x64)", conclusion: "success" },
-      { name: "Stage portable asset (macos-arm64)", conclusion: "success" },
-      { name: "Stage portable asset (macos-x64)", conclusion: "success" },
-      { name: "Secure-read adversarial harness (windows-x64)", conclusion: "success" },
-      { name: "Secure-read adversarial harness (macos-arm64)", conclusion: "success" },
-      { name: "Secure-read adversarial harness (macos-x64)", conclusion: "success" },
+      ...workflowJobNames("stage").map((name) => ({ name, conclusion: "success" })),
+      ...workflowJobNames("secure-read-harness").map((name) => ({ name, conclusion: "success" })),
       { name: "Authorize production signing", conclusion: "skipped" },
     ];
   }
@@ -426,6 +447,20 @@ describe("hermetic end-to-end (scripted gh double)", () => {
         ),
       );
     }
+
+    it.each([
+      ["no entry for the version", "# Changelog\n", /has no entry for/u],
+      ["a local path", `## ${localVersion}\n\n### Fixed\n\n- /home/a/b\n`, /cannot be published/u],
+    ])("publishes nothing for a changelog with %s", (_name, text, reason) => {
+      const recorded = [];
+      const answers = [
+        ["compare/dev...", JSON.stringify({ status: "behind" })],
+        ["contents/CHANGELOG.md", text],
+      ];
+      expect(() => publicRun(recorded, { answers })).toThrow(reason);
+      expect(recorded.some((line) => line.startsWith("gh release create"))).toBe(false);
+      expect(recorded.some((line) => line.includes("git/refs"))).toBe(false);
+    });
 
     it("refuses a commit that is not contained in the integration branch", () => {
       const recorded = [];
@@ -493,6 +528,20 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       expect(recorded.some((line) => line.includes("git/refs"))).toBe(false);
     });
 
+    it("shows the search notice that the captured preflight printed", () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      const notice = "search-quality: NOTICE - measurement needed. The release is not stopped.";
+      try {
+        publicRun([], {
+          answers: [["compare/dev...", JSON.stringify({ status: "behind" })]],
+          preflightOutput: `release-impact: PASS\n${notice}\n`,
+        });
+        expect(log).toHaveBeenCalledWith(notice);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
     it("publishes at the exact stable tag as the latest release once the source is approved", () => {
       const recorded = [];
       publicRun(recorded, {
@@ -505,6 +554,10 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       expect(createLine).not.toContain("--prerelease");
       // The evidence the npm publisher re-verifies before it promotes the dist-tag.
       expect(createLine).toContain("keiko-portable-evaluation-manifest.json");
+      // The edit that makes it public sets the entry again, so a resumed text cannot survive.
+      expect(recorded).toContain(
+        `gh release edit v${localVersion} --draft=false --notes ${canonicalEvaluationNotes}`,
+      );
     });
 
     it("supersedes the greatest governed beta when the stable release goes public", () => {
@@ -692,6 +745,10 @@ describe("hermetic end-to-end (scripted gh double)", () => {
     // The built commit's manifest was read at the exact head sha the run reports — the version
     // binding judges the BUILT commit, not the local checkout alone (review finding on #3037).
     expect(recorded.some((line) => line.includes("contents/package.json?ref=b2e3900a"))).toBe(true);
+    // So is the text: the default branch's changelog may already describe a later state.
+    expect(recorded.some((line) => line.includes("contents/CHANGELOG.md?ref=b2e3900a"))).toBe(true);
+    // A beta keeps the text it was created with.
+    expect(recorded).toContain(`gh release edit ${currentTag} --draft=false`);
     // Exactly the four-asset publish set, by name — the behavioral twin of the former source pin.
     expect(createLine).toContain("keiko-macos-arm64.zip");
     expect(createLine).toContain("keiko-macos-x64.zip");
@@ -931,13 +988,18 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       "failed",
       (jobs) =>
         jobs.map((job) =>
-          job.name.startsWith("Secure-read") && job.name.includes("arm64")
+          job.name.startsWith("Secure-read") && job.name.includes("windows")
             ? { ...job, conclusion: "failure" }
             : job,
         ),
+      /secure-read adversarial harness did not pass/u,
     ],
-    ["is missing", (jobs) => jobs.filter((job) => !job.name.includes("harness (macos-x64)"))],
-  ])("refuses to publish when a secure-read harness %s", (_label, edit) => {
+    [
+      "is missing",
+      (jobs) => jobs.filter((job) => !job.name.includes("harness (windows-x64)")),
+      /expected 1 secure-read harness job, found 0/u,
+    ],
+  ])("refuses to publish when a secure-read harness %s", (_label, edit, message) => {
     const recorded = [];
     expect(() =>
       withHostPlatform("darwin", () =>
@@ -945,7 +1007,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
           runPortablePrerelease(["--run-id", "42", "--tag", currentTag]),
         ),
       ),
-    ).toThrowError(/secure-read adversarial harness did not pass/u);
+    ).toThrowError(message);
     expect(recorded.some((line) => line.startsWith("gh release create"))).toBe(false);
   });
 

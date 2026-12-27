@@ -2,10 +2,10 @@ import { writeDeliveryJourneyReceipt } from "./support/coding-issue-delivery-evi
 import { captureDeliveryModes } from "./support/coding-issue-commit-evidence.js";
 import { join } from "node:path";
 import { buildPrReadBranchHeadArgv } from "../support/github-cli-regression/pr/_support.js";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
 import type {
   CodingWorkbenchMode,
@@ -14,7 +14,11 @@ import type {
   VerifiedCommitResult,
 } from "@oscharko-dev/keiko-contracts";
 import type { DraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
-import { openCodingIssueWorkbench, selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import {
+  expectUnpairedApprovalReview,
+  openCodingIssueWorkbench,
+  selectCodingIssueMode,
+} from "./support/coding-issue-browser.js";
 import {
   issueResolutionTaskInstructions,
   startStructuredDeliveryRun,
@@ -32,6 +36,8 @@ import {
   DELIVERY_TEMPLATE,
   DELIVERY_TITLE,
   deliveryDescriptionModelState,
+  deliveryLocalGitFailurePath,
+  deliveryModeFile,
   deliveryRemote,
   deliveryRepository,
   deliveryRevisionPath,
@@ -40,7 +46,6 @@ import {
 } from "./support/coding-issue-delivery.js";
 import {
   readState,
-  writeState,
   type DeliveryProviderState,
 } from "./servers/coding-issue-delivery-transport.mjs";
 import type { DeliveryDescriptionModelState } from "./servers/coding-issue-description-model.mjs";
@@ -164,7 +169,7 @@ async function readyProposal(
     if (proposalId === undefined) throw new Error(`Expected ready ${actionKind} proposal`);
     expect(proposed.result).toHaveProperty("approvalDisposition", "ready");
     expect((await snapshot(page)).pendingPermission).toBeUndefined();
-    await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
     return { proposed, proposalId };
   }
   const pending = await startPendingProposal(page, operation, actionKind);
@@ -304,11 +309,9 @@ async function startVerified(
       async () => {
         const current = await snapshot(page);
         if (current.pendingPermission !== undefined) {
-          await expect(
-            page.getByRole("button", { name: "Approve once", exact: true }),
-          ).toBeEnabled();
+          await expect(page.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
           approved.add(current.pendingPermission.actionKind ?? "missing");
-          await page.getByRole("button", { name: "Approve once", exact: true }).click();
+          await page.getByRole("button", { name: "Allow once", exact: true }).click();
         }
         return observe().phase;
       },
@@ -332,8 +335,8 @@ async function startVerified(
     "propose",
     "commit",
     async () => {
-      await page.getByRole("button", { name: "Approve once", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+      await page.getByRole("button", { name: "Allow once", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
     },
     async () => {
       await expect(
@@ -359,9 +362,9 @@ async function approveDelivery(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Reviewed delivery target" })).toContainText(
     DELIVERY_REPOSITORY,
   );
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Approve once", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
 }
 async function review(
   page: Page,
@@ -390,15 +393,6 @@ async function expectReviewedPullRequest(
 }
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
-}
-async function expectFullUnpairedReview(
-  request: APIRequestContext,
-  mode: CodingWorkbenchMode,
-  runId: string,
-): Promise<void> {
-  if (mode !== "autonomous-delivery") return;
-  const unpaired = await request.get(`/api/coding-workbench/runtime/runs/${runId}/approval-review`);
-  expect(await unpaired.json()).toEqual({ session: "unpaired" });
 }
 async function captureFirstDeliveryMode(page: Page, index: number): Promise<void> {
   if (index !== 1) return;
@@ -486,8 +480,33 @@ function recordFor(
   const record = observation.result?.draftDelivery?.record;
   if (record === undefined)
     throw new Error(`Expected delivery record: ${JSON.stringify(observation.result)}`);
-  expect(record.phase).toBe(phase);
+  if (record.phase !== phase) expect(record.phase, phaseEvidence(observation)).toBe(phase);
   return record;
+}
+// A wrong phase alone does not say why: show the record, this run's last branch reads and the
+// controlled provider's state, whose refusal counts span the whole suite.
+function phaseEvidence(observation: Observation): string {
+  const { mode, headRef, rejectionReasons } = provider();
+  return JSON.stringify({
+    observation,
+    reads: branchReadsOf(observation.runId),
+    provider: { mode, headRef, rejectionReasons },
+    lastLocalGitFailure: lastLocalGitFailure(),
+  });
+}
+function lastLocalGitFailure(): unknown {
+  const path = deliveryLocalGitFailurePath(stateDir);
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+}
+// The server may be writing the log's last line; that must not replace the failure being reported.
+function branchReadsOf(runId: string | undefined): unknown {
+  try {
+    return activityLogLines()
+      .filter((line) => line.op === "git.draft-remote.observed" && line.runId === runId)
+      .slice(-3);
+  } catch (error) {
+    return `activity log unreadable: ${String(error)}`;
+  }
 }
 function runFor(observation: Observation): string {
   if (observation.runId === undefined) throw new Error("Expected run observation");
@@ -603,15 +622,14 @@ for (const [index, mode] of (
       async (proposalId) => {
         expect(provider().pushes).toBe(beforeProvider.pushes);
         await expectDenied("push-execute", proposalId);
-        const unpaired = await request.get(
-          `/api/coding-workbench/runtime/runs/${(await snapshot(page)).runId ?? ""}/approval-review`,
-        );
-        expect(await unpaired.json()).toEqual({ session: "unpaired" });
+        const { runId } = await snapshot(page);
+        await expectUnpairedApprovalReview(request, runId);
       },
     );
     recordFor(proposed, "push-proposed");
     expect(provider().pushes).toBe(beforeProvider.pushes);
-    await expectFullUnpairedReview(request, mode, runFor(proposed));
+    if (mode === "autonomous-delivery")
+      await expectUnpairedApprovalReview(request, runFor(proposed));
     recordFor(await control("push-execute", pushProposalId), "pushed");
     expect(provider().lastPush).toMatchObject({
       sha: head,
@@ -706,7 +724,7 @@ test("#3387 @coding-issue-delivery Full consumed proposals fail closed on replay
 });
 
 function setProviderMode(mode: DeliveryProviderState["mode"]): void {
-  writeState(stateDir, { ...provider(), mode });
+  deliveryModeFile.write(stateDir, mode);
 }
 async function pushApproved(
   page: Page,
@@ -817,7 +835,7 @@ test("#3387 @coding-issue-delivery uncertain push is reconciled without another 
   recordFor(await control("push-execute", proposalId), "recovery-required");
   expect(provider().pushes).toBe(before.pushes + 1);
   await page.reload();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   setProviderMode("normal");
   recordFor(await control("reconcile"), "pushed");
   expect(provider()).toMatchObject({ pushes: before.pushes + 1, creates: before.creates });
@@ -847,7 +865,7 @@ test("#3387 @coding-issue-delivery unknown PR after response loss is not adopted
   recordFor(await control("pr-propose"), "recovery-required");
   expect(provider()).toMatchObject({ pushes: before.pushes + 1, creates: before.creates + 1 });
   await page.reload();
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
   await finish(page);
 });
 

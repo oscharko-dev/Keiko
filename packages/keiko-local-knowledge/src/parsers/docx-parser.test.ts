@@ -240,7 +240,7 @@ describe("docxParser", () => {
       ["ENCRYPTED_DOCUMENT", "error"],
     ]);
     expect(result.diagnostics[0]?.message).toBe(
-      "docx is password-protected; remove the password and reindex",
+      "docx is protected or in an old Office format; save an unprotected current copy and reindex",
     );
     expect(result.units).toEqual([]);
   });

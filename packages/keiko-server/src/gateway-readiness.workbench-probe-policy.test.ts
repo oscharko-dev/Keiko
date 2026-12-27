@@ -277,8 +277,8 @@ function workbenchDeps(
 }
 
 describe("automatic Workbench probes — a live run keeps the gateway", () => {
-  // The chat gate and the long-context probe.
-  const CALLS_PER_MODEL = 2;
+  // The long-context probe alone: an activated model gets no basic-chat check (FU-1221-03.1).
+  const CALLS_PER_MODEL = 1;
 
   afterEach(() => {
     resetCodingWorkbenchContextWindowProbesForTests();
@@ -526,7 +526,7 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
       if (originalFetch === undefined) throw new TypeError("Missing readiness fetch");
       Object.assign(deps, {
         gatewayReadinessFetch: (...args: Parameters<typeof fetch>): Promise<Response> => {
-          if (changed && calls() === 1) generation += 1;
+          if (changed && calls() === 0) generation += 1;
           return originalFetch(...args);
         },
       });
@@ -534,13 +534,13 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
       await codingWorkbenchProbesSettledForTests();
       // A configuration that changed under a successful proof proves the model again at once and
       // once: the change is the trigger, not a later read or a timer (customer 1.3.4).
-      expect(calls()).toBe(changed ? 4 : 2);
+      expect(calls()).toBe(changed ? 2 : 1);
       const current = holder.current();
       if (current === undefined) throw new TypeError("Expected current gateway config");
       expect(isCodingWorkbenchProbePending(current, "hosted-chat")).toBe(false);
       await ensureCodingWorkbenchContextWindows(deps, "hosted-chat");
       await codingWorkbenchProbesSettledForTests();
-      expect(calls()).toBe(changed ? 4 : 2);
+      expect(calls()).toBe(changed ? 2 : 1);
     },
   );
 
@@ -639,11 +639,11 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
     );
     await ensureCodingWorkbenchContextWindows(deps, "hosted-chat");
     await codingWorkbenchProbesSettledForTests();
-    expect(calls()).toBe(1);
+    expect(calls()).toBe(2);
     vi.advanceTimersByTime(WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS * 10);
     await ensureCodingWorkbenchContextWindows(deps, "hosted-chat", undefined, true);
     await codingWorkbenchProbesSettledForTests();
-    expect(calls()).toBe(1);
+    expect(calls()).toBe(2);
   });
 
   // Review of #3591 relocated (customer 1.3.4): an unanswered probe is still no verdict and keeps
@@ -657,6 +657,8 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
     const { deps, calls } = workbenchDeps(() => {
       answers += 1;
       if (answers === 1) return Promise.reject(new TimeoutError("synthetic"));
+      // The basic check that explains the refused second probe is answered at once.
+      if (answers > 2) return Promise.resolve(new Response("{}", { status: 400 }));
       return new Promise<Response>((resolve) => {
         releaseSecond = (): void => {
           resolve(
@@ -691,9 +693,12 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
 
   it("reports the probe as pending while it runs and settled afterwards", async () => {
     let release: (() => void) | undefined;
+    let sent = 0;
     const { deps } = workbenchDeps(
       () =>
         new Promise<Response>((resolve) => {
+          sent += 1;
+          if (sent > 1) resolve(new Response("{}", { status: 400 }));
           release = (): void => {
             resolve(
               new Response(JSON.stringify({ error: { message: "refused" } }), {
@@ -730,7 +735,7 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
     );
     await ensureCodingWorkbenchContextWindows(deps, "hosted-chat");
     await codingWorkbenchProbesSettledForTests();
-    expect(calls()).toBe(1);
+    expect(calls()).toBe(2);
     const current = deps.gatewayConfig?.current();
     if (current === undefined) throw new Error("config missing");
     const raised: GatewayConfig = {
@@ -742,7 +747,7 @@ describe("automatic Workbench probes — an unanswered run is retried when someo
     holder.current = (): GatewayConfig => raised;
     await ensureCodingWorkbenchContextWindows(deps, "hosted-chat");
     await codingWorkbenchProbesSettledForTests();
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(4);
   });
 });
 
@@ -751,8 +756,8 @@ it("does not mask a real tool refusal behind an inconclusive long-context result
   const { deps } = workbenchDeps(() => {
     calls += 1;
     // The tool-calling check asks twice of a model that calls no tool (offered, then forced), so the
-    // long-context probe is the fourth request (#4351).
-    return calls === 4
+    // long-context probe is the third request (#4351); the refusal is then followed by basic chat.
+    return calls === 3
       ? Promise.reject(new TimeoutError("Synthetic long-context outage"))
       : Promise.resolve(
           Response.json({ choices: [{ message: { content: "OK" }, finish_reason: "stop" }] }),
@@ -780,6 +785,135 @@ it("does not mask a real tool refusal behind an inconclusive long-context result
   expect(calls).toBe(4);
   expect(isCodingWorkbenchProbePending(config, "hosted-chat")).toBe(false);
   resetCodingWorkbenchContextWindowProbesForTests();
+});
+
+// FU-1221-03.1: a pick sends only the probes it needs, and a probe that fails is then explained by
+// one basic check, so a failure is never recorded from the feature probe alone.
+describe("a Workbench verification without its own basic-chat check", () => {
+  afterEach(() => {
+    resetCodingWorkbenchContextWindowProbesForTests();
+  });
+
+  const answered = (): Response =>
+    Response.json({
+      choices: [{ message: { content: "OK KEIKO_LONG_CONTEXT_SENTINEL" }, finish_reason: "stop" }],
+    });
+
+  const CHAT_PROVEN_AT = "2020-01-01T00:00:00.000Z";
+
+  function observed(answer: (call: number) => Promise<Response>): {
+    readonly run: () => Promise<void>;
+    readonly calls: () => number;
+    readonly verdicts: string[];
+    readonly recorded: VerifiedModelCapabilityObservation["fields"][];
+    readonly stamps: (string | undefined)[];
+    readonly deps: UiHandlerDeps;
+    held: VerifiedModelCapabilityObservation["fields"];
+    ready: boolean;
+  } {
+    let sent = 0;
+    const { deps, calls } = workbenchDeps(() => answer((sent += 1)));
+    const holder = deps.gatewayConfig;
+    if (holder === undefined) throw new TypeError("Missing gateway holder");
+    const state = {
+      calls,
+      verdicts: [] as string[],
+      recorded: [] as VerifiedModelCapabilityObservation["fields"][],
+      stamps: [] as (string | undefined)[],
+      deps,
+      held: {} as VerifiedModelCapabilityObservation["fields"],
+      ready: true,
+      run: async (): Promise<void> => {
+        await ensureCodingWorkbenchContextWindows(deps, "hosted-chat");
+        await codingWorkbenchProbesSettledForTests();
+      },
+    };
+    Object.assign(holder, {
+      recordVerification: (verdict: string): void => {
+        state.verdicts.push(verdict);
+      },
+      recordVerifiedCapability: (
+        _modelId: string,
+        fields: VerifiedModelCapabilityObservation["fields"],
+        _checkedAt: string,
+        _generation: number,
+        conversationCheckedAt?: string,
+      ): void => {
+        state.recorded.push(fields);
+        state.stamps.push(conversationCheckedAt);
+      },
+      verifiedCapability: (modelId: string): VerifiedModelCapabilityObservation => ({
+        modelId,
+        generation: holder.generation(),
+        checkedAt: new Date().toISOString(),
+        conversationCheckedAt: CHAT_PROVEN_AT,
+        fields: { ...state.held, conversationReady: state.ready },
+      }),
+    });
+    return state;
+  }
+
+  it("sends only the requested probe when it passes", async () => {
+    const gateway = observed(() => Promise.resolve(answered()));
+    await gateway.run();
+    expect(gateway.calls()).toBe(1);
+    expect(gateway.verdicts).toEqual(["verified"]);
+  });
+
+  it.each([401, 404, 503])(
+    "reports a gateway that answers %i as failed, not as partly ready",
+    async (status) => {
+      const gateway = observed(() => Promise.resolve(new Response("{}", { status })));
+      await gateway.run();
+      expect(gateway.verdicts).not.toContain("partial");
+      expect(gateway.verdicts).toContain("failed");
+    },
+  );
+
+  it.each([401, 404])("explains a refusal with %i by exactly one basic check", async (status) => {
+    const gateway = observed(() => Promise.resolve(new Response("{}", { status })));
+    await gateway.run();
+    expect(gateway.calls()).toBe(2);
+    expect(gateway.verdicts.at(-1)).toBe("failed");
+    expect(gateway.recorded.at(-1)).toMatchObject({ conversationReady: false });
+  });
+
+  it("does not bring back an activation that failed while the probe ran", async () => {
+    const gateway = observed(() => {
+      gateway.ready = false;
+      return Promise.resolve(answered());
+    });
+    await gateway.run();
+    expect(gateway.recorded.length).toBeGreaterThan(0);
+    expect(gateway.recorded.some((fields) => fields.conversationReady === true)).toBe(false);
+  });
+
+  it("keeps the time basic chat was proven when no basic chat was sent", async () => {
+    const gateway = observed(() => Promise.resolve(answered()));
+    gateway.held = { toolCalling: true };
+    await gateway.run();
+    expect([...new Set(gateway.stamps)]).toEqual([CHAT_PROVEN_AT]);
+  });
+
+  it("asks no basic chat about a refusal beside a proof that passed", async () => {
+    const gateway = observed(() => Promise.resolve(answered()));
+    const holder = gateway.deps.gatewayConfig;
+    const original = holder?.current();
+    const model = original?.capabilities?.[0];
+    if (holder === undefined || original === undefined || model === undefined)
+      throw new TypeError("Expected original Workbench fixture.");
+    const unproven = {
+      ...original,
+      providers: original.providers.map((item) => ({ ...item, tokenCounter: "litellm" as const })),
+      capabilities: [
+        { ...model, maxOutputTokens: 2000, toolCalling: false, toolCallingVerification: undefined },
+      ],
+    };
+    holder.current = (): GatewayConfig => unproven;
+    await gateway.run();
+    // The tool check asks twice of a model that calls no tool, then the long-context probe passes.
+    expect(gateway.calls()).toBe(3);
+  });
 });
 
 // 2026-11-16: only a model the person activated in Settings > Models is verified automatically. A

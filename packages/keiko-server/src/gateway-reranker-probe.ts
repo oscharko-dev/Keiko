@@ -47,6 +47,7 @@ export function requestRerankerProbe(input: RerankerProbeInput): Promise<Reranke
     ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     correlationId: input.correlationId,
+    readinessCheck: true,
     fallbackMode: "slice-topN",
   });
 }

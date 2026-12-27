@@ -69,6 +69,35 @@ describe("the local Sonar runner's type-resolution guard", () => {
     expect(result.stderr).toContain("workspace packages are not built");
   });
 
+  it("refuses after a build that did not finish, although the first package is there", () => {
+    const root = checkout({ types: true, built: true });
+    writeFileSync(join(root, ".git", "keiko-sonar-build-pending"), "");
+    const result = check(root, 1);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("workspace packages are not built");
+  });
+
+  it("builds the packages before a scan, and ends with 2 when they do not build", () => {
+    const root = checkout({ types: true, built: false });
+    const bin = fakeDocker(1);
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\necho "npm $*"\nexit 1\n');
+    chmodSync(join(bin, "npm"), 0o755);
+    const scan = () =>
+      spawnSync("bash", [join(root, "docker", "gates", "run-sonar.sh")], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          KEIKO_LOCAL_SONAR_NODE_MODULES_VOLUME: "",
+        },
+      });
+    for (const result of [scan(), scan()]) {
+      expect(result.stdout).toContain("npm run build:packages");
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("did not build; not scanning");
+    }
+  });
+
   it("accepts a checkout that has installed dependencies and built packages", () => {
     const result = check(checkout({ types: true, built: true }), 1);
     expect(result.status).toBe(0);

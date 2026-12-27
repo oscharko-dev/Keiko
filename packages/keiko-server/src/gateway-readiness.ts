@@ -1,6 +1,11 @@
 import { raceAbortDeadline, type AbortDeadlineOptions } from "./abort-race.js";
 import type { IncomingMessage } from "node:http";
-import { TimeoutError, TransportError } from "@oscharko-dev/keiko-security/errors/gateway";
+import {
+  CallerDeadlineError,
+  CancelledError,
+  TimeoutError,
+  TransportError,
+} from "@oscharko-dev/keiko-security/errors/gateway";
 import {
   isConversationEligibleModel,
   listConfiguredCapabilities,
@@ -24,6 +29,7 @@ import {
   PROBE_GATEWAY_BUSY_WARNING,
   PROBE_TIMED_OUT_WARNING,
   PROBE_UNREACHABLE_WARNING,
+  PROBE_STOPPED_WARNING,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   GatewayReadinessOptions,
@@ -576,11 +582,28 @@ function uniqueProbeNames(values: readonly unknown[]): readonly GatewayReadiness
   return out.length > 0 ? out : [...DEFAULT_PROBES];
 }
 
+// Every run proves basic chat first, except the Workbench's own verification of a model whose
+// conversation readiness this configuration generation already holds: it sends only the probes it
+// asked for, so a pick never adds a chat request (docs/feature-contracts.md).
+function chatAlreadyProven(
+  deps: UiHandlerDeps,
+  modelId: string,
+  options: GatewayReadinessOptions | undefined,
+): boolean {
+  if (options?.purpose !== "coding-workbench-auto") return false;
+  const observed = deps.gatewayConfig?.verifiedCapability(modelId);
+  return (
+    observed?.fields.conversationReady === true &&
+    observed.generation === deps.gatewayConfig?.generation()
+  );
+}
+
 function requestedProbeNames(
   options: GatewayReadinessOptions | undefined,
+  chatProven: boolean,
 ): readonly GatewayReadinessProbeName[] {
   const base = options?.probes ?? DEFAULT_PROBES;
-  const names = new Set<GatewayReadinessProbeName>(["chat", ...base]);
+  const names = new Set<GatewayReadinessProbeName>(chatProven ? base : ["chat", ...base]);
   if (options?.includeDeepProbes === true) {
     for (const probe of DEEP_PROBES) names.add(probe);
   }
@@ -1311,6 +1334,8 @@ async function probeConfiguredEmbedding(
       reuse,
       () => reserveEmbeddingProbe(deps, config, provider, correlationId, reuse === "connection"),
     );
+    if (!outcome.ok && outcome.reason === "cancelled")
+      return reportCancelledRetrievalProbe(deps, correlationId, "embedding", start);
     return embeddingCapabilityResult(outcome, start);
   } catch (probeError) {
     return reportProbeFailure(
@@ -1388,6 +1413,8 @@ async function probeReranker(
       fetchImpl: deps.gatewayReadinessFetch,
       signal: deps.gatewayReadinessSignal,
     });
+    if (selection.diagnostics.failureKind === "cancelled")
+      return reportCancelledRetrievalProbe(deps, correlationId, "reranker", start);
     return rerankerSelectionResult(selection, start);
   } catch (probeError) {
     return reportProbeFailure(
@@ -1399,6 +1426,23 @@ async function probeReranker(
       probeError,
     );
   }
+}
+
+// The embedding and rerank ports answer with a closed outcome instead of throwing.
+function reportCancelledRetrievalProbe(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  name: "embedding" | "reranker",
+  start: number,
+): GatewayReadinessProbeResult {
+  return reportProbeFailure(
+    deps,
+    correlationId,
+    name,
+    start,
+    "The readiness request was cancelled.",
+    new CancelledError("Readiness request cancelled."),
+  );
 }
 
 function result(
@@ -1507,6 +1551,18 @@ function nativeProbeAbortReason(error: unknown): unknown {
   return error;
 }
 
+// Whether Keiko, not the gateway, ended this probe. The probe's own timer and a caller's deadline
+// both fire a TimeoutError, so the reason is matched by identity: a later cancellation never hides a
+// provider that really stayed silent.
+function keikoEndedProbe(failure: unknown, signal: AbortSignal | undefined): boolean {
+  if (failure instanceof CallerDeadlineError || failure instanceof CancelledError) return true;
+  return (
+    signal?.aborted === true &&
+    (Object.is(failure, signal.reason) ||
+      (failure instanceof Error && failure.name === "AbortError"))
+  );
+}
+
 // Every probe's `catch` used to collapse an actionable cause — an auth rejection, a DNS/TLS failure,
 // a missing model — into the same two operator-facing sentences, and nothing anywhere else recorded
 // it. A readiness run is the product's ONLY live evidence about the gateway (F-01), so an
@@ -1523,8 +1579,12 @@ function reportProbeFailure(
   evidence: string,
   probeError: unknown,
 ): GatewayReadinessProbeResult {
-  const failure = nativeProbeAbortReason(probeError);
-  const warning = providerWarning(failure);
+  const cause = nativeProbeAbortReason(probeError);
+  const stopped = keikoEndedProbe(cause, deps.gatewayReadinessSignal);
+  const failure = stopped
+    ? new DOMException("Gateway readiness probe cancelled.", "AbortError")
+    : cause;
+  const warning = stopped ? PROBE_STOPPED_WARNING : providerWarning(failure);
   const record = serverDiagnosticFromError({
     correlationId,
     operation: "gateway.readiness",
@@ -1534,21 +1594,17 @@ function reportProbeFailure(
     redact: (message): string => String(deps.redactor(message)),
   });
   // #4115: a probe that outwaited a busy provider is a warning, not a gateway error.
-  emitServerDiagnostic(deps.diagnostics, probeFailureRecord(deps, record, warning));
+  emitServerDiagnostic(deps.diagnostics, probeFailureRecord(stopped, record, warning));
   return result(name, "failed", start, evidence, warning);
 }
 
-// A probe the server itself cancelled (shutdown, a replaced configuration) ended because Keiko
-// stopped it, not because the gateway failed: the readiness signal is already aborted and the
-// failure is an abort. That is a closed warning outcome, never an error that opens an incident.
+// A probe Keiko ended itself is a closed cancellation outcome, never an error that opens an incident.
 function probeFailureRecord(
-  deps: UiHandlerDeps,
+  stopped: boolean,
   record: ServerDiagnosticRecord,
   warning: string,
 ): ServerDiagnosticRecord {
-  if (deps.gatewayReadinessSignal?.aborted === true && record.errorClass === "AbortError") {
-    return { ...record, diagnosticOutcome: "request-cancelled" };
-  }
+  if (stopped) return { ...record, diagnosticOutcome: "request-cancelled" };
   return busySignal(warning) === undefined
     ? record
     : { ...record, diagnosticOutcome: "provider-busy" };
@@ -2276,7 +2332,10 @@ function reportStatus(
   probes: readonly GatewayReadinessProbeResult[],
 ): GatewayReadinessReport["overallStatus"] {
   const chat = probes.find((probe) => probe.name === "chat");
-  if (chat?.status !== "passed") return "failed";
+  // Without a chat probe the run rests on a chat proof it did not repeat: it failed only when
+  // nothing it asked for passed.
+  const gate = chat === undefined ? probes.some((probe) => probe.status === "passed") : undefined;
+  if (gate === false || (chat !== undefined && chat.status !== "passed")) return "failed";
   return probes.every((probe) => probe.status === "passed") ? "ready" : "partial";
 }
 
@@ -2406,12 +2465,27 @@ function recordReadinessObservation(
     observedGeneration,
   );
   if (report.overallStatus === "failed") {
-    recordFailedReadinessObservation(deps, report, observedGeneration, correlationId);
+    // Only a failed basic chat discards what was proven about the model.
+    if (report.probes.some((probe) => probe.name === "chat"))
+      recordFailedReadinessObservation(deps, report, observedGeneration, correlationId);
     return;
   }
-  const observation = verifiedCapabilityObservation(report.probes);
-  if (Object.keys(observation).length === 0) return;
+  const observed = verifiedCapabilityObservation(report.probes);
+  if (Object.keys(observed).length === 0) return;
   const previous = deps.gatewayConfig?.verifiedCapability(report.modelId);
+  recordPassedObservation(deps, report, observed, previous, observedGeneration, correlationId);
+}
+
+function recordPassedObservation(
+  deps: UiHandlerDeps,
+  report: GatewayReadinessReport,
+  observed: VerifiedModelCapabilityFields,
+  previous: VerifiedModelCapabilityObservation | undefined,
+  observedGeneration: number | undefined,
+  correlationId: string,
+): void {
+  const carried = carriedConversation(report, previous, observedGeneration);
+  const observation = { ...carried?.fields, ...observed };
   // Chat-only means no categorical feature probe EXECUTED. Keying this on observation keys
   // let a run whose only feature probe FAILED (yielding no observation) masquerade as a
   // chat-only refresh and re-stamp stale previous fields with a fresh checkedAt — verified
@@ -2425,7 +2499,8 @@ function recordReadinessObservation(
       fields,
       retained.checkedAt,
       observedGeneration,
-      report.checkedAt,
+      // Only a run that sent basic chat may date its proof with this run.
+      report.probes.some((probe) => probe.name === "chat") ? report.checkedAt : carried?.checkedAt,
       undefined,
       { correlationId },
     );
@@ -2436,10 +2511,27 @@ function recordReadinessObservation(
     fields,
     report.checkedAt,
     observedGeneration,
-    undefined,
+    carried?.checkedAt,
     undefined,
     { correlationId },
   );
+}
+
+// A run without a chat probe says nothing about chat: what is held about it at the time of recording
+// stays, so a chat failure recorded while the probe ran is not undone.
+function carriedConversation(
+  report: GatewayReadinessReport,
+  previous: VerifiedModelCapabilityObservation | undefined,
+  generation: number | undefined,
+): { readonly fields: VerifiedModelCapabilityFields; readonly checkedAt: string } | undefined {
+  if (report.probes.some((probe) => probe.name === "chat")) return undefined;
+  if (previous === undefined || previous.generation !== generation) return undefined;
+  const { conversationReady } = previous.fields;
+  if (conversationReady === undefined) return undefined;
+  return {
+    fields: { conversationReady },
+    checkedAt: previous.conversationCheckedAt ?? previous.checkedAt,
+  };
 }
 
 function retainedFeatureObservation(
@@ -2680,6 +2772,42 @@ function recordReadinessVerdict(
   if (probedCurrentConfig) reconcileContextWindowReadiness(deps, report, correlationId);
 }
 
+// Basic chat gates every other probe of a run that asks for it. A run without it starts with the
+// requested probes. A passing one proves the credential and the deployment, so a refusal beside it
+// is the model's own, and an unanswered probe proves nothing either way. Only refusals with nothing
+// passed do not say why: the basic check then tells a refused credential or a removed deployment
+// from a missing capability before anything is recorded.
+function refusedOutright(probes: readonly GatewayReadinessProbeResult[]): boolean {
+  return (
+    probes.every((probe) => probe.status !== "passed") &&
+    !probes.every((probe) => probeInconclusive(probe))
+  );
+}
+
+async function runRequestedProbes(
+  deps: UiHandlerDeps,
+  selection: ProviderSelection,
+  names: readonly GatewayReadinessProbeName[],
+  options: GatewayReadinessOptions | undefined,
+  correlationId: string,
+): Promise<GatewayReadinessProbeResult[]> {
+  const run = (name: GatewayReadinessProbeName): Promise<GatewayReadinessProbeResult> =>
+    runProbe(name, deps, selection, options, correlationId);
+  const others = names.filter((candidate) => candidate !== "chat");
+  const early = names.includes("chat") ? undefined : await Promise.all(others.map(run));
+  if (early !== undefined && !refusedOutright(early)) return early;
+  const chat = await run("chat");
+  if (chat.status !== "passed") {
+    // What was sent already is no verdict on the model while basic chat fails.
+    const reason =
+      early === undefined
+        ? "Skipped because basic chat was not verified."
+        : "Not judged because basic chat was not verified.";
+    return [chat, ...others.map((name) => skipped(name, reason))];
+  }
+  return [chat, ...(early ?? (await Promise.all(others.map(run))))];
+}
+
 export async function runGatewayReadiness(
   request: GatewayReadinessRequest,
   deps: UiHandlerDeps,
@@ -2698,25 +2826,12 @@ export async function runGatewayReadiness(
   // configuration, and the holder drops it if the config was replaced mid-probe (#2847 review).
   const observedGeneration = deps.gatewayConfig?.generation();
   const correlationId = requestCorrelationId ?? newCorrelationId();
-  const names = requestedProbeNames(request.options);
+  const chatProven = chatAlreadyProven(deps, selection.provider.modelId, request.options);
+  const names = requestedProbeNames(request.options, chatProven);
   const run = readinessRunEvidence(request, correlationId, trigger, workbench);
   logReadinessRunStarted(deps, run, selection, names, request.options);
-  const probes: GatewayReadinessProbeResult[] = [];
-  const chat = await runProbe("chat", deps, selection, request.options, correlationId);
-  probes.push(chat);
-  if (chat.status !== "passed") {
-    for (const name of names.filter((candidate) => candidate !== "chat")) {
-      probes.push(skipped(name, "Skipped because basic chat was not verified."));
-    }
-  } else {
-    probes.push(
-      ...(await Promise.all(
-        names
-          .filter((candidate) => candidate !== "chat")
-          .map((name) => runProbe(name, deps, selection, request.options, correlationId)),
-      )),
-    );
-  }
+  const probes = await runRequestedProbes(deps, selection, names, request.options, correlationId);
+  const chat = probes.find((probe) => probe.name === "chat");
   const report: GatewayReadinessReport = {
     modelId: selection.provider.modelId,
     checkedAt: new Date().toISOString(),
@@ -2725,7 +2840,7 @@ export async function runGatewayReadiness(
     verifiedCapabilities: verifiedCapabilities(probes),
   };
   // A person's own verification of the model, answered: it counts as use (#4351).
-  if (trigger === "settings" && request.options?.purpose === undefined && chat.status === "passed")
+  if (trigger === "settings" && request.options?.purpose === undefined && chat?.status === "passed")
     recordExplicitModelUse(deps, selection.provider.modelId, observedGeneration);
   recordReadinessVerdict(
     deps,
@@ -2783,28 +2898,29 @@ function reconcileContextWindowReadiness(
 }
 
 // ─── What the Coding Workbench needs, determined by Keiko itself ──────────────────────────────
-// Owner decision for 1.1.1, reversing the passive Workbench read of #3561: what Keiko can
-// determine itself it determines itself, and the operator copies no value and clicks no check.
+// Owner decision for 1.1.1, narrowed on 2026-11-19 (ADR-0171 D2): the operator copies no value, and
+// what Keiko can determine itself it determines itself, once a person asks for it.
 //   - A gateway that declares no token limits leaves the 4,096 setup placeholder in place, and
 //     the Workbench needs 32,000: the long-context probe proves the window.
 //   - The forced tool-call proof expires after 24 h: the tool-calling probe renews it.
 //   - A chat model nobody has proven tool calling for (#3578) has no proof at all: the same probe
 //     asks for the first one, whatever gateway serves it.
-// `runGatewayReadiness` persists both conclusions. This runs when the Workbench reads its profile,
-// for every chat model that claims tool calling — including one whose proof the config loader
-// demoted to `toolCalling: false` after it aged out, which is every such model after a restart the
-// day after setup (`codingWorkbenchModelEligibility`) — and for every chat model that was never
-// proven. The model the Workbench would elect is awaited so the profile it reads already reflects
-// the result; the others finish in the background. It is BOUNDED: one attempt per deployment
-// identity within the six-hour cooldown, so a model that really is short-context, or a gateway
-// that is down, is not probed on every read — and a model whose probe refuted tool calling, or
-// that is no chat model, is never probed from here.
+// `runGatewayReadiness` persists both conclusions. This runs when a person's pick, Start or "Check
+// tool calling" reads the profile with `check=1`; an opening window, a timer or a passive read
+// starts nothing. It is open to every activated chat model that claims tool calling — including one
+// whose proof the config loader demoted to `toolCalling: false` after it aged out, which is every
+// such model after a restart the day after setup (`codingWorkbenchModelEligibility`) — and to every
+// one that was never proven. The caller waits for the model it asked about, so the profile it reads
+// already reflects the result. It is BOUNDED: one attempt per deployment identity within the
+// six-hour cooldown, so a model that really is short-context, or a gateway that is down, is not
+// probed on every request — and a model whose probe refuted tool calling, or that is no chat
+// model, is never probed from here.
 const WORKBENCH_REPROBE_COOLDOWN_MS = 6 * 60 * 60 * 1_000;
-// #3591 (1.1.7): a probe the gateway never answered is not a verdict. It used to hold the six-hour
-// cooldown, so one slow answer at peak load locked the Workbench out with no operator remedy but
-// a restart. An inconclusive run is checked again when someone asks — the Workbench opening or a
-// model chosen in its picker, a page load, a restart — never by a passive read or a timer
-// (customer 1.3.4); this much quiet only absorbs a burst of such requests.
+// #3591 (1.1.7): a check that ended without a verdict (no answer, a refused request) is not a
+// refusal. It used to hold the six-hour cooldown, so one slow answer at peak load locked the
+// Workbench out with no operator remedy but a restart. An inconclusive run is checked again when
+// someone asks (`check=1`), never by a passive read or a timer (customer 1.3.4); this much quiet
+// only absorbs a burst of such requests.
 export const WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS = 60_000;
 type WorkbenchProbeOutcome = "proven" | "refuted" | "inconclusive" | "stale";
 interface WorkbenchProbeEntry {
@@ -2925,7 +3041,7 @@ function deploymentProbeKey(config: GatewayConfig, modelId: string): string {
 
 /**
  * Whether the Workbench's automatic verification of this model is running right now: queued or in
- * flight. A probe the gateway never answered is settled: nothing runs until someone asks again, so
+ * flight. A check that ended without a verdict is settled: nothing runs until someone asks again, so
  * the Workbench never shows a check that is not happening (customer 1.3.4).
  */
 export function isCodingWorkbenchProbePending(config: GatewayConfig, modelId: string): boolean {
@@ -2954,30 +3070,6 @@ export function isToolCallingRenewalPending(config: GatewayConfig, modelId: stri
   );
 }
 
-/**
- * Whether the latest Workbench verification of this model ended without an answer from the gateway
- * (a timeout, a busy or unreachable gateway). That is no verdict: the model is neither proven nor
- * refuted, and it is checked again when someone asks.
- */
-export function isCodingWorkbenchProbeUnanswered(config: GatewayConfig, modelId: string): boolean {
-  const entry = workbenchProbes.get(deploymentProbeKey(config, modelId));
-  return entry?.settled === true && entry.outcome === "inconclusive";
-}
-
-/** Whether any model the Workbench could still elect ended its latest verification unanswered. */
-export function isAnyCodingWorkbenchProbeUnanswered(config: GatewayConfig): boolean {
-  return config.providers.some((provider) =>
-    isCodingWorkbenchProbeUnanswered(config, provider.modelId),
-  );
-}
-
-/** Whether any model the Workbench could still elect has its verification open. */
-export function isAnyCodingWorkbenchProbePending(config: GatewayConfig): boolean {
-  return config.providers.some((provider) =>
-    isCodingWorkbenchProbePending(config, provider.modelId),
-  );
-}
-
 function workbenchProbeOutcome(
   report: Awaited<ReturnType<typeof runGatewayReadiness>>,
   target: WorkbenchProbeTarget,
@@ -2985,17 +3077,16 @@ function workbenchProbeOutcome(
   if ("status" in report) return "inconclusive";
   const results = target.probes.map((name) => report.probes.find((probe) => probe.name === name));
   if (results.every((probe) => probe?.status === "passed")) return "proven";
-  if (
-    results.some(
-      (probe) =>
-        probe?.name === "tool_calling" &&
-        (probe.status === "failed" || probe.status === "unsupported") &&
-        !probeInconclusive(probe),
-    )
-  )
-    return "refuted";
-  // The gating chat probe runs first and a target probe is skipped when it fails: a gateway that
-  // never answered the chat probe has not refuted anything either.
+  const tool = results.find((probe) => probe?.name === "tool_calling");
+  if (tool !== undefined && tool.status !== "passed") {
+    // Only a stored verdict refutes. A check that ended without one (a refused credential, a
+    // refused forced call) can be asked again, or "Check tool calling" would do nothing for hours.
+    return tool.status === "unsupported" && tool.capabilityObservation === false
+      ? "refuted"
+      : "inconclusive";
+  }
+  // Where chat was asked, a target probe is skipped when it fails: a gateway that never answered
+  // has not refuted anything either.
   if (report.probes.some(probeInconclusive)) return "inconclusive";
   return results.includes(undefined) ? "inconclusive" : "refuted";
 }
@@ -3066,12 +3157,12 @@ async function runWorkbenchProbe(
 
 interface WorkbenchProbeRequest {
   readonly prioritized?: boolean;
-  /** Someone asked: a probe the gateway never answered may run again. */
+  /** Someone asked: a check that ended without a verdict may run again. */
   readonly retryUnanswered?: boolean;
 }
 
 // A passive read runs a model's first probe, a stale one and a verdict past its cooldown; only a
-// request that asks retries a probe the gateway never answered.
+// request that asks retries a check that ended without a verdict.
 function workbenchProbeDue(entry: WorkbenchProbeEntry, retryUnanswered: boolean): boolean {
   if (!entry.settled) return false;
   if (entry.outcome === "stale") return true;
@@ -4349,7 +4440,7 @@ function deactivateConversationModel(
       cause: "deactivated",
       correlationId,
     });
-  if (holder.settleActivationRecord?.("deactivated", correlationId) === false)
+  if (holder.settleActivationRecord?.("deactivated", correlationId, modelId) === false)
     return "record-failed";
   return activated ? "deactivated" : "not-activated";
 }

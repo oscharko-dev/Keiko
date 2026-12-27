@@ -12,6 +12,7 @@ import {
   type ExplorationUsage,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  capsuleCanAnswer,
   createLocalKnowledgeStoreVectorIndexPort,
   listCapsuleSources,
   listCapsules,
@@ -64,7 +65,9 @@ import {
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { reserveGatewaySpendForAttempt } from "./gateway-spend-budget.js";
 import { correlationIdOrUnknown } from "./correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { withRefusedSources } from "./local-knowledge-source-access.js";
 
 const MAX_SEMANTIC_CANDIDATES = 32;
 const SEMANTIC_CANDIDATE_RESULT_MULTIPLIER = 4;
@@ -119,6 +122,7 @@ interface EmbeddingContext extends SemanticRefreshOptions {
     typeof localKnowledgeEmbeddingAdapterForProvider
   >;
   readonly repositoryPod: ResolvedRepositoryPod;
+  readonly reportPodFailure: PodFailureReporter;
   // The same central model the adapter embeds with (#4821): a pod of another model is refused.
   readonly centralEmbeddingModel: CentralEmbeddingModel | undefined;
   readonly observePodRetrieval?:
@@ -266,7 +270,8 @@ function admittedRepositoryMatches(
   const refused = new Set<KnowledgeCapsuleId>();
   const matches = matchingRepositorySources(context.store, fs, context.repositoryRoot).filter(
     ({ capsule }) => {
-      if (capsule.lifecycleState !== "ready") return false;
+      if (!capsuleCanAnswer(context.store, withRefusedSources(context.store, capsule)))
+        return false;
       if (embeddingIdentityMatchesCentralModel(capsule.embeddingModelIdentity, central))
         return true;
       refused.add(capsule.id);
@@ -285,6 +290,7 @@ function resolveRepositoryPod(
   options: ConfiguredRepoSemanticSearchOptions,
   fs: WorkspaceFs,
   central: CentralEmbeddingModel,
+  reportPodFailure: PodFailureReporter,
 ): RepositoryPodResolution {
   const context = options.repositoryPod;
   if (context === undefined) return { kind: "absent" };
@@ -295,11 +301,13 @@ function resolveRepositoryPod(
       try {
         const pod = resolvedPodForMatch(context, match);
         if (pod !== undefined) return { kind: "ready", pod };
-      } catch {
+      } catch (error) {
+        reportPodFailure("pod-unavailable", error);
         readFailed = true;
       }
     }
-  } catch {
+  } catch (error) {
+    reportPodFailure("pod-unavailable", error);
     return { kind: "failed" };
   }
   return readFailed ? { kind: "failed" } : { kind: "absent" };
@@ -707,9 +715,10 @@ async function repositoryPodHits(
       chunkFilter,
       ...(signal === undefined ? {} : { signal }),
       ...(pod.context.vectorIndex === undefined ? {} : { vectorIndex: pod.context.vectorIndex }),
-      ...(ctx.centralEmbeddingModel === undefined
+      centralEmbeddingModel: ctx.centralEmbeddingModel,
+      ...(ctx.correlationId === undefined
         ? {}
-        : { centralEmbeddingModel: ctx.centralEmbeddingModel }),
+        : { logContext: { correlationId: ctx.correlationId } }),
       ...(observeQueryEmbedding === undefined ? {} : { observeQueryEmbedding }),
     },
   );
@@ -773,6 +782,27 @@ function semanticOperationStopped(
     isAborted(signal) ||
     (deadline !== undefined && (Number.isNaN(deadline) || (ctx.nowMs ?? Date.now)() >= deadline))
   );
+}
+// A store that cannot be opened or read costs the answer its pod results. The search goes on, so
+// this record is the only trace of why.
+type PodFailureReporter = (failure: "pod-unavailable" | "pod-query-failed", error: unknown) => void;
+
+function podFailureReporter(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): PodFailureReporter {
+  return (failure, error) => {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: correlationIdOrUnknown(correlationId),
+        operation: "repository.semantic-search",
+        source: `repository.semantic-search.${failure}`,
+        error,
+        redact: (): string => "server-operation-failed",
+      }),
+    );
+  };
 }
 
 // Repository semantic search reuses indexed vectors by default. Missing, stale, or unreadable pod
@@ -839,8 +869,11 @@ async function semanticSearch(
     );
     if (classified.fresh.length === 0) observePodDegradation(ctx, "pod-no-fresh-candidates");
     return rankHits([...hits, ...refreshed], documents, prepared.maxResults);
-  } catch {
-    if (!isAborted(signal)) observePodDegradation(ctx, "pod-query-failed");
+  } catch (error) {
+    if (!isAborted(signal)) {
+      ctx.reportPodFailure("pod-query-failed", error);
+      observePodDegradation(ctx, "pod-query-failed");
+    }
     return [];
   } finally {
     ctx.observeSemanticFreshness?.({
@@ -1264,6 +1297,13 @@ function repoSemanticEmbeddingModel(
   };
 }
 
+function observeMissingPod(
+  options: ConfiguredRepoSemanticSearchOptions,
+  kind: Exclude<RepositoryPodResolution["kind"], "ready">,
+): void {
+  observePodDegradation(options, kind === "failed" ? "pod-unavailable" : "pod-absent");
+}
+
 export function configuredRepoSemanticSearchProviderFor(
   deps: UiHandlerDeps,
   signal: AbortSignal | undefined,
@@ -1275,20 +1315,19 @@ export function configuredRepoSemanticSearchProviderFor(
     return undefined;
   }
   const fs = options.fs ?? nodeWorkspaceFs;
+  const reportPodFailure = podFailureReporter(deps, options.correlationId);
   const repositoryPod = observedPodIdentity(
-    resolveRepositoryPod(options, fs, central),
+    resolveRepositoryPod(options, fs, central, reportPodFailure),
     options.observePodIdentity,
   );
   if (repositoryPod.kind !== "ready") {
-    observePodDegradation(
-      options,
-      repositoryPod.kind === "failed" ? "pod-unavailable" : "pod-absent",
-    );
+    observeMissingPod(options, repositoryPod.kind);
     return undefined;
   }
   const ctx: EmbeddingContext = {
     ...options,
     semanticRefreshFilesMax: configuredRefreshFileLimit(deps, options),
+    reportPodFailure,
     fs,
     redactText: refreshedTextRedactor(deps, options.contentRedaction),
     signal,
@@ -1321,46 +1360,61 @@ export function configuredRepoSemanticSearchProviderLeaseFor(
   repositoryRoot: string,
   options: ConfiguredRepoSemanticSearchOptions = {},
 ): ConfiguredRepoSemanticSearchProviderLease {
+  let opened: ReturnType<typeof openKnowledgeStoreForDeps> | undefined;
   try {
-    const opened = openKnowledgeStoreForDeps(deps);
-    // ADR-0152 D3: repository-pod retrieval is served through the pillar-neutral
-    // `VectorIndexPort` under the `repo` namespace. `opened.vectorIndex` already carries the
-    // knowledge-namespace shim from the composition root, so we rebind its adapter to a repo
-    // shim before it reaches the pod path. The store, extension gate, and other options are
-    // preserved verbatim — this changes only the namespace label the port observes.
-    const podVectorIndex: VectorIndexOptions = {
-      ...opened.vectorIndex,
-      adapter: vectorIndexPortAsRepoAdapter(
-        createLocalKnowledgeStoreVectorIndexPort({
-          namespace: "repo",
-          store: opened.store,
-          vectorIndexOptions: opened.vectorIndex,
-        }),
-      ),
-    };
-    let indexIdentityDigest: string | undefined;
-    const provider = configuredRepoSemanticSearchProviderFor(deps, signal, {
-      ...options,
-      repositoryPod: {
-        store: opened.store,
-        repositoryRoot,
-        vectorIndex: podVectorIndex,
-      },
-      observePodIdentity: (identity): void => {
-        indexIdentityDigest = createHash("sha256")
-          .update(`${identity.capsuleId}\n${identity.sourceId}`)
-          .digest("hex");
-        options.observePodIdentity?.(identity);
-      },
-    });
-    return {
-      provider,
-      ...(indexIdentityDigest === undefined ? {} : { indexIdentityDigest }),
-      close: (): void => {
-        opened.close();
-      },
-    };
-  } catch {
+    opened = openKnowledgeStoreForDeps(deps);
+    return leaseOverOpenStore(opened, deps, signal, repositoryRoot, options);
+  } catch (error) {
+    podFailureReporter(deps, options.correlationId)("pod-unavailable", error);
+    // The caller never gets a lease that owns this store, so nobody else could close it.
+    opened?.close();
+    observePodDegradation(options, "pod-unavailable");
     return { provider: undefined, close: () => undefined };
   }
+}
+
+function leaseOverOpenStore(
+  opened: ReturnType<typeof openKnowledgeStoreForDeps>,
+  deps: UiHandlerDeps,
+  signal: AbortSignal | undefined,
+  repositoryRoot: string,
+  options: ConfiguredRepoSemanticSearchOptions,
+): ConfiguredRepoSemanticSearchProviderLease {
+  // ADR-0152 D3: repository-pod retrieval is served through the pillar-neutral
+  // `VectorIndexPort` under the `repo` namespace. `opened.vectorIndex` already carries the
+  // knowledge-namespace shim from the composition root, so we rebind its adapter to a repo
+  // shim before it reaches the pod path. The store, extension gate, and other options are
+  // preserved verbatim — this changes only the namespace label the port observes.
+  const podVectorIndex: VectorIndexOptions = {
+    ...opened.vectorIndex,
+    adapter: vectorIndexPortAsRepoAdapter(
+      createLocalKnowledgeStoreVectorIndexPort({
+        namespace: "repo",
+        store: opened.store,
+        vectorIndexOptions: opened.vectorIndex,
+      }),
+    ),
+  };
+  let indexIdentityDigest: string | undefined;
+  const provider = configuredRepoSemanticSearchProviderFor(deps, signal, {
+    ...options,
+    repositoryPod: {
+      store: opened.store,
+      repositoryRoot,
+      vectorIndex: podVectorIndex,
+    },
+    observePodIdentity: (identity): void => {
+      indexIdentityDigest = createHash("sha256")
+        .update(`${identity.capsuleId}\n${identity.sourceId}`)
+        .digest("hex");
+      options.observePodIdentity?.(identity);
+    },
+  });
+  return {
+    provider,
+    ...(indexIdentityDigest === undefined ? {} : { indexIdentityDigest }),
+    close: (): void => {
+      opened.close();
+    },
+  };
 }

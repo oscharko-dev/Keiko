@@ -1,4 +1,5 @@
 import { GITHUB_WRITE_LABELS, isGitHubToolExchange } from "./github-result-view";
+import { jiraDraftData, jiraDraftFellShort } from "./jira-draft-shortfall";
 import { gitHubReviewNotPublished } from "./jira-approval-dispatch";
 import {
   CHAT_TOOL_BATCH_TOOL_NAME,
@@ -589,6 +590,23 @@ function awaitsHumanInput(
     turnState === "pending"
   );
 }
+/** A confirmed or refused draft write that left issues out; an uncertain one keeps its warning. */
+function draftFellShort(exchange: ChatToolExchange, outcome: JiraMutationResultState): boolean {
+  if (outcome !== "succeeded" && outcome !== "rejected" && outcome !== "not-dispatched")
+    return false;
+  const data = jiraDraftData(
+    plainRecord(exchange.result?.data) ?? {},
+    plainRecord(exchange.draftProgress),
+  );
+  return jiraDraftFellShort(data, outcome === "succeeded");
+}
+function reportedMutationState(
+  exchange: ChatToolExchange,
+  outcome: JiraMutationResultState,
+): WidgetMessageKey {
+  if (jiraMutationUnchanged(exchange)) return "chat.jira.write.unchanged";
+  return draftFellShort(exchange, outcome) ? "chat.jira.write.partial" : OUTCOME_KEYS[outcome];
+}
 function managedMutationState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
@@ -597,8 +615,7 @@ function managedMutationState(
   if (outcome === "succeeded" && mutationIdentityMissing(exchange)) return OUTCOME_KEYS.unknown;
   if (outcome === "succeeded" && succeededWithoutConfirmation(exchange))
     return OUTCOME_KEYS["succeeded-unconfirmed"];
-  if (outcome !== undefined)
-    return jiraMutationUnchanged(exchange) ? "chat.jira.write.unchanged" : OUTCOME_KEYS[outcome];
+  if (outcome !== undefined) return reportedMutationState(exchange, outcome);
   return exchange.result === undefined && turnState === "pending"
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
@@ -616,6 +633,14 @@ function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
     (approval.state === "rejected" || approval.state === "expired")
   );
 }
+// An approval-gated write that did not complete and whose call never started sent nothing, whether
+// the approval was refused, expired or revoked or the call was stopped first.
+function mcpWriteNeverSent(exchange: ChatToolExchange): boolean {
+  const { approval, result } = exchange;
+  if (!exchange.call.name.startsWith("mcp_") || approval?.kind !== "mcp-chat-write") return false;
+  if (result === undefined) return false;
+  return result.status !== "completed" && !result.effectStarted;
+}
 /** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */
 function ownedWriteState(
   exchange: ChatToolExchange,
@@ -625,6 +650,7 @@ function ownedWriteState(
     return serverQuestionUnconfirmed(exchange)
       ? "chat.mcp.write.serverDeclined"
       : MCP_OUTCOME_KEYS[exchange.mutationOutcome];
+  if (mcpWriteNeverSent(exchange)) return "chat.processing.blocked";
   if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
   return connectedGitToolState(exchange);
 }
@@ -645,6 +671,8 @@ export function jiraToolState(
 }
 export function jiraToolOutcomeHelp(state: WidgetMessageKey): WidgetMessageKey | undefined {
   switch (state) {
+    case "chat.jira.write.partial":
+      return "chat.jira.write.partialHelp";
     case "chat.jira.write.unchanged":
       return "chat.jira.write.unchangedHelp";
     case "chat.mcp.write.unconfirmed":

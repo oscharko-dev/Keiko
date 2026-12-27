@@ -122,8 +122,11 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
     );
 
     expect(candidate.jobs.plan.steps.at(-1).run).toBe("node scripts/release-candidate.mjs --plan");
-    expect(portable.jobs["rehearsal-readiness"].steps.at(-1).run).toBe(
-      "node scripts/release-candidate.mjs --plan",
+    // The planner decides; after it only the step that fails a re-run it no longer gives a build.
+    const [planStep, rerunGuard] = portable.jobs["rehearsal-readiness"].steps.slice(-2);
+    expect(planStep.run).toBe("node scripts/release-candidate.mjs --plan");
+    expect(rerunGuard.if).toBe(
+      "${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}",
     );
     expect(release.jobs.request.steps.at(-1).run).toBe(
       "node scripts/release-candidate.mjs --request",

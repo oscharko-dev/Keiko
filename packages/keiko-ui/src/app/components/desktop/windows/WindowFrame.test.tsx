@@ -239,6 +239,22 @@ describe("WindowFrame content zoom controls", () => {
     },
   );
 
+  it("keeps a header title that no longer fits readable as its tooltip", () => {
+    render(
+      <WindowFrame
+        win={appWindow({ type: "files", w: 250 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api()}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    const title = localizedWindowTitle(enTranslate, "files");
+    expect(screen.getByTitle(title)).toHaveClass("win-title");
+  });
+
   it("minimizes through the minimize window control", async () => {
     const minimize = vi.fn();
     const close = vi.fn();
@@ -1100,6 +1116,24 @@ describe("WindowFrame content zoom controls", () => {
     expect(setSnap).toHaveBeenLastCalledWith("tr");
     expect(commitSnap).toHaveBeenCalledWith("agents-1");
     expect(document.body.style.cursor).toBe("");
+  });
+
+  // A narrow chat hides its title, and two of them then sounded the same to a screen reader.
+  it.each([600, 400])("names the chat it holds at %d px", (w) => {
+    const { container } = render(
+      <WindowFrame
+        win={appWindow({ type: "chat", w, h: 560, cfg: { title: "Release notes" } })}
+        top
+        connState={null}
+        selected
+        linkRevision={0}
+        api={api()}
+        wsRef={workspaceRef(domRect())}
+      />,
+    );
+    expect(container.querySelector(".window")).toHaveAccessibleName(
+      "Chat — Release notes — selected",
+    );
   });
 
   it("moves the selected group from a selected window header without single-window snap", () => {
@@ -2235,6 +2269,28 @@ describe("WindowFrame close/minimize focus restore (GEN-UI-FOCUS-012)", () => {
       raf.mockRestore();
       resetClientDiagnosticWriter();
     }
+  });
+
+  it("keeps the chat's title in the accessible name of a window too small to show it", () => {
+    render(
+      <WindowFrame
+        win={appWindow({
+          id: "chat-1",
+          type: "chat",
+          w: 340,
+          h: 420,
+          cfg: { chatId: "chat", title: "Quarter plan" },
+        })}
+        top={false}
+        connState={null}
+        linkRevision={0}
+        api={api({})}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "Chat — Quarter plan" })).toBeInTheDocument();
+    expect(screen.queryByTitle("Quarter plan")).toBeNull();
   });
 
   it("never leaves focus on <body> when the last window is closed (falls back to the workspace surface)", async () => {

@@ -237,6 +237,7 @@ import {
   reconcileJiraDraftItem,
   resolveJiraDraftItem,
   withJiraDraftIdentity,
+  withJiraDraftSource,
   withoutRestatedJiraRouting,
   type JiraDraftItem,
   type JiraDraftSettlement,
@@ -260,6 +261,7 @@ import {
   jiraAlreadyHeldRefusal,
   jiraAssignmentAlreadyHeld,
   jiraEditAlreadyHeld,
+  jiraMoveAlreadyHeld,
   jiraMutationFieldSelection,
   readJiraMutationIssue,
   type JiraIssueReadback,
@@ -569,7 +571,7 @@ async function prepareWithAdmittedArguments(
   const twin: DraftTwin =
     policy.mode === "templates"
       ? { kind: "new", item: twinItem(create, metadata.fields) }
-      : await draftTwin(request, create, metadata.fields);
+      : await draftTwin(request, create, metadata.fields, trace);
   if (twin.kind === "repeat") return twin.attempt;
   const prepared = createdFields(fields, metadata.fields, trace, twin);
   if (!prepared.ok) return validationFailure(prepared);
@@ -671,6 +673,11 @@ function pointsAtIssue(value: unknown, field: JiraFieldMetadata | undefined): bo
   return typeof key === "string" && ISSUE_KEY_VALUE.test(key);
 }
 const TWIN_REF = "create";
+/**
+ * `messages` is shown to the person on the result card, so it states the fact only. What the model
+ * does with it (report the issue, never send it again) is the result's own guidance, which
+ * `unchanged` selects (JIRA_EXISTING_GUIDANCE).
+ */
 function existingTwinRefusal(
   receipt: JiraMutationReceipt & { readonly issueKey: string },
 ): Extract<JiraMutationAttempt, { ok: false }> {
@@ -682,7 +689,7 @@ function existingTwinRefusal(
     detail: {
       unchanged: true,
       messages: [
-        `${issueKey} already exists as this issue: a Keiko draft created it in this project with this type and summary. Nothing was created. Report ${issueKey} as the result; do not create it again.`,
+        `${issueKey} already exists as this issue: a Keiko draft created it in this project with this type and summary. Nothing was created.`,
       ],
     },
   };
@@ -747,10 +754,12 @@ async function draftTwin(
   request: JiraMutationRequest,
   create: CreateRequest,
   metadata: readonly JiraFieldMetadata[],
+  trace: JiraTraceRequest | undefined,
 ): Promise<DraftTwin> {
   const item = twinItem(create, metadata);
   if (item === undefined) return UNIDENTIFIED;
-  const found = await reconcileJiraDraftItem(request, item, metadata, undefined);
+  const sourced = withJiraDraftSource(item, trace);
+  const found = await reconcileJiraDraftItem(request, sourced, metadata, undefined);
   if (found.kind === "absent") return { kind: "new", item };
   if (found.kind === "refused") {
     if (found.searchFailure === "initial-unavailable") return UNIDENTIFIED;
@@ -1021,26 +1030,24 @@ function changesOnlyThroughLinkCalls(
     Object.keys(update).length === 0
   );
 }
-interface IssueReading {
-  readonly values: JiraValidatedMutationFields;
-  readonly transitionId: string | undefined;
-}
-/** The issue before the write, or a refusal when an edit would change nothing on it. */
+/** The issue before the write, or a refusal when it already holds all an edit or a move asks for. */
 async function readChangingIssue(
   request: JiraMutationRequest,
   metadata: readonly JiraFieldMetadata[],
-  { values, transitionId }: IssueReading,
-  { purpose, issueKey }: FieldTarget,
+  values: JiraValidatedMutationFields,
+  { issueKey, targetStatusId }: FieldTarget,
 ): Promise<JiraIssueReadback | ReturnType<typeof jiraAlreadyHeldRefusal>> {
   const prior = await readJiraMutationIssue(
     request,
     issueKey,
-    jiraMutationFieldSelection(values, transitionId !== undefined),
+    jiraMutationFieldSelection(values, targetStatusId !== undefined),
   );
-  if (!prior.ok || purpose !== "edit") return prior;
-  return jiraEditAlreadyHeld(metadata, values, prior.fields)
-    ? jiraAlreadyHeldRefusal(issueKey)
-    : prior;
+  if (!prior.ok) return prior;
+  const held =
+    targetStatusId === undefined
+      ? jiraEditAlreadyHeld(metadata, values, prior.fields)
+      : jiraMoveAlreadyHeld(targetStatusId, values, prior.fields);
+  return held ? jiraAlreadyHeldRefusal(issueKey) : prior;
 }
 /** The one write of a field change; a transition's refusal is told apart from an edit's (KEIKO-0814). */
 function sendFieldChange(
@@ -1076,8 +1083,7 @@ async function fieldMutation(
   const values = withLinks(validated, admitted.links);
   const transitionId = purpose === "transition" ? transitionArgument(args) : undefined;
   const target = fieldMutationTarget(issueKey, transitionId);
-  const reading = { values, transitionId };
-  const prior = await readChangingIssue(request, metadata.fields, reading, fieldTarget);
+  const prior = await readChangingIssue(request, metadata.fields, values, fieldTarget);
   if (!prior.ok) return prior;
   // Jira does not de-duplicate links: one already on the issue is not written again.
   const plan = planJiraIssueLinks(
@@ -1514,7 +1520,7 @@ async function executeJiraDraftItemInner(
   if (!metadata.ok) return metadata;
   const found = await reconcileJiraDraftItem(
     request,
-    item,
+    withJiraDraftSource(item, trace),
     metadata.fields,
     jiraDraftParentKey(item, keys),
     keys,

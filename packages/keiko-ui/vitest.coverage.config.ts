@@ -42,6 +42,9 @@ export default defineConfig({
         "**/test-support.ts",
         "**/test-fixtures.ts",
         "**/testing.ts",
+        // Sonar leaves generated files out of its sources, so a report that names one cannot be
+        // resolved and fails the scan's log check.
+        "**/*.generated.*",
         "packages/keiko-ui/.next/**",
         "packages/keiko-ui/out/**",
       ],

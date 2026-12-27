@@ -142,7 +142,26 @@ function nextBoundRun(
     const adopted = ownWorkspace(live, input.runWorkspaceId);
     return adopted === UNBOUND ? current : { runId, workspace: adopted };
   }
-  return current;
+  return completedBoundRun(current, input);
+}
+
+/**
+ * The root can resolve before the runtime's projection does, and with it the trust target. A run
+ * paused for the trust decision would then never offer it. What is still missing is filled from the
+ * same checkout of the run's own workspace; what is already held is never replaced.
+ */
+function completedBoundRun(
+  current: BoundRun,
+  input: UseCodingWorkbenchRunWorkspaceInput,
+): BoundRun {
+  const held = current.workspace;
+  const live = ownWorkspace(input.live, input.runWorkspaceId);
+  const sameCheckout = live !== UNBOUND && live.root === held.root && !input.bindingPending;
+  if (!sameCheckout) return current;
+  const workspace = held.workspace ?? live.workspace;
+  const trust = held.trust ?? live.trust;
+  if (workspace === held.workspace && trust === held.trust) return current;
+  return { runId: current.runId, workspace: { ...held, workspace, trust } };
 }
 
 function armedWorkspace(

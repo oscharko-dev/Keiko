@@ -233,7 +233,7 @@ describe("transcriptShows", () => {
   });
 
   it("hides the shown run's messages except its overflow, and never another run's", () => {
-    const shown = { runId: "run-7", overflowMessageIds: new Set(["m-9"]) };
+    const shown = { runId: "run-7", carriedMessageIds: new Set([own.id]) };
     expect(transcriptShows(shown, own)).toBe(false);
     expect(transcriptShows(shown, { ...own, id: "m-9" })).toBe(true);
     expect(transcriptShows(shown, earlier)).toBe(true);
@@ -271,11 +271,15 @@ describe("useRestoredRunTimeline", () => {
   }
 
   it("keeps the feed the server holds, which carries the run's whole conversation", () => {
-    const held = { runId: "run-7", availability: "available" } as AvailableCodingSafeActivityFeed;
+    const held = {
+      runId: "run-7",
+      availability: "available",
+      turns: [],
+    } as unknown as AvailableCodingSafeActivityFeed;
     const timeline = timelineOf({ ...idle, feed: held });
 
     expect(timeline.activity.feed).toBe(held);
-    expect(timeline.shownRun).toEqual({ runId: "run-7", overflowMessageIds: new Set() });
+    expect(timeline.shownRun).toEqual({ runId: "run-7", carriedMessageIds: new Set() });
     expect(writes).toHaveLength(0);
   });
 
@@ -290,8 +294,35 @@ describe("useRestoredRunTimeline", () => {
     const timeline = timelineOf(idle);
 
     expect(timeline.activity.feed?.turns.flatMap((turn) => turn.messages)).toHaveLength(2);
-    expect(timeline.shownRun).toEqual({ runId: "run-7", overflowMessageIds: new Set() });
+    expect(timeline.shownRun).toEqual({
+      runId: "run-7",
+      carriedMessageIds: new Set(["m-2", "m-3"]),
+    });
     expect(timeline.events.at(-1)).toMatchObject({ kind: "status", state: "failed" });
+  });
+
+  it("preserves Keiko authorship and keeps scheduled and earlier same-run turns in the transcript", () => {
+    const keiko = {
+      ...message("k", "run-7", "user", "Check progress"),
+      taskType: "keiko-continuation",
+    };
+    const scheduled = {
+      ...message("s", "run-7", "user", "Wake up"),
+      taskType: "scheduled-continuation",
+    };
+    const earlier = message("older", "run-7", "assistant", "Saved earlier");
+    const stored = { ...detail([keiko, scheduled]), truncated: true, before: keiko.id };
+    const { result } = renderHook(() =>
+      useRestoredRunTimeline([], snapshot("failed"), idle, stored),
+    );
+    const { activity, shownRun } = result.current;
+    expect(activity.feed?.turns.flatMap((turn) => turn.messages)).toMatchObject([
+      { messageId: keiko.id, origin: "keiko" },
+    ]);
+    expect(activity.feed?.truncated).toBe(false);
+    expect(transcriptShows(shownRun, keiko)).toBe(false);
+    expect(transcriptShows(shownRun, scheduled)).toBe(true);
+    expect(transcriptShows(shownRun, earlier)).toBe(true);
   });
 
   it("reports the restoration once, as counts under the run's id, and again for a new one", () => {

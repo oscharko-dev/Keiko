@@ -37,13 +37,18 @@ Nearest alternatives:
 
 - Startup notice: `.update-notice`, icon, plain-language title/body, `Review update`, and `Not now`.
 - Window summary: `.upd-summary`, kicker, focused title, current/target version, and tone.
+- For an available update, the focused heading describes the backup needed to return to an
+  older database version. Keep this guidance visible before the install button and manual steps,
+  even with patch notes collapsed. Hide it once a session takes over.
 - Primary action: `.upd-primary` with the recommended action and one primary or secondary CTA.
 - Status panels: `.upd-panel` for progress, terminal session outcome, manual path, state impact, and
   remediation.
 - Remediation rows: `.upd-feature-list` and `.upd-action` for affected features and user-approved
   remediation actions.
 - Secondary disclosure: `.upd-details` for patch notes and technical details/log previews, both
-  collapsed by default.
+  collapsed by default. Inside Patch notes, each release section is a closed disclosure row
+  with its change count. The full-release link stays after the rows. See the [interactive
+  example](../../design-system/patterns.html#release-notes).
 
 ## Variants & sizes
 
@@ -63,7 +68,14 @@ Supported state variants:
 - Preparing/running progress.
 - Expected relaunch outage and bounded reconnect, retaining the last server-projected progress.
 - Recovery required, with a specific manual or remediation action rather than inferred success.
-- Restart required.
+- npm installation, target not read yet: opening the window reads what the new version changes, once,
+  as a calm progress state; a refusal names its reason and the manual way.
+- Restart required. The panel says what a restart ends and what stays before it offers `Restart
+Keiko`; the command for a terminal stays available beside it.
+- Restarting, then either "Keiko has restarted" for the window that stays behind, or, after one minute
+  with the old version still answering or three minutes without an answer, the command for a terminal.
+  While another Keiko of the same installation runs, the window says so instead, because only the
+  person can stop it; `keiko start` in a terminal also names its port.
 - Remediation pending/completed/deferred.
 - Failed, cancelled, and succeeded session outcomes.
 

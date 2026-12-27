@@ -9,25 +9,15 @@ import type {
 } from "@/lib/coding-workbench-live-state";
 import { activeRunState } from "./codingWorkbenchLabels";
 
-// The server's closed code for a start refused because another run holds the installation. Another
-// paired window of the same installation can hold it without this window having read it yet.
-const ACTIVE_RUN_CONFLICT_CODE = "CODING_RUNTIME_ACTIVE_RUN_CONFLICT";
-
 const TASK_INTENT_KINDS: ReadonlySet<string | null> = new Set(["start", "follow-up", "retry"]);
 
-// The refusal is read from the failed mutation, or from the superseded failure the state keeps when
-// the other window's run arrived in the same render as the refusal.
+// A status read can supersede the refusal in the same render.
 function refusedAsActiveRunConflict(mutation: CodingWorkbenchMutationState): boolean {
-  if (mutation.supersededFailure !== undefined) {
-    return (
-      mutation.supersededFailure.kind === "start" &&
-      mutation.supersededFailure.code === ACTIVE_RUN_CONFLICT_CODE
-    );
-  }
+  const prior = mutation.supersededFailure;
+  const kind = prior?.kind ?? mutation.kind;
   return (
-    mutation.status === "error" &&
-    mutation.kind === "start" &&
-    mutation.error?.code === ACTIVE_RUN_CONFLICT_CODE
+    (kind === "start" || kind === "retry") &&
+    (prior?.code ?? mutation.error?.code) === "CODING_RUNTIME_ACTIVE_RUN_CONFLICT"
   );
 }
 
@@ -36,8 +26,9 @@ function startsTaskIntent(mutation: CodingWorkbenchMutationState): boolean {
 }
 
 export interface ActiveRunConflictNotice {
-  /** True while the person's kept task is waiting for the other window's run to end. */
   readonly visible: boolean;
+  /** The alert shows a current refusal. The composer shows one superseded by a status read. */
+  readonly superseded: CodingWorkbenchMutationState["supersededFailure"];
   /** What the composer shows and sends: the kept task while one is held, else the draft. */
   readonly taskIntent: string;
   /** The composer's own edits: the person's text replaces the kept one, and may be empty. */
@@ -47,8 +38,8 @@ export interface ActiveRunConflictNotice {
 }
 
 /**
- * U-14: a start refused because another window of this installation already runs a task must never
- * cost the person the task they typed. The refusal holds that text in this window's own state and
+ * U-14: a refused Start or Retry must never cost the person the task they typed.
+ * The refusal holds that text in this window's own state and
  * the composer shows it from there: it is never written back to the draft the windows share, so
  * another window cannot adopt it and a deliberate clear there cannot bring it back. The held text
  * ends on the person's own edit, a deliberate reset, or a new Start (which commits it to the draft
@@ -90,18 +81,25 @@ export function useActiveRunConflictNotice({
       setVisible(false);
       return;
     }
-    if (!refusedAsActiveRunConflict(mutation) || armed.current) return;
+    if (!refusedAsActiveRunConflict(mutation)) return;
+    if (armed.current) {
+      // The refresh that supersedes a named refusal cannot also clear its notice.
+      if (mutation.supersededFailure?.slotHold) armedRun.current = runRef.current;
+      return;
+    }
     armed.current = true;
     armedRun.current = runRef.current;
     setKept(latestIntent.current === "" ? null : latestIntent.current);
     setVisible(true);
-    reportClientDiagnostic("[keiko] coding workbench start refused: active-run-elsewhere");
+    reportClientDiagnostic("[keiko] coding workbench run admission conflict");
   }, [mutation, setTaskIntent]);
 
   useNoticeEnd({ runIsActive, run: state.run, armed, sawRun, armedRun, setVisible });
 
   const edits = useHeldTaskEdits({ held: kept !== null, setKept, setVisible, setTaskIntent });
-  return { visible, taskIntent: kept ?? taskIntent, ...edits };
+  const superseded =
+    visible && refusedAsActiveRunConflict(mutation) ? mutation.supersededFailure : undefined;
+  return { visible, superseded, taskIntent: kept ?? taskIntent, ...edits };
 }
 
 // The notice ends with the other run: when it is seen ending, or when a fresh read after the

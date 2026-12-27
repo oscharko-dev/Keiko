@@ -40,11 +40,13 @@ import {
   type LocalKnowledgeMessageKey,
 } from "@/app/local-knowledge/local-knowledge-i18n";
 import { STATUS_LABEL_KEYS } from "@/app/local-knowledge/connector-graph-types";
+import { shownLifecycleState } from "@/app/local-knowledge/failure-cause";
 import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
 import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { isReadyCapsule, isReadyCapsuleSet, useKnowledgeCatalog } from "../../knowledge-catalog";
+import { codedMessage } from "@/lib/browser-session-wait";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -102,7 +104,7 @@ interface LoadFailure {
 function loadFailure(error: unknown): LoadFailure {
   // uiux-fix F018 C124: lead with the human message; the machine code follows as a
   // parenthesised detail instead of a bold "INTERNAL:" prefix.
-  if (error instanceof ApiError) return { message: `${error.message} (${error.code})` };
+  if (error instanceof ApiError) return { message: codedMessage(error.message, error.code) };
   if (error instanceof Error) return { message: error.message };
   return { message: undefined };
 }
@@ -189,7 +191,9 @@ function withheldStateLabel(
   t: LocalKnowledgeTranslate,
 ): string | null {
   if ("lifecycleState" in entry) {
-    return isSelectableKnowledgePod(entry) ? null : t(STATUS_LABEL_KEYS[entry.lifecycleState]);
+    return isSelectableKnowledgePod(entry)
+      ? null
+      : t(STATUS_LABEL_KEYS[shownLifecycleState(entry)]);
   }
   return isSelectableKnowledgePodSet(entry)
     ? null
@@ -381,7 +385,7 @@ function BoundKnowledgeConnectorNode({
     return (
       <KnowledgeConnectorNode
         selectedLabel={entry.displayName}
-        selectedState={entry.lifecycleState}
+        selectedState={shownLifecycleState(entry)}
         onManageConnectors={onManageConnectors}
       />
     );

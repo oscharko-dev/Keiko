@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import {
+  runNpmCheck,
   isReleasePullRequest,
   RELEASE_PR_CHECKS,
   runReleasePrEvidence,
@@ -31,7 +32,8 @@ const RELEASE_BUILD_STEPS = new Set([
 ]);
 
 // Release-path spellings of a check that pull requests already run under its plain name. The
-// `--publish` flag is inert (`check-release-impact.mjs` runCli), so the alias is the same check.
+// release-impact catalog validation runs in both modes. The search-quality check added by
+// `--publish` has its release PR twin in check-release-pr-evidence.mjs.
 const RELEASE_ALIASES = Object.freeze({ "check:release-impact:publish": "check:release-impact" });
 
 function withoutComments(text) {
@@ -68,7 +70,9 @@ function runnerScripts(command) {
 /** Every npm script a pull-request workflow runs, directly, by its command, or through another. */
 function pullRequestCoveredScripts() {
   const texts = readdirSync(workflowsDir)
-    .filter((file) => /\.ya?ml$/u.test(file))
+    // portable-assets.yml builds on a release pull request only and no pull request requires it
+    // (ADR-0178 D10), so it never counts as what a pull request proves.
+    .filter((file) => /\.ya?ml$/u.test(file) && file !== "portable-assets.yml")
     .map(workflowRuns)
     .filter((workflow) => workflow.pullRequest)
     .flatMap((workflow) => workflow.runs);
@@ -130,7 +134,10 @@ describe("release-only checks are judged on the release-cut pull request", () =>
     expect(step).toEqual({
       name: "Release-only checks (blocking on the release-cut pull request)",
       if: "${{ github.event_name == 'pull_request' }}",
-      env: { KEIKO_PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}" },
+      env: {
+        KEIKO_PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        GITHUB_TOKEN: "${{ github.token }}",
+      },
       run: "node scripts/check-release-pr-evidence.mjs",
     });
     const checkout = ui.steps.find((candidate) => candidate.uses?.startsWith("actions/checkout@"));
@@ -174,6 +181,7 @@ describe("runReleasePrEvidence", () => {
           return JSON.stringify({ version: base });
         },
         readHeadManifest: () => JSON.stringify({ version: head }),
+        runSearch: () => true,
         runCheck: (name) => {
           ran.push(name);
           return !failing.includes(name);
@@ -236,7 +244,71 @@ describe("runReleasePrEvidence", () => {
     },
   );
 
+  it.each([{ status: 1 }, { status: null }])(
+    "names both the search gate and a failed release check of a release (%j)",
+    (search) => {
+      const lines = [];
+      const code = runReleasePrEvidence(
+        { KEIKO_PR_BASE_SHA: "a".repeat(40) },
+        {
+          log: (line) => lines.push(line),
+          readBaseManifest: () => '{"version":"1.0.0"}',
+          readHeadManifest: () => '{"version":"1.1.0"}',
+          runCheck: (name) => name !== "check:perf-evidence:editor",
+          spawn: () => search,
+        },
+      );
+      expect(code).toBe(1);
+      expect(lines.join("\n")).toContain("search-quality result");
+      expect(lines.join("\n")).toContain("check:perf-evidence:editor");
+    },
+  );
+
+  it("blocks a release on the search gate alone", () => {
+    const lines = [];
+    const code = runReleasePrEvidence(
+      { KEIKO_PR_BASE_SHA: "a".repeat(40) },
+      {
+        log: (line) => lines.push(line),
+        readBaseManifest: () => '{"version":"1.0.0"}',
+        readHeadManifest: () => '{"version":"1.1.0"}',
+        runCheck: () => true,
+        runSearch: () => false,
+      },
+    );
+    expect(code).toBe(1);
+    expect(lines).toHaveLength(1);
+  });
+
   it("refuses a missing base reference", () => {
     expect(runReleasePrEvidence({}, { log: () => undefined })).toBe(2);
+  });
+});
+
+describe("the start of one release-only check", () => {
+  it("runs npm as the host invokes it, never a name the shell would have to resolve", () => {
+    const spawned = [];
+    const spawn = (command, args) => (spawned.push([command, ...args]), { status: 1 });
+    const npm = () => ({ command: "/node", args: ["/npm/bin/npm-cli.js"] });
+    expect(runNpmCheck("check:x", { spawn, npm })).toBe(false);
+    expect(spawned).toEqual([["/node", "/npm/bin/npm-cli.js", "run", "--silent", "check:x"]]);
+    expect(runNpmCheck("check:x", { spawn: () => ({ status: 0 }), npm })).toBe(true);
+  });
+
+  it("starts every release-only check through npm unless the caller brings its own", () => {
+    const started = [];
+    const spawn = (_command, args) => (started.push(args.at(-1)), { status: 1 });
+    const lines = [];
+    runReleasePrEvidence(
+      { KEIKO_PR_BASE_SHA: "a".repeat(40) },
+      {
+        spawn,
+        log: (line) => lines.push(line),
+        readBaseManifest: () => '{"version":"1.0.0"}',
+        readHeadManifest: () => '{"version":"1.0.0"}',
+      },
+    );
+    expect(started.length).toBeGreaterThan(1);
+    expect(lines.join("\n")).toContain(started.join(", "));
   });
 });

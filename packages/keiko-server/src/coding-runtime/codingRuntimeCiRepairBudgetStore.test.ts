@@ -127,20 +127,12 @@ function charge(expectedRevision: number, toolCalls = 1, scope = context): CiRep
   });
 }
 function successor(runId: string, headSha?: string): CiRepairBudgetContext {
-  snapshots.markNonterminalRecoveryRequired("2026-09-05T00:00:00.000Z");
+  snapshots.closeInterruptedRuns("2026-09-05T00:00:00.000Z");
   const old = snapshots.get(context.runId);
   if (old?.draftDelivery === undefined) throw new Error("missing predecessor");
-  snapshots.acknowledgeRecovery(old.runId, "2026-09-05T00:00:00.000Z");
-  // Linked successor creation settles this acknowledged predecessor atomically with its insert.
-  const {
-    verifiedCommitResult: _receipt,
-    terminalAt: _terminal,
-    recoveryAcknowledgedAt: _ack,
-    ...shared
-  } = old;
+  const { verifiedCommitResult: _receipt, terminalAt: _terminal, ...shared } = old;
   expect(_receipt?.runId ?? old.runId).toBe(old.runId);
-  expect(_terminal).toBeUndefined();
-  expect(_ack).toBeUndefined();
+  expect(_terminal).toBeDefined();
   snapshots.create({
     ...shared,
     runId,
@@ -409,7 +401,7 @@ describe("CI repair accounting CAS and hostile input", () => {
         baseSha: draft.binding.baseSha,
       }),
     ).toMatchObject({ reason: "invalid-binding" });
-    snapshots.markNonterminalRecoveryRequired("2026-09-05T00:00:00.000Z");
+    snapshots.closeInterruptedRuns("2026-09-05T00:00:00.000Z");
     expect(begin("attempt-1", null)).toMatchObject({ reason: "invalid-binding" });
     expect(
       db.prepare("SELECT count(*) AS count FROM coding_runtime_ci_repair_budgets").get()?.count,

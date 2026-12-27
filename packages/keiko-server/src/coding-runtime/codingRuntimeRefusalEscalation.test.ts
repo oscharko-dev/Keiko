@@ -17,6 +17,7 @@ import {
   isUncountedEditRefusal,
   recordRefusalEscalated,
   REPAIRABLE_EDIT_REFUSAL_BOUND,
+  TOOL_BUDGET_REFUSAL_BOUND,
   UNREPAIRABLE_EDIT_REFUSAL_BOUND,
   type CodingRuntimeRefusalEscalation,
 } from "./codingRuntimeRefusalEscalation.js";
@@ -68,6 +69,21 @@ describe("classifyEditRefusal", () => {
   });
 
   it.each([
+    ["EDIT_IDENTITY_MISMATCH", "authority-denied"],
+    ["EDIT_LEASE_REFUSED", "authority-denied"],
+    ["EDIT_WORKSPACE_UNAVAILABLE", "unavailable"],
+    ["EDIT_OUTSIDE_WORKSPACE", "authority-denied"],
+    ["EDIT_REVIEW_REQUIRED", "authority-denied"],
+    ["EDIT_WRITE_BUSY", "conflict"],
+    ["EDIT_VALIDATION_FAILED", "validation-failed"],
+    ["EDIT_WRITE_NOT_APPLIED", "internal"],
+    ["EDIT_LEASE_ROLLED_BACK", "authority-denied"],
+    ["EDIT_CANCELLED_ROLLED_BACK", "cancelled"],
+    ["EDIT_WRITE_ROLLED_BACK", "internal"],
+    ["EDIT_COMMIT_FAILED", "internal"],
+    ["EDIT_RESULT_UNAVAILABLE", "unavailable"],
+    ["EDIT_SESSION_LOOKUP_FAILED", "unavailable"],
+    ["EDIT_REVIEW_FAILED", "internal"],
     ["NO_ACTIVE_SESSION", "unavailable"],
     ["NO_ACTIVE_BRIDGE", "unavailable"],
     ["WORKSPACE_ACCESS_LOST", "authority-denied"],
@@ -103,6 +119,10 @@ describe("classifyEditRefusal", () => {
       });
     },
   );
+
+  it("gives an edit refused by the CI repair budget the ordinary bound (#4905)", () => {
+    expect(classifyEditRefusal("ci-repair-budget-blocked").refusalClass).toBe("repairable");
+  });
 
   it("reads a code outside the closed vocabulary as UNCLASSIFIED, never echoing it", () => {
     expect(classifyEditRefusal("free text from a client /private/path")).toEqual({
@@ -142,6 +162,80 @@ describe("CodingRuntimeEditRefusalStreaks", () => {
       bound: 15,
       failureCode: "edit-retries-exhausted",
     });
+  });
+
+  it("replaces a prior refusal escalation exactly once with the final restoration failure", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    observeTimes(streaks, refused("INVALID_EDITS"), REPAIRABLE_EDIT_REFUSAL_BOUND);
+    const incomplete = refused("EDIT_ROLLBACK_INCOMPLETE");
+    const final = streaks.observe(RUN_ID, incomplete);
+    expect(final).toMatchObject({
+      reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      failureCode: "edits-blocked",
+      refusalCount: REPAIRABLE_EDIT_REFUSAL_BOUND + 1,
+      unrepairableCount: 1,
+      consecutiveCount: 1,
+      bound: 1,
+    });
+    expect(streaks.observe(RUN_ID, incomplete)).toBeUndefined();
+    expect(streaks.escalation(RUN_ID)).toBe(final);
+  });
+
+  it("neither increments nor clears the refusal streak for a restored cancellation", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    observeTimes(streaks, refused("NO_ACTIVE_SESSION"), 2);
+    expect(streaks.observe(RUN_ID, refused("EDIT_CANCELLED_ROLLED_BACK"))).toBeUndefined();
+    expect(streaks.escalation(RUN_ID)).toBeUndefined();
+    expect(streaks.observe(RUN_ID, refused("NO_ACTIVE_SESSION"))).toMatchObject({
+      reasonCode: "NO_ACTIVE_SESSION",
+      refusalCount: 3,
+      unrepairableCount: 3,
+    });
+  });
+
+  it.each(["EDIT_WRITE_NOT_APPLIED", "EDIT_WRITE_ROLLED_BACK"])(
+    "neither escalates nor resets the streak for %s with a confirmed sharing lock",
+    (code) => {
+      const streaks = new CodingRuntimeEditRefusalStreaks();
+      observeTimes(streaks, refused("OUT_OF_SCOPE"), 2);
+      observeTimes(
+        streaks,
+        { kind: "refused", reasonCode: code, confirmedSharingLock: true },
+        REPAIRABLE_EDIT_REFUSAL_BOUND,
+      );
+      expect(streaks.escalation(RUN_ID)).toBeUndefined();
+      expect(streaks.observe(RUN_ID, refused("OUT_OF_SCOPE"))).toMatchObject({
+        reasonCode: "OUT_OF_SCOPE",
+        refusalCount: 3,
+        unrepairableCount: 3,
+      });
+    },
+  );
+
+  it.each(["EDIT_WRITE_NOT_APPLIED", "EDIT_WRITE_ROLLED_BACK"])(
+    "counts %s when there is no evidence of a sharing lock",
+    (code) => {
+      const streaks = new CodingRuntimeEditRefusalStreaks();
+      const answered = observeTimes(streaks, refused(code), UNREPAIRABLE_EDIT_REFUSAL_BOUND);
+      expect(answered.at(-1)).toMatchObject({ reasonCode: code, failureCode: "edits-blocked" });
+    },
+  );
+
+  it("stops at the first incomplete rollback even when a later edit lands", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    const first = streaks.observe(RUN_ID, refused("EDIT_ROLLBACK_INCOMPLETE"));
+    expect(first).toMatchObject({
+      reasonCode: "EDIT_ROLLBACK_INCOMPLETE",
+      failureCode: "edits-blocked",
+      refusalClass: "unrepairable",
+      errorKind: "internal",
+      consecutiveCount: 1,
+      bound: 1,
+    });
+    expect(streaks.observe(RUN_ID, APPLIED)).toBeUndefined();
+    expect(streaks.escalation(RUN_ID)).toBe(first);
+    streaks.clear(RUN_ID);
+    expect(streaks.escalation(RUN_ID)).toBeUndefined();
   });
 
   it("ends the streak on an applied edit", () => {
@@ -572,5 +666,44 @@ describe("recordRefusalEscalated", () => {
     if (escalation === undefined) throw new Error("expected an escalation");
     recordRefusalEscalated({ write: (event) => void records.push(event) }, "run-1", escalation);
     expect(records[0]?.correlationId).toBe("unknown-correlation-id");
+  });
+});
+
+describe("a used-up budget ends a run that only goes on asking (FU-1220-01.1)", () => {
+  const budget = (
+    refused: boolean,
+    source: "authority" | "ci-repair" = "authority",
+  ): CodingToolEditOutcome => ({ kind: "budget", source, refused });
+
+  it("escalates once at the fifteenth refusal in a row, never the fourteenth", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    expect(observeTimes(streaks, budget(true), 14)).toEqual(Array(14).fill(undefined));
+    expect(streaks.observe(RUN_ID, budget(true))).toMatchObject({
+      reasonCode: "authority-budget-exceeded",
+      refusalClass: "budget-exhausted",
+      consecutiveCount: 15,
+      bound: TOOL_BUDGET_REFUSAL_BOUND,
+      failureCode: "authority-budget-exceeded",
+    });
+    expect(observeTimes(streaks, budget(true), 30)).toEqual(Array(30).fill(undefined));
+  });
+
+  it("starts over when a call is admitted, and keeps each budget's count apart", () => {
+    const streaks = new CodingRuntimeEditRefusalStreaks();
+    observeTimes(streaks, budget(true), 14);
+    streaks.observe(RUN_ID, budget(false));
+    expect(observeTimes(streaks, budget(true), 14)).toEqual(Array(14).fill(undefined));
+    // The CI repair refuses after the authority admitted, so an authority admission must not
+    // end the repair's streak.
+    const repair = new CodingRuntimeEditRefusalStreaks();
+    for (let call = 0; call < 14; call += 1) {
+      repair.observe(RUN_ID, budget(false));
+      expect(repair.observe(RUN_ID, budget(true, "ci-repair"))).toBeUndefined();
+    }
+    repair.observe(RUN_ID, budget(false));
+    expect(repair.observe(RUN_ID, budget(true, "ci-repair"))).toMatchObject({
+      reasonCode: "ci-repair-budget-blocked",
+      failureCode: "authority-budget-exceeded",
+    });
   });
 });

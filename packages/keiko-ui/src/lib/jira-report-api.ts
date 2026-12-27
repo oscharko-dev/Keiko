@@ -38,8 +38,14 @@ export async function exportJiraReport(
   chatId: string,
   format: JiraReportExportFormat,
   correlationId?: string,
+  locale?: string,
 ): Promise<JiraReportExportResponse> {
-  const query = new URLSearchParams({ chatId, format });
+  // The server writes a CSV for the spreadsheet of this language; English needs no parameter.
+  const query = new URLSearchParams({
+    chatId,
+    format,
+    ...(format === "csv" && locale === "de" ? { locale } : {}),
+  });
   return bffFetchJson(
     `/api/atlassian-connectors/jira-reports/${encodeURIComponent(reportId)}/export?${query.toString()}`,
     { signal: AbortSignal.timeout(30_000), cache: "no-store" },

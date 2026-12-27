@@ -31,6 +31,7 @@ import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import {
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionSentPictureResponse,
   contentFreeCodingAppSessionToolDetailResponse,
 } from "./coding-app-session/channelContract.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
@@ -481,6 +482,7 @@ function pairedRouteAppSessionChannel(): CodingAppSessionChannel {
     snapshot: () => contentFreeCodingAppSessionChannelSnapshot(),
     answerPage: () => contentFreeCodingAppSessionAnswerResponse(),
     toolDetail: () => contentFreeCodingAppSessionToolDetailResponse(),
+    sentPicture: () => contentFreeCodingAppSessionSentPictureResponse(),
     rotate: () => ({ rotated: false }),
     signOut: () => false,
     sessionCount: () => 1,

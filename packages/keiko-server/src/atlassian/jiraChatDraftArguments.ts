@@ -81,7 +81,7 @@ const PROBLEM_GUIDANCE: Readonly<Record<JiraDraftProblem, string>> = {
   "item-links":
     "has a malformed link. A link needs type, direction and exactly one of ref (an item of this draft) or issueKey (an existing issue).",
   "item-requirements":
-    "has malformed requirementIds: a short non-empty list of plain requirement references.",
+    "has requirementIds Keiko cannot use: a short non-empty list of plain requirement references, spelled the same way, with or without its document, on items that otherwise read alike.",
   "ref-duplicate": "Two items share a ref. Give every item its own ref.",
   "ref-self": "names itself as its parent or link target.",
   "ref-unknown":

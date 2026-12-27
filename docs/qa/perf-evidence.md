@@ -76,8 +76,10 @@ npm run build:ui
 npm run check:editor-release-evidence
 ```
 
-If the fresh export differs from the committed record, inspect the reported discrepancy and run the
-canonical producer against that same actual export, then rerun the unchanged gate:
+A mismatch reported on macOS or Windows proves nothing about the committed record, because CI
+compares the Linux build: confirm it on Linux first. If the fresh export differs there, inspect the
+reported discrepancy and run the canonical producer against that same actual export, then rerun the
+unchanged gate:
 
 ```bash
 node scripts/editor-release-evidence.mjs --json
@@ -773,6 +775,36 @@ index:
 The medians are equal in both windows. In the later window 1.5.17 exceeds the old ceiling as often
 as 1.5.18 does; in the earlier window both stay below it. A paired gate that compares a release with
 its predecessor on the same host, instead of an absolute ceiling, is tracked in #4838.
+
+**Readiness ceiling widened once, 2026-12-23 (owner decision, PR #4970).** One measured support file
+moved with 1.8.0, so the ruler was recalibrated at `e50f92178` with the shrink-only `--recalibrate`,
+followed by an independent measurement, on a quiet host (load 3.8 before, 5.6 after). Readiness
+measured a p95 of 0.740 ms against the ceiling of 0.695 ms. An earlier run of the same day passed with
+0.665 ms, but the host was under load (16 before, 28 after), so it does not count. The owner decided
+to widen only the readiness ceiling, once for 1.8.0, and never above 1 ms. The calibration formula
+gives 1.227 ms, so 1 ms applies. The other three ceilings are unchanged.
+
+| Metric                | Previous ceiling (2026-12-18) | Fresh calibration ceiling | Committed ceiling | Measured p95 |
+| --------------------- | ----------------------------- | ------------------------- | ----------------- | ------------ |
+| `coldStartMs`         | 2100.0                        | 3486.5                    | 2100.0            | 1872.5       |
+| `readinessMs`         | 0.695                         | 1.227                     | 1.000             | 0.740        |
+| `sseFirstByteMs`      | 0.817                         | 1.154                     | 0.817             | 0.780        |
+| `boundedThroughputMs` | 138.4                         | 158.7                     | 138.4             | 135.2        |
+
+The rise since 1.5.9 comes from the code, not the host, and it was there before 1.8.0: the median of
+1.8.0 equals that of 1.5.19. The same measuring functions ran alternately on this host on
+2026-12-23, six rounds and 60 samples per version (load 2.2 to 5.1):
+
+| Version                         | Commit      | p50 (ms) | p95 (ms) |
+| ------------------------------- | ----------- | -------- | -------- |
+| 1.5.9, when the ceiling was set | `bcf3dceed` | 0.488    | 0.586    |
+| 1.5.19                          | `4bf5f8913` | 0.618    | 0.779    |
+| 1.8.0                           | `e50f92178` | 0.623    | 0.896    |
+
+The rule was fixed before the run: 1.8.0 counts as slower than 1.5.19 when its median is more than
+0.05 ms higher and higher in at least five of six rounds. It was 0.005 ms higher, and higher in
+three of six. The p95 of 1.8.0 lies higher as well, but each p95 rests on the three slowest of 60
+samples. Making the readiness answer cheaper and lowering the ceiling again is follow-up work.
 
 Homebrew Git 2.56.0 precedes Apple Git on this host's default `PATH`, and the producer records the
 Git it finds first. Put `/usr/bin` ahead of `/opt/homebrew/bin` with the pinned Node, or the

@@ -20,7 +20,7 @@ export { percentile } from "./lib/percentile.mjs";
 
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { TextEncoder } from "node:util";
@@ -29,7 +29,9 @@ import { DEFAULT_SEARCH_LIMITS, searchText } from "@oscharko-dev/keiko-workspace
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_BUDGET_PATH = resolve(HERE, "check-retrieval-latency.budget.json");
-const MEM_ROOT = "/bench";
+// Resolved and joined with the host's own rules: searchText asks for `D:\bench\src\…` on Windows, and
+// a fixture that answered only `/` paths was searched as an empty folder and passed.
+const MEM_ROOT = resolve("/bench");
 
 // ─── Pure helpers (unit-tested) ─────────────────────────────────────────────────
 
@@ -57,10 +59,6 @@ function buildFixtureFiles(fileCount) {
   return files;
 }
 
-function toAbs(rel) {
-  return rel === MEM_ROOT ? MEM_ROOT : `${MEM_ROOT}/${rel}`.replace(/\/+/g, "/");
-}
-
 function dirEntry(name, isDirectory) {
   return { name, isDirectory, isFile: !isDirectory, isSymbolicLink: false };
 }
@@ -86,13 +84,13 @@ function buildFixtureIndex(files) {
   };
   ensureDir(MEM_ROOT);
   for (const [rel, content] of Object.entries(files)) {
-    contentByAbs.set(toAbs(rel), content);
+    contentByAbs.set(join(MEM_ROOT, rel), content);
     const parts = rel.split("/");
     let parent = MEM_ROOT;
     for (let i = 0; i < parts.length; i += 1) {
       const isLast = i === parts.length - 1;
       ensureDir(parent).set(parts[i], !isLast);
-      const childAbs = `${parent}/${parts[i]}`;
+      const childAbs = join(parent, parts[i]);
       if (!isLast) {
         ensureDir(childAbs);
       }
@@ -185,7 +183,7 @@ function buildScope() {
   };
 }
 
-async function measureLatency(budget) {
+async function measureLatency(budget, onFail) {
   const files = buildFixtureFiles(budget.fixtureFileCount);
   const fs = buildFixtureFs(files);
   const scope = buildScope();
@@ -196,19 +194,24 @@ async function measureLatency(budget) {
     maxResults: 100,
     emittedAtMs: 0,
   };
+  const expectedFiles = Object.keys(files).length;
   const run = async () => {
-    await searchText(scope, query, DEFAULT_SEARCH_LIMITS, {
+    const found = await searchText(scope, query, DEFAULT_SEARCH_LIMITS, {
       fs,
       searchHints: { retrievalIntent: "project-metadata" },
     });
+    // The time of a search that did not read the whole fixture says nothing about the engine.
+    if (found.filesScanned !== expectedFiles) {
+      onFail(`searched ${String(found.filesScanned)} of ${String(expectedFiles)} fixture files`);
+    }
   };
   for (let i = 0; i < budget.warmupIterations; i += 1) {
-    await run();
+    await run(); // NOSONAR javascript:S9382 -- one search at a time: parallel ones would time each other
   }
   const samples = [];
   for (let i = 0; i < budget.iterations; i += 1) {
     const start = performance.now();
-    await run();
+    await run(); // NOSONAR javascript:S9382 -- one search at a time: parallel ones would time each other
     samples.push(performance.now() - start);
   }
   return samples;
@@ -227,7 +230,7 @@ export async function runRetrievalLatencyCheck({
       process.exit(1);
     });
   const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
-  const samples = await measureLatency(budget);
+  const samples = await measureLatency(budget, onFail);
   const observedMs = percentile(samples, budget.percentile);
   const result = evaluateLatencyBudget({ observedMs, budgetMs: budget.budgetMs });
   onLog(

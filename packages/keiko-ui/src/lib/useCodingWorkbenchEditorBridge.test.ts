@@ -84,16 +84,20 @@ async function flushMicrotasks(): Promise<void> {
 function emitApplyChangeset(
   source: FakeEventSource,
   sessionId: string,
-  overrides: { readonly requiresReview?: boolean; readonly patch?: string } = {},
+  overrides: {
+    readonly actionId?: string;
+    readonly requiresReview?: boolean;
+    readonly patch?: string;
+  } = {},
 ): void {
   source.emit("editor-agent:action", {
     schemaVersion: "1",
-    eventId: "event-1",
+    eventId: overrides.actionId ?? "event-1",
     type: "action",
     action: {
       schemaVersion: "1",
-      actionId: "action-1",
-      idempotencyKey: "key-1",
+      actionId: overrides.actionId ?? "action-1",
+      idempotencyKey: overrides.actionId ?? "key-1",
       sessionId,
       type: "applyChangeset",
       ...(overrides.requiresReview === undefined
@@ -516,6 +520,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
       { timeout: 5_000 },
     );
 
+    const expiredRetry = result.current.retry;
     postResultSpy.mockReset().mockResolvedValue({ result: { status: "failed" } });
     act(() => {
       result.current.retry();
@@ -526,6 +531,15 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     expect(postResultSpy).toHaveBeenCalledWith(
       expect.objectContaining({ result: expect.objectContaining({ status: "failed" }) }),
     );
+    postResultSpy.mockClear();
+    const next = latestSource();
+    act(() => {
+      emitApplyChangeset(next, sessionId ?? "", { actionId: "action-2" });
+      expiredRetry();
+    });
+    await flushMicrotasks();
+    expect(postResultSpy).not.toHaveBeenCalled();
+    expect(result.current.pendingReview?.actionId).toBe("action-2");
   });
 
   it("ignores a second approve() while the first decision is still in flight", async () => {
@@ -827,7 +841,12 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
 // The server cancels the queued action and reports it on the bridge; a run that is no longer live
 // has nothing left to review either.
 describe("useCodingWorkbenchEditorBridge — settled review", () => {
-  function emitResult(source: FakeEventSource, sessionId: string, actionId: string): void {
+  function emitResult(
+    source: FakeEventSource,
+    sessionId: string,
+    actionId: string,
+    outcome: "CANCELLED" | "TIMED_OUT" | "approved" | "denied" = "CANCELLED",
+  ): void {
     source.emit("editor-agent:result", {
       schemaVersion: "1",
       eventId: `event-${actionId}-cancelled`,
@@ -836,24 +855,26 @@ describe("useCodingWorkbenchEditorBridge — settled review", () => {
         schemaVersion: "1",
         actionId,
         sessionId,
-        status: "failed",
-        message: "The runtime action was cancelled.",
+        status: outcome === "approved" ? "succeeded" : "failed",
+        ...(outcome === "CANCELLED" || outcome === "TIMED_OUT"
+          ? { failure: { code: outcome, message: "Review closed." } }
+          : {}),
       },
     });
   }
 
   async function reviewing(active = true): Promise<{
     readonly result: { readonly current: ReturnType<typeof useCodingWorkbenchEditorBridge> };
-    readonly rerender: (props: { readonly active: boolean }) => void;
+    readonly rerender: (props: { readonly active: boolean; readonly runId?: string }) => void;
     readonly source: FakeEventSource;
     readonly sessionId: string;
   }> {
     const hook = renderHook(
-      (props: { readonly active: boolean }) =>
+      (props: { readonly active: boolean; readonly runId?: string }) =>
         useCodingWorkbenchEditorBridge({
           root: "/repo/task-1",
           runRoot: "/repo/task-1",
-          runId: "run-1",
+          runId: props.runId ?? "run-1",
           active: props.active,
         }),
       { initialProps: { active } },
@@ -869,6 +890,177 @@ describe("useCodingWorkbenchEditorBridge — settled review", () => {
     expect(hook.result.current.pendingReview).not.toBeNull();
     return { result: hook.result, rerender: hook.rerender, source, sessionId };
   }
+
+  it.each(["action-1", "action-2"])(
+    "uses the last queued action when a result for %s immediately follows",
+    async (actionId) => {
+      const { result, source, sessionId } = await reviewing();
+      act(() => {
+        emitApplyChangeset(source, sessionId, { actionId: "action-2" });
+        emitResult(source, sessionId, actionId);
+      });
+      await flushMicrotasks();
+      if (actionId === "action-2") expect(result.current.pendingReview).toBeNull();
+      else expect(result.current.pendingReview?.actionId).toBe("action-2");
+      expect(postResultSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["approve", "deny", "retry"] as const)(
+    "never lets a rendered card's %s decide a newer review",
+    async (method) => {
+      const { result, source, sessionId } = await reviewing();
+      const previous = result.current[method];
+      act(() => {
+        emitResult(source, sessionId, "action-1");
+        emitApplyChangeset(source, sessionId, { actionId: "action-2" });
+        previous();
+      });
+      await flushMicrotasks();
+      expect(postResultSpy).not.toHaveBeenCalled();
+      expect(result.current.pendingReview?.actionId).toBe("action-2");
+      act(() => {
+        result.current.approve();
+      });
+      await flushMicrotasks();
+      expect(postResultSpy).toHaveBeenCalledOnce();
+      expect(postResultSpy.mock.calls[0]?.[0]).toMatchObject({
+        result: { actionId: "action-2", status: "succeeded" },
+      });
+    },
+  );
+
+  it.each(["CANCELLED", "TIMED_OUT", "approved", "denied"] as const)(
+    "reports only expired reviews when the editor replies %s",
+    async (outcome) => {
+      const { result, source, sessionId, rerender } = await reviewing();
+      act(() => emitResult(source, sessionId, "action-1", outcome));
+      await flushMicrotasks();
+      expect(result.current.pendingReview).toBeNull();
+      const expired = outcome === "CANCELLED" || outcome === "TIMED_OUT";
+      expect(result.current.reviewExpired).toBe(expired);
+      rerender({ active: false });
+      expect(result.current.reviewExpired).toBe(expired);
+      rerender({ active: true, runId: "run-2" });
+      expect(result.current.reviewExpired).toBe(false);
+      expect(postResultSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["approve", "deny"] as const)(
+    "closes %s once when the server no longer has the request and its result event was lost",
+    async (method) => {
+      const { result, source, sessionId } = await reviewing();
+      const stale = new ApiError("ACTION_RESULT_NOT_PENDING", "No pending action.", 409);
+      postResultSpy.mockRejectedValue(stale);
+      const decide = result.current[method];
+      act(decide);
+      await flushMicrotasks();
+      expect(result.current.pendingReview).toBeNull();
+      expect(result.current.reviewExpired).toBe(false);
+      expect(result.current.reviewUnconfirmed).toBe(true);
+      act(() => {
+        decide();
+        result.current.retry();
+      });
+      expect(postResultSpy).toHaveBeenCalledOnce();
+      act(() => emitApplyChangeset(source, sessionId, { actionId: "action-2" }));
+      await flushMicrotasks();
+      expect(result.current.reviewUnconfirmed).toBe(false);
+      expect(result.current.pendingReview?.actionId).toBe("action-2");
+    },
+  );
+
+  it("retries an inactive bridge lease and leaves no unknown decision on success", async () => {
+    const { result } = await reviewing();
+    vi.useFakeTimers();
+    try {
+      postResultSpy.mockRejectedValueOnce(
+        new ApiError("BRIDGE_LEASE_INACTIVE", "Lease inactive.", 409),
+      );
+      act(result.current.approve);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      expect(postResultSpy).toHaveBeenCalledTimes(2);
+      expect(result.current.pendingReview).toBeNull();
+      expect(result.current.reviewExpired).toBe(false);
+      expect(result.current.reviewUnconfirmed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retires the old notice before showing a different edit on the same run", async () => {
+    const { result, source, sessionId } = await reviewing();
+    act(() => emitResult(source, sessionId, "action-1", "TIMED_OUT"));
+    await flushMicrotasks();
+    expect(result.current.reviewExpired).toBe(true);
+    act(() => emitApplyChangeset(source, sessionId, { actionId: "action-2" }));
+    await flushMicrotasks();
+    expect(result.current.pendingReview?.actionId).toBe("action-2");
+    expect(result.current.reviewExpired).toBe(false);
+  });
+
+  it("does not move the card or its decision to a different live run", async () => {
+    const { result, rerender } = await reviewing();
+    const approve = result.current.approve;
+    rerender({ active: true, runId: "run-2" });
+    act(approve);
+    expect(result.current.pendingReview).toBeNull();
+    expect(result.current.reviewExpired).toBe(false);
+    expect(postResultSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["succeeded", "failed", "CANCELLED", "TIMED_OUT"] as const)(
+    "settles an in-flight reply of %s after the run ends without a false expiry",
+    async (status) => {
+      const { result, rerender, sessionId } = await reviewing();
+      let reply: ((response: unknown) => void) | undefined;
+      postResultSpy.mockReturnValueOnce(
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+      );
+      act(status === "failed" ? result.current.deny : result.current.approve);
+      rerender({ active: false });
+      expect(result.current.pendingReview).toBeNull();
+      expect(result.current.reviewExpired).toBe(false);
+      const expired = status === "CANCELLED" || status === "TIMED_OUT";
+      reply?.({
+        result: {
+          schemaVersion: "1",
+          sessionId,
+          actionId: "action-1",
+          status: expired ? "failed" : status,
+          ...(expired ? { failure: { code: status, message: "Review closed." } } : {}),
+        },
+      });
+      await flushMicrotasks();
+      expect(result.current.reviewExpired).toBe(expired);
+      expect(postResultSpy).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("stops scheduled review delivery retries after the run ends", async () => {
+    const { result, rerender } = await reviewing();
+    vi.useFakeTimers();
+    try {
+      postResultSpy.mockRejectedValue(new Error("Cannot submit."));
+      await act(async () => {
+        result.current.approve();
+        await Promise.resolve();
+      });
+      rerender({ active: false });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(postResultSpy).toHaveBeenCalledOnce();
+      expect(result.current.reviewExpired).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("clears the change review when the server cancels its action", async () => {
     const { result, source, sessionId } = await reviewing();
@@ -897,6 +1089,7 @@ describe("useCodingWorkbenchEditorBridge — settled review", () => {
     rerender({ active: false });
     await flushMicrotasks();
     expect(result.current.pendingReview).toBeNull();
+    expect(result.current.reviewExpired).toBe(true);
     expect(postResultSpy).not.toHaveBeenCalled();
     expect(reviewClosureReports()).toEqual([]);
   });

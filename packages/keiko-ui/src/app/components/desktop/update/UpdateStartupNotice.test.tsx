@@ -264,6 +264,36 @@ describe("UpdateStartupNotice", () => {
     );
   });
 
+  it("tells the owner of a retired Linux archive that it receives no more updates", async () => {
+    const retired = report({
+      updateAvailable: false,
+      status: "degraded",
+      availabilityState: "degraded",
+      manualUpdateRequired: true,
+      oneClickEligible: false,
+      portableAsset: {
+        source: "github-release-asset",
+        target: "linux-x64",
+        requiredAssetName: "keiko-linux-x64.tar.gz",
+        status: "install-mode-ineligible",
+      },
+      blockers: [
+        {
+          code: "portable-update-unavailable",
+          severity: "normal",
+          message: "In-app updates unavailable.",
+          userActionRequired: true,
+        },
+      ],
+    });
+    Reflect.deleteProperty(retired, "targetVersion");
+    render(
+      <UpdateStartupNotice ready openUpdates={vi.fn()} fetchReport={vi.fn(async () => retired)} />,
+    );
+    expect(await screen.findByText(/no longer published as a Linux archive/u)).toBeInTheDocument();
+    expect(screen.queryByText(/cannot update itself/u)).toBeNull();
+  });
+
   it("uses setup-required wording for unmanaged portable bootstrap installs", async () => {
     render(
       <UpdateStartupNotice

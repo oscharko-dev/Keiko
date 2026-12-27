@@ -332,7 +332,7 @@ describe("extractDocument — parser failure", () => {
     if (result.outcome.kind !== "failed") return;
     expect(result.outcome.document.parser.parserId).toBe("pptx");
     expect(result.outcome.error.message).toBe(
-      "pptx is password-protected; remove the password and reindex",
+      "pptx is protected or in an old Office format; save an unprotected current copy and reindex",
     );
     expect(result.diagnostics).toEqual([
       expect.objectContaining({ code: "ENCRYPTED_DOCUMENT", severity: "error" }),
@@ -846,7 +846,7 @@ describe("extractDocument — path containment", () => {
 
     expect(result.outcome.kind).toBe("failed");
     if (result.outcome.kind !== "failed") return;
-    expect(result.outcome.error.code).toBe("READ_FAILED");
+    expect(result.outcome.error.code).toBe("POLICY_DENIED");
     expect(result.outcome.error.message).toBe("resolved file is denied by workspace policy");
     expect(count("documents")).toBe(1);
     expect(count("document_texts")).toBe(0);

@@ -104,12 +104,20 @@ regexes = [
 ]
 
 [[allowlists]]
-description = "PR #4046: verified browser key-store source digest in the body-free browser evidence record. The pinned scanner mistakes this public source SHA-256 for a generic API key. Only the exact verified digest, complete source field line, evidence path and rule are excepted; other hashes, fields, paths and rules remain scanned. No credential, commit or whole-file exemption."
+description = "Design-system evidence proofs pin the SHA-256 of `design-system/keiko-tokens.css`; the key name carries `tokens` and the value is a 64-hex digest, which the generic-api-key rule mistakes for a credential. Scoped to the two #1300 proof files, the generic rule and that exact source-hash line, so it survives a change of the stylesheet and a squash merge. A value of any other shape, any other key and any other file remain scanned."
+condition = "AND"
+paths = ['''^docs/design-system/evidence/1300/consolidated-fidelity-proof\.json$''', '''^docs/design-system/evidence/1300/editor/editor-fidelity-proof\.json$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*"keiko-tokens\.css": "[0-9a-f]{64}",?[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4046: verified browser key-store source digest in the body-free browser evidence record. The pinned scanner mistakes this public source SHA-256 for a generic API key. Only the exact verified digests (the current one and the earlier one still in history), complete source field line, evidence path and rule are excepted; other hashes, fields, paths and rules remain scanned. No credential, commit or whole-file exemption."
 condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^docs/qa/evidence/4037/browser-approval-client\.json$''']
 regexTarget = "line"
-regexes = ['''^\n?[ \t]*"browser-approval-key-store\.ts": "139d0f8d1da0fb501ef15abf96f63922df368bcf1fac891a61c226d47ad38a31",?[ \t]*$''']
+regexes = ['''^\n?[ \t]*"browser-approval-key-store\.ts": "(?:139d0f8d1da0fb501ef15abf96f63922df368bcf1fac891a61c226d47ad38a31|b4b59a6b677ebad67d7e3cd96a8339dbd535b062cae3e2e7da0e2e6b899356f9)",?[ \t]*$''']
 
 [[allowlists]]
 description = "PR #4398: two verified Jira issue-key array digests in the body-free AC1 release evidence. Independently recomputed SHA-256 over JSON.stringify of each sorted three-issue-key array from the completed Ask/Full draft transcripts; these are issue identities, not authentication keys. Only the two exact digests, complete keysSha256 field line, evidence path and generic rule are excepted in history and squash-equivalent scans. Other values, fields, paths and rules remain scanned; no commit or whole-file exemption."
@@ -372,3 +380,39 @@ paths = ['''^packages/keiko-server/src/knowledge-retrieve-view\.test\.ts$''']
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?const S[E]CRET = "[A-Za-z0-9]{24}";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4970: plain lowercase words behind the GitLab token prefix, in this immutable checkpoint. They are the counter-examples of the token-shape tests and one comment, names that must NOT be read as a token, never credentials. Later commits join them at runtime. Only this commit, these four files and words without a digit or a capital are exempt; the pattern names the shape, never a value."
+condition = "AND"
+commits = ["20d44c98398bae6c048073c29e0fad8627f60146"]
+paths = ['''^(packages/keiko-contracts/src/issuer-token-shapes(\.test)?\.ts|scripts/__tests__/check-local-state\.test\.mjs|tests/qa/issuer-token-consumers\.test\.ts)$''']
+targetRules = ["gitlab-pat"]
+regexTarget = "line"
+regexes = ['''gl[p]at-[a-z]+([-_][a-z]+)+["`]''']
+
+[[allowlists]]
+description = "PR #5007: a synthetic correlation id passed after the constant KEY in the source-delivery test, in one immutable history commit. It is test metadata, not a credential; the generic-api-key rule reads the constant name and the id as a key. The current test names the constant STREAM_ID. Only this exact line in this one commit is exempt."
+condition = "AND"
+commits = ["bfc534e8b02435d81e123bb9cababab8f2c6a6cc"]
+paths = ['''^packages/keiko-server/src/chat-source-delivery\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*recordSourceDelivery\(owner, KEY, "correlation-delivery-0{3}1", POD, 3\);[ \t]*$''']
+
+[[allowlists]]
+description = "PR #5007: a made-up first line of a PKCS#8 block in the masking test of the edit text, in one immutable history commit. It is no usable key; the current test joins it from two parts. Only this line in this one commit is exempt."
+condition = "AND"
+commits = ["f386b8a3ca4f07dcd09b1fa01853c44d0974f235"]
+paths = ['''^packages/keiko-server/src/coding-runtime/opencodeNativeEditText\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?const KEY_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQ[A-Za-z0-9+/]+";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #5007: the throwaway leaf key of the test certificate authority, generated for the certificate tests and valid for localhost only, in one immutable history commit. It protects no service; the file has moved to tests/support and writes the PEM label apart. Only this block in this file and commit is exempt."
+condition = "AND"
+commits = ["f6a8f3baf750d0c3c4922b279350ef4cf5cd4b78"]
+paths = ['''^packages/keiko-model-gateway/src/__fixtures__/testCertificateAuthority\.ts$''']
+targetRules = ["private-key"]
+regexTarget = "line"
+regexes = ['''export const TEST_CA_LEAF_KEY = .-{5}BEGIN PRIVATE KEY-{5}''']

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import { approvalRequestSignal } from "./approvalRequest.js";
 import type { SidecarPermissionEvent } from "./codingSidecarEventParser.js";
 import { capturedGeneratedV2Ask } from "./opencodeFunctionalHarness/_governedTools.js";
 import { createOpenCodeV2ApprovalRequests } from "./opencodeV2ApprovalRequests.js";
@@ -45,6 +46,14 @@ function asked(): Asked {
   };
 }
 
+function requestLifetime(ask: Asked, index = 0): AbortSignal {
+  const request = ask.events[index];
+  if (request === undefined) throw new Error("Missing published request");
+  const signal = approvalRequestSignal(request);
+  if (signal === undefined) throw new Error("Missing approval lifetime");
+  return signal;
+}
+
 function requestIdOf(ask: Asked, index = 0): string {
   const requestId = ask.events[index]?.requestId;
   if (requestId === undefined) throw new Error("the ask never reached the human");
@@ -80,6 +89,63 @@ describe("OpenCode V2 approval requests", () => {
       });
       // Settled once: a second reply for the same ask finds nothing pending.
       expect(approvals.resolve(RUN_ID, requestIdOf(ask), approved)).toBe(false);
+    },
+  );
+
+  it.each(["disconnect", "close", "decline", "expiry", "unavailable"] as const)(
+    "withdraws the exact generated request on %s",
+    async (reason) => {
+      const value = await verificationAsk("call_lifetime");
+      vi.useFakeTimers();
+      const approvals = createOpenCodeV2ApprovalRequests();
+      const ask = asked();
+      const caller = new AbortController();
+      let observed: AbortSignal | undefined;
+      const decision = approvals.request({
+        value,
+        runId: RUN_ID,
+        sessionId: SESSION_ID,
+        signal: caller.signal,
+        onPermission: (event): void => {
+          ask.onPermission(event);
+          observed = approvalRequestSignal(event);
+          if (reason === "unavailable") throw new Error("No receiver");
+        },
+      });
+      const signal = requestLifetime(ask);
+      expect(observed).toBe(signal);
+      expect(approvalRequestSignal({ ...ask.events[0] })).toBeUndefined();
+      expect(signal.aborted).toBe(reason === "unavailable");
+      if (reason === "disconnect") caller.abort();
+      if (reason === "close") approvals.close();
+      if (reason === "decline")
+        expect(approvals.resolve(RUN_ID, requestIdOf(ask), false)).toBe(true);
+      if (reason === "expiry")
+        await vi.advanceTimersByTimeAsync(GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS);
+      expect(signal.aborted).toBe(true);
+      await expect(decision).resolves.not.toMatchObject({ outcome: "approved" });
+      expect(approvals.resolve(RUN_ID, requestIdOf(ask), true)).toBe(false);
+    },
+  );
+
+  it.each(["disconnect", "close"] as const)(
+    "honors %s between approval and release to the generated call",
+    async (reason) => {
+      const approvals = createOpenCodeV2ApprovalRequests();
+      const ask = asked();
+      const caller = new AbortController();
+      const decision = approvals.request({
+        value: await verificationAsk("call_withdraw"),
+        runId: RUN_ID,
+        sessionId: SESSION_ID,
+        onPermission: ask.onPermission,
+        signal: caller.signal,
+      });
+      expect(approvals.resolve(RUN_ID, requestIdOf(ask), true)).toBe(true);
+      if (reason === "disconnect") caller.abort();
+      else approvals.close();
+      await expect(decision).resolves.toMatchObject({ outcome: "cancelled" });
+      expect(requestLifetime(ask).aborted).toBe(true);
     },
   );
 
@@ -606,6 +672,92 @@ describe("OpenCode V2 approval requests for native asks (#3897)", () => {
     await Promise.all(pending);
   });
 
+  it.each(["opener", "joiner"] as const)(
+    "retains one prompt lifetime after the %s leaves",
+    async (leaving) => {
+      const approvals = createOpenCodeV2ApprovalRequests();
+      const ask = asked();
+      const opener = new AbortController();
+      const joiner = new AbortController();
+      const first = nativeRequest(approvals, ask, "per_origin", { signal: opener.signal });
+      const second = nativeRequest(approvals, ask, "per_joined", { signal: joiner.signal });
+      expect(ask.events).toHaveLength(1);
+      const lifetime = requestLifetime(ask);
+      const retire = vi.fn();
+      lifetime.addEventListener("abort", retire);
+      const opening = leaving === "opener";
+      (opening ? opener : joiner).abort();
+      expect(lifetime.aborted).toBe(false);
+      expect(approvals.resolve(RUN_ID, "per_origin", true)).toBe(true);
+      await expect(opening ? first : second).resolves.toMatchObject({ outcome: "cancelled" });
+      await expect(opening ? second : first).resolves.toMatchObject({ outcome: "approved" });
+      expect(lifetime.aborted).toBe(false);
+      (opening ? joiner : opener).abort();
+      expect(lifetime.aborted).toBe(true);
+      expect(retire).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("rechecks each caller even when the shared prompt was just approved", async () => {
+    const approvals = createOpenCodeV2ApprovalRequests();
+    const ask = asked();
+    const first = new AbortController();
+    const second = new AbortController();
+    const opening = nativeRequest(approvals, ask, "per_opening", { signal: first.signal });
+    const joining = nativeRequest(approvals, ask, "per_joining", { signal: second.signal });
+    expect(approvals.resolve(RUN_ID, "per_opening", true)).toBe(true);
+    first.abort();
+    await expect(opening).resolves.toMatchObject({ outcome: "cancelled" });
+    await expect(joining).resolves.toMatchObject({ outcome: "approved" });
+    expect(requestLifetime(ask).aborted).toBe(false);
+    second.abort();
+    expect(requestLifetime(ask).aborted).toBe(true);
+  });
+
+  it("a late dispatch failure cannot retire a different request that reused the id", async () => {
+    const approvals = createOpenCodeV2ApprovalRequests();
+    const ask = asked();
+    const caller = new AbortController();
+    const event = nativeEvent("per_reused");
+    let next: ReturnType<typeof nativeRequest> | undefined;
+    const first = approvals.requestNative({
+      runId: RUN_ID,
+      event,
+      signal: caller.signal,
+      onPermission: (opened): void => {
+        ask.onPermission(opened);
+        caller.abort();
+        next = nativeRequest(approvals, ask, event.requestId);
+        throw new Error("Receiver disconnected");
+      },
+    });
+    await expect(first).resolves.toMatchObject({ outcome: "cancelled" });
+    expect(approvals.resolve(RUN_ID, event.requestId, true)).toBe(true);
+    await expect(next).resolves.toMatchObject({ outcome: "approved" });
+    expect(requestLifetime(ask).aborted).toBe(true);
+    expect(requestLifetime(ask, 1).aborted).toBe(false);
+    approvals.close();
+  });
+
+  it("never republishes an object already bound to another lifetime", async () => {
+    const approvals = createOpenCodeV2ApprovalRequests();
+    const ask = asked();
+    const event = nativeEvent("per_stale");
+    const send = (): ReturnType<typeof nativeRequest> =>
+      approvals.requestNative({
+        runId: RUN_ID,
+        event,
+        onPermission: ask.onPermission,
+        signal: new AbortController().signal,
+      });
+    const decision = send();
+    expect(approvals.resolve(RUN_ID, event.requestId, false)).toBe(true);
+    await expect(decision).resolves.toMatchObject({ outcome: "denied" });
+    const replay = send();
+    expect(ask.events).toHaveLength(1);
+    await expect(replay).resolves.toMatchObject({ outcome: "unavailable" });
+  });
+
   it("lets a joined waiter leave without cancelling the prompt for the others", async () => {
     const approvals = createOpenCodeV2ApprovalRequests();
     const ask = asked();
@@ -643,6 +795,7 @@ describe("OpenCode V2 approval requests for native asks (#3897)", () => {
     joiner.abort();
     await expect(opened).resolves.toMatchObject({ outcome: "cancelled" });
     await expect(joined).resolves.toMatchObject({ outcome: "cancelled" });
+    expect(requestLifetime(ask).aborted).toBe(true);
     expect(approvals.resolve(RUN_ID, "per_native_last_open", true)).toBe(false);
   });
 

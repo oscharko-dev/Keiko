@@ -6,11 +6,62 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LeftRail } from "./LeftRail";
+import styles from "./LeftRail.module.css";
+import {
+  useReportWorkbenchAttention,
+  useWorkbenchAttentionRegistry,
+  WsContext,
+} from "./context/WsContext";
 import { clearKnowledgeCatalogCacheForTests } from "./knowledge-catalog";
 
 const NO_LAUNCHED = { open: 0, limit: 5 } as const;
+
+const ATTENTION = "A Workbench needs your attention";
+
+function DecisionReporter({
+  waiting,
+  message = ATTENTION,
+}: {
+  readonly waiting: boolean;
+  readonly message?: string | undefined;
+}): null {
+  useReportWorkbenchAttention(waiting, message);
+  return null;
+}
+
+function WorkbenchAttentionRail({
+  first,
+  second,
+  message,
+}: {
+  readonly first: boolean | null;
+  readonly second: boolean;
+  readonly message?: string;
+}): ReactNode {
+  const { workbenchAttention, registerWorkbenchAttention } = useWorkbenchAttentionRegistry();
+  return (
+    <WsContext.Provider value={{ active: null, winCount: 2, registerWorkbenchAttention }}>
+      {first === null ? null : <DecisionReporter waiting={first} />}
+      <DecisionReporter waiting={second} message={message} />
+      <LeftRail
+        memoryAllowed
+        openTools={new Set(["coding"])}
+        onTool={vi.fn()}
+        onNewChat={vi.fn()}
+        onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={{ open: 2, limit: 5 }}
+        workbenchAttention={workbenchAttention}
+        theme="dark"
+        onToggleTheme={vi.fn()}
+      />
+    </WsContext.Provider>
+  );
+}
 
 function renderRail(openTools: ReadonlySet<string> = new Set()): void {
   render(
@@ -30,6 +81,32 @@ function renderRail(openTools: ReadonlySet<string> = new Set()): void {
 }
 
 describe("LeftRail — workspace tool buttons", () => {
+  it("keeps the count and clears the attention dot only after the last open decision is gone", () => {
+    const view = render(<WorkbenchAttentionRail first second />);
+    const button = screen.getByRole("button", { name: "Coding Workbench" });
+    const dot = (): Element | null | undefined =>
+      button.parentElement?.querySelector(`.${styles.cmpAttention}`);
+    expect(dot()).toBeInTheDocument();
+    expect(button).toHaveAccessibleDescription(
+      "2 of 5 Coding Workbenches open. A Workbench needs your attention",
+    );
+
+    view.rerender(
+      <WorkbenchAttentionRail
+        first={null}
+        second
+        message="Eine Workbench braucht Aufmerksamkeit"
+      />,
+    );
+    expect(dot()).toBeInTheDocument();
+    expect(button).toHaveAccessibleDescription(
+      "2 of 5 Coding Workbenches open. Eine Workbench braucht Aufmerksamkeit",
+    );
+    view.rerender(<WorkbenchAttentionRail first={null} second={false} />);
+    expect(dot()).not.toBeInTheDocument();
+    expect(button).toHaveAccessibleDescription("2 of 5 Coding Workbenches open");
+  });
+
   it("keeps its navigation and controls accessible", async () => {
     const { container } = render(
       <LeftRail

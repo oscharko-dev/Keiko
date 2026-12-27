@@ -1,12 +1,30 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { SetupHint } from "./SetupHint";
 
 describe("SetupHint (#4848)", () => {
-  it("says the step as a polite status, never an alert, with keyboard-reachable actions", async () => {
+  it("announces the step through the live region that was there before it (FU-1218-28.2)", () => {
+    const hint = (title: string): ReactNode => (
+      <SetupHint mark="model" title={title} body="Your models are set up." actions={[]} />
+    );
+    const { rerender } = render(<AnnouncerProvider>{null}</AnnouncerProvider>);
+    const region = screen.getByTestId("app-announcer-polite");
+    expect(region).toBeEmptyDOMElement();
+    rerender(<AnnouncerProvider>{hint("Activate a model")}</AnnouncerProvider>);
+    expect(region).toHaveTextContent("Activate a model. Your models are set up.");
+    rerender(<AnnouncerProvider>{hint("Choose a model")}</AnnouncerProvider>);
+    expect(region).toHaveTextContent("Choose a model. Your models are set up.");
+    // The hint is no second live region, so nothing is read twice.
+    expect(within(screen.getByTestId("setup-hint")).queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("app-announcer-assertive")).toBeEmptyDOMElement();
+  });
+
+  it("shows the step as text, never an alert, with keyboard-reachable actions", async () => {
     const primary = vi.fn();
     const secondary = vi.fn();
     const { container } = render(
@@ -24,13 +42,11 @@ describe("SetupHint (#4848)", () => {
       </main>,
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    const status = screen.getByRole("status");
-    expect(status).toHaveAttribute("id", "hint-text");
-    expect(status).toHaveAttribute("aria-live", "polite");
-    expect(status).toHaveTextContent("Activate a model to get started");
-    expect(status).toHaveTextContent("Your models are set up.");
-    // The actions sit beside the status, so the live region announces the sentence only.
-    expect(within(status).queryByRole("button")).toBeNull();
+    const text = container.querySelector<HTMLElement>("#hint-text");
+    expect(text).toHaveTextContent("Activate a model to get started");
+    expect(text).toHaveTextContent("Your models are set up.");
+    // A control described by this id is described by the sentence, not by the action labels.
+    expect(within(text as HTMLElement).queryByRole("button")).toBeNull();
     const user = userEvent.setup();
     await user.tab();
     expect(screen.getByRole("button", { name: "Activate a model" })).toHaveFocus();

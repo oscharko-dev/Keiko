@@ -12,7 +12,7 @@ import {
   LOCAL_KNOWLEDGE_MAX_FILE_BYTES,
   LOCAL_KNOWLEDGE_PARSER_TIMEOUT_MS,
 } from "@/lib/local-knowledge-limits";
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type {
   CapsuleLargeDocumentHealth,
@@ -51,7 +51,18 @@ import {
   type I18nTranslate,
   type LocalKnowledgeMessageKey,
 } from "../local-knowledge-i18n";
-import { failureCause, type FailureCause } from "../failure-cause";
+import {
+  failureCause,
+  searchModelBeingChanged,
+  shownLifecycleState,
+  type FailureCause,
+} from "../failure-cause";
+import {
+  compatibilityReasonText,
+  contextualStatusText,
+  runErrorText,
+  staleReasonTexts,
+} from "../run-reason-text";
 import Link from "next/link";
 import { STATUS_LABEL_KEYS } from "../connector-graph-types";
 import { useResumeAction } from "./use-resume-action";
@@ -62,7 +73,9 @@ import {
   type CapsuleActionsProps,
 } from "./capsule-actions";
 import { Icons } from "../../components/desktop/Icons";
-import { PodGlyphs } from "../pod-glyphs";
+import { podKeepsAnswering } from "../pod-run-model";
+import { LevelGlyph, type MessageLevel } from "../level-glyph";
+import { PodErrorNotice } from "../pod-error-notice";
 import { PodMark } from "../pod-icon";
 import { PodStateLabel, podRowStyles } from "../pod-row";
 import { podState, type PodRowState, type PodStateInput } from "../pod-row-state";
@@ -80,11 +93,9 @@ import { processedAtText } from "../processed-at";
 import { SourceRebindControl } from "./source-rebind-control";
 import detailStyles from "../capsule-detail.module.css";
 import { Explainable } from "../detail-help";
-import { NATIVE_BLOCK_STYLE } from "../../components/desktop/native-element-styles";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { chevronR: ChevronRIcon } = Icons;
-const { alert: AlertGlyph } = PodGlyphs;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -191,10 +202,19 @@ function compatibilityStatus(data: CapsuleDetailData): EmbeddingCompatibility["s
 
 type StatusTone = "ok" | "warn" | "danger";
 
-function compatibilityTone(status: EmbeddingCompatibility["status"]): StatusTone {
-  if (status === "compatible") return "ok";
-  if (status === "unknown") return "warn";
-  return "danger";
+function compatibilityTone(status: EmbeddingCompatibility["status"]): "ok" | "warn" {
+  // An earlier or missing search model waits for the person; nothing failed.
+  return status === "compatible" ? "ok" : "warn";
+}
+
+function compatibilityNoticeTitle(
+  status: EmbeddingCompatibility["status"],
+  t: I18nTranslate,
+): string {
+  if (status === "compatible") return t("localKnowledge.detail.compatibility.notice.ready");
+  // No search model is active: a setup state with its next step, not a warning.
+  if (status === "unknown") return t("localKnowledge.searchModel.title");
+  return t("localKnowledge.guidance.label.embeddingMismatch");
 }
 
 function compatibilityLabel(status: EmbeddingCompatibility["status"], t: I18nTranslate): string {
@@ -216,9 +236,16 @@ type ContextualTone = "neutral" | "ok" | "warn" | "danger";
 
 function contextualTone(status: ContextualRetrievalHealth["status"] | undefined): ContextualTone {
   if (status === "ready") return "ok";
-  if (status === "unavailable") return "danger";
+  // Unavailable is a setup state: nothing failed, so its card stays calm.
   if (status === "rebuild-required" || status === "degraded") return "warn";
   return "neutral";
+}
+
+// Contextual retrieval that is switched off is a fact, one that is blocked waits for the person.
+function contextualLevel(status: ContextualRetrievalHealth["status"]): MessageLevel {
+  if (status === "ready") return "ok";
+  if (status === "disabled") return "info";
+  return status === "unavailable" ? "hint" : "warn";
 }
 
 function contextualStatusLabel(
@@ -371,7 +398,9 @@ function partialIndexMessage(
 ): string | undefined {
   const missingVectors = data.health.chunkCount - data.health.vectorCount;
   const messages: string[] = [];
-  if (data.health.failedDocuments > 0) {
+  const changed = modelChangedNotice(data, t);
+  if (changed !== undefined) messages.push(changed.description);
+  if (data.health.failedDocuments > 0 && failedDocumentsCause(data) !== "search-model-changed") {
     messages.push(
       t(
         data.health.failedDocuments === 1
@@ -389,7 +418,7 @@ function partialIndexMessage(
   if (job?.lastError !== undefined && embeddingStoppedCodes.has(job.lastError.code)) {
     messages.push(
       t("localKnowledge.detail.index.embeddingStopped", {
-        message: job.lastError.message,
+        message: runErrorText(job.lastError.code, t),
         count: missingVectors,
       }),
     );
@@ -453,8 +482,13 @@ function indexIssueTone(
   data: CapsuleDetailData,
   job: IndexingJobRecord | undefined,
 ): StatusTone {
-  if (missingVectors <= 0 && data.health.failedDocuments <= 0) return "ok";
-  if (job?.lastError !== undefined) return "danger";
+  if (missingVectors <= 0 && data.health.failedDocuments <= 0) {
+    const waits =
+      job !== undefined && stoppedByChangedModel(job) && podPageState(data).kind !== "ready";
+    return waits ? "warn" : "ok";
+  }
+  if (job?.lastError !== undefined && failureCause(job.lastError.code) === "document")
+    return "danger";
   return "warn";
 }
 
@@ -463,7 +497,22 @@ function indexLiveNoteLabel(job: IndexingJobRecord | undefined, t: I18nTranslate
   return t("localKnowledge.detail.index.latestRun");
 }
 
+/**
+ * The counts under the indexed documents. A document the search model did not take, or that kept its
+ * previous text because the model changed, is not processed rather than failed, here as on its source.
+ */
+function failedSkippedLabel(data: CapsuleDetailData, t: I18nTranslate): string {
+  const failed = data.health.failedDocuments;
+  const skipped = data.health.skippedDocuments;
+  return failed > 0 && failedDocumentsCause(data) !== "document"
+    ? t("localKnowledge.detail.index.notProcessedSkipped", { count: failed, skipped })
+    : t("localKnowledge.detail.index.failedSkipped", { failed, skipped });
+}
+
 function indexedDocumentsTone(data: CapsuleDetailData): StatusTone {
+  if (data.health.failedDocuments > 0 && failedDocumentsCause(data) !== "document") {
+    return "warn";
+  }
   if (data.health.failedDocuments > 0) return "danger";
   if (data.health.skippedDocuments > 0) return "warn";
   return "ok";
@@ -476,9 +525,11 @@ function missingVectorsMetaLabel(missingVectors: number, t: I18nTranslate): stri
   return t("localKnowledge.detail.index.allChunksEmbedded");
 }
 
-function missingVectorsTone(missingVectors: number): "ok" | "danger" {
-  if (missingVectors > 0) return "danger";
-  return "ok";
+function missingVectorsTone(data: CapsuleDetailData): "ok" | "warn" | "danger" {
+  if (data.health.chunkCount <= data.health.vectorCount) return "ok";
+  // Passages the search model did not take, or has to read again, are no failure of the pod.
+  if (data.health.failedDocuments === 0) return "warn";
+  return failedDocumentsCause(data) === "document" ? "danger" : "warn";
 }
 
 function latestJobValueLabel(job: IndexingJobRecord | undefined, t: I18nTranslate): string {
@@ -491,10 +542,41 @@ function completedWithFileErrors(job: IndexingJobRecord): boolean {
 }
 
 function latestJobTone(job: IndexingJobRecord | undefined): "neutral" | "warn" | "danger" {
-  if (job?.status === "failed") return "danger";
+  if (job?.status === "failed") return stoppedByChangedModel(job) ? "warn" : "danger";
   if (job?.status === "running") return "warn";
   if (job !== undefined && completedWithFileErrors(job)) return "warn";
   return "neutral";
+}
+
+function indexNoticeLevel(
+  tone: ReturnType<typeof indexIssueTone>,
+  running: boolean,
+): "ok" | "info" | "warn" | "danger" {
+  if (tone === "ok" || tone === "danger") return tone;
+  return running ? "info" : "warn";
+}
+
+function IndexNotice({
+  level,
+  message,
+}: {
+  readonly level: ReturnType<typeof indexNoticeLevel>;
+  readonly message: string;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <InlineMessage
+      role="note"
+      tone={level}
+      title={t(
+        level === "ok"
+          ? "localKnowledge.detail.index.notice.complete"
+          : "localKnowledge.detail.index.notice.incomplete",
+      )}
+      body={message}
+      icon={<LevelGlyph level={level} />}
+    />
+  );
 }
 
 function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): ReactNode {
@@ -507,7 +589,7 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
   const { chunkCount, vectorCount } = data.health;
   const hasChunks = chunkCount > 0;
   const missingVectors = Math.max(0, chunkCount - vectorCount);
-  const vectorTone = missingVectorsTone(missingVectors);
+  const vectorTone = missingVectorsTone(data);
   const indexMessage = partialIndexMessage(data, job, t);
 
   return (
@@ -525,10 +607,7 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
           label={t("localKnowledge.detail.index.indexedDocuments")}
           help={t("localKnowledge.detail.help.indexedDocuments")}
           value={`${indexedDocumentCount.toString()} / ${data.health.documentCount.toString()}`}
-          meta={t("localKnowledge.detail.index.failedSkipped", {
-            failed: data.health.failedDocuments,
-            skipped: data.health.skippedDocuments,
-          })}
+          meta={failedSkippedLabel(data, t)}
           tone={indexedDocumentsTone(data)}
         />
       </div>
@@ -553,9 +632,13 @@ function IndexingStatusSection({ data }: { readonly data: CapsuleDetailData }): 
           block={true}
           description={t("localKnowledge.detail.help.indexMessage")}
         >
-          <p className="lkd-status-callout" data-tone={indexIssueTone(missingVectors, data, job)}>
-            {indexMessage}
-          </p>
+          <IndexNotice
+            level={indexNoticeLevel(
+              indexIssueTone(missingVectors, data, job),
+              job?.status === "running",
+            )}
+            message={indexMessage}
+          />
         </Explainable>
       ) : null}
     </section>
@@ -570,7 +653,6 @@ function EmbeddingCompatibilitySection({ data }: { readonly data: CapsuleDetailD
   const t = useTranslate();
   const compatibility = data.health.embeddingCompatibility;
   const status = compatibilityStatus(data);
-  const tone = compatibilityTone(status);
   const pinnedModel =
     compatibility === undefined
       ? formatEmbeddingIdentity(data.health.embeddingIdentity)
@@ -580,11 +662,8 @@ function EmbeddingCompatibilitySection({ data }: { readonly data: CapsuleDetailD
     compatibility?.currentModelId ?? t("localKnowledge.detail.compatibility.notConfigured");
   const currentProvider =
     compatibility?.currentProvider ?? t("localKnowledge.detail.compatibility.noProvider");
-  const message =
-    compatibility?.message ??
-    (data.health.vectorCompatible
-      ? t("localKnowledge.detail.compatibility.readyMessage")
-      : t("localKnowledge.detail.compatibility.fixGatewayMessage"));
+  const message = compatibilityMessage(data, t);
+  const level = compatibilityLevel(status);
 
   return (
     <section aria-labelledby="lkd-embedding-compat-heading" className="lkd-status-section">
@@ -614,7 +693,7 @@ function EmbeddingCompatibilitySection({ data }: { readonly data: CapsuleDetailD
           help={t("localKnowledge.detail.help.compatibility")}
           value={compatibilityLabel(status, t)}
           meta={compatibility?.reason ?? t("localKnowledge.detail.compatibility.legacyHealth")}
-          tone={tone}
+          tone={compatibilityCardTone(status)}
         />
       </div>
       <Explainable
@@ -622,12 +701,35 @@ function EmbeddingCompatibilitySection({ data }: { readonly data: CapsuleDetailD
         block={true}
         description={t("localKnowledge.detail.help.embeddingMessage")}
       >
-        <p className="lkd-status-callout" data-tone={tone}>
-          {message}
-        </p>
+        <InlineMessage
+          role="note"
+          tone={level}
+          title={compatibilityNoticeTitle(status, t)}
+          body={message}
+          icon={<LevelGlyph level={level} />}
+        />
       </Explainable>
     </section>
   );
+}
+
+// An unchecked search model is a calm hint, never a warning, on its message and on its card.
+function compatibilityLevel(status: EmbeddingCompatibility["status"]): "ok" | "warn" | "hint" {
+  return status === "unknown" ? "hint" : compatibilityTone(status);
+}
+
+function compatibilityCardTone(
+  status: EmbeddingCompatibility["status"],
+): "ok" | "warn" | "neutral" {
+  return status === "unknown" ? "neutral" : compatibilityTone(status);
+}
+
+function compatibilityMessage(data: CapsuleDetailData, t: I18nTranslate): string {
+  const compatibility = data.health.embeddingCompatibility;
+  if (compatibility !== undefined) return compatibilityReasonText(compatibility.reason, t);
+  return data.health.vectorCompatible
+    ? t("localKnowledge.detail.compatibility.readyMessage")
+    : t("localKnowledge.detail.compatibility.fixGatewayMessage");
 }
 
 // ---------------------------------------------------------------------------
@@ -659,6 +761,11 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
   const { capsule, health } = data;
   const embId = capsule.embeddingModelIdentity;
   const status = compatibilityStatus(data);
+  const shownState = shownLifecycleState({
+    lifecycleState: capsule.lifecycleState,
+    latestRun: podPageRun(data),
+    knowledgePod: { embeddingCompatibilityStatus: health.embeddingCompatibility?.status },
+  });
 
   return (
     <section aria-labelledby="lkd-overview-heading">
@@ -693,12 +800,12 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
           value={
             <output
               className="lk-badge"
-              data-state={capsule.lifecycleState}
+              data-state={shownState}
               aria-label={t("localKnowledge.detail.overview.statusAria", {
-                status: t(STATUS_LABEL_KEYS[capsule.lifecycleState]),
+                status: t(STATUS_LABEL_KEYS[shownState]),
               })}
             >
-              {t(STATUS_LABEL_KEYS[capsule.lifecycleState])}
+              {t(STATUS_LABEL_KEYS[shownState])}
             </output>
           }
         />
@@ -738,7 +845,7 @@ function OverviewSection({ data }: { readonly data: CapsuleDetailData }): ReactN
                 className="lkd-stale-reasons"
                 aria-label={t("localKnowledge.detail.overview.staleReasons")}
               >
-                {health.staleReasons.map((r) => (
+                {staleReasonTexts({ ...health, lifecycleState: shownState }, t).map((r) => (
                   <li key={r}>{r}</li>
                 ))}
               </ul>
@@ -789,30 +896,29 @@ function settingInputValue(value: number | undefined): string {
 }
 
 /**
- * Contextual-health callout. It is a live region only while a rebuild is required, so routine
- * health text is never announced — the element carries the announcement, not a toggled role
- * (S6819: `<output>` is the native `status` live region; the quiet variant stays a paragraph).
+ * What contextual retrieval does right now. It is a live region only while a rebuild is required,
+ * so routine health text is never announced.
  */
 function ContextualHealthCallout({
-  message,
-  tone,
+  status,
   live,
 }: {
-  readonly message: string;
-  readonly tone: ContextualTone;
+  readonly status: ContextualRetrievalHealth["status"];
   readonly live: boolean;
 }): ReactNode {
-  if (live) {
-    return (
-      <output className="lkd-status-callout" style={NATIVE_BLOCK_STYLE} data-tone={tone}>
-        {message}
-      </output>
-    );
-  }
+  const t = useTranslate();
+  const level = contextualLevel(status);
+  const sentence = contextualStatusText(status, t);
+  const asks = level === "warn" || level === "hint";
+  // A state that asks nothing is its one sentence; one that waits for the person says so first.
   return (
-    <p className="lkd-status-callout" data-tone={tone}>
-      {message}
-    </p>
+    <InlineMessage
+      role={live ? "status" : "note"}
+      tone={level}
+      title={asks ? t("localKnowledge.detail.context.attention") : sentence}
+      body={asks ? sentence : undefined}
+      icon={<LevelGlyph level={level} />}
+    />
   );
 }
 
@@ -885,7 +991,7 @@ function ContextualRetrievalSection({
         </SectionHeading>
         <span className="lkd-live-note">{contextualStatusLabel(health?.status, t)}</span>
       </div>
-      <p className="lkd-status-callout" data-tone={contextualTone(health?.status)}>
+      <p className={detailStyles.sourceSetupDescription}>
         {t("localKnowledge.detail.context.description")}
       </p>
       {health !== undefined ? (
@@ -918,12 +1024,8 @@ function ContextualRetrievalSection({
           />
         </div>
       ) : null}
-      {health?.message !== undefined ? (
-        <ContextualHealthCallout
-          message={health.message}
-          tone={contextualTone(health.status)}
-          live={health.rebuildRequired}
-        />
+      {health !== undefined ? (
+        <ContextualHealthCallout status={health.status} live={health.rebuildRequired} />
       ) : null}
       <div className="lkd-connect-row">
         <label
@@ -1022,15 +1124,15 @@ function ContextualRetrievalSection({
         {busy ? t("common.saving") : t("localKnowledge.detail.context.save")}
       </Button>
       {message !== null ? (
-        <output className="lkd-status-callout" style={NATIVE_BLOCK_STYLE} data-tone="warn">
-          {message}
-        </output>
+        <InlineMessage
+          role="status"
+          tone="ok"
+          title={t("localKnowledge.detail.context.savedTitle")}
+          body={message}
+          icon={<LevelGlyph level="ok" />}
+        />
       ) : null}
-      {error !== null ? (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {error}
-        </div>
-      ) : null}
+      {error !== null ? <PodErrorNotice failed="settings" message={error} /> : null}
     </section>
   );
 }
@@ -1051,6 +1153,18 @@ interface SourceStateView {
   readonly label: string;
 }
 
+/** A document the search model did not take is not processed; only a broken file is unreadable. */
+function failedDocumentsLabel(count: number, cause: FailureCause, t: I18nTranslate): string {
+  if (cause === "document") {
+    return count === 1
+      ? t("localKnowledge.source.state.unreadable.one")
+      : t("localKnowledge.source.state.unreadable.many", { count });
+  }
+  return count === 1
+    ? t("localKnowledge.source.state.notProcessed.one")
+    : t("localKnowledge.source.state.notProcessed.many", { count });
+}
+
 /**
  * A source's one state in words (knowledge-pods.html#pod). Documents that could not be read are
  * attention, amber like the partly-read hint, never red: the rest of the pod still answers.
@@ -1058,17 +1172,14 @@ interface SourceStateView {
 function sourceStateView(
   src: SourceIndexStats,
   running: boolean,
+  cause: FailureCause,
   t: I18nTranslate,
 ): SourceStateView {
   if (running) {
     return { tone: "run", glyph: "clock", label: t("localKnowledge.source.state.processing") };
   }
   if (src.failedCount > 0) {
-    const label =
-      src.failedCount === 1
-        ? t("localKnowledge.source.state.unreadable.one")
-        : t("localKnowledge.source.state.unreadable.many", { count: src.failedCount });
-    return { tone: "warn", glyph: "alert", label };
+    return { tone: "warn", glyph: "alert", label: failedDocumentsLabel(src.failedCount, cause, t) };
   }
   if (sourceTotal(src) === 0) {
     return { tone: "hint", glyph: "folder", label: t("localKnowledge.source.state.pending") };
@@ -1162,6 +1273,8 @@ interface SourceRowProps {
   readonly src: SourceIndexStats;
   /** While a run is under way the folder's last totals would contradict it: it says so instead. */
   readonly running: boolean;
+  /** Why the newest run's documents failed; decides whether a failed one was unreadable. */
+  readonly failureCause: FailureCause;
   /** The pod's only document row may remove it; removing one of several has no server action. */
   readonly removable: boolean;
   readonly onActionComplete: () => void;
@@ -1188,9 +1301,15 @@ function SourceRow(props: SourceRowProps): ReactNode {
   const t = useTranslate();
   const [rebinding, setRebinding] = useState(false);
   const removal = useSourceRemoval(capsuleId, onActionComplete);
-  const state = sourceStateView(src, running, t);
+  const state = sourceStateView(src, running, props.failureCause, t);
+  const rowRef = useRef<HTMLLIElement>(null);
+  // The form leaves with its focused field; the row's menu, where it was opened, takes over.
+  const closeRebind = (): void => {
+    setRebinding(false);
+    rowRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
+  };
   return (
-    <li className={podRowStyles.cmpSourceRow} data-testid="pod-source-row">
+    <li ref={rowRef} className={podRowStyles.cmpSourceRow} data-testid="pod-source-row">
       <SourceIdentity src={src} t={t} />
       <PodStateLabel {...state} testId="pod-source-state" />
       <ActionsMenu
@@ -1206,8 +1325,8 @@ function SourceRow(props: SourceRowProps): ReactNode {
         />
       ) : null}
       {removal.error !== null ? (
-        <div role="alert" className={`lk-alert ${podRowStyles.cmpSourceRebind}`}>
-          {removal.error}
+        <div className={podRowStyles.cmpSourceRebind}>
+          <PodErrorNotice failed="action" message={removal.error} />
         </div>
       ) : null}
       {rebinding ? (
@@ -1216,7 +1335,7 @@ function SourceRow(props: SourceRowProps): ReactNode {
             capsuleId={capsuleId}
             source={src}
             opened
-            onClose={() => setRebinding(false)}
+            onClose={closeRebind}
             onRebound={onActionComplete}
           />
         </div>
@@ -1229,11 +1348,13 @@ function SourcesSection({
   capsuleId,
   sources,
   running,
+  cause,
   onActionComplete,
 }: {
   readonly capsuleId: KnowledgeCapsuleId;
   readonly sources: readonly SourceIndexStats[];
   readonly running: boolean;
+  readonly cause: FailureCause;
   readonly onActionComplete: () => void;
 }): ReactNode {
   const t = useTranslate();
@@ -1247,6 +1368,7 @@ function SourcesSection({
           capsuleId={capsuleId}
           src={src}
           running={running}
+          failureCause={cause}
           removable={sources.length === 1}
           onActionComplete={onActionComplete}
         />
@@ -1423,10 +1545,26 @@ function HealthDiagnosticsSection({
 // IndexingJobsSection
 // ---------------------------------------------------------------------------
 
+/** The search model changed under the run: the pod is processed again, nothing broke. */
+function stoppedByChangedModel(job: IndexingJobRecord): boolean {
+  return job.status === "failed" && failureCause(job.lastError?.code) === "search-model-changed";
+}
+
+/** Documents the search model did not take are not processed: the files themselves are fine. */
+function completedWithFailuresLabel(job: IndexingJobRecord, t: I18nTranslate): string {
+  return failureCause(job.lastError?.code) === "document"
+    ? t("localKnowledge.detail.jobs.status.completedWithErrors")
+    : t("localKnowledge.detail.jobs.status.completedNotProcessed");
+}
+
 function jobStatusLabel(job: IndexingJobRecord, t: I18nTranslate): string {
   const { status } = job;
-  if (completedWithFileErrors(job))
-    return t("localKnowledge.detail.jobs.status.completedWithErrors");
+  if (completedWithFileErrors(job)) return completedWithFailuresLabel(job, t);
+  if (stoppedByChangedModel(job)) {
+    return searchModelBeingChanged(job.lastError?.code)
+      ? t("localKnowledge.detail.jobs.status.modelChanging")
+      : t("localKnowledge.detail.jobs.status.modelChanged");
+  }
   if (status === "queued") return t("localKnowledge.detail.jobs.status.queued");
   if (status === "running") return t("localKnowledge.detail.jobs.status.running");
   if (status === "succeeded") return t("localKnowledge.detail.jobs.status.succeeded");
@@ -1447,6 +1585,30 @@ function JobTimestamp({ epochMs }: { readonly epochMs: number }): ReactNode {
   return <time {...isoAttribute}>{formatMediumDateTime(epochMs, locale)}</time>;
 }
 
+function FailedCount({
+  job,
+  t,
+}: {
+  readonly job: IndexingJobRecord;
+  readonly t: I18nTranslate;
+}): ReactNode {
+  const values = { count: job.failedDocuments };
+  const causedByModel = failureCause(job.lastError?.code) !== "document";
+  if (job.failedDocuments > 0 && causedByModel) {
+    return (
+      <span className="lkd-count lkd-count-skip">
+        {t("localKnowledge.detail.counts.notProcessed", values)}
+      </span>
+    );
+  }
+  // Red only for a failure: a count of none, or a stop on a changed search model, is not one.
+  return (
+    <span className={`lkd-count ${job.failedDocuments > 0 ? "lkd-count-fail" : "lkd-count-skip"}`}>
+      {t("localKnowledge.detail.counts.failed", values)}
+    </span>
+  );
+}
+
 function JobRow({
   job,
   t,
@@ -1454,7 +1616,7 @@ function JobRow({
   readonly job: IndexingJobRecord;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const withFileErrors = completedWithFileErrors(job);
+  const calm = completedWithFileErrors(job) || stoppedByChangedModel(job);
   const statusLabel = jobStatusLabel(job, t);
   const duration =
     job.finishedAt !== undefined
@@ -1470,10 +1632,8 @@ function JobRow({
       })}
     >
       <span
-        className={
-          withFileErrors ? `lkd-job-status ${detailStyles.cmpJobWithFileErrors}` : "lkd-job-status"
-        }
-        data-status={withFileErrors ? undefined : job.status}
+        className={calm ? `lkd-job-status ${detailStyles.cmpJobWithFileErrors}` : "lkd-job-status"}
+        data-status={calm ? undefined : job.status}
       >
         {statusLabel}
       </span>
@@ -1491,17 +1651,15 @@ function JobRow({
         <span className="lkd-count lkd-count-ok">
           {t("localKnowledge.detail.counts.processed", { count: job.processedDocuments })}
         </span>
-        <span className="lkd-count lkd-count-fail">
-          {t("localKnowledge.detail.counts.failed", { count: job.failedDocuments })}
-        </span>
+        <FailedCount job={job} t={t} />
         <span className="lkd-count lkd-count-skip">
           {t("localKnowledge.detail.counts.skipped", { count: job.skippedDocuments })}
         </span>
       </div>
       {job.lastError !== undefined ? (
-        <div className="lkd-job-error">
+        <div className={calm ? `lkd-job-error ${detailStyles.cmpCalmJobError}` : "lkd-job-error"}>
           <span>{job.lastError.code}</span>
-          <span>{job.lastError.message}</span>
+          <span>{runErrorText(job.lastError.code, t)}</span>
         </div>
       ) : null}
     </li>
@@ -1599,7 +1757,7 @@ function IndexingRecoverySection({
     <InlineMessage
       tone="warn"
       title={title}
-      icon={<AlertGlyph size={16} />}
+      icon={<LevelGlyph level="warn" />}
       body={t("localKnowledge.detail.recovery.resumable", {
         sources: recovery.sourceCount,
         processed: recovery.processedDocuments,
@@ -1617,11 +1775,7 @@ function IndexingRecoverySection({
         </Button>
       }
     >
-      {error !== null ? (
-        <div role="alert" className="lk-alert">
-          {error}
-        </div>
-      ) : null}
+      {error !== null ? <PodErrorNotice failed="resume" message={error} /> : null}
     </InlineMessage>
   );
 }
@@ -1709,14 +1863,18 @@ function LargeDocumentSection({
         </span>
       </div>
       {health.partialCoverageDocuments > 0 ? (
-        <p className="lkd-status-callout" data-tone="warn">
-          {t(
+        <InlineMessage
+          role="note"
+          tone="info"
+          title={t("localKnowledge.detail.large.partialCoverage.title")}
+          body={t(
             health.partialCoverageDocuments === 1
               ? "localKnowledge.detail.large.partialCoverage.one"
               : "localKnowledge.detail.large.partialCoverage.many",
             { count: health.partialCoverageDocuments },
           )}
-        </p>
+          icon={<LevelGlyph level="info" />}
+        />
       ) : null}
       <ul className="lkd-list lkd-source-list" aria-label={t("localKnowledge.detail.large.list")}>
         {health.progress.map((progress) => (
@@ -1747,11 +1905,7 @@ function LargeDocumentSection({
           {resumeButtonLabel(busy, health.resumableDocuments.length, t)}
         </button>
       ) : null}
-      {error !== null ? (
-        <div role="alert" aria-live="assertive" className="lk-alert">
-          {error}
-        </div>
-      ) : null}
+      {error !== null ? <PodErrorNotice failed="resume" message={error} /> : null}
     </section>
   );
 }
@@ -1837,6 +1991,7 @@ function podPageRun(data: CapsuleDetailData): PodStateInput["latestRun"] {
     failedDocuments: job.failedDocuments,
     skippedDocuments: job.skippedDocuments,
     resumableDocuments: data.health.resumableDocuments ?? 0,
+    ...(job.lastError === undefined ? {} : { lastErrorCode: job.lastError.code }),
     ...(recovery?.state === "resumable" && recovery.jobId === job.id
       ? { resumeJobId: recovery.jobId }
       : {}),
@@ -1914,28 +2069,126 @@ function PodPageHeader({
   );
 }
 
-/** The hint's words name the real cause: a search model outage is not an unreadable file. */
-function partlyReadWords(
-  failed: number,
-  cause: FailureCause,
-  t: I18nTranslate,
-): { readonly title: string; readonly description: string } {
-  if (cause === "search-model") {
+function modelChangedDescription(failed: number, t: I18nTranslate): string {
+  if (failed <= 0) return t("localKnowledge.detail.partial.modelChanged.description.none");
+  return failed === 1
+    ? t("localKnowledge.detail.partial.modelChanged.description.one")
+    : t("localKnowledge.detail.partial.modelChanged.description.many", { count: failed });
+}
+
+interface PodNotice {
+  readonly tone: "hint" | "warn" | "danger";
+  readonly title: string;
+  readonly description: string;
+}
+
+/**
+ * Why the pod's failed documents failed. The newest run in which documents failed names it: one that
+ * stopped before its first document says nothing about them.
+ */
+function failedDocumentsCause(data: CapsuleDetailData): FailureCause {
+  const job = data.indexingJobs.find((candidate) => candidate.failedDocuments > 0);
+  return failureCause(job?.lastError?.code);
+}
+
+/**
+ * The newest run ended on a changed search model. Header, hint and status say the same: whether the
+ * pod answers with the current model already, and what is left to do.
+ */
+function modelChangedNotice(data: CapsuleDetailData, t: I18nTranslate): PodNotice | undefined {
+  const job = latestJob(data);
+  if (job === undefined || !stoppedByChangedModel(job)) return undefined;
+  // The pod answers with the current model: nothing waits for the person, and nothing may be amber.
+  const current = podPageState(data).kind === "ready";
+  const tone = current ? "hint" : "warn";
+  if (!current && searchModelBeingChanged(job.lastError?.code)) {
     return {
+      tone,
+      title: t("localKnowledge.detail.partial.modelChanging.title"),
+      description: runErrorText(job.lastError?.code, t),
+    };
+  }
+  return {
+    tone,
+    title: t("localKnowledge.detail.partial.modelChanged.title"),
+    description: current
+      ? t("localKnowledge.detail.partial.modelChanged.description.current")
+      : modelChangedDescription(job.failedDocuments, t),
+  };
+}
+
+/** A pod left behind by a change of the search model says why it waits, whatever else it holds. */
+function earlierModelNotice(data: CapsuleDetailData, t: I18nTranslate): PodNotice | undefined {
+  if (podPageState(data).kind !== "needs-processing") return undefined;
+  const compatibility = data.health.embeddingCompatibility;
+  // A pod that was never processed has nothing an earlier model could have written.
+  if (compatibility?.status !== "incompatible" || data.health.vectorCount === 0) return undefined;
+  return {
+    tone: "warn",
+    title: t("localKnowledge.detail.partial.earlierModel.title"),
+    description: compatibilityReasonText(compatibility.reason, t),
+  };
+}
+
+/** A run that failed as a whole says why on the page, not only under Technical details. */
+function failedRunNotice(data: CapsuleDetailData, t: I18nTranslate): PodNotice | undefined {
+  if (podPageState(data).kind !== "failed") return undefined;
+  return {
+    tone: "danger",
+    title: t("localKnowledge.detail.partial.failed.title"),
+    description: runErrorText(latestJob(data)?.lastError?.code, t),
+  };
+}
+
+// "The other documents answer" holds only while the pod itself answers.
+function unansweredDescription(data: CapsuleDetailData, t: I18nTranslate): string | undefined {
+  const { kind } = podPageState(data);
+  const { lifecycleState } = data.capsule;
+  if (kind !== "needs-processing" && podKeepsAnswering(lifecycleState, data.health)) {
+    return undefined;
+  }
+  if (lifecycleState === "indexing") {
+    return t("localKnowledge.detail.partial.needsProcessing.description.waiting");
+  }
+  if (lifecycleState === "ready" && compatibilityStatus(data) === "unknown") {
+    return t("localKnowledge.detail.partial.needsProcessing.description.noModel");
+  }
+  return compatibilityStatus(data) === "incompatible"
+    ? t("localKnowledge.detail.partial.needsProcessing.description")
+    : t("localKnowledge.detail.partial.needsProcessing.description.again");
+}
+
+/** The hint's words name the real cause: a search model outage is not an unreadable file. */
+function failedDocumentsNotice(data: CapsuleDetailData, t: I18nTranslate): PodNotice {
+  const failed = data.health.failedDocuments;
+  const unanswered = unansweredDescription(data, t);
+  if (failedDocumentsCause(data) === "search-model") {
+    return {
+      tone: "warn",
       title:
         failed === 1
           ? t("localKnowledge.detail.partial.searchModel.title.one")
           : t("localKnowledge.detail.partial.searchModel.title.many", { count: failed }),
-      description: t("localKnowledge.detail.partial.searchModel.description"),
+      description: unanswered ?? t("localKnowledge.detail.partial.searchModel.description"),
     };
   }
   return {
+    tone: "warn",
     title:
       failed === 1
         ? t("localKnowledge.detail.partial.title.one")
         : t("localKnowledge.detail.partial.title.many", { count: failed }),
-    description: t("localKnowledge.detail.partial.description"),
+    description: unanswered ?? t("localKnowledge.detail.partial.description"),
   };
+}
+
+/** Documents that are at fault themselves; a pod in error shows its run's failure instead. */
+function repairableDocuments(data: CapsuleDetailData): boolean {
+  return (
+    data.health.failedDocuments > 0 &&
+    data.capsule.lifecycleState !== "error" &&
+    failedDocumentsCause(data) !== "search-model-changed"
+  );
 }
 
 /**
@@ -1952,23 +2205,26 @@ function PartlyReadHint({
   readonly disabled: boolean;
 }): ReactNode {
   const t = useTranslate();
-  const failed = data.health.failedDocuments;
-  if (failed <= 0 || data.capsule.lifecycleState === "error") return null;
-  const { title, description } = partlyReadWords(
-    failed,
-    failureCause(data.indexingJobs[0]?.lastError?.code),
-    t,
-  );
+  const blocking = modelChangedNotice(data, t) ?? earlierModelNotice(data, t);
+  const repairable = repairableDocuments(data);
+  // A changed model is answered by the header's Process now, not by repairing single files. While
+  // the pod answers with the current model, files an earlier run could not read are what is left.
+  const repair = repairable && (blocking === undefined || blocking.tone === "hint");
+  const notice = repair ? failedDocumentsNotice(data, t) : (blocking ?? failedRunNotice(data, t));
+  if (notice === undefined) return null;
+  const { tone, title, description } = notice;
   return (
     <InlineMessage
-      tone="warn"
+      tone={tone}
       title={title}
       body={description}
-      icon={<AlertGlyph size={16} />}
+      icon={<LevelGlyph level={tone} />}
       actions={
-        <Button variant="ghost" disabled={disabled} onClick={onRetry}>
-          {t("localKnowledge.pod.action.retry")}
-        </Button>
+        repair ? (
+          <Button variant="ghost" disabled={disabled} onClick={onRetry}>
+            {t("localKnowledge.pod.action.retry")}
+          </Button>
+        ) : undefined
       }
     />
   );
@@ -2015,6 +2271,7 @@ function DocumentsSection({
         sources={(liveData ?? data).sources}
         // The same word as the page's state line: an interrupted or paused run is not "processing".
         running={podPageState(liveData ?? data).kind === "processing"}
+        cause={failedDocumentsCause(data)}
         onActionComplete={reload}
       />
     </section>
@@ -2095,7 +2352,6 @@ function TechSummaryCards({ data }: { readonly data: CapsuleDetailData }): React
   const t = useTranslate();
   const locale = useLocale();
   const job = latestJob(data);
-  const missing = Math.max(0, data.health.chunkCount - data.health.vectorCount);
   return (
     <div className="lkd-metric-grid" data-testid="pod-tech-summary">
       <MetricCard
@@ -2110,7 +2366,7 @@ function TechSummaryCards({ data }: { readonly data: CapsuleDetailData }): React
         help={t("localKnowledge.detail.help.vectors")}
         value={`${data.health.vectorCount.toLocaleString(locale)} / ${data.health.chunkCount.toLocaleString(locale)}`}
         meta={vectorsMeta(data, t)}
-        tone={calmTone(data.health.chunkCount > 0 ? missingVectorsTone(missing) : "neutral")}
+        tone={calmTone(data.health.chunkCount > 0 ? missingVectorsTone(data) : "neutral")}
       />
       <MetricCard
         label={t("localKnowledge.detail.tech.last.label")}
@@ -2317,6 +2573,31 @@ function TechnicalDetails(props: TechnicalDetailsProps): ReactNode {
   );
 }
 
+// Nothing to retry: no pod was chosen, or the chosen one is gone. The way back is the next step.
+function NoPodNotice({
+  level,
+  title,
+  back,
+}: {
+  readonly level: "info" | "warn";
+  readonly title: string;
+  readonly back: string;
+}): ReactNode {
+  return (
+    <InlineMessage
+      role="alert"
+      tone={level}
+      title={title}
+      icon={<LevelGlyph level={level} />}
+      actions={
+        <Link href="/local-knowledge" className="lk-btn lk-btn-ghost">
+          {back}
+        </Link>
+      }
+    />
+  );
+}
+
 function CapsuleDetailLoadFailure({
   capsuleId,
   loadError,
@@ -2332,12 +2613,11 @@ function CapsuleDetailLoadFailure({
   // (uiux-fix F033, C229).
   if (capsuleId === "") {
     return (
-      <div role="alert" aria-live="assertive" className="lk-alert">
-        {t("localKnowledge.detail.noSelection")}
-        <Link href="/local-knowledge" className="lk-alert-retry">
-          {t("localKnowledge.detail.backToLocalKnowledge")}
-        </Link>
-      </div>
+      <NoPodNotice
+        level="info"
+        title={t("localKnowledge.detail.noSelection")}
+        back={t("localKnowledge.detail.backToLocalKnowledge")}
+      />
     );
   }
   const isMissingCapsule =
@@ -2345,26 +2625,28 @@ function CapsuleDetailLoadFailure({
     loadError?.toLowerCase().includes("not found") === true;
   if (isMissingCapsule) {
     return (
-      <div role="alert" aria-live="assertive" className="lk-alert">
-        {t("localKnowledge.detail.notFound")}
-        <Link href="/local-knowledge" className="lk-alert-retry">
-          {t("localKnowledge.overview.backToPods")}
-        </Link>
-      </div>
+      <NoPodNotice
+        level="warn"
+        title={t("localKnowledge.detail.notFound")}
+        back={t("localKnowledge.overview.backToPods")}
+      />
     );
   }
   return (
-    <div role="alert" aria-live="assertive" className="lk-alert">
-      {loadError ?? t("localKnowledge.detail.loadFailed")}
-      <button
-        type="button"
-        onClick={reload}
-        aria-label={t("localKnowledge.detail.retryLoad")}
-        className="lk-alert-retry"
-      >
-        {t("common.retry")}
-      </button>
-    </div>
+    <PodErrorNotice
+      failed="load"
+      message={loadError ?? undefined}
+      actions={
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={reload}
+          aria-label={t("localKnowledge.detail.retryLoad")}
+        >
+          {t("common.retry")}
+        </Button>
+      }
+    />
   );
 }
 
@@ -2378,17 +2660,20 @@ function RefreshErrorAlert({
   const t = useTranslate();
   if (refreshError === null) return null;
   return (
-    <div role="alert" aria-live="assertive" className="lk-alert">
-      {refreshError}
-      <button
-        type="button"
-        onClick={refresh}
-        aria-label={t("localKnowledge.detail.retryLoad")}
-        className="lk-alert-retry"
-      >
-        {t("common.retry")}
-      </button>
-    </div>
+    <PodErrorNotice
+      failed="refresh"
+      message={refreshError}
+      actions={
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={refresh}
+          aria-label={t("localKnowledge.detail.retryLoad")}
+        >
+          {t("common.retry")}
+        </Button>
+      }
+    />
   );
 }
 
@@ -2431,7 +2716,7 @@ function PodPageLayout({
       {parts.run}
       <RefreshErrorAlert refreshError={state.refreshError} refresh={refresh} />
       <PartlyReadHint
-        data={data}
+        data={parts.liveDetail ?? data}
         disabled={parts.actionDisabled}
         onRetry={() => parts.requestAction("repair")}
       />
@@ -2483,6 +2768,7 @@ function PodPage(props: PodPageProps): ReactNode {
       sourceSnapshot={data.sources}
       lifecycleState={data.capsule.lifecycleState}
       podStateKind={podPageState(data).kind}
+      answersWhileIndexing={data.health.answersWhileIndexing === true}
       vectorCompatible={data.health.vectorCompatible}
       contextualRebuildRequired={data.health.contextualRetrieval?.rebuildRequired ?? false}
       searchModelAvailable={!searchModelMissing(data)}

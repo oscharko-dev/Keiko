@@ -15,7 +15,9 @@ describe("the Coding word comparison on long texts", () => {
         build: (size) => unit.repeat(Math.ceil(size / unit.length)),
         run: (text) => sharedInformativeWordCountInText(text, text),
         size: 2_000,
-        maximumSize: 32_000,
+        // At 128,000 characters each one costs half as much again as at 32,000, measured flat below
+        // and above: a single step in the engine, not growth. Four times this size stays below it.
+        maximumSize: 8_000,
       });
       expect(scaling.measurable).toBe(true);
       expect(scalingRatio(scaling)).toBeLessThan(LINEAR_RATIO_MAX);

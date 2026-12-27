@@ -35,6 +35,41 @@ export function computeLineStarts(text: string): readonly number[] {
   return starts;
 }
 
+/** The line around a position, for positions asked in rising order. */
+export interface NewlineCursor {
+  /** Just after the last "\n" at or before the position, else 0. */
+  readonly lineStart: (position: number) => number;
+  /** The first "\n" at or after the position, else the end of the text. */
+  readonly lineEnd: (position: number) => number;
+}
+
+/**
+ * Looking a line up afresh for every match walks a long line once per match, which costs the square of
+ * its length. The cursor passes each newline once. Positions must not decrease between calls, and only
+ * "\n" ends a line here, as with `lastIndexOf("\n")`.
+ */
+export function newlineCursor(text: string): NewlineCursor {
+  let start = 0;
+  let next = text.indexOf("\n");
+  let end = Number.NEGATIVE_INFINITY;
+  return {
+    lineStart: (position): number => {
+      while (next >= 0 && next <= position) {
+        start = next + 1;
+        next = text.indexOf("\n", start);
+      }
+      return start;
+    },
+    lineEnd: (position): number => {
+      if (end < position) {
+        const found = text.indexOf("\n", position);
+        end = found < 0 ? text.length : found;
+      }
+      return end;
+    },
+  };
+}
+
 function clamp(value: number, min: number, max: number): number {
   // KEIKO-0811: NaN fails both comparisons and the doc claims clamp() bounds every input; without
   // this guard positionToOffset({line:NaN,character:NaN}) leaks NaN back through the caller and

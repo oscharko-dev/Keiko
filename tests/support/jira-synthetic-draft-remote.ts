@@ -118,21 +118,30 @@ function projectBody(issueTypes: SyntheticJira["issueTypes"]): Record<string, un
     ...(issueTypes === undefined ? {} : { issueTypes }),
   };
 }
-export function matchesDraftQuery(issue: StoredIssue, jql: string): boolean {
+/**
+ * Reads a draft's identity query once and returns the test for one stored issue. A backlog of a
+ * thousand issues is searched once per item, so parsing the query per issue made the fixture, not
+ * the code under test, the largest cost of the large-draft cases.
+ */
+function draftQueryMatcher(jql: string): (issue: StoredIssue) => boolean {
   const settled = / AND key = "([^"]+)"$/u.exec(jql)?.[1];
-  if (settled !== undefined) return issue.key === settled;
-  const labels = Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]);
+  if (settled !== undefined) return (issue) => issue.key === settled;
+  const labels = new Set<unknown>(
+    Array.from(jql.matchAll(/labels = "([^"]+)"/gu), (match) => match[1]),
+  );
+  if (labels.size > 0)
+    return (issue) =>
+      Array.isArray(issue.fields.labels) && issue.fields.labels.some((label) => labels.has(label));
   const phrase = /summary ~ "\\"(.*)\\""/u.exec(jql)?.[1]?.replace(/\\(["\\])/gu, "$1");
-  return labels.length === 0
-    ? phrase !== undefined && String(issue.fields.summary).includes(phrase)
-    : labels.some(
-        (label) => Array.isArray(issue.fields.labels) && issue.fields.labels.includes(label),
-      );
+  return (issue) => phrase !== undefined && String(issue.fields.summary).includes(phrase);
+}
+
+export function matchesDraftQuery(issue: StoredIssue, jql: string): boolean {
+  return draftQueryMatcher(jql)(issue);
 }
 
 function searchPage(url: URL, issues: readonly StoredIssue[]): Response {
-  const jql = url.searchParams.get("jql") ?? "";
-  const found = issues.filter((issue) => matchesDraftQuery(issue, jql));
+  const found = issues.filter(draftQueryMatcher(url.searchParams.get("jql") ?? ""));
   const startAt = Number(url.searchParams.get("startAt") ?? 0);
   return json({
     startAt,

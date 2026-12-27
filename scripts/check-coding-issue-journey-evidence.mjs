@@ -24,6 +24,9 @@ import {
 import { deriveGateVerdict, evidenceGateFailures } from "./lib/coding-issue-journey-evidence.mjs";
 import { codingIssueJourneyScenarioArtifactErrors } from "./lib/coding-issue-journey-scenario-evidence.mjs";
 import {
+  CODING_ISSUE_JOURNEY_DESCRIPTOR_PATH,
+  CODING_ISSUE_JOURNEY_MANIFEST_PATH,
+  CODING_ISSUE_JOURNEY_RECEIPTS_PATH,
   inspectCodingIssueJourneySourceBinding,
   readCodingIssueJourneyEvidenceAtLanding,
 } from "./lib/coding-issue-journey-source-binding.mjs";
@@ -35,6 +38,30 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
 const RECEIPT_SUFFIX = ".receipt.json";
 const EXTERNAL_ISSUE_AUDIT_SCENARIO_ID = "keiko-issue-audit";
+const CANONICAL_JOURNEY = Object.freeze({
+  epicIssue: 3384,
+  childIssue: 3390,
+});
+// Keep the reviewed coverage baseline independent of both evidence documents.
+const CANONICAL_SCENARIOS = Object.freeze([
+  "issue-to-pr-governed-assist",
+  "issue-to-pr-supervised-coding",
+  "issue-to-pr-autonomous-delivery",
+  "ci-repair-loop",
+  "description-auto-draft-and-apply",
+  "mark-ready-intent",
+  "human-merge-and-closure",
+  "git-to-chat-connect-refine-apply",
+  "git-chat-negative-effects",
+  "coding-runtime-performance-budgets",
+  "egress-confinement-macos-arm64",
+  "packaged-macos-arm64-reference",
+  "packaged-windows-x64",
+  "packaged-macos-x64",
+  "egress-confinement-linux-windows",
+  "real-binary-lane",
+  EXTERNAL_ISSUE_AUDIT_SCENARIO_ID,
+]);
 const FLOW_RECEIPT_KEYS = new Set([
   "flowId",
   "commitSha",
@@ -261,6 +288,18 @@ function validatedFlowReceipts(
   return flowReceiptsById;
 }
 
+function canonicalRegisteredScenarios(descriptor) {
+  if (
+    descriptor?.epicIssue !== CANONICAL_JOURNEY.epicIssue ||
+    descriptor?.childIssue !== CANONICAL_JOURNEY.childIssue ||
+    !Array.isArray(descriptor.scenarios) ||
+    !Array.isArray(descriptor.blocked)
+  ) {
+    throw new Error("canonical qualification descriptor does not match the journey registration");
+  }
+  return CANONICAL_SCENARIOS;
+}
+
 export function qualificationBinding(binding, headCommitSha, descriptor) {
   const descriptorProductionFunctionalScenarioIds = Array.isArray(descriptor?.scenarios)
     ? descriptor.scenarios
@@ -274,9 +313,10 @@ export function qualificationBinding(binding, headCommitSha, descriptor) {
           scenario?.evidenceClass === "production-functional",
       )
     : false;
+  const registered = binding.registeredScenarioIds ?? canonicalRegisteredScenarios(descriptor);
   const registeredScenarioIds = externalAuditRegistered
-    ? [...new Set([...binding.registeredScenarioIds, EXTERNAL_ISSUE_AUDIT_SCENARIO_ID])]
-    : binding.registeredScenarioIds;
+    ? [...new Set([...registered, EXTERNAL_ISSUE_AUDIT_SCENARIO_ID])]
+    : registered;
   const registeredProductionFunctionalScenarioIds = externalAuditRegistered
     ? [...new Set([...descriptorProductionFunctionalScenarioIds, EXTERNAL_ISSUE_AUDIT_SCENARIO_ID])]
     : descriptorProductionFunctionalScenarioIds;
@@ -484,7 +524,19 @@ function requiredArgument(argv, name) {
   return argv[index + 1];
 }
 
-function parseArgs(argv) {
+export function parseCodingIssueJourneyArgs(argv) {
+  const canonicalRequested = argv.includes("--canonical-3390");
+  if (canonicalRequested && argv.length !== 1) {
+    throw new Error("--canonical-3390 does not accept additional arguments");
+  }
+  if (argv.length === 0 || canonicalRequested) {
+    return {
+      manifestPath: resolve(REPO_ROOT, CODING_ISSUE_JOURNEY_MANIFEST_PATH),
+      receiptsDir: resolve(REPO_ROOT, CODING_ISSUE_JOURNEY_RECEIPTS_PATH),
+      descriptorPath: resolve(REPO_ROOT, CODING_ISSUE_JOURNEY_DESCRIPTOR_PATH),
+      binding: CANONICAL_JOURNEY,
+    };
+  }
   const registered = requiredArgument(argv, "registered")
     .split(",")
     .map((id) => id.trim())
@@ -503,7 +555,8 @@ function parseArgs(argv) {
 }
 
 async function runCli(argv) {
-  const { manifestPath, receiptsDir, binding, descriptor, descriptorPath } = parseArgs(argv);
+  const { manifestPath, receiptsDir, binding, descriptor, descriptorPath } =
+    parseCodingIssueJourneyArgs(argv);
   if (!existsSync(manifestPath)) throw new Error(`missing manifest: ${manifestPath}`);
   if (!existsSync(receiptsDir)) throw new Error(`missing receipts directory: ${receiptsDir}`);
   if (!existsSync(descriptorPath)) throw new Error(`missing descriptor: ${descriptorPath}`);

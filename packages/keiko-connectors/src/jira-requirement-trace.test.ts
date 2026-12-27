@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { JiraFieldMetadata } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
+  arrayOf,
+  checkProperty,
+  shrinkArray,
+  type Random,
+} from "../../../tests/support/property-testing.js";
+import {
+  compareJiraTraceSources,
+  declaredJiraTraceSource,
   descriptionWithFooter,
+  jiraTraceSource,
+  matchesTracedDescription,
   traceCreateFields,
   traceEditArguments,
   type JiraTraceOutcome,
@@ -94,6 +104,236 @@ describe("descriptionWithFooter", () => {
     const after = `Human example ${END}`;
     const text = `${before}\n\n${START}\nOld source\n${END}\n\n${after}`;
     expect(descriptionWithFooter(text, trace())).toBe(`${before}\n\n${FOOTER}\n\n${after}`);
+  });
+});
+
+describe("matchesTracedDescription", () => {
+  const traced = { footer: FOOTER, footerStart: START, footerEnd: END };
+
+  it("accepts the submitted text whose identical trailing footer the writer did not repeat", () => {
+    const submitted = `Example\n${START}\nliteral\n\n${FOOTER}\n`;
+    const stored = descriptionWithFooter(submitted, traced);
+    expect(stored).toBe(submitted.trimEnd());
+    expect(matchesTracedDescription(stored, submitted)).toBe(true);
+    expect(matchesTracedDescription(stored.replace("literal", "changed"), submitted)).toBe(false);
+  });
+
+  it("recognises every output of the writer, and no changed text (property)", async () => {
+    const pieces = ["Text", "", " ", START, END, FOOTER, FOOTER.replace("001", "002"), "* one"];
+    await checkProperty<string[]>({
+      name: "jira traced description replay",
+      generate: arrayOf((random: Random) => random.pick(pieces), 0, 7),
+      shrink: (lines) => shrinkArray(lines),
+      property: (lines) => {
+        const submitted = lines.join("\n");
+        const stored = descriptionWithFooter(submitted, traced);
+        expect(matchesTracedDescription(stored, submitted)).toBe(true);
+        expect(matchesTracedDescription(`Edited ${stored}`, submitted)).toBe(false);
+      },
+    });
+  });
+});
+
+describe("compareJiraTraceSources", () => {
+  const footer = (...references: readonly string[]): string =>
+    `${START}\n${references.map((line) => `Requirement: x\n${line}`).join("\n\n")}\n${END}`;
+  const labels = (...values: readonly string[]): readonly string[] => [
+    "keiko-requirement",
+    ...values,
+  ];
+
+  it.each([
+    ["the same reference", footer("Reference: a:R1"), footer("Reference: a:R1"), "same"],
+    ["other documents", footer("Reference: a:R1"), footer("Reference: b:R1"), "different"],
+    [
+      "other criteria",
+      footer("Reference: a:R1\nAcceptance criterion: R1/AC1"),
+      footer("Reference: a:R1\nAcceptance criterion: R1/AC2"),
+      "different",
+    ],
+    [
+      "a shared part",
+      footer("Reference: a:R1", "Reference: a:R2"),
+      footer("Reference: a:R2"),
+      "overlapping",
+    ],
+    [
+      "a requirement and one criterion of it",
+      footer("Reference: a:R1"),
+      footer("Reference: a:R1\nAcceptance criterion: R1/AC1"),
+      "overlapping",
+    ],
+    [
+      "a requirement and one that only starts alike",
+      footer("Reference: a:R1"),
+      footer("Reference: a:R10\nAcceptance criterion: R10/AC1"),
+      "different",
+    ],
+    [
+      "one text in two documents",
+      footer("Reference: a:R1\nRequirement digest: 0a"),
+      footer("Reference: b:R1\nRequirement digest: 0a"),
+      "overlapping",
+    ],
+    [
+      "one criterion of a text in another document",
+      footer("Reference: a:R1\nRequirement digest: 0a"),
+      footer("Reference: b:R1\nAcceptance criterion: R1/AC1\nRequirement digest: 0a"),
+      "overlapping",
+    ],
+    [
+      "other criteria of one text",
+      footer("Reference: a:R1\nAcceptance criterion: R1/AC1\nRequirement digest: 0a"),
+      footer("Reference: a:R1\nAcceptance criterion: R1/AC2\nRequirement digest: 0a"),
+      "different",
+    ],
+    [
+      "a footer Jira stored with its own line ends",
+      footer("Reference: a:R1").replaceAll("\n", "\r\n"),
+      footer("Reference: a:R1"),
+      "same",
+    ],
+    ["a footer without references", footer("Source: x"), footer("Reference: a:R1"), "unknown"],
+  ])("reads %s from the footers", (_name, left, right, expected) => {
+    expect(compareJiraTraceSources(jiraTraceSource(left, []), jiraTraceSource(right, []))).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    [
+      labels("keiko-doc-a", "keiko-req-R1"),
+      labels("keiko-doc-a", "keiko-req-R1", "keiko-rev-1"),
+      "same",
+    ],
+    [labels("keiko-doc-a", "keiko-req-R1"), labels("keiko-doc-b", "keiko-req-R1"), "different"],
+    [labels("keiko-doc-a", "keiko-req-R1"), labels("keiko-doc-a", "keiko-req-R2"), "different"],
+    [
+      labels("keiko-doc-a", "keiko-req-R1", "keiko-rev-1"),
+      labels("keiko-doc-b", "keiko-req-R1", "keiko-rev-1"),
+      "overlapping",
+    ],
+    [
+      labels("keiko-doc-a", "keiko-req-R1"),
+      labels("keiko-doc-a", "keiko-req-R1", "keiko-req-R2"),
+      "overlapping",
+    ],
+    [
+      labels("keiko-doc-a", "keiko-req-R1", "keiko-ac-R1-AC1"),
+      labels("keiko-doc-a", "keiko-req-R1", "keiko-ac-R1-AC2"),
+      "different",
+    ],
+    [
+      labels("keiko-doc-a", "keiko-req-R1"),
+      labels("keiko-doc-a", "keiko-req-R1", "keiko-ac-R1-AC1"),
+      "overlapping",
+    ],
+    // A shared requirement stays shared, whatever criteria the others name.
+    [
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R1-AC1"),
+      labels("keiko-req-R3", "keiko-req-R2", "keiko-ac-R3-AC1"),
+      "overlapping",
+    ],
+    [
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R1-AC1"),
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R1-AC2"),
+      "overlapping",
+    ],
+    [
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R1-AC1"),
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R2-AC1"),
+      "overlapping",
+    ],
+    [
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R1-AC1"),
+      labels("keiko-req-R1", "keiko-req-R2", "keiko-ac-R1-AC1"),
+      "same",
+    ],
+    [
+      labels("keiko-req-R1", "keiko-ac-LOST-AC1"),
+      labels("keiko-req-R1", "keiko-ac-LOST-AC2"),
+      "overlapping",
+    ],
+    [labels(), labels("keiko-doc-a", "keiko-req-R1"), "unknown"],
+    ["malformed", labels("keiko-doc-a", "keiko-req-R1"), "unknown"],
+  ])("falls back to labels %j against %j", (left, right, expected) => {
+    expect(compareJiraTraceSources(jiraTraceSource(null, left), jiraTraceSource("x", right))).toBe(
+      expected,
+    );
+  });
+});
+
+describe("labels against footers", () => {
+  type Named = readonly [requirement: string, criterion: number];
+  /** Labels cannot say that a requirement is also meant as a whole beside its own criteria. */
+  const sayable = (named: readonly Named[]): readonly Named[] =>
+    named.filter(([id, ac]) => ac > 0 || !named.some(([other, one]) => other === id && one > 0));
+  const reference = ([id, ac]: Named): string => (ac === 0 ? id : `${id}/AC${String(ac)}`);
+  const footerOf = (named: readonly Named[]): string => {
+    const groups = named.map(([id, ac]) =>
+      ac === 0
+        ? `Reference: a:${id}`
+        : `Reference: a:${id}\nAcceptance criterion: ${reference([id, ac])}`,
+    );
+    return `${START}\n${groups.join("\n\n")}\n${END}`;
+  };
+  const labelsOf = (named: readonly Named[]): readonly string[] =>
+    named.flatMap(([id, ac]) => [
+      `keiko-req-${id}`,
+      ...(ac === 0 ? [] : [`keiko-ac-${reference([id, ac]).replace("/", "-")}`]),
+    ]);
+
+  it("say the same about two items (property)", async () => {
+    const named = arrayOf(
+      (random: Random): Named => [
+        random.pick(["R1", "R10", "R-1", "R/1"]),
+        random.pick([0, 0, 1, 2, 10, 12, 123]),
+      ],
+      1,
+      3,
+    );
+    const outcomes = new Set<string>();
+    await checkProperty<readonly [Named[], Named[]]>({
+      name: "jira labels compare as footers",
+      generate: (random) => [named(random), named(random)],
+      property: ([one, other]) => {
+        const [left, right] = [sayable(one), sayable(other)];
+        const byFooter = compareJiraTraceSources(
+          jiraTraceSource(footerOf(left), []),
+          jiraTraceSource(footerOf(right), []),
+        );
+        outcomes.add(byFooter);
+        expect(
+          compareJiraTraceSources(
+            jiraTraceSource(null, labelsOf(left)),
+            jiraTraceSource(null, labelsOf(right)),
+          ),
+        ).toBe(byFooter);
+      },
+    });
+    expect([...outcomes].sort()).toEqual(["different", "overlapping", "same"]);
+  });
+});
+
+describe("the source an item names before it is resolved", () => {
+  const issue = jiraTraceSource(
+    `${START}\nReference: 0123abcd:R/1\nAcceptance criterion: R/1/AC2\n${END}`,
+    [],
+  );
+
+  it.each([
+    [["R/1/AC2"], "same"],
+    [["0123abcd:R/1/AC2"], "same"],
+    [["R/1"], "overlapping"],
+    [["R/1/AC3"], "different"],
+    [["feedbeef:R/1/AC2"], "different"],
+    // One id without its document leaves the document unknown.
+    [["feedbeef:R/1/AC2", "R2"], "overlapping"],
+    [["R/1/AC2", "R2"], "overlapping"],
+    [["R2"], "different"],
+    [[], "unknown"],
+  ])("%j", (ids, expected) => {
+    expect(compareJiraTraceSources(declaredJiraTraceSource(ids), issue)).toBe(expected);
   });
 });
 

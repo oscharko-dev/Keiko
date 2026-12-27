@@ -1,3 +1,4 @@
+import { containsIssuerToken } from "./issuer-token-shapes.js";
 import {
   containsAbsolutePath,
   containsPseudoRoleMarker,
@@ -581,7 +582,7 @@ function addSecretRedactionTokens(summaryTokens: Set<string>, value: string): vo
     value,
     SECRET_TOKEN_DETECTION_PATTERN,
   );
-  if (/\b(?:api[_-]?key|password|secret|token)\b/iu.test(value)) {
+  if (/\b(?:api[_-]?key|password|secret|token)\b/iu.test(value) || containsIssuerToken(value)) {
     summaryTokens.add(REDACTED_SECRET_TOKEN);
   }
 }
@@ -615,6 +616,7 @@ export function hasDisallowedEvidenceContent(value: string): boolean {
     AUTHORIZATION_BEARER_DETECTION_PATTERN.test(value) ||
     KEY_VALUE_SECRET_DETECTION_PATTERN.test(value) ||
     SECRET_TOKEN_DETECTION_PATTERN.test(value) ||
+    containsIssuerToken(value) ||
     DIFF_PATTERN.test(value) ||
     COMMAND_LOG_PATTERN.test(value)
   );

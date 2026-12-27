@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  main,
   MIN_STRATIFIED_SITES,
+  parseFailurePathExemptions,
   SERVER_TOP_LEVEL_SITE_ID,
   SITE_PROBES,
-  main,
 } from "../check-error-observability.mjs";
 
 // FAILS BEFORE / PASSES AFTER (#2902 audit): before this widening the gate exercised and asserted
@@ -17,6 +18,27 @@ import {
 // echo, no-leak, UI-id honoured) is covered by running `node scripts/check-error-observability.mjs`
 // directly (see docs/qa/local-gates.md and the item's own verification instructions), not
 // re-driven here, so this suite stays fast and does not bind a loopback port.
+describe("check-error-observability gate — reviewed exemptions", () => {
+  const entry = { path: "packages/a/src/b.ts", owner: "close", reason: "Best effort." };
+
+  it("keys each reviewed reason by its file and function", () => {
+    expect([...parseFailurePathExemptions(JSON.stringify([entry]))]).toEqual([
+      ["packages/a/src/b.ts:close", "Best effort."],
+    ]);
+  });
+
+  it.each([
+    ["a duplicate", [entry, { ...entry, reason: "Another reason." }]],
+    ["a missing reason", [{ path: entry.path, owner: entry.owner }]],
+    ["an empty reason", [{ ...entry, reason: " " }]],
+    ["an unknown field", [{ ...entry, owners: ["*"] }]],
+  ])("refuses %s", (_name, entries) => {
+    expect(() => parseFailurePathExemptions(JSON.stringify(entries))).toThrow(
+      "invalid or duplicate entry packages/a/src/b.ts:close",
+    );
+  });
+});
+
 describe("check-error-observability gate — stratified site sample", () => {
   it(`exercises at least ${String(MIN_STRATIFIED_SITES)} distinct call sites, counted programmatically`, () => {
     const totalSites = SITE_PROBES.length + 1; // +1 for the HTTP-driven server.top-level-catch site

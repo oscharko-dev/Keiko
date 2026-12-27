@@ -429,6 +429,8 @@ const scriptedFinalAnswer = vi.hoisted(() => ({
   callInToollessRound: false,
   /** Runs once, just before the turn's final answer, e.g. to leave a marker an earlier leg stored. */
   beforeAnswer: undefined as (() => void) | undefined,
+  /** Cuts the nth final answer at the model's length limit (#4885); 0 cuts none. */
+  cutAnswer: 0,
 }));
 function finalAnswer(response: NormalizedResponse): NormalizedResponse {
   const before = scriptedFinalAnswer.beforeAnswer;
@@ -437,7 +439,10 @@ function finalAnswer(response: NormalizedResponse): NormalizedResponse {
   const content = scriptedFinalAnswer.next;
   scriptedFinalAnswer.next = scriptedFinalAnswer.after;
   scriptedFinalAnswer.after = undefined;
-  return content === undefined ? response : { ...response, content };
+  const cut = scriptedFinalAnswer.cutAnswer === 1;
+  if (scriptedFinalAnswer.cutAnswer > 0) scriptedFinalAnswer.cutAnswer -= 1;
+  const scripted = content === undefined ? response : { ...response, content };
+  return cut ? { ...scripted, finishReason: "length" } : scripted;
 }
 /** The round that carries a claimed-action correction offers no tool; a hostile model calls one anyway. */
 function answerWithoutCatalog(
@@ -2357,6 +2362,55 @@ describe.each([false, true])(
   },
 );
 
+/** One turn whose model claims a creation and is cut on the nth final answer. */
+async function sendCutClaim(
+  stream: boolean,
+  cutAnswer: number,
+  readFirst = cutAnswer > 1,
+): Promise<ReturnType<typeof fixture>> {
+  scriptedFinalAnswer.next = "I created the Epic REQ-1 for you.";
+  scriptedFinalAnswer.after = "Nothing was";
+  scriptedFinalAnswer.cutAnswer = cutAnswer;
+  try {
+    // Without a settled call the cut text is all the turn has; after one, its correction is cut.
+    const f = fixture(false, undefined, true, readFirst ? false : 0);
+    const send = stream ? handleSendDesktopChatStream : handleSendDesktopChat;
+    const pending = send(
+      sendContext(f, `cut-claim-${String(stream)}-${String(cutAnswer)}`),
+      f.deps,
+    );
+    void pending.catch(() => undefined);
+    if (readFirst) await awaitReadGrantedForWrite(f);
+    await pending;
+    return f;
+  } finally {
+    scriptedFinalAnswer.next = undefined;
+    scriptedFinalAnswer.after = undefined;
+    scriptedFinalAnswer.cutAnswer = 0;
+  }
+}
+
+describe.each([false, true])("a claim in a turn cut at the length limit (stream=%s)", (stream) => {
+  it.each([
+    // The cut answer itself claims: it is kept, marked, and gets no correction round.
+    ["answer", 1, false, 1, 0],
+    // The cut CORRECTION dispatched nothing: it is refused and the finished answer stands.
+    ["correction", 2, true, 0, 1],
+    ["correction of a turn without a call", 2, false, 0, 1],
+  ] as const)(
+    "marks the claim when the %s is cut",
+    async (_cut, nth, readFirst, records, corrections) => {
+      vi.mocked(recordChatToolTurnCorrected).mockClear();
+      const f = await sendCutClaim(stream, nth, readFirst);
+      const [user, assistant] = f.deps.store.listMessages(f.chatId);
+      expect(assistant?.content).toBe("I created the Epic REQ-1 for you.");
+      expect(user?.toolTranscript?.claimNotice).toBe("no-jira-create");
+      expect(user?.toolTranscript?.cutAnswers ?? []).toHaveLength(records);
+      expect(vi.mocked(recordChatToolTurnCorrected)).toHaveBeenCalledTimes(corrections);
+    },
+  );
+});
+
 // #4355 AC4: the marker describes the turn's FINAL answer. A marker an earlier leg of the same turn
 // stored never outlives a final answer that no longer claims the effect, the claim check reads the
 // text the first detection saw, and a marker that cannot be stored never changes the answer.
@@ -2762,6 +2816,54 @@ function assertObservedWrite(f: ReturnType<typeof fixture>): void {
 }
 
 describe("normal Chat write approval and durable outcome", () => {
+  it("says on the card that the same write was already sent after a lost answer (#4905)", async () => {
+    const f = fixture(true, undefined, false);
+    const approvalOfTurn = async (turn: string): Promise<ChatToolWriteApprovalView> => {
+      const pending = send(f, turn);
+      void pending.catch(() => undefined);
+      const approval = await vi.waitFor(
+        () => {
+          const users = f.deps.store.listMessages(f.chatId).filter((m) => m.role === "user");
+          const found = users.at(-1)?.toolTranscript?.exchanges[0]?.approval;
+          if (found?.state !== "pending") throw new Error("Missing pending approval");
+          return found;
+        },
+        { timeout: CONDITION_TIMEOUT_MS },
+      );
+      expect(await postWriteDecision(f, approval, "approve")).toBe(200);
+      await pending;
+      return approval;
+    };
+
+    expect(await approvalOfTurn("lost-answer-first")).not.toHaveProperty("sentBefore");
+    const [first] = f.deps.store.listMessages(f.chatId);
+    expect(first?.toolTranscript?.exchanges[0]?.mutationOutcome).toBe("unknown");
+    expect(await approvalOfTurn("lost-answer-again")).toMatchObject({ sentBefore: true });
+    expect(f.writes()).toBe(2);
+  }, 60_000);
+
+  it("asks a person before repeating an unconfirmed write where the mode sends without asking (#4905)", async () => {
+    const f = fixture(true, undefined, false, false, false, undefined, true);
+    await send(f, "autonomous-lost-first");
+    expect(f.writes()).toBe(1);
+    const pending = send(f, "autonomous-lost-again");
+    void pending.catch(() => undefined);
+    const approval = await vi.waitFor(
+      () => {
+        const users = f.deps.store.listMessages(f.chatId).filter((m) => m.role === "user");
+        const found = users.at(-1)?.toolTranscript?.exchanges[0]?.approval;
+        if (found?.state !== "pending") throw new Error("Missing pending approval");
+        return found;
+      },
+      { timeout: CONDITION_TIMEOUT_MS },
+    );
+    expect(approval).toMatchObject({ sentBefore: true });
+    expect(f.writes()).toBe(1);
+    expect(await postWriteDecision(f, approval, "reject")).toBe(200);
+    await pending;
+    expect(f.writes()).toBe(1);
+  }, 60_000);
+
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);
     const pending = send(f, "claim-exact-preview");
@@ -2972,6 +3074,23 @@ describe("a staged backlog draft of any size is approved once (#4178)", () => {
     holder.reference = staged(f, size);
     return { f, reference: holder.reference };
   }
+
+  it("keeps a staged draft when the token is renewed on the same Jira connection (#4905)", () => {
+    const { f, reference } = stagedFixture({ epics: 1, stories: 2 });
+    const before = connectionOfFixture(f);
+    const custody = f.deps.atlassianConnectorCredentials?.custody;
+    if (custody === undefined) throw new Error("Missing credential owner");
+    vi.mocked(custody.list).mockImplementation(() => [metadata(f.deps, { generation: 2 })]);
+    f.deps.store.updateChat(
+      f.chatId,
+      { jiraPodId: POD },
+      { verifiedJiraPod: { podId: POD, authenticationGeneration: 2 } },
+    );
+    expect(connectionOfFixture(f)).toBe(before);
+    expect(f.deps.connectorDraftStore?.peek(String(reference.draftId), f.chatId)?.fingerprint).toBe(
+      before,
+    );
+  });
 
   it("creates all 1,200 items behind one approval, past any count the old bounds allowed", async () => {
     const { f } = stagedFixture(LARGE);
@@ -3654,6 +3773,300 @@ describe("bounded Jira approval continuation across a page reload", () => {
       await stream.outcome;
     }
   });
+
+  // The labels production gives a launcher session and a renewed browser session differ.
+  const reopenedBrowser = (principalLabel = "Remembered browser"): void => {
+    vi.spyOn(appSessionAuthority, "resolveAppSessionReadAuthority").mockReturnValue({
+      ...stoppedSession("sess_999999999999999999999999"),
+      principalLabel,
+    });
+  };
+  async function detachedApproval(
+    f: ReturnType<typeof fixture>,
+    stream: ReturnType<typeof leasedStream>,
+  ): ReturnType<typeof pendingWriteApproval> {
+    const approval = await pendingWriteApproval(f);
+    expect(
+      handleGetChatWriteApproval(context({}, { approvalId: approval.approvalId }), f.deps).status,
+    ).toBe(200);
+    stream.response.res.destroy();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return approval;
+  }
+  async function endStreams(
+    f: ReturnType<typeof fixture>,
+    stream: ReturnType<typeof leasedStream>,
+  ): Promise<void> {
+    for (const entry of continuations.get(f.deps.store)?.values() ?? []) entry.controller.abort();
+    stream.response.res.destroy();
+    await stream.outcome;
+  }
+
+  it("lets a newly connected browser approve the action the closed one left waiting, once", async () => {
+    const f = fixture(true);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const stream = leasedStream(f, "leased-browser-restart");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      expect(
+        handleGetChatWriteApproval(context({}, { approvalId: approval.approvalId }), f.deps).status,
+      ).toBe(200);
+      expect(await postWriteDecision(f, approval, "approve")).toBe(200);
+      await stream.outcome;
+      expect(f.writes()).toBe(1);
+      expect(f.deps.store.listMessages(f.chatId)[0]?.turnState).toBe("completed");
+      expect(await postWriteDecision(f, approval, "approve")).toBe(409);
+      expect(f.writes()).toBe(1);
+      expect(
+        sink.events
+          .filter((value) => value.op === "chat.approval-continuation.state")
+          .map((value) => value.extra?.phase),
+      ).toEqual(["registered", "detached", "resumed", "released"]);
+      const decided = sink.events.filter(
+        (value) =>
+          value.op === "chat.tool-authority.operation" && value.extra?.sessionDigest !== undefined,
+      );
+      expect(decided.map((value) => value.extra?.sessionDigest)).toEqual([
+        sha256Hex("sess_999999999999999999999999"),
+      ]);
+      expect(JSON.stringify(sink.events)).not.toMatch(/sess_/u);
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("lets a newly connected browser stop the turn the closed one left waiting", async () => {
+    const f = fixture(true);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const stream = leasedStream(f, "leased-browser-restart-stop");
+    try {
+      await detachedApproval(f, stream);
+      const message = f.deps.store.listMessages(f.chatId)[0];
+      reopenedBrowser();
+      const stopped = await handleCancelDesktopChat(
+        context({ chatId: f.chatId, canonicalTurnRef: message?.canonicalTurnRef }),
+        f.deps,
+      );
+      expect(stopped).toMatchObject({ status: 200, body: { cancelled: true } });
+      await stream.outcome;
+      await vi.waitFor(() => {
+        expectCancelledConsent(f, "cancelled");
+      });
+      expect(f.writes()).toBe(0);
+      for (const phase of ["resumed", "stop-matched"]) {
+        const recorded = sink.events.filter((value) => value.extra?.phase === phase);
+        expect(recorded.map((value) => value.extra?.sessionDigest)).toEqual([
+          sha256Hex("sess_999999999999999999999999"),
+        ]);
+      }
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it.each(["approve", "reject"] as const)(
+    "lets no second session see or %s the review while the starting connection is open",
+    async (decision) => {
+      const f = fixture(true);
+      const stream = leasedStream(f, `leased-connected-${decision}`);
+      try {
+        const approval = await pendingWriteApproval(f);
+        reopenedBrowser();
+        const params = { approvalId: approval.approvalId };
+        expect(handleGetChatWriteApproval(context({}, params), f.deps).status).toBe(404);
+        expect(await postWriteDecision(f, approval, decision)).toBe(404);
+        expect(consentState(f)).toBe("pending");
+        expect(f.writes()).toBe(0);
+      } finally {
+        await endStreams(f, stream);
+      }
+    },
+  );
+
+  it("does not write once the session that took over and approved is revoked", async () => {
+    const f = fixture(true);
+    const stream = leasedStream(f, "leased-decider-revoked");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      const revoked = new Set<string>();
+      const channel = f.deps.codingAppSessionChannel;
+      if (channel === undefined) throw new Error("Missing session channel");
+      const released = vi.fn();
+      const protectedFromIdle = vi.fn(() => released);
+      Object.assign(channel, {
+        isSessionLive: (sessionId: string): boolean => !revoked.has(sessionId),
+        beginOperation: protectedFromIdle,
+      });
+      expect(await postWriteDecision(f, approval, "approve")).toBe(200);
+      // The deciding session cannot idle out while the turn it took over still runs.
+      expect(protectedFromIdle).toHaveBeenCalledOnce();
+      revoked.add("sess_999999999999999999999999");
+      await stream.outcome;
+      expect(f.writes()).toBe(0);
+      expect(released).toHaveBeenCalled();
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("ends the deciding session's idle protection once the turn it took over completes", async () => {
+    const f = fixture(true);
+    const stream = leasedStream(f, "leased-decider-completed");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      const channel = f.deps.codingAppSessionChannel;
+      if (channel === undefined) throw new Error("Missing session channel");
+      const released = vi.fn();
+      Object.assign(channel, { beginOperation: () => released });
+      expect(await postWriteDecision(f, approval, "approve")).toBe(200);
+      await stream.outcome;
+      await vi.waitFor(() => {
+        expect(released).toHaveBeenCalledOnce();
+      });
+      expect(f.writes()).toBe(1);
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("records no take-over for a second session that stops an already stopped turn", async () => {
+    const f = fixture(true);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const stream = leasedStream(f, "leased-stopped-twice");
+    try {
+      await detachedApproval(f, stream);
+      const identity = {
+        chatId: f.chatId,
+        canonicalTurnRef: f.deps.store.listMessages(f.chatId)[0]?.canonicalTurnRef,
+      };
+      reopenedBrowser();
+      // The turn ends while the second session's Stop is being admitted; its entry is still held.
+      const returning = appSessionAuthority.resolveAppSessionReadAuthority(f.deps, context({}).req);
+      vi.spyOn(appSessionAuthority, "resolveAppSessionReadAuthority").mockImplementation(() => {
+        for (const entry of continuations.get(f.deps.store)?.values() ?? [])
+          entry.controller.abort();
+        return returning;
+      });
+      const second = await handleCancelDesktopChat(context(identity), f.deps);
+      expect(second).toMatchObject({ status: 200, body: { cancelled: false } });
+      expect(sink.events.filter((value) => value.extra?.phase === "resumed")).toEqual([]);
+      await stream.outcome;
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("names the admitted caller as the maker, without resolving the session a second time", async () => {
+    const f = fixture(true);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const stream = leasedStream(f, "leased-admitted-maker");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      const returning = appSessionAuthority.resolveAppSessionReadAuthority(f.deps, context({}).req);
+      vi.spyOn(appSessionAuthority, "resolveAppSessionReadAuthority")
+        .mockReturnValueOnce(returning)
+        .mockReturnValue(undefined);
+      await postWriteDecision(f, approval, "approve");
+      expect(
+        sink.events.filter(
+          (value) =>
+            value.op === "chat.tool-authority.operation" &&
+            value.extra?.sessionDigest !== undefined,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("stores one decision when the returning session answers twice at once", async () => {
+    const f = fixture(true);
+    const stream = leasedStream(f, "leased-two-answers");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      const answers = await Promise.all([
+        postWriteDecision(f, approval, "approve"),
+        postWriteDecision(f, approval, "reject"),
+      ]);
+      expect([...answers].sort()).toEqual([200, 409]);
+      await stream.outcome;
+      expect(f.writes()).toBe(answers[0] === 200 ? 1 : 0);
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("refuses the returning session an action other than the one shown", async () => {
+    const f = fixture(true);
+    const stream = leasedStream(f, "leased-other-action");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      const other = { ...approval, actionDigest: "0".repeat(64) };
+      expect(await postWriteDecision(f, other, "approve")).toBe(409);
+      expect(consentState(f)).toBe("pending");
+      expect(f.writes()).toBe(0);
+    } finally {
+      await endStreams(f, stream);
+    }
+  });
+
+  it("holds the deciding session's idle protection under the turn's own abort signal", async () => {
+    let finishWrite = (): void => undefined;
+    const write = new Promise<void>((resolve) => {
+      finishWrite = resolve;
+    });
+    const f = fixture(true, write);
+    const stream = leasedStream(f, "leased-decider-signal");
+    try {
+      const approval = await detachedApproval(f, stream);
+      reopenedBrowser();
+      const channel = f.deps.codingAppSessionChannel;
+      if (channel === undefined) throw new Error("Missing session channel");
+      const released = vi.fn();
+      Object.assign(channel, { beginOperation: () => released });
+      expect(await postWriteDecision(f, approval, "approve")).toBe(200);
+      expect(released).not.toHaveBeenCalled();
+      // Ending the turn ends the protection at once, while the write is still held.
+      for (const entry of continuations.get(f.deps.store)?.values() ?? []) entry.controller.abort();
+      expect(released).toHaveBeenCalledOnce();
+    } finally {
+      finishWrite();
+      await endStreams(f, stream);
+    }
+  });
+
+  it.each(["revoked-original", "unpaired"] as const)(
+    "refuses a second session that may not take over: %s",
+    async (reason) => {
+      const f = fixture(true);
+      const stream = leasedStream(f, `leased-no-takeover-${reason}`);
+      try {
+        const approval = await detachedApproval(f, stream);
+        if (reason === "unpaired")
+          vi.spyOn(appSessionAuthority, "resolveAppSessionReadAuthority").mockReturnValue(
+            undefined,
+          );
+        else {
+          reopenedBrowser();
+          stream.setSessionLive(false);
+        }
+        expect(await postWriteDecision(f, approval, "approve")).toBe(404);
+        expect(f.writes()).toBe(0);
+      } finally {
+        await endStreams(f, stream);
+      }
+    },
+  );
 
   it("refuses resumption after the original app session was revoked", async () => {
     const f = fixture(true);
@@ -5235,14 +5648,14 @@ it.each([false, true])(
     expect(f.requests()).toBe(1);
     const [user, assistant] = f.deps.store.listMessages(f.chatId);
     expect(user?.toolTranscript?.turnEnd).toMatchObject({
-      reason: "model-failure",
+      reason: "output-exhausted",
       readCount: 1,
       answer: chatTurnEndAnswerFingerprint(assistant?.content ?? ""),
     });
     expect(assistant?.content).toContain("Reads completed: 1.");
     expect(assistant?.content).not.toContain("Incomplete synthesis");
     expect(vi.mocked(recordChatToolTurnEnded).mock.calls.map(([, input]) => input.reason)).toEqual([
-      "model-failure",
+      "output-exhausted",
     ]);
     if (stream) expect(response.body()).toContain("event: done");
     else expect(result).toMatchObject({ status: 200 });
@@ -5776,6 +6189,7 @@ describe("a clean draft batch is offered for approval by the turn itself (#4173)
         deployment: "data-center",
         baseUrl: credential.baseUrl,
         identity: `${credential.authRef}:${String(credential.generation)}`,
+        draftIdentity: credential.authRef,
         http: credentials.httpBodyPortFactory(credential, context.correlationId, {
           beforeDispatch: () => context.beforeEffect(),
         }),

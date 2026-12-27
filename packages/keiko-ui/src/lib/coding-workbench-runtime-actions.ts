@@ -81,7 +81,7 @@ export type CodingWorkbenchRunContextSelection = Pick<
 >;
 
 /** The public action surface: the run's mutations plus the profile, source and preference controls. */
-export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
+export interface CodingWorkbenchRuntimeActions extends Omit<RuntimeMutationActions, "leaveStart"> {
   readonly setRequestedMode: (mode: CodingWorkbenchMode) => void;
   readonly setAgent: (agent: CodingWorkbenchAgent) => void;
   readonly setRuntimePreference: (preference: CodingWorkbenchRuntimePreference) => void;
@@ -98,7 +98,8 @@ export interface CodingWorkbenchRuntimeActions extends RuntimeMutationActions {
   /**
    * Ends the alert of a refused or failed action that belongs to the task the person leaves (New
    * task, another task or repository): the next task starts without it (U-42). It never touches a
-   * pending action or a live failure of the run.
+   * live failure of the run, and of the pending actions only a start the server holds for the
+   * person's answer about the Windows sandbox: that one is given up.
    */
   readonly dismissRefusal: () => void;
   readonly refreshProfile: () => Promise<void>;
@@ -292,9 +293,9 @@ function createCodingWorkbenchRuntimeActions({
     sourceSequence,
   } = resources;
   const {
-    acknowledgeRecovery,
     cancelStart,
     decideApproval,
+    leaveStart,
     pause,
     resume,
     inboxAction,
@@ -321,7 +322,10 @@ function createCodingWorkbenchRuntimeActions({
       // The same model picked again changes nothing, so a Start that waits on it keeps waiting and
       // the explicit check is asked for only when no Start already runs it.
       if (modelId !== null && stateRef.current.selectedModelId === modelId) {
-        if (intent.current.startWait === null) void refreshSource(false, undefined, true);
+        if (intent.current.startWait === null && stateRef.current.checkingToolsFor !== modelId) {
+          dispatch({ kind: "tool-check-started", modelId });
+          void refreshSource(false, undefined, true);
+        }
         return;
       }
       // Another model ends the wait of a Start that was checking the old one.
@@ -339,6 +343,8 @@ function createCodingWorkbenchRuntimeActions({
     },
     setReasoningEffort: (effort) => dispatch({ kind: "select-reasoning-effort", effort }),
     dismissRefusal: (): void => {
+      // The question about the Windows sandbox leaves with its task.
+      leaveStart();
       dispatch({ kind: "refusal-dismissed" });
       dispatch({ kind: "pending-start-left" });
     },
@@ -359,7 +365,6 @@ function createCodingWorkbenchRuntimeActions({
     stop,
     takeover,
     retry,
-    acknowledgeRecovery,
     pause,
     resume,
     submitFollowUp,
@@ -384,9 +389,9 @@ export function useCodingWorkbenchRuntimeActions(
     sourceSequence,
   } = resources;
   const {
-    acknowledgeRecovery,
     cancelStart,
     decideApproval,
+    leaveStart,
     pause,
     resume,
     inboxAction,
@@ -415,9 +420,9 @@ export function useCodingWorkbenchRuntimeActions(
           sourceSequence,
         },
         mutations: {
-          acknowledgeRecovery,
           cancelStart,
           decideApproval,
+          leaveStart,
           pause,
           resume,
           retry,
@@ -431,12 +436,12 @@ export function useCodingWorkbenchRuntimeActions(
         },
       }),
     [
-      acknowledgeRecovery,
       cancelStart,
       decideApproval,
       dispatch,
       inboxAction,
       intent,
+      leaveStart,
       pause,
       prepareCodexSetup,
       profileSequence,

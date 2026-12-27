@@ -40,6 +40,11 @@ function server(id: string, username: string, password: string): string {
 
 const NO_ENV = {};
 
+// An unusable login keeps its repository, without any credential, so the relay can say why.
+function logins(resolved: ReturnType<typeof resolveMavenRepositories>): readonly unknown[] {
+  return resolved.repositories.map((entry) => entry.credential ?? entry.unusable);
+}
+
 describe("resolveMavenRepositories environment boundary (B2)", () => {
   it("never interpolates a repository URL: its host is where the credential goes", () => {
     for (const url of ["${env.REPO_URL}", "https://${env.REPO_HOST}/m/", "${REPO_URL}"]) {
@@ -60,7 +65,7 @@ describe("resolveMavenRepositories environment boundary (B2)", () => {
         undefined,
         { [name]: "gateway-key-0123456789" },
       );
-      expect(resolved.repositories, name).toEqual([]);
+      expect(logins(resolved), name).toEqual(["env-unavailable"]);
       expect(resolved.refusals, name).toEqual({ "env-unavailable": 1 });
     }
   });
@@ -128,7 +133,7 @@ describe("resolveMavenRepositories", () => {
       undefined,
       NO_ENV,
     );
-    expect(missing.repositories).toEqual([]);
+    expect(logins(missing)).toEqual(["env-unavailable"]);
     expect(missing.refusals).toEqual({ "env-unavailable": 1 });
     const other = resolveMavenRepositories(
       settings(mirror() + server("internal", "u", "${user.home}/secret")),
@@ -176,7 +181,7 @@ describe("resolveMavenRepositories", () => {
       SECURITY_XML,
       NO_ENV,
     );
-    expect(resolved.repositories).toEqual([]);
+    expect(logins(resolved)).toEqual(["credential-too-short"]);
     expect(resolved.refusals).toEqual({ "credential-too-short": 1 });
   });
 

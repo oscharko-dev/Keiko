@@ -7,6 +7,12 @@
  * call's ticket in the same step, so a release that lands between the hand-over and the waiting
  * call's continuation gives the place back instead of leaking it.
  */
+// A moved deadline stays equally far while its run is paused: never re-arm in a tight loop.
+const REARM_FLOOR_MS = 50;
+export function rearmDelay(remainingMs: number, armedMs: number): number {
+  return remainingMs < armedMs ? remainingMs : Math.max(REARM_FLOOR_MS, remainingMs);
+}
+
 export interface PlaceTicket {
   /** Whether this call holds a place of the pool now. */
   held: boolean;
@@ -46,7 +52,7 @@ export class PausePlacePool {
   public wait(
     ticket: PlaceTicket,
     signal: AbortSignal,
-    endsInMs: number,
+    endsInMs: () => number,
     outcome: { readonly unbounded: () => boolean; readonly retired: () => boolean },
   ): Promise<void> {
     if (ticket.released || ticket.held || signal.aborted) return Promise.resolve();
@@ -64,8 +70,16 @@ export class PausePlacePool {
         },
       };
       // A call that leaves, or outlives its run, gives up its turn without a place.
-      wait.timer = setTimeout(queued.settle, Math.max(0, endsInMs));
-      wait.timer.unref();
+      // Read again when it fires: a pause moves the run's end.
+      const arm = (delayMs: number): void => {
+        wait.timer = setTimeout(() => {
+          const remainingMs = endsInMs();
+          if (remainingMs > 0) arm(rearmDelay(remainingMs, delayMs));
+          else queued.settle();
+        }, delayMs);
+        wait.timer.unref();
+      };
+      arm(Math.max(0, endsInMs()));
       ticket.waiting = queued;
       signal.addEventListener("abort", queued.settle, { once: true });
       this.#queue.push(queued);

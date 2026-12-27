@@ -10,8 +10,18 @@ import type {
   JiraReportRequirementCoverage,
   JiraReportRow,
 } from "./jira-report-types.js";
+import type { JiraReportSprintFigures } from "./jira-report-sprints.js";
 import { jiraReportDataText, jiraReportWikiPlainText } from "./jira-report-data-text.js";
-import { jiraReportEstimateSummary } from "./jira-report-figures.js";
+import {
+  jiraReportDayLines,
+  jiraReportEstimateSummary,
+  jiraReportHours,
+  jiraReportPersonDays,
+  jiraReportSprintLines,
+  jiraReportSprintNotes,
+  jiraReportTimeLines,
+  jiraReportUnit,
+} from "./jira-report-figures.js";
 
 /** Columns of the CSV export. A parser needs nothing but this list and RFC 4180. */
 export const JIRA_REPORT_CSV_COLUMNS = [
@@ -32,6 +42,11 @@ export const JIRA_REPORT_CSV_COLUMNS = [
   "items",
   "itemsDone",
   "summary",
+  "assignee",
+  "estimateHours",
+  "estimatePersonDays",
+  "remainingHours",
+  "spentHours",
 ] as const;
 
 /** The index of the `summary` column, where an uncovered derived requirement states its name. */
@@ -46,10 +61,33 @@ export function csvCell(value: string | number | boolean | undefined): string {
   const safe = FORMULA_START.test(raw) && typeof value === "string" ? `'${raw}` : raw;
   return /[",\r\n]/u.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
+/** Every record has every column; a row kind that has no value for one leaves it empty. */
 function csvRow(cells: readonly (string | number | boolean | undefined)[]): string {
-  return cells.map(csvCell).join(",");
+  return JIRA_REPORT_CSV_COLUMNS.map((_column, index) => csvCell(cells[index])).join(",");
 }
-function issueRow(row: JiraReportRow): string {
+/** An estimate kept in seconds, also as the hours and person days a person reads. */
+function estimateColumns(
+  report: JiraReport,
+  seconds: number | undefined,
+): readonly (number | undefined)[] {
+  if (seconds === undefined || report.scope.estimateUnit !== "seconds") return [];
+  const perDay = report.scope.workingHoursPerDay;
+  return [
+    jiraReportHours(seconds),
+    perDay === undefined ? undefined : jiraReportPersonDays(seconds, perDay),
+  ];
+}
+/** Both estimate columns, empty or not, so that what follows stays in its place. */
+function padded(columns: readonly (number | undefined)[]): readonly (number | undefined)[] {
+  return [columns[0], columns[1]];
+}
+/** Jira's remaining estimate and logged time of one issue, in hours; empty where not stated. */
+function timeColumns(issue: JiraReportRow["issue"]): readonly (number | undefined)[] {
+  const hours = (seconds: number | undefined): number | undefined =>
+    seconds === undefined ? undefined : jiraReportHours(seconds);
+  return [hours(issue.remaining), hours(issue.spent)];
+}
+function issueRow(report: JiraReport, row: JiraReportRow): string {
   const { issue } = row;
   return csvRow([
     "issue",
@@ -73,6 +111,9 @@ function issueRow(row: JiraReportRow): string {
     undefined,
     undefined,
     issue.summary,
+    issue.assignee?.name,
+    ...padded(estimateColumns(report, issue.estimate)),
+    ...timeColumns(issue),
   ]);
 }
 function coveredRow(item: JiraReportRequirementCoverage, kind: string): string {
@@ -135,7 +176,51 @@ function unitsText(report: JiraReport): string {
     estimateUnit === "seconds"
       ? "estimateUnit=seconds"
       : `estimateUnit=custom-field:${estimateFieldId ?? ""}`;
-  return `${unit};asOf=${asOf} ${timeZone}`;
+  return `${unit};asOf=${asOf} ${timeZone}${dayText(report.scope)}`;
+}
+/** How long the person day behind the figures is, or why there is none. */
+function dayText(scope: JiraReport["scope"]): string {
+  if (scope.workingHoursPerDay !== undefined)
+    return `;hoursPerDay=${String(scope.workingHoursPerDay)}`;
+  return scope.workingHoursUnread === true ? ";hoursPerDay=unread" : ";hoursPerDay=not-stated";
+}
+/** A sprint is a row of its own kind: its tickets and those done are the item columns. */
+function sprintRow(report: JiraReport, sprint: JiraReportSprintFigures): string {
+  const estimated = report.progress.project.estimate !== null;
+  const unit = jiraReportUnit(report);
+  const estimates = estimated
+    ? `; committed estimate ${String(unit.of(sprint.committedEstimate))} ${unit.name}; without estimate ${String(sprint.unestimated)}`
+    : "";
+  return csvRow([
+    "sprint",
+    sprint.name,
+    undefined,
+    sprint.state,
+    ...Array.from({ length: 4 }, () => undefined),
+    estimated ? sprint.completedEstimate : undefined,
+    undefined,
+    sprint.end,
+    ...Array.from({ length: 3 }, () => undefined),
+    sprint.completed + sprint.notCompleted,
+    sprint.completed,
+    `start ${sprint.start}; committed ${String(sprint.committed)}; added ${String(sprint.added)}; reopened ${String(sprint.reopened)}${estimates}`,
+    undefined,
+    ...(estimated ? estimateColumns(report, sprint.completedEstimate) : []),
+  ]);
+}
+function sprintRows(report: JiraReport): readonly string[] {
+  const { sprints } = report;
+  if (sprints === undefined) return [];
+  const note = (text: string): string =>
+    csvRow([
+      "sprint-note",
+      ...Array.from({ length: CSV_SUMMARY_COLUMN - 1 }, () => undefined),
+      text,
+    ]);
+  return [
+    ...sprints.sprints.map((sprint) => sprintRow(report, sprint)),
+    ...jiraReportSprintNotes(report).map(note),
+  ];
 }
 function csvOf(report: JiraReport): string {
   const scope = report.scope.projectKey ?? report.scope.jql;
@@ -163,8 +248,9 @@ function csvOf(report: JiraReport): string {
   return `${BYTE_ORDER_MARK}${[
     csvRow(JIRA_REPORT_CSV_COLUMNS),
     summaryRow,
-    ...report.rows.map(issueRow),
+    ...report.rows.map((row) => issueRow(report, row)),
     ...requirementRows(report),
+    ...sprintRows(report),
   ].join("\r\n")}\r\n`;
 }
 
@@ -204,12 +290,37 @@ const PROGRESS_HEADER = ["", "Issues", "To do", "In progress", "Done", "No categ
 /** A field name in the Markdown export: neutralised, quoted and escaped like every Jira text there. */
 const markdownLabel = (name: string): string => `"${markdownText(jiraReportDataText(name))}"`;
 
+function assigneeTable(report: JiraReport): string {
+  const unit = jiraReportUnit(report);
+  const estimated = report.progress.project.estimate !== null;
+  return table(
+    [
+      "Assignee",
+      "Open issues",
+      ...(estimated ? [`Estimate ${unit.name}`] : []),
+      "Remaining hours",
+      "Without remaining",
+      ...(estimated ? ["Without estimate"] : []),
+    ],
+    report.progress.byAssignee.map((item) => [
+      item.name === "" ? "(unassigned)" : item.name,
+      item.open,
+      ...(estimated ? [unit.of(item.estimate)] : []),
+      item.remaining === undefined ? "not stated" : jiraReportHours(item.remaining),
+      item.withoutRemaining,
+      ...(estimated ? [item.unestimated] : []),
+    ]),
+  );
+}
 function progressSection(report: JiraReport): string {
   const { project, byType, unassigned, overdue } = report.progress;
   return [
     "## Progress\n",
     table(PROGRESS_HEADER, [progressRow("Project", project)]),
     `${jiraReportEstimateSummary(report, markdownLabel)}.\n`,
+    ...[...jiraReportTimeLines(report), ...jiraReportDayLines(report)].map(
+      (text) => `${markdownText(text)}\n`,
+    ),
     `Open issues without an assignee: ${String(unassigned)}. Open issues past their due date on ${report.scope.asOf} (${report.scope.timeZone}): ${String(overdue)}.\n`,
     "### By issue type and status\n",
     table(
@@ -226,10 +337,21 @@ function progressSection(report: JiraReport): string {
       ["Type", "Issues", "Done"],
       byType.map((item) => [item.typeName, item.total, item.done]),
     ),
+    "### Open work per assignee\n",
+    assigneeTable(report),
   ].join("\n");
 }
-function epicRow(epic: JiraReportContainer): readonly (string | number)[] {
-  return [...progressRow(epic.key, epic.members), epic.linked.total, epic.summary];
+function epicRow(report: JiraReport, epic: JiraReportContainer): readonly (string | number)[] {
+  const unit = jiraReportUnit(report);
+  const { estimate } = epic.members;
+  return [
+    ...progressRow(epic.key, epic.members),
+    ...(estimate === null
+      ? ["unavailable", "unavailable", "unavailable"]
+      : [unit.of(estimate.total), unit.of(estimate.remaining), estimate.unestimated]),
+    epic.linked.total,
+    epic.summary,
+  ];
 }
 function epicsSection(report: JiraReport): string {
   return [
@@ -237,12 +359,20 @@ function epicsSection(report: JiraReport): string {
     table(
       [
         ...PROGRESS_HEADER.map((item, index) => (index === 0 ? "Container" : item)),
+        `Estimate ${jiraReportUnit(report).name}`,
+        "Open estimate",
+        "Without estimate",
         "Linked",
         "Summary",
       ],
-      report.epics.map(epicRow),
+      report.epics.map((epic) => epicRow(report, epic)),
     ),
   ].join("\n");
+}
+function sprintsSection(report: JiraReport): string {
+  const lines = jiraReportSprintLines(report);
+  if (lines.length === 0) return "";
+  return ["## Sprint history\n", ...lines.map((text) => `${markdownText(text)}\n`)].join("\n");
 }
 function complianceSection(report: JiraReport): string {
   const { compliance } = report;
@@ -262,6 +392,10 @@ function complianceSection(report: JiraReport): string {
     table(
       ["Rule", "Issues"],
       compliance.byRule.map((item) => [item.ruleId, item.count]),
+    ),
+    table(
+      ["Rule", "Section or field", "Open issues", "All issues"],
+      compliance.byDetail.map((item) => [item.ruleId, item.subject, item.open, item.total]),
     ),
     "### Deviations per issue\n",
     table(
@@ -360,6 +494,7 @@ function markdownOf(report: JiraReport): string {
     `Report digest: ${report.digest}. Generated ${report.generatedAt}. Every number is computed from the Jira data read, not by a model.\n`,
     progressSection(report),
     epicsSection(report),
+    sprintsSection(report),
     complianceSection(report),
     coverageSection(report),
   ].join("\n");

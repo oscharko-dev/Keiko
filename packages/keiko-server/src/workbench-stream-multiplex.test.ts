@@ -12,10 +12,10 @@ import { bindDepsRoot } from "./request-deps-root.js";
 import { STREAMING } from "./route-outcome.js";
 import {
   handleWorkbenchStreamMultiplex,
-  MultiplexedStreamResponse,
   parseWorkbenchStreamRequests,
   WORKBENCH_STREAM_MULTIPLEX_PATH,
 } from "./workbench-stream-multiplex.js";
+import { MultiplexedStreamResponse } from "./multiplexed-stream-response.js";
 
 /** The page's connection: it buffers every frame above its mark until it is told to drain. */
 class PageConnection extends EventEmitter {

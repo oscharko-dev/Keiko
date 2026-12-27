@@ -42,6 +42,9 @@ function chatModel(id: string): Record<string, unknown> {
   };
 }
 
+// A narrow composer hides the model's name, so the picker's accessible name carries it (#4883).
+const MODEL_PICKER_NAME = /^(Models$|Chat model: )/u;
+
 async function mockModelList(
   page: Page,
   modelIds: readonly string[] = [
@@ -84,7 +87,7 @@ async function openChatModelDropdown(page: Page): Promise<void> {
   const chatWindow = page.getByRole("region", { name: /Chat/u }).first();
   await expect(chatWindow).toBeVisible();
 
-  const modelPicker = chatWindow.getByRole("combobox", { name: "Models" });
+  const modelPicker = chatWindow.getByRole("combobox", { name: MODEL_PICKER_NAME });
   await expect(modelPicker).toBeVisible();
   await modelPicker.click();
 }
@@ -203,7 +206,7 @@ test("fresh chats remain distinct and reopening a model picker refetches its cat
 
     const chatWindows = page.getByRole("region", { name: /Chat/u });
     await expect(chatWindows).toHaveCount(2);
-    const modelPicker = chatWindows.last().getByRole("combobox", { name: "Models" });
+    const modelPicker = chatWindows.last().getByRole("combobox", { name: MODEL_PICKER_NAME });
 
     const requestsBeforeFirstOpen = modelRequestCount;
     await modelPicker.click();

@@ -106,6 +106,10 @@ describe("gateway lab instruments", () => {
       "coding-run-npm",
       "coding-run-pip",
       "coding-run-uv",
+      "coding-run-gradle",
+      "coding-run-maven-wrapper",
+      "coding-run-maven-unusable-login",
+      "coding-run-gradle-unusable-login",
     ]);
   });
 

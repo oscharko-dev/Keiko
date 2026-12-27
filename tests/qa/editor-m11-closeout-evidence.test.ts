@@ -313,7 +313,7 @@ describe("editor M11 quality closeout evidence (#2533)", () => {
     const docs = closeoutDocs();
     expect(docs).not.toContain("Artifact retention is CI-owned.");
     expect(docs).toContain("Successful closeout attachments are ephemeral");
-    expect(docs).toContain("not uploaded by the required UI lane");
+    expect(docs).toContain("not uploaded by the required `ui journeys` lane");
   });
 
   it("preserves the historical delivery nonconformance instead of retroactively greening it", () => {

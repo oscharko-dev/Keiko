@@ -14,6 +14,7 @@ import {
   useSetLocale,
   useTranslate,
 } from "./i18n";
+import { serverApiError } from "./api-shared-primitives";
 import { ATTACHMENT_CLEANUP_DEFERRED_ERROR } from "./chat-session-error";
 import {
   presentChatSessionError,
@@ -140,7 +141,6 @@ describe("translate", () => {
     await loadOptionalWidgetMessages("de");
 
     expect(translateOptionalWidget("de", "commandPalette.title")).toBe("Befehle");
-    expect(translateOptionalWidget("de", "browserWidget.action.open")).toBe("Sitzung öffnen");
     expect(translateOptionalWidget("de", "grounded.manual.checkSource")).toBe("Quelle prüfen");
     expect(translateOptionalWidget("de", "gitDelivery.state.ready-to-execute")).toBe(
       "Bereit zur Ausführung",
@@ -160,14 +160,6 @@ describe("translate", () => {
     expect(translateOptionalWidget("de", "promptEnhancer.action.enhance")).toBe(
       "Prompt verbessern",
     );
-    expect(
-      translateOptionalWidget("de", "terminalWidget.result.finished", {
-        code: 0,
-        duration: 12,
-        truncated: "",
-        timedOut: "",
-      }),
-    ).toBe("Befehl abgeschlossen: Exit-Code 0, 12 ms");
   });
 
   it("presents content-free chat session errors in both locales", async () => {
@@ -215,6 +207,27 @@ describe("I18nProvider", () => {
       expect(document.documentElement.lang).toBe("de");
     });
     expect(window.localStorage.getItem(I18N_STORAGE_KEY)).toBe("de");
+  });
+
+  it("translates server errors for as long as the interface is German", async () => {
+    const message = (): string => serverApiError("NOT_FOUND", "Capsule not found: x", 404).message;
+    await loadLocaleMessages("de");
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    const german = render(
+      <I18nProvider>
+        <Probe />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(message()).toBe("Dieser Knowledge Pod existiert nicht mehr."));
+    german.unmount();
+
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    render(
+      <I18nProvider>
+        <Probe />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(message()).toBe("Capsule not found: x"));
   });
 
   it("keeps an explicit English preference authoritative in a German browser", () => {

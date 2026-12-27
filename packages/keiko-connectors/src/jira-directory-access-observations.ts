@@ -68,7 +68,7 @@ export async function readDirectoryRoleCollection(
     !isAtlassianApplicationRoleVersion(response.applicationRoleVersion)
   )
     return directoryAccessRefusal(
-      "A complete native application-role collection and its strong version are required. No guessed version, weak ETag or unconditional update is permitted.",
+      "A complete native application-role collection and its version are required. No guessed version, weak ETag or unconditional update is permitted.",
       "unavailable",
     );
   if (response.items.length > TOOL_CATALOG_LIMITS.maxArrayItems)

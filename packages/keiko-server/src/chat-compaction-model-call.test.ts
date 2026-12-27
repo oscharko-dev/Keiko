@@ -44,7 +44,7 @@ describe("bounded compaction model calls", () => {
     const call: ModelPort["call"] = () => new Promise<NormalizedResponse>(() => undefined);
     await expect(
       callChatCompactionModel(call, request, new AbortController().signal, 10),
-    ).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+    ).rejects.toMatchObject({ code: "GATEWAY_CALLER_DEADLINE" });
   });
 
   it("propagates caller cancellation to a stalled provider", async () => {

@@ -100,6 +100,27 @@ export function verificationResultToProblems(result: VerificationResult): readon
   }));
 }
 
+const DEPENDENCY_PROBLEM_STATES: ReadonlySet<string> = new Set(["failed", "refused", "timed-out"]);
+
+// Why the project's packages were not installed (#4885): the checks then never ran, and without this
+// row the panel is empty and the person sees no reason. A warning, not an error: no check failed.
+export function dependencyProblems(report: VerificationReport): readonly EditorProblem[] {
+  const { dependencies } = report;
+  const kind = report.results[0]?.kind;
+  if (dependencies?.detail === undefined || kind === undefined) return [];
+  if (!DEPENDENCY_PROBLEM_STATES.has(dependencies.state)) return [];
+  return [
+    {
+      id: "v:dependencies",
+      severity: "warning",
+      source: "verification",
+      file: "(npm install)",
+      message: truncateProblemMessage(dependencies.detail),
+      kind,
+    },
+  ];
+}
+
 function buildAllProblems(
   diagnosticsByProducer: ReadonlyMap<string, ReadonlyMap<string, readonly EditorDiagnostic[]>>,
   report: VerificationReport | null,
@@ -117,10 +138,9 @@ function buildAllProblems(
     }
   }
   if (report !== null) {
-    for (const result of report.results) {
-      for (const problem of verificationResultToProblems(result)) {
-        deduped.set(problemDedupeKey(problem), problem);
-      }
+    const fromResults = report.results.flatMap(verificationResultToProblems);
+    for (const problem of [...dependencyProblems(report), ...fromResults]) {
+      deduped.set(problemDedupeKey(problem), problem);
     }
   }
   return [...deduped.values()];

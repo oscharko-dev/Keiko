@@ -11,6 +11,7 @@ import {
   type Random,
 } from "../../../../tests/support/property-testing.js";
 import {
+  analyzeLexicalText,
   lexicalGroupCoverage,
   lexicalGroupMatch,
   lexicalGroupWeight,
@@ -114,6 +115,21 @@ describe("lexicalGroupCoverage properties", () => {
         expect(match.heldShare).toBeLessThanOrEqual(match.coverage);
         expect(grown.heldShare).toBeGreaterThanOrEqual(match.heldShare);
         expect(lexicalGroupMatch(question, groups, weights).heldShare).toBeCloseTo(1, 12);
+        // Without weights every group counts alike, and all three numbers are that one share.
+        const plain = lexicalGroupMatch(passage, groups);
+        expect(plain).toEqual({
+          coverage: match.share,
+          heldShare: match.share,
+          share: match.share,
+        });
+        // Words no passage of the scope holds only ever weaken what singles a passage out.
+        const total = weights.groups.reduce((sum, weight) => sum + weight, 0);
+        const inexpressible = lexicalGroupMatch(passage, groups, { ...weights, absent: total / 2 });
+        expect(inexpressible.coverage).toBeLessThanOrEqual(match.coverage);
+        expect(inexpressible.coverage).toBeGreaterThanOrEqual(
+          Math.max(match.share, match.heldShare),
+        );
+        expect(inexpressible.heldShare).toBe(match.heldShare);
         if (match.coverage === 1 && match.heldShare < 1) saturatedApart += 1;
       },
     });
@@ -124,6 +140,50 @@ describe("lexicalGroupCoverage properties", () => {
       count: saturatedApart,
       runs,
       share: 0.05,
+      validatedRuns: 200,
+    });
+  });
+
+  // The match looks only at words that can be one of the question's terms. What it finds must be
+  // what a comparison with every index term and every keyword-index token of the passage finds.
+  it("holds exactly the groups the passage's complete set of terms holds", async () => {
+    const fold = (term: string): string => term.replaceAll("ς", "σ");
+    const completeTerms = (text: string): ReadonlySet<string> =>
+      new Set(
+        [
+          ...analyzeLexicalText(text).indexTerms,
+          ...text
+            .normalize("NFC")
+            .toLowerCase()
+            .split(/[^\p{L}\p{N}]+/u),
+        ].map(fold),
+      );
+    // Few stems and endings, so a question and a passage often hold two forms of one word.
+    const inflected: Generator<string> = (random) =>
+      random.pick(["Haus", "Häus", "ΜΑΙΟ", "日本"]) +
+      random.pick(["", "er", "en", "Σ", "語", "-7"]);
+    const mixed = oneOf(inflected, inflected, inflected, word);
+    let partial = 0;
+    await checkProperty({
+      name: "lexical group match against the complete term set",
+      generate: (random) => ({
+        question: textOf(mixed, 1, 6)(random),
+        passage: textOf(mixed, 0, 8)(random),
+      }),
+      property: ({ question, passage }) => {
+        const groups = groupsOf(question);
+        if (groups.length === 0) return;
+        const terms = completeTerms(passage);
+        const held = groups.filter((group) => group.terms.some((term) => terms.has(fold(term))));
+        if (held.length > 0 && held.length < groups.length) partial += 1;
+        expect(lexicalGroupMatch(passage, groups).coverage).toBe(held.length / groups.length);
+      },
+    });
+    assertFrequencyFloor({
+      what: "a passage that holds some of the question's groups",
+      count: partial,
+      runs: propertySettings({ name: "lexical group match against the complete term set" }).runs,
+      share: 0.2,
       validatedRuns: 200,
     });
   });

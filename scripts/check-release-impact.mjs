@@ -3,7 +3,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { changelogReleaseText, changelogRuleFailures } from "./lib/changelog-release.mjs";
+import { isMainModule } from "./lib/is-main-module.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { compareStableVersions, parseStableVersion } from "./lib/stable-version.mjs";
 import {
@@ -789,6 +790,19 @@ export function validateReleaseImpactCatalog(catalog, rootManifest, options = {}
   return { failures, ok: failures.length === 0 };
 }
 
+// A search waiver uses the same approval artifact as a reviewed catalog fix for a severe defect.
+export function hasReviewedSearchWaiver(catalog, manifest, reference) {
+  if (!validateReleaseImpactCatalog(catalog, manifest).ok) return false;
+  return catalog.entries.some(
+    (entry) =>
+      currentPackageEntry(entry, manifest) &&
+      !correctionEntry(entry) &&
+      ["fixes", "critical-security"].includes(entry.releaseNoteCategory) &&
+      ["high", "critical"].includes(entry.releaseNotePriority) &&
+      entry.review.approvalReference === reference,
+  );
+}
+
 export function validateReleaseImpactRoot(root = repoRoot, options = {}) {
   const failures = [];
   const rootManifest = readJson(root, "package.json", failures);
@@ -799,27 +813,44 @@ export function validateReleaseImpactRoot(root = repoRoot, options = {}) {
   const previousCatalog =
     options.previousCatalog ?? readPreviousPublishedCatalog(root, rootManifest.version, failures);
   const result = validateReleaseImpactCatalog(catalog, rootManifest, { previousCatalog });
-  return { failures: [...failures, ...result.failures], ok: failures.length === 0 && result.ok };
+  const changelog = changelogFailures(root, rootManifest.version);
+  const all = [...failures, ...result.failures, ...changelog];
+  return { failures: all, ok: all.length === 0 };
 }
 
-function runCli() {
-  // --publish and KEIKO_REQUIRE_RELEASE_APPROVAL_REFERENCE were the switches that armed the retired
-  // live GitHub approval-artifact verification; they are inert now that the enforcement is gone. The
-  // flag stays accepted (release-publish.mjs and any tagged run still pass it) so a caller does not
-  // fail arg-parsing at publish time; it just no longer gates anything.
-  const result = validateReleaseImpactRoot();
+// Also what the publisher would refuse after the tag: no entry for the version, or one it may not
+// publish.
+function changelogFailures(root, version) {
+  const path = join(root, "CHANGELOG.md");
+  const rules = existsSync(path) ? changelogRuleFailures(readFileSync(path, "utf8")) : [];
+  const text = changelogReleaseText(root, version);
+  return text.ok ? rules : [...rules, text.failure];
+}
+
+export function runReleaseImpactCheck(
+  args,
+  { root = repoRoot, spawn = spawnSync, log = console.log, reportError = console.error } = {},
+) {
+  const result = validateReleaseImpactRoot(root);
   if (!result.ok) {
-    console.error("release-impact: FAIL");
-    for (const message of result.failures) {
-      console.error(`  - ${message}`);
-    }
-    process.exit(1);
+    reportError("release-impact: FAIL");
+    for (const message of result.failures) reportError(`  - ${message}`);
+    return 1;
   }
-  console.log(
-    "release-impact: PASS - current package version has reviewed update-impact metadata.",
-  );
+  if (args.includes("--publish")) {
+    const search = spawn(process.execPath, ["scripts/check-release-search-quality.mjs"], {
+      cwd: root,
+      stdio: "inherit",
+    });
+    if (search.status !== 0) {
+      reportError("release-impact: FAIL - search quality has not been cleared for publication.");
+      return 1;
+    }
+  }
+  log("release-impact: PASS - current package version has reviewed update-impact metadata.");
+  return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runCli();
+if (isMainModule(import.meta.url)) {
+  process.exitCode = runReleaseImpactCheck(process.argv.slice(2));
 }

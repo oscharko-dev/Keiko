@@ -17,7 +17,22 @@ import type { GatewayPromptAssembly } from "./chat-prompt-budget.js";
 import { estimateFinalPromptTokens } from "./chat-prompt-budget-token-summary.js";
 
 type ObservedModelKind = ModelKind | "unknown";
-export type ChatRejectionReason = "readiness" | "generation" | "grounding-scope";
+const CHAT_REJECTION_REASONS = [
+  "readiness",
+  "generation",
+  "grounding-scope",
+  // An image of the question is gone.
+  "attachments-unavailable",
+  // The model chosen now cannot take what the question carries; its images were not looked for.
+  "attachments-unsupported",
+] as const;
+export type ChatRejectionReason = (typeof CHAT_REJECTION_REASONS)[number];
+const CHAT_REJECTION_REASON_FIELD = {
+  type: "string",
+  dataClass: "closed-enum",
+  required: true,
+  values: CHAT_REJECTION_REASONS,
+} as const;
 // Which readiness state refused a model: `unobserved` when this process holds no current
 // observation for it (nothing checked it since start or since the configuration changed),
 // `not-ready` when a check ran and failed.
@@ -148,6 +163,17 @@ const CHAT_CREATION_OPENED_OPERATION = defineActivityLogOperation({
   proofIds: ["chat.creation.opened.line"],
 });
 
+const CHAT_REGENERATION_REJECTED_OPERATION = defineActivityLogOperation({
+  ...CHAT_REJECTION_REGISTRATION,
+  op: "chat.regeneration.rejected",
+  emitter: "chat-activity.logChatRejectionEvent.regeneration",
+  fields: {
+    ...CHAT_REJECTION_COMMON_FIELDS,
+    reason: CHAT_REJECTION_REASON_FIELD,
+  },
+  proofIds: ["chat.regeneration.rejected.reason"],
+});
+
 const CHAT_SEND_REJECTED_OPERATION = defineActivityLogOperation({
   ...CHAT_REJECTION_REGISTRATION,
   op: "chat.send.rejected",
@@ -155,30 +181,14 @@ const CHAT_SEND_REJECTED_OPERATION = defineActivityLogOperation({
   fields: {
     ...CHAT_REJECTION_COMMON_FIELDS,
     reason: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["readiness", "generation", "grounding-scope", "attachment-limit"],
+      ...CHAT_REJECTION_REASON_FIELD,
+      values: [...CHAT_REJECTION_REASONS, "attachment-limit"],
     },
   },
   proofIds: ["chat.send.rejected.reason"],
 });
 
-const CHAT_REGENERATION_REJECTED_OPERATION = defineActivityLogOperation({
-  ...CHAT_REJECTION_REGISTRATION,
-  op: "chat.regeneration.rejected",
-  emitter: "chat-activity.logChatRejectionEvent.regeneration",
-  fields: {
-    ...CHAT_REJECTION_COMMON_FIELDS,
-    reason: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["readiness", "generation", "grounding-scope"],
-    },
-  },
-  proofIds: ["chat.regeneration.rejected.reason"],
-});
+const REQUIRED_COUNT = { type: "integer", dataClass: "count", required: true } as const;
 
 const CHAT_TURN_STARTED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -188,13 +198,13 @@ const CHAT_TURN_STARTED_OPERATION = defineActivityLogOperation({
   owner: "keiko-server",
   emitter: "chat-activity.logChatTurnStartedEvent",
   fields: {
-    messageCount: { type: "integer", dataClass: "count", required: true },
-    systemCount: { type: "integer", dataClass: "count", required: true },
-    userCount: { type: "integer", dataClass: "count", required: true },
-    assistantCount: { type: "integer", dataClass: "count", required: true },
-    toolCount: { type: "integer", dataClass: "count", required: true },
-    imageAttachmentCount: { type: "integer", dataClass: "count", required: true },
-    imageAttachmentBytes: { type: "integer", dataClass: "count", required: true },
+    messageCount: REQUIRED_COUNT,
+    systemCount: REQUIRED_COUNT,
+    userCount: REQUIRED_COUNT,
+    assistantCount: REQUIRED_COUNT,
+    toolCount: REQUIRED_COUNT,
+    imageAttachmentCount: REQUIRED_COUNT,
+    imageAttachmentBytes: REQUIRED_COUNT,
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -252,6 +262,8 @@ const CHAT_CONTEXT_SELECTED_OPERATION = defineActivityLogOperation({
     compactedHistoryMessages: { type: "integer", dataClass: "count", required: true },
     retainedHistoryMessages: { type: "integer", dataClass: "count", required: true },
     historyDocumentCandidates: { type: "integer", dataClass: "count", required: false },
+    documentCandidates: { type: "integer", dataClass: "count", required: false },
+    documentsDelivered: { type: "integer", dataClass: "count", required: false },
     ...MEMORY_SELECTION_LOG_FIELDS,
     tokensBefore: { type: "integer", dataClass: "count", required: true },
     tokensAfter: { type: "integer", dataClass: "count", required: true },
@@ -549,6 +561,7 @@ export function logChatContextSelection(
   imageCount: number,
   historyDocumentCandidates?: number,
   memory?: ConversationMemoryResultWire,
+  documentCandidates?: number,
 ): void {
   const { compaction, diagnostics } = assembly;
   const compacted = compaction !== undefined;
@@ -567,6 +580,9 @@ export function logChatContextSelection(
         state: compacted ? "compacted" : "verbatim",
         ...historyMetrics,
         ...(historyDocumentCandidates === undefined ? {} : { historyDocumentCandidates }),
+        ...(documentCandidates === undefined
+          ? {}
+          : { documentCandidates, documentsDelivered: assembly.deliveredDocumentIndexes.length }),
         ...memorySelectionLogFields(memory),
         ...selectedSkillLogFields(assembly),
         tokensSaved: Math.max(0, tokensBefore - tokensAfter),

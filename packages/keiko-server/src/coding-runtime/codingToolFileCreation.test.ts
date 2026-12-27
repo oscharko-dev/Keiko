@@ -1,3 +1,5 @@
+import { privateWorkspaceId } from "./runtimeIdentifiers.js";
+import { projectRuntimeWorkspace } from "./runtimeAuthorityProjection.js";
 import {
   lstatSync,
   mkdirSync,
@@ -74,8 +76,10 @@ const artifact: SecureWorkspaceTextReadArtifact = {
 const liveBinding = {
   runId: RUN_ID,
   envelopeDigest: DIGEST,
-  workspaceId: "workspace-file-creation",
-  workspaceRootDigest: DIGEST,
+  ...projectRuntimeWorkspace({
+    workspaceId: privateWorkspaceId("workspace-file-creation"),
+    workspaceRoot: "fixture-root",
+  }),
   expiresAt: "2099-01-01T00:00:00.000Z",
 };
 

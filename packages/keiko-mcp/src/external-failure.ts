@@ -2,13 +2,6 @@ import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import type { ManagedMcpFailure } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { ManagedMcpError } from "./definitions.js";
 
-/** What an abort signal's reason means: our own closed error, a deadline, or a caller abort. */
-function abortReason(reason: unknown): ManagedMcpFailure {
-  if (reason instanceof ManagedMcpError) return reason.reason;
-  if (reason instanceof Error && reason.name === "TimeoutError") return "deadline-exceeded";
-  return "aborted";
-}
-
 /**
  * The SDK reports an abort of the request signal as a RequestTimeout too, with only the abort
  * reason as its message. A genuine deadline of its own carries the budget it exceeded as data.
@@ -31,7 +24,9 @@ export function failureReason(error: unknown, signal?: AbortSignal): ManagedMcpF
   if (signal?.aborted === true && signal.reason instanceof ManagedMcpError)
     return signal.reason.reason;
   if (sdkDeadline(error)) return "deadline-exceeded";
-  if (signal?.aborted === true) return abortReason(signal.reason);
+  // All deadlines owned by this client carry a closed ManagedMcpError. The caller's
+  // AbortSignal.timeout is a cancellation, never evidence for recycling a connection.
+  if (signal?.aborted === true) return "aborted";
   if (error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed) return "closed";
   return "protocol-error";
 }

@@ -42,6 +42,7 @@ import { sessionVerificationPort } from "./product-port.mjs";
 import { establishedReadGrant } from "./read-grant.mjs";
 import { prepareLabRun } from "./run-preflight.mjs";
 import { seedProductBaseline } from "./requirements/baseline-templates.mjs";
+import { chatStateDatabase, requireContinuableChatState } from "./chat-state-database.mjs";
 import { drainLiveChatTurns } from "./chat-lifecycle.mjs";
 import { createOwnedLiveChatProcess, runOwnedLiveChatLifecycle } from "./owned-live-chat.mjs";
 
@@ -544,7 +545,7 @@ function createLiveDeps(root, session, secret, retainState, restoring = false, m
   return buildUiHandlerDeps({
     configPath: join(root, "keiko.config.json"),
     evidenceDir: join(root, "evidence"),
-    uiDbPath: join(root, "ui.db"),
+    uiDbPath: chatStateDatabase(root),
     env: {
       ...modelEnv,
       KEIKO_OS_KEYCHAIN: "off",
@@ -614,7 +615,13 @@ async function pairedCookie(origin, secret, signal) {
   return cookie;
 }
 
-function liveStateDirectory(session, retainState, restoreState) {
+// The owned child gets the directory of a new run too, so only `restoring` says that it is continued.
+function liveStateDirectory(
+  session,
+  retainState,
+  restoreState,
+  restoring = restoreState !== undefined,
+) {
   if (restoreState !== undefined && !retainState)
     throw new TypeError("A reopened laboratory state must be retained");
   let root;
@@ -627,6 +634,7 @@ function liveStateDirectory(session, retainState, restoreState) {
     !root.startsWith(`${realpathSync(session.directory)}/keiko-jira-live-chat-`)
   )
     throw new TypeError("Reopened state must belong to this synthetic laboratory session");
+  if (restoring) requireContinuableChatState(root);
   return root;
 }
 
@@ -757,7 +765,7 @@ export async function startOwnedLiveChatServer(options, { onEvidenceFailure } = 
   )
     throw new TypeError("owned-lab-invalid-initialization");
   const session = loadSession(options.sessionDir);
-  const root = liveStateDirectory(session, true, options.root);
+  const root = liveStateDirectory(session, true, options.root, options.restoring);
   bindOwnedEvidenceFailure(onEvidenceFailure);
   if (
     typeof options.secret !== "string" ||

@@ -104,4 +104,4 @@ largest worker against 750 KiB. A macOS fingerprint was deliberately not committ
 All six child-issue acceptance contracts now compose into the epic's perceivable outcome without a
 parallel trust, execution, Problems, evidence, or agent subsystem. No architecture, coverage,
 performance, release, security, or human-control gate was weakened. The required CI workflow now
-runs the dedicated closeout E2E in both the required `ui` job and the extended browser matrix.
+runs the dedicated closeout E2E in the `ui journeys` job, which required `ci` aggregates.

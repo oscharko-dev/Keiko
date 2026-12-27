@@ -74,7 +74,9 @@ const state: AuditLedgerState = { bySession: new Map(), seq: 0 };
 // Defense in depth: re-redact every string leaf of the already-content-free record so a secret-shaped
 // substring that slipped into a workspace-relative path or summary is scrubbed before storage.
 function redactRecord(record: EditorAgentActionAuditRecord): EditorAgentActionAuditRecord {
-  return deepRedactStrings(record, redact) as EditorAgentActionAuditRecord;
+  return deepRedactStrings(record, redact, {
+    keepFixedValues: true,
+  }) as EditorAgentActionAuditRecord;
 }
 
 function appendRecord(sessionId: string, record: EditorAgentActionAuditRecord): void {

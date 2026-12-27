@@ -18,6 +18,7 @@
 // reason class.
 
 import { hasPaymentCardPanShape } from "@oscharko-dev/keiko-contracts/memory";
+import { containsIssuerToken } from "@oscharko-dev/keiko-contracts/runtime/issuer-token-shapes";
 
 import type { RejectionReason } from "./errors.js";
 
@@ -213,7 +214,11 @@ export function scanForSecrets(
   value: string,
   customerIdentifierMatchers: readonly RegExp[] = [],
 ): RejectionReason | null {
-  if (matchesAny(value, CREDENTIAL_SHAPE_PATTERNS) || hasPaymentCardPanShape(value)) {
+  if (
+    matchesAny(value, CREDENTIAL_SHAPE_PATTERNS) ||
+    containsIssuerToken(value) ||
+    hasPaymentCardPanShape(value)
+  ) {
     return "credential-shape";
   }
   if (matchesAny(value, CREDENTIAL_PATH_PATTERNS)) {

@@ -1214,6 +1214,14 @@ describe("managed task worktrees below the state directory", () => {
       trust.admitRunManifest(fixture.worktreeRoot, "run-trust-0001", "2026-09-10T20:00:00.000Z");
       expect(trust.holdsRunAdmissionForRoot(fixture.worktreeRoot)).toBe(true);
 
+      // A resumed run's expiry has moved; its admission follows it.
+      let expiresAt = "2026-09-10T20:00:00.000Z";
+      trust.admitRunManifest(fixture.worktreeRoot, "run-trust-0001", () => expiresAt);
+      expiresAt = "2026-09-10T21:00:00.000Z";
+      nowMs = Date.parse("2026-09-10T20:30:00.000Z");
+      expect(trust.holdsRunAdmissionForRoot(fixture.worktreeRoot)).toBe(true);
+      nowMs = Date.parse("2026-09-10T19:00:00.000Z");
+
       // And with the run itself; a second run's admissions are untouched by the first run's end.
       expect(trust.revokeRunAdmissions("run-trust-0002")).toBe(0);
       expect(trust.revokeRunAdmissions("run-trust-0001", "request-script-revoke-0001")).toBe(1);

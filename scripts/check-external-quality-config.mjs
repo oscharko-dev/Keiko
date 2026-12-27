@@ -59,6 +59,7 @@ function read(repoRoot, path) {
 export function loadExternalQualitySources(repoRoot = REPO_ROOT) {
   return {
     ciWorkflow: read(repoRoot, ".github/workflows/ci.yml"),
+    hygieneWorkflow: read(repoRoot, ".github/workflows/workflow-hygiene.yml"),
     codeRabbitConfig: read(repoRoot, ".coderabbit.yaml"),
     packageJson: read(repoRoot, "package.json"),
   };
@@ -176,12 +177,40 @@ function executableWorkflowSource(source) {
     .join("\n");
 }
 
+// Counted, not merely present: `--redact=100` appearing SOMEWHERE proved every Gitleaks call was
+// redacted only while there was exactly one call. The secret scan now runs two (the branch history
+// and the squash equivalent), so an unredacted second call would satisfy a contains check while
+// leaking in its own output. Every invocation must carry each flag.
+function validateSecretScans(executable) {
+  const count = (pattern) => executable.match(pattern)?.length ?? 0;
+  const scans = count(/\$\{RUNNER_TEMP\}\/gitleaks" git /gu);
+  const redacted = count(/\$\{RUNNER_TEMP\}\/gitleaks" git --redact=100 /gu);
+  const asText = count(/--log-opts="\$\{GITLEAKS_LOG_OPTS\} /gu);
+  const problems = [];
+  if (scans === 0 || redacted !== scans) {
+    problems.push("Gitleaks output must remain fully redacted");
+  }
+  // Set once, for the whole job: a second setting on a step would override it unseen.
+  const settings = [
+    ['GITLEAKS_LOG_OPTS: "--text --no-textconv"', /GITLEAKS_LOG_OPTS:/gu],
+    ['GIT_ATTR_SOURCE: "4b825dc642cb6eb9a060e54bf8d69288fbee4904"', /GIT_ATTR_SOURCE:/gu],
+  ];
+  // Before a job's steps: a step's own environment would leave the other scan without it.
+  const jobs = executable.split(/\n(?= {2}[\w-]+:\n)/u);
+  const scanJobs = jobs.filter((job) => job.includes('gitleaks" git '));
+  const setOnce = settings.every(
+    ([line, name]) =>
+      count(name) === scanJobs.length &&
+      scanJobs.every((job) => job.split("\n    steps:\n")[0].includes(line)),
+  );
+  if (asText !== scans || !setOnce) {
+    problems.push("every Gitleaks scan must read every committed file as text");
+  }
+  return problems;
+}
+
 function validateCiWorkflow(source) {
   const checks = [
-    [
-      "types: [opened, reopened, synchronize, ready_for_review, edited]",
-      "required ci must rerun when pull-request metadata changes",
-    ],
     ['GITLEAKS_VERSION: "8.30.1"', "Gitleaks must remain pinned to the reviewed OSS release"],
     [
       'npm run check:semantic-duplication -- --changed-since "$QUALITY_BASE_SHA"',
@@ -193,24 +222,9 @@ function validateCiWorkflow(source) {
       "npm run check:external-quality-config",
       "required ci must execute check:external-quality-config",
     ],
-    // Judged once, by verified-tree, on the pull-request event (#4810).
-    [
-      "run: node scripts/check-review-bot-suppression.mjs",
-      "required ci must reject pull-request metadata that suppresses CodeRabbit",
-    ],
   ];
   const problems = checks.flatMap(([expected, finding]) => missingText(source, expected, finding));
-  // Counted, not merely present: `--redact=100` appearing SOMEWHERE proved every Gitleaks call was
-  // redacted only while there was exactly one call. The secret scan now runs two (the branch
-  // history and the squash equivalent), so an unredacted second call would satisfy a contains
-  // check while leaking in its own output. Every invocation must carry the flag.
-  const executable = executableWorkflowSource(source);
-  const scans = executable.match(/\$\{RUNNER_TEMP\}\/gitleaks" git /gu)?.length ?? 0;
-  const redactedScans =
-    executable.match(/\$\{RUNNER_TEMP\}\/gitleaks" git --redact=100 /gu)?.length ?? 0;
-  if (scans === 0 || redactedScans !== scans) {
-    problems.push("Gitleaks output must remain fully redacted");
-  }
+  problems.push(...validateSecretScans(executableWorkflowSource(source)));
   const resolverCalls =
     source.match(/node scripts\/resolve-quality-range\.mjs >> "\$GITHUB_OUTPUT"/gu)?.length ?? 0;
   if (resolverCalls !== 2) {
@@ -219,11 +233,31 @@ function validateCiWorkflow(source) {
   return problems;
 }
 
+// The title and the description are judged once (#4810), by the required `workflow hygiene` context:
+// ci.yml does not run for an edit of them (ADR-0178 D6).
+function validateHygieneWorkflow(source) {
+  const checks = [
+    ["- edited", "workflow hygiene must rerun when pull-request metadata changes"],
+    [
+      "run: node scripts/check-review-bot-suppression.mjs",
+      "workflow hygiene must reject pull-request metadata that suppresses CodeRabbit",
+    ],
+    [
+      "run: node scripts/check-pull-request-base.mjs",
+      "workflow hygiene must refuse a base branch that CI has not measured",
+    ],
+  ];
+  // Whole lines only: a command in a comment runs nothing.
+  const lines = new Set(source.split("\n").map((line) => line.trim()));
+  return checks.flatMap(([expected, finding]) => (lines.has(expected) ? [] : [finding]));
+}
+
 export function validateExternalQualitySources(sources) {
   return [
     ...validatePackage(sources.packageJson),
     ...validateCodeRabbitConfig(sources.codeRabbitConfig),
     ...validateCiWorkflow(sources.ciWorkflow),
+    ...validateHygieneWorkflow(sources.hygieneWorkflow),
   ];
 }
 

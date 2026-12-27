@@ -388,6 +388,14 @@ function hasCredential(provider: ModelProviderConfig): boolean {
   return provider.baseUrl.trim().length > 0 && provider.apiKey.trim().length > 0;
 }
 
+function toolCheckNeverConcluded(capability: ModelCapability): boolean {
+  return (
+    capability.kind === "chat" &&
+    !capability.toolCalling &&
+    capability.toolCallingVerification?.status !== "unsupported"
+  );
+}
+
 // Release-audit F-01: the reason is computed over the CHAT capabilities only. Non-chat
 // capabilities (embeddings, speech) never call tools, so quantifying over every configured
 // capability blamed "no-tool-calling" for a config whose chat model plainly has tool calling —
@@ -403,10 +411,13 @@ function unavailableReasonForSidecarConfig(
   // "non-coding-capable"; the operator's remedy is a new probe, not a different model.
   const targeted =
     modelId === undefined ? capabilities : capabilities.filter((item) => item.id === modelId);
+  // Not checked must never read as cannot: a chat model nobody refuted waits for its check, also
+  // when the tool flag is still off because the check never concluded.
   if (
     targeted.some(
       (capability) =>
-        codingWorkbenchModelEligibility(capability, { nowMs }) === "tool-calling-unverified",
+        codingWorkbenchModelEligibility(capability, { nowMs }) === "tool-calling-unverified" ||
+        toolCheckNeverConcluded(capability),
     )
   ) {
     return "tool-calling-unverified";

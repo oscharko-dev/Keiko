@@ -98,14 +98,14 @@ describe("BoundRootTarget", () => {
         fallbackRoot="/repo/a"
         configuredRoot="/repo/a"
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={onSelect}
       >
         {(bound) => <div>{bound}</div>}
       </BoundRootTarget>,
     );
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Terminal root" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Git root" }), {
       target: { value: "/repo/b" },
     });
     expect(onSelect).toHaveBeenCalledWith("/repo/b");
@@ -114,7 +114,7 @@ describe("BoundRootTarget", () => {
 });
 
 // Issue #2619 (ADR-0147 D1/D4) — the focused root is presentation state and must never supply the
-// missing root of a mutating or executing dispatch. Before this suite, a terminal opened without an
+// missing root of a mutating or executing dispatch. Before this suite, a Git window opened without an
 // explicit project path in a two-root workspace silently resolved to the focused root and executed
 // shell commands there, and re-focusing the other root retargeted the running window.
 describe("root identity is explicit for execution surfaces (#2619)", () => {
@@ -146,7 +146,7 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
   });
 
   // Pins the classification itself by value. A regex over the union member would be satisfied by the
-  // type system alone and could never fail while the file compiles; reclassifying `terminal` as
+  // type system alone and could never fail while the file compiles; reclassifying `governedGit` as
   // read-only must break a test, not pass one.
   it("pins the class of every bound-root surface by value", () => {
     expect(
@@ -156,13 +156,8 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
     ).toEqual({
       problems: "read-only",
       debug: "execution",
-      terminal: "execution",
-      commands: "execution",
-      runtime: "execution",
       governedGit: "execution",
       governedPullRequest: "execution",
-      governedMerge: "execution",
-      containerStatus: "execution",
     });
   });
 
@@ -274,13 +269,13 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
         fallbackRoot="/repo/a"
         configuredRoot={undefined}
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={vi.fn()}
       >
         {child}
       </BoundRootTarget>,
     );
-    expect(screen.getByTestId("bound-root-denied-terminal")).toBeInTheDocument();
+    expect(screen.getByTestId("bound-root-denied-governedGit")).toBeInTheDocument();
     expect(child).not.toHaveBeenCalled();
   });
 
@@ -296,14 +291,14 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
         fallbackRoot="/repo/a"
         configuredRoot={undefined}
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={vi.fn()}
       >
         {child}
       </BoundRootTarget>,
     );
     expect(child).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("bound-root-denied-terminal")).toBeNull();
+    expect(screen.queryByTestId("bound-root-denied-governedGit")).toBeNull();
   });
 
   it("keeps the legacy single-root and unbound chains untouched", () => {
@@ -322,21 +317,21 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
 
   // AC4 — the user-facing half: the window refuses with a typed, content-free notice and offers the
   // picker that turns the implicit intent into an explicit one.
-  it("renders a content-free typed denial instead of binding a terminal silently", () => {
+  it("renders a content-free typed denial instead of binding Git silently", () => {
     const child = vi.fn((bound: string | undefined) => <div>child:{bound}</div>);
     render(
       <BoundRootTarget
         fallbackRoot="/repo/a"
         configuredRoot={undefined}
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={vi.fn()}
       >
         {child}
       </BoundRootTarget>,
     );
 
-    const denial = screen.getByTestId("bound-root-denied-terminal");
+    const denial = screen.getByTestId("bound-root-denied-governedGit");
     expect(denial).toHaveAttribute("data-deny-reason", "root-binding-required");
     // The executing child never mounts, so nothing can dispatch against a root nobody chose.
     expect(child).not.toHaveBeenCalled();
@@ -345,7 +340,7 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
     expect(denial.textContent ?? "").not.toContain("Root A");
     expect(denial.textContent ?? "").not.toContain("manifest-1");
     // The remedy is present and nothing is pre-selected.
-    expect(screen.getByRole("combobox", { name: "Terminal root" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Git root" })).toHaveValue("");
   });
 
   it("mounts the read-only surface against the focused root instead of denying", () => {
@@ -372,7 +367,7 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
         fallbackRoot="/repo/a"
         configuredRoot={undefined}
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={vi.fn()}
       >
         {(bound) => <div>child:{bound}</div>}
@@ -388,26 +383,26 @@ describe("root identity is explicit for execution surfaces (#2619)", () => {
         fallbackRoot="/repo/a"
         configuredRoot={undefined}
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={vi.fn()}
       >
         {child}
       </BoundRootTarget>,
     );
-    expect(screen.getByTestId("bound-root-denied-terminal")).toBeInTheDocument();
+    expect(screen.getByTestId("bound-root-denied-governedGit")).toBeInTheDocument();
 
     rerender(
       <BoundRootTarget
         fallbackRoot="/repo/a"
         configuredRoot="/repo/a"
         lockedToActiveRoot={false}
-        surface="terminal"
+        surface="governedGit"
         onSelect={vi.fn()}
       >
         {child}
       </BoundRootTarget>,
     );
-    expect(screen.queryByTestId("bound-root-denied-terminal")).toBeNull();
+    expect(screen.queryByTestId("bound-root-denied-governedGit")).toBeNull();
     expect(child).toHaveBeenCalledWith("/repo/a");
   });
 

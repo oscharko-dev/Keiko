@@ -1,0 +1,44 @@
+/* The moving points of a delivering connection (design-system/motion.html#flow). Only transform and
+   opacity animate; a point without a running animation is invisible. */
+.cmpFlowStream {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cmpFlowPoint {
+  position: absolute;
+  top: -2.5px;
+  left: -22px;
+  width: 26px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklch, var(--accent-text) 75%, var(--fg))
+  );
+  transform-origin: 22px 2.5px;
+  opacity: 0;
+}
+.cmpFlowPoint::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in oklch, var(--accent-text) 75%, var(--fg));
+  box-shadow: 0 0 6px var(--accent-glow);
+}
+
+/* While points travel, the line steps back so the direction reads. Without motion it stays. */
+.cmpDelivering.cmpDelivering:not([data-reduced-motion]) {
+  opacity: 0.35;
+}
+
+/* The delivering line's label. Mixed in oklab: mixing with white in oklch turns the hue to pink,
+   and red means a failure. */
+.cmpBadgeDelivering.cmpBadgeDelivering:not([data-armed]) {
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface-primary));
+}

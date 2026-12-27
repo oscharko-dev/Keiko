@@ -1,9 +1,7 @@
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
-import {
-  dispatchUseInChat,
-  type LocalKnowledgeConnectorDragPayload,
-} from "@/app/local-knowledge/connector-drag";
+import { type LocalKnowledgeConnectorDragPayload } from "@/app/local-knowledge/connector-drag";
+import { dispatchUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import {
   resetClientDiagnosticWriter,
   setClientDiagnosticWriter,
@@ -150,6 +148,29 @@ describe("useKnowledgeUseInChat", () => {
     }
   });
 
+  it("keeps a click for later while the workspace cannot open a chat yet", () => {
+    const removeWorkspace = withWorkspace();
+    try {
+      const ports = {
+        wins: [],
+        currentWindowStack: (): [] => [],
+        connect: vi.fn(),
+        placeNode: vi.fn(),
+      };
+      const openChat = vi.fn(() => "chat-1");
+      const hook = renderHook((props: KnowledgeUseInChatPorts) => useKnowledgeUseInChat(props), {
+        initialProps: { ...ports, openChat: undefined } as KnowledgeUseInChatPorts,
+      });
+      act(() => {
+        dispatchUseInChat(PAYLOAD);
+      });
+      hook.rerender({ ...ports, openChat });
+      expect(openChat).toHaveBeenCalledOnce();
+    } finally {
+      removeWorkspace();
+    }
+  });
+
   it("leaves the canvas as it was when the parallel-session limit refuses the chat", () => {
     const cleanup = withWorkspace();
     try {
@@ -201,6 +222,23 @@ describe("useKnowledgeUseInChat", () => {
     }
   });
 
+  it("reports no failure when the chat is connected: the connection records its own outcome", () => {
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const cleanup = withWorkspace();
+    try {
+      const { rerender } = setup();
+      act(() => {
+        dispatchUseInChat(PAYLOAD);
+      });
+      expect(diagnostic).not.toHaveBeenCalled();
+      rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
+      expect(diagnostic).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
   it("binds nothing and records why when a window is closed before the chat is ready", () => {
     const diagnostic = vi.fn<ClientDiagnosticWriter>();
     setClientDiagnosticWriter(diagnostic);
@@ -215,7 +253,7 @@ describe("useKnowledgeUseInChat", () => {
       rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
       expect(connect).not.toHaveBeenCalled();
       expect(diagnostic).toHaveBeenCalledWith(
-        "Knowledge Pod use in chat ended: a window was closed first.",
+        "Knowledge Pod connection ended: a window was closed first.",
         expect.objectContaining({ correlationId: expect.any(String) }),
       );
     } finally {
@@ -232,7 +270,7 @@ describe("useKnowledgeUseInChat", () => {
       act(() => dispatchUseInChat(PAYLOAD));
       rerender([]);
       expect(diagnostic).toHaveBeenCalledWith(
-        "Knowledge Pod use in chat ended: a window was closed first.",
+        "Knowledge Pod connection ended: a window was closed first.",
         expect.objectContaining({ correlationId: expect.any(String) }),
       );
       rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
@@ -268,7 +306,7 @@ describe("useKnowledgeUseInChat", () => {
       rerender([win("chat-1", "chat"), win("node-1", "connector")]);
       rerender(null);
       expect(diagnostic).toHaveBeenCalledWith(
-        "Knowledge Pod use in chat ended: the workspace was reset.",
+        "Knowledge Pod connection ended: the workspace was reset.",
         expect.objectContaining({ correlationId: expect.any(String) }),
       );
       rerender([win("chat-1", "chat", { chatId: "c-1" }), win("node-1", "connector")]);
@@ -293,7 +331,7 @@ describe("KnowledgeUseInChatBridge", () => {
       placeNode,
     };
     const view = render(<KnowledgeUseInChatBridge {...ports} />);
-    expect(view.container.childElementCount).toBe(0);
+    expect(view.container.textContent).toBe("");
     act(() => {
       dispatchUseInChat(PAYLOAD);
     });
@@ -308,5 +346,104 @@ describe("KnowledgeUseInChatBridge", () => {
     expect(connect).toHaveBeenCalledWith("node-1", "chat-1", expect.any(Function));
     view.unmount();
     cleanup();
+  });
+});
+
+describe("docking a pod that was let go on a window", () => {
+  const chat = win("chat-9", "chat", { chatId: "c-9" });
+  const hub = win("hub-1", "localKnowledge");
+
+  function dock(
+    wins: readonly AppWindow[],
+    targetId: string,
+    payload: LocalKnowledgeConnectorDragPayload = PAYLOAD,
+  ): {
+    readonly connect: Mock<KnowledgeUseInChatPorts["connect"]>;
+    readonly placeNode: Mock<KnowledgeUseInChatPorts["placeNode"]>;
+    readonly refusals: () => number;
+    readonly rerender: (wins: readonly AppWindow[]) => void;
+  } {
+    const connect = vi.fn<KnowledgeUseInChatPorts["connect"]>();
+    const placeNode = vi.fn<KnowledgeUseInChatPorts["placeNode"]>(() => "node-1");
+    const ports: KnowledgeUseInChatPorts = {
+      wins,
+      // The window actions commit a new node here before React publishes the window list.
+      currentWindowStack: () => [...wins.map((entry) => entry.id), "node-1"],
+      connect,
+      openChat: undefined,
+      placeNode,
+      dockRequest: { payload, targetId },
+    };
+    const hook = renderHook((props: KnowledgeUseInChatPorts) => useKnowledgeUseInChat(props), {
+      initialProps: ports,
+    });
+    return {
+      connect,
+      placeNode,
+      refusals: () => hook.result.current,
+      rerender: (next): void => hook.rerender({ ...ports, wins: next }),
+    };
+  }
+
+  it("places the pod beside the chat and connects the node it just committed", () => {
+    const harness = dock([hub, chat], "chat-9");
+    expect(harness.placeNode).toHaveBeenCalledExactlyOnceWith(PAYLOAD, "chat-9");
+    expect(harness.connect).toHaveBeenCalledExactlyOnceWith(
+      "node-1",
+      "chat-9",
+      expect.any(Function),
+    );
+    expect(harness.refusals()).toBe(0);
+  });
+
+  it("reuses the node of the same pod that is already on the canvas", () => {
+    const node = win("node-7", "connector", { selectedKind: "capsule", selectedId: "cap-1" });
+    const harness = dock([node, chat], "chat-9");
+    expect(harness.placeNode).not.toHaveBeenCalled();
+    expect(harness.connect).toHaveBeenCalledExactlyOnceWith(
+      "node-7",
+      "chat-9",
+      expect.any(Function),
+    );
+  });
+
+  it.each([
+    ["a Coding Workbench", "coding", PAYLOAD],
+    ["a Files window", "files", PAYLOAD],
+    ["an editor, for a live Jira Pod", "editor", { kind: "jira-live" as const, id: "jira-1" }],
+  ])("says that %s takes no pod and changes nothing", (_name, type, payload) => {
+    const harness = dock([win("w-1", type as AppWindow["type"])], "w-1", payload);
+    expect(harness.refusals()).toBe(1);
+    expect(harness.placeNode).not.toHaveBeenCalled();
+    expect(harness.connect).not.toHaveBeenCalled();
+  });
+
+  it("restores a minimized node of the pod before connecting it", () => {
+    const node = {
+      ...win("node-7", "connector", { selectedKind: "capsule", selectedId: "cap-1" }),
+      minimized: true,
+    };
+    const restoreNode = vi.fn();
+    renderHook(() =>
+      useKnowledgeUseInChat({
+        wins: [node, chat],
+        currentWindowStack: undefined,
+        connect: vi.fn(),
+        openChat: undefined,
+        placeNode: vi.fn(() => null),
+        restoreNode,
+        dockRequest: { payload: PAYLOAD, targetId: "chat-9" },
+      }),
+    );
+    expect(restoreNode).toHaveBeenCalledExactlyOnceWith("node-7");
+  });
+
+  it.each([
+    ["Knowledge Pods", "localKnowledge"],
+    ["connections", "integ"],
+  ])("stays quiet when the pod is let go over the %s window it came from", (_name, type) => {
+    const harness = dock([win("hub-1", type as AppWindow["type"])], "hub-1");
+    expect(harness.refusals()).toBe(0);
+    expect(harness.placeNode).not.toHaveBeenCalled();
   });
 });

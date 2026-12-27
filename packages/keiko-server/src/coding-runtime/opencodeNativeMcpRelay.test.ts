@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
@@ -337,6 +338,60 @@ it("publishes recovery before authority revocation and retains revocation when p
   ).rejects.toThrow("synthetic event owner unavailable");
   expect(revoke).toHaveBeenCalledTimes(2);
   expect(mark).toHaveBeenCalledTimes(2);
+});
+
+describe("Windows MCP admission", () => {
+  async function queueAbort(controller: AbortController): Promise<void> {
+    await yieldToEventLoop();
+    controller.abort();
+  }
+
+  it.each(["run", "settings", "client"] as const)(
+    "services queued %s cancellation before accepting a warm catalogue",
+    async (owner) => {
+      const run = new AbortController();
+      const generation = new AbortController();
+      const client = new AbortController();
+      const current = vi.fn(() => generation.signal);
+      let queued = owner === "run" ? queueAbort(run) : undefined;
+      const connect = vi.fn((): Promise<ExternalMcpConnection> => {
+        if (owner !== "run") {
+          const retired = owner === "settings" ? generation : client;
+          queued = queueAbort(retired);
+        }
+        return Promise.resolve({
+          signal: client.signal,
+          tools: [{ name: "find", description: "Find a note.", inputSchema: { type: "object" } }],
+          call: () => Promise.resolve({ content: [] }),
+          close: () => Promise.resolve(),
+        });
+      });
+      const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      try {
+        const prepared = prepareMappedMcpCatalog(
+          {
+            relay: createMcpCredentialRelay(),
+            origin: ORIGIN,
+            secrets: {},
+            managed: { generation: current, serve: vi.fn() },
+            connectMappedCatalog: connect,
+          },
+          [credentialed("notes", "KEIKO_MCP_SECRET_NOTES")],
+          "mapped-warm-catalogue",
+          run.signal,
+        );
+        await expect(prepared).rejects.toMatchObject({
+          failureCode: "mcp-server-unavailable",
+          reason: "mapped-mcp-catalog-unavailable",
+        });
+        expect(current).toHaveBeenCalledTimes(owner === "run" ? 0 : 1);
+        expect(connect).toHaveBeenCalledTimes(owner === "run" ? 0 : 1);
+      } finally {
+        platform.mockRestore();
+        await queued;
+      }
+    },
+  );
 });
 
 it.each(["run", "settings"] as const)(

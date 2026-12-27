@@ -476,7 +476,8 @@ describe("parseGatewayConfig", () => {
     });
   });
 
-  // #4821: the ONE central embedding model is explicit and must name a configured provider.
+  // #4821: the ONE central embedding model is explicit and must name a configured provider. The
+  // provider here declares no kind; only discovery can tell it, so the choice loads.
   it("parses the central embedding model and refuses a malformed or dangling one", () => {
     const raw = validRaw() as Record<string, unknown>;
     expect(parseGatewayConfig(raw).retrieval).toBeUndefined();
@@ -490,6 +491,21 @@ describe("parseGatewayConfig", () => {
     expect(() =>
       parseGatewayConfig({ ...raw, retrieval: { embeddingModelId: "not-configured" } }),
     ).toThrow(/retrieval\.embeddingModelId must name a configured provider/u);
+  });
+
+  // FU-1218-58.1: a preference for a model that cannot embed was accepted and then ignored.
+  it("refuses a central embedding model that is declared as another kind", () => {
+    const withKind = (kind: string): unknown => ({
+      ...(validRaw() as Record<string, unknown>),
+      capabilities: [{ ...validCapability(), id: "example-chat-model", kind }],
+      retrieval: { embeddingModelId: "example-chat-model" },
+    });
+    expect(parseGatewayConfig(withKind("embedding")).retrieval).toEqual({
+      embeddingModelId: "example-chat-model",
+    });
+    expect(() => parseGatewayConfig(withKind("chat"))).toThrow(
+      /retrieval\.embeddingModelId must name an embedding model/u,
+    );
   });
 
   // #4821: the rerank dialect is a closed choice; absent stays the Cohere shape.

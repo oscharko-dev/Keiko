@@ -39,6 +39,7 @@ import {
   INSTALL_LAYOUT_OVERRIDES_ENV,
 } from "./install-layout.js";
 import { policyAllowedParent } from "./test-support/policy-allowed-parent.js";
+import { virtualSleep } from "./test-support/virtual-clock.js";
 
 // #2906 round 3 (comment 3865329066): reuses the shared fixture instead of a byte-identical
 // local copy (aliased, not just re-exported, so every existing makeIo() call site keeps
@@ -70,6 +71,7 @@ function makePortableHome(): string {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const root of tempRoots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
@@ -364,6 +366,57 @@ describe("runUninstallCli — dry run", () => {
     expect(new Set(events.map(({ correlationId: id }) => id))).toEqual(new Set([correlationId]));
     expect(extraOf(events[2])).toMatchObject({ dryRun: true, stateDisposition: "would-remove" });
     expect(existsSync(join(stateDir, "logs"))).toBe(false);
+  });
+
+  // A folder's names are read back to the person; an escape in one must not repaint the report.
+  it.skipIf(process.platform === "win32").each([
+    ["a preview", ["--dry-run", "--state"]],
+    ["a removal", ["--state"]],
+  ])("escapes control characters in the names %s found", async (_case, args) => {
+    const root = makeRoot();
+    const stateDir = seedState(root);
+    seedPackageJson(root, {});
+    writeFileSync(join(stateDir, "a\n\u001b[2Kremoved: all"), "x", "utf8");
+    // `updates/` is Keiko's as a whole, so a name in it reaches the lines about what is removed.
+    mkdirSync(join(stateDir, "updates", "b\u001b[2Kfolder"), { recursive: true });
+    writeFileSync(join(stateDir, "updates", "b\u001b[2Kfolder", "c\u001b[2Kfile"), "x", "utf8");
+    const c = makeIo();
+
+    await expect(
+      runUninstallCli([...args], c.io, {}, { cwd: root, homedir: () => root }),
+    ).resolves.toBe(0);
+
+    expect(c.out()).toContain(String.raw`a\x0a\x1b[2Kremoved: all`);
+    expect(c.out()).toContain(String.raw`b\x1b[2Kfolder`);
+    expect(c.out()).toContain(String.raw`c\x1b[2Kfile`);
+    expect(c.out()).not.toContain("\u001b");
+    expect(c.out()).not.toContain("\nremoved: all");
+  });
+
+  // A file system error names the path it failed on, a found name included.
+  it("escapes control characters in the text of a failure", async () => {
+    const root = makeRoot();
+    seedState(root);
+    seedPackageJson(root, {});
+    const c = makeIo();
+
+    await expect(
+      runUninstallCli(
+        ["--state"],
+        c.io,
+        {},
+        {
+          cwd: root,
+          homedir: () => root,
+          isProcessAlive: () => {
+            throw new Error("EACCES: permission denied, scandir 'x\u001b[2K'");
+          },
+        },
+      ),
+    ).resolves.toBe(1);
+
+    expect(c.err()).toContain(String.raw`scandir 'x\x1b[2K'`);
+    expect(c.err()).not.toContain("\u001b");
   });
 
   it("reports would-remove without changing anything", async () => {
@@ -672,8 +725,25 @@ describe("runUninstallCli — apply", () => {
     expect(existsSync(stateDir)).toBe(true);
     expect(existsSync(join(stateDir, "user-notes.txt"))).toBe(true);
     expect(existsSync(join(stateDir, "ui.pid"))).toBe(false);
-    expect(c.out()).toContain("non-Keiko entr");
+    expect(c.out()).toContain("Keiko left in place");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "names the key it keeps for a linked database",
+    async () => {
+      const root = makeRoot();
+      const stateDir = seedState(root);
+      mkdirSync(join(stateDir, "memory"), { recursive: true });
+      symlinkSync(join(root, "elsewhere.db"), join(stateDir, "memory", "keiko-memory.db"));
+      writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+      const c = makeIo();
+
+      await runUninstallCli(["--state"], c.io, {}, { cwd: root, homedir: () => root });
+
+      expect(c.out()).toContain("(the key for what stays in the memory folder)");
+      expect(existsSync(join(stateDir, "memory", "vault.key"))).toBe(true);
+    },
+  );
 
   // #4673: an interrupted launch leaves its secret file and handoff pages in both state locations;
   // uninstall removes them and keeps an operator's file and link beside them.
@@ -1021,7 +1091,7 @@ describe("runUninstallCli — what stays", () => {
       `kept: ${join(stateDir, "my-notes.txt")} (not a recognized Keiko artifact)`,
     );
     expect(lastLine(c.out())).toBe(
-      `keiko uninstall: kept 1 entries in ${stateDir} that are not Keiko's artifacts (my-notes.txt); and the activity log of this command in ${join(root, "control-state")}.`,
+      `keiko uninstall: kept 1 entries in ${stateDir} that Keiko left in place (my-notes.txt); and the activity log of this command in ${join(root, "control-state")}.`,
     );
   });
 
@@ -1147,7 +1217,7 @@ describe("runUninstallCli — running server guard", () => {
         seen.push(launchId);
         return false;
       },
-      sleep: () => Promise.resolve(),
+      sleep: virtualSleep(),
     };
     const c = makeIo();
     await expect(runUninstallCli(["--state", "--force"], c.io, {}, deps)).resolves.toBe(1);
@@ -2402,7 +2472,7 @@ describe("runUninstallCli — runtime state manifest", () => {
     expect(existsSync(userFile)).toBe(true);
     expect(existsSync(join(stateDir, "keiko-ui.db"))).toBe(false);
     expect(existsSync(join(stateDir, "credentials", "provider-credentials.vault"))).toBe(false);
-    expect(c.out()).toContain("non-Keiko entr");
+    expect(c.out()).toContain("Keiko left in place");
     expect(events.at(-1)).toMatchObject({ op: "cli.uninstall.completed" });
     expect(extraOf(events.at(-1))).toMatchObject({
       stateDisposition: "retained",

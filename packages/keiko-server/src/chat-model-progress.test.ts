@@ -212,4 +212,41 @@ describe("withChatModelProgress", () => {
       vi.useRealTimers();
     }
   });
+
+  it("discards pending and late speed samples when the caller deadline fires before stream cleanup", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const frames: ChatModelProgress[] = [];
+      let open = (): void => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const held: CallStream = (request) =>
+        (async function* stream(): AsyncIterable<GatewayStreamChunk> {
+          request.generationObserver?.(10);
+          request.generationObserver?.(25);
+          yield { type: "delta", token: "x" };
+          await gate;
+          request.generationObserver?.(40);
+          yield DONE;
+        })();
+      const counted = withChatModelProgress(held, (progress) => {
+        frames.push(progress);
+      });
+      const reading = drain(counted(REQUEST, controller.signal));
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort(new DOMException("Caller deadline", "TimeoutError"));
+      await vi.advanceTimersByTimeAsync(CHAT_MODEL_PROGRESS_INTERVAL_MS);
+      open();
+      await reading;
+      expect(frames).toEqual([
+        { step: 1, chars: 0 },
+        { step: 1, chars: 10 },
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

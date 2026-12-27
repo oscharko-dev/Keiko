@@ -153,6 +153,16 @@ describe("toSummary", () => {
     expect(summary.failed).toBe(0);
   });
 
+  it("reports a run whose every step was skipped as not run, never as a failed test", () => {
+    const report = verificationReport([verificationResult("skipped")], "skipped");
+
+    const summary = toSummary(report, AVAILABLE_PROBE);
+
+    expect(summary.outcome).toBe("not-run");
+    expect(summary.failed).toBe(0);
+    expect(summary.detail).toContain("was not executed");
+  });
+
   it("reports a failed outcome when the report did not pass and was not denied", () => {
     const report = verificationReport([verificationResult("failed")], "failed");
 

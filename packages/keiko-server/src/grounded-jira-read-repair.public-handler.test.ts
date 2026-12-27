@@ -194,6 +194,8 @@ function reportNativeBody(url: URL): unknown {
     case "/rest/agile/1.0/board":
       expect(url.searchParams.get("projectKeyOrId")).toBe("KERD");
       return { startAt: 0, maxResults: 50, total: 0, isLast: true, values: [] };
+    case "/rest/api/2/configuration":
+      return { timeTrackingConfiguration: { workingHoursPerDay: 8, workingDaysPerWeek: 5 } };
     case "/rest/api/2/search":
       expect(url.searchParams.get("jql")).toBe('project = "KERD" ORDER BY key ASC');
       expect(url.searchParams.get("startAt")).toBe("0");
@@ -715,6 +717,7 @@ function observedReportFigures(f: Fixture): string {
     "/rest/api/2/issue/createmeta/KERD/issuetypes",
     "/rest/api/2/issue/createmeta/KERD/issuetypes/10",
     "/rest/agile/1.0/board",
+    "/rest/api/2/configuration",
     "/rest/api/2/search",
   ]);
   const initialAnswer = f.script.answers[0];
@@ -743,7 +746,7 @@ it("preserves real jira.report figures alongside Knowledge excerpts through fina
   expect(answerContent(result.body)).toContain(figures);
   expect(result.body).toMatchObject({ citations: [expect.anything()] });
   expect(answerContent(result.body)).toContain("KERD");
-  expect(f.native.requests).toHaveLength(5);
+  expect(f.native.requests).toHaveLength(6);
 });
 
 it.each([
@@ -781,5 +784,5 @@ it.each([
   expect(JSON.stringify(result.body)).not.toContain("Counterfeit project");
   expect(JSON.stringify(result.body)).not.toContain("KRED");
   expect(JSON.stringify(result.body)).not.toContain("99; done: 99");
-  expect(f.native.requests).toHaveLength(report ? 5 : 1);
+  expect(f.native.requests).toHaveLength(report ? 6 : 1);
 });

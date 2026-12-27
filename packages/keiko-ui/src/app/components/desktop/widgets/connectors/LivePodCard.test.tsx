@@ -79,6 +79,7 @@ it("keeps a card that was loaded ready silent", () => {
 it("keeps the reason of a failed check visible beside the chip", () => {
   const { rerender } = render(embeddedHeader({ kind: "verifying" }));
   rerender(embeddedHeader({ kind: "failed", status: "auth-failed" }));
-  expect(screen.getByTestId("acx-pod-state")).toHaveTextContent("Authentication failed");
+  // design-system/knowledge-pods.html: an expired or withdrawn token is a to-do, not a failure.
+  expect(screen.getByTestId("acx-pod-state")).toHaveTextContent("Renew access");
   expect(document.querySelector(".acx-hint")).toHaveTextContent(/The token was rejected/u);
 });

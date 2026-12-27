@@ -336,6 +336,14 @@ describe("validateCommandTaskRunResult", () => {
     expect(validateCommandTaskRunResult({ ...baseResult(), promptText: "leak me" }).ok).toBe(false);
   });
 
+  it("accepts the private-copy mark only as true (#4885)", () => {
+    expect(validateCommandTaskRunResult({ ...baseResult(), ranInPrivateCopy: true }).ok).toBe(true);
+    expect(validateCommandTaskRunResult({ ...baseResult(), ranInPrivateCopy: false })).toEqual({
+      ok: false,
+      errors: ["ranInPrivateCopy must be true when present"],
+    });
+  });
+
   it("accepts a null exit code (timed-out / cancelled run)", () => {
     const parsed = validateCommandTaskRunResult({
       ...baseResult(),

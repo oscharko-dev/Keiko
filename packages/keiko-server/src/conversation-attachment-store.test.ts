@@ -11,6 +11,7 @@ import {
   ConversationAttachmentStoreError,
   createConversationAttachmentStore,
   type ConversationAttachmentBinding,
+  type ConversationAttachmentStore,
 } from "./conversation-attachment-store.js";
 
 const BYTES = Buffer.from("image-body-that-must-stay-sealed", "utf8");
@@ -368,6 +369,119 @@ describe("conversation attachment store", () => {
       expect(() => store.stageDeleteForChats(binding().projectPath, ["chat-1"])).toThrow(
         InjectedVaultError,
       );
+    });
+  });
+
+  describe("an image a committed turn gave the model", () => {
+    interface ImageStore {
+      readonly store: ConversationAttachmentStore;
+      readonly vault: LocalSecretVault;
+      readonly clock: { now: number };
+      readonly upload: () => string;
+      readonly deliver: (ref: string) => void;
+    }
+    const imageStore = (capacity: number): ImageStore => {
+      const { vault } = memoryVault();
+      const clock = { now: 1_000 };
+      let minted = 0;
+      const store = createConversationAttachmentStore({
+        runtimeStateDir: "/unused",
+        env: {},
+        vault,
+        now: () => clock.now,
+        totalContentBytes: BYTES.length * capacity,
+        mintRef: () => attachmentRef((minted += 1)),
+      });
+      const upload = (): string => store.put({ ...binding(), bytes: BYTES }).ref;
+      const deliver = (ref: string): void => {
+        clock.now += 1;
+        store.markDelivered(ref, binding());
+      };
+      return { store, vault, clock, upload, deliver };
+    };
+
+    it("outlives the composer's release, but never its original window", () => {
+      const { store, clock, upload, deliver } = imageStore(2);
+      const delivered = upload();
+      const staged = upload();
+      deliver(delivered);
+      store.deleteBound(delivered, binding());
+      store.deleteBound(staged, binding());
+      expect(store.resolve(delivered, binding())).toEqual(BYTES);
+      expect(() => store.resolve(staged, binding())).toThrow(ConversationAttachmentStoreError);
+      clock.now = 1_000 + 30 * 60_000;
+      expect(() => store.resolve(delivered, binding())).toThrow(ConversationAttachmentStoreError);
+    });
+
+    it("makes room for a new image, the longest delivered one first", () => {
+      const { store, upload, deliver } = imageStore(3);
+      const [first, second, staged] = [upload(), upload(), upload()];
+      deliver(second);
+      deliver(first);
+      const fresh = upload();
+      expect(() => store.resolve(second, binding())).toThrow(ConversationAttachmentStoreError);
+      for (const kept of [first, staged, fresh])
+        expect(store.resolve(kept, binding())).toEqual(BYTES);
+    });
+
+    it("counts its age from the first turn that used it", () => {
+      const { store, upload, deliver } = imageStore(3);
+      const [first, second] = [upload(), upload()];
+      upload();
+      deliver(first);
+      deliver(second);
+      // The question is answered again: the image was given to the model once more.
+      deliver(first);
+      upload();
+      expect(() => store.resolve(first, binding())).toThrow(ConversationAttachmentStoreError);
+      expect(store.resolve(second, binding())).toEqual(BYTES);
+    });
+
+    it("may be gone by the time its turn is saved, which is no failure", () => {
+      const { store, clock, upload, deliver } = imageStore(2);
+      const [expired, released] = [upload(), upload()];
+      store.deleteBound(released, binding());
+      expect(() => {
+        deliver(released);
+      }).not.toThrow();
+      clock.now = 1_000 + 30 * 60_000;
+      expect(() => {
+        deliver(expired);
+      }).not.toThrow();
+      expect(() => store.resolve(expired, binding())).toThrow(ConversationAttachmentStoreError);
+    });
+
+    it("gives nothing up for an upload that would still not fit", () => {
+      const { store, upload, deliver } = imageStore(2);
+      const [delivered, staged] = [upload(), upload()];
+      deliver(delivered);
+      const large = Buffer.alloc(BYTES.length * 2, 1);
+      expect(() =>
+        store.put({
+          ...binding(),
+          sizeBytes: large.length,
+          sha256: createHash("sha256").update(large).digest("hex"),
+          bytes: large,
+        }),
+      ).toThrow(ConversationAttachmentStoreError);
+      for (const kept of [delivered, staged]) expect(store.resolve(kept, binding())).toEqual(BYTES);
+    });
+
+    it("is handed over only under its own binding and is removed with its chat", () => {
+      const { store, vault, upload, deliver } = imageStore(1);
+      const ref = upload();
+      expect(() => {
+        store.markDelivered(ref, { ...binding(), sessionId: "another-session" });
+      }).toThrow(ConversationAttachmentStoreError);
+      deliver(ref);
+      store.deleteForChat("/workspace/project", "chat-1");
+      expect(vault.has(ref)).toBe(false);
+    });
+
+    it("is refused as corrupt when its delivery mark is not a time", () => {
+      expectRecordRemovedDuringValidUpload((record) => {
+        record.deliveredAt = "yesterday";
+      });
     });
   });
 

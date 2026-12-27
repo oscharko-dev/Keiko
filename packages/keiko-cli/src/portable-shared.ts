@@ -217,10 +217,14 @@ export function layoutForSetupManifest(
 ): PortableLayout {
   const layout = layoutFor(target, root);
   if (target !== "windows-x64" || manifest.schemaVersion !== 2) return layout;
-  const resourceRoot = join(
-    layout.installRoot,
-    ...manifest.windowsGeneration.resourceRoot.split("/"),
-  );
+  return layoutForWindowsGeneration(layout, manifest.windowsGeneration);
+}
+
+export function layoutForWindowsGeneration(
+  layout: PortableLayout,
+  generation: WindowsGenerationBinding,
+): PortableLayout {
+  const resourceRoot = join(layout.installRoot, ...generation.resourceRoot.split("/"));
   return {
     ...layout,
     resourceRoot,
@@ -229,4 +233,14 @@ export function layoutForSetupManifest(
     runtimeNodePath: join(resourceRoot, "runtime", "node", "node.exe"),
     runtimeSupervisorPath: join(resourceRoot, "runtime", "native", "keiko-runtime-supervisor.exe"),
   };
+}
+
+/** The two launch files that must accompany the packed app in either portable layout. */
+export function portableLaunchFiles(
+  layout: PortableLayout,
+): readonly { label: string; path: string }[] {
+  return [
+    { label: "bundled Node runtime", path: layout.runtimeNodePath },
+    { label: "primary launcher", path: layout.primaryLauncherPath },
+  ];
 }

@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 
 import { parseChangedFiles } from "./check-mutation-scope.mjs";
+import { LCOV_CANDIDATES, readReports } from "./check-new-code-coverage.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
-import { isCoverableProductSource, systemGitExecutable } from "./sonar-analysis-scope.mjs";
+import { newCodeCoverage, parseDiffAddedLines } from "./lib/new-code-coverage.mjs";
+import {
+  isCoverableProductSource,
+  sonarWildcardMatcher,
+  systemGitExecutable,
+} from "./sonar-analysis-scope.mjs";
 import {
   KEIKO_GATE_ID,
   KEIKO_REPOSITORY_GATE_CONTRACT,
@@ -23,7 +31,8 @@ function finiteNumber(value) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function evaluateSonarPullRequest({
+// What the pull request's gate and, once a night, dev's gate both judge.
+export function evaluateSonarAnalysis({
   analysis,
   analyzable = true,
   customGate,
@@ -43,6 +52,16 @@ export function evaluateSonarPullRequest({
   ];
 }
 
+// A pull request has two things dev has not: an earlier analysis of the same head may exist, and the
+// run holds the change and its coverage reports to compare the analysis with.
+export function evaluateSonarPullRequest(evidence) {
+  return [
+    ...ownAnalysisFailures(evidence.analysis, evidence.scanStartedAt),
+    ...unjudgedLineFailures(evidence),
+    ...evaluateSonarAnalysis(evidence),
+  ];
+}
+
 function analysisFailures(analysis, headSha) {
   const failures = [];
   if (analysis === undefined) failures.push("SonarCloud has no analysis for this pull request.");
@@ -51,6 +70,18 @@ function analysisFailures(analysis, headSha) {
   if (analysis?.qualityGateStatus !== KEIKO_REPOSITORY_GATE_CONTRACT.nativeGateStatus)
     failures.push(`SonarCloud native quality gate is ${analysis?.qualityGateStatus ?? "missing"}.`);
   return failures;
+}
+
+// The commit alone does not name the analysis: an earlier run or attempt of the same head may have
+// left one. This gate judges only an analysis made after its own scan started.
+function ownAnalysisFailures(analysis, scanStartedAt) {
+  const started = Date.parse(scanStartedAt ?? "");
+  const analysed = Date.parse(analysis?.analysisDate ?? "");
+  // A date that cannot be read proves nothing.
+  if (Number.isNaN(started) || Number.isNaN(analysed) || analysed < started) {
+    return ["SonarCloud's latest analysis is not the one this job's scan made."];
+  }
+  return [];
 }
 
 function findingFailures(issuesTotal, measures, analyzable) {
@@ -98,6 +129,70 @@ function coverageFailures(measures, analyzable) {
     rate: measures.new_coverage,
     violates: (value) => value < KEIKO_REPOSITORY_GATE_CONTRACT.newCodeCoverageMinimum,
   });
+}
+
+// An analysis made without coverage counts no line to cover, its native gate says OK and no rate
+// exists to fail. This run's own reports say whether there was anything to judge.
+function unjudgedLineFailures({ analyzable = true, measurableLines, measures }) {
+  if (!analyzable || measurableLines === 0) return [];
+  if (measurableLines === undefined)
+    return [
+      "No coverage report of this run, or no base commit to compare it with: nothing confirms that " +
+        "SonarCloud judged coverage.",
+    ];
+  if (measures.new_lines_to_cover > 0) return [];
+  return [
+    `SonarCloud judged no new line to cover, but this run's coverage reports record ` +
+      `${String(measurableLines)}: its analysis was made without them.`,
+  ];
+}
+
+// What SonarCloud never analyses can owe it no coverage.
+function sonarIgnores(properties) {
+  const patterns = properties
+    .split(/\r\n?|\n/u)
+    .filter((line) => /^sonar\.(?:coverage\.)?exclusions=/u.test(line))
+    .flatMap((line) => line.slice(line.indexOf("=") + 1).split(","))
+    .filter((pattern) => pattern.length > 0);
+  const matchers = patterns.map((pattern) => sonarWildcardMatcher(pattern));
+  return (path) => matchers.some((matches) => matches(path));
+}
+
+// The new lines of the change that this run's coverage reports recorded and SonarCloud analyses.
+// Undefined without a base or a report: nothing can be said then, and the gate refuses. The lines
+// are numbered as the measured tree numbers them: the reports and the scan are of the checked-out
+// merge candidate, which holds what the base branch added above a changed line. Re-indented lines
+// are not counted.
+export function measurableNewLines({
+  base,
+  execute = execFileSync,
+  properties = readFileSync(new URL("../sonar-project.properties", import.meta.url), "utf8"),
+  reports = readReports(LCOV_CANDIDATES),
+  root = process.cwd(),
+}) {
+  if (base === undefined || base.length === 0 || reports === undefined) return undefined;
+  const diff = execute(
+    systemGitExecutable(),
+    [
+      "diff",
+      "-U0",
+      "--no-ext-diff",
+      "--no-color",
+      "--find-renames",
+      "--ignore-all-space",
+      "--src-prefix=a/",
+      "--dst-prefix=b/",
+      `${base}...HEAD`,
+      "--",
+    ],
+    { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  const ignored = sonarIgnores(properties);
+  return newCodeCoverage({
+    addedLinesByFile: parseDiffAddedLines(diff),
+    inScope: (path) => isCoverableProductSource(path) && !ignored(path),
+    lcov: reports.lcov,
+  }).linesToCover;
 }
 
 function duplicationFailures(measures, analyzable) {
@@ -196,7 +291,11 @@ async function fetchEvidence(pullRequest, token, load = sonarJson) {
     analysis:
       entry === undefined
         ? undefined
-        : { commitSha: entry.commit?.sha, qualityGateStatus: entry.status?.qualityGateStatus },
+        : {
+            analysisDate: entry.analysisDate,
+            commitSha: entry.commit?.sha,
+            qualityGateStatus: entry.status?.qualityGateStatus,
+          },
     issuesTotal: finiteNumber(issues.total),
     measures: measuresFromPayload(measures),
     overallMeasures: measuresFromPayload(overall),
@@ -210,10 +309,14 @@ export async function runSonarPullRequestGateCli(input = {}) {
   const headSha = env.SONAR_HEAD_SHA;
   if (pullRequest === undefined || headSha === undefined)
     throw new Error("SONAR_PULL_REQUEST and SONAR_HEAD_SHA are required.");
+  const scanStartedAt = env.SONAR_SCAN_STARTED_AT;
+  if (Number.isNaN(Date.parse(scanStartedAt ?? "")))
+    throw new Error("SONAR_SCAN_STARTED_AT must name when this job's scan started.");
   await (input.run ?? runSonarPullRequestGate)({
     base: env.SONAR_BASE_SHA,
     headSha,
     pullRequest,
+    scanStartedAt,
     token: env.SONAR_TOKEN,
   });
 }
@@ -225,12 +328,21 @@ export async function runSonarPullRequestGate({
   load = sonarJson,
   log = console.log,
   pullRequest,
+  reports,
   root,
+  scanStartedAt,
   token,
 }) {
   const evidence = await fetchEvidence(pullRequest, token, load);
   const analyzable = isAnalyzableChange({ base, execute, head: headSha, root });
-  const failures = evaluateSonarPullRequest({ ...evidence, analyzable, headSha });
+  const measurableLines = analyzable ? measurableNewLines({ base, execute, reports, root }) : 0;
+  const failures = evaluateSonarPullRequest({
+    ...evidence,
+    analyzable,
+    headSha,
+    measurableLines,
+    scanStartedAt,
+  });
   if (failures.length > 0) throw new Error(failures.join(" "));
   log(`sonar-pr-quality-gate: PASS - PR #${pullRequest} is clean at ${headSha}.`);
 }

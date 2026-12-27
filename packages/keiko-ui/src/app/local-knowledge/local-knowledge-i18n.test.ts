@@ -156,13 +156,13 @@ describe("Knowledge Pod guidance copy", () => {
       [
         "embedding-mismatch",
         "pod",
-        "Embedding mismatch",
+        "Needs processing",
         "Semantic retrieval is disabled for this pod until it is processed again locally.",
       ],
       [
         "embedding-mismatch",
         "pod-set",
-        "Embedding mismatch",
+        "Needs processing",
         "Semantic retrieval is disabled for affected set members until they are processed again locally.",
       ],
       [

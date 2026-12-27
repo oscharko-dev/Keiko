@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
-import { ComposerShell, composerEnterSubmits } from "./ComposerShell";
+import { ComposerShell, composerEnterSubmits, useComposerAutoGrow } from "./ComposerShell";
 
 function renderShell(onSubmit: () => void, value = "draft"): void {
   render(
@@ -157,5 +157,41 @@ describe("ComposerShell paste of files", () => {
         clipboardData: { files: [image], items: [], getData: (): string => "" },
       }),
     ).toBe(true);
+  });
+});
+
+describe("useComposerAutoGrow", () => {
+  function Draft({ value }: { readonly value: string }): ReactNode {
+    const input = useRef<HTMLTextAreaElement>(null);
+    useComposerAutoGrow(input, value);
+    return (
+      <div data-testid="frame">
+        <textarea ref={input} readOnly value={value} aria-label="Draft" />
+      </div>
+    );
+  }
+
+  // A scrolling region around the composer lost its place whenever the input shrank to be measured.
+  it("keeps the height around the input while it measures the draft", () => {
+    const held: string[] = [];
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(186);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      held.push(this.parentElement?.style.minHeight ?? "");
+      return 209;
+    });
+    try {
+      const { rerender } = render(<Draft value="one" />);
+      rerender(<Draft value={"one\ntwo"} />);
+      expect(held).toEqual(["186px", "186px"]);
+      expect(screen.getByRole("textbox", { name: "Draft" })).toHaveStyle({ height: "209px" });
+      expect(screen.getByTestId("frame").style.minHeight).toBe("");
+      rerender(<Draft value="" />);
+      expect(screen.getByRole("textbox", { name: "Draft" }).style.height).toBe("auto");
+      expect(screen.getByTestId("frame").style.minHeight).toBe("");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

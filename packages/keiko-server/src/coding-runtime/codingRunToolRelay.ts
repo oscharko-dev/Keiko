@@ -1,4 +1,4 @@
-// One Keiko-owned MCP server per native Coding run, served through Keiko's managed MCP relay: the
+// One Keiko-owned MCP server per Coding run, served through Keiko's managed MCP relay: the
 // shared machinery behind the Knowledge Pods and MemoriaViva recall servers. Each run gets its own
 // host with fixed read tools, bound to the run's authority and lifetime. OpenCode sees an ordinary
 // MCP server: nothing here depends on its internals.
@@ -102,10 +102,16 @@ type Host<Context extends ManagedMcpInvocationContext> = ReturnType<
   typeof createManagedMcpHost<Context>
 >;
 
+export interface CodingRunToolConnections extends CodingJiraConnections {
+  /** The fixed catalog admitted for this run, without an invocation or close capability. */
+  readonly readCatalog: (runId: string) => Promise<Pick<ExternalMcpConnection, "signal" | "tools">>;
+}
+
 interface Entry<Binding, Context extends ManagedMcpInvocationContext> {
   readonly binding: Binding;
   readonly lifetime: AbortController;
   readonly host: Host<Context>;
+  readonly connection: ExternalMcpConnection;
   readonly endpoint: ReturnType<typeof createMcpRelayEndpoint>;
 }
 
@@ -260,11 +266,11 @@ export class CodingRunToolRelay<
     base: CodingJiraConnections | undefined,
     binding: Binding,
     authority: CodingRunToolAuthority,
-  ): CodingJiraConnections {
+  ): CodingRunToolConnections {
     const name = this.#options.serverName;
     let entry: Entry<Binding, Context> | undefined;
     const runEntry = (): Entry<Binding, Context> => (entry ??= this.#entry(binding, authority));
-    return keepBasePrewarm(base, name, {
+    const managed = keepBasePrewarm(base, name, {
       generation: (server, correlationId): AbortSignal => {
         if (server.name !== name)
           return base?.generation(server, correlationId) ?? AbortSignal.abort();
@@ -272,12 +278,24 @@ export class CodingRunToolRelay<
           return AbortSignal.abort();
         return runEntry().lifetime.signal;
       },
-      serve: (server, request, context): Promise<Response> => {
-        if (server === name) return this.#serve(binding, authority, runEntry, request, context);
+      serve: (server, request, context, checkCatalog): Promise<Response> => {
+        if (server === name)
+          return this.#serve(binding, authority, runEntry, request, context, checkCatalog);
         if (base === undefined) return Promise.reject(denied());
-        return base.serve(server, request, context);
+        return base.serve(server, request, context, checkCatalog);
       },
     });
+    return {
+      ...managed,
+      readCatalog: async (runId): Promise<Pick<ExternalMcpConnection, "signal" | "tools">> => {
+        if (this.#closed || !authorityCurrent(authority, runId, "discovery")) throw denied();
+        const { host, connection } = runEntry();
+        await host.admit(runId);
+        if (connection.signal.aborted || !authorityCurrent(authority, runId, "discovery"))
+          throw denied();
+        return { tools: connection.tools, signal: connection.signal };
+      },
+    };
   }
 
   async #serve(
@@ -286,6 +304,7 @@ export class CodingRunToolRelay<
     runEntry: () => Entry<Binding, Context>,
     request: Request,
     context: ManagedMcpInvocationContext,
+    checkCatalog: Parameters<CodingJiraConnections["serve"]>[3],
   ): Promise<Response> {
     const beforeEffect = (): boolean =>
       context.beforeEffect() &&
@@ -294,6 +313,7 @@ export class CodingRunToolRelay<
     if (!beforeEffect()) throw denied();
     const entry = runEntry();
     await entry.host.admit(context.correlationId);
+    checkCatalog?.(entry.connection);
     const invocation = this.#options.invocation(binding, authority, {
       ...context,
       signal: AbortSignal.any([context.signal, entry.lifetime.signal]),
@@ -337,11 +357,9 @@ export class CodingRunToolRelay<
       catalogMode: "fixed",
       log: this.#options.log ?? deps.activityLog ?? { write: (): void => undefined },
     });
-    const endpoint = createMcpRelayEndpoint(
-      nativeConnection(host, current, lifetime.signal, this.#receiptGuard(deps)),
-      this.#options.tools,
-    );
-    return { binding, lifetime, host, endpoint };
+    const connection = nativeConnection(host, current, lifetime.signal, this.#receiptGuard(deps));
+    const endpoint = createMcpRelayEndpoint(connection, this.#options.tools);
+    return { binding, lifetime, host, connection, endpoint };
   }
 
   /**

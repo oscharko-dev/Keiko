@@ -38,9 +38,9 @@ describe("code copy feedback lifecycle", () => {
     setClientDiagnosticWriter(writer);
     const view = render(<SafeMarkdown source={"```js\nconst value = 7;\n```"} />);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
     });
-    expect(screen.getByText("Code copied")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
     expect(vi.getTimerCount()).toBe(1);
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
@@ -48,7 +48,7 @@ describe("code copy feedback lifecycle", () => {
       expect(writer).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({
-          stageReport: expect.objectContaining({ stage: "markdown copy feedback", phase }),
+          stageReport: expect.objectContaining({ stage: "copy feedback", phase }),
         }),
       );
     }
@@ -61,7 +61,7 @@ describe("code copy feedback lifecycle", () => {
       const pending = pendingClipboard();
       writeText.mockReturnValue(pending.promise);
       const view = render(<SafeMarkdown source={"```js\nconst value = 7;\n```"} />);
-      fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
       view.unmount();
       await act(async () => {
         if (outcome === "resolve") pending.resolve();
@@ -75,7 +75,7 @@ describe("code copy feedback lifecycle", () => {
   it("replaces earlier feedback with one timer for the latest successful copy", async () => {
     const view = render(<SafeMarkdown source={"```js\nconst value = 7;\n```"} />);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
     });
     act(() => vi.advanceTimersByTime(1000));
     await act(async () => {
@@ -83,7 +83,7 @@ describe("code copy feedback lifecycle", () => {
     });
     expect(vi.getTimerCount()).toBe(1);
     act(() => vi.advanceTimersByTime(1000));
-    expect(screen.getByText("Code copied")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -91,13 +91,13 @@ describe("code copy feedback lifecycle", () => {
   it("retains success feedback for its original duration while mounted", async () => {
     render(<SafeMarkdown source={"```js\nconst value = 7;\n```"} />);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Copy code block" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
     });
     act(() => vi.advanceTimersByTime(1499));
-    expect(screen.getByText("Code copied")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.queryByText("Code copied")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy code block" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

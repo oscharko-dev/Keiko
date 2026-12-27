@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// The OpenCode release watch's one tracking issue (.github/workflows/opencode-release-watch.yml).
+// The one tracking issue of a scheduled watch: the OpenCode release watch calls it as a CLI
+// (.github/workflows/opencode-release-watch.yml), the action advisory watch imports it with its own
+// marker (scripts/action-advisory-watch.mjs).
 // Every write goes through one lookup that binds the target to an issue the workflow itself owns:
 // open, opened by the workflow's own account, and carrying the marker as the body's first line.
 // More than one such issue is ambiguous and fails; an issue that only mentions the marker, or was
@@ -18,8 +20,8 @@ export const WATCH_AUTHOR = "github-actions[bot]";
 const PAGE_SIZE = 100;
 const PAGE_LIMIT = 20;
 
-/** Whether an issue listing entry is the watch's own tracking issue. */
-export function ownedWatchIssue(entry) {
+/** Whether an issue listing entry is the tracking issue of the watch that owns `marker`. */
+export function ownedWatchIssue(entry, marker = WATCH_MARKER) {
   return (
     entry !== null &&
     typeof entry === "object" &&
@@ -27,7 +29,7 @@ export function ownedWatchIssue(entry) {
     entry.state === "open" &&
     entry.user?.login === WATCH_AUTHOR &&
     typeof entry.body === "string" &&
-    entry.body.split(/\r?\n/u, 1)[0] === WATCH_MARKER &&
+    entry.body.split(/\r?\n/u, 1)[0] === marker &&
     Number.isSafeInteger(entry.number)
   );
 }
@@ -45,11 +47,11 @@ async function issuePage(api, page) {
  * The one owned tracking issue's number, or undefined when there is none. Fails on an incomplete
  * listing and on more than one owned issue, so no write ever lands on a guess.
  */
-export async function ownedWatchIssueNumber(api) {
+export async function ownedWatchIssueNumber(api, marker = WATCH_MARKER) {
   const owned = [];
   for (let page = 1; page <= PAGE_LIMIT; page += 1) {
     const entries = await issuePage(api, page);
-    owned.push(...entries.filter(ownedWatchIssue));
+    owned.push(...entries.filter((entry) => ownedWatchIssue(entry, marker)));
     if (entries.length < PAGE_SIZE) {
       if (owned.length > 1) {
         throw new Error(
@@ -62,9 +64,9 @@ export async function ownedWatchIssueNumber(api) {
   throw new Error("the issue listing is longer than the watch reads; nothing was written");
 }
 
-export async function upsert(api, { title, body }) {
-  if (!body.startsWith(`${WATCH_MARKER}\n`)) throw new Error("the body must start with the marker");
-  const number = await ownedWatchIssueNumber(api);
+export async function upsert(api, { title, body, marker = WATCH_MARKER }) {
+  if (!body.startsWith(`${marker}\n`)) throw new Error("the body must start with the marker");
+  const number = await ownedWatchIssueNumber(api, marker);
   if (number === undefined) {
     const created = await api("POST", "issues", { title, body });
     return { action: "created", number: created.number };
@@ -73,21 +75,23 @@ export async function upsert(api, { title, body }) {
   return { action: "updated", number };
 }
 
-export async function close(api, { comment }) {
-  const number = await ownedWatchIssueNumber(api);
+export async function close(api, { comment, marker = WATCH_MARKER }) {
+  const number = await ownedWatchIssueNumber(api, marker);
   if (number === undefined) return { action: "none" };
   await api("POST", `issues/${number}/comments`, { body: comment });
   await api("PATCH", `issues/${number}`, { state: "closed", state_reason: "completed" });
   return { action: "closed", number };
 }
 
-function restApi(env) {
+/** A JSON client for this repository's REST paths, or for the whole API with `scope: "global"`. */
+export function restApi(env, scope = "repository") {
   const token = env.GH_TOKEN;
   const repository = env.GITHUB_REPOSITORY;
   if (!token || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? "")) {
     throw new Error("GH_TOKEN and GITHUB_REPOSITORY are required");
   }
-  const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}/`;
+  const root = `${env.GITHUB_API_URL ?? "https://api.github.com"}/`;
+  const base = scope === "global" ? root : `${root}repos/${repository}/`;
   return async (method, path, body) => {
     const response = await globalThis.fetch(`${base}${path}`, {
       method,

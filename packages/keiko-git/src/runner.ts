@@ -822,10 +822,15 @@ function defaultPort(protocol: string): string {
 }
 
 // A rule that names a port: `host:port` or `[ipv6]:port`. A bare IPv6 address has several colons.
+// The target's address comes from the URL parser, so a rule's address is read by the same one:
+// `[0:0:0:0:0:0:0:1]:443` names the target `::1`.
 function portRule(entry: string): HostPort | undefined {
   const match = /^\[([^\]]+)\]:(\d+)$|^([^:]+):(\d+)$/u.exec(entry.toLowerCase());
   if (match === null) return undefined;
-  return { host: match[1] ?? match[3] ?? "", port: String(Number(match[2] ?? match[4])) };
+  const port = String(Number(match[2] ?? match[4]));
+  const address = match[1];
+  if (address === undefined) return { host: match[3] ?? "", port };
+  return { host: noProxyTarget(`http://[${address}]/`)?.host ?? address, port };
 }
 
 /**
@@ -1219,6 +1224,11 @@ async function runWithEffectiveLineEndings(
   return await runFilterNeutralized(args, { ...options, timeoutMs }, lineEndings);
 }
 
+// With a line-ending conversion in effect, Git names every file it would convert on stderr. Those
+// notices share the caller's byte limit with the answer, so a change to many files returned no diff
+// at all. A read converts nothing, so it does not ask for them; staging reads the person's own value.
+const NO_LINE_ENDING_NOTICE_ARGS: readonly string[] = ["-c", "core.safecrlf=false"];
+
 async function runFilterNeutralized(
   args: readonly string[],
   options: Parameters<GitProcessRunner>[1],
@@ -1245,6 +1255,7 @@ async function runFilterNeutralized(
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
   return await createGitProcessRunnerWithFixedArgs(gitEnv, [
     ...LOCAL_READ_CONFIG_ARGS,
+    ...NO_LINE_ENDING_NOTICE_ARGS,
     ...lineEndings,
     ...filterNeutralizingArgs(names),
   ])(args, read);

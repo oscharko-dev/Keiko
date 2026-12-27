@@ -9,7 +9,7 @@ const workflow = parse(
 );
 
 describe("CI provenance authority", () => {
-  it.each(["build-scan-sbom-smoke", "firefox-smoke", "webkit-smoke", "ui"])(
+  it.each(["build-scan-sbom-smoke", "firefox-smoke", "webkit-smoke", "ui", "ui-journeys"])(
     "%s executes candidate code without OIDC or attestation authority",
     (id) => {
       expect(workflow.jobs[id].permissions).toEqual({ contents: "read" });

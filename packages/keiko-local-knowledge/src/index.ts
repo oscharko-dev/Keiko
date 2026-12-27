@@ -47,6 +47,7 @@ export {
   type PdfDocumentBlobRecord,
   type PdfDocumentBlobWriteResult,
 } from "./document-blob-store.js";
+export { capsuleAnswersWhileIndexing, capsuleCanAnswer } from "./capsule-answerability.js";
 export {
   createCapsule,
   deleteCapsule,
@@ -68,6 +69,8 @@ export {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
+  SEARCH_MODEL_CHANGE_RUNNING_CODE,
+  SEARCH_MODEL_CHANGED_CODE,
   isEmptyEmbeddingMigration,
   settleInterruptedEmbeddingMigration,
   startEmbeddingMigration,
@@ -81,6 +84,11 @@ export {
   type EmbeddingMigrationTarget,
   type ReembedPodIntoShadowOptions,
 } from "./embedding-migration.js";
+export {
+  holdPodForIndexing,
+  isPodBeingIndexed,
+  waitUntilPodIsIdle,
+} from "./indexing/active-runs.js";
 export {
   addSourceToCapsule,
   listCapsuleSources,
@@ -209,7 +217,11 @@ export {
 export * from "./indexing/index.js";
 export * from "./retrieval/index.js";
 export * from "./conversation/index.js";
-export { readCitationExcerpt } from "./conversation/citation-excerpts.js";
+export {
+  readCitationExcerpt,
+  readRedactedCitationExcerpt,
+  type ExcerptRedactor,
+} from "./conversation/citation-excerpts.js";
 export {
   lookupCitationPreviewSnapshot,
   lookupCitationPreviewSnapshotForStoredCitation,
@@ -365,6 +377,7 @@ export {
 } from "./connector-source-metadata.js";
 export {
   applyConnectorSyncRun,
+  readIndexedConnectorItemKeys,
   createConnectorPodShell,
   recordUnappliedConnectorSyncRun,
   requireConnectorSourceMetadata,

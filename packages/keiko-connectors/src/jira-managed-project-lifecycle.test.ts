@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseJiraIssueTemplate } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   PROJECT_LIFECYCLE_FIXTURE_CASES as CASES,
   PROJECT_LIFECYCLE_REVIEW as PROJECT,
@@ -98,6 +99,21 @@ describe("current project and association prerequisites", () => {
     expect(safeSchemeBodyId("0", true)).toBe(0);
     expect(safeSchemeBodyId("0")).toBeUndefined();
   });
+  // The argument schema makes the type optional, and Jira names one on every project: a review that
+  // leaves it out must not read as "the project changed". Found against Jira 10.3.26.
+  it.each(CASES.filter((selected) => selected.name !== "jira.update-project-type"))(
+    "admits $name whose review leaves out the optional project type",
+    async (selected) => {
+      const native = projectLifecycleFixture(selected);
+      const review = { ...(selected.args.expectedProject as Record<string, unknown>) };
+      delete review.projectTypeKey;
+      const args = { ...selected.args, expectedProject: review as CatalogJsonObject };
+      expect(await execute(selected.name, args, native.request, native.ports, true)).toEqual({
+        ok: true,
+        receipt: {},
+      });
+    },
+  );
   it("does not infer an omitted/null archived boolean", async () => {
     for (const archived of [undefined, null, "false"]) {
       const selected = CASES[1];

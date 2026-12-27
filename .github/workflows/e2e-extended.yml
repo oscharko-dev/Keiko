@@ -8,7 +8,9 @@ name: E2E Extended
 
 on:
   schedule:
-    - cron: "0 6 * * *"
+    # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
+    # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
+    - cron: "7 14 * * *"
   workflow_dispatch:
     inputs:
       code_task_real_binary:
@@ -111,7 +113,7 @@ jobs:
       - name: Build internal packages
         run: npm run build:packages
       - name: Install Playwright browser
-        run: node node_modules/playwright/cli.js install --with-deps chromium
+        run: node scripts/install-playwright.mjs chromium
       - name: Run ${{ matrix.suite }}
         run: npm run ${{ matrix.suite }}
       # #2485: without retained traces/screenshots a nightly red is undiagnosable from logs alone
@@ -122,12 +124,14 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
         run: echo "SUITE_SLUG=${SUITE//:/-}" >> "$GITHUB_ENV"
-      - name: Upload failure artifacts (traces, screenshots)
+      - name: Upload failure artifacts (traces, screenshots, Activity Log)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extended-e2e-failure-${{ env.SUITE_SLUG }}
-          path: test-results/
+          path: |
+            test-results/
+            /tmp/keiko-e2e/**/logs/
           retention-days: 14
 
   # Issue #2474 — the Code-task journeys (#2385 tracer, #2386 authority, #2387 research/skills/
@@ -168,9 +172,12 @@ jobs:
       - name: Build UI static export
         run: npm run build:ui
       - name: Install Playwright browser
-        run: node node_modules/playwright/cli.js install --with-deps chromium
+        run: node scripts/install-playwright.mjs chromium
       - name: Run test:e2e:code-task:opencode-tracer
         run: npm run test:e2e:code-task:opencode-tracer
+      - name: Run test:e2e:coding-send-after-undo
+        if: ${{ !cancelled() }}
+        run: npm run test:e2e:coding-send-after-undo
       - name: Run test:e2e:code-task:authority
         if: ${{ !cancelled() }}
         run: npm run test:e2e:code-task:authority
@@ -178,12 +185,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run test:e2e:code-task-research-2387
       # #2485: same failure-diagnosability aid as the extended matrix above.
-      - name: Upload failure artifacts (traces, screenshots)
+      - name: Upload failure artifacts (traces, screenshots, Activity Log)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: code-task-e2e-failure
-          path: test-results/
+          path: |
+            test-results/
+            /tmp/keiko-e2e/**/logs/
           retention-days: 14
 
   code-task-real-binary:

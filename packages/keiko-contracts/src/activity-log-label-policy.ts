@@ -1,4 +1,6 @@
 /** Shared body-free label privacy policy used by Activity Log and browser report producers. */
+import { containsIssuerToken } from "./issuer-token-shapes.js";
+
 const SECRET_PATTERNS: readonly RegExp[] = [
   /^(?:sk|pk|rk|ak|sk-proj|sk-ant)-[a-z0-9_-]{8,}/i,
   /^(?:ghp|gho|ghu|ghs|ghr|github_pat)_/,
@@ -185,6 +187,7 @@ function hasOpaqueTokenRun(value: string): boolean {
 // A stable digest of a secret is worse than useless: it is an oracle that confirms a guess.
 export function looksLikeSecret(value: string): boolean {
   if (SECRET_PATTERNS.some((pattern) => pattern.test(value))) return true;
+  if (containsIssuerToken(value)) return true;
   return hasOpaqueTokenRun(value);
 }
 

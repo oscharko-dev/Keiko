@@ -110,6 +110,14 @@ function hasBoundedLifetime(
   return isTime(issued) && isTime(expires) && expires > issued && expires - issued <= maximumMs;
 }
 
+// A window's approval lasts as long as the window is used (ADR-0141 D5), so only a remembered one has
+// a longest lifetime. One old window must not make the whole list unreadable, where it is revoked.
+function hasApprovalLifetime(value: Record<string, unknown>): boolean {
+  const longestMs =
+    value.remembered === false ? Number.MAX_SAFE_INTEGER : BROWSER_APPROVAL_REMEMBER_TTL_MS;
+  return hasBoundedLifetime(value, "approvedAtMs", longestMs);
+}
+
 function hasValidLastUse(value: Record<string, unknown>): boolean {
   const used = value.lastUsedAtMs;
   const approved = value.approvedAtMs;
@@ -153,7 +161,7 @@ export function isBrowserApprovalDescriptor(value: unknown): value is BrowserApp
     exactKeys(value, fields, "browserApprovalDescriptor").length === 0 &&
     isBrowserApprovalId(value.approvalId) &&
     typeof value.remembered === "boolean" &&
-    hasBoundedLifetime(value, "approvedAtMs", BROWSER_APPROVAL_REMEMBER_TTL_MS) &&
+    hasApprovalLifetime(value) &&
     hasValidLastUse(value) &&
     matches(value.publicKeyFingerprint, /^[a-f0-9]{64}$/u)
   );

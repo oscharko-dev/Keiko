@@ -316,7 +316,7 @@ describe("recordVerifiedManagedHead (#3382)", () => {
     expect(order).toEqual(["observe:start", "observe:end", "contender"]);
   });
 
-  // The half of the deadline the seam cannot enforce: `runExclusive` has no cancellation, so an
+  // The half of the deadline the seam cannot enforce: the restamp's wait is not given the signal, so an
   // attempt whose caller has already given up still runs. It must run to a NO-OP. Without the check
   // immediately before the write, an attempt that acquired the key late would observe a head and
   // persist it — a baseline appearing after the request it belonged to was answered (CodeRabbit,

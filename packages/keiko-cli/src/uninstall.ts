@@ -53,6 +53,7 @@ import {
 } from "./cli-control-state.js";
 import type { CliIo } from "./runner.js";
 import { LauncherError } from "./launcher-platforms.js";
+import { safeForTerminal } from "./terminal-text.js";
 import { removeLauncherShortcuts } from "./launcher.js";
 import {
   KEIKO_START_SCRIPT,
@@ -378,10 +379,12 @@ function removeLaunchersStep(
   io: CliIo,
   deps: ResolvedDeps,
   stateDir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): number {
   if (!opts.scopes.launchers) return 0;
   const result = removeLauncherShortcuts(io, {
     stateDir,
+    securityLogSink,
     homedir: deps.homedir(),
     dryRun: opts.dryRun,
   });
@@ -515,24 +518,25 @@ function removeOwnedFiles(
   for (const file of scan.files) {
     if (held.has(file.absPath)) continue;
     if (dryRun) {
-      io.out(`would-remove: ${file.absPath}\n`);
+      io.out(`would-remove: ${safeForTerminal(file.absPath)}\n`);
       continue;
     }
     unlinkSync(file.absPath);
-    io.out(`removed: ${file.absPath}\n`);
+    io.out(`removed: ${safeForTerminal(file.absPath)}\n`);
   }
 }
 
 function retainedReasonLabel(reason: RetainedNode["reason"]): string {
   if (reason === "symlink") return "symlink — not followed";
   if (reason === "hardlink") return "hardlink — not modified or removed";
+  if (reason === "database-key") return "the key for what stays in the memory folder";
   return "not a recognized Keiko artifact";
 }
 
 function reportRetained(scan: RuntimeStateScan, io: CliIo): void {
   for (const entry of scan.retained) {
     const why = retainedReasonLabel(entry.reason);
-    io.out(`kept: ${entry.absPath} (${why})\n`);
+    io.out(`kept: ${safeForTerminal(entry.absPath)} (${why})\n`);
   }
 }
 
@@ -549,11 +553,11 @@ function removeOwnedDirectories(
     if (scan.retained.some((entry) => isInsidePath(dir.absPath, entry.absPath))) continue;
     if ([...held].some((path) => isInsidePath(dir.absPath, path))) continue;
     if (dryRun) {
-      io.out(`would-remove: ${dir.absPath}\n`);
+      io.out(`would-remove: ${safeForTerminal(dir.absPath)}\n`);
       continue;
     }
     rmdirSync(dir.absPath);
-    io.out(`removed: ${dir.absPath}\n`);
+    io.out(`removed: ${safeForTerminal(dir.absPath)}\n`);
   }
 }
 
@@ -581,7 +585,7 @@ function finalizeStateDir(
   );
   const count = topLevel.size;
   io.out(
-    `kept: ${stateDir} (still contains ${String(count)} non-Keiko entr${count === 1 ? "y" : "ies"})\n`,
+    `kept: ${stateDir} (still contains ${String(count)} entr${count === 1 ? "y" : "ies"} Keiko left in place)\n`,
   );
 }
 
@@ -598,7 +602,7 @@ interface StateRemovalOutcome {
   readonly disposition: StateRemovalDisposition;
   readonly ownedFileCount: number;
   readonly retainedCount: number;
-  /** The top-level names of what stays because it is not Keiko's, for the closing line. */
+  /** The top-level names of what stays in place, for the closing line. */
   readonly retainedNames: readonly string[];
 }
 
@@ -685,9 +689,10 @@ function refuseStateRemovalOnCorruptRegistration(
   opts: UninstallOptions,
   io: CliIo,
   stateDir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): boolean {
   if (!opts.scopes.state) return false;
-  if (!isPortableInstallRegistrationCorrupt(stateDir)) return false;
+  if (!isPortableInstallRegistrationCorrupt(stateDir, securityLogSink)) return false;
   io.err(
     "keiko uninstall: refusing to proceed — portable install registration is corrupt. " +
       "Repair or remove the file at .keiko/portable-install-state.json before retrying.\n",
@@ -707,6 +712,7 @@ function uninstallPreflight(
   opts: UninstallOptions,
   io: CliIo,
   stateDir: string,
+  securityLogSink: SecurityLogSink | undefined,
 ): UninstallPreflight {
   // PR-review follow-up (Codex thread 3771542616): only inspect the state directory when
   // a scope that actually touches it is selected. --scripts alone must not lstat an
@@ -717,7 +723,7 @@ function uninstallPreflight(
   if (stateRoot !== undefined && refuseUnsafeStateRoot(opts, io, stateRoot)) {
     return { refused: true, stateRoot };
   }
-  if (refuseStateRemovalOnCorruptRegistration(opts, io, stateDir)) {
+  if (refuseStateRemovalOnCorruptRegistration(opts, io, stateDir, securityLogSink)) {
     return stateRoot === undefined ? { refused: true } : { refused: true, stateRoot };
   }
   return stateRoot === undefined ? { refused: false } : { refused: false, stateRoot };
@@ -1278,11 +1284,11 @@ function printKeptSummary(
   if (opts.dryRun || !opts.scopes.state) return;
   const kept: string[] = [];
   if (state.retainedNames.length > 0) {
-    const shown = state.retainedNames.slice(0, MAX_KEPT_NAMES).join(", ");
+    const shown = safeForTerminal(state.retainedNames.slice(0, MAX_KEPT_NAMES).join(", "));
     const more = state.retainedNames.length - MAX_KEPT_NAMES;
     const moreText = more > 0 ? `, and ${String(more)} more` : "";
     kept.push(
-      `${String(state.retainedNames.length)} entries in ${stateDir} that are not Keiko's artifacts (${shown}${moreText})`,
+      `${String(state.retainedNames.length)} entries in ${stateDir} that Keiko left in place (${shown}${moreText})`,
     );
   }
   if (activity.sink !== undefined) {
@@ -1303,7 +1309,7 @@ async function executeUninstall(
   stateDir: string,
   activity: Extract<PreparedUninstallActivity, { readonly kind: "ready" }>,
 ): Promise<number> {
-  const preflight = uninstallPreflight(opts, io, stateDir);
+  const preflight = uninstallPreflight(opts, io, stateDir, activity.sink);
   if (preflight.refused) {
     emitUninstallFailure(activity, "UninstallPreflightError", "preflight-refused");
     return 1;
@@ -1323,7 +1329,7 @@ async function executeUninstall(
   // Only once every guard passed: a refused uninstall must not have removed the machine-wide
   // service, and the installation's own helper is still in place here.
   await removeGatewayServiceStep(opts, io, env, deps, stateDir);
-  const launcherRefused = removeLaunchersStep(opts, io, deps, stateDir);
+  const launcherRefused = removeLaunchersStep(opts, io, deps, stateDir, context.securityLogSink);
   const scriptCount = applyScriptsStep(scripts, io, opts.dryRun);
   const managed = applyManagedStep(planned, context, activity);
   if (managed.incomplete) {
@@ -1355,7 +1361,8 @@ function reportUninstallException(
     io.err(`${error.message}\n`);
     return 1;
   }
-  io.err(`keiko uninstall: ${error instanceof Error ? error.message : String(error)}\n`);
+  const text = error instanceof Error ? error.message : String(error);
+  io.err(`keiko uninstall: ${safeForTerminal(text)}\n`);
   return 1;
 }
 

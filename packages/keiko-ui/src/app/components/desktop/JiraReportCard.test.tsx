@@ -276,7 +276,13 @@ describe("Jira report card", () => {
     await waitFor(() => {
       expect(saveTextDownload).toHaveBeenCalledExactlyOnceWith(file);
     });
-    expect(exportJiraReport).toHaveBeenCalledExactlyOnceWith(REPORT_ID, "chat-1", "csv");
+    expect(exportJiraReport).toHaveBeenCalledExactlyOnceWith(
+      REPORT_ID,
+      "chat-1",
+      "csv",
+      undefined,
+      "en",
+    );
   });
 
   it("reports a failed export without a download", async () => {
@@ -367,6 +373,61 @@ function unchecked(overrides: Record<string, unknown> = {}): Record<string, unkn
     progress: { issuesRead: 181, issuesTotal: 181, pageCount: 4, elapsedMs: 1 },
   });
 }
+
+describe("the card shows the open work Keiko computed (#4905)", () => {
+  const effort = {
+    unit: "person-days",
+    hoursPerDay: 7.5,
+    open: 61.5,
+    remaining: 48,
+    unestimated: 7,
+    perSprint: 18.5,
+  };
+  const shown = (value: Record<string, unknown>): void => {
+    render(
+      <JiraChatTools
+        transcript={transcript(data({ report: { ...report, effort: value } }))}
+        chatId="chat-1"
+      />,
+    );
+  };
+  const figure = (label: string): string | null =>
+    screen.getByText(label).nextElementSibling?.textContent ?? null;
+
+  it("names the unit and where a person day comes from", () => {
+    shown(effort);
+    expect(figure("Open estimate")).toBe("61.5 PD");
+    expect(figure("Left to do")).toBe("48 PD");
+    expect(figure("Open without estimate")).toBe("7");
+    expect(figure("Done per sprint")).toBe("18.5 PD");
+    expect(
+      screen.getByText("1 person day = 7.5 hours (Jira's time tracking setting)."),
+    ).toBeVisible();
+  });
+
+  it("says that hours are no person days where Jira names none", () => {
+    shown({ unit: "hours", open: 92, unestimated: 0 });
+    expect(figure("Open estimate")).toBe("92 h");
+    expect(screen.queryByText("Left to do")).toBeNull();
+    expect(screen.queryByText("Done per sprint")).toBeNull();
+    expect(
+      screen.getByText(
+        "Jira did not state its working hours per day, so these are hours, not person days.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("shows a custom estimate field's own numbers without a unit", () => {
+    shown({ unit: "field", open: 34, unestimated: 2 });
+    expect(figure("Open estimate")).toBe("34");
+    expect(screen.queryByText(/person day/u)).toBeNull();
+  });
+
+  it("shows nothing about effort for a result without it", () => {
+    render(<JiraChatTools transcript={transcript(data())} chatId="chat-1" />);
+    expect(screen.queryByText("Open estimate")).toBeNull();
+  });
+});
 
 describe("the card says what was checked against a template (#4356)", () => {
   it("never shows a deviation count that reads as clean when no template governed any issue", () => {

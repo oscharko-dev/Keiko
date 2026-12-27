@@ -28,6 +28,18 @@ export const CODING_SAFE_ACTIVITY_ATTACHMENT_KINDS = ["image", "document"] as co
 export const CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE = 16;
 /** The longest attached file name the feed carries; a longer one is shortened. */
 export const CODING_SAFE_ACTIVITY_MAX_ATTACHMENT_NAME_CHARS = 120;
+/** The picture formats a sent picture may be read back in: the ones a run's model accepts. */
+export const CODING_SAFE_ACTIVITY_PICTURE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+/**
+ * The largest base64 text of one sent picture. A run's prompts carry at most 1 MiB of files
+ * together (`CODING_WORKBENCH_PROMPT_RUN_FILES_MAX_BYTES`), so this admits every picture sent.
+ */
+export const CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS = 4 * Math.ceil((1_024 * 1_024) / 3);
 export const CODING_SAFE_ACTIVITY_TOOL_STATES = [
   "pending",
   "running",
@@ -99,6 +111,39 @@ export type CodingSafeActivityTextPart = (typeof CODING_SAFE_ACTIVITY_TEXT_PARTS
 /** Most deltas one channel update carries; the rest are read as pages. */
 export const CODING_SAFE_ACTIVITY_MAX_TEXT_DELTAS = 64;
 
+/** Closed preparation facts shared by governed edits, the activity log and the live UI. */
+export const EDIT_PREPARE_CAUSES = [
+  "workspace-access-lost",
+  "cancelled",
+  "guard-denied",
+  "changeset-invalid",
+  "binding-unavailable",
+  "editor-context-unavailable",
+  "lease-unavailable",
+  // #3873: the governed read a replacement edit is materialized against did not answer.
+  "replacement-read-failed",
+] as const;
+
+export const EDIT_READ_REASONS = [
+  "unsupported-platform",
+  "workspace-unavailable",
+  "artifact-unverified",
+  "busy",
+  "cancelled",
+  "timeout",
+  "process-failed",
+  "protocol-invalid",
+  "denied",
+  "not-found",
+  "not-text",
+  "too-large",
+  "unstable",
+  "exception",
+  "postflight-refused",
+  "preflight-refused",
+  "response-too-large",
+] as const;
+
 /** The existing governed edit facade's closed refusal vocabulary, shared with its live UI. */
 export const CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES = [
   ...EDITOR_AGENT_CONFLICT_CODES,
@@ -107,9 +152,25 @@ export const CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES = [
   "TRANSPORT_FAILURE",
   "REDIRECT_BLOCKED",
   "EDIT_TRANSPORT_ERROR",
+  "EDIT_SESSION_LOOKUP_FAILED",
   "EDIT_PREPARE_FAILED",
   "WORKSPACE_ACCESS_LOST",
-  "EDIT_MUTATION_FAILED",
+  "EDIT_MUTATION_FAILED", // Retained for recorded activity from earlier runs.
+  "EDIT_IDENTITY_MISMATCH",
+  "EDIT_LEASE_REFUSED",
+  "EDIT_WORKSPACE_UNAVAILABLE",
+  "EDIT_OUTSIDE_WORKSPACE",
+  "EDIT_REVIEW_REQUIRED",
+  "EDIT_WRITE_BUSY",
+  "EDIT_VALIDATION_FAILED",
+  "EDIT_WRITE_NOT_APPLIED",
+  "EDIT_LEASE_ROLLED_BACK",
+  "EDIT_CANCELLED_ROLLED_BACK",
+  "EDIT_WRITE_ROLLED_BACK",
+  "EDIT_COMMIT_FAILED",
+  "EDIT_RESULT_UNAVAILABLE",
+  "EDIT_REVIEW_FAILED",
+  "EDIT_ROLLBACK_INCOMPLETE",
   // The native runtime refused to edit a file that is not UTF-8 text and left its bytes unchanged.
   "FILE_NOT_UTF8",
   "ci-observation-required",
@@ -126,7 +187,9 @@ export type CodingSafeActivityEditRefusalReason =
  * `not-run` a run whose steps were skipped, denied or cancelled, and `isolation-unavailable` a run
  * whose steps were denied because this computer has no enforcing isolation backend (no container
  * runtime), a host condition rather than a policy decision. `dependencies-unavailable` is a run whose
- * dependency installation was refused or failed, so no check ran (#4522). `failed-check` is a check
+ * dependency installation was refused or failed, so no check ran (#4522). `scripts-refused` is a
+ * run whose check could not be completed because Windows did not run a script file it needs, usually a rule of
+ * the organization (ADR-0043 D21). `failed-check` is a check
  * that ran and went red, `passed` every requested check green.
  */
 export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
@@ -136,6 +199,7 @@ export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "scripts-refused",
   "dependencies-unavailable",
 ] as const;
 export type CodingSafeActivityVerificationOutcome =
@@ -309,6 +373,8 @@ export interface CodingSafeActivityToolPresentation extends CodingSafeActivityTo
   /** Actual discovery items returned after filtering and limits, not inventory or text lines. */
   readonly returnedPathCount?: number;
   readonly refusalReason?: CodingSafeActivityEditRefusalReason;
+  readonly editPrepareCause?: (typeof EDIT_PREPARE_CAUSES)[number];
+  readonly editReadReason?: (typeof EDIT_READ_REASONS)[number];
   /** Why a governed verification ended as it did; present on `keiko_verification` calls only. */
   readonly verificationOutcome?: CodingSafeActivityVerificationOutcome;
   /** How a governed Git step really ended; present on `keiko_git` and commit calls only. */
@@ -533,6 +599,23 @@ export interface CodingSafeActivityToolDetail extends CodingSafeActivityToolDeta
   readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
   readonly runId: string;
   readonly callId: string;
+}
+
+export type CodingSafeActivityPictureMime = (typeof CODING_SAFE_ACTIVITY_PICTURE_MIMES)[number];
+
+/**
+ * A picture a person sent with a message, read through the authenticated app-session channel. The
+ * feed names it (`attachments[index]`); its bytes are held beside the feed while the feed lists the
+ * message, so the history can show it.
+ */
+export interface CodingSafeActivitySentPicture {
+  readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
+  readonly runId: string;
+  readonly messageId: string;
+  /** The picture's place in the message's `attachments`. */
+  readonly index: number;
+  readonly mime: CodingSafeActivityPictureMime;
+  readonly base64: string;
 }
 
 export interface CodingSafeActivityTool {
@@ -1002,6 +1085,59 @@ export function validateCodingSafeActivityAnswerPage(
   return result(value, errors);
 }
 
+const SENT_PICTURE_KEYS = [
+  "schemaVersion",
+  "runId",
+  "messageId",
+  "index",
+  "mime",
+  "base64",
+] as const;
+
+/** Whether `value` is the place of a file in a message's bounded attachment list. */
+export function isCodingSafeActivityAttachmentIndex(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value < CODING_SAFE_ACTIVITY_MAX_ATTACHMENTS_PER_MESSAGE
+  );
+}
+
+/** Whether `value` is a non-empty, bounded and strictly padded base64 text of a sent picture. */
+export function isCodingSafeActivityPictureBase64(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= CODING_SAFE_ACTIVITY_MAX_PICTURE_BASE64_CHARS &&
+    value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/u.test(value)
+  );
+}
+
+/** Validates one sent picture: exact keys, safe ids, a listed format and bounded base64 bytes. */
+export function validateCodingSafeActivitySentPicture(
+  value: unknown,
+): CodingWorkbenchValidationResult<CodingSafeActivitySentPicture> {
+  if (!isRecord(value)) return invalid("safe activity sent picture must be an object");
+  const errors = exactKeys(value, SENT_PICTURE_KEYS, "sentPicture");
+  if (value.schemaVersion !== CODING_SAFE_ACTIVITY_CONTRACT_VERSION) {
+    errors.push("sentPicture.schemaVersion is invalid");
+  }
+  validateSafeId(value.runId, "sentPicture.runId", errors, 128);
+  validateSafeId(value.messageId, "sentPicture.messageId", errors, 128);
+  if (!isCodingSafeActivityAttachmentIndex(value.index)) {
+    errors.push("sentPicture.index is invalid");
+  }
+  if (!isOneOf(value.mime, CODING_SAFE_ACTIVITY_PICTURE_MIMES)) {
+    errors.push("sentPicture.mime is invalid");
+  }
+  if (!isCodingSafeActivityPictureBase64(value.base64)) {
+    errors.push("sentPicture.base64 is invalid");
+  }
+  return result(value, errors);
+}
+
 const TOOL_DETAIL_KEYS = [
   "schemaVersion",
   "runId",
@@ -1177,6 +1313,8 @@ export function isCodingSafeActivityToolPresentation(
     "totalFileLines",
     "returnedPathCount",
     "refusalReason",
+    "editPrepareCause",
+    "editReadReason",
     "verificationOutcome",
     "gitOutcome",
     "gitAction",
@@ -1246,10 +1384,26 @@ function validPresentationVocabulary(value: Record<string, unknown>): boolean {
   );
 }
 
+function validEditRefusal(value: Record<string, unknown>): boolean {
+  const { refusalReason, editPrepareCause, editReadReason } = value;
+  if (
+    refusalReason !== undefined &&
+    !isOneOf(refusalReason, CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES)
+  )
+    return false;
+  if (editPrepareCause === undefined) return editReadReason === undefined;
+  if (refusalReason !== "EDIT_PREPARE_FAILED" || !isOneOf(editPrepareCause, EDIT_PREPARE_CAUSES))
+    return false;
+  if (editReadReason === undefined) return true;
+  if (editPrepareCause === "cancelled") return editReadReason === "cancelled";
+  return (
+    editPrepareCause === "replacement-read-failed" && isOneOf(editReadReason, EDIT_READ_REASONS)
+  );
+}
+
 function validPresentationOutcomeVocabulary(value: Record<string, unknown>): boolean {
   return (
-    (value.refusalReason === undefined ||
-      isOneOf(value.refusalReason, CODING_SAFE_ACTIVITY_EDIT_REFUSAL_REASON_CODES)) &&
+    validEditRefusal(value) &&
     (value.verificationOutcome === undefined ||
       isOneOf(value.verificationOutcome, CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES)) &&
     (value.gitOutcome === undefined ||

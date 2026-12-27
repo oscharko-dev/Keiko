@@ -11,6 +11,7 @@
   },
   "include": [
     "coding-runtime-2385-server.mts",
+    "coding-runtime-send-after-undo-server.mts",
     "coding-issue-intake-server.mts",
     "coding-issue-commit-server.mts",
     "coding-issue-delivery-server.mts",

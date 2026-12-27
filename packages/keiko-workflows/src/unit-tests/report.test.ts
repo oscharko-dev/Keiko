@@ -145,4 +145,22 @@ describe("renderMarkdownReport", () => {
     );
     expect(md).toContain("Status: passed");
   });
+
+  it("does not read as a plain pass when a check did not run", () => {
+    const md = renderMarkdownReport(
+      assembleReport(
+        parts({
+          status: "completed",
+          verificationSummary: {
+            ...auditSummary,
+            overallStatus: "skipped",
+            counts: { ...auditSummary.counts, skipped: 1 },
+          },
+          verificationSkipReason: undefined,
+        }),
+      ),
+    );
+    expect(md).toContain("Status: not fully checked");
+    expect(md).not.toContain("Status: passed");
+  });
 });

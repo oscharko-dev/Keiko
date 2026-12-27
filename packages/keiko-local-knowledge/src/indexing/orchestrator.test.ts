@@ -35,6 +35,8 @@ import {
   updateCapsuleEmbeddingModelIdentity,
   updateCapsuleState,
 } from "../capsule-lifecycle.js";
+import { settleEmbeddingSpacePin } from "./embedding-space-pin.js";
+import { isPodBeingIndexed } from "./active-runs.js";
 import {
   createDefaultParserRegistry,
   createParserRegistry,
@@ -1046,13 +1048,10 @@ describe("runIndexingJob — incremental", () => {
     expect(remainingDocuments.n).toBe(1);
   });
 
-  it("does not prune a deleted file's document when another file in the same run fails to re-embed", async () => {
-    // Regression: pruneDeletedSourceDocuments previously ran unconditionally once discovery
-    // completed, even when a document elsewhere in the same run failed to (re-)embed — so a
-    // legitimately-deleted file's document was removed in the same run a failure was reported,
-    // even though the run's discoveredPaths set (and therefore the prune decision) is not a fully
-    // trustworthy picture of a run that did not fully succeed. Mirrors the existing maxFiles guard,
-    // which already refuses to prune on an incomplete discovered-path set for the same reason.
+  it("prunes a deleted file's document although another file in the same run fails to re-embed", async () => {
+    // A failure used to block the prune, so one damaged file kept the text of every deleted file
+    // searchable. The walk is complete either way: a path is discovered before it is processed, so
+    // the failing document is in the set and stays. An incomplete walk is a scope error or the cap.
     await drain(runIndexingJob(buildOptions(fixture)));
     const deletedDocumentId = documentIdFor({
       capsuleId: fixture.capsuleId,
@@ -1089,15 +1088,20 @@ describe("runIndexingJob — incremental", () => {
     expect(secondEvents.some((e) => e.kind === "document-failed")).toBe(true);
     expect(
       readExistingDocumentRow(fixture.store._internal.db, fixture.capsuleId, deletedDocumentId),
+    ).toBeUndefined();
+    const failingDocumentId = documentIdFor({
+      capsuleId: fixture.capsuleId,
+      sourceId: fixture.sourceId,
+      relativePath: "alpha.txt",
+    });
+    expect(
+      readExistingDocumentRow(fixture.store._internal.db, fixture.capsuleId, failingDocumentId),
     ).toBeDefined();
   });
 
-  it("prunes a genuinely deleted document in one source while a failing document in another source blocks that source's own prune", async () => {
-    // Regression: finalizeSourceRun's failedDocumentsThisSource guard is computed from a
-    // per-source snapshot (state.failedDocuments before/after that source's own stream), not
-    // the job-wide counter. A future refactor that widened the snapshot to job-wide scope would
-    // make a failure in ANY source block pruning in EVERY source — this proves source isolation
-    // across a genuine multi-source job, not just within a single source's own run.
+  it("prunes a deleted document in one source while a document in another source fails and stays", async () => {
+    // A failure in one source neither keeps the deleted documents of another one nor takes the
+    // failing document itself out of the pod.
     const multi = buildTwoSourceFixture();
     try {
       await drain(runIndexingJob(buildOptions(multi)));
@@ -1147,7 +1151,7 @@ describe("runIndexingJob — incremental", () => {
       );
 
       expect(events.some((e) => e.kind === "document-failed")).toBe(true);
-      // Source A's failing document is retained — its own prune is blocked by the failure.
+      // Source A's failing document is retained: its file is still there.
       expect(
         readExistingDocumentRow(multi.store._internal.db, multi.capsuleId, failingDocumentId),
       ).toBeDefined();
@@ -1677,7 +1681,7 @@ describe("runIndexingJob — embedding capability preflight", () => {
     expect(countVectorsForCapsule(fixture.store._internal.db, fixture.capsuleId)).toBeGreaterThan(
       0,
     );
-    // The full re-embed route rebinds the pod to the new model before it forces the run.
+    // The pod is on another model than the pre-run vectors the snapshot holds.
     updateCapsuleEmbeddingModelIdentity(fixture.store, fixture.capsuleId, {
       ...DEFAULT_EMBEDDING,
       modelId: "replacement-embedding-model",
@@ -1800,6 +1804,107 @@ describe("runIndexingJob — embedding capability preflight", () => {
       expect(terminal.result.processedDocuments).toBe(1);
       expect(terminal.result.vectorsPersisted).toBeGreaterThan(0);
     }
+  });
+
+  it.each(["failed", "succeeded", "full"] as const)(
+    "moves the pod's embedding-space fingerprint only with every vector (%s)",
+    async (refresh) => {
+      fixture.cleanup();
+      const pinned: EmbeddingModelIdentity = {
+        ...DEFAULT_EMBEDDING,
+        normalization: "l2",
+        instructionVersion: "keiko-embedding-input-v1",
+        embeddingSpaceFingerprint: "keiko-embedding-space-fingerprint-v1:aaaaaaaaaaaaaaaaaaaaaaaa",
+      };
+      fixture = buildFixture({ "alpha.txt": "Lorem ipsum dolor sit amet. ".repeat(8) }, pinned);
+      const space = (salt: string, chunks: "ok" | "failed"): IndexingOptions["embeddingAdapter"] =>
+        scriptedAdapter({
+          responder: (req) =>
+            chunks === "failed" && !isEmbeddingCapabilityProbe(req.input)
+              ? { ok: false, kind: "invalid-response" }
+              : {
+                  ok: true,
+                  value: {
+                    vector: deterministicVector(salt + req.input, pinned.vectorDimensions),
+                    modelId: pinned.modelId,
+                  },
+                },
+        });
+      const spaces = (): { readonly pod: unknown; readonly vectors: readonly unknown[] } => ({
+        pod: getCapsule(fixture.store, fixture.capsuleId)?.embeddingModelIdentity
+          .embeddingSpaceFingerprint,
+        vectors: fixture.store._internal.db
+          .prepare("SELECT DISTINCT embedding_space_fingerprint AS f FROM vectors")
+          .all()
+          .map((row) => (row as { readonly f: unknown }).f),
+      });
+      await drain(
+        runIndexingJob(buildOptions(fixture, { embeddingAdapter: space("", "ok"), force: true })),
+      );
+      const before = spaces();
+      const log: KnowledgeLogEvent[] = [];
+      await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            embeddingAdapter: space("moved", refresh === "failed" ? "failed" : "ok"),
+            force: refresh !== "succeeded",
+            logSink: { write: (event): void => void log.push(event) },
+          }),
+        ),
+      );
+      const after = spaces();
+      expect(after.vectors).toStrictEqual([after.pod]);
+      expect(after.pod === before.pod).toBe(refresh !== "full");
+      expect(log.some((line) => line.op === "embedding.preflight.identity-settled")).toBe(
+        refresh !== "full",
+      );
+    },
+  );
+
+  it("stays on the space of its oldest vectors when the gateway returns to it", async () => {
+    const pinned: EmbeddingModelIdentity = {
+      ...DEFAULT_EMBEDDING,
+      normalization: "l2",
+      instructionVersion: "keiko-embedding-input-v1",
+      embeddingSpaceFingerprint: "keiko-embedding-space-fingerprint-v1:aaaaaaaaaaaaaaaaaaaaaaaa",
+    };
+    fixture.cleanup();
+    fixture = buildFixture({ "alpha.txt": "Lorem ipsum dolor sit amet. ".repeat(8) }, pinned);
+    let clock = 1_000;
+    const index = async (salt: string, ...names: string[]): Promise<unknown> => {
+      await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            now: () => (clock += 1),
+            workspaceFs: memoryFs(
+              ROOT,
+              names.map((name) => ({ relativePath: name, content: `${name} text. `.repeat(16) })),
+            ),
+            embeddingAdapter: scriptedAdapter({
+              responder: (req) => ({
+                ok: true,
+                value: {
+                  vector: deterministicVector(salt + req.input, pinned.vectorDimensions),
+                  modelId: pinned.modelId,
+                },
+              }),
+            }),
+          }),
+        ),
+      );
+      return getCapsule(fixture.store, fixture.capsuleId)?.embeddingModelIdentity
+        .embeddingSpaceFingerprint;
+    };
+    const first = await index("", "alpha.txt");
+    expect(await index("moved", "alpha.txt", "beta.txt")).toBe(first);
+    expect(await index("", "alpha.txt", "beta.txt")).toBe(first);
+    // The last vector of the first space leaves: the pod follows the vectors it still has.
+    expect(await index("moved", "beta.txt")).not.toBe(first);
+    // A vector without a fingerprint names no space, so it moves nothing.
+    fixture.store._internal.db.exec("UPDATE vectors SET embedding_space_fingerprint = NULL");
+    expect(
+      settleEmbeddingSpacePin(fixture.store, fixture.capsuleId, { jobId: "settle" }),
+    ).toBeUndefined();
   });
 
   it("reuses a recent preflight until the injected clock expires its cache entry", async () => {
@@ -2308,6 +2413,41 @@ describe("runIndexingJob — honest terminal status on overwhelming failure", ()
     }
   });
 
+  it.each([
+    ["first", "Lorem"],
+    ["last", "Sphinx"],
+  ])(
+    "does not call it an outage when the model refused the %s of the failed texts",
+    async (_position, refused) => {
+      const fixture = buildFixture({
+        "alpha.txt": "Lorem ipsum dolor. ".repeat(8),
+        "beta.txt": "Pack my box. ".repeat(8),
+        "gamma.txt": "Sphinx of black quartz. ".repeat(8),
+      });
+      try {
+        const adapter = scriptedAdapter({
+          responder: ({ input }) => {
+            if (isProbeInput(input) || input.startsWith("Pack")) return okVector(input);
+            return { ok: false, kind: input.startsWith(refused) ? "invalid-response" : "timeout" };
+          },
+        });
+        const terminal = (
+          await drain(
+            runIndexingJob(
+              buildOptions(fixture, { embeddingAdapter: adapter, embedRetry: INSTANT_RETRY }),
+            ),
+          )
+        ).at(-1);
+        expect(terminal).toMatchObject({
+          kind: "job-failed",
+          error: { code: "MAJORITY_DOCUMENTS_FAILED" },
+        });
+      } finally {
+        fixture.cleanup();
+      }
+    },
+  );
+
   it("fails a run whose only outcomes are discovery failures — zero progress is never a success", async () => {
     // Review finding on #3221 proposed excluding discovery failures from the zero-progress rule
     // for symmetry with the majority ratio. The two rules answer different questions: the ratio
@@ -2635,23 +2775,16 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
       await drain(runIndexingJob(buildOptions(fixture)));
       expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBeGreaterThan(1);
 
-      let restoreExpected = false;
-      let restoredChunkInserts = 0;
       let beforeRestore: unknown;
       db.prepare = (sql: string): ReturnType<typeof originalPrepare> => {
-        if (restoreExpected && sql.startsWith("DELETE FROM parsed_units")) {
-          beforeRestore = persistenceState();
-        }
-        if (restoreExpected && sql.startsWith("INSERT INTO chunks")) {
-          restoredChunkInserts += 1;
-          if (restoredChunkInserts === 2) throw new Error("injected restore insert failure");
-        }
+        if (sql.startsWith("DELETE FROM parsed_units")) beforeRestore = persistenceState();
+        if (sql.startsWith("INSERT INTO chunks"))
+          throw new Error("injected restore insert failure");
         return originalPrepare(sql);
       };
       const failingAdapter = scriptedAdapter({
         responder: (request) => {
           if (!isEmbeddingCapabilityProbe(request.input)) {
-            restoreExpected = true;
             return { ok: false, kind: "invalid-response" };
           }
           return {
@@ -2753,6 +2886,199 @@ describe("runIndexingJob — a discarded update leaves no trace (#4885 FU-1219-1
 
   const changedFs = (): WorkspaceFs =>
     memoryFs(ROOT, [{ relativePath: "alpha.md", content: UPDATE }]);
+
+  it.each(["job-started", "document-discovered", "document-chunked"])(
+    "closes the job when the consumer stops reading at %s",
+    async (stop) => {
+      const { fixture } = await indexedFixture();
+      try {
+        const lines: KnowledgeLogEvent[] = [];
+        const stored = (): unknown =>
+          fixture.store._internal.db
+            .prepare("SELECT content_hash, status FROM documents WHERE capsule_id = :c")
+            .all({ c: fixture.capsuleId });
+        const before = stored();
+        for await (const event of runIndexingJob(
+          buildOptions(fixture, {
+            workspaceFs: changedFs(),
+            idSource: () => "job-left-early",
+            logSink: {
+              write: (line): void => {
+                lines.push(line);
+              },
+            },
+          }),
+        )) {
+          if (event.kind === stop) break;
+        }
+
+        expect(stored()).toStrictEqual(before);
+        expect(selectJobById(fixture.store._internal.db, "job-left-early")?.status).toBe(
+          "cancelled",
+        );
+        expect(getCapsule(fixture.store, fixture.capsuleId)?.lifecycleState).toBe("ready");
+        expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+          { correlationId: "job-left-early", extra: { jobStatus: "cancelled" } },
+        ]);
+      } finally {
+        fixture.cleanup();
+      }
+    },
+  );
+
+  it("closes the job and frees the pod when a throw comes before the run's first step", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const failing = drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-audit-failed",
+            auditSink: {
+              emit: (): void => {
+                throw new Error("audit store is busy");
+              },
+            },
+          }),
+        ),
+      );
+      await expect(failing).rejects.toThrow("audit store is busy");
+
+      expect(selectJobById(fixture.store._internal.db, "job-audit-failed")?.status).toBe("failed");
+      const next = await drain(runIndexingJob(buildOptions(fixture)));
+      expect(next.at(-1)?.kind).toBe("job-completed");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("keeps the first error and logs the failed run when its job cannot be closed", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      const lines: KnowledgeLogEvent[] = [];
+      const failing = drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-not-closed",
+            logSink: {
+              write: (line): void => {
+                lines.push(line);
+              },
+            },
+            auditSink: {
+              emit: (): void => {
+                db.exec(
+                  "CREATE TRIGGER fail_close BEFORE UPDATE OF status ON indexing_jobs " +
+                    "BEGIN SELECT RAISE(ABORT, 'close refused'); END;",
+                );
+                throw new Error("audit store is busy");
+              },
+            },
+          }),
+        ),
+      );
+
+      await expect(failing).rejects.toThrow("audit store is busy");
+
+      expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+        {
+          correlationId: "job-not-closed",
+          extra: { jobStatus: "failed", failureKind: "ERR_SQLITE_ERROR" },
+        },
+      ]);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("logs the failed run and frees its pod when its consumer left and its job cannot be closed", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      const lines: KnowledgeLogEvent[] = [];
+      const run = runIndexingJob(
+        buildOptions(fixture, {
+          idSource: () => "job-left-not-closed",
+          logSink: {
+            write: (line): void => {
+              lines.push(line);
+            },
+          },
+        }),
+      );
+
+      await expect(async () => {
+        for await (const _ of run) {
+          db.exec(
+            "CREATE TRIGGER fail_close BEFORE UPDATE OF status ON indexing_jobs " +
+              "BEGIN SELECT RAISE(ABORT, 'close refused'); END;",
+          );
+          break;
+        }
+      }).rejects.toThrow("close refused");
+
+      expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+        {
+          correlationId: "job-left-not-closed",
+          extra: { jobStatus: "failed", failureKind: "ERR_SQLITE_ERROR" },
+        },
+      ]);
+      expect(isPodBeingIndexed(fixture.capsuleId)).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("keeps the one finished line of a run whose job row cannot be read afterwards", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const lines: KnowledgeLogEvent[] = [];
+      const run = runIndexingJob(
+        buildOptions(fixture, {
+          idSource: () => "job-row-unreadable",
+          logSink: {
+            write: (line): void => {
+              lines.push(line);
+            },
+          },
+        }),
+      );
+      for await (const event of run) {
+        if (event.kind !== "job-completed") continue;
+        fixture.store._internal.db.exec("ALTER TABLE indexing_jobs RENAME TO unreadable_jobs");
+      }
+
+      expect(lines.filter((line) => line.op === "indexing.job.finished")).toMatchObject([
+        { correlationId: "job-row-unreadable", extra: { jobStatus: "succeeded" } },
+      ]);
+      expect(isPodBeingIndexed(fixture.capsuleId)).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("frees the pod when the consumer left and the previous version cannot be put back", async () => {
+    const { fixture } = await indexedFixture();
+    try {
+      const db = fixture.store._internal.db;
+      const run = runIndexingJob(buildOptions(fixture, { workspaceFs: changedFs() }));
+      for await (const event of run) {
+        if (event.kind !== "document-extracted") continue;
+        db.exec(
+          "CREATE TRIGGER fail_restore BEFORE UPDATE OF status ON documents " +
+            "BEGIN SELECT RAISE(ABORT, 'restore refused'); END;",
+        );
+        break;
+      }
+      db.exec("DROP TRIGGER fail_restore");
+
+      const next = await drain(runIndexingJob(buildOptions(fixture)));
+
+      expect(next.at(-1)?.kind).toBe("job-completed");
+    } finally {
+      fixture.cleanup();
+    }
+  });
 
   it("restores no reference to a document blob that is gone", async () => {
     const { fixture, documentId } = await indexedFixture();
@@ -3898,6 +4224,133 @@ describe("runIndexingJob — activity log", () => {
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
+      fixture.cleanup();
+    }
+  });
+});
+
+describe("runIndexingJob — the error a run keeps", () => {
+  it("names the search model when it is unreachable for most of an incremental run", async () => {
+    const unchanged = "Unchanged text with enough words to be embedded.";
+    let unreachable = false;
+    const fixture = buildFixture({
+      "a.txt": unchanged,
+      "b.txt": "Later text with enough words to be embedded.",
+      "c.txt": "Later words with enough text to be embedded.",
+    });
+    try {
+      const embeddingAdapter = scriptedAdapter({
+        responder: (req) =>
+          unreachable && !isProbeInput(req.input)
+            ? { ok: false, kind: "transport" }
+            : okVector(req.input),
+      });
+      const options = { embeddingAdapter, embedRetry: INSTANT_RETRY };
+      await drain(runIndexingJob(buildOptions(fixture, options)));
+      unreachable = true;
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            ...options,
+            workspaceFs: memoryFs(ROOT, [
+              { relativePath: "a.txt", content: unchanged },
+              ...["b.txt", "c.txt"].map((relativePath) => ({
+                relativePath,
+                content: `Rewritten ${relativePath} with more words.`,
+              })),
+            ]),
+          }),
+        ),
+      );
+      const terminal = events.at(-1);
+      expect(terminal?.kind).toBe("job-failed");
+      if (terminal?.kind === "job-failed") {
+        expect(terminal.error.code).toBe("EMBEDDING_ADAPTER_FAILED");
+        expect(terminal.result.failedDocuments).toBe(2);
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("keeps a broken file's error when the search model then fails another document", async () => {
+    const fixture = buildFixture({
+      "a.pdf": "not a portable document",
+      "b.txt": "The model refuses this text.",
+      // Enough documents read, so the run is not reported as mostly failed.
+      "c.txt": "Readable text with enough words to be embedded.",
+      "d.txt": "More readable text with enough words to be embedded.",
+      "e.txt": "Further readable text with enough words to be embedded.",
+    });
+    try {
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-mixed-causes",
+            embeddingAdapter: scriptedAdapter({
+              responder: ({ input }) =>
+                !input.includes("refuses this")
+                  ? {
+                      ok: true,
+                      value: {
+                        vector: deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions),
+                        modelId: DEFAULT_EMBEDDING.modelId,
+                      },
+                    }
+                  : { ok: false, kind: "invalid-response" },
+            }),
+          }),
+        ),
+      );
+      expect(events.filter((event) => event.kind === "document-failed")).toMatchObject([
+        { relativePath: "a.pdf" },
+        { relativePath: "b.txt", error: { code: "EMBEDDING_ADAPTER_FAILED" } },
+      ]);
+      const row = selectJobById(fixture.store._internal.db, "job-mixed-causes");
+      expect(row?.last_error_code).toMatch(/^DISCOVERY_FAILED:/u);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it.each([
+    ["before", "a/deeper/text.txt", ["DISCOVERY_FAILED:LIMIT_REACHED", "EMBEDDING_ADAPTER_FAILED"]],
+    ["after", "z/deeper/text.txt", ["EMBEDDING_ADAPTER_FAILED", "DISCOVERY_FAILED:LIMIT_REACHED"]],
+  ])("names the search model when a walk reached its limit %s that", async (_, deep, codes) => {
+    const fixture = buildFixture({
+      [deep]: "Text below the depth limit.",
+      "b.txt": "The model refuses this text.",
+      "c.txt": "Readable text with enough words to be embedded.",
+      "d.txt": "More readable text with enough words to be embedded.",
+    });
+    try {
+      const events = await drain(
+        runIndexingJob(
+          buildOptions(fixture, {
+            idSource: () => "job-limited-walk",
+            // One document per request, so a failure is known before the walk goes on.
+            batchSize: 1,
+            discoveryOptions: { maxFiles: 100, maxDepth: 1 },
+            embeddingAdapter: scriptedAdapter({
+              responder: ({ input }) =>
+                input.includes("refuses this")
+                  ? { ok: false, kind: "invalid-response" }
+                  : {
+                      ok: true,
+                      value: {
+                        vector: deterministicVector(input, DEFAULT_EMBEDDING.vectorDimensions),
+                        modelId: DEFAULT_EMBEDDING.modelId,
+                      },
+                    },
+            }),
+          }),
+        ),
+      );
+      const failures = events.filter((event) => event.kind === "document-failed");
+      expect(failures.map((event) => event.error.code)).toEqual(codes);
+      const row = selectJobById(fixture.store._internal.db, "job-limited-walk");
+      expect(row?.last_error_code).toBe("EMBEDDING_ADAPTER_FAILED");
+    } finally {
       fixture.cleanup();
     }
   });

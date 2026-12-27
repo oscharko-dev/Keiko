@@ -432,6 +432,8 @@ export interface WindowsStepSupervisorCopy {
   readonly drives: readonly WindowsStepDrive[];
   /** Removes the copy and the drive letters; called once, after the step settled or failed. */
   readonly release: () => void;
+  /** Only true after release confirmed removal of every mapping this copy created. */
+  readonly drivesReleased?: () => boolean;
   /**
    * Records the supervisor's refusal by its closed code, and whether the step had already started;
    * called at most once, before the step settles (#4492).
@@ -453,8 +455,11 @@ export interface PreparedWindowsStepSupervisorCopy {
 export interface WindowsStepNodeDecision {
   /** Whether the step's image is the step Node.js (`node`, or an npm or npx launched through it). */
   readonly image: "step-node" | "resolved";
-  /** How `npm` or `npx` started: through the step Node.js, or through the install's own `.cmd`. */
-  readonly npmLaunch: "step-node" | "install-cmd" | "not-npm";
+  /**
+   * How `npm` or `npx` started: the install's npm or Keiko's copy of it, each through the step
+   * Node.js, or the install's own `.cmd`.
+   */
+  readonly npmLaunch: "step-node" | "npm-copy" | "install-cmd" | "not-npm";
   /** Why an npm or npx stayed on the install's `.cmd`. */
   readonly npmFallback: "none" | "cli-missing" | "cli-outside-grant";
   /** Whether the step Node.js folder leads the step's `PATH`. */
@@ -478,6 +483,24 @@ export interface WindowsStepNode {
 }
 
 /**
+ * Keiko's own copies of an installed npm, for an install folder a standard user cannot open to an
+ * AppContainer: the Node.js installer sets the access list of `C:\Program Files\nodejs` itself, and
+ * only an administrator may add to it. `home` is the install folder that holds
+ * `node_modules\npm`, by its real path.
+ */
+export interface WindowsStepNpmCopies {
+  /** Whether steps start from the copy at once, because it cured this folder's refusal repeatedly. */
+  readonly required: (home: string) => boolean;
+  /**
+   * The folder of a copy whose content was compared with the install before this step, or `undefined`
+   * when none could be made; the step then keeps the install and its refusal.
+   */
+  readonly copy: (home: string, signal: AbortSignal) => Promise<string | undefined>;
+  /** Records that Windows granted the copy where it had refused the install folder that long ago. */
+  readonly confirmed: (home: string, refusedMsAgo: number) => void;
+}
+
+/**
  * The Windows execution-root backend (#4496, ADR-0043 D21). keiko-server supplies it from the
  * supervisor whose SHA-256 matches its pin, never from `PATH`; its presence is the backend's
  * availability. keiko-tools frames each step to it and ends the step through it.
@@ -490,16 +513,21 @@ export interface WindowsStepSupervisor {
   readonly acquire: (grantedRoots: readonly string[]) => WindowsStepSupervisorCopy;
   /** Live Windows runs await custody before resolving the workspace grants they will use. */
   readonly prepare?: (signal: AbortSignal) => Promise<PreparedWindowsStepSupervisorCopy>;
-  /** Absolute read-only directories a step's toolchains need besides its executable's own. */
+  /** Admitted toolchain directories from which the launcher selects its grants. */
   readonly readRoots: readonly string[];
+  /** Each admitted name points to its real directory in readRoots. Names can share a directory. */
+  readonly toolchainHomes?:
+    Readonly<Partial<Record<"JAVA_HOME" | "MAVEN_HOME" | "M2_HOME", string>>> | undefined;
+  /** Records only the number of admitted toolchain directories left out of the step. */
+  readonly omittedToolchainRoots?: (count: number) => void;
   /**
    * The person's profile folder by its real path (long names, links resolved); absent when it is
    * unknown, and every step is then refused, since no grant can be shown to stay out of it.
    */
   readonly profile: string | undefined;
   /**
-   * The real path of a toolchain folder (the step executable's own, and each of `readRoots` again
-   * before every step), or `undefined` when that folder is a drive root, holds or sits in the
+   * The real path of a toolchain folder (the step executable's own and each selected root
+   * checked again before the step), or `undefined` when that folder is a drive root, holds or sits in the
    * profile's `.m2` or a credential store, holds a credential-named entry, cannot be listed or is no
    * drive path (#4496). The step is then refused.
    */
@@ -514,6 +542,8 @@ export interface WindowsStepSupervisor {
    * and the step then runs exactly as it did without one.
    */
   readonly stepNode?: WindowsStepNode | undefined;
+  /** Copies of an installed npm; used only together with the step Node.js. */
+  readonly npmCopies?: WindowsStepNpmCopies | undefined;
 }
 
 export interface SandboxAttestation {
@@ -768,6 +798,14 @@ export const DEFAULT_PATCH_LIMITS: PatchLimits = {
 } as const;
 
 export interface PatchApplyResult {
+  /** Optional, body-free housekeeping after a successful commit. Never an edit failure. */
+  readonly cleanup?: {
+    readonly pendingCount: number;
+    readonly recoveredCount: number;
+    readonly storeFailureCount: number;
+    readonly renameFallbackCount?: number;
+    readonly reportFailed?: true;
+  };
   readonly changedFiles: readonly string[];
   readonly created: readonly string[];
   readonly deleted: readonly string[];

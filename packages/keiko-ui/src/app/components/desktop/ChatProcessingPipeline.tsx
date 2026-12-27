@@ -22,7 +22,7 @@ function StepIcon({ state }: { readonly state: ChatProcessingState }): ReactNode
   if (state === "done") return <CheckIcon size={14} />;
   if (state === "failed" || state === "cancelled" || state === "blocked")
     return <CloseIcon size={14} />;
-  if (state === "attention") return <InfoIcon size={14} />;
+  if (state === "attention" || state === "partial") return <InfoIcon size={14} />;
   if (state === "approval" || state === "input") return <LockIcon size={14} />;
   return <DotsIcon size={14} />;
 }
@@ -57,7 +57,7 @@ function pipelineSummary(steps: readonly ChatProcessingStep[], t: OptionalWidget
   const current = currentSummary(steps, t);
   if (current !== undefined) return current;
   if (steps.some((step) => step.state === "attention")) return t("chat.processing.checkOutcome");
-  const terminal = ["failed", "blocked", "cancelled"] as const;
+  const terminal = ["failed", "blocked", "cancelled", "partial"] as const;
   const issueState = terminal.find((candidate) => steps.some((step) => step.state === candidate));
   const responseState = steps.find((step) => step.id === "response")?.state;
   if (responseState === "done" && issueState !== undefined)

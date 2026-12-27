@@ -198,12 +198,12 @@ approval handler consults the session beyond that ingress, and no generic route 
 Chat review. The route table and the mounted routes, not a convention, prove this
 (`chatWriteApprovalCookieScope.test.ts`, `chatWriteApprovalRoutes.test.ts`). The projection carries the same existing HttpOnly,
 SameSite=Strict bearer, and sign-out clears it through the same inventory. A retained pending review
-checks the original live session, exact action and original expiry before a claim and before
+checks its live sessions, exact action and original expiry before a claim and before
 dispatch. An observed review may keep its bounded worker across page reload; the worker's timers are
 unreferenced and released on Stop, expiry and session end. Explicit Stop of a turn awaiting the
 human's decision targets that canonical turn through the authenticated `/api/desktop/chat/cancel`
-endpoint, which answers every authenticated caller with HTTP 200 and `cancelled` (true only for the
-caller's own running worker) and keeps a 404 for a missing session; any other in-flight send stops
+endpoint, which answers every authenticated caller with HTTP 200 and `cancelled` (true only for a
+running worker the caller may steer, see below) and keeps a 404 for a missing session; any other in-flight send stops
 at once by aborting its transport. The restore route supplies the projection to existing valid
 sessions after an upgrade.
 
@@ -228,11 +228,15 @@ finds its session gone, it compares the random server instance identity that `GE
 reports (`instanceId`, regenerated at every process start, not a credential) with the one it
 remembered in its own tab storage while it was connected. Only a different identity makes the page
 say, in plain words and without error styling, that Keiko was restarted, that one click on the
-existing Connect control reconnects, that the open Chat and its draft are kept, and that a browser
+existing Connect control reconnects, that Chats are kept and unsent text stays in its window, and that a browser
 remembered under Settings → Security → Browser approvals reconnects on its own. While the session is
 valid the page keeps the remembered identity current (on every active read and every thirty seconds),
 so a restart the session survived is not blamed for a later, unrelated loss. An absent, unreadable or
-malformed identity makes no restart claim and the ordinary wording shows. The notice offers no way to
+malformed identity makes no restart claim and the ordinary wording shows. The header's notice is the
+only one: the refused reads of the windows behind it print neither the server's sentence nor the
+`BROWSER_SESSION_REQUIRED` code, and a window the person asked to act says in one calm line that it
+waits for the connection (design-system `flows.html#auth`). A Chat composer holding unsent text
+says that line once, under the input, in place of its draft save notice. The notice offers no way to
 remember a browser: remembering stays the explicit two-sided approval below.
 
 A mutation refused with HTTP 401, or HTTP 403 carrying `DENIED`, `FORBIDDEN` or `UNAUTHORIZED`,
@@ -241,6 +245,12 @@ requests a fresh browser-session inspection through the existing notification po
 private-draft and run-control routes; per-run Coding runtime mutations use
 `CODING_RUNTIME_RUN_NOT_FOUND`. An ordinary missing Chat or Pod does not invalidate the held session
 inspection. A 404 alone never proves missing session authority or a missing resource.
+
+The sign-in announces its new session to the reading windows. The notice and the read recovery, which
+find the same session active afterwards, announce it only when nothing was announced in between: for
+the notice since its last read that found no session or got no answer, for the recovery since its
+last refused attempt or the return it follows. A second announcement would make every window read
+again and hold back its controls while a person already uses them.
 
 Requests join one inspection notification in flight and publish at most once every five seconds,
 including its diagnostic. The banner follows a fresh authoritative inventory read. The original
@@ -254,9 +264,10 @@ without recursively reporting them through the failing transport.
 The destination is an exact HTTP loopback origin on the server-owned public UI port; no supplied
 URL, path, executable, principal or additional arguments are admitted. Browser selection uses a
 closed target list and fixed native application identifiers/commands with no shell. Calls are
-serialized and limited to one per ten seconds per server graph, and native launch is bounded to
-five seconds. On Windows that bound applies to the launch itself (`Start-Process`), counted from the
-first statement of the fixed opener program and enforced inside it; the inbox PowerShell host that
+serialized and limited to one per ten seconds per server graph, and every native launch is bounded.
+A Linux browser has five seconds to start. The macOS opener has twenty seconds, and so has the one
+further attempt with the page when that opener failed. On Windows the bound is five seconds and applies to the launch itself (`Start-Process`), counted from the
+first statement of the fixed opener program and enforced inside it (under PowerShell script rules only the outer bound below exists); the inbox PowerShell host that
 runs the program has a separate start allowance of sixty seconds, so the server waits at most
 sixty-five seconds for the opener (amended 2026-11-13, #4358, ADR-0182 D6: a host that needed
 longer than five seconds to start was otherwise ended before it could launch anything). The
@@ -320,7 +331,9 @@ existing bounded request metadata remains only while the original grant and exac
 are valid; no transient approval is persisted. The registry's owner-only lookup is non-touching:
 management polling cannot renew another browser's inactivity. Rotation keeps the same manageable
 session identity. Idle/absolute expiry, revocation or eviction retires its metadata and releases
-capacity, including before the request window ends. Both completion challenge issuance and proof
+capacity, including before the request window ends. A window's renewal grant (amendment below) is
+not tied to a session's lifetime: it outlives idle and absolute expiry and eviction, and stays listed
+until the grant ends or is revoked. Both completion challenge issuance and proof
 still enforce the original five-minute request deadline even while live metadata remains visible.
 Revocation acknowledges an actual durable row, approved decision or associated session removal,
 and retires only matching completion/renewal challenges. The existing approval Activity Log records
@@ -432,6 +445,53 @@ Rotation requires at least one full second of remaining original authority, matc
 The channel checks this before replacing the original secret and again after minting; if time crosses
 that boundary, it revokes the unusable replacement and cannot report a successful zero-age cookie.
 
+#### Renewing an open window after the idle end (amendment, owner decision 2026-12-24)
+
+A break must not end a person's work. A window therefore holds a non-extractable P-256 key that the
+server binds at the moment the window is authorized: the pair request of a launcher-paired window
+carries its public half beside the launcher attestation, and a browser approval that is not
+remembered keeps the key it was approved with. After the idle end the window answers a `renew`
+challenge with that key and receives a new session under the same session identity.
+
+- **The cookie keeps its limits.** A session still ends after 30 idle minutes and after 12 hours, so
+  a copied cookie alone stops working as before.
+- **The key is not enough to renew.** It is non-extractable for scripts in the page, but the browser
+  stores it in its profile, where a process of the same user can read it. Each grant therefore also
+  sets an HttpOnly, SameSite=Strict renewal cookie, one per origin, sent only to the app-session
+  routes and kept for up to 30 days; the server holds its digest. Renewal needs the key and that cookie, which falls under the
+  same assumption as the session cookie above. A renewal cookie without the key opens nothing. A remembered
+  browser approval is not a window grant and renews with its stored key alone, as before this
+  amendment.
+- **The grant ends after 12 quiet hours.** The time counts from the last action of the person and
+  does not run while work runs. An action is a request the browser sends during real input (transient
+  user activation, `x-keiko-person-action`) or an explicit operation such as a sent message. Timers,
+  polling, diagnostics and renewal are not use. Work is an active operation, a command, verification
+  or container run, or a coding run that is not waiting for the person; the lease that keeps a
+  session for a run is not work of its own. A run that waits for an approval, a pause or an answer
+  to its question is waiting for the person. Pod indexing, downloads and updates are not yet counted.
+  Quiet time is added up from what the running process saw pass, so a clock that is set back neither
+  extends a grant nor starts its count again. Of a gap longer than two observations (two minutes)
+  only two minutes count, and the rest is recorded as `sleep-not-counted`: the computer slept, the
+  process was suspended or stalled, or the clock was set forward. A long sleep therefore adds almost
+  nothing to the quiet time; a short wake-up adds the time awake and at most two minutes of the sleep
+  before it.
+- **A second absolute limit is deliberately not applied to the grant.** Work may go on for days.
+- **Sign-out, revocation and a restart end it at once.** Grants live in process memory and are listed
+  under Settings → Security → Browser approvals, where they can be revoked. A browser that signs
+  out, or receives another session by pairing or by proving a key, ends the grant whose renewal
+  cookie it presents, also when its old session cookie is already gone.
+- **Accepted consequence:** a person at an unlocked machine with an open Keiko window can act in it
+  for as long as the grant lives, where the idle limit used to ask for a new connection after 30
+  minutes. The device lock is the control for that case. Because sleep is not quiet time, a grant
+  has no wall-clock limit: a laptop that stays asleep for days, with Keiko still running, renews the
+  window when it is opened again. It ends without sleep after 12 quiet hours, at once on sign-out,
+  revocation or restart, and when the browser drops the renewal cookie after 30 days without a
+  renewal.
+
+Without key storage in the browser the window behaves as before and connects again by hand. Each
+grant and its end are recorded as `coding-app-session.window-grant.state` with counts and a closed
+state only.
+
 A refused `local-session` cookie repair (an unpaired browser, a stale cookie or no composed channel is
 an ordinary state of a page load) returns the content-free acknowledgement with HTTP 200 and no
 cookie, never a 401 that would surface as a browser console error on every unpaired load. The
@@ -476,6 +536,26 @@ beyond that bound a forgotten ended id also reads as `after-restart`. It verifie
 nothing. These diagnostics do not widen authority
 or refresh rejected proofs. Pairing acknowledgement semantics remain unchanged.
 
+A window has one session, so one refusal answers for all of its reads. After a restart every poll
+and panel of an open window used to collect its own `401`. Every read of the two shared BFF transports
+now passes one gate (`session-read-gate.ts`); a few older readers that call `fetch` themselves still
+collect their own refusal. The first refused read starts the shared repair, and the
+others wait for it. The repair acknowledgement does not prove a session, so unless the repair
+confirmed one, that first read, sent once more, decides. A refusal comes at once, so a first read
+unanswered after two seconds is only slow and holds no other read. When the session is live, each
+refused read is sent once more. Otherwise the server's own refusal answers further reads without a
+request until the next attempt is due: after 5 to 60 seconds, when the person clicks in the window
+("Try again") or returns to it, or at once when the window receives a session. This only withholds requests; it grants nothing, and
+writes still reach the server and are never replayed.
+
+A window that was answered with a refusal also asks for its session when the person returns to it,
+because a sign-in in another tab gives it nothing to read. A return during the shared repair of these reads
+waits for its end, and every refusal handed to a reader counts, also one given to a read that was
+sent again. A window that receives a session tells its readers. So does the end of a loss that the server confirmed as a live session, unless they were told
+since that loss. A read that merely succeeds tells nobody.
+Readers that do not already follow that signal (the Chat's first load, the Files tree, the starting
+folder and the file preview) note a refused read and ask it again then.
+
 An admitted Chat send uses the existing paired session to refresh the inactivity window during
 active conversation. The ingress check grants only entry to the route. Passive SSE, polling and
 unrelated reads do not count as conversation activity. The absolute lifetime remains unchanged; an in-flight
@@ -507,12 +587,13 @@ protection releases. Client abandonment, a refused admission, and failed startup
 request lease. A passive status read can show the current memory wait only when its paired session
 and admission request match the queue entry. The read does not renew the session.
 
-An authenticated Pause or Resume carries the same paired proof from the bounded body read into
+Pause, Resume and approval decisions carry the same paired proof from the bounded body read into
 the owning run's serial admission. The run requires the proof and client connection to remain active
 before applying the control and still checks the run's Authority Envelope. If admission is lost,
 the request gets the same not-found response as an unknown run, including when its body is malformed
 or exceeds the control's size limit, and records the existing body-free operation refusal without a
-run id. A caller whose session is still current receives the existing body rejection.
+run id. A caller whose session is still current receives the existing body rejection. An approval
+or denial refused at admission leaves the pending challenge and its original deadline unchanged.
 
 When an admitted run mutation of the existing `mutation()` funnel answers with the run in `starting`,
 `ready`, `running`, `awaiting-approval` or `stopping`, the requesting session holds the existing
@@ -543,6 +624,21 @@ not model success. Its authority observation does not refresh idle time; unavail
 counts are omitted rather than invented. No bearer, session ID, folder path or conversation body is
 included. If an injected activity port throws, the existing safe process logger receives the same
 body-free state; telemetry cannot turn completion or cancellation into a new request failure.
+
+#### Retained Chat reviews and a returning person (2026-12-24)
+
+A Jira write review that was shown and whose connection then closed keeps its worker, bound to the
+app session that started the turn (#4287). That session must stay live: its sign-out, revocation or
+expiry ends the review. The person often returns with a new session, because opening Keiko again
+pairs again and another browser holds no cookie. While the starting connection is open no other
+session may see, decide or stop the review. Once it has closed (also by a reload or a dropped
+connection), another paired session may do all three, however it was issued: launcher, approved or
+remembered browser. All belong to the one local person. A session that takes over and decides must
+stay live too, until the turn ends. This widens who may see, decide and stop and grants nothing else: sessions are
+still issued only by the paths above, the action, digest, chat, expiry and one-use claim are
+unchanged, and the first decision wins. The Activity Log records a digest of the session that took
+over (`chat.approval-continuation.state`, phase `resumed`) and of the session that decided
+(`chat.tool-authority.operation`). A server restart still ends the review with the turn.
 
 ### D6 — Fail closed to the content-free projection, never to an error that reveals content
 
@@ -668,8 +764,8 @@ the browser exactly one single-use, freshness-bounded attestation
 in the boot URL **fragment** (`#keiko-app-session=…`). The fragment never travels over HTTP; the
 desktop shell redeems it against the pair endpoint on boot and immediately strips it from the
 address bar and history entry, whether or not it was well-formed. Accepted residual risk, named
-precisely: during the browser hand-off the fragment URL is transiently visible in local process
-arguments (`open`/`xdg-open`), so a same-user process racing the browser could redeem the
+precisely: during the browser hand-off the fragment URL can be transiently visible to another process
+of the same user (see **Opener delivery** below), which could race the browser and redeem the
 attestation first. The exposure is bounded by single-use redemption, the freshness window
 (`CODING_APP_SESSION_PAIRING_MAX_AGE_MS`, 120 s after minting, sized for a slow cold browser start
 because the launcher mints before the browser starts, #4801; at most 30 s for a claim from a clock
@@ -711,25 +807,52 @@ project working directory, state directory, and gateway configuration environmen
 Platform browser openers receive only the allowlisted OS session environment. The launcher secret,
 launch identity, and provider credentials never enter the browser process tree.
 
-**Opener delivery (amended 2026-12-17).** No browser opener receives the pairing URL as an
-argument. One rule, `browserHandoffUrl` in keiko-security, decides what it receives instead, for
-`keiko start`/`restart`, the running UI's browser request, the server's Connect browser action,
-`dev:start` and the portable review harness alike. On macOS and Linux it is the `file:` URL of a
-one-shot owner-only page in Keiko's state that forwards to the pairing URL, because a confined run
-there can read other processes' arguments (`KERN_PROCARGS2`) but not that directory. On Windows it
-is the loopback URL itself, read by the fixed PowerShell opener from its standard input: managed
-browsers commonly refuse `file:` pages by policy, which left Keiko impossible to open, and the page
-added no protection there. A Windows Coding run is confined in an AppContainer without a network
-capability (ADR-0043 D21), which cannot open another process of the user to read its command line
-and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both
-against a canary, with an unconfined positive control). Accepted residual risk, named precisely: on
-Windows the URL is in the browser's own command line while that process starts, where a process of
-the same user running outside an AppContainer (a language server, a Git hook, a verification step
-without the step supervisor) could read it, exactly as it could read an owner-private page. Such a
-process obtains at most the one attestation, single-use and fresh for 120 s, and a stolen redemption
-leaves the person's window visibly unpaired. The opener itself still starts the inbox PowerShell
-host as since #4358; script-host restrictions of hardened hosts are measured in the hardened-browser
-lab. `security.browser-handoff.delivery` records the decision (`handoff-page` or `opener-stdin`).
+**Opener delivery (amended 2026-12-17 and 2026-12-22).** No browser opener receives the pairing URL
+as an argument. One rule, `browserHandoffUrl` in keiko-security, decides what it receives instead,
+for `keiko start`/`restart`, the running UI's browser request, the server's Connect browser action,
+`dev:start` and the portable review harness alike. Managed browsers commonly refuse `file:` pages by
+policy, which left Keiko impossible to open, so macOS and Windows write no page:
+
+- **macOS:** Apple's own `/usr/bin/osascript` runs a fixed program (`resolveMacUrlOpener`) that reads
+  the loopback URL from its standard input and gives it to Launch Services through `NSWorkspace`.
+  Launch Services delivers it to the browser as an Apple event, so no process carries the URL in its
+  arguments, which a confined native run can read (`KERN_PROCARGS2`). The program sends no command
+  to another application, so macOS asks for no Automation permission. It needs no administrator
+  right and installs or compiles nothing. Application control may refuse osascript: when it cannot
+  start, exits with an error or is killed, `deliverBrowserHandoff` makes one further attempt with the
+  one-shot page described for Linux, opened by `/usr/bin/open`. An opener that ran out of time gets
+  no second attempt, because it may still open its window. A Mac that refuses osascript and whose
+  browser refuses `file:` pages cannot be opened by Keiko itself; the second attempt also follows the
+  account's default application for HTML files, which may not be a browser. The repository's own `dev:start` and review
+  harness go through `deliverBrowserHandoff` as well.
+- **Windows:** the fixed PowerShell opener reads the loopback URL from its standard input. The page
+  added no protection there: a Windows Coding run is confined in an AppContainer without a network
+  capability (ADR-0043 D21), which cannot open another process of the user to read its command line
+  and cannot reach the human port (`scripts/testing/test-windows-relay-confinement.mjs` proves both
+  against a canary, with an unconfined positive control). Accepted residual risk, named precisely:
+  the URL is in the browser's own command line while that process starts, where a process of the same
+  user running outside an AppContainer (a language server, a Git hook, a verification step without
+  the step supervisor) could read it, exactly as it could read an owner-private page. Such a process
+  obtains at most the one attestation, single-use and fresh for 120 s, and a stolen redemption leaves
+  the person's window visibly unpaired. The opener loads the module of `Start-Process` before its
+  5 s limit starts, as part of the host coming up: PowerShell's first use of its modules can take
+  longer than that limit. Application control that enforces script rules puts PowerShell in
+  Constrained Language Mode, which refuses .NET methods such as those of `[Console]`. The opener's
+  own statements therefore use cmdlets and the pipeline only; the start marker and the inner limit,
+  which need such methods, run in Full Language Mode alone. The program ends with an exit status of its
+  own once the browser was started, and only that one counts: application control can run a message
+  program in place of PowerShell, whose end with 0 opened nothing. An opener that hangs, before its inner
+  limit starts or without one, is ended by its caller after 65 s; `keiko start` has printed the
+  address before that.
+- **Linux:** the `file:` URL of a one-shot owner-only page in Keiko's state that forwards to the
+  pairing URL. `xdg-open` and the browsers it starts take a URL only as an argument, and a Coding
+  run's namespace backend may share the host's process list, so a direct URL would show the
+  attestation to that run. A Linux browser that refuses `file:` pages by policy, or that is packaged
+  without access to hidden folders, therefore still cannot be opened by Keiko (community tier,
+  ADR-0183).
+
+`security.browser-handoff.delivery` records the decision (`handoff-page`, `opener-stdin`, or
+`handoff-page-fallback` with how the macOS opener failed).
 
 `cli.lifecycle.browser-handoff` records the headless/requested/delegated/failed/refused/restart-required
 outcome and whether the hand-off

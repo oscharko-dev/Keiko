@@ -115,11 +115,19 @@ function RootGroup({
   const lastReport = useRef<{
     readonly path: string | null;
     readonly fileRoot: string | null;
-    readonly activeDirectoryPath: string | null | undefined;
-  }>({ path: null, fileRoot: root.canonicalRoot, activeDirectoryPath: undefined });
+    readonly activeDirectoryPath: string | null;
+  }>({ path: null, fileRoot: root.canonicalRoot, activeDirectoryPath: null });
   const reportActiveFile = useCallback(
     (path: string | null, fileRoot: string | null, activeDirectoryPath?: string | null): void => {
-      lastReport.current = { path, fileRoot, activeDirectoryPath };
+      // A report about a file alone names no folder: this root keeps the one it last showed.
+      lastReport.current = {
+        path,
+        fileRoot,
+        activeDirectoryPath:
+          activeDirectoryPath === undefined
+            ? lastReport.current.activeDirectoryPath
+            : activeDirectoryPath,
+      };
       if (!focused) return;
       onActiveFileChange(path, fileRoot, activeDirectoryPath);
     },
@@ -237,6 +245,7 @@ function RootGroup({
               return result;
             }}
             onOpenGitDelivery={onOpenGitDelivery}
+            initialDirectoryPath={lastReport.current.activeDirectoryPath ?? undefined}
           />
         </div>
       ) : null}

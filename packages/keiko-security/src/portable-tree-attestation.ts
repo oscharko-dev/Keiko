@@ -18,7 +18,19 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
+import {
+  emitSecurityLogEvent,
+  securityErrorKind,
+  type SecurityLogSink,
+  nullSecurityLogSink,
+} from "./log-port.js";
+import {
+  inspectWindowsOwnerPrivateFilesAsync,
+  WINDOWS_OWNER_PRIVATE_MAX_FILES,
+  windowsOwnerPrivateDirectoryVerdict,
+  windowsOwnerPrivateVerdict,
+  type WindowsOwnerPrivateVerdict,
+} from "./windows-owner-private.js";
 
 const TREE_HASH_SCHEMA = "KHT1";
 const MAX_TREE_ENTRIES = 60_000;
@@ -37,7 +49,57 @@ const ASYNC_READS_PER_YIELD = 64;
 const ASYNC_IO_STEPS_PER_YIELD = 256;
 // A replaced FIFO must not trap admission before its descriptor type is checked.
 const PORTABLE_TREE_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const MAX_TIMER_MS = 2_147_483_647;
 const SHA256 = /^[a-f0-9]{64}$/u;
+
+// What differed between the two looks at a tree, never where: no name or path leaves this module.
+const TREE_DIFFERENCES = [
+  "entry-count",
+  "name",
+  "dev",
+  "ino",
+  "mode",
+  "nlink",
+  "size",
+  "mtime",
+  "ctime",
+  "birthtime",
+  "uid",
+  "gid",
+  "content",
+  "foreign-writer",
+  "writers-unproven",
+] as const;
+type TreeDifference = (typeof TREE_DIFFERENCES)[number];
+
+// Why the access lists do not show that only trusted accounts may change the tree.
+const TREE_WRITER_REFUSALS = [
+  "foreign-write",
+  "null-dacl",
+  "foreign-owner",
+  "foreign-access",
+  "unsupported-ace",
+  "malformed-descriptor",
+  "unavailable",
+  "not-regular-file",
+  "not-directory",
+  "replaced",
+  "unanswered",
+  "inspection-failed",
+  "too-many-entries",
+] as const;
+export type TreeWriterRefusal = (typeof TREE_WRITER_REFUSALS)[number];
+// The refusals that found a right to write. Every other one only leaves the question open.
+const FOREIGN_WRITE_REFUSALS: ReadonlySet<TreeWriterRefusal> = new Set([
+  "foreign-write",
+  "null-dacl",
+]);
+
+interface TreeChange {
+  readonly differs: readonly TreeDifference[];
+  readonly writerRefusals?: readonly TreeWriterRefusal[];
+  readonly entryKind?: "directory" | "file";
+}
 
 const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -54,6 +116,30 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
       values: ["async", "sync"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    // Set when the tree changed between the two looks.
+    differs: {
+      type: "string-array",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...TREE_DIFFERENCES],
+      maxLength: 16,
+      maxItems: 15,
+    },
+    // Set beside `foreign-writer` and `writers-unproven`: every reason once, the first one found first.
+    writerRefusals: {
+      type: "string-array",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...TREE_WRITER_REFUSALS],
+      maxLength: 32,
+      maxItems: 13,
+    },
+    entryKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["directory", "file"],
+    },
   },
   causal: "none",
   lifecycle: "failure",
@@ -63,18 +149,74 @@ const SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION = defineActivityLogOpe
   releaseImpact: "patch",
 });
 
+// A permission edit moves only the change time. A sidecar tree whose finished look differed in nothing
+// else is read again from the start, this often; every later look must match the earlier one in
+// everything but that time, and hash to the same. A change found before the look has a digest is
+// refused at once: there is nothing to hold the next look against.
+const MAX_REPEATS = 2;
+
+const SECURITY_PORTABLE_TREE_ATTESTATION_REPEATED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "security.portable-tree-attestation.repeated",
+  category: "security",
+  owner: "keiko-security",
+  emitter: "portable-tree-attestation.logAttestationRepeat",
+  fields: {
+    driver: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["async", "sync"],
+    },
+    attempt: { type: "integer", dataClass: "count", required: true },
+    entryKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["directory", "file"],
+    },
+  },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["portable-tree-attestation"],
+  proofIds: ["security.portable-tree-attestation.repeated.driver"],
+  releaseImpact: "patch",
+});
+
 export interface PortableTreeKht1Operation {
   readonly signal?: AbortSignal | undefined;
   readonly deadline: number;
   readonly now: () => number;
   readonly yieldControl: () => Promise<void>;
   readonly securityLogSink?: SecurityLogSink | undefined;
+  /**
+   * Why others than the signed-in user and Windows may change these entries, or why that is not
+   * known; nothing where only those may. It is asked before each repeated look, and the tree is only
+   * read again where there is no refusal; without this check (other platforms) it is never read
+   * again. The signal ends with the operation's own signal or deadline.
+   */
+  readonly confirmWriters?: TreeWriterCheck | undefined;
+}
+
+export type TreeWriterCheck = (
+  entries: readonly TreeWriterEntry[],
+  signal: AbortSignal,
+) => Promise<readonly TreeWriterRefusal[]>;
+
+export interface TreeWriterEntry {
+  readonly path: string;
+  readonly directory: boolean;
+  readonly dev: bigint;
+  readonly ino: bigint;
 }
 
 export class PortableTreeAttestationError extends Error {
   public constructor(
     message: string,
     public readonly kind: "cancelled" | "integrity" | "timeout" = "integrity",
+    public readonly change?: TreeChange,
   ) {
     super(message);
     this.name = "PortableTreeAttestationError";
@@ -83,6 +225,23 @@ export class PortableTreeAttestationError extends Error {
 
 function fail(message: string, kind: "cancelled" | "integrity" | "timeout" = "integrity"): never {
   throw new PortableTreeAttestationError(message, kind);
+}
+
+// What a finished look saw, for the failure that found only its change times moved.
+interface TreeLook {
+  readonly treeSha256: string;
+  readonly snapshot: TreeSnapshot;
+}
+const lookOfFailure = new WeakMap<Error, TreeLook>();
+
+function failChanged(change: TreeChange, look?: TreeLook): never {
+  const error = new PortableTreeAttestationError(
+    "portable handoff tree changed during attestation",
+    "integrity",
+    change,
+  );
+  if (look !== undefined) lookOfFailure.set(error, look);
+  throw error;
 }
 
 function assertDeadline(deadline: number): void {
@@ -311,12 +470,12 @@ function historicalChildren(
   names: readonly string[],
   children: readonly TreeEntrySnapshot[],
 ): TreeEntrySnapshot[] {
-  if (names.length !== children.length) fail("portable handoff tree changed during attestation");
+  if (names.length !== children.length) failChanged({ differs: ["entry-count"] });
   const captured = new Map(children.map((entry) => [entry.name, entry]));
   return names.map((name) => {
     const path = directory === "" ? name : `${directory}/${name}`;
     const entry = captured.get(path);
-    if (entry === undefined) fail("portable handoff tree changed during attestation");
+    if (entry === undefined) failChanged({ differs: ["name"] });
     captured.delete(path);
     return entry;
   });
@@ -324,9 +483,7 @@ function historicalChildren(
 
 function assertUnchangedDirectory(expected: BigIntStats, current: BigIntStats): void {
   assertOpenedDirectory(expected, current);
-  if (!sameTreeEntry({ name: "", stat: expected }, { name: "", stat: current })) {
-    fail("portable handoff tree changed during attestation");
-  }
+  assertSameEntry({ name: "", stat: expected }, { name: "", stat: current }, "directory");
 }
 
 function* restoreHistoricalDirectoryOrder(
@@ -388,40 +545,71 @@ function* portableTreeSnapshot(
   };
 }
 
-function sameTreeEntry(left: TreeEntrySnapshot, right: TreeEntrySnapshot): boolean {
-  return (
-    left.name === right.name &&
-    left.stat.dev === right.stat.dev &&
-    left.stat.ino === right.stat.ino &&
-    left.stat.mode === right.stat.mode &&
-    left.stat.nlink === right.stat.nlink &&
-    left.stat.size === right.stat.size &&
-    left.stat.mtimeNs === right.stat.mtimeNs &&
-    left.stat.ctimeNs === right.stat.ctimeNs &&
-    left.stat.birthtimeNs === right.stat.birthtimeNs
-  );
+const TREE_WIDE_DIFFERENCES = [
+  "entry-count",
+  "content",
+  "foreign-writer",
+  "writers-unproven",
+] as const satisfies readonly TreeDifference[];
+type EntryDifference = Exclude<TreeDifference, (typeof TREE_WIDE_DIFFERENCES)[number]>;
+
+function isEntryDifference(field: TreeDifference): field is EntryDifference {
+  return !(TREE_WIDE_DIFFERENCES as readonly TreeDifference[]).includes(field);
 }
 
-function sameTreeEntries(
-  left: readonly TreeEntrySnapshot[],
-  right: readonly TreeEntrySnapshot[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((entry, index) => {
-      const current = right[index];
-      return current !== undefined && sameTreeEntry(entry, current);
-    })
-  );
+function entryDifferences(left: TreeEntrySnapshot, right: TreeEntrySnapshot): TreeDifference[] {
+  const same: Readonly<Record<EntryDifference, boolean>> = {
+    name: left.name === right.name,
+    dev: left.stat.dev === right.stat.dev,
+    ino: left.stat.ino === right.stat.ino,
+    mode: left.stat.mode === right.stat.mode,
+    nlink: left.stat.nlink === right.stat.nlink,
+    size: left.stat.size === right.stat.size,
+    mtime: left.stat.mtimeNs === right.stat.mtimeNs,
+    ctime: left.stat.ctimeNs === right.stat.ctimeNs,
+    birthtime: left.stat.birthtimeNs === right.stat.birthtimeNs,
+    uid: left.stat.uid === right.stat.uid,
+    gid: left.stat.gid === right.stat.gid,
+  };
+  return TREE_DIFFERENCES.filter((field) => isEntryDifference(field) && !same[field]);
 }
 
-function assertSameTreeSnapshot(before: TreeSnapshot, after: TreeSnapshot): void {
-  if (
-    !sameTreeEntries(before.directories, after.directories) ||
-    !sameTreeEntries(before.files, after.files)
-  ) {
-    fail("portable handoff tree changed during attestation");
-  }
+function assertSameEntry(
+  before: TreeEntrySnapshot,
+  after: TreeEntrySnapshot | undefined,
+  entryKind: "directory" | "file",
+): void {
+  const differs =
+    after === undefined ? (["entry-count"] as const) : entryDifferences(before, after);
+  if (differs.length > 0) failChanged({ differs, entryKind });
+}
+
+// Every entry is compared before the refusal, so it names all that differed, not only the first.
+function assertSameTreeSnapshot(
+  before: TreeSnapshot,
+  after: TreeSnapshot,
+  ignored?: "ctime",
+  look?: TreeLook,
+): void {
+  const differs = new Set<TreeDifference>();
+  let entryKind: "directory" | "file" | undefined;
+  const compare = (
+    kind: "directory" | "file",
+    left: TreeEntrySnapshot[],
+    right: TreeEntrySnapshot[],
+  ): void => {
+    const found = left.flatMap((entry, index) => {
+      const other = right[index];
+      return other === undefined ? (["entry-count"] as const) : entryDifferences(entry, other);
+    });
+    if (left.length !== right.length) found.push("entry-count");
+    const relevant = found.filter((difference) => difference !== ignored);
+    if (relevant.length > 0) entryKind ??= kind;
+    for (const difference of relevant) differs.add(difference);
+  };
+  compare("directory", [...before.directories], [...after.directories]);
+  compare("file", [...before.files], [...after.files]);
+  if (entryKind !== undefined) failChanged({ differs: [...differs], entryKind }, look);
 }
 
 function uint32(value: number): Buffer {
@@ -519,10 +707,12 @@ function* portableTreeMachine(
   projection: "kht1" | "sidecar" = "kht1",
   selectedRelativePath?: string,
   selectedRelativePaths?: readonly string[],
+  earlier?: TreeLook,
 ): TreeMachine {
   const selectedPaths = selectedArtifactPaths(selectedRelativePaths);
   const handles = { next: 1 };
   const snapshot = yield* portableTreeSnapshot(root, handles, projection === "sidecar");
+  assertMatchesEarlier(earlier, snapshot);
   const hash = createHash("sha256");
   hash.update(TREE_HASH_SCHEMA, "ascii");
   hash.update(uint32(snapshot.files.length));
@@ -545,9 +735,8 @@ function* portableTreeMachine(
     }
     if (file.name === selectedRelativePath) selectedFileSha256 = digest.toString("hex");
   }
-  assertSameTreeSnapshot(snapshot, yield* portableTreeSnapshot(root, handles));
   const selectedFileSha256ByPath = selectedArtifactDigests(entries, selectedPaths);
-  return {
+  const attestation = {
     treeSha256:
       projection === "sidecar"
         ? computePortableSidecarPayloadTreeDigest(entries)
@@ -555,6 +744,13 @@ function* portableTreeMachine(
     ...(selectedFileSha256 === undefined ? {} : { selectedFileSha256 }),
     ...(selectedFileSha256ByPath === undefined ? {} : { selectedFileSha256ByPath }),
   };
+  assertSameContent(earlier, attestation.treeSha256);
+  const after = yield* portableTreeSnapshot(root, handles);
+  assertSameTreeSnapshot(snapshot, after, undefined, {
+    treeSha256: attestation.treeSha256,
+    snapshot: after,
+  });
+  return attestation;
 }
 
 interface SyncFileResource {
@@ -774,18 +970,127 @@ async function runTreeMachineAsync(
       assertAsyncOperation(operation);
       const step = machine.next(response);
       if (step.done) return step.value;
-      response = await io.execute(step.value);
+      response = await io.execute(step.value); // NOSONAR typescript:S9382 -- each step depends on the answer before it
       if (step.value.kind === "read-file") readSteps += 1;
       ioSteps += 1;
       if (readSteps >= ASYNC_READS_PER_YIELD || ioSteps >= ASYNC_IO_STEPS_PER_YIELD) {
         readSteps = 0;
         ioSteps = 0;
-        await operation.yieldControl();
+        await operation.yieldControl(); // NOSONAR typescript:S9382 -- the pause between steps is the purpose
       }
     }
   } finally {
     await io.closeAll();
   }
+}
+
+function changeFields(error: unknown): Partial<TreeChange> {
+  return error instanceof PortableTreeAttestationError ? (error.change ?? {}) : {};
+}
+
+// The look to hold the next one against, where every entry differed in its change time alone.
+function repeatableLook(error: unknown): TreeLook | undefined {
+  if (!(error instanceof PortableTreeAttestationError)) return undefined;
+  const differs = error.change?.differs;
+  return differs?.length === 1 && differs[0] === "ctime" ? lookOfFailure.get(error) : undefined;
+}
+
+function assertMatchesEarlier(earlier: TreeLook | undefined, snapshot: TreeSnapshot): void {
+  if (earlier !== undefined) assertSameTreeSnapshot(earlier.snapshot, snapshot, "ctime");
+}
+
+function assertSameContent(earlier: TreeLook | undefined, digest: string): void {
+  if (earlier !== undefined && earlier.treeSha256 !== digest) {
+    failChanged({ differs: ["content"] });
+  }
+}
+
+function writerRefusal(verdict: WindowsOwnerPrivateVerdict): readonly TreeWriterRefusal[] {
+  return verdict.kind === "refused" ? [verdict.reason] : [];
+}
+
+/** Reads each entry's access list and names every reason not to trust it, each once. */
+export async function windowsTreeWriterRefusals(
+  entries: readonly TreeWriterEntry[],
+  signal: AbortSignal,
+  securityLogSink: SecurityLogSink,
+  inspect = inspectWindowsOwnerPrivateFilesAsync,
+): Promise<readonly TreeWriterRefusal[]> {
+  if (entries.length > WINDOWS_OWNER_PRIVATE_MAX_FILES) return ["too-many-entries"];
+  const { principal, files } = await inspect(
+    entries.map((entry) => entry.path),
+    { securityLogSink },
+    signal,
+  );
+  const refusals = entries.flatMap((entry, index): readonly TreeWriterRefusal[] => {
+    const facts = files[index];
+    if (facts === undefined) return ["unanswered"];
+    return writerRefusal(
+      entry.directory
+        ? windowsOwnerPrivateDirectoryVerdict(facts, principal, entry)
+        : windowsOwnerPrivateVerdict(facts, principal, entry),
+    );
+  });
+  return [...new Set(refusals)];
+}
+
+function writerCheck(operation: PortableTreeKht1Operation): TreeWriterCheck | undefined {
+  if (operation.confirmWriters !== undefined) return operation.confirmWriters;
+  if (process.platform !== "win32") return undefined;
+  return (entries, signal) =>
+    windowsTreeWriterRefusals(entries, signal, operation.securityLogSink ?? nullSecurityLogSink());
+}
+
+function operationSignal(operation: PortableTreeKht1Operation): AbortSignal {
+  const remainingMs = Math.ceil(operation.deadline - operation.now());
+  const expiry = AbortSignal.timeout(Math.min(Math.max(1, remainingMs), MAX_TIMER_MS));
+  return operation.signal === undefined ? expiry : AbortSignal.any([operation.signal, expiry]);
+}
+
+// Asked before the tree is read again, never after: whoever could still write when the earlier look
+// ended may have done so since, and the look that follows reads what they left. An access list that
+// cannot be read answers nothing, so it refuses too. A stop or an expired deadline during the read
+// stays what it is.
+async function assertTrustedWriters(
+  root: string,
+  { snapshot }: TreeLook,
+  confirm: TreeWriterCheck,
+  operation: PortableTreeKht1Operation,
+): Promise<void> {
+  const entry =
+    (directory: boolean) =>
+    (seen: TreeEntrySnapshot): TreeWriterEntry => ({
+      path: portablePath(root, seen.name),
+      directory,
+      dev: seen.stat.dev,
+      ino: seen.stat.ino,
+    });
+  const entries = [...snapshot.directories.map(entry(true)), ...snapshot.files.map(entry(false))];
+  const signal = operationSignal(operation);
+  const writerRefusals = await confirm(entries, signal).catch((): readonly TreeWriterRefusal[] => [
+    "inspection-failed",
+  ]);
+  assertAsyncOperation(operation);
+  if (signal.aborted) fail("portable handoff preparation timed out", "timeout");
+  if (writerRefusals.length === 0) return;
+  const foreign = writerRefusals.some((refusal) => FOREIGN_WRITE_REFUSALS.has(refusal));
+  failChanged({ differs: [foreign ? "foreign-writer" : "writers-unproven"], writerRefusals });
+}
+
+function logAttestationRepeat(
+  sink: SecurityLogSink | undefined,
+  attempt: number,
+  error: unknown,
+): void {
+  const entryKind = changeFields(error).entryKind;
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      SECURITY_PORTABLE_TREE_ATTESTATION_REPEATED_OPERATION,
+      { level: "warn" },
+      { driver: "async", attempt, ...(entryKind === undefined ? {} : { entryKind }) },
+    ),
+  );
 }
 
 function logAttestationFailure(
@@ -798,7 +1103,7 @@ function logAttestationFailure(
     activityLogEvent(
       SECURITY_PORTABLE_TREE_ATTESTATION_FAILED_OPERATION,
       { level: "error", errorKind: attestationErrorKind(error) },
-      { driver, failureKind: securityErrorKind(error) },
+      { driver, failureKind: securityErrorKind(error), ...changeFields(error) },
     ),
   );
 }
@@ -829,14 +1134,36 @@ export async function attestPortableSidecarTree(
   operation: PortableTreeKht1Operation,
   selectedRelativePaths?: readonly string[],
 ): Promise<PortableSidecarTreeAttestation> {
-  try {
-    return await runTreeMachineAsync(
-      portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths),
+  const look = (earlier?: TreeLook): Promise<PortableSidecarTreeAttestation> =>
+    runTreeMachineAsync(
+      portableTreeMachine(root, "sidecar", selectedRelativePath, selectedRelativePaths, earlier),
       operation,
     );
+  try {
+    return await settledLook(root, operation, look);
   } catch (error) {
     logAttestationFailure(operation.securityLogSink, "async", error);
     throw error;
+  }
+}
+
+/** Looks again where only change times moved and nobody else may write, at most `MAX_REPEATS` times. */
+async function settledLook(
+  root: string,
+  operation: PortableTreeKht1Operation,
+  look: (earlier?: TreeLook) => Promise<PortableSidecarTreeAttestation>,
+  earlier?: TreeLook,
+  attempt = 1,
+): Promise<PortableSidecarTreeAttestation> {
+  try {
+    return await look(earlier);
+  } catch (error) {
+    const repeatable = repeatableLook(error);
+    const confirm = writerCheck(operation);
+    if (repeatable === undefined || confirm === undefined || attempt > MAX_REPEATS) throw error;
+    await assertTrustedWriters(root, repeatable, confirm, operation);
+    logAttestationRepeat(operation.securityLogSink, attempt, error);
+    return settledLook(root, operation, look, repeatable, attempt + 1);
   }
 }
 

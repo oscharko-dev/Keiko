@@ -11,7 +11,14 @@
 // gates -> dispose, with dispose guaranteed) is unit-tested with fakes; the node ports that perform the
 // real filesystem copy and sandboxed command runs are assembled in assuredPreFilterRunner.ts.
 
-import { currentPlatform, planIsolatedRun, probeBackends } from "@oscharko-dev/keiko-sandbox";
+import {
+  currentPlatform,
+  planIsolatedRun,
+  probeBackends,
+  type BackendAvailability,
+} from "@oscharko-dev/keiko-sandbox";
+import type { ContainerEngineQuestions } from "@oscharko-dev/keiko-tools";
+import { servedBackendsRecorded } from "./containerEngineEvidence.js";
 import {
   DEFAULT_ASSURED_PRE_FILTER_CONFIG,
   runAssuredPreFilter,
@@ -25,19 +32,43 @@ import {
   type SandboxedRunResult,
 } from "./assuredGateRunner.js";
 
-// Whether keiko-sandbox can enforce the full assured boundary for a network:"none" execution-root
-// run on this host (no untrusted command is run during this planning check).
-export function sandboxEnforcesAssuredIsolation(cwd: string): boolean {
+/** The boundary one assured run executes behind, chosen once for all of its commands. */
+export interface AssuredIsolation {
+  /** Whether the full boundary can be enforced for a network:"none" execution-root run. */
+  readonly enforced: boolean;
+  readonly backend: string;
+  /** The backends the run's commands select from. */
+  readonly backends: BackendAvailability;
+}
+
+/**
+ * Plans the assured boundary of this host; no untrusted command runs here. A Docker or Podman that
+ * is installed and does not answer counts as not installed, as for every other check (#4947): the
+ * run goes to the backend the host has without it, or fails closed.
+ */
+export async function planAssuredIsolation(
+  cwd: string,
+  questions?: ContainerEngineQuestions,
+  correlationId?: string,
+): Promise<AssuredIsolation> {
+  const platform = currentPlatform();
+  const { availability: backends } = await servedBackendsRecorded(
+    probeBackends(),
+    { cwd, processEnv: process.env, platform },
+    correlationId,
+    questions,
+  );
   const decision = planIsolatedRun(
     { command: "node", args: [], cwd, network: "none", filesystem: "execution-root" },
-    probeBackends(),
-    currentPlatform(),
+    backends,
+    platform,
   );
-  return (
-    decision.kind === "wrapped" &&
-    decision.attestation.networkEnforced &&
-    decision.attestation.filesystemEnforced
-  );
+  const { networkEnforced, filesystemEnforced, backend } = decision.attestation;
+  return {
+    enforced: decision.kind === "wrapped" && networkEnforced && filesystemEnforced,
+    backend,
+    backends,
+  };
 }
 
 // A gate runner whose gates must never be invoked (used on the fail-closed path; runAssuredPreFilter

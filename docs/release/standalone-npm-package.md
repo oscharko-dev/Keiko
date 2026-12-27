@@ -125,7 +125,7 @@ After a product release is published and npm reports its version, a release owne
 `npm folder packages` workflow (`.github/workflows/npm-folder-publish.yml`) on `dev` with the
 version.
 
-- It qualifies each package on its own platform, on native hardware: `macos-15` for `macos-arm64`,
+- It qualifies each package on its own platform, on native hardware: `macos-26` for `macos-arm64`,
   `macos-15-intel` for `macos-x64`, `windows-2025` for `windows-x64`.
 - Only when all three pass, it publishes the exact ZIPs that were tested as the GitHub
   **prerelease** `npm-folder-<version>`.

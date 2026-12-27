@@ -1,3 +1,4 @@
+import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -1273,6 +1274,80 @@ describe("git-change description-authority admission (#3400)", () => {
       expect(rejection?.extra?.reason).toBe("grounding-scope");
     } finally {
       resetServerLogger();
+      await disposeGatewayBreakerFixture(fixture);
+    }
+  });
+
+  // #4885: the description prompt gets the stored words, led by the cut note, and no tool data.
+  it("names a cut answer to the description model and sends it no tool data", async () => {
+    const fixture = await createGatewayBreakerFixture();
+    try {
+      const description = await initializeGitChangeDescriptionFixture(fixture.projectPath);
+      const generation = description.deps.prDescriptionGeneration;
+      if (generation === undefined) throw new TypeError("Expected description generation fixture");
+      const { store } = fixture.deps;
+      store.updateChat(fixture.chatId, { gitChangeScopes: [description.scope] });
+      const said = "The risk is";
+      const row = { chatId: fixture.chatId, runId: undefined, workflowId: undefined };
+      const rest = { workflowStatus: undefined, shortResult: undefined, taskType: undefined };
+      const user = store.createMessage({
+        ...row,
+        ...rest,
+        role: "user",
+        content: "What is the risk?",
+        timestamp: 1,
+      });
+      const call = { id: "call-1", name: "jira_read", arguments: { jql: "key = SECRET-1" } };
+      store.updateChatToolTranscript(user.id, { kind: "started", call }, "seed");
+      store.updateChatToolTranscript(
+        user.id,
+        {
+          kind: "answer-cut",
+          cut: { reason: "length", answer: chatTurnEndAnswerFingerprint(said) },
+        },
+        "seed",
+      );
+      store.createMessage({ ...row, ...rest, role: "assistant", content: said, timestamp: 2 });
+      const prompts: string[] = [];
+      const send = handleSendDesktopChat(
+        requestContext(
+          {
+            chatId: fixture.chatId,
+            projectPath: fixture.projectPath,
+            modelId: "breaker-chat",
+            content: "Refine the description.",
+            memory: { enabled: false, budgetTokens: 0, mode: "supervised-coding", context: {} },
+          },
+          "cut-git-description",
+        ),
+        {
+          ...fixture.deps,
+          ...description.deps,
+          codingRuntimeDeploymentCeiling: "autonomous-delivery",
+          mintDescriptionAuthority: vi.fn(),
+          gitChangeDescriptionAuthorityPort: {
+            current: (scope) => ({
+              scope,
+              effectiveMode: "governed-assist",
+              expiresAt: "2100-01-01T00:00:00.000Z",
+            }),
+          },
+          prDescriptionGeneration: {
+            ...generation,
+            gateway: {
+              ...generation.gateway,
+              chat: (request) => {
+                prompts.push(JSON.stringify(request.messages));
+                return generation.gateway.chat(request);
+              },
+            },
+          },
+        },
+      );
+      await send;
+      expect(prompts.join("")).toContain("is not complete");
+      expect(prompts.join("")).not.toContain("SECRET-1");
+    } finally {
       await disposeGatewayBreakerFixture(fixture);
     }
   });

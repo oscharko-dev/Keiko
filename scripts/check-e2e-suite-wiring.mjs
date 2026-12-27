@@ -205,7 +205,7 @@ function conditionExpression(condition, event, pullRequestState) {
       );
     })
     .replace(/\balways\(\)|\bsuccess\(\)|!cancelled\(\)/gu, "true")
-    .replace(TREE_REUSE_GUARD, (_match, operator) => String(operator === "!="))
+    .replace(TREE_REUSE_GUARD, (_match, negation) => String(negation === "!"))
     .replace(BROWSER_ENGINE_SCOPE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(HOTFIX_LANE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(UNKNOWN_REFERENCE, (value) => {
@@ -215,20 +215,21 @@ function conditionExpression(condition, event, pullRequestState) {
   return BOOLEAN_EXPRESSION.test(withEventValues) ? withEventValues : undefined;
 }
 
-// ADR-0178's reuse guard. It reads `needs.verified-tree.outputs.tree-verified != 'true'`, whose
-// job name carries a hyphen and whose right-hand side is a quoted string — neither is something
+// ADR-0178's reuse guard. It reads `!contains(needs.verified-tree.outputs.proven-gates, ',ui,')`, whose
+// job name carries a hyphen and whose second argument is a quoted string — neither is something
 // UNKNOWN_REFERENCE can reduce, so without this the whole condition becomes unparsable and every
 // suite in the guarded job would be misreported as `unwired`.
 //
 // It resolves to the value the guard actually takes, for both classified events:
-//   * on `pull_request` the resolver refuses to reuse anything and publishes `false`, so the job
+//   * on `pull_request` the resolver refuses to reuse anything and names no gate, so the job
 //     runs exactly as before — proven by the resolver's own suite, which executes it against every
 //     disallowed event and asserts the published value AND the stated reason;
 //   * on `push` the guard may be true, but only when this commit's tree is byte-identical to a
 //     pull-request head whose run executed this very job, including these suites. The protection
 //     the baseline records is therefore preserved on the same bytes rather than skipped.
-// A comparison written the other way round (`== 'true'`) is genuinely restrictive and stays false.
-const TREE_REUSE_GUARD = /needs\.verified-tree\.outputs\.tree-verified\s*(==|!=)\s*(['"])true\2/gu;
+// The guard written the other way round (without `!`) is genuinely restrictive and stays false.
+const TREE_REUSE_GUARD =
+  /(!?)contains\(needs\.verified-tree\.outputs\.proven-gates, ',[a-z][a-z-]*,'\)/gu;
 
 // #4810's Firefox/WebKit scope guard. It reads
 // `needs.change-scope.outputs.browser-engines-relevant != 'false'`. The classifier

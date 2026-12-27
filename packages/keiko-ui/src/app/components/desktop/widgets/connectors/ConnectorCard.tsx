@@ -1,5 +1,6 @@
 "use client";
 
+import { isUnconfirmedVerification } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { Button } from "../shared/Button";
 
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
@@ -198,17 +199,39 @@ function currentVerifyStatus(
 ): AtlassianConnectorVerifyStatus | undefined {
   if (connector.deployment !== "data-center" || connector.livePod === undefined) return local;
   const pod = connector.livePod;
+  // The server stores nothing for an answer that proves nothing, so its last stored result says
+  // nothing about this check (#4905).
+  if (isUnconfirmedVerification(local) && !pod.verificationInProgress) return local;
   return pod.verificationInProgress || pod.verificationStatus === "unverified"
     ? undefined
     : pod.verificationStatus;
 }
 
+/** A busy Jira says nothing about the connection: a Pod last proven ready stays ready (#4905). */
+function uncheckedReady(
+  connector: AtlassianConnectorMetadata,
+  local: AtlassianConnectorVerifyStatus | undefined,
+): boolean {
+  return (
+    local === "busy" &&
+    connector.deployment === "data-center" &&
+    connector.livePod?.verificationStatus === "ok"
+  );
+}
+
 function cardVerification(
   connector: AtlassianConnectorMetadata,
   ctrl: CardController,
-): { status: AtlassianConnectorVerifyStatus | undefined; verifying: boolean } {
+): {
+  status: AtlassianConnectorVerifyStatus | undefined;
+  unchecked?: AtlassianConnectorVerifyStatus;
+  verifying: boolean;
+} {
+  const kept = uncheckedReady(connector, ctrl.verifyStatus);
+  const current = kept ? "ok" : currentVerifyStatus(connector, ctrl.verifyStatus);
   return {
-    status: ctrl.unconfirmed ? undefined : currentVerifyStatus(connector, ctrl.verifyStatus),
+    status: ctrl.unconfirmed ? undefined : current,
+    ...(kept ? { unchecked: "busy" as const } : {}),
     verifying:
       ctrl.operation === "verify" ||
       ctrl.operation === "rotate" ||
@@ -256,6 +279,7 @@ function LiveConnectorCard({
     verification.verifying,
     ctrl.unconfirmed && !ctrl.busy,
     verification.status,
+    verification.unchecked,
   );
   const managing = ctrl.confirming || ctrl.editing !== undefined;
   return (

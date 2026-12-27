@@ -104,6 +104,34 @@ function bumpCounters(counters: RunCounters, kind: "persisted" | "skipped" | "fa
   counters.failed += 1;
 }
 
+// One file's unexpected throw (a persistence constraint, a defect in a parser's output) belongs to
+// that file. Left to escape, it would end this generator and with it every file after it.
+async function extractFile(
+  deps: DiscoverAndExtractDeps,
+  params: DiscoverAndExtractParams,
+  file: Extract<WalkYield, { readonly kind: "file" }>["file"],
+  parserOptions: ParserOptions,
+): Promise<Extract<ExtractionEvent, { readonly kind: "file-extracted" | "file-error" }>> {
+  try {
+    const { capsuleId, source } = params;
+    const result = await extractDocument(deps, { capsuleId, source, file, parserOptions });
+    return { kind: "file-extracted", result };
+  } catch (cause) {
+    const failed = recordExtractionFailure(deps, {
+      capsuleId: params.capsuleId,
+      source: params.source,
+      file,
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "the document could not be processed because of an internal error",
+        relativePath: file.relativePath,
+      },
+    });
+    const documentId = failed.outcome.document.id;
+    return { kind: "file-error", relativePath: file.relativePath, documentId, cause };
+  }
+}
+
 async function* handleWalkYield(
   yld: WalkYield,
   deps: DiscoverAndExtractDeps,
@@ -134,14 +162,9 @@ async function* handleWalkYield(
     relativePath: yld.file.relativePath,
     sizeBytes: yld.file.sizeBytes,
   };
-  const result = await extractDocument(deps, {
-    capsuleId: params.capsuleId,
-    source: params.source,
-    file: yld.file,
-    parserOptions,
-  });
-  bumpCounters(counters, result.outcome.kind);
-  yield { kind: "file-extracted", result };
+  const event = await extractFile(deps, params, yld.file, parserOptions);
+  bumpCounters(counters, event.kind === "file-error" ? "failed" : event.result.outcome.kind);
+  yield event;
 }
 
 function completionEvent(counters: RunCounters): ExtractionEvent {

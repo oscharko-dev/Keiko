@@ -26,6 +26,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLabEntryPoint } from "./entry-point.mjs";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -214,7 +215,7 @@ export function prepareArtifact(options) {
   return record;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isLabEntryPoint(import.meta.url)) {
   try {
     const record = prepareArtifact(parseArgs(process.argv.slice(2)));
     process.stdout.write(

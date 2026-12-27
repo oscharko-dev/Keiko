@@ -24,6 +24,7 @@ import type {
   UpdateSessionStartRequest,
   UpdateSessionStatus,
 } from "@oscharko-dev/keiko-contracts";
+import { KEIKO_UI_LAUNCH_ID_ENV } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import { UPDATE_SESSION_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import {
   activityLogEvent,
@@ -36,6 +37,7 @@ import {
   buildUpdateCommand,
   productionUpdateFacts,
   resolveUpdateMutationPolicy,
+  reviewedNpmPrefix,
   type UpdateRuntimeFacts,
 } from "./update-install-mode.js";
 import {
@@ -49,6 +51,7 @@ import {
 import {
   defaultDetectorFor,
   failureFromError,
+  failureFromStage,
   isTerminal,
   logPreview,
   messageForFailure,
@@ -61,6 +64,16 @@ import {
   type UpdateRunCommandImpl,
   UpdateSessionError,
 } from "./update-session-support.js";
+import type {
+  PackageActivationReason,
+  PackageActivationResult,
+} from "./update-package-activator.js";
+import {
+  PackageStageError,
+  type PackageStage,
+  type PackageUpdateStager,
+} from "./update-package-stage.js";
+import type { KeikoRestarter } from "./update-package-restart.js";
 import type { UpdateSessionLock } from "./update-session-lock.js";
 import type {
   UpdateCandidateAuthority,
@@ -78,7 +91,7 @@ import {
   resolveOutboundHttpEgressConfig,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway";
-import { updateCommandEnvironment } from "./package-source-resolution.js";
+import { NpmUpdateAuthDeniedError, updateCommandEnvironment } from "./package-source-resolution.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -88,6 +101,9 @@ import {
 export { UpdateSessionError } from "./update-session-support.js";
 
 const RESTART_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
+// A slow registry is waited for while the person can still cancel. Ending npm here is harmless: it
+// writes beside the running version, which stays untouched until a restart (ADR-0099, npm updates).
+const PACKAGE_STAGE_TIMEOUT_MS = 4 * 60 * 60_000;
 const SIMPLE_SHELL_ARG = /^[A-Za-z0-9_./:@%+=,-]+$/u;
 
 const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
@@ -133,7 +149,7 @@ const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["started", "transition", "persistence-failed"],
+      values: ["started", "transition", "restart-requested", "persistence-failed"],
     },
     completedBytes: { type: "integer", dataClass: "count", required: true },
     totalBytes: { type: "integer", dataClass: "count", required: false },
@@ -159,6 +175,12 @@ const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
         "portable-relaunch-failed",
         "portable-version-verification-failed",
         "restart-version-mismatch",
+        "package-verification-failed",
+        "package-preparation-failed",
+        "package-update-elsewhere",
+        "package-activation-failed",
+        "package-files-in-use",
+        "package-replaced-meanwhile",
       ],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -172,9 +194,15 @@ const UPDATE_SESSION_LIFECYCLE_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+type UpdateSessionEventKind = "started" | "transition" | "restart-requested" | "persistence-failed";
+
+function restartReadyMessage(version: string): string {
+  return `Keiko ${version} is ready. Restart Keiko to switch to it.`;
+}
+
 function updateSessionErrorKind(
   session: UpdateSession,
-  eventKind: "started" | "transition" | "persistence-failed",
+  eventKind: UpdateSessionEventKind,
 ): ActivityLogErrorKind | undefined {
   if (eventKind === "persistence-failed") return "durability-failed";
   if (session.lifecycle.phase === "cancelled") return "cancelled";
@@ -209,12 +237,72 @@ const UPDATE_FAILURE_REASON_ERROR_KIND: Readonly<
   "portable-relaunch-failed": "unavailable",
   "portable-version-verification-failed": "validation-failed",
   "restart-version-mismatch": "conflict",
+  "package-verification-failed": "validation-failed",
+  "package-preparation-failed": "write-failed",
+  "package-update-elsewhere": "conflict",
+  "package-activation-failed": "unavailable",
+  "package-files-in-use": "conflict",
+  "package-replaced-meanwhile": "conflict",
 };
 
 function updateFailureReasonErrorKind(
   reason: UpdateSessionFailureReason,
 ): ActivityLogErrorKind | undefined {
   return UPDATE_FAILURE_REASON_ERROR_KIND[reason];
+}
+
+const ACTIVATION_FAILURES: Partial<Record<PackageActivationReason, UpdateSessionFailureReason>> = {
+  "files-in-use": "package-files-in-use",
+  "installation-changed": "package-replaced-meanwhile",
+};
+
+/** Why the prepared version was not switched in, where the person can do something about it. */
+function activationFailure(
+  reason: PackageActivationReason | undefined,
+): UpdateSessionFailureReason {
+  const known = reason === undefined ? undefined : ACTIVATION_FAILURES[reason];
+  return known ?? "package-activation-failed";
+}
+
+function activationFailureMessage(
+  reason: PackageActivationReason | undefined,
+  targetVersion: string,
+): string {
+  if (reason === "start-failed")
+    return `Keiko ${targetVersion} did not start, so Keiko went back to the previous version. Nothing was lost.`;
+  if (reason === "files-in-use")
+    return `Another program was using Keiko's files, so the previous version stays in use. Nothing was lost.`;
+  if (reason === "installation-changed")
+    return `Another version of Keiko was installed meanwhile and stays in use, so the prepared ${targetVersion} was dropped.`;
+  return `Keiko ${targetVersion} was not switched in. The previous version stays in use and nothing was lost.`;
+}
+
+type SessionCorrection = Pick<
+  UpdateSession,
+  "phase" | "failureReason" | "retryable" | "message"
+> & { readonly phase: "failed" | "succeeded" };
+
+/** What the switch says about an ended update that was closed with another outcome. */
+function correctionOf(
+  { phase, targetVersion }: UpdateSession,
+  { outcome, reason }: PackageActivationResult,
+  currentVersion: string,
+): SessionCorrection | undefined {
+  if (outcome === "rolled-back" && phase === "succeeded")
+    return {
+      phase: "failed",
+      failureReason: activationFailure(reason),
+      retryable: true,
+      message: activationFailureMessage(reason, targetVersion),
+    };
+  if (outcome === "activated" && phase === "failed" && currentVersion === targetVersion)
+    return {
+      phase: "succeeded",
+      failureReason: "none",
+      retryable: false,
+      message: `Keiko is now running ${targetVersion}.`,
+    };
+  return undefined;
 }
 
 function validPort(value: string | undefined): value is string {
@@ -237,12 +325,21 @@ function shellQuoteArg(value: string): string {
   return `'${value.replaceAll("'", escapedSingleQuote)}'`;
 }
 
+function installFailure(error: unknown): UpdateSessionFailureReason {
+  return error instanceof PackageStageError
+    ? failureFromStage(error.reason)
+    : failureFromError(error);
+}
+
 function restartCommandPreview(env: NodeJS.ProcessEnv): UpdateRestartCommandPreview | undefined {
   const port = env.KEIKO_UI_PORT;
   const host = env.KEIKO_UI_HOST;
   const stateDir = env.KEIKO_STATE_DIR;
   if (!validPort(port) || !validHost(host) || !validStateDir(stateDir)) return undefined;
-  const args = ["restart", "--port", port, "--host", host, "--state-dir", stateDir];
+  // Only `keiko start` launches a Keiko that `keiko restart` can end. One that runs in a terminal
+  // (`keiko ui`) is ended there, and then started.
+  const command = env[KEIKO_UI_LAUNCH_ID_ENV] === undefined ? "start" : "restart";
+  const args = [command, "--port", port, "--host", host, "--state-dir", stateDir];
   return {
     executable: "keiko",
     args,
@@ -295,6 +392,14 @@ export interface UpdateSessionManager {
   readonly cancel: () => UpdateSession;
   readonly verifyRestart: UpdateRestartVerifier;
   readonly refreshDurableProjection?: (() => void) | undefined;
+  /**
+   * Settles an npm update once the start that switched (or did not switch) the version answers, so
+   * nobody has to confirm a restart that visibly happened (ADR-0099, npm updates). Called once this
+   * Keiko listens on the port, which it also makes known to the other starts of its installation.
+   */
+  readonly settleAfterRestart?: ((port: number) => void) | undefined;
+  /** Restarts Keiko itself; the prepared version is switched in during that restart. */
+  readonly restart?: (() => Promise<UpdateSession>) | undefined;
 }
 
 export interface UpdateSessionManagerOptions {
@@ -313,6 +418,9 @@ export interface UpdateSessionManagerOptions {
   readonly egress?: (() => OutboundHttpEgressConfig | undefined) | undefined;
   readonly timeoutMs?: number | undefined;
   readonly lock?: UpdateSessionLock | undefined;
+  /** Installs an npm update beside the running version; without it npm updates in place. */
+  readonly packageStager?: PackageUpdateStager | undefined;
+  readonly restarter?: KeikoRestarter | undefined;
   readonly portableStager?: PortableUpdateStager | undefined;
   readonly portableActivator?: PortableUpdateActivator | undefined;
   readonly portableCompletionGate?: UpdateCompletionGate | undefined;
@@ -354,6 +462,8 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   private readonly beforeExecute: (() => Promise<void>) | undefined;
   private readonly lock: UpdateSessionLock | undefined;
   private readonly facts: () => UpdateRuntimeFacts;
+  private readonly packageStager: PackageUpdateStager | undefined;
+  private readonly restarter: KeikoRestarter | undefined;
   private readonly portableStager: PortableUpdateStager | undefined;
   private readonly portableActivator: PortableUpdateActivator | undefined;
   private readonly portableCompletionGate: UpdateCompletionGate | undefined;
@@ -391,6 +501,8 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     this.beforeExecute = runtime.beforeExecute;
     this.lock = options.lock;
     this.facts = options.facts ?? ((): UpdateRuntimeFacts => productionUpdateFacts(this.env));
+    this.packageStager = options.packageStager;
+    this.restarter = options.restarter;
     this.portableStager = options.portableStager;
     this.portableActivator = options.portableActivator;
     this.portableCompletionGate = options.portableCompletionGate;
@@ -596,6 +708,126 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     }
     return this.transition(verifying, "verifying-relaunch", patch, verifying.lifecycle.progress);
   };
+
+  public readonly settleAfterRestart = (port: number): void => {
+    if (this.packageStager === undefined) return;
+    try {
+      void this.packageStager.announce(this.facts().packageRoot, port);
+      this.settlePackageRestart(this.packageStager);
+    } catch (error) {
+      // The update stays open and the person can still confirm it; a start never fails over this.
+      emitServerDiagnostic(
+        this.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: correlationIdOrUnknown(this.active?.correlationId),
+          operation: "update.session.settle-restart",
+          source: "update-session",
+          error,
+          redact: (): string => "The restarted update could not be settled.",
+        }),
+      );
+    }
+  };
+
+  private settlePackageRestart(stager: PackageUpdateStager): void {
+    const mode = this.detector();
+    const session = this.active;
+    stager.takeResult(mode, (session ?? this.last)?.sessionId, (result) => {
+      if (session?.phase === "restart-required" && session.packageManager !== undefined) {
+        this.settleWaitingUpdate(stager, mode, session, result);
+      } else if (session === undefined && result !== undefined) {
+        this.correctEnded(result);
+      }
+    });
+    void stager.removeLeftovers(mode);
+  }
+
+  private settleWaitingUpdate(
+    stager: PackageUpdateStager,
+    mode: UpdateInstallMode,
+    session: UpdateSession,
+    result: PackageActivationResult | undefined,
+  ): void {
+    if (this.currentVersion() === session.targetVersion) {
+      this.verifyRestart(session.targetVersion, this.portableCompletionGate);
+    } else if (!stager.covers(mode)) {
+      return;
+    } else if (stager.isPending(mode, session.sessionId)) {
+      // Not switched yet: another Keiko of this installation still ran, or this one was started
+      // with `keiko ui`. That is a wait, not a recovery: the way to restart is offered again as it
+      // was before the start. Neither is kept on disk.
+      const preview = restartCommandPreview(this.env);
+      this.active = {
+        ...session,
+        lifecycle: { ...session.lifecycle, phase: "handoff-pending" },
+        message: restartReadyMessage(session.targetVersion),
+        ...(preview === undefined ? {} : { restartCommandPreview: preview }),
+      };
+      this.emitSessionEvent(this.active, "transition");
+    } else {
+      this.finishTransition(session, "failed", {
+        failureReason: activationFailure(result?.reason),
+        cancelable: false,
+        retryable: true,
+        restartRequired: false,
+        message: activationFailureMessage(result?.reason, session.targetVersion),
+      });
+    }
+  }
+
+  /**
+   * Corrects an ended update the switch says something else about. The new version listened and
+   * closed the update, but its start failed and Keiko went back; or Keiko was ended between handing
+   * the prepared version over and noting that, so the update counted as interrupted.
+   */
+  private correctEnded(result: PackageActivationResult): void {
+    const last = this.last;
+    if (last === undefined) return;
+    const corrected = correctionOf(last, result, this.currentVersion());
+    if (corrected === undefined) return;
+    this.last = {
+      ...last,
+      ...corrected,
+      lifecycle: { ...last.lifecycle, phase: corrected.phase },
+      restartRequired: false,
+      updatedAt: nowIso(this.now),
+    };
+    this.persistDurableState();
+    this.emitSessionEvent(this.last, "transition");
+  }
+
+  public readonly restart = async (): Promise<UpdateSession> => {
+    const session = this.active;
+    if (session?.phase !== "restart-required" || session.packageManager === undefined) {
+      throw new UpdateSessionError(
+        "UPDATE_RESTART_NOT_PENDING",
+        "No restart is needed for an update.",
+        409,
+      );
+    }
+    const others = (await this.packageStager?.otherPorts(this.detector())) ?? [];
+    if (others.length > 0) {
+      throw new UpdateSessionError(
+        "UPDATE_RESTART_OTHER_RUNNING",
+        `Another Keiko of this installation is still running (port ${others.join(", ")}). Stop it first, then restart this one.`,
+        409,
+      );
+    }
+    const preview = restartCommandPreview(this.env);
+    if (preview?.args[0] !== "restart" || !this.handOverRestart(preview.args, session)) {
+      throw new UpdateSessionError(
+        "UPDATE_RESTART_UNAVAILABLE",
+        "Keiko cannot restart itself here. Stop it where it was started, then run `keiko start`.",
+        409,
+      );
+    }
+    this.emitSessionEvent(session, "restart-requested");
+    return session;
+  };
+
+  private handOverRestart(args: readonly string[], session: UpdateSession): boolean {
+    return this.restarter?.(args, session.correlationId) === true;
+  }
 
   private assertStartAllowed(mode: UpdateInstallMode): void {
     const policy = resolveUpdateMutationPolicy(this.env);
@@ -946,10 +1178,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     if (!persistenceFailureReported) this.emitSessionEvent(this.last, "persistence-failed");
   }
 
-  private emitSessionEvent(
-    session: UpdateSession,
-    eventKind: "started" | "transition" | "persistence-failed",
-  ): void {
+  private emitSessionEvent(session: UpdateSession, eventKind: UpdateSessionEventKind): void {
     try {
       const errorKind = updateSessionErrorKind(session, eventKind);
       this.activityLog?.write(
@@ -1009,7 +1238,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       await this.invokePortableStager(running, mode, candidate);
       return;
     }
-    await this.invokeCommand(running, mode);
+    await this.invokeCommand(running, mode, candidate);
   }
 
   private runtimeCandidateRejection(
@@ -1043,11 +1272,19 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
   }
 
   private startExecution(session: UpdateSession, mode: UpdateInstallMode): UpdateSession {
-    const portable = mode.installKind === "portable-managed";
-    return this.transition(session, portable ? "downloading" : "activating", {
-      message: portable
-        ? "Portable update asset is downloading and staging."
-        : "Package-manager update is running.",
+    if (mode.installKind === "portable-managed") {
+      return this.transition(session, "downloading", {
+        message: "Portable update asset is downloading and staging.",
+      });
+    }
+    // Beside the running version nothing is changed yet, so this can still be cancelled.
+    if (this.packageStager?.covers(mode) === true) {
+      return this.transition(session, "downloading", {
+        message: "The new version is installed beside the current one. Keiko stays usable.",
+      });
+    }
+    return this.transition(session, "activating", {
+      message: "Package-manager update is running.",
     });
   }
 
@@ -1315,41 +1552,124 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     });
   }
 
-  private async invokeCommand(session: UpdateSession, mode: UpdateInstallMode): Promise<void> {
-    const command = buildUpdateCommand(this.packageManagerFor(mode), session.targetVersion);
+  private async invokeCommand(
+    session: UpdateSession,
+    mode: UpdateInstallMode,
+    candidate: UpdateCandidateSnapshot,
+  ): Promise<void> {
+    const manager = this.packageManagerFor(mode);
+    // The global default in the command's private home can name another installation. Pin the
+    // prefix from the revalidated candidate, never a request parameter or an npm command flag.
+    const npmPrefix = manager === "npm" ? reviewedNpmPrefix(mode.installRoot) : undefined;
+    if (manager === "npm" && npmPrefix === undefined) {
+      this.settleFailure(session, "unsupported-install-mode");
+      return;
+    }
     const controller = new AbortController();
+    const cancelled = (): boolean => controller.signal.aborted;
     this.activeAbort = { sessionId: session.sessionId, controller };
     // The global install needs no working directory of its own. It runs in a fresh, empty private
     // folder: the installation's own package folder lies below `node_modules`, which the command
     // runner refuses as a working directory, so every in-app npm update failed before npm started,
     // and an empty folder also keeps any project `.npmrc` out of the update.
     let workingDirectory: string | undefined;
+    let stage: PackageStage | undefined;
     try {
       workingDirectory = mkdtempSync(join(tmpdir(), "keiko-update-"));
-      const result = await this.runCommandImpl(
-        {
-          command: command.executable,
-          args: command.args,
-          cwd: undefined,
-          timeoutMs: this.timeoutMs,
-          signal: controller.signal,
-          onSpawn: (childPid): void => {
-            if (this.lock !== undefined && !this.lock.updateChildPid(session.sessionId, childPid)) {
-              throw new Error("Update child ownership could not be published.");
-            }
-          },
-        },
-        this.buildRunDeps(workingDirectory),
-      );
-      this.settleResult(session, result);
+      stage = await this.prepareStage(session, mode, candidate, cancelled);
+      const command = buildUpdateCommand(manager, session.targetVersion);
+      const result = await this.runInstallCommand(session, command, controller.signal, {
+        timeoutMs: stage === undefined ? this.timeoutMs : PACKAGE_STAGE_TIMEOUT_MS,
+        deps: this.installDeps(workingDirectory, stage, npmPrefix),
+      });
+      if (stage === undefined) this.settleResult(session, result);
+      else await this.settleStage(session, stage, result, cancelled);
     } catch (error) {
-      this.settleFailure(session, failureFromError(error));
+      await stage?.discard(cancelled() ? "cancelled" : "npm-failed");
+      const action = error instanceof NpmUpdateAuthDeniedError ? error.message : undefined;
+      this.settleFailure(session, installFailure(error), undefined, action);
     } finally {
-      if (workingDirectory !== undefined) this.removeWorkingDirectory(session, workingDirectory);
-      if (this.activeAbort.sessionId === session.sessionId) {
-        this.activeAbort = undefined;
-      }
+      this.releaseInstall(session, workingDirectory);
     }
+  }
+
+  private async prepareStage(
+    session: UpdateSession,
+    mode: UpdateInstallMode,
+    candidate: UpdateCandidateSnapshot,
+    cancelled: () => boolean,
+  ): Promise<PackageStage | undefined> {
+    return this.packageStager?.prepare(mode, {
+      sessionId: session.sessionId,
+      correlationId: session.correlationId,
+      currentVersion: candidate.currentVersion,
+      targetVersion: candidate.targetVersion,
+      releaseImpactDigest: candidate.releaseImpactDigest,
+      cancelled,
+    });
+  }
+
+  private installDeps(
+    workingDirectory: string,
+    stage: PackageStage | undefined,
+    npmPrefix: string | undefined,
+  ): RunCommandDeps {
+    return this.buildRunDeps(
+      workingDirectory,
+      stage?.environment ?? this.inPlaceEnvironment(npmPrefix),
+    );
+  }
+
+  private runInstallCommand(
+    session: UpdateSession,
+    command: ReturnType<typeof buildUpdateCommand>,
+    signal: AbortSignal,
+    { timeoutMs, deps }: { readonly timeoutMs: number; readonly deps: RunCommandDeps },
+  ): Promise<CommandResult> {
+    return this.runCommandImpl(
+      {
+        command: command.executable,
+        args: command.args,
+        cwd: undefined,
+        timeoutMs,
+        signal,
+        onSpawn: (childPid): void => {
+          if (this.lock !== undefined && !this.lock.updateChildPid(session.sessionId, childPid)) {
+            throw new Error("Update child ownership could not be published.");
+          }
+        },
+      },
+      deps,
+    );
+  }
+
+  private releaseInstall(session: UpdateSession, workingDirectory: string | undefined): void {
+    if (workingDirectory !== undefined) this.removeWorkingDirectory(session, workingDirectory);
+    if (this.activeAbort?.sessionId === session.sessionId) this.activeAbort = undefined;
+  }
+
+  private async settleStage(
+    session: UpdateSession,
+    stage: PackageStage,
+    result: CommandResult,
+    cancelled: () => boolean,
+  ): Promise<void> {
+    if (result.exitCode !== 0) {
+      await stage.discard("npm-failed");
+      this.settleFailure(session, "non-zero-exit", result);
+      return;
+    }
+    const staging = this.transition(session, "staging", {
+      message: "The new version is being checked.",
+    });
+    try {
+      await stage.publish(cancelled);
+    } catch (error) {
+      if (!(error instanceof PackageStageError)) throw error;
+      this.settleFailure(staging, failureFromStage(error.reason), result);
+      return;
+    }
+    this.settleResult(staging, result, restartReadyMessage(session.targetVersion));
   }
 
   // The update's result stands whatever happens to its empty working folder; a folder that cannot be
@@ -1371,14 +1691,25 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     }
   }
 
-  private buildRunDeps(root: string): RunCommandDeps {
+  /** What an install into the running installation itself needs (yarn, no stager). */
+  private inPlaceEnvironment(npmPrefix: string | undefined): Readonly<Record<string, string>> {
+    return {
+      ...updateCommandEnvironment(this.env, this.egress()),
+      ...(npmPrefix === undefined ? {} : { npm_config_prefix: npmPrefix }),
+    };
+  }
+
+  private buildRunDeps(
+    root: string,
+    environment: Readonly<Record<string, string>>,
+  ): RunCommandDeps {
     return {
       workspace: workspaceFor(root),
       policy: {
         ...this.policy,
         pinnedEnv: {
           ...this.policy.pinnedEnv,
-          ...updateCommandEnvironment(this.env, this.egress()),
+          ...environment,
         },
       },
       commandRules: UPDATE_COMMAND_RULES,
@@ -1397,11 +1728,15 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     };
   }
 
-  private settleResult(session: UpdateSession, result: CommandResult): void {
+  private settleResult(
+    session: UpdateSession,
+    result: CommandResult,
+    message = `Update installed. Restart Keiko to load ${session.targetVersion}.`,
+  ): void {
     if (result.exitCode === 0) {
       this.transition(session, "handoff-pending", {
         restartRequired: true,
-        message: `Update installed. Restart Keiko to load ${session.targetVersion}.`,
+        message,
         logs: logPreview(result, this.redactor),
       });
       this.lock?.release(session.sessionId);
@@ -1414,11 +1749,12 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     session: UpdateSession,
     reason: UpdateSessionFailureReason,
     result?: CommandResult,
+    message = messageForFailure(reason),
   ): void {
     this.finishTransition(session, reason === "cancelled" ? "cancelled" : "failed", {
       failureReason: reason,
       retryable: retryableFailure(reason),
-      message: messageForFailure(reason),
+      message,
       ...(result === undefined ? {} : { logs: logPreview(result, this.redactor) }),
     });
   }

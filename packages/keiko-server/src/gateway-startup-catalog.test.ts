@@ -2681,3 +2681,79 @@ it("keeps one absolute deadline while readiness generations continuously change"
   ).rejects.toMatchObject({ name: "AbortDeadlineRaceError", reason: "timeout" });
   expect(generation).toBeLessThan(20);
 });
+
+// #4931: a renewal after a restart. The connection and its tool proof come from disk, discovery
+// answers late, and only that answer says the alias now points at another deployment.
+it("serves the persisted proof until a delayed catalog result re-points the alias", async () => {
+  const gate = deferredValue<boolean>();
+  const probe = stubToolProbe(gate.promise);
+  const catalog = deferredValue<Awaited<ReturnType<ReturnType<typeof rediscoveredOn>>>>();
+  const { configPath, env } = envCatalogState();
+  const proven = provenOnDeploymentConfig(DEPLOYMENT_BEFORE);
+  const managed = {
+    ...proven,
+    providers: proven.providers.map((provider) => ({
+      ...provider,
+      catalogOrigin: "discovered" as const,
+    })),
+  };
+  const raw = rawConfigFromCurrent(managed, undefined);
+  raw.providers = managed.providers.map(({ apiKey: _key, ...provider }) => provider);
+  writeFileSync(configPath, JSON.stringify(raw));
+  const events: ServerLogEvent[] = [];
+  const discovery = vi.fn(() => catalog.promise);
+  const deps = buildUiHandlerDeps({
+    configPath,
+    env,
+    uiDbPath: `${configPath}.ui.db`,
+    evidenceDir: `${configPath}.evidence`,
+    gatewayModelDiscovery: discovery,
+    activityLog: {
+      write: (event: ServerLogEvent): void => {
+        events.push(event);
+      },
+    },
+  });
+  compositions.push(deps);
+  const persisted = (): {
+    readonly providers: readonly { readonly deploymentIdentitySha256?: string }[];
+    readonly capabilities: readonly ModelCapability[];
+  } => JSON.parse(readFileSync(configPath, "utf8")) as ReturnType<typeof persisted>;
+  // The catalog is asked and has not answered: give startup every chance to run ahead of it.
+  await vi.waitFor(() => {
+    expect(discovery).toHaveBeenCalled();
+  });
+  for (let turn = 0; turn < 20; turn += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  // Before the answer: what was persisted stands, and nothing is probed or rewritten.
+  expect(onlyModel(deps).toolCalling).toBe(true);
+  expect(probe.toolCalls()).toBe(0);
+  expect(persisted().providers[0]?.deploymentIdentitySha256).toBe(DEPLOYMENT_BEFORE);
+
+  // The person activates now; that waits for the catalog, which answers late.
+  activateAfterStartup(deps);
+  catalog.resolve(await rediscoveredOn(DEPLOYMENT_AFTER)());
+  try {
+    await vi.waitFor(() => {
+      expect(probe.toolCalls()).toBe(1);
+    });
+    // The running process drops the old proof while the new deployment is still being asked.
+    expect(onlyProvider(deps).deploymentIdentitySha256).toBe(DEPLOYMENT_AFTER);
+    expect(onlyModel(deps).toolCalling).toBe(false);
+  } finally {
+    gate.resolve(true);
+  }
+  // The renewal reaches the disk with the new identity and a proof bound to it.
+  await vi.waitFor(() => {
+    expect(persisted().providers[0]?.deploymentIdentitySha256).toBe(DEPLOYMENT_AFTER);
+  });
+  expect(persisted().capabilities[0]?.toolCallingVerification?.configurationFingerprint).toBe(
+    toolCallingConfigurationFingerprint(onlyProvider(deps)),
+  );
+  expect(catalogCompletions(events)[0]?.extra).toMatchObject({
+    outcome: "applied",
+    deploymentChangedModelCount: 1,
+  });
+});

@@ -27,8 +27,9 @@ describe("the Jira card failure sentences", () => {
   });
 
   it("chooses the sentence by code and keeps the card's own sentence for any other code", () => {
-    expect(jiraFailureKey("JIRA_DRAFT_UNAVAILABLE", "chat.jira.draft.unavailable")).toBe(
-      "chat.jira.failure.unavailable",
+    // A staged draft that is gone is prepared again; reloading the chat cannot bring it back.
+    expect(jiraFailureKey("JIRA_DRAFT_UNAVAILABLE", "chat.jira.writeApproval.failed")).toBe(
+      "chat.jira.draft.unavailable",
     );
     expect(jiraFailureKey("VALIDATION_FAILED", "chat.jira.draft.unavailable")).toBe(
       "chat.jira.failure.invalid",

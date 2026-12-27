@@ -338,6 +338,23 @@ it("records the update.registry.checked Activity Log proof with its closed failu
   expect(JSON.stringify(event)).not.toContain("could not be reached");
 });
 
+it("records which calm notice a refused source leads to (#4931)", () => {
+  const { events, sink } = capture();
+  recordRegistryCheck(
+    sink,
+    {
+      status: "unavailable",
+      failure: "http-status",
+      httpStatus: 401,
+      sourceCause: "login-rejected",
+    },
+    false,
+    12,
+    "registry-check-cause",
+  );
+  expect(events[0]?.extra).toMatchObject({ httpStatus: 401, sourceCause: "login-rejected" });
+});
+
 it("records a usable registry check at info without a failure", () => {
   const { events, sink } = capture();
   recordRegistryCheck(sink, { status: "ok", latestVersion: "9.9.9" }, true, 40, "registry-ok");

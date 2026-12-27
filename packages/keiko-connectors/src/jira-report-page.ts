@@ -19,6 +19,8 @@ const BASE_FIELDS = [
   "labels",
   "assignee",
   "duedate",
+  "timeestimate",
+  "timespent",
 ];
 
 /** The estimate fields one search reads: the configured one and the alternate beside it. */
@@ -28,10 +30,15 @@ function estimateIds(plan: JiraReportFieldPlan): readonly string[] {
   );
 }
 
+/** What a sprint history needs beside the report's fields. */
+function sprintFieldIds(plan: JiraReportFieldPlan): readonly string[] {
+  return plan.sprint === undefined ? [] : ["created", plan.sprint.fieldId];
+}
+
 /** Every field the report reads, except the parent candidates already shown not to hold a key. */
 function fieldIdsOf(plan: JiraReportFieldPlan): readonly string[] {
   const ids = new Set<string>(BASE_FIELDS);
-  for (const id of estimateIds(plan)) ids.add(id);
+  for (const id of [...estimateIds(plan), ...sprintFieldIds(plan)]) ids.add(id);
   for (const id of plan.parentFieldIds) if (!plan.parentFieldsRejected.has(id)) ids.add(id);
   for (const fields of plan.requiredByType.values()) for (const id of fields) ids.add(id);
   for (const id of plan.checker?.fieldIds ?? []) ids.add(id);
@@ -66,6 +73,7 @@ function mergeIssue(left: unknown, right: unknown): unknown {
   const first = asRecord(left);
   const second = asRecord(right);
   if (first === undefined || second === undefined || first.key !== second.key) return undefined;
+  // Every chunk of one issue carries the same history, so the first one's stays.
   return { ...first, fields: { ...asRecord(first.fields), ...asRecord(second.fields) } };
 }
 /** The responses must describe the same issues in the same order, or the scope moved between them. */
@@ -105,6 +113,7 @@ export async function fetchJiraReportPage(
           startAt: String(window.startAt),
           maxResults: String(window.maxResults),
           fields,
+          ...(plan.sprint === undefined ? {} : { expand: "changelog" }),
         }).toString()}`,
       ),
     ),
@@ -116,4 +125,33 @@ export async function fetchJiraReportPage(
   }
   const body = mergePages(bodies);
   return body === undefined ? { kind: "moved" } : { kind: "page", body };
+}
+
+/** Whether a search hit came back with this field, empty or not. */
+export function jiraReportCarries(raw: unknown, field: string): boolean {
+  const fields = asRecord(asRecord(raw)?.fields);
+  return fields !== undefined && Object.hasOwn(fields, field);
+}
+
+export type JiraReportDelivery =
+  | { readonly kind: "answered"; readonly delivered: boolean }
+  | { readonly kind: "failed"; readonly reason: JiraReportFailure };
+
+/** Whether the first issue of a search comes back with this field. */
+export async function jiraReportDelivers(
+  http: JiraReportHttp,
+  jql: string,
+  field: string,
+): Promise<JiraReportDelivery> {
+  const query = new URLSearchParams({ jql, maxResults: "1", fields: field }).toString();
+  const outcome = await http.getRecord(`search?${query}`);
+  // Jira refuses the clause (400) when this account may not search the field, so it is not delivered.
+  if (!outcome.ok)
+    return outcome.reason === "field-validation"
+      ? { kind: "answered", delivered: false }
+      : { kind: "failed", reason: outcome.reason };
+  const issues = asArray(outcome.body.issues);
+  // Only a search page answers the question; anything else says nothing about the account's rights.
+  if (issues === undefined) return { kind: "failed", reason: "malformed-payload" };
+  return { kind: "answered", delivered: jiraReportCarries(issues[0], field) };
 }

@@ -53,12 +53,13 @@ export async function retrieveEditorLocalKnowledge(
   scope: ChatLocalKnowledgeScope,
   queryText: string,
   signal: AbortSignal,
+  correlationId: string | undefined,
 ): Promise<EditorLocalKnowledgeOutcome> {
   const selected = selectedCapsulesForScope(scope, store);
   if ("status" in selected) {
     return { kind: "conflict", routeResult: selected };
   }
-  const stateFailure = scopeStateFailure(selected);
+  const stateFailure = scopeStateFailure(store, selected);
   if (stateFailure !== undefined) {
     return { kind: "not-ready", reason: stateFailure.reason, message: stateFailure.message };
   }
@@ -67,7 +68,13 @@ export async function retrieveEditorLocalKnowledge(
     return { kind: "conflict", routeResult: adapter };
   }
   const retrieval = await runLocalKnowledgeRetrieval(
-    { store, embeddingAdapter: adapter, signal, ...centralEmbeddingModelOption(deps, store) },
+    {
+      store,
+      embeddingAdapter: adapter,
+      signal,
+      ...centralEmbeddingModelOption(deps, store),
+      ...(correlationId === undefined ? {} : { logContext: { correlationId } }),
+    },
     {
       text: queryText,
       ...(scope.kind === "capsule" ? { capsuleId: scope.capsuleId } : {}),

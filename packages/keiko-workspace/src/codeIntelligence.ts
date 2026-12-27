@@ -11,6 +11,7 @@ import type {
   LineRange,
   RetrievalQuery,
 } from "@oscharko-dev/keiko-contracts/connected-context";
+import { compareEvidencePosition } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { readWorkspaceFile, readWorkspaceFilePrefixForEvidence } from "./discovery.js";
 import { FileTooLargeError } from "./errors.js";
 import { findImportPathSuffix } from "./importPathSuffix.js";
@@ -6297,11 +6298,7 @@ interface GraphSeed {
 }
 
 function compareEvidenceAtoms(a: EvidenceAtom, b: EvidenceAtom): number {
-  return (
-    b.score - a.score ||
-    a.scopePath.localeCompare(b.scopePath) ||
-    a.stableId.localeCompare(b.stableId)
-  );
+  return b.score - a.score || compareEvidencePosition(a, b);
 }
 
 function graphSeedKey(scopePath: string, symbol: string | undefined): string {

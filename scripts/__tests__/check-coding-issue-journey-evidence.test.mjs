@@ -25,6 +25,7 @@ import {
 
 import {
   checkCodingIssueJourneyEvidence,
+  parseCodingIssueJourneyArgs,
   qualificationBinding,
   readFlowReceipts,
   readReceipts,
@@ -793,6 +794,31 @@ describe("checkCodingIssueJourneyEvidence", () => {
     });
   });
 
+  it("keeps the canonical coverage baseline when the same journey drops a scenario from both documents", async () => {
+    const staged = stageFiveFlowEvidence();
+    const binding = { epicIssue: 3384, childIssue: 3390 };
+    const descriptor = {
+      ...staged.descriptor,
+      ...binding,
+      scenarios: [{ scenarioId: "issue-to-pr-full-access", evidenceClass: "playwright-journey" }],
+      blocked: [],
+    };
+    expect(
+      qualificationBinding(binding, COMMIT_SHA, descriptor).registeredScenarioIds,
+    ).toHaveLength(17);
+    const result = await checkCodingIssueJourneyEvidence({
+      ...staged,
+      binding,
+      descriptor,
+      headShas: HEAD_SHAS,
+    });
+    expect(result.verdict).toBe("blocked");
+    expect(result.failures).toContain("manifest: missing required scenario: packaged-windows-x64");
+    expect(() =>
+      qualificationBinding(binding, COMMIT_SHA, { ...descriptor, childIssue: 3391 }),
+    ).toThrow("canonical qualification descriptor does not match the journey registration");
+  });
+
   it.each([
     [
       "source head",
@@ -1168,6 +1194,59 @@ describe("deriveGateVerdict", () => {
 });
 
 describe("CLI entry point", () => {
+  it.each([
+    { entry: "default", argv: [] },
+    { entry: "explicit #3390", argv: ["--canonical-3390"] },
+  ])("binds the $entry invocation to the reviewed journey artefacts", ({ argv }) => {
+    expect(parseCodingIssueJourneyArgs(argv)).toEqual({
+      manifestPath: join(process.cwd(), CODING_ISSUE_JOURNEY_MANIFEST_PATH),
+      receiptsDir: join(process.cwd(), CODING_ISSUE_JOURNEY_RECEIPTS_PATH),
+      descriptorPath: join(process.cwd(), CODING_ISSUE_JOURNEY_DESCRIPTOR_PATH),
+      binding: { epicIssue: 3384, childIssue: 3390 },
+    });
+  });
+
+  it("keeps canonical registration closed while admitting an explicit independent binding", () => {
+    const args = [
+      "--manifest",
+      "manifest.json",
+      "--receipts",
+      "receipts",
+      "--descriptor",
+      "journey.json",
+      "--epic",
+      "77",
+      "--child",
+      "78",
+      "--registered",
+      " scenario-a, , scenario-b ",
+    ];
+    expect(() => parseCodingIssueJourneyArgs(["--canonical-3390", ...args])).toThrow(
+      "--canonical-3390 does not accept additional arguments",
+    );
+    expect(parseCodingIssueJourneyArgs(args)).toEqual({
+      manifestPath: join(process.cwd(), "manifest.json"),
+      receiptsDir: join(process.cwd(), "receipts"),
+      descriptorPath: join(process.cwd(), "journey.json"),
+      binding: {
+        epicIssue: 77,
+        childIssue: 78,
+        registeredScenarioIds: ["scenario-a", "scenario-b"],
+      },
+    });
+  });
+
+  it("rejects caller-supplied registration in the pinned canonical mode", () => {
+    const result = spawnSync(
+      process.execPath,
+      [GATE_PATH, "--canonical-3390", "--registered", "issue-to-pr-full-access"],
+      { encoding: "utf8" },
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe("FAIL --canonical-3390 does not accept additional arguments");
+  });
+
   it("reports a FAIL line instead of an uncaught raw stack when the manifest is missing", () => {
     const result = spawnSync(
       process.execPath,

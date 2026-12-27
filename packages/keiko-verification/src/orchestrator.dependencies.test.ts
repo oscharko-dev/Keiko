@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WindowsStepUnavailableError } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools";
 import { classifyScripts, scriptTableDigest } from "./detect.js";
@@ -195,6 +196,99 @@ describe("runVerification — dependency bootstrap integration (ADR-0043 D17)", 
       expect(spawn.calls().map((call) => call.args[0])).toEqual(["install"]);
       expect(report.results[0]?.status).toBe("denied");
       expect(report.results[0]?.detail).toMatch(new RegExp(`^${SCRIPTS_CHANGED_DENIAL_PREFIX}`));
+    },
+  );
+
+  it("keeps a refused registry out of a Windows Workbench run with missing dependencies", async () => {
+    const scripts = { test: "vitest run" };
+    const workspace = makeDependencyWorkspace(scripts);
+    const plan = buildVerificationPlan(
+      workspace,
+      { scripts, mapping: classifyScripts(scripts) },
+      { only: ["test"] },
+    );
+    const spawn = sequencedSpawn([]);
+    const report = await runVerification(
+      plan,
+      testDeps(workspace, spawn.fn, {
+        platform: "win32",
+        sandboxAvailability: {
+          bubblewrap: false,
+          unshare: false,
+          seatbelt: false,
+          docker: false,
+          podman: false,
+        },
+        enforcedNetworkAvailable: false,
+        dependencyBootstrap: "auto",
+        dependencyRegistry: "unusable",
+        windowsWorkbenchHost: () => true,
+        approvedScriptsDigest: scriptTableDigest(scripts),
+        stepWorkspace: () => {
+          throw new Error("no copy before a successful install");
+        },
+      }),
+    );
+    expect(report.dependencies).toMatchObject({
+      state: "refused",
+      refusalReason: "registry-unusable",
+    });
+    expect(spawn.calls()).toHaveLength(0);
+  });
+
+  // Exercise the real custody check on the install's private npm configuration.
+  it.runIf(process.platform === "win32")(
+    "installs through the managed proxy before creating the Windows Workbench copy",
+    async () => {
+      const scripts = { test: "vitest run" };
+      const workspace = makeDependencyWorkspace(scripts);
+      const copy = makeDependencyWorkspace(scripts);
+      const plan = buildVerificationPlan(
+        workspace,
+        { scripts, mapping: classifyScripts(scripts) },
+        { only: ["test"] },
+      );
+      const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+      const events: string[] = [];
+      const environments: Readonly<Record<string, string>>[] = [];
+      const npm: SpawnFn = (command, args, options) => {
+        environments.push(options.env);
+        if (args[0] === "install") {
+          events.push("install");
+          writeInstalledTree(workspace.root);
+        } else events.push("test");
+        return spawn.fn(command, args, options);
+      };
+      const report = await runVerification(
+        plan,
+        testDeps(workspace, npm, {
+          platform: "win32",
+          processEnv: { SystemRoot: process.env.SystemRoot ?? String.raw`C:\Windows` },
+          sandboxAvailability: {
+            bubblewrap: false,
+            unshare: false,
+            seatbelt: false,
+            docker: false,
+            podman: false,
+          },
+          enforcedNetworkAvailable: false,
+          dependencyBootstrap: "auto",
+          windowsWorkbenchHost: () => true,
+          approvedScriptsDigest: scriptTableDigest(scripts),
+          stepWorkspace: () => {
+            events.push("copy");
+            return copy;
+          },
+        }),
+      );
+      expect(report.dependencies?.state).toBe("installed");
+      expect(report.results[0]?.status).toBe("passed");
+      expect(events).toEqual(["install", "copy", "test"]);
+      expect(spawn.calls()[0]?.args).toEqual(DEPENDENCY_INSTALL_ARGS);
+      expect(environments[0]).toHaveProperty("npm_config_userconfig", expect.any(String));
+      expect(environments[0]).toHaveProperty("npm_config_allow_git", "none");
+      expect(environments[1]).not.toHaveProperty("npm_config_userconfig");
+      expect(environments[1]).toHaveProperty("npm_config_offline", "true");
     },
   );
 
@@ -397,6 +491,153 @@ function dependencyTestPlan(workspace: WorkspaceInfo): ReturnType<typeof buildVe
     { only: ["test"] },
   );
 }
+
+// Match the Workbench's positively probed supervisor. A target refusal precedes the
+// installer and the private workspace. A successful host selection must cover both.
+function probedWorkbench(
+  workspace: WorkspaceInfo,
+  spawn: SpawnFn,
+  select: (reason: WindowsStepUnavailableError["reason"]) => void,
+): VerificationDeps {
+  return testDeps(workspace, spawn, {
+    platform: "win32",
+    processEnv: { SystemRoot: process.env.SystemRoot ?? String.raw`C:\Windows` },
+    sandboxAvailability: {
+      bubblewrap: false,
+      unshare: false,
+      seatbelt: false,
+      docker: false,
+      podman: false,
+      windowsAppContainer: true,
+    },
+    windowsStepSupervisor: {
+      acquire: (): never => {
+        throw new Error("unexpected supervisor acquisition");
+      },
+      profile: undefined,
+      admitReadRoot: () => undefined,
+      readRoots: [],
+    },
+    networkEnforcement: "enforce-or-fail-closed",
+    enforcedNetworkAvailable: true,
+    dependencyBootstrap: "auto",
+    approvedScriptsDigest: scriptTableDigest({ test: "vitest run" }),
+    requireApprovedScripts: true,
+    windowsWorkbenchFallback: { admit: () => true, select },
+    stepWorkspace: () => makeDependencyWorkspace({ test: "vitest run" }),
+    resolveExecutable: (name) => `C:\\tools\\${name}.exe`,
+    resolveDependencyInstallTarget: () =>
+      Promise.reject(new WindowsStepUnavailableError("node", "missing")),
+  });
+}
+
+describe("Windows Workbench metadata non-start", () => {
+  it("uses the current host install receipt and checks once on the private copy", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    const plan = dependencyTestPlan(workspace);
+    const seed = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+    const npm: SpawnFn = (command, args, options) => {
+      if (args[0] === "install") writeInstalledTree(workspace.root);
+      return seed.fn(command, args, options);
+    };
+    const installed = await runVerification(
+      plan,
+      testDeps(workspace, npm, { dependencyBootstrap: "auto" }),
+    );
+    expect(installed.dependencies?.state).toBe("installed");
+    const spawn = sequencedSpawn([{ exitCode: 0 }]);
+    const select = vi.fn();
+    const deps = probedWorkbench(workspace, spawn.fn, select);
+    const report = await runVerification(plan, deps);
+    expect(select).toHaveBeenCalledExactlyOnceWith("missing");
+    expect(report.dependencies).toMatchObject({ state: "current", completionReceipt: "current" });
+    expect(report.results[0]?.status).toBe("passed");
+    expect(report.results[0]?.appliedLimits).toContainEqual(
+      expect.objectContaining({ dimension: "network", limit: "inherit", enforced: false }),
+    );
+    expect(spawn.calls().map(({ args }) => args)).toEqual([["test"]]);
+  });
+
+  it("rechecks install eligibility after the failed metadata probe", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    const spawn = sequencedSpawn([]);
+    const select = vi.fn();
+    const report = await runVerification(dependencyTestPlan(workspace), {
+      ...probedWorkbench(workspace, spawn.fn, select),
+      resolveDependencyInstallTarget: () => {
+        writeFileSync(join(workspace.root, ".npmrc"), "registry=https://example.invalid");
+        return Promise.reject(new WindowsStepUnavailableError("node", "spawn-refused"));
+      },
+    });
+    expect(select).toHaveBeenCalledExactlyOnceWith("spawn-refused");
+    expect(report.dependencies?.refusalReason).toBe("project-npm-config");
+    expect(spawn.calls()).toHaveLength(0);
+  });
+
+  it.each(["ordinary failure", "no Workbench", "revoked", "aborted"] as const)(
+    "retains the original refusal for %s",
+    async (kind) => {
+      const workspace = makeDependencyWorkspace({ test: "vitest run" });
+      const stop = new AbortController();
+      const spawn = sequencedSpawn([]);
+      const select = vi.fn();
+      const report = await runVerification(dependencyTestPlan(workspace), {
+        ...probedWorkbench(workspace, spawn.fn, select),
+        signal: stop.signal,
+        windowsWorkbenchFallback:
+          kind === "no Workbench"
+            ? undefined
+            : { admit: (): boolean => kind !== "revoked", select },
+        resolveDependencyInstallTarget: () => {
+          if (kind === "aborted") stop.abort();
+          if (kind === "ordinary failure")
+            return Promise.reject(
+              Object.assign(new Error("target unavailable"), { code: "ENOENT" }),
+            );
+          return Promise.reject(new WindowsStepUnavailableError("node", "missing"));
+        },
+      });
+      expect(report.overallStatus).not.toBe("passed");
+      expect(select).not.toHaveBeenCalled();
+      expect(spawn.calls()).toHaveLength(0);
+    },
+  );
+
+  // The actual Windows user-config custody check runs before the fake child is admitted.
+  it.runIf(process.platform === "win32").each(["ready", "revoked", "failed"] as const)(
+    "starts at most one host install after the probe (%s)",
+    async (kind) => {
+      const workspace = makeDependencyWorkspace({ test: "vitest run" });
+      const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+      const select = vi.fn();
+      let live = true;
+      const npm: SpawnFn = (command, args, options) => {
+        if (kind === "failed") throw new WindowsStepUnavailableError("npm", "spawn-refused");
+        if (args[0] === "install") writeInstalledTree(workspace.root);
+        return spawn.fn(command, args, options);
+      };
+      const attempted = vi.fn(npm);
+      const deps = probedWorkbench(workspace, attempted, select);
+      const report = await runVerification(dependencyTestPlan(workspace), {
+        ...deps,
+        windowsWorkbenchFallback: { admit: () => live, select },
+        resolveExecutable: () => {
+          live = kind !== "revoked";
+          return String.raw`C:\tools\npm.exe`;
+        },
+      });
+      expect(select).toHaveBeenCalledExactlyOnceWith("missing");
+      expect(attempted).toHaveBeenCalledTimes(kind === "ready" ? 2 : Number(kind === "failed"));
+      if (kind === "ready") {
+        expect(report.overallStatus).toBe("passed");
+        expect(spawn.calls()[0]?.args).toEqual(DEPENDENCY_INSTALL_ARGS);
+        expect(spawn.calls()[1]?.args).toEqual(["test"]);
+      } else {
+        expect(report.overallStatus).not.toBe("passed");
+      }
+    },
+  );
+});
 
 describe("runVerification measured dependency target", () => {
   it("forwards the lazy server resolver to the canonical bootstrap", async () => {

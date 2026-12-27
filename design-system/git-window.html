@@ -23,6 +23,8 @@
     <link rel="stylesheet" href="keiko-editor-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="keiko-inputs.css" />
+    <link rel="stylesheet" href="file-types.css" />
     <style>
       /* Git-window showcase — scoped to this page only; every value reads a design token. */
       .gw-frame {
@@ -384,6 +386,9 @@
       .gw-status.M {
         color: var(--info);
         background: color-mix(in oklch, var(--info) 16%, transparent);
+      }
+      .gw-file.sel .gw-status {
+        background: var(--surface);
       }
       .gw-status.A {
         color: var(--ok);
@@ -1076,6 +1081,30 @@
           min-block-size: min(10rem, 60dvh);
         }
       }
+      #merge-form .card {
+        padding: var(--space-3);
+      }
+      #merge-form .c-form-row {
+        gap: var(--space-1);
+        font-size: var(--text-caption);
+        color: var(--fg-muted);
+      }
+      #merge-form .c-select select {
+        inline-size: 100%;
+      }
+      @media (forced-colors: active) {
+        #merge-form .c-check input:checked + .bx {
+          border-color: Highlight;
+        }
+        #merge-form .c-check input:focus-visible + .bx {
+          outline-color: Highlight;
+          outline-offset: var(--space-1);
+        }
+        #merge-form .c-check input:disabled + .bx {
+          border-color: GrayText;
+          color: GrayText;
+        }
+      }
     </style>
   </head>
   <body class="ds">
@@ -1083,6 +1112,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
 
     <main class="main" id="main">
       <header class="phero">
@@ -1099,10 +1129,9 @@
         </p>
         <p class="lead">
           If Git takes too long to read status, branches, remotes, history, a diff or sync details,
-          show a calm message and Retry beside the affected read. Any other failed read of status,
-          branches, remotes or sync details says that it failed and also offers Retry. Dismissing
-          the initialization question leaves the request running. A new question never shows an
-          earlier failure.
+          show a calm message and Retry beside the affected read. Any other failed read of them says
+          that it failed and also offers Retry. Dismissing the initialization question leaves the
+          request running. A new question never shows an earlier failure.
         </p>
       </header>
 
@@ -1321,6 +1350,7 @@
                     >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
+                      ><span data-file="seamless-diff-switcher.tsx" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1341,6 +1371,7 @@
                     >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
+                      ><span data-file="side-by-side-diff.tsx" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1361,6 +1392,7 @@
                     >
                       <span class="gw-stagebox on"
                         ><span class="ico" data-licon="check" data-size="11"></span></span
+                      ><span data-file="diff-helpers.ts" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1380,6 +1412,7 @@
                       data-explanation="The working tree adds more space between diff rows. This change is outside the staged commit."
                     >
                       <span class="gw-stagebox off"></span
+                      ><span data-file="globals.css" data-size="18"></span
                       ><span
                         style="
                           display: flex;
@@ -1590,13 +1623,12 @@
                     <div class="gw-detail">
                       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px">
                         <span class="nm">Keiko</span>
-                        <span class="gw-conf"><span class="dot"></span>High confidence</span>
+                        <span class="gw-conf">read from this diff</span>
                       </div>
                       <div class="bd"></div>
                       <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
                         <span class="gw-cite"
-                          ><span style="color: var(--fg-dim)"
-                            ><span class="ico" data-licon="code" data-size="12"></span></span
+                          ><span data-file="seamless-diff-switcher.tsx" data-size="14"></span
                           ><span class="gw-location"></span
                         ></span>
                         <button class="gw-open">
@@ -1817,6 +1849,155 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             </div>
           </div>
         </div>
+      </section>
+
+      <section class="sec" id="reads">
+        <h2>A read that failed</h2>
+        <p>
+          The message stands where the answer should have been and says how to get it. A failed read
+          is an error. A read that ran out of time is a calm hint (see the table on the messages
+          page). An unavailable diff, or an unavailable changes list in the Coding Workbench, is a
+          calm note, announced politely; an empty diff never stands in for it. Retry stays in place
+          while the read it asked for runs, keeps the keyboard focus, and names its read for
+          assistive technology. In the toolbar and in Files, where no card fits, the same Retry
+          stands beside the failed line.
+        </p>
+        <div style="display: grid; gap: 12px; max-width: 420px">
+          <div class="c-msg c-msg--danger c-msg--compact" role="alert">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="error" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">Could not load commit history.</div>
+              <div class="c-msg-act">
+                <button class="c-btn" aria-label="Retry: Read history">Retry</button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--hint c-msg--compact">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="clock" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <output class="c-msg-tt">Git took too long, so Keiko stopped.</output>
+              <div class="c-msg-act">
+                <button class="c-btn" aria-label="Retry: List remotes" aria-disabled="true">
+                  Retry
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--info c-msg--compact">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="info" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <output>
+                <span class="c-msg-tt">This diff is unavailable</span>
+                <span class="c-msg-tx">This repository cannot be read at the moment.</span>
+              </output>
+              <div class="c-msg-act">
+                <button class="c-btn" aria-label="Retry: Compare changes">Retry</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p lang="de">
+          Deutsch: „Der Commit-Verlauf konnte nicht geladen werden.“ und „Git hat zu lange
+          gebraucht, deshalb hat Keiko abgebrochen.“ und „Dieser Diff ist nicht verfügbar“ mit
+          „Dieses Repository kann gerade nicht gelesen werden.“, Schaltfläche „Erneut versuchen“.
+        </p>
+      </section>
+
+      <section class="sec" id="narrow">
+        <h2>Small windows</h2>
+        <p>
+          Below 56rem of content width (a higher window zoom leaves less of it) the two columns
+          become two rows: the file or commit list first, the diff, commit or panel below it. The
+          body scrolls vertically and only long diff lines scroll sideways, inside the diff. The
+          column resizer is gone, and choosing a file or a commit brings what it opens into sight.
+        </p>
+        <p>
+          Toolbar cells share a row while they fit and take their own row otherwise. A branch, file
+          or commit name that is longer than its place ends with an ellipsis and keeps the whole
+          name in its title. A button or sentence that carries such a name wraps, and nothing
+          overlaps.
+        </p>
+        <p lang="de">
+          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander. Seitlich rollen
+          nur lange Zeilen im Diff.
+        </p>
+      </section>
+
+      <section class="sec" id="merge-form">
+        <h2>Merge target and strategy</h2>
+        <p>
+          Keep each field label above its field, at the caption size. Let the target fields stack
+          when the pane narrows. Preview supplies the eligible strategies. A checkbox records each
+          optional choice or explicit confirmation and keeps its mark and focus outline in forced
+          colours.
+        </p>
+        <div class="card c-form-grid">
+          <label class="c-form-row"
+            >Repository (owner/repo)<input class="c-field" value="octo/example"
+          /></label>
+          <label class="c-form-row"
+            >Pull Request number<input class="c-field" inputmode="numeric" value="42"
+          /></label>
+          <label class="c-form-row">Base branch<input class="c-field" value="main" /></label>
+          <label class="c-form-row"
+            >Head branch<input class="c-field" value="feature/review"
+          /></label>
+          <label class="c-form-row"
+            >Merge strategy<span class="c-select"
+              ><select>
+                <option>Squash and merge</option>
+                <option>Rebase and merge</option></select
+              ><span
+                class="chev ico"
+                data-licon="chevron"
+                data-size="14"
+                aria-hidden="true"
+              ></span></span
+          ></label>
+          <label class="c-check"
+            ><input type="checkbox" /><span class="bx" aria-hidden="true"
+              ><span data-licon="check" data-size="12"></span></span
+            >Delete head branch after merge</label
+          >
+        </div>
+        <details lang="de">
+          <summary>Merge-Formular auf Deutsch</summary>
+          <div class="card c-form-grid">
+            <label class="c-form-row"
+              >Repository (Eigentümer/Repo)<input class="c-field" value="octo/example"
+            /></label>
+            <label class="c-form-row"
+              >Pull-Request-Nummer<input class="c-field" inputmode="numeric" value="42"
+            /></label>
+            <label class="c-form-row">Basis-Branch<input class="c-field" value="main" /></label>
+            <label class="c-form-row"
+              >Head-Branch<input class="c-field" value="feature/review"
+            /></label>
+            <label class="c-form-row"
+              >Merge-Strategie<span class="c-select"
+                ><select>
+                  <option>Squash und Merge</option>
+                  <option>Rebase und Merge</option></select
+                ><span
+                  class="chev ico"
+                  data-licon="chevron"
+                  data-size="14"
+                  aria-hidden="true"
+                ></span></span
+            ></label>
+            <label class="c-check"
+              ><input type="checkbox" /><span class="bx" aria-hidden="true"
+                ><span data-licon="check" data-size="12"></span></span
+              >Head-Branch nach dem Merge löschen</label
+            >
+          </div>
+        </details>
       </section>
 
       <section class="sec" id="anatomy">

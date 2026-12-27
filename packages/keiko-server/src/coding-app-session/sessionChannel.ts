@@ -11,19 +11,23 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type {
   CodingSafeActivityAnswerPage,
   CodingSafeActivityTextPart,
+  CodingSafeActivitySentPicture,
   CodingSafeActivityToolDetail,
 } from "@oscharko-dev/keiko-contracts";
 import {
   contentFreeCodingAppSessionAnswerResponse,
   contentFreeCodingAppSessionChannelSnapshot,
+  contentFreeCodingAppSessionSentPictureResponse,
   contentFreeCodingAppSessionToolDetailResponse,
   validateCodingAppSessionAnswerResponse,
   validateCodingAppSessionChannelContent,
   validateCodingAppSessionChannelSnapshot,
+  validateCodingAppSessionSentPictureResponse,
   validateCodingAppSessionToolDetailResponse,
   type CodingAppSessionAnswerResponse,
   type CodingAppSessionChannelContent,
   type CodingAppSessionChannelSnapshot,
+  type CodingAppSessionSentPictureResponse,
   type CodingAppSessionToolDetailResponse,
 } from "./channelContract.js";
 import {
@@ -39,7 +43,7 @@ import type {
   SessionProofStanding,
   SessionRegistry,
 } from "./sessionRegistry.js";
-import type { BrowserApprovalService } from "./browserApproval.js";
+import type { BrowserApprovalService, WindowRenewalCookie } from "./browserApproval.js";
 import {
   contentFreeErrorClass,
   type ServerDiagnosticSink,
@@ -64,6 +68,17 @@ export interface CodingAppSessionContentSource {
   readonly toolDetailFor?:
     | ((request: CodingAppSessionToolDetailRequest) => CodingSafeActivityToolDetail | null)
     | undefined;
+  /** One picture a listed message was sent with; absent serves none. */
+  readonly sentPictureFor?:
+    | ((request: CodingAppSessionSentPictureRequest) => CodingSafeActivitySentPicture | null)
+    | undefined;
+}
+
+/** Which sent picture a paired session asks for; read from the request, so untrusted. */
+export interface CodingAppSessionSentPictureRequest {
+  readonly runId: string;
+  readonly messageId: string;
+  readonly index: number;
 }
 
 /** Which call's detail a paired session asks for; read from the request, so untrusted. */
@@ -120,6 +135,8 @@ export type CodingAppSessionPairResult =
       readonly cookieToken: string;
       readonly capacityDecision?: SessionMint["capacityDecision"];
       readonly reconnect: SessionReconnectKind;
+      /** Set when the pairing window presented a renewal key. */
+      readonly windowRenewal?: WindowRenewalCookie;
     }
   | { readonly paired: false; readonly reason: CodingAppSessionPairDenialReason };
 
@@ -139,10 +156,21 @@ export type CodingAppSessionEnsureResult =
   | { readonly status: "active"; readonly maxAgeSeconds: number }
   | { readonly status: "unavailable"; readonly reason?: CodingAppSessionRepairFailureReason };
 
+/** The key the pairing window holds, and the origin it speaks from. */
+export interface PairingWindow {
+  readonly key: unknown;
+  readonly origin: string;
+}
+
 export interface CodingAppSessionChannel {
   readonly browserApproval?: BrowserApprovalService | undefined;
   /** `presentedProof` is the credential the pairing browser sent, for reconnect evidence only. */
-  readonly pair: (attestation: unknown, presentedProof?: string) => CodingAppSessionPairResult;
+  readonly pair: (
+    attestation: unknown,
+    presentedProof?: string,
+    window?: PairingWindow,
+    heldRenewal?: string,
+  ) => CodingAppSessionPairResult;
   readonly ensureLocalSession: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
@@ -169,6 +197,15 @@ export interface CodingAppSessionChannel {
     request: CodingAppSessionToolDetailRequest,
     observation?: SessionProofObservation,
   ) => CodingAppSessionToolDetailResponse;
+  /**
+   * One sent picture for a valid session; the same picture-free response for every invalid
+   * presentation and every picture there is none of (ADR-0141 D6).
+   */
+  readonly sentPicture: (
+    cookieToken: string | undefined,
+    request: CodingAppSessionSentPictureRequest,
+    observation?: SessionProofObservation,
+  ) => CodingAppSessionSentPictureResponse;
   readonly rotate: (
     cookieToken: string | undefined,
     correlationId?: string,
@@ -180,6 +217,7 @@ export interface CodingAppSessionChannel {
   readonly signOut: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
+    heldRenewal?: string,
   ) => boolean;
   readonly sessionCount: () => number;
   /** Reconnect evidence for a presented proof; see `SessionProofStanding`. */
@@ -302,6 +340,24 @@ function projectToolDetail(
     validateCodingAppSessionToolDetailResponse(response).ok
     ? response
     : contentFreeCodingAppSessionToolDetailResponse();
+}
+
+function projectSentPicture(
+  contentSource: CodingAppSessionContentSource | undefined,
+  request: CodingAppSessionSentPictureRequest,
+): CodingAppSessionSentPictureResponse {
+  const picture = contentSource?.sentPictureFor?.(request) ?? null;
+  const response: CodingAppSessionSentPictureResponse = {
+    ...contentFreeCodingAppSessionSentPictureResponse(),
+    picture,
+  };
+  // Never serve a picture that breaks the published contract or answers another question.
+  return picture?.runId === request.runId &&
+    picture.messageId === request.messageId &&
+    picture.index === request.index &&
+    validateCodingAppSessionSentPictureResponse(response).ok
+    ? response
+    : contentFreeCodingAppSessionSentPictureResponse();
 }
 
 function projectAnswerPage(
@@ -583,11 +639,54 @@ export function createLiveSubscriptionAdmission(): LiveSubscriptionAdmission {
   };
 }
 
+// Sign-out ends the session and, with it, the window's right to renew.
+function signOut(
+  registry: SessionRegistry,
+  approval: BrowserApprovalService | undefined,
+  cookieToken: string | undefined,
+  observation: SessionProofObservation | undefined,
+): boolean {
+  const session = registry.verify(cookieToken, observation);
+  if (session === undefined) {
+    // Signing out after the idle end still ends the window's right to renew.
+    const ended = registry.provenSessionId(cookieToken);
+    if (ended !== undefined) approval?.endWindow(ended);
+    return false;
+  }
+  registry.revoke(session.sessionId);
+  approval?.endWindow(session.sessionId);
+  return true;
+}
+
+function beginOperation(
+  registry: SessionRegistry,
+  approval: BrowserApprovalService | undefined,
+  cookieToken: string | undefined,
+  observation: SessionProofObservation | undefined,
+): (() => void) | undefined {
+  const release = registry.beginOperation(cookieToken, observation);
+  // A sent message or another explicit operation is the person's; a run lease is not.
+  if (release !== undefined && observation?.holdOnly !== true)
+    noteUse(registry, approval, cookieToken);
+  return release;
+}
+
+// An action of the person in a window: its quiet time starts again.
+function noteUse(
+  registry: SessionRegistry,
+  approval: BrowserApprovalService | undefined,
+  cookieToken: string | undefined,
+): void {
+  const session = registry.inspect(cookieToken);
+  if (session !== undefined) approval?.noteUse(session.sessionId);
+}
+
 function pairSession(
   registry: SessionRegistry,
   pairingPort: SessionPairingPort | undefined,
   attestation: unknown,
   presentedProof: string | undefined,
+  adopt: (mint: SessionMint) => WindowRenewalCookie | undefined,
 ): CodingAppSessionPairResult {
   if (pairingPort === undefined) return { paired: false, reason: "authority-unavailable" };
   if (!isWellFormedSessionPairingAttestation(attestation))
@@ -597,7 +696,9 @@ function pairSession(
   // Classified before the mint: the mint itself counts as the process's first issuance.
   const reconnect = classifyReconnect(registry.proofStanding(presentedProof));
   const mint = registry.mint(decision.principalLabel);
+  const windowRenewal = adopt(mint);
   return {
+    ...(windowRenewal === undefined ? {} : { windowRenewal }),
     paired: true,
     cookieToken: mint.cookieToken,
     capacityDecision: mint.capacityDecision,
@@ -663,7 +764,7 @@ function rotateSession(
 function verifiedReads(
   registry: CodingAppSessionChannelDeps["registry"],
   contentSource: CodingAppSessionChannelDeps["contentSource"],
-): Pick<CodingAppSessionChannel, "snapshot" | "answerPage" | "toolDetail"> {
+): Pick<CodingAppSessionChannel, "snapshot" | "answerPage" | "toolDetail" | "sentPicture"> {
   return {
     snapshot: (cookieToken, observation): CodingAppSessionChannelSnapshot => {
       const session = registry.verify(cookieToken, observation);
@@ -680,7 +781,24 @@ function verifiedReads(
       if (session === undefined) return contentFreeCodingAppSessionToolDetailResponse();
       return projectToolDetail(contentSource, request);
     },
+    // The history loads its pictures by itself, so a read never renews the session (ADR-0141).
+    sentPicture: (cookieToken, request, observation): CodingAppSessionSentPictureResponse => {
+      const session = registry.inspect(cookieToken, observation);
+      if (session === undefined) return contentFreeCodingAppSessionSentPictureResponse();
+      return projectSentPicture(contentSource, request);
+    },
   };
+}
+
+// The pairing browser receives another session, so what renewed its earlier one ends first.
+function adoptPairedWindow(
+  approval: BrowserApprovalService | undefined,
+  mint: SessionMint,
+  window: PairingWindow | undefined,
+  heldRenewal: string | undefined,
+): WindowRenewalCookie | undefined {
+  if (heldRenewal !== undefined) approval?.retireHeldWindow(heldRenewal, "replaced");
+  return window === undefined ? undefined : approval?.adoptWindow(mint, window.key, window.origin);
 }
 
 export function createCodingAppSessionChannel(
@@ -690,18 +808,18 @@ export function createCodingAppSessionChannel(
   const admission = deps.liveAdmission ?? createLiveSubscriptionAdmission();
   return {
     browserApproval: deps.browserApproval,
-    pair: (attestation: unknown, presentedProof?: string): CodingAppSessionPairResult =>
-      pairSession(registry, pairingPort, attestation, presentedProof),
+    pair: (attestation: unknown, presentedProof?, window?, held?): CodingAppSessionPairResult =>
+      pairSession(registry, pairingPort, attestation, presentedProof, (mint) =>
+        adoptPairedWindow(deps.browserApproval, mint, window, held),
+      ),
     ensureLocalSession: (cookieToken, observation): CodingAppSessionEnsureResult =>
       ensureLocalSession(registry, cookieToken, observation),
     ...verifiedReads(registry, contentSource),
     rotate: (cookieToken, correlationId = UNKNOWN_CORRELATION_ID): CodingAppSessionRotateResult =>
       rotateSession(registry, cookieToken, correlationId),
-    signOut: (cookieToken, observation): boolean => {
-      const session = registry.verify(cookieToken, observation);
-      if (session === undefined) return false;
-      registry.revoke(session.sessionId);
-      return true;
+    signOut: (cookieToken, observation, held): boolean => {
+      if (held !== undefined) deps.browserApproval?.retireHeldWindow(held, "signed-out");
+      return signOut(registry, deps.browserApproval, cookieToken, observation);
     },
     sessionCount: (): number => registry.sessionCount(),
     proofStanding: (cookieToken): SessionProofStanding => registry.proofStanding(cookieToken),
@@ -719,7 +837,7 @@ export function createCodingAppSessionChannel(
       );
     },
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
-      registry.beginOperation(cookieToken, observation),
+      beginOperation(registry, deps.browserApproval, cookieToken, observation),
     observeAdmissionAuthority: registry.observeAdmissionAuthority,
     subscribe: (cookieToken, listener, options) =>
       subscribeToContent(

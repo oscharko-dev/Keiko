@@ -178,7 +178,7 @@ export async function startProduct(directory, port, secret, { nativeCoding = fal
       buildUiHandlerDeps({
         configPath: join(directory, "keiko.config.json"),
         evidenceDir: join(directory, "evidence"),
-        uiDbPath: join(directory, "ui.db"),
+        uiDbPath: join(directory, "ui-db", "ui.db"),
         env: {
           ...(nativeCoding
             ? {

@@ -290,7 +290,7 @@ A sync job carries one of six states, which map onto the shared Knowledge Pod re
 
 When a run reports `partial` or `failed`, the diagnostics carry one of the connector's degradation
 reason codes: `auth-failed`, `permission-denied`, `rate-limited`, `timeout`, `unavailable`,
-`scope-exceeded`, `bounds-exceeded`, `cancelled`, or `malformed-payload`. Each code has a matching
+`scope-exceeded`, `bounds-exceeded`, `cancelled`, `malformed-payload`, or `indexing-failed`. Each code has a matching
 entry in the
 [Atlassian connector troubleshooting runbook](../troubleshooting/atlassian-connector.md).
 

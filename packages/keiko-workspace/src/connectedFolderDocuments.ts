@@ -95,8 +95,11 @@ export function handlesDocument(documents: ConnectedFolderDocuments, path: strin
 /** Where a too wide line is cut: after its last space, or at the bound without splitting a pair. */
 function lineCut(text: string, start: number): number {
   const bound = start + LINE_CHARS_MAX;
-  const space = text.lastIndexOf(" ", bound - 1);
-  if (space > start + LINE_CHARS_MAX / 2) return space + 1;
+  // Only this line's second half is searched: from the bound back to the start of the page, a page
+  // without spaces costs the square of its length.
+  const half = start + Math.ceil(LINE_CHARS_MAX / 2);
+  const space = text.slice(half, bound).lastIndexOf(" ");
+  if (space >= 0) return half + space + 1;
   const last = text.codePointAt(bound - 1) ?? 0;
   return last > 0xffff ? bound - 1 : bound;
 }

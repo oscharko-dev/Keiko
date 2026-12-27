@@ -10,6 +10,7 @@ import {
 } from "./coding-workbench-i18n";
 import { Icons } from "../../Icons";
 import styles from "./CodingHistory.module.css";
+import statusStyles from "./CodingWorkbenchRunStatus.module.css";
 
 const InfoIcon = Icons.info;
 
@@ -146,5 +147,18 @@ export function FreshSessionJump({
     >
       {t(`codingWorkbench.runContext.freshSessionShort.${reason}`)}
     </button>
+  );
+}
+
+export function IncompleteRestorationNotice(): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <p
+      role="alert"
+      className={statusStyles.cmpRunStatusNote}
+      data-testid="coding-runtime-rollback-incomplete"
+    >
+      {t("codingWorkbench.activity.editRefusal.EDIT_ROLLBACK_INCOMPLETE")}
+    </p>
   );
 }

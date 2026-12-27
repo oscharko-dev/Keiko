@@ -3,6 +3,7 @@
 // import from the package barrel in ../index.ts; the subdirectory is never imported
 // directly (ADR-0019 direction rule 3e + trust-8).
 
+export { isFollowUpSearchShaped } from "./follow-up-search.js";
 export { runGroundedAnswer, type GroundedAnswerDependencies } from "./grounded-answer-runner.js";
 
 export {

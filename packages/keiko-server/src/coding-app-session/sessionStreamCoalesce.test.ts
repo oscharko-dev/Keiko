@@ -148,6 +148,19 @@ function readerText(snapshots: readonly CodingAppSessionChannelSnapshot[]): Reco
   return held;
 }
 
+it("keeps activity deltas and terminal snapshots ahead of transient model progress during drain", () => {
+  for (const pending of [snapshot([delta("answer", 2, "cd")]), { ...snapshot(), content: null }]) {
+    const h = harness();
+    h.publish(pending);
+    h.publish({
+      ...snapshot(),
+      content: { kind: "model-progress", runId: "run-1", step: 1, chars: 4 },
+    });
+    h.drain();
+    expect(sentSnapshots(h.res).at(-1)).toEqual(pending);
+  }
+});
+
 describe("coalesced text deltas of a run that moved on (#4491 review)", () => {
   const unavailable = (runId: string): CodingSafeActivityFeed => ({
     schemaVersion: CODING_SAFE_ACTIVITY_CONTRACT_VERSION,

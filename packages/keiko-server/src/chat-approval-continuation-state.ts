@@ -1,4 +1,6 @@
 import type { ChatMessage, UiStore } from "./store/index.js";
+import type { AppSession } from "./coding-app-session/sessionRegistry.js";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -21,6 +23,7 @@ const CONTINUATION = defineActivityLogOperation({
       values: [
         "registered",
         "detached",
+        "resumed",
         "cancelled",
         "expired",
         "authority-lost",
@@ -30,6 +33,7 @@ const CONTINUATION = defineActivityLogOperation({
       ],
     },
     turnDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    sessionDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     activeCount: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -41,14 +45,23 @@ const CONTINUATION = defineActivityLogOperation({
   proofIds: ["chat.approval-continuation.state.line"],
   releaseImpact: "patch",
 });
-type Phase = "registered" | "detached" | "cancelled" | "expired" | "authority-lost" | "released";
+type Phase =
+  "registered" | "detached" | "resumed" | "cancelled" | "expired" | "authority-lost" | "released";
 type StopPhase = "stop-matched" | "stop-unmatched";
+export interface ReviewDecider {
+  readonly live: () => boolean;
+  readonly release: () => void;
+}
 export interface Continuation {
   observedApprovalIds?: Set<string>;
   expiresAt?: number;
   readonly message: ChatMessage;
   readonly controller: AbortController;
   readonly sessionId: string;
+  /** Other sessions that took this review over after its connection closed. */
+  resumedBy?: Set<string>;
+  /** Sessions other than the starting one that decided; each must stay live until the turn ends. */
+  deciders?: Map<string, ReviewDecider>;
   readonly live: () => boolean;
   readonly correlationId: string;
 }
@@ -70,14 +83,22 @@ export function recordStopRequest(
   correlationId: string,
   turnDigest: string,
   matched: boolean,
+  sessionId?: string,
 ): void {
-  writeContinuationState(correlationId, matched ? "stop-matched" : "stop-unmatched", turnDigest, 0);
+  writeContinuationState(
+    correlationId,
+    matched ? "stop-matched" : "stop-unmatched",
+    turnDigest,
+    0,
+    sessionId === undefined ? undefined : sha256Hex(sessionId),
+  );
 }
 function writeContinuationState(
   correlationId: string,
   phase: Phase | StopPhase,
   turnDigest: string | undefined,
   activeCount: number,
+  sessionDigest?: string,
 ): void {
   try {
     if (turnDigest === undefined) throw new TypeError("Missing admitted Chat turn identity");
@@ -85,7 +106,14 @@ function writeContinuationState(
       activityLogEvent(
         CONTINUATION,
         { correlationId },
-        { phase, turnDigest, activeCount, completeness: "complete", loss: "none" },
+        {
+          phase,
+          turnDigest,
+          activeCount,
+          ...(sessionDigest === undefined ? {} : { sessionDigest }),
+          completeness: "complete",
+          loss: "none",
+        },
       ),
     );
   } catch (error) {
@@ -119,6 +147,9 @@ export function chatApprovalContinuationIsLive(store: UiStore, messageId: string
       : continuations.get(store)?.get(message.canonicalTurnRef);
   return entry === undefined || (entry.message.id === messageId && validateEntry(entry));
 }
+function sessionsLive(entry: Continuation): boolean {
+  return entry.live() && [...(entry.deciders?.values() ?? [])].every((other) => other.live());
+}
 function validateEntry(entry: Continuation): boolean {
   if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
     if (!entry.controller.signal.aborted) {
@@ -129,7 +160,7 @@ function validateEntry(entry: Continuation): boolean {
   }
   let live = false;
   try {
-    live = entry.live();
+    live = sessionsLive(entry);
   } catch (error) {
     emitServerDiagnostic(undefined, continuationDiagnostic(entry.correlationId, error));
   }
@@ -140,22 +171,76 @@ function validateEntry(entry: Continuation): boolean {
   }
   return false;
 }
-/** A retained review belongs to its original live app session and exact saved approval. */
+type ReviewCaller = Pick<AppSession, "sessionId">;
+
+/**
+ * Who may see, decide or stop a retained review: the app session that started the turn and, once
+ * the turn's connection has closed (`expiresAt` is set when the worker detaches), another paired
+ * session - the person who came back. Every paired session belongs to the one local person, however
+ * it was issued. While that connection is open no other session may steer the turn. The starting
+ * session still has to be live (`validateEntry`): its sign-out or revocation ends the review.
+ */
+export function admitsChatReviewCaller(entry: Continuation, caller: ReviewCaller): boolean {
+  return caller.sessionId === entry.sessionId || entry.expiresAt !== undefined;
+}
+export function recordResumedReview(entry: Continuation, caller: ReviewCaller): void {
+  if (caller.sessionId === entry.sessionId || entry.resumedBy?.has(caller.sessionId) === true)
+    return;
+  entry.resumedBy ??= new Set<string>();
+  entry.resumedBy.add(caller.sessionId);
+  writeContinuationState(
+    entry.correlationId,
+    "resumed",
+    entry.message.canonicalTurnRef,
+    1,
+    sha256Hex(caller.sessionId),
+  );
+}
+
+/**
+ * A session that took a review over and decided it is held to the same rule as the starting one:
+ * its sign-out or revocation stops the effect.
+ */
+export function bindChatReviewDecider(
+  store: UiStore,
+  approvalId: string,
+  sessionId: string,
+  bind: (signal: AbortSignal) => ReviewDecider,
+): void {
+  for (const entry of continuations.get(store)?.values() ?? []) {
+    if (entry.sessionId === sessionId || !hasSavedApproval(store, entry, approvalId)) continue;
+    entry.deciders ??= new Map<string, ReviewDecider>();
+    if (!entry.deciders.has(sessionId))
+      entry.deciders.set(sessionId, bind(entry.controller.signal));
+  }
+}
+
+/** A retained review belongs to a live app session and its exact saved approval. */
 export function chatApprovalDecisionIsLive(
   store: UiStore,
   approvalId: string,
-  currentSessionId: () => string | undefined,
+  currentSession: () => ReviewCaller | undefined,
   observe = false,
 ): boolean {
   for (const entry of continuations.get(store)?.values() ?? []) {
-    if (hasSavedApproval(store, entry, approvalId)) {
-      const accepted = validateEntry(entry) && currentSessionId() === entry.sessionId;
-      if (accepted && observe) {
-        entry.observedApprovalIds ??= new Set<string>();
-        entry.observedApprovalIds.add(approvalId);
-      }
-      return accepted;
-    }
+    if (hasSavedApproval(store, entry, approvalId))
+      return admitReview(entry, approvalId, currentSession, observe);
+  }
+  return true;
+}
+function admitReview(
+  entry: Continuation,
+  approvalId: string,
+  currentSession: () => ReviewCaller | undefined,
+  observe: boolean,
+): boolean {
+  const live = validateEntry(entry);
+  const caller = currentSession();
+  if (!live || caller === undefined || !admitsChatReviewCaller(entry, caller)) return false;
+  recordResumedReview(entry, caller);
+  if (observe) {
+    entry.observedApprovalIds ??= new Set<string>();
+    entry.observedApprovalIds.add(approvalId);
   }
   return true;
 }

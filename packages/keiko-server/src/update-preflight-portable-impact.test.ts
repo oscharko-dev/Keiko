@@ -6,6 +6,7 @@ import { compareSemver } from "./update-preflight-registry.js";
 import {
   portableImpactMetadataValid,
   portableReleaseImpactCatalog,
+  shippedReleaseImpactCatalog,
 } from "./update-preflight-portable-impact.js";
 
 function impact(): { entryId: string; catalog: ReleaseImpactCatalog } {
@@ -75,5 +76,31 @@ describe("authenticated future release impact", () => {
     expect(portableImpactMetadataValid(impact(), undefined)).toBe(false);
     const source = impact();
     expect(portableImpactMetadataValid(source, source.catalog)).toBe(true);
+  });
+});
+
+describe("the catalog this repository publishes", () => {
+  const published = JSON.parse(
+    readFileSync(new URL("../../../release-impact.catalog.json", import.meta.url), "utf8"),
+  ) as ReleaseImpactCatalog;
+  const newest = published.entries.reduce((left, right) =>
+    compareSemver(left.packageVersion, right.packageVersion) > 0 ? left : right,
+  );
+
+  // Its one beta entry made every published catalog unreadable, and with it every npm update.
+  it("is read whole for its newest version, without its beta", () => {
+    const catalog = shippedReleaseImpactCatalog(published, newest.packageVersion);
+    const stable = published.entries.filter((entry) => !entry.packageVersion.includes("-"));
+    expect(stable.length).toBeLessThan(published.entries.length);
+    expect(catalog?.entries).toEqual(stable);
+  });
+
+  it("is refused when an entry of a stable version cannot be read", () => {
+    const entries = published.entries.map((entry) =>
+      entry === newest ? entry : { ...entry, distTag: "beta" },
+    );
+    expect(
+      shippedReleaseImpactCatalog({ ...published, entries }, newest.packageVersion),
+    ).toBeUndefined();
   });
 });

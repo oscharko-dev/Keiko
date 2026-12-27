@@ -11,6 +11,7 @@ import type { VerificationSummary, VerificationAuditSummary } from "@oscharko-de
 export type { VerificationSummary, VerificationAuditSummary };
 export type { VerificationResultSummary, AuditResultEntry } from "@oscharko-dev/keiko-contracts";
 
+import { verificationVerdictText } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { redact } from "@oscharko-dev/keiko-security";
 import type { VerificationReport, VerificationResult, VerificationStatus } from "./types.js";
 
@@ -65,6 +66,12 @@ function statusMark(status: VerificationStatus): string {
   if (status === "skipped") {
     return "skip";
   }
+  if (status === "denied") {
+    return "not run";
+  }
+  if (status === "cancelled") {
+    return "cancelled";
+  }
   return "FAIL";
 }
 
@@ -77,7 +84,12 @@ function markdownRow(result: VerificationResult): string {
 
 // A PR/issue Markdown table. Every cell that can carry command-derived text is redacted.
 export function renderMarkdownSummary(report: VerificationReport): string {
-  const header = `### Verification: ${statusMark(report.overallStatus)} (${report.overallStatus})`;
+  const verdict = verificationVerdictText(report);
+  const header = `### Verification: ${
+    report.overallStatus === "skipped"
+      ? verdict
+      : `${statusMark(report.overallStatus)} (${verdict})`
+  }`;
   const tableHead =
     "| Kind | Status | Exit | ms | Command | Detail |\n| --- | --- | --- | --- | --- | --- |";
   const rows = report.results.map(markdownRow).join("\n");

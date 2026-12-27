@@ -1,8 +1,10 @@
+import { selectWorkbenchAction } from "./workbench-frame-actions.js";
 import { expect, type Page } from "@playwright/test";
 import type {
   CodingWorkbenchCodexAuthStatus,
   CodingWorkbenchExecutionLocation,
   CodingWorkbenchMode,
+  CodingWorkbenchNativeActionChange,
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
 import { createRuntimeFixture } from "./coding-workbench-live-runtime-fixtures.js";
@@ -15,6 +17,8 @@ type FixtureAuthStatus = Extract<
 
 export interface LiveRuntimeFixtureOptions {
   readonly initialState?: CodingWorkbenchRuntimeStateName;
+  /** The change a native edit waits with; absent, the waiting decision is a push. */
+  readonly nativeEdit?: readonly CodingWorkbenchNativeActionChange[] | undefined;
   readonly deploymentCeiling?: CodingWorkbenchMode;
   readonly requestedMode?: CodingWorkbenchMode;
   readonly eventCount?: number;
@@ -73,21 +77,19 @@ export async function installLiveCodingWorkbenchRuntime(
     // moved into an information popover in #3494. Callers that need to assert either fact must
     // reveal them first — this opens the popover and waits until the dialog is present.
     openInformation: async (): Promise<void> => {
-      const trigger = page.getByRole("button", { name: "Open Coding Workbench information" });
-      await expect(trigger).toBeVisible();
-      if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
-      await expect(
-        page.getByRole("dialog", { name: "Coding Workbench information" }),
-      ).toBeVisible();
+      const panel = page.getByRole("dialog", { name: "Coding Workbench information" });
+      if (!(await panel.isVisible())) {
+        await selectWorkbenchAction(
+          page.locator('section[aria-label="Coding Workbench"][data-state]'),
+          "information",
+        );
+      }
+      await expect(panel).toBeVisible();
     },
-    // Callers that opened the popover to read a fact must close it before driving the composer —
-    // at narrow viewports the popover overlaps the composer and intercepts pointer events, so a
-    // subsequent `Start coding run` click times out. Toggle via the trigger; the popover matches
-    // the button's `aria-expanded` state.
     closeInformation: async (): Promise<void> => {
-      const trigger = page.getByRole("button", { name: "Open Coding Workbench information" });
-      if ((await trigger.getAttribute("aria-expanded")) === "true") await trigger.click();
-      await expect(page.getByRole("dialog", { name: "Coding Workbench information" })).toBeHidden();
+      const panel = page.getByRole("dialog", { name: "Coding Workbench information" });
+      if (await panel.isVisible()) await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
     },
     // #2644 moved the product-wide autonomy modes out of the Workbench into Settings → Security.
     // A request made here must still be answered by the server's clamp, never by the surface that

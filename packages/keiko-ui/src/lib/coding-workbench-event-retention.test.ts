@@ -433,6 +433,15 @@ describe("Coding Workbench event retention", () => {
     expect(retained.filter(isPinnedCodingWorkbenchRuntimeEvent)).toHaveLength(2);
   });
 
+  it.each(["native-project-agents-refused", "native-agent-models-refused"] as const)(
+    "keeps the once-per-run fact %s through a long run",
+    (eventKind) => {
+      const fact = { ...event(1), kind: "runtime-event" as const, eventKind };
+      const later = Array.from({ length: 1_000 }, (_, index) => event(index + 2));
+      expect(retainCodingWorkbenchRuntimeEvents([fact], later)[0]).toBe(fact);
+    },
+  );
+
   it("retains an active turn failure through a full observation window", () => {
     const failure = {
       ...event(1),

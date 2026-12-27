@@ -55,7 +55,9 @@ minutes of its appearance: it prepares one repair carrying every real finding an
 evidenced refutation in the thread of each false one (no push when every finding is false).** While
 the head's CI still runs, the repair is pushed once that run has finished, together with every CI
 finding of it ([AGENTS.md §11](../../AGENTS.md)). A refutation settles only when the producing
-reviewer accepts it on the current head. The independent review that every push
+reviewer accepts it on the current head. Every reply to a CodeRabbit
+finding ends with its verdict on a line of its own, `Verdict: valid` or `Verdict: refuted, <reason>`;
+the [process control](process-control.md) counts them. The independent review that every push
 needs ([AGENTS.md §11](../../AGENTS.md)) counts inside the 10 minutes; for a repair it covers the
 findings, their defect class and the affected callers. Auto-merge arming is not a
 prerequisite for that clock.

@@ -49,6 +49,9 @@ export type DescendantSweepOutcome =
 
 export interface DescendantSweep {
   readonly outcome: DescendantSweepOutcome;
+  /** Optional repository tool decision carried on a step's own end proof. */
+  readonly gitAdmission?:
+    "no-checkout" | "lookup-failed" | "attestation-failed" | "attested" | "fallback-attested";
   /** SIGKILL broadcasts the member sent to the run's remaining processes. */
   readonly roundCount: number;
   /** Times the member asked the kernel whether any process of the instance remains. */

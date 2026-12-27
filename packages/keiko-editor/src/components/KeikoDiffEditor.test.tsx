@@ -22,6 +22,7 @@ vi.mock("@monaco-editor/react", () => {
     original?: string;
     modified?: string;
     options?: { ariaLabel?: string; readOnly?: boolean };
+    wrapperProps?: Record<string, string>;
     onMount?: (editor: unknown, monaco: unknown) => void;
   }
   const fakeMonaco = { editor: { defineTheme: vi.fn() } };
@@ -50,6 +51,7 @@ vi.mock("@monaco-editor/react", () => {
         }}
         aria-label={props.options?.ariaLabel ?? "Diff"}
         data-testid="mock-diff"
+        {...props.wrapperProps}
       >
         <pre data-testid="mock-diff-original">{props.original ?? ""}</pre>
         <pre data-testid="mock-diff-modified">{props.modified ?? ""}</pre>
@@ -414,6 +416,18 @@ describe("KeikoDiffEditor — non-diffable, empty, and truncated states", () => 
     expect(screen.getByTestId("keiko-diff-unavailable")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /keiko:\/\/doc\/new\.ts/ }));
     expect(screen.getByTestId("mock-diff")).toBeInTheDocument();
+  });
+});
+
+describe("KeikoDiffEditor host mark", () => {
+  it("marks the element that holds Monaco, and not the toolbar around it", async () => {
+    render(<KeikoDiffEditor {...baseDiffProps()} />);
+    const diff = await screen.findByTestId("mock-diff");
+
+    expect(diff.hasAttribute("data-code-editor")).toBe(true);
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.closest("[data-code-editor]")).toBeNull();
+    }
   });
 });
 

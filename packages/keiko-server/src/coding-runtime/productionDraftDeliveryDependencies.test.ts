@@ -13,7 +13,13 @@ import {
   createNodeGitWorktreeAdapter,
   createNodeGitPublishAdapter,
   createGitPullRequestAdapter,
+  gitCommitMessageDigest,
+  readGitIndexTreeDigest,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import type {
+  GitPublishExecResult,
+  GitPullRequestInspectionAdapter,
+} from "@oscharko-dev/keiko-tools";
 import { resolveGitHubIssue } from "../coding-context/githubIssueResolution.js";
 import { plantDirectoryRedirect } from "../../../../tests/support/symlink-fixture.js";
 import { resolvedLinkedIssueNumbers } from "../coding-context/codingRuntimeIssueIntake.js";
@@ -23,6 +29,7 @@ import type {
   DraftDeliveryRunContext,
   IssueBoundDraftDeliveryRunContext,
 } from "../gitDelivery/draftDeliveryTypes.js";
+import { DraftDeliveryController } from "../gitDelivery/draftDeliveryService.js";
 import { foreignOriginDigest } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { resolveProjectWorkspace } from "../gitDelivery/execution.js";
 import { createGitHubConnectionRuntime } from "../github/wiring.js";
@@ -1075,6 +1082,158 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
       reason: "authority-denied",
     });
   });
+});
+
+// The controller proves the push address for one context object and this factory hands the address
+// out for that object only. Each side tested alone passed while no Workbench run could push (#4931).
+describe("the real controller pushes through the production dependencies", () => {
+  type PushKind = "issue-bound" | "github-origin" | "foreign-origin";
+  const REMOTE = "ssh://git@gitlab.example/team/repo.git";
+  const GIT_FIXTURE_TIMEOUT_MS = 30_000;
+  const MESSAGE = "feat: change the code";
+
+  function runContext(f: Fixture, kind: PushKind): DraftDeliveryRunContext {
+    if (kind === "issue-bound") return f.context;
+    if (kind === "github-origin") return f.branchContext;
+    git(f.root, "remote", "set-url", "origin", REMOTE);
+    return {
+      ...f.branchContext,
+      repositoryDigest: foreignOriginDigest(REMOTE),
+      repositoryKind: kind,
+    };
+  }
+
+  async function verifiedCommit(f: Fixture, context: DraftDeliveryRunContext): Promise<string> {
+    const root = context.workspace.root;
+    const parentSha = git(root, "rev-parse", "HEAD");
+    writeFileSync(join(root, "code.txt"), "changed\n");
+    git(root, "add", "code.txt");
+    git(root, "commit", "-qm", MESSAGE);
+    const tree = await readGitIndexTreeDigest({
+      workspace: context.workspace,
+      processEnv: f.deps.env,
+    });
+    const headSha = git(root, "rev-parse", "HEAD");
+    f.snapshots.recordVerifiedCommit({
+      schemaVersion: "1",
+      runId: context.runId,
+      proposalId: "commit-1",
+      envelopeDigest: context.envelopeDigest,
+      runtimeAuthorityDigest: context.runtimeAuthorityDigest,
+      workspaceDigest: context.workspaceDigest,
+      repositoryDigest: context.repositoryDigest,
+      ...(context.issueBindingDigest === undefined
+        ? {}
+        : { issueBindingDigest: context.issueBindingDigest }),
+      baseSha: parentSha,
+      parentSha,
+      stagedTreeDigest: tree,
+      committedTreeDigest: tree,
+      headSha,
+      verificationEvidenceId: "verification-1",
+      messageDigest: gitCommitMessageDigest(MESSAGE),
+      status: "succeeded",
+      reason: "completed",
+      recordedAt: new Date().toISOString(),
+    });
+    return headSha;
+  }
+
+  // Only the network ends are replaced: the Git process that pushes and GitHub's answers.
+  function stubRemote(
+    context: DraftDeliveryRunContext,
+    baseSha: string,
+  ): { readonly pushed: string[]; readonly addresses: (string | undefined)[] } {
+    const pushed: string[] = [];
+    const addresses: (string | undefined)[] = [];
+    vi.mocked(createNodeGitPublishAdapter).mockImplementation((deps) => ({
+      publish: (request): Promise<GitPublishExecResult> => {
+        expect(deps.beforeRemoteDispatch?.()).not.toBe(false);
+        addresses.push(deps.verifiedRemoteUrl);
+        pushed.push(request.verifiedCommitSha);
+        return Promise.resolve({ schemaVersion: "1", outcome: "succeeded", durationMs: 1 });
+      },
+    }));
+    const actual = vi.mocked(createGitPullRequestAdapter).getMockImplementation();
+    cleanups.push(() => {
+      vi.mocked(createNodeGitPublishAdapter).mockReset();
+      vi.mocked(createGitPullRequestAdapter).mockReset();
+    });
+    vi.mocked(createGitPullRequestAdapter).mockImplementation((deps) => {
+      if (actual === undefined) throw new Error("Fixture pull request adapter required");
+      return {
+        ...actual(deps),
+        readBranchHead: (
+          request,
+        ): ReturnType<GitPullRequestInspectionAdapter["readBranchHead"]> => {
+          const value = request.headBranchName === context.baseRef ? baseSha : pushed.at(-1);
+          return Promise.resolve(
+            value === undefined ? { ok: false, reason: "not-found" } : { ok: true, value },
+          );
+        },
+        findPullRequestsByHead: (): ReturnType<
+          GitPullRequestInspectionAdapter["findPullRequestsByHead"]
+        > => Promise.resolve({ ok: true, value: [] }),
+      };
+    });
+    return { pushed, addresses };
+  }
+
+  async function approvedPush(
+    f: Fixture,
+    context: DraftDeliveryRunContext,
+    afterApproval: () => void = () => undefined,
+  ): Promise<unknown> {
+    const service = new DraftDeliveryController({
+      ...f.factory,
+      context: (): DraftDeliveryRunContext => context,
+      onChanged: (): void => undefined,
+    });
+    const proposal = await service.proposePush();
+    if (proposal.status !== "recorded") throw new Error(JSON.stringify(proposal));
+    const { proposalId } = proposal.record;
+    expect(service.issueApproval(proposalId)).toBeDefined();
+    const lease = service.consumeApproval(proposalId);
+    afterApproval();
+    return service.executeApproved(proposalId, lease, { check: () => true, intent: "push" });
+  }
+
+  it.each([
+    ["issue-bound", "https://github.com/owner/repo.git"],
+    ["github-origin", "https://github.com/owner/repo.git"],
+    ["foreign-origin", undefined],
+  ] as const)(
+    "pushes the verified commit of an %s run",
+    async (kind, address) => {
+      const f = await fixture({ issueFree: kind !== "issue-bound" });
+      const context = runContext(f, kind);
+      const remote = stubRemote(context, git(context.workspace.root, "rev-parse", "HEAD"));
+      const headSha = await verifiedCommit(f, context);
+      expect(await approvedPush(f, context), JSON.stringify(f.events)).toMatchObject({
+        record: { phase: "pushed", reason: "completed" },
+      });
+      expect(remote).toEqual({ pushed: [headSha], addresses: [address] });
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "still refuses an address that changed after the approval",
+    async () => {
+      const f = await fixture({ issueFree: true });
+      const context = runContext(f, "github-origin");
+      const remote = stubRemote(context, git(context.workspace.root, "rev-parse", "HEAD"));
+      await verifiedCommit(f, context);
+      const result = await approvedPush(f, context, () => {
+        git(f.root, "config", "remote.origin.pushurl", "https://github.com/foreign/repo.git");
+      });
+      expect(result).toMatchObject({
+        record: { phase: "recovery-required", reason: "remote-drift" },
+      });
+      expect(remote.pushed).toEqual([]);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
 });
 
 function requireFixtureAdapterDeps<T>(value: T | undefined): T {

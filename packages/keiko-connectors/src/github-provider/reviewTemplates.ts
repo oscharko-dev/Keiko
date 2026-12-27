@@ -267,7 +267,7 @@ export async function readGitHubReviewTemplateAtCommit(
   };
   await remoteTemplate(origin, { request }, work);
   const failure = work.unavailable[0];
-  if (failure !== undefined && failure !== "repository-unavailable")
+  if (failure !== undefined && failure !== "github-target-not-found")
     return { kind: "refused", reason: failure };
   const template = work.errors.length === 0 ? work.templates[0]?.template : undefined;
   return failure === undefined && template !== undefined ? { kind: "template", template } : ABSENT;

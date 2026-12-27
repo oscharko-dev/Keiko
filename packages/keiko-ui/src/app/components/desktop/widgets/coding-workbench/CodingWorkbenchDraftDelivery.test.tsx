@@ -123,6 +123,22 @@ describe("durable repository delivery in the Code task", () => {
   // Same reason as the two states above: every delivery fact was addressable only through its
   // TRANSLATED label, so nothing could read "the head SHA" without first knowing the operator's
   // locale. Each fact now carries its own stable id.
+  // One place says it: the result card has the reason and the way on.
+  it("gives way to the result card for a delivery that did not happen, never for one that did", () => {
+    const refused = draftDeliverySnapshot({
+      phase: "recovery-required",
+      reason: "authority-denied",
+    });
+    const { rerender } = render(<CodingWorkbenchDraftDelivery snapshot={refused} statedInCard />);
+    expect(screen.queryByTestId("cwb-draft-delivery-state")).toBeNull();
+    expect(shown).toEqual([]);
+    rerender(<CodingWorkbenchDraftDelivery snapshot={draftDeliverySnapshot()} statedInCard />);
+    expect(screen.getByTestId("cwb-draft-delivery-state")).toHaveAttribute(
+      "data-state",
+      "draft-created",
+    );
+  });
+
   it("identifies every delivery fact by a stable key, not by its translated label", () => {
     render(<CodingWorkbenchDraftDelivery snapshot={draftDeliverySnapshot()} />);
     const delivery = screen.getByRole("region", { name: "Repository delivery" });

@@ -1293,6 +1293,7 @@ async function gitNetwork(root: string, args: readonly string[]): Promise<void> 
 
 /** A connected repository with one commit, under `mode`; the Chat asks whatever the test needs. */
 function repositoryFixture(mode: CodingWorkbenchMode): Fixture {
+  isolatedGitConfiguration();
   const f = fixture({ message: "Please take care of the repository." });
   f.deps.store.updateChat(f.chatId, { toolMode: mode });
   git(f.root, ["init", "--quiet", "--initial-branch=main"]);

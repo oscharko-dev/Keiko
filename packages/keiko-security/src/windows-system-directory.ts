@@ -27,6 +27,21 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { win32 as win32Path } from "node:path";
 
+// Provisioning imports this module directly before the workspace or its compiled packages exist.
+export type WindowsHostResourceCode = "ENOMEM" | "EMFILE" | "EAGAIN" | "ENFILE";
+
+/** Startup and process creation both distinguish host resource pressure from policy refusal. */
+export function windowsHostResourcesExhausted(
+  error: unknown,
+): error is Error & { readonly code: WindowsHostResourceCode } {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    ["ENOMEM", "EMFILE", "EAGAIN", "ENFILE"].includes(error.code)
+  );
+}
+
 /** Thrown when `SystemRoot`/`WINDIR` — or a requested binary name — fails canonical validation. */
 export class WindowsSystemDirectoryError extends Error {
   public constructor(message: string) {
@@ -38,10 +53,12 @@ export class WindowsSystemDirectoryError extends Error {
 /** Thrown when a resolved System32 binary cannot be proven available as a regular file. */
 export class WindowsSystemBinaryMissingError extends Error {
   public readonly code = "WINDOWS_SYSTEM_BINARY_MISSING" as const;
+  public readonly inspectionResourceCode?: WindowsHostResourceCode | undefined;
 
-  public constructor() {
+  public constructor(inspectionResourceCode?: WindowsHostResourceCode) {
     super("resolved Windows system binary is unavailable as a regular file");
     this.name = "WindowsSystemBinaryMissingError";
+    this.inspectionResourceCode = inspectionResourceCode;
   }
 }
 
@@ -303,11 +320,12 @@ export function resolveWindowsSystemExecutable(
   let exists: boolean;
   try {
     exists = existsAsFile(resolved);
-  } catch {
-    // Filesystem errors can carry the absolute path in both `message` and `path`. Collapse them
-    // into the same body-free operational-unavailability class as a negative inspection result;
-    // the authenticated root remains distinct from this binary-level failure.
-    throw new WindowsSystemBinaryMissingError();
+  } catch (error) {
+    // Keep unavailable binaries separate from an untrusted root. Retain only the closed
+    // resource code when inspection failed under host pressure, without preserving filesystem data.
+    throw new WindowsSystemBinaryMissingError(
+      windowsHostResourcesExhausted(error) ? error.code : undefined,
+    );
   }
   if (!exists) {
     throw new WindowsSystemBinaryMissingError();

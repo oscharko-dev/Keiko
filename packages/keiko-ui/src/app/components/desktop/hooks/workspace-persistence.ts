@@ -1,5 +1,11 @@
 "use client";
 
+import { isWorkspaceId } from "@oscharko-dev/keiko-contracts/runtime/task-workspace-primitives";
+import {
+  pendingTaskPlaceOf,
+  reportUnreadableTaskPlace,
+  type PendingTaskPlace,
+} from "./pendingTaskPlace";
 import {
   isLiveConnectorKind,
   isLocalKnowledgeConnectorKind,
@@ -19,7 +25,8 @@ import { sanitizeEditorRootSessionsJson } from "@/lib/editor-root-sessions";
 // parity test can consume them without pulling this file's WIN_TYPES/WIN_META imports into the
 // root suite's stricter node16 tsconfig. looksLikeSecretShape (from keiko-contracts) is imported
 // by the leaf, not here.
-import { isSecretShapedString } from "./isSecretShapedString";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { isSecretShapedAddress, isSecretShapedString } from "./isSecretShapedString";
 import { chatCreationModelChoiceOf } from "./chatCreationModelChoice";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { isWindowTypeOffered } from "../windows/interfaceOffer";
@@ -140,7 +147,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   // the window to whichever of the shell's project and the active task binding loaded first. A
   // Coding History pick (`historySelection`) is consumed once and stays out.
   // `leftRunId` is the run the person left with New task, so a reload does not follow it back.
-  // `repositoryPinned` marks a repository a run pinned into the window (U-3); without it a reload
+  // `repositoryPinned` marks a repository a run or a followed worktree pinned into the window (U-3);
+  // without it a reload
   // would report the pin as the person's own pick.
   coding: [
     "repositoryPath",
@@ -148,7 +156,17 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranch",
     "targetBranchRoot",
     "executionLocation",
+    "executionLocationRoot",
+    // Where the window worked, by repository, and whether that record is complete since the window
+    // was created: after a reload it never moves to the person's own checkout by itself (#4931).
+    "workPlacesRecorded",
+    "followedWorktreeRoots",
+    "localWorkRoots",
+    "openWorkRoots",
     "leftRunId",
+    "heldDraftTaskId",
+    // A new task's worktree that is not bound yet: Start stays held after a reload (N153).
+    "pendingTaskPlace",
     "taskSeedReference",
     // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
     // reload reconnects each window to its own runs and active workspace.
@@ -197,12 +215,24 @@ function sanitizeCodingExecutionLocation(value: unknown): AppWindow["cfg"][strin
 const MAX_CODING_ROOT_LENGTH = 1_024;
 const MAX_CODING_BRANCH_LENGTH = 256;
 
+// The configuration keys that name a folder or file. Their values are addresses, not free text.
+const ADDRESS_CFG_KEYS: ReadonlySet<string> = new Set([
+  "projectPath",
+  "root",
+  "file",
+  "headBranchName",
+  "activeFilePath",
+  "activeDirectoryPath",
+  "resolvedRoot",
+  "selectionRoot",
+]);
+
 // A Workbench selection is restored only as the exact value it was chosen as: a padded, oversized
 // or secret-shaped value is dropped rather than redacted, because a placeholder root or branch
 // would be offered to the person as if it were real.
 function boundedSecretFreeText(value: unknown, maxLength: number): AppWindow["cfg"][string] {
   if (typeof value !== "string" || value.length === 0 || value.length > maxLength) return undefined;
-  if (value.trim() !== value || isSecretShapedString(value)) return undefined;
+  if (value.trim() !== value || isSecretShapedAddress(value)) return undefined;
   return value;
 }
 
@@ -215,6 +245,16 @@ function sanitizeCodingRoot(value: unknown): AppWindow["cfg"][string] {
   const text = boundedSecretFreeText(value, MAX_CODING_ROOT_LENGTH);
   if (typeof text !== "string" || CONTROL_CHARACTER.test(text)) return undefined;
   return isLocalAbsolutePath(text) ? text : undefined;
+}
+
+function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
+  if (!Array.isArray(value)) return undefined;
+  const roots = value
+    .slice(0, 16)
+    .map(sanitizeCodingRoot)
+    .filter((root): root is string => typeof root === "string");
+  // An empty list says that there is none; a list that lost an entry says nothing for certain.
+  return roots.length < value.length ? undefined : roots;
 }
 
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,
@@ -247,6 +287,57 @@ function sanitizePullRequestNumber(value: unknown): AppWindow["cfg"][string] {
 
 function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] {
   return typeof value === "string" && isSafeOpaqueReference(value) ? value : undefined;
+}
+
+// The held place keeps Start shut after a reload, so it is saved whenever it can name the workspace it
+// holds against. These ids are made by Keiko and held to their shape: the secret heuristic reads some
+// random ids as card numbers.
+const HELD_PLACE_ID = /^[A-Za-z0-9-]{1,128}$/u;
+
+// The layout is saved again and again while a hold lasts, so its missing retry is said once per hold.
+const SAID_WITHOUT_RETRY = new Set<string>();
+
+function sayWithoutRetry(correlationId: string): void {
+  if (SAID_WITHOUT_RETRY.has(correlationId)) return;
+  if (SAID_WITHOUT_RETRY.size >= 100) SAID_WITHOUT_RETRY.clear();
+  SAID_WITHOUT_RETRY.add(correlationId);
+  reportClientDiagnostic("[keiko] coding task held workspace saved without retry", {
+    correlationId,
+  });
+}
+
+// The retry request follows the layout's own rules for a repository and a branch. What they refuse is
+// not saved; the hold is, without its retry.
+function savedRequest(place: PendingTaskPlace): PendingTaskPlace["request"] {
+  const { request } = place;
+  if (request === undefined) return undefined;
+  const safe =
+    sanitizeCodingRoot(request.root) === request.root &&
+    sanitizeCodingBranch(request.baseBranch) === request.baseBranch &&
+    HELD_PLACE_ID.test(request.taskId);
+  if (!safe) sayWithoutRetry(place.correlationId);
+  return safe ? request : undefined;
+}
+
+function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    reportUnreadableTaskPlace();
+    return undefined;
+  }
+  // An entry the parser refuses is already said there.
+  const place = pendingTaskPlaceOf(value);
+  if (place === undefined) return undefined;
+  if (!isWorkspaceId(place.previous) || !HELD_PLACE_ID.test(place.correlationId)) {
+    reportUnreadableTaskPlace();
+    return undefined;
+  }
+  const request = savedRequest(place);
+  return JSON.stringify({
+    ...(request === undefined ? {} : { request }),
+    previous: place.previous,
+    correlationId: place.correlationId,
+  });
 }
 
 function sanitizeSha256Digest(value: unknown): AppWindow["cfg"][string] {
@@ -284,7 +375,14 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
+  "coding:executionLocationRoot": sanitizeCodingRoot,
+  "coding:workPlacesRecorded": sanitizeSetMarker,
+  "coding:followedWorktreeRoots": sanitizeCodingRoots,
+  "coding:localWorkRoots": sanitizeCodingRoots,
+  "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
+  "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
+  "coding:pendingTaskPlace": sanitizePendingTaskPlace,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,
@@ -555,7 +653,7 @@ function sanitizeEditorOpenFiles(value: unknown): readonly string[] | undefined 
       path.length === 0 ||
       path.length > MAX_EDITOR_OPEN_FILE_LENGTH ||
       containsTraversalSegment(path) ||
-      isSecretShapedString(path) ||
+      refusesAddress("file", path) ||
       out.includes(path)
     ) {
       continue;
@@ -570,7 +668,7 @@ function sanitizeEditorLayoutRoot(value: unknown): string {
   if (typeof value !== "string") return "";
   const root = value.trim();
   if (root.length === 0 || root.length > MAX_EDITOR_OPEN_FILE_LENGTH) return "";
-  return isSecretShapedString(root) ? "" : root;
+  return refusesAddress("root", root) ? "" : root;
 }
 
 // Shared by every clamped numeric layout field (split ratios, sidebar width): parse an
@@ -709,7 +807,7 @@ function resolveLegacyEditorLayoutPane(
 ): LegacyEditorLayoutPane | undefined {
   const file = typeof paneRecord["file"] === "string" ? paneRecord["file"].trim() : "";
   const openFiles = sanitizeEditorOpenFiles(paneRecord["openFiles"]);
-  if (file.length > MAX_EDITOR_OPEN_FILE_LENGTH || isSecretShapedString(file)) return undefined;
+  if (file.length > MAX_EDITOR_OPEN_FILE_LENGTH || refusesAddress("file", file)) return undefined;
   const nextOpenFiles =
     openFiles ?? (file.length > 0 ? sanitizeEditorOpenFiles([file]) : undefined);
   if (nextOpenFiles === undefined) return undefined;
@@ -814,6 +912,53 @@ function sanitizeWindowConfigValue(
   return sanitizer === undefined ? sanitizeConfigValue(type, key, value) : sanitizer(value);
 }
 
+// An address is kept as it is or dropped: a placeholder names nothing. An earlier version saved the
+// placeholder for a path with a card-shaped number; dropped here, a chat window finds its chat by
+// the chat id it holds.
+const UNC_ROOT = /^\\\\\w/u;
+
+// The address rule applies only to a value that has the shape of its field. Other text in a folder
+// or branch field, and a URL in a file field, is judged as free text, card numbers included.
+function hasAddressShape(key: string, value: string): boolean {
+  if (key === "headBranchName") return !GIT_REF_FORBIDDEN.test(value);
+  if (key === "file" || key.startsWith("active")) return !value.includes("://");
+  return isLocalAbsolutePath(value) || UNC_ROOT.test(value);
+}
+
+// Whether a saved address is refused.
+function refusesAddress(key: string, value: string): boolean {
+  return hasAddressShape(key, value) ? isSecretShapedAddress(value) : isSecretShapedString(value);
+}
+
+function sanitizeAddress(key: string, value: string, persistence: string): string | undefined {
+  if (value !== REDACTED_WORKSPACE_CONFIG_VALUE && !refusesAddress(key, value)) return value;
+  return persistence === "durable.ui" ? REDACTED_WORKSPACE_CONFIG_VALUE : undefined;
+}
+
+let placeholderReported = false;
+
+// This version saves the placeholder only for a credential, so a chat window that holds it and a
+// chat id most likely comes from a version that took a folder's number for a card. Without the
+// path the window finds that chat by its id. A window with no chat id keeps the placeholder:
+// without it, a new chat would be created in whichever project is open.
+function dropPlaceholderProjectPath(
+  saved: Readonly<Record<string, unknown>>,
+  cfg: AppWindow["cfg"],
+): void {
+  if (saved["projectPath"] !== REDACTED_WORKSPACE_CONFIG_VALUE) return;
+  if (typeof cfg["chatId"] !== "string" || cfg["chatId"].length === 0) return;
+  delete cfg["projectPath"];
+  if (placeholderReported) return;
+  placeholderReported = true;
+  reportClientDiagnostic(
+    "Saved folder path was a placeholder; dropped, the chat is found by its id.",
+    {
+      kind: "other",
+      errorKind: "validation-failed",
+    },
+  );
+}
+
 function sanitizeGenericConfigValue(
   type: WindowType,
   key: string,
@@ -828,6 +973,7 @@ function sanitizeGenericConfigValue(
   if (persistence === "evidence-reference") {
     return isSafeOpaqueReference(value) ? value : undefined;
   }
+  if (ADDRESS_CFG_KEYS.has(key)) return sanitizeAddress(key, value, persistence);
   if (!isSecretShapedString(value)) return value;
   return persistence === "durable.ui" ? REDACTED_WORKSPACE_CONFIG_VALUE : undefined;
 }
@@ -876,8 +1022,9 @@ function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["c
     const next = sanitizeWindowConfigValue(type, key, value);
     if (next !== undefined) out[key] = next;
   }
-  if (type === "chat" && out["projectPathPrivacy"] === "omit") {
-    delete out["projectPath"];
+  if (type === "chat") {
+    if (out["projectPathPrivacy"] === "omit") delete out["projectPath"];
+    dropPlaceholderProjectPath(cfg, out);
   }
   blockInvalidChatCreationModel(type, cfg, out);
   return out;
@@ -922,8 +1069,6 @@ function sanitizeWindow(win: unknown): AppWindow | null {
   if (!isRecord(win) || !hasWindowType(win["type"])) return null;
   const type = win["type"];
   if (WIN_META[type].persistence === "transient") return null;
-  // A restored or synced layout never brings back a window the interface does not offer (#4846).
-  if (!isWindowTypeOffered(type)) return null;
   if (
     !isPersistableWindowId(win["id"]) ||
     !isFiniteNumber(win["x"]) ||
@@ -1085,8 +1230,9 @@ function collectPersistedWindows(
   return { wins: retained, aliases };
 }
 
+// Only windows the interface offers (#4846): the restore and clipboard paths.
 export function sanitizePersistedWindows(wins: readonly unknown[]): AppWindow[] {
-  return collectPersistedWindows(wins).wins;
+  return collectPersistedWindows(wins).wins.filter((win) => isWindowTypeOffered(win.type));
 }
 
 export function parsePersistedWindows(raw: string | null): AppWindow[] | null {
@@ -1295,6 +1441,59 @@ export function sanitizePersistedWorkspace(
       options.onConnectionScanLimitReached,
     ),
   };
+}
+
+export interface WorkspaceLayout {
+  readonly wins: AppWindow[];
+  readonly conns: Connection[];
+}
+
+export const NO_HIDDEN_WINDOWS: WorkspaceLayout = { wins: [], conns: [] };
+
+/**
+ * Splits a layout into what the interface shows and what it only keeps: a window of a type it does
+ * not offer (#4846), and every link to one, stay stored until the type is offered again (#4887).
+ */
+export function splitHiddenWindows(layout: WorkspaceLayout): {
+  readonly shown: WorkspaceLayout;
+  readonly hidden: WorkspaceLayout;
+} {
+  const hiddenWins = layout.wins.filter((win) => !isWindowTypeOffered(win.type));
+  if (hiddenWins.length === 0) return { shown: layout, hidden: NO_HIDDEN_WINDOWS };
+  const ids = new Set(hiddenWins.map((win) => win.id));
+  const linked = (conn: Connection): boolean => ids.has(conn.a) || ids.has(conn.b);
+  return {
+    shown: {
+      wins: layout.wins.filter((win) => !ids.has(win.id)),
+      conns: layout.conns.filter((conn) => !linked(conn)),
+    },
+    hidden: { wins: hiddenWins, conns: layout.conns.filter(linked) },
+  };
+}
+
+/**
+ * What is kept after a layout is applied. Nothing in the interface can close a window it does not
+ * show, so one that a newer layout leaves out (a browser or server that never had it) is kept.
+ */
+export function keepHiddenWindows(
+  held: WorkspaceLayout,
+  incoming: WorkspaceLayout,
+): WorkspaceLayout {
+  const winIds = new Set(incoming.wins.map((win) => win.id));
+  const connIds = new Set(incoming.conns.map((conn) => conn.id));
+  return {
+    wins: [...incoming.wins, ...held.wins.filter((win) => !winIds.has(win.id))],
+    conns: [...incoming.conns, ...held.conns.filter((conn) => !connIds.has(conn.id))],
+  };
+}
+
+/** The layout a save writes: the shown one, then what is only kept. */
+export function withHiddenWindows(
+  shown: WorkspaceLayout,
+  hidden: WorkspaceLayout,
+): WorkspaceLayout {
+  if (hidden.wins.length === 0) return shown;
+  return { wins: [...shown.wins, ...hidden.wins], conns: [...shown.conns, ...hidden.conns] };
 }
 
 export function parsePersistedConnections(

@@ -1,7 +1,8 @@
 "use client";
 
 import { isGitReadTimeout } from "@/lib/http";
-import { GitReadTimeout } from "./git-client-ui";
+import { GitReadNotice } from "./git-client-ui";
+import { InlineMessage } from "../../shared/InlineMessage";
 import { formatMediumDateTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useRef } from "react";
@@ -62,6 +63,16 @@ function loadMoreLabel(
   return t("gitClientWindow.history.retryLoadMore");
 }
 
+const InfoIcon = Icons.info;
+const BUSY_BTN = { opacity: 0.6, cursor: "default" } as const;
+
+/** A history answer that says the read itself failed, so it can be asked for again. */
+export function isFailedHistory(history: GitHistoryResponse | null): boolean {
+  return (
+    history?.available === false && (history.reason === "git-error" || isGitReadTimeout(history))
+  );
+}
+
 function historyPageNotice(
   error: HistoryPaneProps["loadMoreError"],
   t: OptionalWidgetTranslate,
@@ -73,6 +84,60 @@ function historyPageNotice(
       {t("gitClientWindow.history.loadMoreFailed")}
     </p>
   );
+}
+
+type HistoryRead = Pick<HistoryPaneProps, "history" | "loading" | "error" | "onRetry">;
+
+// What a failed read has to say: its message, or that it ran out of time.
+function historyReadProblem(
+  { history, error }: HistoryRead,
+  t: OptionalWidgetTranslate,
+): { readonly message?: string; readonly timedOut: boolean } | null {
+  // A failed read takes the list's place. A read that worked can still miss the commit asked for;
+  // that is said above the list, as a hint.
+  if (error !== null && history?.available !== true) return { message: error, timedOut: false };
+  if (history === null) return null;
+  if (isGitReadTimeout(history)) return { timedOut: true };
+  return isFailedHistory(history)
+    ? { message: t("gitClientWindow.history.loadFailed"), timedOut: false }
+    : null;
+}
+
+function historyReadFailure(read: HistoryRead, t: OptionalWidgetTranslate): ReactNode | null {
+  const problem = historyReadProblem(read, t);
+  if (problem === null) return null;
+  return (
+    <div style={{ padding: 14 }}>
+      <GitReadNotice read="gitHistory" {...problem} busy={read.loading} onRetry={read.onRetry} />
+    </div>
+  );
+}
+
+function emptyHistory(text: string): ReactNode {
+  return (
+    <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
+      <ActivityIcon size={20} />
+      <p style={SUBTLE_TEXT_STYLE}>{text}</p>
+    </div>
+  );
+}
+
+// What stands in the list's place while there is no commit to list.
+function historyPlaceholder(read: HistoryRead, t: OptionalWidgetTranslate): ReactNode | null {
+  const { history, loading } = read;
+  const failure = historyReadFailure(read, t);
+  if (failure !== null) return failure;
+  if (history === null) {
+    return loading ? (
+      <output className="rv-empty" style={LOADING_STATE_STYLE}>
+        {t("gitClientWindow.ui.loadingHistory")}
+      </output>
+    ) : (
+      emptyHistory(t("gitClientWindow.ui.historyAfterSelect"))
+    );
+  }
+  if (!history.available) return emptyHistory(t("gitClientWindow.ui.historyUnavailable"));
+  return history.entries.length === 0 ? emptyHistory(t("gitClientWindow.ui.noCommits")) : null;
 }
 
 export function HistoryPane({
@@ -113,48 +178,14 @@ export function HistoryPane({
     }
   };
 
-  if (error !== null) {
-    return (
-      <p className="rv-empty" role="alert" style={{ padding: 14 }}>
-        {error}
-      </p>
-    );
-  }
-  if (loading && history === null) {
-    return (
-      <output className="rv-empty" style={LOADING_STATE_STYLE}>
-        {t("gitClientWindow.ui.loadingHistory")}
-      </output>
-    );
-  }
-  if (history === null) {
-    return (
-      <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
-        <ActivityIcon size={20} />
-        <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.historyAfterSelect")}</p>
-      </div>
-    );
-  }
-  if (isGitReadTimeout(history)) return <GitReadTimeout onRetry={onRetry} />;
-  if (!history.available) {
-    return (
-      <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
-        <ActivityIcon size={20} />
-        <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.historyUnavailable")}</p>
-      </div>
-    );
-  }
-  if (entries.length === 0) {
-    return (
-      <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
-        <ActivityIcon size={20} />
-        <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.noCommits")}</p>
-      </div>
-    );
-  }
+  const placeholder = historyPlaceholder({ history, loading, error, onRetry }, t);
+  if (placeholder !== null || history === null) return placeholder;
 
   return (
     <>
+      {error === null ? null : (
+        <InlineMessage compact announce tone="hint" icon={<InfoIcon size={16} />} title={error} />
+      )}
       {/* The server reports when it capped the read. Without this the list silently claims to be the
           whole history — the same truncation the Changes and Diff panes already label. */}
       {history.truncated ? (
@@ -191,6 +222,7 @@ export function HistoryPane({
                   style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, flex: 1 }}
                 >
                   <span
+                    title={entry.subject}
                     style={{
                       fontSize: 13,
                       fontWeight: 500,
@@ -241,9 +273,10 @@ export function HistoryPane({
             {historyPageNotice(loadMoreError, t)}
             <button
               type="button"
-              style={{ ...SECONDARY_BTN, minWidth: 150 }}
-              disabled={loadingMore}
-              onClick={onLoadMore}
+              style={{ ...SECONDARY_BTN, minWidth: 150, ...(loadingMore ? BUSY_BTN : {}) }}
+              aria-disabled={loadingMore || undefined}
+              aria-busy={loadingMore || undefined}
+              onClick={loadingMore ? undefined : onLoadMore}
             >
               {loadMoreLabel(loadingMore, loadMoreError, t)}
             </button>
@@ -295,7 +328,7 @@ export function CommitDetailMeta({ entry }: { readonly entry: GitHistoryEntry })
         <dt>{t("gitClientWindow.ui.changedFilesCount")}</dt>
         <dd style={{ margin: 0, color: "var(--fg)" }}>{entry.changedFileCount}</dd>
         <dt>{t("gitClientWindow.ui.refs")}</dt>
-        <dd style={{ margin: 0, color: "var(--fg)" }}>
+        <dd style={{ margin: 0, color: "var(--fg)", overflowWrap: "anywhere" }}>
           {entry.refs.length === 0 ? t("gitClientWindow.ui.none") : entry.refs.join(", ")}
         </dd>
       </dl>

@@ -26,7 +26,8 @@ provisioning the pinned Yarn smoke. They never execute a workspace-supplied pack
 - Full Linux test and coverage lanes plus macOS/Windows build, installation, native and environment
   regression checks. The latter cover temporary paths, local dates, certificate roots and actual
   isolated runtime selection; a successful Linux suite alone does not prove those host behaviors.
-- Local gate image: Node `26.13.1-bookworm`; sandbox fallback: `node:26.13.1-slim`, retaining the
+- Local gate image: Node `26.13.1-bookworm`; local CI image (`docker/gates/ci-runner.Dockerfile`): the
+  official Node 26.13.1 archive, checked against that release's digest list; sandbox fallback: `node:26.13.1-slim`, retaining the
   existing no-network and workspace-containment controls.
 - Portable Windows x64, macOS arm64, macOS x64 and Linux x64 Node 26.13.1 archives: SHA-256
   identities sourced from official Node release checksums by the existing approvals updater.
@@ -34,6 +35,16 @@ provisioning the pinned Yarn smoke. They never execute a workspace-supplied pack
 Runtime diagnostics are body-free. The gate reports versions, workspace count and fixed policy
 errors, never environment values, paths, archive URLs or credentials. Existing runtime admission
 and launch evidence records the actual selected executable and policy through its redacted fields.
+
+### Windows native release builds
+
+Install the admitted MSVC and Windows SDK with `scripts/install-windows-runtime-toolchain.ps1`
+before staging Windows portable assets or closing the protected Windows generation. The launcher,
+its generation rebuild, the setup bootstrap and the runtime helpers use the same pinned compiler,
+linker and SDK. Run the script with PowerShell 7 as administrator. It refuses a machine that already
+has other Visual Studio Build Tools in the same channel; remove them first or use a clean machine.
+The launcher and setup also verify that `rc.exe` resolves inside the admitted SDK's
+x64 tools directory before compiling.
 
 ## Contributor migration
 
@@ -76,7 +87,7 @@ removed. The required package-coverage matrix collects the complete root test in
 Editor fast-path PRs use the same four jobs to run the complete suite without coverage
 instrumentation. Typecheck, UI builds and native optional install smokes remain in the
 required core and cross-platform jobs. Exact Node/npm verification remains in every setup
-lane, and verified-tree reuse requires every package and script shard to have succeeded.
+lane, and verified-tree reuse takes a package or script shard only when that shard succeeded.
 
 ## Pinned native helpers provisioned per checkout
 

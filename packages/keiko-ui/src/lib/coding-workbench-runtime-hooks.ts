@@ -37,7 +37,6 @@ import {
   createApprovalMutation,
   createFollowUpMutation,
   createLifecycleMutation,
-  createRecoveryAcknowledgementMutation,
   createResearchRevokeMutation,
   createRetryMutation,
   createInboxMutation,
@@ -48,6 +47,7 @@ import {
   runBoundTarget,
   type CodingWorkbenchFollowUpInputs,
   type CodingWorkbenchMutationCommand,
+  type CodingWorkbenchRevertTarget,
   type CodingWorkbenchRetryTarget,
 } from "./coding-workbench-runtime-mutations";
 import { requestGatewayModelCatalogRefresh } from "@/app/components/desktop/widgets/shared/gatewaySetupBus";
@@ -58,6 +58,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeStateAction,
 } from "./coding-workbench-live-state";
+import { waitForUnprotectedAnswer } from "./unprotected-choice";
 import { useWorkbenchSlot } from "./workbench-slot";
 
 type RuntimeDispatch = Dispatch<CodingWorkbenchRuntimeStateAction>;
@@ -80,7 +81,7 @@ export interface RuntimeResources {
   readonly refreshSource: SourceRefresh;
   readonly prepareCodexSetup: (method: CodingWorkbenchCodexAuthMethod) => Promise<void>;
   readonly refreshRuntime: () => Promise<void>;
-  readonly refreshRun: (quiet?: boolean) => Promise<void>;
+  readonly refreshRun: (quiet?: boolean, retiredAdmissionId?: string) => Promise<void>;
   /**
    * Reads the run in the background, as a quiet `refreshRun`, and resolves true only when the read
    * put the server's run state on screen: a failed or superseded read resolves false.
@@ -94,12 +95,13 @@ export interface RuntimeMutationActions {
   readonly start: (taskIntent: string, options: CodingWorkbenchStartOptions) => Promise<void>;
   /** Gives up a start that has no run yet; the server then creates none (#4271). */
   readonly cancelStart: () => void;
+  /** The person left the task: a start that needs their answer leaves with it. */
+  readonly leaveStart: () => void;
   readonly decideApproval: (decision: CodingWorkbenchRuntimeApprovalDecision) => Promise<void>;
   readonly stop: () => Promise<void>;
   readonly takeover: () => Promise<void>;
   /** Retries the run the target names, bound to it at the click (#4698 review). */
   readonly retry: (taskIntent: string, target: CodingWorkbenchRetryTarget) => Promise<void>;
-  readonly acknowledgeRecovery: () => Promise<void>;
   readonly pause: () => Promise<void>;
   readonly resume: (requestedMode: CodingWorkbenchMode) => Promise<void>;
   readonly submitFollowUp: (
@@ -107,7 +109,10 @@ export interface RuntimeMutationActions {
     inputs?: CodingWorkbenchFollowUpInputs,
   ) => Promise<void>;
   /** Undo the run's newest turn or restore an undo (B3, S04). */
-  readonly revert: (action: CodingWorkbenchRuntimeRevertAction) => Promise<void>;
+  readonly revert: (
+    action: CodingWorkbenchRuntimeRevertAction,
+    target: CodingWorkbenchRevertTarget,
+  ) => Promise<void>;
   /** Withdraw a message waiting for the running turn, or change a queued one to Send now (S07). */
   readonly inboxAction: (
     action: CodingWorkbenchRuntimeInboxAction,
@@ -118,7 +123,7 @@ export interface RuntimeMutationActions {
 
 interface RuntimeMutationQueueInput {
   readonly stateRef: RefObject<CodingWorkbenchRuntimeState>;
-  readonly refreshRun: () => Promise<void>;
+  readonly refreshRun: RuntimeResources["refreshRun"];
   readonly dispatch: RuntimeDispatch;
 }
 
@@ -184,18 +189,40 @@ function settleGatewayProfileRefresh(
   });
 }
 
-async function refreshManagedGatewaySource(
-  sequenceRef: RefObject<number>,
-  sequence: number,
-  dispatch: RuntimeDispatch,
-  scheduleReread: (sequence: number) => void,
+// A previous response may have put a pending proof in the picker. Polling alone reads
+// only the source. Refresh the catalog exactly once as that model settles, without a probe.
+function refreshProofCatalog(
+  awaitingProof: RefObject<string | null | undefined>,
+  modelId: string | null,
+  pending: boolean,
   catalogAlreadyCurrent: boolean,
-  model: { readonly id: string | null; readonly check: CodingWorkbenchModelCheck },
-  parentCorrelationId?: string,
-): Promise<void> {
+): "requested" | "skipped" {
+  const settled = !pending && awaitingProof.current === modelId;
+  awaitingProof.current = pending ? modelId : undefined;
+  if (catalogAlreadyCurrent && !settled) return "skipped";
+  requestGatewayModelCatalogRefresh({ afterProof: settled });
+  return "requested";
+}
+
+interface GatewaySourceRead {
+  readonly sequenceRef: RefObject<number>;
+  readonly sequence: number;
+  readonly dispatch: RuntimeDispatch;
+  readonly scheduleReread: (sequence: number) => void;
+  readonly catalogAlreadyCurrent: boolean;
+  readonly awaitingProof: RefObject<string | null | undefined>;
+  readonly model: { readonly id: string | null; readonly check: CodingWorkbenchModelCheck };
+  readonly parentCorrelationId: string | undefined;
+}
+
+async function refreshManagedGatewaySource(read: GatewaySourceRead): Promise<void> {
+  const { sequenceRef, sequence, dispatch, scheduleReread, model, parentCorrelationId } = read;
   const correlationId = newClientCorrelationId();
   const startedAt = performance.now();
   reportGatewayProfileRefresh(correlationId, parentCorrelationId);
+  // A pending catalog can overtake the explicit request. Arm the passive refresh before
+  // awaiting the gateway so that the first terminal answer can retire that pending entry.
+  if (model.check !== false) read.awaitingProof.current = model.id;
   dispatch({ kind: "profile-empty" });
   try {
     const profile = await fetchCodingWorkbenchSidecarGatewayProfile(
@@ -204,24 +231,25 @@ async function refreshManagedGatewaySource(
       model.check,
     );
     if (sequenceRef.current !== sequence) {
-      settleGatewayProfileRefresh(
-        correlationId,
-        parentCorrelationId,
-        startedAt,
-        "superseded",
-        "none",
-      );
+      const outcome = "superseded";
+      settleGatewayProfileRefresh(correlationId, parentCorrelationId, startedAt, outcome, "none");
       return;
     }
-    if (!catalogAlreadyCurrent) requestGatewayModelCatalogRefresh();
+    const pending = sourceVerificationPending(profile);
+    const catalogReread = refreshProofCatalog(
+      read.awaitingProof,
+      model.id,
+      pending,
+      read.catalogAlreadyCurrent,
+    );
     dispatch({ kind: "source-set", source: codingWorkbenchSourceFromManaged(profile) });
-    if (sourceVerificationPending(profile)) scheduleReread(sequence);
+    if (pending) scheduleReread(sequence);
     settleGatewayProfileRefresh(
       correlationId,
       parentCorrelationId,
       startedAt,
       profile.status === "available" ? "adopted" : "unavailable",
-      catalogAlreadyCurrent ? "skipped" : "requested",
+      catalogReread,
     );
   } catch (error) {
     settleGatewayProfileRefresh(
@@ -280,6 +308,7 @@ function useSourceRefresh(
   stateRef: RefObject<CodingWorkbenchRuntimeState>,
   dispatch: RuntimeDispatch,
 ): SourceRefresh {
+  const awaitingProof = useRef<string | null | undefined>(undefined);
   const refreshRef = useRef<SourceRefresh>(() => Promise.resolve());
   const scheduleReread = useVerificationReread(sequenceRef, refreshRef);
   refreshRef.current = useCallback(
@@ -293,15 +322,16 @@ function useSourceRefresh(
       dispatch({ kind: "resource-loading", resource: "source" });
       try {
         if (preference === "managed-gateway") {
-          await refreshManagedGatewaySource(
+          await refreshManagedGatewaySource({
             sequenceRef,
             sequence,
             dispatch,
             scheduleReread,
             catalogAlreadyCurrent,
-            { id: stateRef.current.selectedModelId, check: checkModel },
+            awaitingProof,
+            model: { id: stateRef.current.selectedModelId, check: checkModel },
             parentCorrelationId,
-          );
+          });
           return;
         }
         dispatch({ kind: "resource-loading", resource: "profile" });
@@ -370,12 +400,19 @@ function useRuntimeRefresh(
   dispatch: RuntimeDispatch,
 ): () => Promise<void> {
   const workbenchSlot = useWorkbenchSlot();
+  // The server has to hear once that the Workbench was opened: a read that failed did not tell it.
+  const openedRef = useRef(false);
   return useCallback(async (): Promise<void> => {
     const sequence = (sequenceRef.current += 1);
     const mode = stateRef.current.requestedMode;
     dispatch({ kind: "resource-loading", resource: "runtime" });
     try {
-      const readiness = await getCodingWorkbenchRuntimeReadiness(mode, workbenchSlot);
+      const readiness = await getCodingWorkbenchRuntimeReadiness(
+        mode,
+        workbenchSlot,
+        !openedRef.current,
+      );
+      openedRef.current = true;
       if (sequenceRef.current === sequence) dispatch({ kind: "runtime-set", readiness });
     } catch (error) {
       if (sequenceRef.current !== sequence) return;
@@ -390,6 +427,17 @@ function useRuntimeRefresh(
   }, [dispatch, sequenceRef, stateRef, workbenchSlot]);
 }
 
+function rememberRunRefresh(
+  slot: RefObject<Promise<boolean> | null>,
+  pending: Promise<boolean>,
+): Promise<boolean> {
+  slot.current = pending;
+  void pending.then(() => {
+    if (slot.current === pending) slot.current = null;
+  });
+  return pending;
+}
+
 // #3632: a call while a read is in flight may carry an event newer than that read saw, so it queues
 // one more read after it; further calls in the meantime join that one. Reads never overlap.
 function useRunRefresh(
@@ -397,13 +445,17 @@ function useRunRefresh(
   runRefresh: RefObject<Promise<boolean> | null>,
   stateRef: RefObject<CodingWorkbenchRuntimeState>,
   dispatch: RuntimeDispatch,
-): (quiet?: boolean) => Promise<boolean> {
+): (quiet?: boolean, retiredAdmissionId?: string) => Promise<boolean> {
   const workbenchSlot = useWorkbenchSlot();
   const followUp = useRef(false);
+  // A mutation can finish and synchronously read the run before React commits its final action.
+  // Never send that admission again, even if the request joined another in-flight read.
+  const retired = useRef<string | undefined>(undefined);
   // A read is quiet only while every caller that joined it asked for one.
   const quietRead = useRef(false);
   return useCallback(
-    (quiet = false): Promise<boolean> => {
+    (quiet = false, retiredAdmissionId?: string): Promise<boolean> => {
+      if (retiredAdmissionId !== undefined) retired.current = retiredAdmissionId;
       if (runRefresh.current !== null) {
         followUp.current = true;
         quietRead.current &&= quiet;
@@ -417,28 +469,43 @@ function useRunRefresh(
         do {
           followUp.current = false;
           runSequence.current += 1;
+          const pendingId = pendingCodingWorkbenchAdmission(stateRef.current.mutation);
+          const admissionRequestId = pendingId === retired.current ? undefined : pendingId;
           admitted =
             await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
               {
                 sequence: runSequence.current,
                 quiet: quietRead.current,
                 workbenchSlot,
-                admissionRequestId: pendingCodingWorkbenchAdmission(stateRef.current.mutation),
+                admissionRequestId,
               },
               runSequence,
               dispatch,
             );
+          if (admitted && admissionEndedDuringRead(admissionRequestId, stateRef.current))
+            followUp.current = true;
         } while (followUp.current);
         return admitted;
       })();
-      runRefresh.current = pending;
-      void pending.then(() => {
-        if (runRefresh.current === pending) runRefresh.current = null;
-      });
-      return pending;
+      return rememberRunRefresh(runRefresh, pending);
     },
     [dispatch, runRefresh, runSequence, stateRef, workbenchSlot],
   );
+}
+
+/**
+ * Whether the admission a status read was bound to ended before its answer came. The reducer drops
+ * such an answer, so nothing would end the "loading" the read began, and Start would stay withheld
+ * after every refused or cancelled Start (#4630): the caller reads the run once more, unbound.
+ */
+function admissionEndedDuringRead(
+  admissionRequestId: string | undefined,
+  state: CodingWorkbenchRuntimeState,
+): boolean {
+  if (admissionRequestId === undefined) return false;
+  if (pendingCodingWorkbenchAdmission(state.mutation) === admissionRequestId) return false;
+  reportCodingWorkbenchInteraction({ interaction: "run-read-superseded" }, admissionRequestId);
+  return true;
 }
 
 // A quiet read is the background re-read when the person returns to the window: its failure is
@@ -500,8 +567,8 @@ export function useCodingWorkbenchRuntimeResources(
   const refreshRuntime = useRuntimeRefresh(sequences.runtime, stateRef, dispatch);
   const readRunState = useRunRefresh(sequences.run, sequences.runRefresh, stateRef, dispatch);
   const refreshRun = useCallback(
-    async (quiet = false): Promise<void> => {
-      await readRunState(quiet);
+    async (quiet = false, retiredAdmissionId?: string): Promise<void> => {
+      await readRunState(quiet, retiredAdmissionId);
     },
     [readRunState],
   );
@@ -540,6 +607,10 @@ interface PendingMutation {
   readonly controller: AbortController;
   requestId?: string;
   predecessorId?: string;
+  /** The person left the task this start belongs to. */
+  left?: true;
+  /** The start waits for the person's answer about the Windows sandbox. */
+  asking?: true;
 }
 
 function wasPreempted(signal: AbortSignal): boolean {
@@ -572,17 +643,19 @@ function untilPreempted(work: Promise<void>, signal: AbortSignal): Promise<void>
   return Promise.race([work, preempted]);
 }
 
+/** Whether the answer itself was installed; otherwise the run was read again instead. */
 async function applyMutationResult(
   { stateRef, refreshRun, dispatch }: RuntimeMutationQueueInput,
   command: CodingWorkbenchMutationCommand,
   snapshot: CodingWorkbenchRuntimeSnapshot,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   if (mutationResultMatchesCurrentTruth(command, stateRef.current.run.value, snapshot)) {
     dispatch({ kind: "run-set", snapshot });
-    return;
+    return true;
   }
   await untilPreempted(refreshRun(), signal);
+  return false;
 }
 
 async function failMutation(
@@ -603,7 +676,7 @@ async function failMutation(
   // A request that hit its deadline has an unknown outcome, and a start whose run already exists
   // keeps going on the server: only a re-read shows it (#4271).
   if (isServerConflict(error) || failure.code === RUNTIME_REQUEST_TIMEOUT_CODE)
-    await untilPreempted(refreshRun(), signal);
+    await untilPreempted(refreshRun(false, requestId), signal);
 }
 
 // A control that hit its own deadline is already recorded by the API layer with its call kind and
@@ -649,6 +722,78 @@ function refuseStartWithoutTask(
   throw refusal;
 }
 
+/**
+ * Sends the request. A start the server holds back for the person's word on working without the
+ * Windows sandbox stays pending while the Workbench asks, and is sent again after a yes. A no
+ * resolves without a run, and so does a start whose task the person has left: a yes given in
+ * another task must not send its prompt. Every further round needs another answer, so this never
+ * spins.
+ */
+async function runOncePersonAllows(
+  { dispatch }: RuntimeMutationQueueInput,
+  entry: PendingMutation,
+  { requestId, run }: CodingWorkbenchMutationCommand,
+): Promise<CodingWorkbenchRuntimeSnapshot | undefined> {
+  const { signal } = entry.controller;
+  for (;;) {
+    try {
+      return await run(signal);
+    } catch (error) {
+      const { unprotectedReason } = codingWorkbenchRuntimeApiError(error);
+      if (unprotectedReason === undefined || wasPreempted(signal)) throw error;
+      if (entry.left === true) return undefined;
+      entry.asking = true;
+      dispatch({ kind: "mutation-unprotected", requestId, reason: unprotectedReason });
+      const decision = await waitForUnprotectedAnswer(requestId, signal);
+      delete entry.asking;
+      if (decision === "decline") return undefined;
+      dispatch({ kind: "mutation-unprotected", requestId });
+    }
+  }
+}
+
+// The person chose not to start. That is a start given up, not a failure: the draft stays. The
+// server asks before it creates a run; only where the launch itself met the blocked helper does an
+// ended run exist, so the window reads what is there.
+function endDeclinedStart(
+  { dispatch, refreshRun }: RuntimeMutationQueueInput,
+  entry: PendingMutation,
+): void {
+  reportCodingWorkbenchInteraction(
+    { interaction: "start-cancelled" },
+    entry.requestId,
+    entry.predecessorId,
+  );
+  dispatch({ kind: "mutation-cancelled" });
+  void refreshRun(true);
+}
+
+async function acknowledgeMutation(
+  context: RuntimeMutationQueueInput,
+  { kind, controller: { signal } }: PendingMutation,
+  command: CodingWorkbenchMutationCommand,
+  snapshot: CodingWorkbenchRuntimeSnapshot,
+): Promise<void> {
+  const installed = await applyMutationResult(context, command, snapshot, signal);
+  if (wasPreempted(signal)) return;
+  refuseStartWithoutTask(kind, snapshot);
+  // The run the response acknowledged, whichever run the re-read above went on to show.
+  context.dispatch({
+    kind: "mutation-complete",
+    ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
+  });
+  // A read during a Retry carries only its wait, never the successor, so the run the Retry
+  // started is read once the Retry is over (#4630). Until then the old run offers no Start.
+  if (kind === "retry" && !installed)
+    await untilPreempted(context.refreshRun(false, command.requestId), signal);
+}
+
+function bindAttempt(entry: PendingMutation, command: CodingWorkbenchMutationCommand): void {
+  entry.requestId = command.requestId;
+  if (entry.kind === "retry" && command.expected !== undefined)
+    entry.predecessorId = command.expected.runId;
+}
+
 async function runMutation(
   context: RuntimeMutationQueueInput,
   entry: PendingMutation,
@@ -663,20 +808,14 @@ async function runMutation(
   // The attempt a late failure is bound to, so it never lands on whatever the window shows later.
   try {
     const command = prepare(context.stateRef.current);
-    entry.requestId = command.requestId;
-    if (kind === "retry" && command.expected !== undefined)
-      entry.predecessorId = command.expected.runId;
+    bindAttempt(entry, command);
     context.dispatch({ kind: "mutation-start", mutation: kind, requestId: command.requestId });
-    const snapshot = await command.run(signal);
-    if (wasPreempted(signal)) return;
-    await applyMutationResult(context, command, snapshot, signal);
-    if (wasPreempted(signal)) return;
-    refuseStartWithoutTask(kind, snapshot);
-    // The run the response acknowledged, whichever run the re-read above went on to show.
-    context.dispatch({
-      kind: "mutation-complete",
-      ...(snapshot.runId === undefined ? {} : { acknowledgedRunId: snapshot.runId }),
-    });
+    const snapshot = await runOncePersonAllows(context, entry, command);
+    if (snapshot === undefined) {
+      endDeclinedStart(context, entry);
+      return;
+    }
+    if (!wasPreempted(signal)) await acknowledgeMutation(context, entry, command, snapshot);
   } catch (error) {
     reportMutationFailure(error, signal);
     await failMutation(context, error, signal, entry.requestId);
@@ -692,6 +831,7 @@ type EnqueueMutation = (
 interface RuntimeMutationQueue {
   readonly enqueueMutation: EnqueueMutation;
   readonly cancelStart: () => void;
+  readonly leaveStart: () => void;
 }
 
 /**
@@ -728,7 +868,7 @@ function cancelPendingStart(
   const predecessorId = runBoundTarget(stateRef.current)?.runId;
   if (!abortPendingAdmissions(pending)) return;
   dispatch({ kind: "mutation-cancelled" });
-  void refreshRun();
+  void refreshRun(false, pendingCodingWorkbenchAdmission(stateRef.current.mutation));
   const reread = (): void => {
     const current = runBoundTarget(stateRef.current);
     if (current === null || current.runId === predecessorId) void refreshRun();
@@ -771,6 +911,13 @@ function useRuntimeMutationQueue(input: RuntimeMutationQueueInput): RuntimeMutat
   const cancelStart = useCallback((): void => {
     cancelPendingStart({ stateRef, refreshRun, dispatch }, pending, schedule);
   }, [dispatch, pending, refreshRun, schedule, stateRef]);
+  // The person leaves the task: a start the server holds for their answer was never admitted and is
+  // given up; one still on its way is given up when the server asks, and goes on when it does not.
+  const leaveStart = useCallback((): void => {
+    const entries = [...pending];
+    for (const entry of entries) entry.left = true;
+    if (entries.some((entry) => entry.asking === true)) cancelStart();
+  }, [cancelStart, pending]);
   const enqueueMutation = useCallback<EnqueueMutation>(
     (kind, prepare, preempting = false): Promise<void> => {
       const entry: PendingMutation = { kind, controller: new AbortController() };
@@ -789,13 +936,13 @@ function useRuntimeMutationQueue(input: RuntimeMutationQueueInput): RuntimeMutat
     },
     [dispatch, pending, refreshRun, stateRef],
   );
-  return { enqueueMutation, cancelStart };
+  return { enqueueMutation, cancelStart, leaveStart };
 }
 
 export function useCodingWorkbenchRuntimeMutations(
   input: RuntimeMutationQueueInput,
 ): RuntimeMutationActions {
-  const { enqueueMutation, cancelStart } = useRuntimeMutationQueue(input);
+  const { enqueueMutation, cancelStart, leaveStart } = useRuntimeMutationQueue(input);
   const workbenchSlot = useWorkbenchSlot();
   const start = useCallback(
     (taskIntent: string, options: CodingWorkbenchStartOptions): Promise<void> =>
@@ -830,11 +977,6 @@ export function useCodingWorkbenchRuntimeMutations(
     (): Promise<void> => runBoundMutation("takeover"),
     [runBoundMutation],
   );
-  const acknowledgeRecovery = useCallback(
-    (): Promise<void> =>
-      enqueueMutation("recovery-ack", (current) => createRecoveryAcknowledgementMutation(current)),
-    [enqueueMutation],
-  );
   const pause = useCallback(
     (): Promise<void> =>
       enqueueMutation("pause", (current) => createLifecycleMutation("pause", current)),
@@ -855,8 +997,11 @@ export function useCodingWorkbenchRuntimeMutations(
     [enqueueMutation],
   );
   const revert = useCallback(
-    (action: CodingWorkbenchRuntimeRevertAction): Promise<void> =>
-      enqueueMutation("revert", (current) => createRevertMutation(action, current)),
+    (
+      action: CodingWorkbenchRuntimeRevertAction,
+      target: CodingWorkbenchRevertTarget,
+    ): Promise<void> =>
+      enqueueMutation("revert", (current) => createRevertMutation(action, current, target)),
     [enqueueMutation],
   );
   const inboxAction = useCallback(
@@ -872,11 +1017,11 @@ export function useCodingWorkbenchRuntimeMutations(
   return {
     start,
     cancelStart,
+    leaveStart,
     decideApproval,
     stop,
     takeover,
     retry,
-    acknowledgeRecovery,
     pause,
     resume,
     submitFollowUp,

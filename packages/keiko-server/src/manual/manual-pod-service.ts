@@ -28,8 +28,9 @@ import {
 } from "@oscharko-dev/keiko-local-knowledge";
 import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
 import { createEmbeddingAdapter, openStoreForDeps } from "../local-knowledge-grounded-qa.js";
-import { latestRunningJobId } from "../local-knowledge-handlers.js";
+import { latestRunningJobId, searchModelReader } from "../local-knowledge-handlers.js";
 import { currentGatewayEgressConfig, type UiHandlerDeps } from "../deps.js";
+import { currentGatewayConfig } from "../redaction-secrets.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   emitServerDiagnostic,
@@ -173,6 +174,7 @@ interface DomainEnv {
   readonly store: ReturnType<typeof openStoreForDeps>["store"];
   readonly close: () => void;
   readonly embeddingAdapter: OpenAIEmbeddingAdapter;
+  readonly searchModel?: ReturnType<typeof searchModelReader>;
 }
 
 // The resolved refresh outcome: the progress projection plus its domain-derived terminal state.
@@ -325,17 +327,20 @@ function refreshRun(
   ctx: ManualPodJobContext,
   request: HtmlManualPodRefreshRequest,
   controller: AbortController,
+  jobId: string,
 ): ManualPodJobRunner {
   return (onCrawlEvent): Promise<ManualPodRunOutcome> =>
     refreshHtmlManualPod({
       store: ctx.env.store,
       parserRegistry: createDefaultParserRegistry(),
       embeddingAdapter: ctx.env.embeddingAdapter,
+      searchModel: ctx.env.searchModel,
       fetcher: ctx.fetcher,
       capsuleId: request.capsuleId as KnowledgeCapsuleId,
       sourceId: request.sourceId as KnowledgeSourceId,
       signal: controller.signal,
       logSink: processServerLogSink(),
+      correlationId: jobId,
       onCrawlEvent,
     })
       .then((result) => ({
@@ -373,8 +378,8 @@ export function startManualPodRefresh(
   if (ctx === undefined) return { ok: false, reason: "no-embedding-model" };
   // LK-003 (Epic #189): refuse to start a second concurrent indexer for this capsule — the
   // orchestrator persists running jobs under the same capsule_id whether the run started from
-  // the manual path or the general reindex/repair path, so a duplicate refresh would race the
-  // in-flight one and corrupt the fingerprint baseline (last-writer-wins, no version check). The
+  // the manual path or the general reindex/repair path. A refresh that is still crawling has no
+  // job row yet and is accepted here; it then waits its turn inside `refreshHtmlManualPod`. The
   // query is wrapped so a thrown error still closes the store instead of leaking the handle.
   let runningJobId: string | undefined;
   try {
@@ -397,6 +402,7 @@ export function startManualPodRefresh(
         overrides.context ?? productionManualPodJobContext(deps, ctx, base.jobId),
         request,
         controller,
+        base.jobId,
       ),
     deps.diagnostics,
   );
@@ -413,6 +419,7 @@ function openManualEnv(deps: UiHandlerDeps): DomainEnv | undefined {
       store.close();
     },
     embeddingAdapter,
+    searchModel: searchModelReader(() => currentGatewayConfig(deps), store.store),
   };
 }
 

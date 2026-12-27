@@ -59,6 +59,10 @@ import type {
 import { deriveImpact, type ImpactOrigin } from "../../../../relationships/impact";
 import { RelationshipEdgeBadge } from "./RelationshipEdgeBadge";
 import { RelationshipImpactCard } from "./RelationshipImpactCard";
+import styles from "./RelationshipValues.module.css";
+
+const ROW = `rb-row ${styles.cmpRow}`;
+const VALUE = `rb-row-v mono ${styles.cmpValue}`;
 
 // ─── Authority disclaimer constant (inspector-spec.md §6) ─────────────────────
 // Verbatim string — never interpolated, never translated (Wave 3 non-goal).
@@ -99,7 +103,7 @@ function SkeletonBlock({ lines = 3 }: { readonly lines?: number }): ReactNode {
   return (
     <div className="rb-rows" aria-hidden="true">
       {Array.from({ length: lines }, (_, i) => (
-        <div key={i} className="rb-row">
+        <div key={i} className={ROW}>
           <span
             className="rb-row-k"
             style={{
@@ -156,13 +160,13 @@ function TypeSection({ rel }: { readonly rel: ApiRelationship }): ReactNode {
         <span className="insp-title">{displayName}</span>
       </div>
       <div className="rb-rows">
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.semantics")}</span>
           <span className="rb-row-v">{def.semantics}</span>
         </div>
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.cardinality")}</span>
-          <span className="rb-row-v mono">{def.cardinality}</span>
+          <span className={VALUE}>{def.cardinality}</span>
         </div>
       </div>
     </>
@@ -188,17 +192,14 @@ function EndpointSection({
     <>
       <SectionLabel>{label}</SectionLabel>
       <div className="rb-rows">
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.kind")}</span>
-          <span className="rb-row-v mono">{kind}</span>
+          <span className={VALUE}>{kind}</span>
         </div>
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.reference")}</span>
           {/* id is already server-redacted; no Reveal affordance per inspector-spec.md §2 */}
-          <span
-            className="rb-row-v mono"
-            aria-label={tUi("relationshipPanel.ui.referenceId", { id })}
-          >
+          <span className={VALUE} aria-label={tUi("relationshipPanel.ui.referenceId", { id })}>
             {id}
           </span>
         </div>
@@ -221,7 +222,7 @@ function LifecycleSection({
     <>
       <SectionLabel>{tUi("relationshipPanel.ui.lifecycleStatus")}</SectionLabel>
       <div className="rb-rows">
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.state")}</span>
           <span className="rb-row-v">
             <span
@@ -233,7 +234,7 @@ function LifecycleSection({
             </span>
           </span>
         </div>
-        <div className="rb-row">
+        <div className={ROW}>
           {/* visually-hidden description for screen-readers */}
           <span id={descId} className="rb-row-v" style={{ color: "var(--fg-muted)", fontSize: 12 }}>
             {LIFECYCLE_DESCRIPTIONS[lifecycle]}
@@ -290,7 +291,7 @@ function ActivitySection({
     <>
       <SectionLabel>{tUi("relationshipPanel.ui.activity")}</SectionLabel>
       <div className="rb-rows">
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.currentState")}</span>
           <span className="rb-row-v">
             {/* role="status" aria-live="polite" per activity-visualization.md §"Per-state ARIA wiring" */}
@@ -307,7 +308,7 @@ function ActivitySection({
         {evicted === true && (
           // Distinguishable from a normal activity state (KEIKO-0665): the badge above is only
           // the lifecycle-derived fallback, not a live SSE report.
-          <div className="rb-row">
+          <div className={ROW}>
             <span className="rb-row-k">{trackingLabel}</span>
             {/* Sonar S6819: use <output> so screen readers get live-region semantics without an
                 ARIA role override. output is a valid child of a block-level row and defaults to
@@ -319,7 +320,7 @@ function ActivitySection({
         )}
         {visibleTransitions.length > 0 && (
           <div
-            className="rb-row"
+            className={ROW}
             style={{ flexDirection: "column", gap: "var(--space-2)", alignItems: "flex-start" }}
           >
             <span className="rb-row-k" style={{ marginBottom: 4 }}>
@@ -361,7 +362,7 @@ function AuthoritySection(): ReactNode {
     <>
       <SectionLabel>{tUi("relationshipPanel.ui.authorityStatus")}</SectionLabel>
       <div className="rb-rows">
-        <div className="rb-row" data-testid="authority-disclaimer">
+        <div className={ROW} data-testid="authority-disclaimer">
           {/* Verbatim string per inspector-spec.md §6 */}
           <span className="rb-row-v" style={{ color: "var(--fg-muted)", fontStyle: "italic" }}>
             {RELATIONSHIP_AUTHORITY_DISCLAIMER}
@@ -412,7 +413,7 @@ function AuditSection({
       )}
       {!loading && error === null && auditRows.length === 0 && (
         <div className="rb-rows">
-          <div className="rb-row">
+          <div className={ROW}>
             <span className="rb-row-v" style={{ color: "var(--fg-muted)" }}>
               {tUi("relationshipPanel.ui.noAuditEventsForThis")}
             </span>
@@ -423,11 +424,11 @@ function AuditSection({
         <div className="rb-rows">
           {auditRows.map((row) => (
             <div
-              className="rb-row"
+              className={ROW}
               key={`${row.from}-${row.to}-${String(row.occurredAt)}`}
               style={{ flexDirection: "column", alignItems: "flex-start", gap: "var(--space-1)" }}
             >
-              <span className="rb-row-k mono" style={{ fontSize: 11 }}>
+              <span className={`rb-row-k mono ${styles.cmpValue}`} style={{ fontSize: 11 }}>
                 {row.from} → {row.to}
               </span>
               <time
@@ -439,7 +440,7 @@ function AuditSection({
             </div>
           ))}
           {hasMore && (
-            <div className="rb-row">
+            <div className={ROW}>
               <button
                 type="button"
                 className="rb-row-v"
@@ -496,10 +497,10 @@ function EvidenceSection({ rel }: { readonly rel: ApiRelationship }): ReactNode 
       ) : (
         <div className="rb-rows">
           {refs.map((runId) => (
-            <div className="rb-row" key={runId}>
+            <div className={ROW} key={runId}>
               <span className="rb-row-k">{tUi("relationshipPanel.ui.evidenceRun")}</span>
               <span
-                className="rb-row-v mono"
+                className={VALUE}
                 aria-label={tUi("relationshipPanel.ui.evidenceRunReference", { runId })}
                 title={runId}
               >
@@ -555,15 +556,15 @@ function ImpactSection({
     <>
       <SectionLabel>{tUi("relationshipPanel.ui.impactSummary")}</SectionLabel>
       <div className="rb-rows">
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.forwardDependencies")}</span>
-          <span className="rb-row-v mono">{dependencyFigure(forwardCount, failed, t)}</span>
+          <span className={VALUE}>{dependencyFigure(forwardCount, failed, t)}</span>
         </div>
-        <div className="rb-row">
+        <div className={ROW}>
           <span className="rb-row-k">{tUi("relationshipPanel.ui.reverseDependencies")}</span>
-          <span className="rb-row-v mono">{dependencyFigure(reverseCount, failed, t)}</span>
+          <span className={VALUE}>{dependencyFigure(reverseCount, failed, t)}</span>
         </div>
-        <div className="rb-row">
+        <div className={ROW}>
           {/* arun-btn reuses globals.css:1972 */}
           <button
             type="button"

@@ -133,7 +133,7 @@ export function encryptedOoxmlRefusal(
   return emptyResult(capability, input.documentId, options, [
     diagnostic(
       "ENCRYPTED_DOCUMENT",
-      `${format} is password-protected; remove the password and reindex`,
+      `${format} is protected or in an old Office format; save an unprotected current copy and reindex`,
       input.documentId,
       "error",
     ),

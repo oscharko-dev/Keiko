@@ -1,13 +1,14 @@
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DescendantSweep } from "@oscharko-dev/keiko-sandbox";
+import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { CommandDescendantsUnprovenError } from "./darwin-step-custody.js";
 import { CommandDeniedError } from "./errors.js";
-import { nodeSpawnFn, runCommand, type RunCommandDeps } from "./exec.js";
+import { nodeSpawnFn, runCommand, type RunCommandDeps, workspaceFsOf } from "./exec.js";
 import { makeFakeChild, makeWorkspace, recordingSpawn, type FakeChild } from "./_support.js";
 import { DEFAULT_COMMAND_RULES, DEFAULT_SANDBOX_POLICY, type CommandRule } from "./types.js";
 
@@ -121,6 +122,62 @@ function input(): Parameters<typeof runCommand>[0] {
 }
 
 describe("macOS execution-root step custody (#4878)", () => {
+  it("keeps the original step confined without Git when every system candidate is untrusted", async () => {
+    mkdirSync(join(root, ".git"));
+    const attest = vi.spyOn(sandbox, "attestDarwinGitExecutable").mockImplementation(() => {
+      throw new Error("runtime-gateway-git-untrusted");
+    });
+    try {
+      const spawn = recordingSpawn(custodyChild(scriptedMember(["empty"]).channel));
+      const swept: DescendantSweep[] = [];
+      const pending = runCommand(input(), {
+        ...nativeDeps(spawn.fn, swept),
+        processEnv: { PATH: "/caller/bin:/usr/bin:/bin" },
+      });
+      spawn.child.emit("spawn");
+      spawn.child.emit("exit", 0, null);
+      spawn.child.emit("close", 0, null);
+      const result = await pending;
+      expect(attest.mock.calls.map(([path]) => path)).toEqual([
+        "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+      ]);
+      const call = spawn.calls()[0];
+      expect(call?.args[1]).not.toContain("/usr/bin/git");
+      expect(call?.options.env.PATH).toBe("/caller/bin:/usr/bin:/bin");
+      expect(result.attestation?.backend).toBe("seatbelt");
+      expect(swept.map((sweep) => sweep.outcome)).toEqual(["clean"]);
+      expect(swept[0]).toMatchObject({ gitAdmission: "attestation-failed" });
+      expect(JSON.stringify(swept)).not.toContain("runtime-gateway-git-untrusted");
+    } finally {
+      attest.mockRestore();
+    }
+  });
+
+  it("reports an unreadable Git directory without exposing its path or altering the step", async () => {
+    const spawn = recordingSpawn(custodyChild(scriptedMember(["empty"]).channel));
+    const swept: DescendantSweep[] = [];
+    const deps = nativeDeps(spawn.fn, swept);
+    const fs = workspaceFsOf(deps);
+    const pending = runCommand(input(), {
+      ...deps,
+      fs: {
+        ...fs,
+        stat(path) {
+          if (basename(path) === ".git") throw Object.assign(new Error(path), { code: "EPERM" });
+          return fs.stat(path);
+        },
+      },
+    });
+    spawn.child.emit("spawn");
+    spawn.child.emit("exit", 0, null);
+    spawn.child.emit("close", 0, null);
+    expect((await pending).exitCode).toBe(0);
+    expect(swept[0]).toMatchObject({ outcome: "clean", gitAdmission: "lookup-failed" });
+    expect(JSON.stringify(swept)).not.toContain(".git");
+    expect(spawn.calls()[0]?.args[1]).not.toContain("/usr/bin/git");
+  });
+
   it("runs the step under Seatbelt beside its member and settles once the end is proven", async () => {
     const member = scriptedMember(["empty"]);
     const spawn = recordingSpawn(custodyChild(member.channel));
@@ -143,6 +200,7 @@ describe("macOS execution-root step custody (#4878)", () => {
       platform: "darwin",
     });
     expect(swept.map((sweep) => sweep.outcome)).toEqual(["clean"]);
+    expect(swept[0]).toMatchObject({ gitAdmission: "no-checkout" });
     // The proof closed the member.
     expect(member.asked).toEqual(["check", "exit"]);
   });
@@ -280,6 +338,44 @@ describe.runIf(process.platform === "darwin")(
       );
       twin.kill();
       expect(existsSync(marker) ? readFileSync(marker, "utf8") : "absent").toBe("absent");
+    });
+
+    it("lets a confined repository step read its index through system Git and forbids index writes", async () => {
+      const cwd = realpathSync(root);
+      const git = sandbox.resolveDarwinGitExecutable().path;
+      const env = {
+        HOME: cwd,
+        PATH: "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      };
+      execFileSync(git, ["init", "-q"], { cwd, env });
+      execFileSync(git, ["add", "package.json"], { cwd, env });
+      const index = readFileSync(join(cwd, ".git", "index"));
+      const swept: DescendantSweep[] = [];
+      const script = [
+        'const {execFileSync, spawnSync}=require("node:child_process")',
+        'const out=execFileSync("git", ["ls-files", "--cached"], {encoding:"utf8"})',
+        'if (spawnSync("git", ["update-index", "--force-remove", "package.json"]).status === 0) process.exit(1)',
+        "process.stdout.write(out.trim())",
+      ].join(";");
+      const result = await runCommand(
+        { ...input(), args: ["-e", script] },
+        {
+          ...realNativeDeps(swept),
+          processEnv: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+        },
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe("package.json");
+      expect(result.attestation).toMatchObject({
+        backend: "seatbelt",
+        networkEnforced: true,
+        filesystemEnforced: true,
+      });
+      expect(readFileSync(join(cwd, ".git", "index"))).toEqual(index);
+      expect(swept.map((sweep) => sweep.outcome)).toEqual(["clean"]);
+      expect(swept[0]?.gitAdmission).toMatch(/^(?:fallback-)?attested$/u);
     });
 
     it("settles a step that started nothing as cleanly ended", async () => {
