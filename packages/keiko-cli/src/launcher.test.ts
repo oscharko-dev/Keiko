@@ -119,6 +119,11 @@ function makeHarness(platform: NodeJS.Platform = "linux", exe = "/usr/local/bin/
   };
 }
 
+function recordingDeps(deps: LauncherCliDeps, events: SecurityLogEvent[]): LauncherCliDeps {
+  const sink = { write: (event: SecurityLogEvent): void => void events.push(event) };
+  return { ...deps, securityLogSinkFactory: (): typeof sink => sink };
+}
+
 describe("runLauncherCli — help and unknown subcommand", () => {
   it("prints USAGE and returns 0 on no args", () => {
     const c = makeIo();
@@ -265,12 +270,7 @@ describe("runLauncherCli install — happy paths", () => {
         configurable: true,
       });
       try {
-        const deps = {
-          ...h.deps,
-          securityLogSinkFactory: () => ({
-            write: (event: SecurityLogEvent) => void events.push(event),
-          }),
-        };
+        const deps = recordingDeps(h.deps, events);
         expect(await runLauncherCli(["install"], c.io, {}, deps)).toBe(0);
       } finally {
         Object.defineProperty(process, "execPath", { value: node, configurable: true });
@@ -288,12 +288,7 @@ describe("runLauncherCli install — happy paths", () => {
     const h = makeHarness();
     const c = makeIo();
     const events: SecurityLogEvent[] = [];
-    const deps = {
-      ...h.deps,
-      securityLogSinkFactory: () => ({
-        write: (event: SecurityLogEvent) => void events.push(event),
-      }),
-    };
+    const deps = recordingDeps(h.deps, events);
 
     await runLauncherCli(["install", flag, "--dry-run"], c.io, {}, deps);
 
