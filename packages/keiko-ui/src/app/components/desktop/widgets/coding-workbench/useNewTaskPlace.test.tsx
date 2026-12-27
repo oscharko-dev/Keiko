@@ -202,8 +202,11 @@ describe("a new task whose worktree is not bound (N153)", () => {
     await act(() => local.result.current.session.newTask());
 
     expect(windowCfg.newPlace).toBeUndefined();
-    expect(report.mock.calls.map(([note]) => note)).toContain(
-      "[keiko] coding task held workspace ended",
+    const line = (wanted: string): string | undefined =>
+      report.mock.calls.find(([note]) => note === wanted)?.[1]?.correlationId;
+    expect(line("[keiko] coding task held workspace ended")).toBeDefined();
+    expect(line("[keiko] coding task held workspace ended")).toBe(
+      line("[keiko] coding task new workspace not ready"),
     );
   });
 
@@ -213,8 +216,12 @@ describe("a new task whose worktree is not bound (N153)", () => {
     server.next = "locked";
     await act(() => hook.result.current.session.newTask());
 
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
     await act(() => hook.result.current.workspace.switchTo("ws-c"));
 
+    expect(report.mock.calls.map(([note]) => note)).toContain(
+      "[keiko] coding task held workspace ended",
+    );
     expect(hook.result.current.session.newPlace).toBeUndefined();
     expect(windowCfg.newPlace).toBeUndefined();
     await act(() => hook.result.current.workspace.switchTo("ws-a"));

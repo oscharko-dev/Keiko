@@ -372,6 +372,11 @@ describe("workspace-persistence", () => {
       request: { ...held.request, taskId: "coding-19711960-5630-4842-ae64-85824ef5b354" },
     };
     expect(kept(JSON.stringify(digits))).toBe(JSON.stringify(digits));
+    // New task from the Local checkout or a folder: their workspace ids carry a prefix.
+    for (const prefix of ["local:", "folder:"]) {
+      const inPlace = JSON.stringify({ ...held, previous: `${prefix}${"0a".repeat(32)}` });
+      expect(kept(inPlace)).toBe(inPlace);
+    }
     expect(kept(JSON.stringify({ ...held, extra: true }))).toBe(JSON.stringify(held));
     const quiet = vi.spyOn(diagnostics, "reportClientDiagnostic");
     expect(kept(undefined)).toBeUndefined();
