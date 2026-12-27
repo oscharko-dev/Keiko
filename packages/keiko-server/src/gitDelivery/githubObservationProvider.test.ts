@@ -71,7 +71,7 @@ function fixture(
         isCurrent: () => true,
       },
     },
-    { workspace: contentFreeWorkspaceFor("/workspace"), current },
+    { repositoryDigest: undefined, workspace: contentFreeWorkspaceFor("/workspace"), current },
   );
   return { observe, request, log };
 }
@@ -266,12 +266,16 @@ it("records a missing native remote as a refused observation", async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-function nativeCiResponse(conclusion: "success" | "failure", path: string): GitHubHttpReadResult {
+function nativeCiResponse(
+  conclusion: "success" | "failure",
+  path: string,
+  webUrl = "https://github.com",
+): GitHubHttpReadResult {
   const paths: Readonly<Record<string, unknown>> = {
     "/pulls/2": {
       number: 2,
       node_id: "PR_2",
-      html_url: `https://github.com/${WORKSPACE_SLUG}/pull/2`,
+      html_url: `${webUrl}/${WORKSPACE_SLUG}/pull/2`,
       state: "open",
       draft: false,
       mergeable: true,
@@ -338,6 +342,58 @@ it.each([
     expect(JSON.stringify(facts)).not.toContain("Synthetic text");
   },
 );
+
+it.each([
+  ["the bound server", WEB_URL, "observed"],
+  ["github.com", "https://github.com", "unavailable"],
+  ["a server that looks alike", `${WEB_URL}.attacker.test`, "unavailable"],
+])(
+  "reads a pull request of a connected server only when it names %s",
+  async (_case, named, status) => {
+    const { observe, request, log } = fixture();
+    request.mockImplementation((_connection, operation) => {
+      if (operation.kind !== "rest") throw new Error("Expected a GitHub REST read");
+      return Promise.resolve(nativeCiResponse("success", operation.path, named));
+    });
+    const reader = createGitHubCiReader({ observe, stillAuthorized: () => true });
+    const facts = await reader.readFacts({
+      ownerAndRepo: WORKSPACE_SLUG,
+      prExternalId: "2",
+      baseBranchName: "main",
+      headSha: HEAD,
+    });
+    expect(facts.status).toBe(status);
+    const refusals = log.withOp("github.observation.refused");
+    expect(refusals.map((event) => event.extra?.reason)).toEqual(
+      status === "observed" ? [] : ["repository-identity-mismatch"],
+    );
+    expect(JSON.stringify(refusals)).not.toContain("attacker");
+  },
+);
+
+it.each([
+  ["the bound server", WEB_URL, 0],
+  ["github.com", "https://github.com", 1],
+])("reads the delivery journey only from %s", async (_case, named, exitCode) => {
+  const { observe, request, log } = fixture();
+  const url = `${named}/${WORKSPACE_SLUG}/pull/2`;
+  const pullRequest = { url, number: 2, repository: { nameWithOwner: WORKSPACE_SLUG } };
+  request.mockResolvedValue(
+    response({ data: { repository: { databaseId: WORKSPACE_REPO.id, pullRequest } } }),
+  );
+  const journey = {
+    kind: "journey",
+    repository: WORKSPACE_SLUG,
+    pull: 2,
+    issue: 1,
+    cursor: undefined,
+  } as const;
+  const result = await observe(journey, new AbortController().signal);
+  expect(result.exitCode).toBe(exitCode);
+  expect(log.withOp("github.observation.refused").map((event) => event.extra?.reason)).toEqual(
+    exitCode === 0 ? [] : ["repository-identity-mismatch"],
+  );
+});
 
 it("keeps sanitized GitHub failure text available to the delivery reader", async () => {
   const { observe, request } = fixture();

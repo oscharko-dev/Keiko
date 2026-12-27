@@ -10,7 +10,10 @@ import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@osc
 import { bindApprovalRequest } from "../coding-runtime/approvalRequest.js";
 import { parseCodingToolRequest } from "../coding-runtime/codingToolIpc.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
+import {
+  isCodingRuntimeDeliveryResult,
+  type CodingRuntimeDeliveryResult,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import { DraftDeliveryFixture } from "./draftDeliveryServiceTestSupport.js";
 import { DraftDeliveryController } from "./draftDeliveryService.js";
 import { DraftDeliveryFailure, type DraftDeliveryServiceOptions } from "./draftDeliveryTypes.js";
@@ -93,6 +96,28 @@ describe("issue-bound draft delivery controller", () => {
       expect(fixture.pushCount).toBe(0);
     },
   );
+
+  it("proposes nothing while the administrator switched sending off", async () => {
+    const { mutationDeps } = fixture.options;
+    let env: Readonly<Record<string, string>> = {};
+    const service = new DraftDeliveryController({
+      ...fixture.options,
+      mutationDeps: {
+        ...mutationDeps,
+        get env(): typeof env {
+          return env;
+        },
+      },
+    });
+    env = { KEIKO_GIT_PUSH: "off" };
+    const refused = { status: "unavailable", reason: "sending-switched-off" };
+    expect(await service.proposePush()).toEqual(refused);
+    env = {};
+    await execute(await service.proposePush(), service);
+    env = { KEIKO_GIT_PUSH: "off" };
+    expect(await service.proposePullRequest("Change")).toEqual(refused);
+    expect(fixture.pushCount).toBe(1);
+  });
 
   it("refuses a push whose approval expires inside the adapter before dispatch", async () => {
     const options = fixture.options;
@@ -359,6 +384,24 @@ describe("draft delivery hard boundaries", () => {
           op === "git.draft-delivery" && extra?.reason === "github-connection-required",
       ),
     ).toBeDefined();
+  });
+
+  // No record exists yet that could carry the reason, so the answer itself must.
+  it.each([
+    ["github-connection-required", "github-connection-required"],
+    ["remote-drift", "provider-unavailable"],
+  ] as const)("answers a first push refused for %s with %s", async (reason, answered) => {
+    const first = new DraftDeliveryFixture({ issueFree: true, githubOrigin: true });
+    await first.recordVerifiedCommit();
+    try {
+      first.branchTarget = { ok: false, reason };
+      const result = await first.service.proposePush();
+      expect(result).toEqual({ status: "unavailable", reason: answered });
+      expect(isCodingRuntimeDeliveryResult(result)).toBe(true);
+      expect(first.pushCount).toBe(0);
+    } finally {
+      first.close();
+    }
   });
 
   it("distinguishes unavailable provider facts from an observed base drift without publishing", async () => {

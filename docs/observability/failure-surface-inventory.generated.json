@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "119a9ccace76b0a867b03cfd7db14ecf0fa8cad46746a01119885694b85c77a3"
+    "catalogDigest": "469918a8ebecde27b17b639bb2e6f1a5fbbc9f279367161be0264a37c12eabdc"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 898,
-    "proofCount": 924,
-    "resolvedProofCount": 924,
+    "operationCount": 900,
+    "proofCount": 926,
+    "resolvedProofCount": 926,
     "failureClassCount": 466,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -863,6 +863,7 @@
         "git.delivery.dispatch.no-spawn",
         "git.delivery.mutation.completed",
         "git.delivery.mutation.failed",
+        "git.delivery.person-send.refused",
         "git.delivery.pr-checkout.switched",
         "git.delivery.pr-mark-ready.approval.minted",
         "git.delivery.pr-mark-ready.approval.required",
@@ -876,6 +877,7 @@
         "git.delivery.push.upstream-tracking-failed",
         "git.delivery.readiness.observed",
         "git.delivery.repository.mismatch",
+        "git.delivery.sending-switch.resolved",
         "git.delivery.sync.approval.minted",
         "git.diff.view-bounded",
         "git.draft-checks",
@@ -3042,6 +3044,9 @@
     "git.delivery.mutation.failed.emitted-line": [
       "packages/keiko-server/src/gitDelivery/execution.test.ts"
     ],
+    "git.delivery.person-send.refused.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/personSend.test.ts"
+    ],
     "git.delivery.pr-checkout.switched.emitted-line": [
       "packages/keiko-server/src/gitDelivery/pullRequestSwitch.test.ts"
     ],
@@ -3080,6 +3085,9 @@
     ],
     "git.delivery.repository.mismatch.emitted-line": [
       "packages/keiko-server/src/gitDelivery/requestPreparation.test.ts"
+    ],
+    "git.delivery.sending-switch.resolved.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/sendingSwitch.test.ts"
     ],
     "git.delivery.sync.approval.minted.emitted-line": [
       "packages/keiko-server/src/gitDelivery/approvalEvents.test.ts"
@@ -4005,6 +4013,7 @@
       "packages/keiko-server/src/diagnostics-log.activity-log-proof.test.ts",
       "packages/keiko-server/src/editor/verificationExecution.bootstrap.test.ts",
       "packages/keiko-server/src/gateway-readiness.cancellation.test.ts",
+      "packages/keiko-server/src/gitDelivery/personSend.boundaries.test.ts",
       "packages/keiko-server/src/grounded-qa-multi-source.test.ts"
     ],
     "server.diagnostic.observation.activity-log-line": [

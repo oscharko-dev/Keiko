@@ -298,6 +298,22 @@ describe("issue preview request lifecycle", () => {
     });
   });
 
+  it("names a missing repository connection instead of a different repository", async () => {
+    const f = fixture();
+    const resolver: GitHubIssueResolver = () =>
+      Promise.resolve({
+        ok: false,
+        failure: "repository-mismatch",
+        failureReason: "remote-unresolved",
+      });
+    const result = await createCodingWorkbenchIssuePreviewHandler(resolver)(f.ctx, f.deps);
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({
+      failure: "repository-mismatch",
+      error: { code: "CODING_WORKBENCH_ISSUE_REPOSITORY_NOT_CONNECTED" },
+    });
+  });
+
   it("disposes transport listeners after a completed resolver refusal", async () => {
     const f = fixture();
     const resolver: GitHubIssueResolver = () =>

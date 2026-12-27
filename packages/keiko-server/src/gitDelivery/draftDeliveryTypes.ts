@@ -19,6 +19,7 @@ import type { CodingRuntimeSnapshotStore } from "../coding-runtime/codingRuntime
 import type { VerifiedCommitRunContext } from "./verifiedCommitTypes.js";
 import type { GitDeliveryExecutionSeams, GitDeliveryMutationDeps } from "./execution.js";
 import type { GitDeliveryPublishSeams } from "./pushExecution.js";
+import { type GitHubRepositoryOrigin } from "../github/repositoryOrigin.js";
 import type { GitDeliveryPullRequestSeams } from "./prExecution.js";
 import type { CodingWorkbenchCodeTaskDeliveryAction } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 
@@ -41,7 +42,7 @@ export function isIssueBoundContext(
 }
 
 /**
- * An issue-free run whose `origin` was admitted as a verified github.com repository. It opens a
+ * An issue-free run whose `origin` was admitted as a verified GitHub repository. It opens a
  * draft pull request without an accepted issue; an issue only ever links one (ADR-0086 D13).
  */
 export function isGitHubOriginContext(context: DraftDeliveryRunContext): boolean {
@@ -49,18 +50,19 @@ export function isGitHubOriginContext(context: DraftDeliveryRunContext): boolean
 }
 
 /**
- * The closed outcome of verifying an issue-free run's `origin` before a branch push. A github.com
- * origin also names its live `owner/repository`, whose identity digest equals the run's own.
+ * The closed outcome of verifying an issue-free run's `origin` before a branch push. A GitHub
+ * origin also names its live server and repository, whose identity digest equals the run's own.
  */
 export type DraftBranchTargetResolution =
-  | { readonly ok: true; readonly repository?: string }
+  | { readonly ok: true; readonly origin?: GitHubRepositoryOrigin }
   | {
       readonly ok: false;
-      readonly reason: "remote-drift" | "provider-failed" | "authority-denied";
+      readonly reason:
+        "remote-drift" | "provider-failed" | "authority-denied" | "github-connection-required";
     };
 
 export type DraftDeliveryTargetResolution =
-  | { readonly ok: true; readonly repository: string }
+  | { readonly ok: true; readonly origin: GitHubRepositoryOrigin }
   | {
       readonly ok: false;
       readonly reason:
@@ -68,7 +70,8 @@ export type DraftDeliveryTargetResolution =
         | "remote-drift"
         | "provider-failed"
         | "authority-denied"
-        | "github-access-required";
+        | "github-access-required"
+        | "github-connection-required";
     };
 
 /** Production composition retains the existing GitHub credential and checkout authority owners. */
@@ -101,7 +104,7 @@ export interface DraftDeliveryDependencies {
   ) => Promise<readonly number[]>;
   /**
    * The repository a pull request opens in. An issue-bound run re-reads its frozen issue; an
-   * issue-free run on a github.com origin is re-verified against its admitted identity and the
+   * issue-free run on a GitHub origin is re-verified against its admitted identity and the
    * checkout's GitHub grant, and no issue is read.
    */
   readonly resolveTarget: (

@@ -96,13 +96,9 @@ was proven against a live GitHub.
   because no native Enterprise lab exists. Connection verification accepts these hosts, and every
   registered write renders against each description above, but no walk has run against them. This
   is a recorded limitation, not a qualification.
-- **Pull request delivery from a Code task** is qualified on GitHub.com only. Its delivery identity
-  accepts github.com pull request addresses only, so on a configured Enterprise Server it does not
-  complete. That limitation is separate from the grade of the governed
-  `POST /repos/{owner}/{repo}/pulls` connector route, which is graded from route registration and
-  the deployment description and is already `executable` there. Code-task delivery stays
-  unsupported on Enterprise hosts until its delivery identity is bound to the configured connection
-  and the workflow is live-qualified in a native Enterprise lab (#4648).
+- **Pull request delivery from a Code task** is qualified on GitHub.com only. Its delivery identity is
+  bound to the configured connection, so it is implemented for a repository that a GitHub Pod holds
+  on an Enterprise host, but no walk has run against a native Enterprise lab (#4648).
 
 ## GraphQL review threads
 

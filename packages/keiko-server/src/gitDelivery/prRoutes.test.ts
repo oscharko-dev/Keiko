@@ -43,7 +43,6 @@ import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { UI_HOST } from "../server.js";
 import { buildCspHeader } from "../csp.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "../index.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import type { CodingRuntimeSnapshotStore } from "../coding-runtime/codingRuntimeSnapshotStore.js";
 import { startUiTestServer } from "../ui-test-server/_support.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
@@ -90,11 +89,14 @@ import {
 } from "./prExecution.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.js";
+import type { GitDeliveryRunAuthorityPort } from "./runBoundAuthority.js";
+import { connectedGitHubServer } from "../github/connectedServer.test-support.js";
 import { createDraftRun } from "./ciObservationTest/_support.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
@@ -1317,6 +1319,7 @@ describe("executeGovernedPullRequest — default PR-adapter termination wiring (
       { required: false },
       testWorkspace("/nonexistent/keiko-gd-pr-wiring"),
       {
+        env: {},
         evidenceStore: {
           put: () => "",
           list: () => [],
@@ -1367,6 +1370,7 @@ describe("executeGovernedPullRequest — no-spawn refusal is marked, never reach
       { required: false },
       testWorkspace("/nonexistent/keiko-gd-pr-no-spawn"),
       {
+        env: {},
         evidenceStore: {
           put: () => "",
           list: () => [],
@@ -1548,7 +1552,7 @@ describe("pr mark-ready routes (#3389)", () => {
     })(ctxFor(MARK_READY_APPROVE, markReadyBody()), settled);
     expect(approveRes.status).toBe(200);
     expect(current).toHaveBeenCalledWith({
-      remoteDigest: codingWorkbenchRemoteDigest("oscharko-dev/Keiko"),
+      remoteDigest: githubOriginDigest(githubComOrigin("oscharko-dev/Keiko")),
       prNumber: 1499,
     });
     const approval = (approveRes.body as GitDeliveryPrMarkReadyApproveResponseBody).approval;
@@ -2251,5 +2255,106 @@ describe("pr mark-ready routes (#3389)", () => {
       // Every one of these is a mutation/refresh surface — never reachable by GET.
       expect(matchRoute("GET", pattern)).toBe("method-not-allowed");
     }
+  });
+});
+
+// Two connected servers hold a repository of the same name. Only the first is the approved one.
+describe("pull request on a connected GitHub server", () => {
+  const FIRST = "https://git.example.test";
+  const SECOND = "https://other.example.test";
+
+  function pointOriginAt(webUrl: string): Partial<UiHandlerDeps> {
+    execFileSync("git", ["remote", "set-url", "origin", `${webUrl}/oscharko-dev/Keiko.git`], {
+      cwd: projectId,
+    });
+    return connectedGitHubServer(webUrl, ["oscharko-dev/Keiko"]) as Partial<UiHandlerDeps>;
+  }
+
+  function admittedOn(webUrl: string): GitDeliveryRunAuthorityPort {
+    const active = deps().gitDeliveryAuthority?.current(new Date().toISOString());
+    if (active === undefined) throw new Error("the fixture needs an active run");
+    const repositoryDigest = githubOriginDigest({ webUrl, ownerAndRepo: "oscharko-dev/Keiko" });
+    return { current: () => ({ ...active, repositoryDigest }) };
+  }
+
+  async function approveThenExecute(second: string): Promise<number> {
+    const adapter = recordingPrAdapter();
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const execution = seams({ approvalStore, prAdapterFactory: () => adapter.adapter });
+    const approved = await createHandlePrApprove({ execution })(
+      ctxFor("/api/git-delivery/pr/approve", createBody()),
+      deps(pointOriginAt(FIRST)),
+    );
+    expect(approved.status).toBe(200);
+    const { approval } = approved.body as { approval: GitDeliveryApprovalClaim };
+    await createHandlePrExecute({ execution })(
+      ctxFor(EXECUTE, createBody({ approval })),
+      deps(pointOriginAt(second)),
+    );
+    return adapter.creates();
+  }
+
+  it("opens it with the approval given for the same server", async () => {
+    expect(await approveThenExecute(FIRST)).toBe(1);
+  });
+
+  it("refuses the approval after origin moved to another server", async () => {
+    expect(await approveThenExecute(SECOND)).toBe(0);
+  });
+
+  it("hands the approved repository to the provider that writes", async () => {
+    createGitHubPullProviderCalls.length = 0;
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const { prAdapterFactory: _stub, ...execution } = seams({ approvalStore });
+    const connected = deps(pointOriginAt(FIRST));
+    const approved = await createHandlePrApprove({ execution })(
+      ctxFor("/api/git-delivery/pr/approve", createBody()),
+      connected,
+    );
+    const { approval } = approved.body as { approval: GitDeliveryApprovalClaim };
+    await createHandlePrExecute({ execution })(
+      ctxFor(EXECUTE, createBody({ approval })),
+      connected,
+    );
+    const digest = githubOriginDigest({ webUrl: FIRST, ownerAndRepo: "oscharko-dev/Keiko" });
+    expect(createGitHubPullProviderCalls.length).toBeGreaterThan(0);
+    for (const options of createGitHubPullProviderCalls)
+      expect(options.repositoryDigest).toBe(digest);
+  });
+
+  it("refuses a run admitted for another server", async () => {
+    const approve = createHandlePrApprove({ execution: seams() });
+    const connected = pointOriginAt(SECOND);
+    const request = (webUrl: string): ReturnType<typeof approve> =>
+      approve(
+        ctxFor("/api/git-delivery/pr/approve", createBody()),
+        deps({ ...connected, gitDeliveryAuthority: admittedOn(webUrl) }),
+      );
+    expect((await request(SECOND)).status).toBe(200);
+    expect((await request(FIRST)).status).toBe(403);
+  });
+
+  it("refuses to mark a pull request ready for a run admitted for another server", async () => {
+    const approve = createHandlePrMarkReadyApprove({
+      approvalStore: createInMemoryGitDeliveryApprovalStore(),
+    });
+    const connected = pointOriginAt(SECOND);
+    const body = {
+      schemaVersion: "1",
+      projectId,
+      ownerAndRepo: "oscharko-dev/Keiko",
+      prExternalId: "1499",
+      headSha: "1".repeat(40),
+      baseSha: "2".repeat(40),
+      baseRef: "dev",
+      readinessDigest: "3".repeat(64),
+    };
+    const request = (webUrl: string): ReturnType<typeof approve> =>
+      approve(
+        ctxFor("/api/git-delivery/pr/mark-ready/approve", body),
+        deps({ ...connected, gitDeliveryAuthority: admittedOn(webUrl) }),
+      );
+    expect((await request(SECOND)).status).toBe(200);
+    expect((await request(FIRST)).status).toBe(403);
   });
 });

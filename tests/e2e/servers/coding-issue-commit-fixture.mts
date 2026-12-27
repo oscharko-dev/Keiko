@@ -49,7 +49,10 @@ export function createDeferredVerifiedCommitDependencies(
 ): VerifiedCommitRuntimeDependencies {
   let cached: VerifiedCommitRuntimeDependencies | undefined;
   const actual = (): VerifiedCommitRuntimeDependencies => {
-    cached ??= createProductionVerifiedCommitDependencies(input.deps(), input.snapshots);
+    cached ??= createProductionVerifiedCommitDependencies(
+      { githubPods: undefined, serverPrincipal: undefined, ...input.deps() },
+      input.snapshots,
+    );
     if (cached === undefined) throw new Error("commit-fixture-dependencies-unavailable");
     return cached;
   };

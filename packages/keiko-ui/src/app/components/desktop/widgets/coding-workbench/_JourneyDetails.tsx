@@ -16,15 +16,18 @@ import ciStyles from "./CodingWorkbenchCiReadiness.module.css";
 
 export function JourneyDetails({
   outcome,
+  pullRequestUrl,
   now,
 }: {
   readonly outcome: JourneyOutcome;
+  /** The confirmed pull request of the delivery this outcome is bound to. */
+  readonly pullRequestUrl: string;
   readonly now: number;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <>
-      <JourneyIdentity outcome={outcome} />
+      <JourneyIdentity outcome={outcome} pullRequestUrl={pullRequestUrl} />
       <div className={styles["cmp-journey-groups"]}>
         <JourneyCi outcome={outcome} now={now} />
         <JourneyDescription outcome={outcome} now={now} />
@@ -44,26 +47,24 @@ export function JourneyDetails({
 }
 function JourneyIdentity({
   outcome,
+  pullRequestUrl,
 }: {
+  readonly pullRequestUrl: string;
   readonly outcome: Pick<JourneyOutcome, "binding" | "observedAt" | "expiresAt">;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const root = `https://github.com/${outcome.binding.repository}`;
+  const repositoryUrl = pullRequestUrl.replace(/\/pull\/\d+$/iu, "");
   return (
     <>
       <div className={styles["cmp-journey-links"]}>
         <a
-          href={`${root}/issues/${String(outcome.binding.issueNumber)}`}
+          href={`${repositoryUrl}/issues/${String(outcome.binding.issueNumber)}`}
           target="_blank"
           rel="noopener noreferrer"
         >
           {t("codingWorkbench.journey.issueLink", { number: outcome.binding.issueNumber })}
         </a>
-        <a
-          href={`${root}/pull/${String(outcome.binding.prNumber)}`}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <a href={pullRequestUrl} target="_blank" rel="noopener noreferrer">
           {t("codingWorkbench.journey.prLink", { number: outcome.binding.prNumber })}
         </a>
       </div>

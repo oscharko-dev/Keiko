@@ -9,7 +9,7 @@
 //   * a content-free evidence record is produced for the allowed AND the blocked attempt (AC5).
 // Uses local repo config only, so no global git state is read or written and runs are deterministic.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -117,6 +117,7 @@ function localTransport(beforeSpawn?: () => void): SpawnFn {
 function connectedPublishAdapter(
   options: {
     readonly trackingCurrent?: () => boolean;
+    readonly dispatchCurrent?: () => boolean;
     readonly onTrackingFailure?: () => void;
     readonly signal?: AbortSignal;
     readonly onTerminated?: (evidence: CommandTerminationEvidence) => void;
@@ -130,6 +131,9 @@ function connectedPublishAdapter(
     signal: options.signal,
     onTerminated: options.onTerminated,
     beforeUpstreamTracking: options.trackingCurrent,
+    ...(options.dispatchCurrent === undefined
+      ? {}
+      : { beforeRemoteDispatch: options.dispatchCurrent }),
     onUpstreamTrackingFailure: options.onTrackingFailure,
     prepareConnectedPush: () =>
       Promise.resolve({
@@ -311,6 +315,17 @@ describe("governed remote publish (Node) — AC5", () => {
     );
   });
 
+  it("asks for the push itself, not for the local record, before anything went out", async () => {
+    const trackingCurrent = vi.fn(() => true);
+    const result = await connectedPublishAdapter({
+      dispatchCurrent: () => false,
+      trackingCurrent,
+    }).publish(pushCommand());
+    expect(result.outcome).not.toBe("succeeded");
+    expect(trackingCurrent).not.toHaveBeenCalled();
+    expect(git(remote, ["for-each-ref", "--format=%(refname)"])).toBe("");
+  });
+
   it("creates a tracking ref from the effective multi-valued fetch mapping", async () => {
     git(work, [
       "config",
@@ -348,14 +363,16 @@ describe("governed remote publish (Node) — AC5", () => {
     );
   });
 
-  it("preserves a tracking ref already populated by an independent fetch", async () => {
+  it("moves a tracking ref an earlier fetch left behind to the commit it pushed", async () => {
     const earlier = git(work, ["rev-parse", "HEAD"]).trim();
     git(work, ["push", "origin", `${earlier}:refs/heads/feat/x`]);
     git(work, ["commit", "--allow-empty", "-qm", "next verified commit"]);
     const command = pushCommand({ setUpstreamTracking: true });
     expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
     expect(git(remote, ["rev-parse", "refs/heads/feat/x"]).trim()).toBe(command.verifiedCommitSha);
-    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(earlier);
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
     expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
       "refs/remotes/origin/feat/x",
     );
@@ -369,9 +386,64 @@ describe("governed remote publish (Node) — AC5", () => {
     expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
       "refs/remotes/origin/feat/existing",
     );
-    expect(git(work, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/feat/x"])).toBe(
-      "",
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
     );
+  });
+
+  it("knows what a repeated connected push left on the server, without asking for tracking", async () => {
+    git(work, ["push", "origin", "HEAD:refs/heads/feat/x"]);
+    git(work, ["commit", "-qm", "Second push", "--allow-empty"]);
+    const command = pushCommand();
+    expect((await connectedPublishAdapter().publish(command)).outcome).toBe("succeeded");
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(
+      command.verifiedCommitSha,
+    );
+    expect(git(work, ["config", "--default", "", "--get", "branch.feat/x.merge"]).trim()).toBe("");
+  });
+
+  it("keeps a newer tracking ref an own fetch set while a connected push ran", async () => {
+    git(work, ["push", "origin", "HEAD:refs/heads/feat/x"]);
+    git(work, ["commit", "-qm", "Second push", "--allow-empty"]);
+    const command = pushCommand();
+    git(work, ["commit", "-qm", "Independent advance", "--allow-empty"]);
+    const concurrentSha = git(work, ["rev-parse", "HEAD"]).trim();
+    const transport = localTransport();
+    let trackingFailures = 0;
+    const adapter = connectedPublishAdapter({
+      onTrackingFailure: (): void => {
+        trackingFailures += 1;
+      },
+      spawn: (executable, args, options) => {
+        if (args.includes("push"))
+          git(work, ["update-ref", "refs/remotes/origin/feat/x", concurrentSha]);
+        return transport(executable, args, options);
+      },
+    });
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(work, ["rev-parse", "refs/remotes/origin/feat/x"]).trim()).toBe(concurrentSha);
+    expect(trackingFailures).toBe(1);
+  });
+
+  it("records the upstream when an own fetch already moved the tracking ref to the push", async () => {
+    const command = { ...pushCommand(), setUpstreamTracking: true };
+    const transport = localTransport();
+    let trackingFailures = 0;
+    const adapter = connectedPublishAdapter({
+      onTrackingFailure: (): void => {
+        trackingFailures += 1;
+      },
+      spawn: (executable, args, options) => {
+        if (args.includes("push"))
+          git(work, ["update-ref", "refs/remotes/origin/feat/x", command.verifiedCommitSha]);
+        return transport(executable, args, options);
+      },
+    });
+    expect((await adapter.publish(command)).outcome).toBe("succeeded");
+    expect(git(work, ["rev-parse", "--symbolic-full-name", "feat/x@{upstream}"]).trim()).toBe(
+      "refs/remotes/origin/feat/x",
+    );
+    expect(trackingFailures).toBe(0);
   });
 
   it("keeps the successful connected push when authority stops local tracking", async () => {

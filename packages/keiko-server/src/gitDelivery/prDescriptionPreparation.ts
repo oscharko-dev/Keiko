@@ -16,7 +16,6 @@ import {
   isGitHubOwnerAndRepo,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { validGitPrBodyText, type GitPrBody } from "@oscharko-dev/keiko-tools";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import { newReferenceId } from "../reference-id.js";
 import { reconcilePrDescriptionRegion } from "./prDescriptionRegion.js";
 import { applicationStatus } from "./prDescriptionProjection.js";
@@ -58,6 +57,7 @@ export function parsePrDescriptionPreviewRequest(
 export function validDescriptionContext(context: PrDescriptionContext): boolean {
   return (
     isGitHubOwnerAndRepo(context.repository) &&
+    /^[a-f0-9]{64}$/u.test(context.remoteDigest) &&
     Number.isSafeInteger(context.prNumber) &&
     context.prNumber > 0 &&
     context.prNumber <= GITHUB_ISSUE_NUMBER_MAX &&
@@ -71,6 +71,7 @@ export function sameDescriptionContext(a: PrDescriptionContext, b: PrDescription
     a.accessScope === b.accessScope &&
     a.authorityDigest === b.authorityDigest &&
     a.repository === b.repository &&
+    a.remoteDigest === b.remoteDigest &&
     a.prNumber === b.prNumber &&
     a.workspace.root === b.workspace.root &&
     a.originatingRunId === b.originatingRunId &&
@@ -199,7 +200,7 @@ function bindingFor(
   const identity = previous.identity;
   return {
     repositoryId: artifact.binding.repositoryId,
-    remoteDigest: codingWorkbenchRemoteDigest(context.repository),
+    remoteDigest: context.remoteDigest,
     repository: identity.repository,
     prNumber: identity.number,
     prExternalId: identity.externalId,
@@ -259,7 +260,7 @@ export async function prepareDescription(
     captured.reference === undefined ||
     snapshot.baseSha !== previous.identity.baseSha ||
     snapshot.headSha !== previous.identity.headSha ||
-    snapshot.remoteDigest !== codingWorkbenchRemoteDigest(context.repository)
+    snapshot.remoteDigest !== context.remoteDigest
   )
     throw new PrDescriptionFailure("stale-snapshot");
   const reference = captured.reference;
@@ -321,7 +322,7 @@ export async function prepareDescriptionArtifact(
     captured.reference === undefined ||
     snapshot.baseSha !== previous.identity.baseSha ||
     snapshot.headSha !== previous.identity.headSha ||
-    snapshot.remoteDigest !== codingWorkbenchRemoteDigest(context.repository) ||
+    snapshot.remoteDigest !== context.remoteDigest ||
     artifact.binding.repositoryId !== snapshot.repositoryId ||
     artifact.binding.snapshotDigest !== snapshot.snapshotDigest
   ) {

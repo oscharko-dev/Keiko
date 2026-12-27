@@ -9,13 +9,22 @@ import type {
   CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+import {
+  assertDraftDeliveryForSnapshot,
+  draftDeliveryFromRow,
+} from "./codingRuntimeDraftDeliveryStore.js";
+import { githubOriginDigest } from "../github/repositoryOrigin.js";
 
 const at = "2026-09-05T00:00:00.000Z";
 const digest = "a".repeat(64);
+const remoteDigest = githubOriginDigest({
+  webUrl: "https://github.com",
+  ownerAndRepo: "owner/repository",
+});
 const issue = {
   schemaVersion: "1",
   repositoryId: "repository-1",
-  remoteDigest: digest,
+  remoteDigest,
   issueNumber: 1,
   issueIdDigest: digest,
   defaultBaseRef: "dev",
@@ -29,7 +38,7 @@ const commit: VerifiedCommitResult = {
   envelopeDigest: digest,
   runtimeAuthorityDigest: digest,
   workspaceDigest: digest,
-  repositoryDigest: digest,
+  repositoryDigest: remoteDigest,
   baseSha: "1".repeat(40),
   parentSha: "2".repeat(40),
   stagedTreeDigest: digest,
@@ -55,7 +64,7 @@ const proposed: DraftDeliveryRecord = {
     workspaceDigest: digest,
     runtimeAuthorityDigest: digest,
     envelopeDigest: digest,
-    remoteDigest: digest,
+    remoteDigest,
     issueBindingDigest: digest,
     issueIdDigest: digest,
     issueNumber: 1,
@@ -679,6 +688,64 @@ describe("internal durable draft source receipt", () => {
       expect(() => update.run("invalid-json")).toThrow();
       expect(() => update.run(JSON.stringify({ body: "x".repeat(8192) }))).toThrow();
       expect(retainedSource(db)).toEqual(commit);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+// The record names the pull request's address, the digest names the server the run was admitted on.
+describe("the server of a recorded pull request", () => {
+  const repository = "owner/repository";
+  const recordOn = (boundTo: string, address: string): DraftDeliveryRecord => ({
+    ...proposed,
+    phase: "recovery-required",
+    reason: "remote-drift",
+    binding: {
+      ...proposed.binding,
+      remoteDigest: githubOriginDigest({ webUrl: boundTo, ownerAndRepo: repository }),
+    },
+    pullRequest: {
+      number: 7,
+      externalId: "PR_7",
+      url: `${address}/${repository}/pull/7`,
+      repository,
+      headRepository: repository,
+      headRef: proposed.binding.headRef,
+      headSha: proposed.binding.headSha,
+      baseRef: proposed.binding.baseRef,
+      baseSha: proposed.binding.baseSha,
+      state: "open",
+      isDraft: true,
+    },
+  });
+  const read = (record: DraftDeliveryRecord): unknown =>
+    draftDeliveryFromRow(JSON.stringify(record)).draftDelivery;
+
+  it.each(["https://github.com", "https://forge.example", "https://forge.example:8443/github"])(
+    "reads back a pull request on %s, where its run was admitted",
+    (server) => {
+      const record = recordOn(server, server);
+      expect(read(record)).toEqual(record);
+    },
+  );
+
+  it.each([
+    ["https://github.com", "https://github.com.evil.invalid"],
+    ["https://github.com", "https://forge.example"],
+    ["https://forge.example", "https://other.example"],
+    ["https://forge.example", "https://github.com"],
+    ["https://forge.example", "https://forge.example:8443"],
+  ])("refuses a run admitted on %s a pull request on %s", (boundTo, address) => {
+    const record = recordOn(boundTo, address);
+    expect(() => read(record)).toThrow("invalid persisted draft delivery");
+    const db = new DatabaseSync(":memory:");
+    try {
+      const snapshot = storeWithRun(db).get("run-1");
+      if (snapshot === undefined) throw new Error("missing fixture run");
+      expect(() => {
+        assertDraftDeliveryForSnapshot(snapshot, record);
+      }).toThrow("invalid draft delivery record");
     } finally {
       db.close();
     }

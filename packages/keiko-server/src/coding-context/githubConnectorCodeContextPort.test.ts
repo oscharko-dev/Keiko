@@ -3,6 +3,7 @@ import {
   createGitHubRepositoryScope,
   type GitHubHttpReadResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import { GITHUB_ISSUE_NUMBER_MAX } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { CommandTimeoutError } from "@oscharko-dev/keiko-security";
 import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
@@ -137,6 +138,26 @@ describe("GitHub connector code context", () => {
     expect(events[0]?.extra).toMatchObject({ outcome: "succeeded" });
     expect(events[0]?.extra?.byteCount).toBeGreaterThan(0);
     expect(JSON.stringify(events)).not.toContain(issue.body);
+  });
+
+  it("reads through the connection of a server other than github.com", async () => {
+    const { deps, request } = fixture();
+    const server = githubConnectionEndpoints("https://git.example.test/github");
+    if (server === undefined || deps.githubPods === undefined) throw new Error("fixture");
+    const scope = createGitHubRepositoryScope([repo], repo.id, pod.generation);
+    const githubPods = {
+      ...deps.githubPods,
+      resolve: (): ResolvedGitHubPod => ({
+        pod,
+        binding: { endpoints: server, scope, accountId: 99 },
+      }),
+    };
+    const port = createGitHubConnectorCodeContextPort({ ...deps, githubPods }, workspace);
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(`${server.webUrl}/example/project.git`);
+    await expect(port.readJson(buildGitHubCodeContextArgv(ref))).resolves.toMatchObject({
+      id: "23",
+    });
+    expect(request.mock.calls[0]?.[0]).toBe(pod.connection);
   });
 
   it("preserves the bounded conversation-comments projection", async () => {

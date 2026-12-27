@@ -150,7 +150,7 @@ export interface DraftDeliveryTemplateInput {
   readonly workspace: WorkspaceInfo;
   /**
    * Accepted server-owned binding, never an issue number supplied by authored metadata. Absent for
-   * an issue-free run on a github.com origin: its pull request carries no closing line (ADR-0086
+   * an issue-free run on a GitHub origin: its pull request carries no closing line (ADR-0086
    * D13). An issue only ever links a pull request and is never its precondition.
    */
   readonly issueBinding?: CodingWorkbenchIssueBinding | undefined;

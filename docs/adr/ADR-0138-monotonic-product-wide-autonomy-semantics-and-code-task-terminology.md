@@ -137,6 +137,11 @@ governed delivery path (ADR-0129 D4, ADR-0135): stricter-wins composition means 
 `approval-required` or `allowed` cell can always be tightened, never loosened, by an independent
 gate.
 
+**A person's own action is not a mode (owner decision, 2026-12-24).** The matrix says what Keiko may do
+on a person's behalf. A push or a new pull request that a person starts and confirms in the Git window
+is that person's action, as their own commit there is: it needs no run and no mode, and it never
+borrows a run's authority. ADR-0085 D7 and ADR-0086 D14 state what is checked instead.
+
 **Capability-availability clarification (Issue #2857):** a matrix disposition is the maximum
 policy posture for an action that an implementing surface can already execute through a governed
 capability. `allowed` does not create that capability, mount an executor, supply connector

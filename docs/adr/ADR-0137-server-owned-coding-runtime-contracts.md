@@ -744,13 +744,14 @@ any other, and `keiko_git_push` proposes pushing the run's verified commit to it
 `origin`, which may be any Git remote. The proposal is redeemed with `keiko_git_execute`
 (`kind: push`) under the existing delivery approval plane (ADR-0085 D1b); protected targets stay
 blocked and a force push is never constructed. A pull request never depends on an issue
-(ADR-0086 D13): on a verified github.com origin `keiko_pull_request` opens a draft pull request from
+(ADR-0086 D13): on a verified GitHub origin `keiko_pull_request` opens a draft pull request from
 the task branch with no closing line, and an accepted issue only links it; on any other remote it
 refuses with `github-origin-required`. Every refusal of the delivery controller is
 now written as a `git.draft-delivery` line (`phase: refused`, a closed `reason`, `errorKind`,
 the run's correlation id), and the coding tool facade forwards the complete
 `CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS` vocabulary, including `repository-required`,
-`remote-required`, `github-origin-required` and `issue-binding-required` (the CI observation of a
+`remote-required`, `github-origin-required`, `github-connection-required` (a first push whose GitHub
+server is no longer connected) and `issue-binding-required` (the CI observation of a
 pull request opened without an issue), with guidance text for the delivery action, so the
 model learns the true cause instead of inventing one ("remote inaccessible", live lab 2026-10-30).
 

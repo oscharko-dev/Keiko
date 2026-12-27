@@ -93,7 +93,7 @@ describe("repository delivery of an issue-free branch push", () => {
     );
     expect(
       screen.getByText(
-        "Add or verify the GitHub connection in Knowledge Pods before pushing again.",
+        "Check in Knowledge Pods that exactly one current GitHub connection holds this repository, then try again.",
       ),
     ).toBeInTheDocument();
   });

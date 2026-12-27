@@ -144,6 +144,7 @@ import {
   managedLspTestConfigurationDefaults,
 } from "@/test-utils/managed-lsp-settings-fixture";
 import { CORRELATION_HEADER } from "./bff-correlation";
+import { UnansweredSendError } from "./unanswered-send";
 import { journeyFixture } from "@/app/components/desktop/widgets/coding-workbench/_journeyOutcomeTestSupport";
 import {
   isGitObjectId,
@@ -5385,6 +5386,28 @@ describe("Governed commit/push mint-then-execute (#3386/#3387, F3 epic #3384 fin
     expect(executeBody.approval).toEqual(approvalFixture("gda_push_1").approval);
   });
 
+  it("proposePush names the person's own way and stops at a refusal without sending", async () => {
+    const refused = { schemaVersion: "1", status: "refused", refusal: "changed" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonOk(refused));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      proposePush({
+        projectId: "/repo",
+        remoteAlias: "origin",
+        remoteBranchName: "feature/x",
+        sourceBranchName: "feature/x",
+        reviewDigest: "d".repeat(64),
+      }),
+    ).resolves.toEqual(refused);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      userInitiated: true,
+      reviewDigest: "d".repeat(64),
+    });
+  });
+
   it("proposePush surfaces a denied mint instead of relabelling it approval-required", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonDenied());
     vi.stubGlobal("fetch", fetchMock);
@@ -5400,6 +5423,25 @@ describe("Governed commit/push mint-then-execute (#3386/#3387, F3 epic #3384 fin
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [approveUrl] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(approveUrl).toBe("/api/git-delivery/push/approve");
+  });
+
+  it.each([
+    ["the connection breaks", (): Promise<Response> => Promise.reject(new TypeError("lost"))],
+    ["the server fails", (): Promise<Response> => Promise.resolve(jsonServerError())],
+  ])("proposePush leaves open whether the commits arrived when %s", async (_case, answer) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonOk(approvalFixture("gda_push_2")))
+      .mockImplementationOnce(answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const input = {
+      projectId: "/repo",
+      remoteAlias: "origin",
+      remoteBranchName: "feature/x",
+      sourceBranchName: "feature/x",
+    };
+    await expect(proposePush(input)).rejects.toBeInstanceOf(UnansweredSendError);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("proposeCommit still rejects when execute itself fails after a successful mint", async () => {

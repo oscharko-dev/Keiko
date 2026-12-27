@@ -47,6 +47,7 @@ import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
 import * as gatewayCache from "./gateway-instance-cache.js";
+import * as verifiedCommitComposition from "./coding-runtime/productionVerifiedCommitDependencies.js";
 import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
 import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
@@ -132,12 +133,15 @@ import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { RuntimeShutdownCleanup } from "./deps-activity.js";
 import { createCodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
 import { createCodingRuntimeRunStore } from "./coding-runtime/codingRuntimeSnapshotStore.js";
+import { githubComOrigin, githubOriginDigest } from "./github/repositoryOrigin.js";
 import { resolvePrDescriptionApplicationServiceForContext } from "./gitDelivery/prDescriptionRoutes.js";
 import { createUpdateRemediationManager } from "./update-remediation.js";
 import { createUpdateLocalStateManager } from "./update-local-state.js";
 import { strictRedactor } from "./content-redactor.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import * as mcpNativeProcessOwner from "./mcpNativeProcessOwner.js";
+
+const OCTO_REPO_DIGEST = githubOriginDigest(githubComOrigin("octo/repo"));
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
 const pairedBrowser = createPairedBrowserFixture();
@@ -2060,6 +2064,12 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       "createProductionDraftDeliveryDependencies",
     );
     const intake = vi.spyOn(codingIssueIntake, "createProductionCodingRuntimeIssueIntake");
+    // Admission resolves the run's repository through these: without the Pods every run on a
+    // connected GitHub server started as a foreign one, or was refused as issue drift.
+    const admission = vi.spyOn(
+      verifiedCommitComposition,
+      "createProductionVerifiedCommitDependencies",
+    );
     const deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: tmp("ev-runtime-github-connector-"),
@@ -2090,7 +2100,13 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
         expect(owner?.githubPods).toBe(deps.githubPods);
         expect(owner?.serverPrincipal).toBe(deps.serverPrincipal);
       }
+      expect(admission).toHaveBeenCalled();
+      for (const [owner] of admission.mock.calls) {
+        expect(owner.githubPods).toBe(deps.githubPods);
+        expect(owner.serverPrincipal).toBe(deps.serverPrincipal);
+      }
     } finally {
+      admission.mockRestore();
       delivery.mockRestore();
       intake.mockRestore();
       await deps.dispose?.();
@@ -2217,6 +2233,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     const context = (): {
       readonly workspace: WorkspaceInfo;
       readonly repository: string;
+      readonly remoteDigest: string;
       readonly prNumber: number;
       readonly accessScope: object;
       readonly authorityDigest: string;
@@ -2225,13 +2242,19 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     } => ({
       workspace,
       repository: "octo/repo",
+      remoteDigest: OCTO_REPO_DIGEST,
       prNumber: 17,
       accessScope,
       authorityDigest: "a".repeat(64),
       correlationId: "description-test",
       stillAuthorized: (): boolean => true,
     });
-    const request = { projectId: root, ownerAndRepo: "octo/repo", prNumber: 17 };
+    const request = {
+      projectId: root,
+      ownerAndRepo: "octo/repo",
+      remoteDigest: OCTO_REPO_DIGEST,
+      prNumber: 17,
+    };
     const first = resolvePrDescriptionApplicationServiceForContext(deps, request, context);
     const repeated = resolvePrDescriptionApplicationServiceForContext(deps, request, context);
     expect(first.ok).toBe(true);
@@ -2270,10 +2293,16 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     const accessScope = {};
     const result = resolvePrDescriptionApplicationServiceForContext(
       deps,
-      { projectId: root, ownerAndRepo: "octo/repo", prNumber: 17 },
+      {
+        projectId: root,
+        ownerAndRepo: "octo/repo",
+        remoteDigest: OCTO_REPO_DIGEST,
+        prNumber: 17,
+      },
       () => ({
         workspace,
         repository: "octo/repo",
+        remoteDigest: OCTO_REPO_DIGEST,
         prNumber: 17,
         accessScope,
         authorityDigest: "a".repeat(64),

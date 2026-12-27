@@ -10,6 +10,7 @@
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
+  GitDeliveryAuthoritySource,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
   GitPreflightFindingCode,
@@ -55,6 +56,7 @@ import {
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
+import { withGitSendingSwitch } from "./sendingSwitch.js";
 
 // The shared/protected remote branches a governed push may never target directly. This is the
 // enforcement of the "no direct push to dev" hard denial (and its equivalents in a repository that
@@ -81,8 +83,7 @@ const KEIKO_PROTECTED_REMOTE_BRANCHES: GitDeliveryProtectedBranchConstraint = {
 // within the `publish` risk ceiling (which fail-closed BLOCKS force pushes, classed recovery-or-rewrite).
 // A push whose REMOTE target is a shared/protected branch (dev, main, release/*, …) trips the
 // protected-branch constraint and is blocked with `protected-branch` (AC2). Every other action kind is
-// denied. Applies only when governed git delivery is ENABLED and no stricter pack is configured; the
-// decision is still EVALUATED for every push, so governance is preserved.
+// denied. The decision is EVALUATED for every push.
 //
 // This deliberately does NOT allow-list branch prefixes. An allow-list of `claude/ feat/ fix/ chore/
 // docs/` is Keiko's OWN branch-naming convention; imposing it as the default made the Push control
@@ -126,9 +127,13 @@ export interface GitDeliveryPublishSeams {
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied ledger/log
   // outcome; it never suppresses the terminal audit record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
+  /** Who stands behind the attempt, for the evidence record. */
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
   // The push addresses the person approved; the push is refused as `destination-changed` when the
   // read that decides where Git pushes finds others (#4615).
   readonly reviewedPushUrls?: readonly string[] | undefined;
+  /** The connection confirmed with them, compared in the same read. */
+  readonly reviewedConnection?: string | undefined;
 }
 
 function authorityGuardedPublishAdapter(
@@ -171,6 +176,7 @@ function publishAdapterFor(
       correlationId,
       current: seams.beforeRemoteDispatch,
       reviewedPushUrls: seams.reviewedPushUrls,
+      reviewedConnection: seams.reviewedConnection,
     }),
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
     onPreparationFailure: (error): void => {
@@ -204,7 +210,7 @@ export function executeGovernedPublish(
   command: GitPushCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
+  deps: Pick<UiHandlerDeps, "env" | "evidenceStore" | "redactor"> &
     Parameters<typeof createGitHubPushPreparation>[0],
   seams: GitDeliveryPublishSeams,
   correlationId: string | undefined,
@@ -311,9 +317,13 @@ export function buildGitDeliveryPushPreview(
 export function governedPublishRefusal(
   command: GitPushCommand,
   snapshot: GitWorktreeSnapshot,
+  deps: Pick<UiHandlerDeps, "env">,
   seams: Pick<GitDeliveryPublishSeams, "policyPacks">,
 ): GitPreflightFindingCode | GitDeliveryBlockReason | undefined {
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
+  const packs = withGitSendingSwitch(
+    deps,
+    seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK),
+  );
   const preview = buildGitDeliveryPushPreview(command, snapshot, packs);
   return preview.preflightBlockingCodes[0] ?? preview.policyBlockReason;
 }

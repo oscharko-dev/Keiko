@@ -109,9 +109,7 @@ import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 // Default trusted merge policy: merge is APPROVAL-GATED — the explicit final, high-risk confirmation a
 // merge requires (AC1). No approval token ⇒ approval-required; every other action kind is fail-closed via
 // the blocked defaultRule. Base-branch and strategy enforcement live in the readiness layer (where merge
-// prerequisites belong), not in this authorization pack. Applies only when governed git delivery is
-// ENABLED and no stricter pack is configured; still EVALUATED every time. A deployment may override with a
-// pack naming specific requiredApprovers.
+// prerequisites belong), not in this authorization pack. The decision is EVALUATED every time.
 export const KEIKO_DEFAULT_MERGE_POLICY_PACK: GitDeliveryRepoPolicyPack = {
   schemaVersion: GIT_DELIVERY_POLICY_SCHEMA_VERSION,
   repoId: "keiko-merge-default",
@@ -127,6 +125,8 @@ export interface GitDeliveryMergeSeams extends Pick<
   readonly strategyPolicy?: GitMergeStrategyPolicy | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
   readonly beforeMergeFollowUp?: (() => boolean) | undefined;
+  /** The verified repository this operation was approved for (see `GitHubDeliveryProviderOptions`). */
+  readonly repositoryDigest?: string | undefined;
   // Set by the route alongside `beforeRemoteDispatch` when that guard is the continuity re-check. A
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
@@ -166,6 +166,7 @@ function mergeAdapterFor(
             workspace,
             correlationId,
             current: seams.beforeRemoteDispatch,
+            repositoryDigest: seams.repositoryDigest,
             beforeMergeFollowUp: seams.beforeMergeFollowUp,
             activityLog: seams.activityLog,
             onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
@@ -259,7 +260,7 @@ export function executeGovernedMerge(
   command: GitMergeCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> & GitHubDeliveryTransportDeps,
+  deps: Pick<UiHandlerDeps, "env" | "evidenceStore" | "redactor"> & GitHubDeliveryTransportDeps,
   seams: GitDeliveryMergeSeams,
   correlationId?: string,
 ): Promise<GitMergeLifecycleResult> {

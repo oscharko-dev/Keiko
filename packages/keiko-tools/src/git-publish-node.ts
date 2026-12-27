@@ -27,6 +27,7 @@ import {
   isAdmittedPushDestination,
   isHostedGitHubHostname,
 } from "@oscharko-dev/keiko-git";
+import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { CommandCancelledError } from "./errors.js";
 import { readGitPushRemoteUrls } from "./git-worktree-snapshot-node.js";
 import type { GitDeliveryExecutionResult } from "@oscharko-dev/keiko-contracts";
@@ -74,8 +75,8 @@ export interface NodeGitPublishAdapterDeps {
   readonly beforeUpstreamTracking?: (() => boolean) | undefined;
   /** Owning server logs the failure through its existing structured diagnostic port. */
   readonly onPreparationFailure?: (error: unknown) => void;
-  // Best-effort content-free signal for the interactive pinned-push path's post-push
-  // `--set-upstream-to` follow-up (`applyUpstreamTrackingIfRequested` below, #3394 review): the push
+  // Best-effort content-free signal for what follows a pinned push in the checkout: its tracking ref
+  // and, where asked, the branch's upstream (`trackPush` below, #3394 review). The push
   // itself already succeeded by the time this can fire, so it is visibility for the owning server's
   // activity log, never a reason to change the push's own reported outcome.
   readonly onUpstreamTrackingFailure?: (() => void) | undefined;
@@ -312,6 +313,14 @@ async function publishConnectedTarget(
   prepared: GitConnectedPushTarget,
 ): Promise<GitPublishExecResult> {
   const current = (): boolean => prepared.current() && deps.beforeRemoteDispatch?.() !== false;
+  // A delivery pinned to its admitted repository never touches the checkout's own tracking.
+  const tracking =
+    deps.verifiedRemoteUrl === undefined ? pushTracking(ctx, deps, current) : undefined;
+  // Read before the push, so it stands under the push's own guard.
+  const previous =
+    tracking === undefined
+      ? undefined
+      : await readTrackingSnapshot(connectedTrackingContext(ctx, current), request);
   const result = await runVerifiedPush(
     ctx,
     request,
@@ -320,24 +329,14 @@ async function publishConnectedTarget(
     deps.onPreparationFailure,
     prepared.credential,
   );
-  if (
-    result.outcome === "succeeded" &&
-    request.setUpstreamTracking &&
-    deps.verifiedRemoteUrl === undefined
-  ) {
-    const trackingCurrent = deps.beforeUpstreamTracking ?? current;
-    const reportFailure = deps.onUpstreamTrackingFailure ?? ((): void => undefined);
-    if (
-      await trackingRemoteStillMatches(
-        prepared.trackingRemoteIsCurrent,
-        trackingCurrent,
-        reportFailure,
-      )
-    ) {
-      const tracking = connectedTrackingContext(ctx, trackingCurrent);
-      await applyUpstreamTrackingIfRequested(tracking, request, reportFailure, "create-ref");
-    }
-  }
+  if (result.outcome === "succeeded" && tracking !== undefined)
+    await trackPush(
+      request,
+      tracking,
+      prepared.trackingRemoteIsCurrent,
+      previous,
+      prepared.remoteUrl,
+    );
   return result;
 }
 
@@ -470,8 +469,9 @@ async function runPinnedPush(
     return executionResult("aborted", 0);
   const refusal = classifyPinnedDestinations(remotes);
   if (refusal !== undefined) return refusal;
-  const tracking = pinnedPushTracking(ctx, deps);
-  const previous = await readPinnedTrackingSnapshot(tracking.context, req);
+  const tracking = pushTracking(ctx, deps, () => true);
+  const beforePush = connectedTrackingContext(ctx, () => deps.beforeRemoteDispatch?.() !== false);
+  const previous = await readTrackingSnapshot(beforePush, req);
   const result = await runForeignTransport(
     ctx,
     refspec,
@@ -480,7 +480,19 @@ async function runPinnedPush(
     deps.beforeRemoteDispatch,
   );
   if (result.outcome === "succeeded") {
-    await trackPinnedPush(ctx, req, tracking, remotes, previous);
+    const remoteIsCurrent = async (): Promise<boolean> => {
+      const observed = await readPinnedPushDestinations(ctx, req.remoteAlias);
+      return (
+        observed.length === remotes.length && observed.every((url, index) => url === remotes[index])
+      );
+    };
+    await trackPush(
+      req,
+      tracking,
+      remoteIsCurrent,
+      previous,
+      remotes.length === 1 ? remotes[0] : undefined,
+    );
   }
   return result;
 }
@@ -494,29 +506,30 @@ function classifyPinnedDestinations(remotes: readonly string[]): GitPublishExecR
   return undefined;
 }
 
-function pinnedPushTracking(
+function pushTracking(
   ctx: RunContext,
   deps: NodeGitPublishAdapterDeps,
+  fallback: () => boolean,
 ): {
   readonly current: () => boolean;
   readonly reportFailure: () => void;
   readonly context: RunContext;
 } {
-  const current = deps.beforeUpstreamTracking ?? ((): boolean => true);
+  const current = deps.beforeUpstreamTracking ?? fallback;
   const reportFailure = deps.onUpstreamTrackingFailure ?? ((): void => undefined);
   return { current, reportFailure, context: connectedTrackingContext(ctx, current) };
 }
 
-interface PinnedTrackingSnapshot {
+interface TrackingSnapshot {
   readonly preparation: GitTrackingRefPreparation;
   readonly fetchMapping: string;
   readonly objectId: string;
 }
 
-async function readPinnedTrackingSnapshot(
+async function readTrackingSnapshot(
   ctx: RunContext,
   req: GitPublishExecRequest,
-): Promise<PinnedTrackingSnapshot | undefined> {
+): Promise<TrackingSnapshot | undefined> {
   const preparation = buildTrackingRefPreparation(req);
   if (preparation === undefined) return undefined;
   const fetchMapping = await readTrackingFetchMapping(ctx, req, preparation);
@@ -527,37 +540,42 @@ async function readPinnedTrackingSnapshot(
   return objectId === undefined ? undefined : { preparation, fetchMapping, objectId };
 }
 
-async function trackPinnedPush(
-  ctx: RunContext,
+async function tracksPushed(ctx: RunContext, req: GitPublishExecRequest): Promise<boolean> {
+  return (await readTrackingSnapshot(ctx, req))?.objectId === req.verifiedCommitSha;
+}
+
+// The push runs from private Git metadata, so Git does not move the checkout's tracking ref itself.
+// The ref read before the push is compared and swapped: one an own fetch moved meanwhile stays, and
+// one it moved to the pushed commit already says what is true.
+async function trackPush(
   req: GitPublishExecRequest,
-  tracking: ReturnType<typeof pinnedPushTracking>,
-  remotes: readonly string[],
-  previous: PinnedTrackingSnapshot | undefined,
+  tracking: ReturnType<typeof pushTracking>,
+  remoteIsCurrent: () => Promise<boolean>,
+  previous: TrackingSnapshot | undefined,
+  address: string | undefined,
 ): Promise<void> {
   const { current, reportFailure, context } = tracking;
   if (previous === undefined) {
     if (req.setUpstreamTracking) reportFailure();
     return;
   }
-  const remoteIsCurrent = async (): Promise<boolean> => {
-    const observed = await readPinnedPushDestinations(ctx, req.remoteAlias);
-    return (
-      observed.length === remotes.length && observed.every((url, index) => url === remotes[index])
-    );
-  };
   if (!(await trackingRemoteStillMatches(remoteIsCurrent, current, reportFailure))) return;
   const mapping = await readTrackingFetchMapping(context, req, previous.preparation);
   if (mapping !== previous.fetchMapping) {
     reportFailure();
     return;
   }
-  const updated = await runTrackingCommand(context, previous.preparation.update(previous.objectId));
-  if (updated.exec.outcome !== "succeeded") {
+  const digest = address === undefined ? undefined : sha256Hex(address);
+  const updated = await runTrackingCommand(
+    context,
+    previous.preparation.update(previous.objectId, digest),
+  );
+  if (updated.exec.outcome !== "succeeded" && !(await tracksPushed(context, req))) {
     reportFailure();
     return;
   }
   if (req.setUpstreamTracking) {
-    await applyUpstreamTrackingIfRequested(context, req, reportFailure, "ref-current");
+    await applyUpstreamTracking(context, req, reportFailure);
   }
 }
 
@@ -570,11 +588,10 @@ async function trackPinnedPush(
 // through the dedicated, content-free `onUpstreamTrackingFailure` seam instead (AGENTS.md §7/§8: no
 // silent failures — the owning server logs this through its existing activity-log port, same as
 // `onPreparationFailure` above).
-async function applyUpstreamTrackingIfRequested(
+async function applyUpstreamTracking(
   ctx: RunContext,
   req: GitPublishExecRequest,
   onUpstreamTrackingFailure: (() => void) | undefined,
-  tracking: "create-ref" | "ref-current",
 ): Promise<void> {
   const reportFailure = onUpstreamTrackingFailure ?? ((): void => undefined);
   let argv: readonly string[];
@@ -600,10 +617,6 @@ async function applyUpstreamTrackingIfRequested(
     return;
   }
   if (current.stdout.trim().length > 0) return;
-  if (tracking === "create-ref" && !(await prepareLocalTrackingRef(ctx, req))) {
-    reportFailure();
-    return;
-  }
   // Reuses `runPush`, this file's ONE governed git invocation (the run-command evidence-wiring pin
   // counts it as the file's single soft-verdict call site): the same sandboxed executor, command
   // rules and termination evidence, and no second call site to justify. Every non-succeeded
@@ -618,19 +631,6 @@ function runTrackingCommand(ctx: RunContext, command: GitUpstreamRead): ReturnTy
     { ...ctx, runDeps: { ...ctx.runDeps, commandRules: command.commandRules } },
     command.argv,
   );
-}
-
-async function prepareLocalTrackingRef(
-  ctx: RunContext,
-  request: GitPublishExecRequest,
-): Promise<boolean> {
-  const preparation = buildTrackingRefPreparation(request);
-  if (preparation === undefined) return false;
-  if ((await readTrackingFetchMapping(ctx, request, preparation)) === undefined) return false;
-  // An existing ref belongs to the checkout's own fetch activity. An empty old value makes
-  // creation atomic, and branch --set-upstream-to independently requires a live tracking ref.
-  await runTrackingCommand(ctx, preparation.update(""));
-  return true;
 }
 
 async function readTrackingFetchMapping(

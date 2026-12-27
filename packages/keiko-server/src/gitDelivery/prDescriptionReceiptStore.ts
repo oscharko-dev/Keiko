@@ -10,7 +10,6 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import { describeError } from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -112,7 +111,7 @@ function scopeFor(context: PrDescriptionContext): ReceiptScope {
   if (!validDescriptionContext(context)) throw new ReceiptFailure("receipt-conflict");
   const fields = {
     repositoryId: deriveRepositoryId(realpathSync(context.workspace.root)),
-    remoteDigest: codingWorkbenchRemoteDigest(context.repository),
+    remoteDigest: context.remoteDigest,
     repository: context.repository.toLowerCase(),
     prNumber: context.prNumber,
   };

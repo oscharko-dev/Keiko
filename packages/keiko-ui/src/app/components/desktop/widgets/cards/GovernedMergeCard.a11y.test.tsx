@@ -3,7 +3,7 @@
 // and an outcome banner; asserts the polite live region exists for async outcome announcements; and
 // asserts readiness / outcome are conveyed by TEXT, not colour alone.
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { GovernedMergeCard, type GovernedMergeClient } from "./GovernedMergeCard";
@@ -121,7 +121,7 @@ describe("GovernedMergeCard — a11y (WCAG 2.2 AA)", () => {
     expect(screen.getByTestId("gm-readiness")).toHaveTextContent("Mergeable: yes");
     fireEvent.click(screen.getByLabelText("I confirm this high-risk merge"));
     fireEvent.click(screen.getByTestId("gm-submit"));
-    expect(await screen.findByTestId("gm-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("merge: blocked");
+    const outcome = await screen.findByTestId("gm-outcome");
+    expect(within(outcome).getByText("Merge is blocked.", { exact: true })).toBeVisible();
   });
 });

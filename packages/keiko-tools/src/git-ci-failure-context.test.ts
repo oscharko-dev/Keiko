@@ -10,6 +10,8 @@ import {
   failureRunner,
   page,
   response,
+  workflowFacts,
+  workflowRunner,
 } from "../../../tests/support/github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 import { collectGitCiRequirements } from "./git-ci-requirements.js";
 import type { GitCiProviderFacts } from "./git-ci-facts.js";
@@ -250,5 +252,58 @@ describe("CI diagnostic refusal boundaries", () => {
       failure: gitDeliveryObservationFailure("visibility-unknown"),
     });
     expect(request.run).not.toHaveBeenCalled();
+  });
+});
+
+// The provider's own addresses of checks, runs and jobs lie below its API root, which is another
+// one on a connected GitHub server.
+describe("CI diagnostics of a connected GitHub server", () => {
+  const SERVER = "https://git.example.test/github";
+  const API = `${SERVER}/api/v3`;
+
+  function onServer(facts: GitCiProviderFacts): GitCiProviderFacts {
+    const url = `${SERVER}/owner/repo/pull/17`;
+    return { ...facts, identity: { ...facts.identity, url } };
+  }
+
+  it.each([
+    [API, "observed"],
+    ["https://api.github.com", "unavailable"],
+  ])("reads a check run addressed below %s", async (api, status) => {
+    const facts = onServer(failureFacts());
+    const run = failureRunner(facts);
+    const read = run.getMockImplementation();
+    run.mockImplementation((argv) =>
+      argv[5]?.endsWith(`/check-runs/${String(CHECK.id)}`) === true
+        ? Promise.resolve(
+            response({ ...checkValue(), url: `${api}/repos/owner/repo/check-runs/123` }),
+          )
+        : (read?.(argv) ?? Promise.reject(new Error("fixture"))),
+    );
+    const result = await readGitCiFailureContext({ facts, run, stillAuthorized: () => true });
+    expect(result.status).toBe(status);
+  });
+
+  it.each([
+    [API, "observed"],
+    ["https://api.github.com", "unavailable"],
+  ])("reads the job of a workflow run addressed below %s", async (api, status) => {
+    const facts = onServer(workflowFacts());
+    const run = workflowRunner();
+    const read = run.getMockImplementation();
+    run.mockImplementation(async (argv) => {
+      const answer = await (read?.(argv) ?? Promise.reject(new Error("fixture")));
+      const identityUrl = JSON.stringify(failureFacts().identity.url);
+      const stdout = answer.stdout
+        .replaceAll(identityUrl, JSON.stringify(facts.identity.url))
+        .replaceAll("https://api.github.com", API)
+        .replaceAll(
+          `${API}/repos/owner/repo/actions/jobs/`,
+          `${api}/repos/owner/repo/actions/jobs/`,
+        );
+      return { ...answer, stdout };
+    });
+    const result = await readGitCiFailureContext({ facts, run, stillAuthorized: () => true });
+    expect(result.status).toBe(status);
   });
 });

@@ -1,0 +1,193 @@
+/* The pull request view of the Git window: design-system/git-window.html#pull-request. */
+.cmpView {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  height: 100%;
+  padding: var(--space-4);
+  overflow: auto;
+  color: var(--text-primary);
+  font: var(--text-body-sm) / 1.5 var(--font-ui);
+}
+
+.cmpView :is(h2, h3, p, dl, dd, ul) {
+  margin: 0;
+}
+
+.cmpTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--weight-semibold) var(--text-body) / 1.5 var(--font-ui);
+}
+
+.cmpForm,
+.cmpPanel {
+  display: grid;
+  flex: none;
+  gap: var(--space-3);
+}
+
+.cmpPanel {
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.cmpFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+}
+
+.cmpFact {
+  display: contents;
+}
+
+.cmpFacts dt,
+.cmpNote {
+  color: var(--fg-muted);
+}
+
+.cmpFacts dd {
+  overflow-wrap: anywhere;
+}
+
+.cmpRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.cmpField {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--fg-muted);
+}
+
+.cmpField :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--input-surface);
+  color: var(--input-text);
+  font: inherit;
+}
+
+.cmpField :is(input, select) {
+  height: var(--control-height);
+}
+
+.cmpField textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.cmpField :is(input, select, textarea):focus-visible {
+  border-color: var(--input-border-focus);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.cmpField [aria-invalid="true"] {
+  border-color: var(--feedback-danger);
+}
+
+.cmpInvalid {
+  color: var(--feedback-danger);
+}
+
+.cmpSegments {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+
+.cmpSegments label {
+  position: relative;
+  padding: 5px 12px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cmpSegments label:has(input:checked) {
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+}
+
+/* The input fills its label, so the whole segment is the target and shows the focus. */
+.cmpSegments input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.cmpSegments label:has(input:focus-visible),
+.cmpCheck:has(input:focus-visible) .cmpBox {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.cmpSegments label:has(input:disabled),
+.cmpCheck:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: var(--opacity-disabled);
+}
+
+.cmpCheck {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.cmpCheck input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.cmpBox {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--checkbox-border);
+  border-radius: 5px;
+  background: var(--checkbox-surface);
+  color: transparent;
+}
+
+.cmpCheck input:checked + .cmpBox {
+  border-color: transparent;
+  background: var(--checkbox-surface-selected);
+  color: var(--checkbox-mark);
+}
+
+.cmpActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.cmpList {
+  padding-inline-start: var(--space-5);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}

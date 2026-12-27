@@ -53,6 +53,7 @@ import {
   createTrustedGitDeliveryBranchProtectionReader,
   type GitDeliveryBranchProtectionReader,
 } from "./branchProtectionPreflight.js";
+import { withGitSendingSwitch } from "./sendingSwitch.js";
 
 // ─── Error envelope (typed, content-free) ────────────────────────────────────────────
 
@@ -423,8 +424,8 @@ export const createHandleGitDeliveryActionSheet = (
   const idGenerator = options.idGenerator ?? defaultActionId;
   const resolvePolicyPacks =
     options.policyPacks ??
-    ((_deps: UiHandlerDeps, actionKind: GitDeliveryActionKind): GitDeliveryTrustedPolicyPacks =>
-      defaultGitDeliveryPolicyPacksForAction(actionKind));
+    ((deps: UiHandlerDeps, actionKind: GitDeliveryActionKind): GitDeliveryTrustedPolicyPacks =>
+      withGitSendingSwitch(deps, defaultGitDeliveryPolicyPacksForAction(actionKind)));
   const now = options.now ?? ((): number => Date.now());
   const activityLog = options.activityLog ?? processServerLogSink();
   return async (ctx, deps): Promise<RouteResult> => {

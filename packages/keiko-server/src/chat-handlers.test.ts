@@ -52,7 +52,6 @@ import {
   type PrDescriptionRouteOptions,
 } from "./gitDelivery/prDescriptionRoutes.js";
 import { permittedGitDeliveryAuthority } from "./gitDelivery/runBoundAuthority.test-support.js";
-import { codingWorkbenchRemoteDigest } from "./coding-context/githubIssueResolution.js";
 import type { ChatGitChangeScope } from "./store/index.js";
 import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "./diagnostics-log.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -70,6 +69,7 @@ import {
 
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
+import { githubComOrigin, githubOriginDigest } from "./github/repositoryOrigin.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
 
 function deferredActivity(): { promise: Promise<void>; resolve: () => void } {
@@ -1664,7 +1664,10 @@ vi.mock("./gitDelivery/prExecution.js", async () => {
 const gitHubReaderAuthorized = vi.hoisted(() => vi.fn((): boolean => true));
 vi.mock("./coding-context/githubIssueReaderAuthorization.js", () => ({
   isGitHubIssueReaderAuthorized: gitHubReaderAuthorized,
-  githubRemoteOwnerAndRepoFor: (): Promise<string> => Promise.resolve("owner/repo"),
+  githubRemoteOriginFor: (): Promise<object> =>
+    Promise.resolve({ webUrl: "https://github.com", ownerAndRepo: "owner/repo" }),
+  unreadableConnectionRecorder: () => (): (() => undefined) => () => undefined,
+  unrecognisedOriginRecorder: (): (() => undefined) => () => undefined,
 }));
 
 describe("applyGitChangeDescription routes only through the description application service (#3400)", () => {
@@ -1755,7 +1758,7 @@ describe("createHandleGitChangeApplyDescription — the real handler Chat reache
     return {
       kind: "git-change",
       relationshipId,
-      remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+      remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
       comparisonLabel: "PR #123",
       baseRef: "main",
       headRef: "feature",

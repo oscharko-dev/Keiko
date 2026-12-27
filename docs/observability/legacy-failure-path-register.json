@@ -4136,12 +4136,6 @@
       "count": 2
     },
     {
-      "path": "packages/keiko-server/src/gitDelivery/requestPreparation.ts",
-      "owner": "gitDeliveryRepositoryBindingMismatch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/gitDelivery/runtimeGitService.ts",
       "owner": "RuntimeGitService.execute",
       "kind": "unregistered-catch",

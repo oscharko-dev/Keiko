@@ -36,12 +36,12 @@ import {
 } from "../coding-runtime/codingRuntimeSnapshotStore.js";
 import { runMigrations } from "../store/schema.js";
 import { githubIssueReaderRepositoryId } from "../coding-context/githubIssueReaderAuthorization.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
-import { AT, createDraftRun, readySnapshot } from "./ciObservationTest/_support.js";
+import { AT, REMOTE_DIGEST, createDraftRun, readySnapshot } from "./ciObservationTest/_support.js";
 import { clearJourneyReadinessMemo, createGitDeliveryJourneyRouteGroup } from "./journeyRoutes.js";
 import { DescriptionFixture } from "./prDescriptionTestSupport.js";
 import { applicationStatus } from "./prDescriptionProjection.js";
 import { createPrDescriptionReceiptStore } from "./prDescriptionReceiptStore.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -464,7 +464,7 @@ describe("journey observation route (#3389 AC1/AC5/AC6)", () => {
       expect(result.body).toMatchObject({
         status: "observed",
         outcome: {
-          binding: { runId: "run-1", remoteDigest: "a".repeat(64), prNumber: 17 },
+          binding: { runId: "run-1", remoteDigest: REMOTE_DIGEST, prNumber: 17 },
         },
       });
     } finally {
@@ -598,7 +598,7 @@ describe("journey observation route (#3389 AC1/AC5/AC6)", () => {
       const reopened = new DatabaseSync(dbPath);
       try {
         const restarted = createCodingRuntimeSnapshotStore(reopened);
-        const persisted = restarted.journeyOutcomes?.get("a".repeat(64), 17);
+        const persisted = restarted.journeyOutcomes?.get(REMOTE_DIGEST, 17);
         expect(persisted).toMatchObject({
           runId: "run-1",
           revision: 0,
@@ -961,7 +961,7 @@ async function seedJourneyWithAppliedReceipt(input: {
     if (repositoryId === undefined) throw new Error("Fixture parent repository required");
     expect(repositoryId).not.toBe(githubIssueReaderRepositoryId(description.root));
 
-    const remoteDigest = codingWorkbenchRemoteDigest("owner/repo");
+    const remoteDigest = githubOriginDigest(githubComOrigin("owner/repo"));
     const identity = description.remote.identity;
     const nowIso = new Date(now).toISOString();
     const DIGEST = "b".repeat(64);

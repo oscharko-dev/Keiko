@@ -70,9 +70,9 @@ both content-free, neither a Model Gateway call.
   known project's worktree.
 - **Trusted snapshot.** The snapshot is read server-side from the live worktree, so a client cannot
   assert, for example, a staged-file count that would slip a commit past preflight.
-- **Default local policy.** When no stricter pack is configured, `KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK`
-  permits the lowest risk class (`local-mutation`) and fail-closes for everything else. Policy is still
-  EVALUATED for every action; operators can supply stricter packs.
+- **Default local policy.** The built-in `KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK`
+  permits the lowest risk class (`local-mutation`) and fail-closes for everything else. Policy is
+  EVALUATED for every action; no setting replaces the pack.
 - **Message policy gate (AC2).** A policy-violating commit message is blocked with typed violation codes
   BEFORE the kernel runs — the kernel never receives a non-compliant message.
 - **No bypass (AC5).** The only path to a commit is the execute route, which always runs the message

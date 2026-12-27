@@ -63,7 +63,7 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
+import { GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS } from "./activityLogDefaults.js";
 import { produceCiReadinessSnapshot } from "./ciReadinessSnapshot.js";
 import { logGitDeliveryApprovalEvent } from "./approvalEvents.js";
 import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
@@ -88,11 +88,13 @@ import {
   createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
-  prepareGitDeliveryRequest,
+  prepareGitHubDeliveryRequest,
+  type PreparedGitDeliveryRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryAuthorityAuditSeams,
 } from "./requestPreparation.js";
+import { githubOriginDigest } from "../github/repositoryOrigin.js";
 import type { GitDeliveryDeliveredPullRequestAdmission } from "./runBoundAuthority.js";
 
 const MARK_READY_OUTCOME_FIELD_CONTRACTS = {
@@ -137,11 +139,9 @@ const MARK_READY_OUTCOME_FIELD_CONTRACTS = {
 } as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
 
 const MARK_READY_REFRESHED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   op: "git.delivery.pr-mark-ready.readiness-refreshed",
   category: "security",
-  owner: "keiko-server",
   emitter: "gitDelivery/prMarkReadyExecution.logPostTransitionObservation",
   fields: {
     runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
@@ -172,44 +172,34 @@ const MARK_READY_REFRESHED_OPERATION = defineActivityLogOperation({
       ],
     },
   },
-  causal: "correlation",
   lifecycle: "end",
   analyzerProjection: "timeline",
   failureClasses: ["git-pr-mark-ready-refresh"],
   proofIds: ["git.delivery.pr-mark-ready.readiness-refreshed.emitted-line"],
-  releaseImpact: "patch",
 });
 
 const MARK_READY_EXECUTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   op: "git.delivery.pr-mark-ready.executed",
   category: "security",
-  owner: "keiko-server",
   emitter: "gitDelivery/prMarkReadyExecution.logMarkReadyOutcome",
   fields: MARK_READY_OUTCOME_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "end",
   analyzerProjection: "timeline",
   failureClasses: ["git-pr-mark-ready-execution"],
   proofIds: ["git.delivery.pr-mark-ready.executed.emitted-line"],
-  releaseImpact: "patch",
 });
 
 const MARK_READY_DRIFT_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   op: "git.delivery.pr-mark-ready.drift",
   category: "security",
-  owner: "keiko-server",
   emitter: "gitDelivery/prMarkReadyExecution.logMarkReadyOutcome.drift",
   fields: MARK_READY_OUTCOME_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["git-pr-mark-ready-drift"],
   proofIds: ["git.delivery.pr-mark-ready.drift.emitted-line"],
-  releaseImpact: "patch",
 });
 
 type MarkReadyRefreshReason =
@@ -227,7 +217,7 @@ const MARK_READY_EXECUTION_FAILED: RouteResult = {
 };
 
 // #3384 B5-8: the ONE place this route group names its request's GitHub mutation target for
-// `prepareGitDeliveryRequest`'s repository-binding check.
+// `prepareGitHubDeliveryRequest`'s repository-binding check.
 function markReadyOwnerAndRepoOf(value: ValidatedMarkReadyRequest): string {
   return value.command.ownerAndRepo;
 }
@@ -270,9 +260,12 @@ export interface PrMarkReadyCommand {
   readonly transitionPayloadDigest: string;
 }
 
+// What the request itself can say. The repository digest is added from the verified origin.
+type RequestedMarkReady = Omit<PrMarkReadyCommand, "remoteDigest">;
+
 interface ValidatedMarkReadyRequest {
   readonly projectId: string;
-  readonly command: PrMarkReadyCommand;
+  readonly command: RequestedMarkReady;
   readonly approval: ParsedGitDeliveryApprovalRequest;
 }
 
@@ -292,7 +285,7 @@ function isBaseBranchName(value: unknown): value is string {
   return isSafeGitRef(value) && !value.startsWith("refs/");
 }
 
-function buildMarkReadyCommand(parsed: Record<string, unknown>): PrMarkReadyCommand | undefined {
+function buildMarkReadyCommand(parsed: Record<string, unknown>): RequestedMarkReady | undefined {
   if (
     !isOwnerAndRepo(parsed.ownerAndRepo) ||
     !isPrNumberString(parsed.prExternalId) ||
@@ -306,7 +299,6 @@ function buildMarkReadyCommand(parsed: Record<string, unknown>): PrMarkReadyComm
   return {
     kind: "pr-mark-ready",
     ownerAndRepo: parsed.ownerAndRepo,
-    remoteDigest: codingWorkbenchRemoteDigest(parsed.ownerAndRepo),
     prExternalId: parsed.prExternalId,
     headSha: parsed.headSha,
     baseSha: parsed.baseSha,
@@ -400,16 +392,14 @@ function markReadyAdapterFor(input: GovernedMarkReadyDispatch): GitPullRequestMa
       workspace,
       correlationId,
       current: continuityGuard,
+      repositoryDigest: input.command.remoteDigest,
       onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     }),
   });
 }
 
 function ciReaderFor(
-  deps: UiHandlerDeps,
-  workspace: WorkspaceInfo,
-  options: GitDeliveryPrMarkReadyRouteOptions,
-  correlationId: string | undefined,
+  { deps, workspace, options, correlationId, command }: GovernedMarkReadyDispatch,
   stillAuthorized: () => boolean,
 ): GitCiProviderReader {
   if (options.ciReaderFactory !== undefined) return options.ciReaderFactory(workspace);
@@ -420,6 +410,7 @@ function ciReaderFor(
       workspace,
       correlationId,
       current: stillAuthorized,
+      repositoryDigest: command.remoteDigest,
       onTerminated: gitDeliveryTerminationHandler(options, correlationId),
     }),
   });
@@ -574,17 +565,28 @@ function reportPostObservationFailure(input: PostTransitionObservationInput, err
 // plus the #3384 B5-8 repository-binding check against `markReadyOwnerAndRepoOf`). Extracted purely
 // to keep both call sites under the repo's max-lines-per-function bar — no behavioral seam of its
 // own.
-function prepareMarkReadyRequest(
+async function prepareMarkReadyRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-): ReturnType<typeof prepareGitDeliveryRequest<ValidatedMarkReadyRequest>> {
-  return prepareGitDeliveryRequest(
+): Promise<
+  PreparedGitDeliveryRequest<
+    Omit<ValidatedMarkReadyRequest, "command"> & { readonly command: PrMarkReadyCommand }
+  >
+> {
+  const prepared = await prepareGitHubDeliveryRequest(
     ctx,
     deps,
     MARK_READY_REQUEST_ERRORS,
     validate,
     markReadyOwnerAndRepoOf,
   );
+  if (!prepared.ok) return prepared;
+  const { value, workspace, origin } = prepared;
+  const command: PrMarkReadyCommand = {
+    ...value.command,
+    remoteDigest: githubOriginDigest(origin),
+  };
+  return { ok: true, value: { ...value, command }, workspace };
 }
 
 // ─── Approve handler (mints the server-issued approval claim execute consumes) ────────────────────
@@ -610,7 +612,7 @@ export const createHandlePrMarkReadyApprove = (
       projectId,
       workspace,
       "pull-request",
-      { handoff: "pr-mark-ready" },
+      { handoff: "pr-mark-ready", repositoryDigest: command.remoteDigest },
       handoffAudit(options.activityLog, deps, command),
     );
     if (!authority.allowed) return authority.result;
@@ -705,7 +707,7 @@ function reportReadinessFailure(input: GovernedMarkReadyDispatch, error: unknown
 async function dispatchGovernedMarkReady(
   input: GovernedMarkReadyDispatch,
 ): Promise<GitPrMarkReadyExecResult> {
-  const { command, workspace, options, correlationId, continuityGuard } = input;
+  const { command, options, correlationId, continuityGuard } = input;
   if (!continuityGuard()) {
     logGitDeliveryNoSpawnRefusal(
       options.activityLog ?? processServerLogSink(),
@@ -714,7 +716,7 @@ async function dispatchGovernedMarkReady(
     );
     return { schemaVersion: "1", outcome: "aborted", durationMs: 0 };
   }
-  const reader = ciReaderFor(input.deps, workspace, options, correlationId, continuityGuard);
+  const reader = ciReaderFor(input, continuityGuard);
   const readiness = await liveReadinessDrifted(reader, command);
   if (readiness.readFailure !== undefined) {
     reportReadinessFailure(input, readiness.readFailure.error);
@@ -810,7 +812,7 @@ async function dispatchOrBlock(
     projectId,
     workspace,
     operation: "pull-request",
-    target: { handoff: "pr-mark-ready" },
+    target: { handoff: "pr-mark-ready", repositoryDigest: command.remoteDigest },
     admitted: authority,
     next: options.beforeRemoteDispatch,
     denialCapture,
@@ -864,7 +866,7 @@ async function handleMarkReadyExecute(
     projectId,
     workspace,
     "pull-request",
-    { handoff: "pr-mark-ready" },
+    { handoff: "pr-mark-ready", repositoryDigest: command.remoteDigest },
     handoffAudit(options.activityLog, deps, command),
   );
   if (!authority.allowed) return authority.result;

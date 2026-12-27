@@ -516,8 +516,10 @@ function MergeApprovalGate({
   confirmed,
   busy,
   onChange,
+  server,
 }: {
   readonly confirmed: boolean;
+  readonly server: string | undefined;
   readonly busy: boolean;
   readonly onChange: (next: boolean) => void;
 }): ReactNode {
@@ -532,6 +534,9 @@ function MergeApprovalGate({
         <InfoIcon size={12} /> {t("governedDelivery.ui.highRisk")}
       </h3>
       <p className={styles.cmpFact}>{t("governedDelivery.ui.highRiskHint")}</p>
+      {server === undefined ? null : (
+        <p className={styles.cmpFact}>{t("governedDelivery.ui.mergeServer", { server })}</p>
+      )}
       <MergeCheckbox
         label={t("governedDelivery.ui.confirmHighRisk")}
         checked={confirmed}
@@ -670,8 +675,13 @@ function GovernedMergeBody({
 
   const onExecute = useCallback((): void => {
     setActionKey(targetKeyOf(form));
-    async.runExecute(formToInput(form, projectId), requiresApproval);
-  }, [async, form, projectId, requiresApproval]);
+    const digest = preview?.repositoryDigest;
+    const input = formToInput(form, projectId);
+    async.runExecute(
+      digest === undefined ? input : { ...input, expectedRepositoryDigest: digest },
+      requiresApproval,
+    );
+  }, [async, form, preview?.repositoryDigest, projectId, requiresApproval]);
 
   // Preview needs the full target; execute additionally requires a loaded preview, a chosen strategy, a
   // mergeable PR, and — when the policy gates approval — the explicit high-risk confirmation.
@@ -722,7 +732,7 @@ function GovernedMergeBody({
       >
         {governedDeliveryLiveText(
           { busy: async.busy, error: visibleError, outcome: visibleOutcome, preview },
-          tUi("governedDelivery.ui.merge"),
+          tUi,
           pendingMessage,
         )}
       </p>
@@ -730,7 +740,12 @@ function GovernedMergeBody({
       <StrategySelector form={form} preview={preview} busy={async.busy} onChange={onChange} />
       {preview !== null ? <MergeReadinessPanel preview={preview} /> : null}
       {requiresApproval ? (
-        <MergeApprovalGate confirmed={confirmed} busy={async.busy} onChange={setConfirmed} />
+        <MergeApprovalGate
+          confirmed={confirmed}
+          busy={async.busy}
+          server={preview?.server}
+          onChange={setConfirmed}
+        />
       ) : null}
       <div className={styles.cmpActionRow}>
         <button

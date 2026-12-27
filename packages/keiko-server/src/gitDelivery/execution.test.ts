@@ -178,7 +178,7 @@ function expectRestampFailure(
 
 async function expectWorktreeReadFailure(): Promise<void> {
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-nonrepo-")));
-  const deps = { evidenceStore: captureStore().store, redactor: buildRedactor({}) };
+  const deps = { env: {}, evidenceStore: captureStore().store, redactor: buildRedactor({}) };
   const activity = captureActivityLog();
   try {
     await expect(
@@ -321,6 +321,7 @@ describe("executeGovernedMutation — real git through the default seams", () =>
     const activity = captureActivityLog();
     git(["branch", "feature/peer"]);
     const deps = {
+      env: {},
       evidenceStore: cap.store,
       redactor: buildRedactor({}),
       reserveCodingCheckoutMutation: (rootPath: string): (() => void) | undefined => {
@@ -351,7 +352,7 @@ describe("executeGovernedMutation — real git through the default seams", () =>
   it("creates a branch and records evidence", async () => {
     const cap = captureStore();
     const activity = captureActivityLog();
-    const deps = { evidenceStore: cap.store, redactor: buildRedactor({}) };
+    const deps = { env: {}, evidenceStore: cap.store, redactor: buildRedactor({}) };
     const result = await executeGovernedMutation(
       {
         kind: "branch-create",
@@ -387,7 +388,7 @@ describe("executeGovernedMutation — real git through the default seams", () =>
       },
       { required: false },
       workspaceInfo(root),
-      { evidenceStore: captureStore().store, redactor: buildRedactor({}) },
+      { env: {}, evidenceStore: captureStore().store, redactor: buildRedactor({}) },
       { ...REAL_SEAMS, activityLog: activity.sink },
       "request-correlation-1",
     );
@@ -407,7 +408,7 @@ describe("executeGovernedMutation — real git through the default seams", () =>
 
   it("switches branch, stages a file, and commits — all through the kernel", async () => {
     const cap = captureStore();
-    const deps = { evidenceStore: cap.store, redactor: buildRedactor({}) };
+    const deps = { env: {}, evidenceStore: cap.store, redactor: buildRedactor({}) };
     git(["branch", "feature/y"]);
     const ws = workspaceInfo(root);
 
@@ -449,7 +450,7 @@ describe("executeGovernedMutation — real git through the default seams", () =>
 
   it("blocks a commit at preflight when nothing is staged (no mutation)", async () => {
     const cap = captureStore();
-    const deps = { evidenceStore: cap.store, redactor: buildRedactor({}) };
+    const deps = { env: {}, evidenceStore: cap.store, redactor: buildRedactor({}) };
     const result = await executeGovernedMutation(
       { kind: "commit", message: "feat: nothing", allowEmpty: false },
       { required: false },
@@ -466,7 +467,7 @@ describe("executeGovernedMutation — real git through the default seams", () =>
 
   it("uses the default policy pack (local-mutation permitted) when no packs are injected", async () => {
     const cap = captureStore();
-    const deps = { evidenceStore: cap.store, redactor: buildRedactor({}) };
+    const deps = { env: {}, evidenceStore: cap.store, redactor: buildRedactor({}) };
     // No seams at all → default node adapter, default reader, default clock/id, default local pack.
     const result = await executeGovernedMutation(
       {
@@ -515,7 +516,7 @@ describe("gitDeliveryTerminationHandler — correlation-id wiring for the runCom
 });
 
 // #3394 review follow-up: the interactive pinned-push path's best-effort `--set-upstream-to`
-// follow-up (git-publish-node.ts's `applyUpstreamTrackingIfRequested`) has no branch/remote/error
+// follow-up (git-publish-node.ts's `applyUpstreamTracking`) has no branch/remote/error
 // payload to log — this proves the line it DOES write is a distinct, body-free, correctly-routed
 // diagnostic that never overloads `git.delivery.mutation.failed` (which would misreport a
 // successful push as failed).
@@ -693,7 +694,7 @@ it("returns the same continuity refusal as the persisted remote delivery lifecyc
   });
   const result = await executeRemoteDelivery(
     workspaceInfo(root),
-    { evidenceStore: cap.store, redactor: buildRedactor({}) },
+    { env: {}, evidenceStore: cap.store, redactor: buildRedactor({}) },
     {
       ...REAL_SEAMS,
       activityLog: activity.sink,
@@ -1048,6 +1049,7 @@ describe("executeGovernedMutation — managed-root re-proof at the spawn boundar
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...managedAccessDeps(fixture, () => instance),
@@ -1102,6 +1104,7 @@ describe("executeGovernedMutation — managed-root re-proof at the spawn boundar
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...managedAccessDeps(fixture, () => fixture.instance),
@@ -1134,6 +1137,7 @@ describe("executeGovernedMutation — managed-root re-proof at the spawn boundar
           { required: false },
           workspaceInfo(fixture.managedWorktreePath),
           {
+            env: {},
             evidenceStore: cap.store,
             redactor: buildRedactor({}),
             ...managedAccessDeps(fixture, () => undefined),
@@ -1212,6 +1216,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...managedDepsWithRestamp(fixture, calls),
@@ -1251,6 +1256,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...managedDepsWithRestamp(fixture, calls),
@@ -1280,6 +1286,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...managedDepsWithRestamp(fixture, calls),
@@ -1325,6 +1332,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...base,
@@ -1381,6 +1389,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
         { required: false },
         workspaceInfo(fixture.managedWorktreePath),
         {
+          env: {},
           evidenceStore: cap.store,
           redactor: buildRedactor({}),
           ...base,
@@ -1434,6 +1443,7 @@ describe("executeGovernedMutation — verified-head restamp (#3382)", () => {
       { required: false },
       workspaceInfo(root),
       {
+        env: {},
         evidenceStore: cap.store,
         redactor: buildRedactor({}),
         workspaceProvisioning: {

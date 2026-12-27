@@ -1,4 +1,5 @@
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { unreadableConnectionRecorder } from "./coding-context/githubIssueReaderAuthorization.js";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -39,8 +40,6 @@ import {
 } from "@oscharko-dev/keiko-tools/internal/git-worktree-snapshot-node";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { AbortDeadlineRaceError, raceAbortDeadline } from "./abort-race.js";
-import { codingWorkbenchRemoteDigest } from "./coding-context/githubIssueResolution.js";
-import { githubOwnerAndRepoFromRemoteUrl } from "./gitDelivery/branchProtectionPreflight.js";
 import { describeError } from "./diagnostics-log.js";
 import { deriveRepositoryId } from "./task-workspace/naming.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
@@ -59,6 +58,11 @@ import { parseSnapshotMetadata } from "./gitChangeSnapshotMetadata.js";
 import { snapshotEntries } from "./gitChangeSnapshotEntries.js";
 import { resolveSnapshotBinaryFiles } from "./gitChangeSnapshotBinary.js";
 import { GitChangeSnapshotRegistry } from "./gitChangeSnapshotRegistry.js";
+import {
+  githubComRepositoryOrigin,
+  githubOriginDigest,
+  type GitHubRepositoryOriginResolver,
+} from "./github/repositoryOrigin.js";
 import type { GitSnapshotContent } from "./gitChangeSnapshotRegistry.js";
 
 const GIT_SNAPSHOT_CAPTURE_OPERATION = defineActivityLogOperation({
@@ -206,6 +210,8 @@ export interface GitChangeSnapshotServiceOptions {
   readonly runner?: GitProcessRunner;
   readonly logSink?: ServerLogSink;
   readonly now?: () => number;
+  /** Which GitHub server and repository `origin` is, from the GitHub Pods. Absent: github.com only. */
+  readonly resolveOrigin?: GitHubRepositoryOriginResolver;
 }
 
 // A promisor remote is what makes lazy fetch possible at all — a repository without one has
@@ -336,7 +342,13 @@ function boundedDuration(value: number | undefined, fallback: number, maximum: n
     : fallback;
 }
 
-async function repositoryReader(reader: GitSnapshotReader): Promise<GitSnapshotReader> {
+interface SnapshotRepositoryReader extends GitSnapshotReader {
+  readonly resolveOrigin: GitHubRepositoryOriginResolver;
+}
+
+async function repositoryReader(
+  reader: SnapshotRepositoryReader,
+): Promise<SnapshotRepositoryReader> {
   const root = await realpath(reader.cwd);
   const membership = await resolveGitMembership(
     root,
@@ -351,7 +363,7 @@ async function repositoryReader(reader: GitSnapshotReader): Promise<GitSnapshotR
   return { ...reader, cwd: repositoryRoot };
 }
 
-async function remoteDigest(reader: GitSnapshotReader): Promise<string | undefined> {
+async function remoteDigest(reader: SnapshotRepositoryReader): Promise<string | undefined> {
   const result = await reader.runner(["config", "--local", "--get", "remote.origin.url"], {
     cwd: reader.cwd,
     maxBytes: 4096,
@@ -363,8 +375,8 @@ async function remoteDigest(reader: GitSnapshotReader): Promise<string | undefin
   if (result.aborted === true) throw new GitSnapshotReadError("cancelled");
   if (result.timedOut === true) throw new GitSnapshotReadError("timeout");
   if (result.exitCode !== 0 || result.truncated) throw new GitSnapshotReadError("git-error");
-  const identity = githubOwnerAndRepoFromRemoteUrl(result.stdout.trim());
-  return identity === undefined ? undefined : codingWorkbenchRemoteDigest(identity);
+  const origin = reader.resolveOrigin(result.stdout.trim());
+  return origin === undefined ? undefined : githubOriginDigest(origin);
 }
 
 async function readSnapshotContent(
@@ -429,7 +441,7 @@ async function readLocalDivergence(
 }
 
 async function produceSnapshot(
-  reader: GitSnapshotReader,
+  reader: SnapshotRepositoryReader,
   input: GitChangeSnapshotCaptureInput,
   capturedAt: number,
 ): Promise<GitSnapshotContent> {
@@ -477,7 +489,7 @@ async function produceSnapshot(
 }
 
 async function verifySnapshotBinding(
-  reader: GitSnapshotReader,
+  reader: SnapshotRepositoryReader,
   input: GitChangeSnapshotCaptureInput,
   revisions: SnapshotRevisions,
   expectedRemote: string | undefined,
@@ -610,6 +622,7 @@ interface ServiceContext {
   readonly log: ServerLogSink;
   readonly runner: GitProcessRunner;
   readonly registry: GitChangeSnapshotRegistry;
+  readonly resolveOrigin: GitHubRepositoryOriginResolver;
 }
 
 async function captureSnapshot(
@@ -618,6 +631,10 @@ async function captureSnapshot(
   retain: boolean,
 ): Promise<GitChangeSnapshotCapture> {
   const startedAt = ctx.now();
+  const recorderFor = unreadableConnectionRecorder({
+    activityLog: ctx.log,
+    correlationId: input.correlationId,
+  });
   try {
     if (!isSafeGitRefName(input.baseRef) || !isSafeGitRefName(input.headRef))
       throw new GitSnapshotUnavailableError("invalid-ref");
@@ -629,6 +646,7 @@ async function captureSnapshot(
           runner: observedGitRunner(ctx.runner, ctx.log, input.correlationId),
           signal,
           timeoutMs,
+          resolveOrigin: (remoteUrl) => ctx.resolveOrigin(remoteUrl, recorderFor(remoteUrl)),
         });
         return await produceSnapshot(reader, input, startedAt);
       },
@@ -683,6 +701,7 @@ export function createGitChangeSnapshotService(
     log,
     registry,
     runner: immutableLocalRunner(runner),
+    resolveOrigin: options.resolveOrigin ?? githubComRepositoryOrigin,
   };
   return {
     capture: async (input) => await captureSnapshot(ctx, input, input.retain ?? true),

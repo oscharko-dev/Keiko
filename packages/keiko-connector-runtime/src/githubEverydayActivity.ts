@@ -42,6 +42,7 @@ const REASONS = [
   "branch-changed",
   "run-in-progress",
   "run-not-current",
+  "sending-switched-off",
   "outcome-unknown",
   "transport",
   "aborted",
@@ -427,6 +428,7 @@ const ERROR_KIND: Readonly<
   "branch-changed": null,
   "run-in-progress": null,
   "run-not-current": null,
+  "sending-switched-off": null,
   aborted: null,
 };
 

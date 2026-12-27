@@ -9,8 +9,8 @@ import { isAbsolute, relative, resolve } from "node:path";
 // persistence key, so the app renders GovernedPullRequestCard exactly as a launcher would. The two
 // governed PR routes are intercepted with deterministic governed JSON (no real gh/GitHub) so the
 // assertion is stable; the integration/contract suites already prove the routes enforce policy. The
-// browser proof here is narrower and load-bearing: the UI PR path is wired through the governed execute
-// RESPONSE and surfaces the block — there is no client-side "open anyway" escape hatch.
+// browser proof here is narrower and load-bearing: the UI PR path is wired through the governed review
+// and surfaces the block — there is no client-side "open anyway" escape hatch.
 
 const REPO = resolve(process.cwd());
 const EVIDENCE_DIR = resolve(REPO, "docs", "git-delivery", "evidence", "477");
@@ -23,6 +23,7 @@ const EXECUTE_ROUTE = "**/api/git-delivery/pr/execute";
 // `dev` is a legitimate integration base in the default PR policy pack; `experimental-trunk` is not.
 const SAFE_BASE = "dev";
 const BLOCKED_BASE = "experimental-trunk";
+const HEAD_BRANCH = "claude/issue-477-github-pr-command-center";
 
 interface PostedRequest {
   readonly baseBranchName?: unknown;
@@ -51,7 +52,7 @@ function previewBody(base: string): unknown {
   return {
     schemaVersion: "1",
     actionKind: "pr-create",
-    headBranchName: "claude/issue-477-github-pr-command-center",
+    headBranchName: HEAD_BRANCH,
     baseBranchName: base,
     headCommitSha: HEAD_COMMIT_SHA,
     riskClass: "protected-or-merge",
@@ -68,6 +69,15 @@ function previewBody(base: string): unknown {
     suggestedIssueRefs: ["#477"],
     titleByteLength: 10,
     bodyByteLength: 20,
+    review: {
+      digest: "d".repeat(64),
+      repository: "oscharko-dev/Keiko",
+      server: "github.com",
+      title: "feat: governed pr command center",
+      headBranch: HEAD_BRANCH,
+      baseBranch: base,
+      ...(blocked ? { refusal: "base-not-allowed" } : {}),
+    },
   };
 }
 
@@ -215,12 +225,13 @@ async function fillTarget(page: Page, base: string): Promise<void> {
   // text, so the unqualified locator became ambiguous once that panel started rendering alongside
   // this form. `exact: true` disambiguates to the create/update form's own field.
   await page.getByLabel("Repository (owner/repo)", { exact: true }).fill("oscharko-dev/Keiko");
-  await page.getByLabel("Base branch").fill(base);
+  await page.getByLabel("Into", { exact: true }).fill(base);
   await page.getByLabel("Pull request title").fill("feat: governed pr command center");
 }
 
 // The no-bypass proof: a base outside the integration allow-list must surface the governed block both at
-// preview time and — critically — when the Open button (the only PR affordance) is pressed.
+// preview time and — critically — when the Create button (the only PR affordance) is pressed: it is
+// refused in words, and neither a question nor a request to create follows.
 async function assertBlockedBaseIsBlocked(page: Page, ledger: RouteLedger): Promise<void> {
   await fillTarget(page, BLOCKED_BASE);
 
@@ -231,32 +242,25 @@ async function assertBlockedBaseIsBlocked(page: Page, ledger: RouteLedger): Prom
   await expect(readiness).toContainText("policy-pack-blocked");
 
   await page.getByTestId("gpr-submit").click();
-  const outcome = page.getByTestId("gpr-outcome");
-  await expect(outcome).toBeVisible();
-  await expect(outcome).toContainText("pr-create: blocked");
-  await expect(outcome).toContainText("reason: policy-pack-blocked");
-
-  expect(ledger.executeBodies.length).toBeGreaterThanOrEqual(1);
-  expect(ledger.executeBodies[ledger.executeBodies.length - 1]?.baseBranchName).toBe(BLOCKED_BASE);
+  const notice = page.getByTestId("git-send-notice");
+  await expect(notice).toContainText(`The pull request can't go into ${BLOCKED_BASE}`);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  expect(ledger.executeBodies).toHaveLength(0);
 }
 
 // Positive control: an integration-base PR reaches succeeded through the SAME execute route — so the
 // block above is policy talking, not a blanket PR failure.
 async function assertSafeBaseSucceeds(page: Page, ledger: RouteLedger): Promise<void> {
-  await page.getByLabel("Base branch").fill(SAFE_BASE);
-  // #3394 review: re-preview the changed target before executing — the previous preview was for
-  // BLOCKED_BASE, and the capture-and-resubmit contract only attaches `verifiedCommitSha` from a
-  // preview that is still valid for the CURRENT target (GovernedPullRequestCard.tsx's
-  // `usePrFormActionHandlers`), exactly as a real user reviewing before submitting would.
+  await page.getByLabel("Into", { exact: true }).fill(SAFE_BASE);
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(page.getByTestId("gpr-readiness")).toContainText("Policy: allowed");
   await page.getByTestId("gpr-submit").click();
-  await expect(page.getByTestId("gpr-outcome")).toContainText("pr-create: succeeded");
-  await expect(page.getByTestId("gpr-outcome")).toContainText("pr: #1499");
+  const question = page.getByRole("alertdialog", { name: "Create this pull request?" });
+  await question.getByRole("button", { name: "Create pull request" }).click();
+  await expect(page.getByTestId("gpr-created")).toContainText("Pull request #1499 created");
   const lastExecute = ledger.executeBodies[ledger.executeBodies.length - 1];
   expect(lastExecute?.baseBranchName).toBe(SAFE_BASE);
-  // The reviewed head commit is captured from the preview response just evaluated and threaded
-  // through to execute — never independently re-derived at click time.
+  // The commit is the one the confirmed review named, never re-derived at click time.
   expect(lastExecute?.verifiedCommitSha).toBe(HEAD_COMMIT_SHA);
 }
 
@@ -296,7 +300,7 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
     notes: [
       "Real packaged CLI UI; governedPullRequest window rendered through the real WindowsRegistry.",
       "PR routes intercepted with governed JSON for determinism; routing enforcement is proven by the integration/route/contract suites.",
-      "The UI exposes no open-anyway escape: the Open button always routes through /pr/execute and renders its governed response verbatim.",
+      "The UI exposes no open-anyway escape: Create always asks the server first, and a refusal ends there in words.",
     ],
     artifacts: ARTIFACT_NAMES,
   };

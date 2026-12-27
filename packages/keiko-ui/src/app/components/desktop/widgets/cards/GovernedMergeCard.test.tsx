@@ -6,6 +6,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { GovernedMergeCard, type GovernedMergeClient } from "./GovernedMergeCard";
 import {
   ApiError,
@@ -82,6 +83,43 @@ function fillTarget(): void {
 }
 
 describe("GovernedMergeCard", () => {
+  it("reports a failed merge preview in German", async () => {
+    await loadLocaleMessages("de");
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      render(
+        <I18nProvider>
+          <GovernedMergeCard
+            projectId={PROJECT}
+            ownerAndRepo="acme/app"
+            headBranchName="topic"
+            baseBranchName="main"
+            client={makeClient({
+              mergePreview: vi
+                .fn()
+                .mockRejectedValue(
+                  new ApiError(
+                    "GIT_DELIVERY_MERGE_UNAVAILABLE",
+                    "The provider is unavailable.",
+                    503,
+                  ),
+                ),
+            })}
+          />
+        </I18nProvider>,
+      );
+      fireEvent.change(await screen.findByLabelText("Pull-Request-Nummer"), {
+        target: { value: "1500" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Vorschau" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Die Merge-Anfrage konnte nicht verarbeitet werden.",
+      );
+    } finally {
+      localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("renders an empty state when no project root is provided", () => {
     render(<GovernedMergeCard client={makeClient()} />);
     expect(screen.getByTestId("gm-empty")).toBeInTheDocument();
@@ -277,7 +315,7 @@ describe("GovernedMergeCard", () => {
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("gm-submit"));
     expect(await screen.findByTestId("gm-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("merge: blocked");
+    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("Merge is blocked.");
     expect(screen.getByTestId("gm-outcome")).toHaveTextContent("reason: policy-pack-blocked");
     expect(screen.getByTestId("gm-outcome")).toHaveTextContent("blocker: base-protected");
   });
@@ -312,11 +350,14 @@ describe("GovernedMergeCard", () => {
     render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
     fillTarget();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "worktree unavailable (GIT_DELIVERY_MERGE_WORKTREE_UNAVAILABLE)",
-      ),
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The merge request could not be processed.",
     );
+    expect(
+      screen
+        .getByText("worktree unavailable (GIT_DELIVERY_MERGE_WORKTREE_UNAVAILABLE)")
+        .closest("details"),
+    ).not.toHaveAttribute("open");
   });
 
   it.each([

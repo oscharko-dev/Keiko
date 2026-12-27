@@ -48,6 +48,7 @@ import {
   scanForbiddenStrings,
   scanUnsafeFormatChars,
   type GitDeliveryParsedBody,
+  isValidUserInitiatedMarker,
 } from "./requestGuards.js";
 
 // ─── Error envelope (typed, content-free) ────────────────────────────────────────────────────
@@ -217,10 +218,6 @@ function badLocalMutationRequest(): Validation {
     kind: "err",
     result: errResult(400, "GIT_DELIVERY_LOCAL_BAD_REQUEST"),
   };
-}
-
-function isValidUserInitiatedMarker(value: unknown): boolean {
-  return value === undefined || value === true;
 }
 
 function validatePayloadEnvelope(spec: LocalMutationSpec, parsed: unknown): PayloadValidation {

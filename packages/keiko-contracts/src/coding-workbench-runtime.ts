@@ -52,6 +52,7 @@ export { validateCodingWorkbenchIssueBinding } from "./coding-workbench-issue-bi
 export {
   canonicalGitHubOwnerAndRepo,
   findGitHubIssueReferences,
+  GITHUB_COM_WEB_URL,
   GITHUB_ISSUE_NUMBER_MAX,
   GITHUB_ISSUE_REFERENCE_MAX_CHARS,
   GITHUB_ISSUE_REFERENCE_REJECTIONS,

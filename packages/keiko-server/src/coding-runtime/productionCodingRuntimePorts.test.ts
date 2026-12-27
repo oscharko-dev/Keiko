@@ -2455,19 +2455,42 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
 
   // U-50 audit: a remote that moved since the scope was bound is a stale condition, not a missing
   // capability, so it reports stale-snapshot and the UI can hide only the capability-absent reason.
-  it("treats a captured remote digest that no longer matches the scope as stale-snapshot", async () => {
-    const dispatcher = createProductionWorkbenchDescriptionDispatcher(
-      fakeDeps({
+  it.each([
+    ["the origin was replaced", "github-origin", "f".repeat(64), "stale-snapshot"],
+    [
+      "the original origin was restored after capture",
+      "github-origin",
+      SCOPE.remoteDigest,
+      "stale-snapshot",
+    ],
+    // The run began on a plain Git remote whose GitHub server was connected only afterwards.
+    [
+      "its server was connected after the run began",
+      "foreign-origin",
+      SCOPE.remoteDigest,
+      "generation-unavailable",
+    ],
+  ] as const)("maps another captured repository when %s", async (_case, kind, live, reason) => {
+    const repositoryIdentityAt = vi.fn(() => Promise.resolve({ kind, digest: live }));
+    const dispatcher = createProductionWorkbenchDescriptionDispatcher({
+      ...fakeDeps({
         snapshots: fakeSnapshots(() =>
           Promise.resolve({
             reference: "ref-1",
-            snapshot: snapshotFixture({ remoteDigest: "f".repeat(64) }),
+            snapshot: snapshotFixture({ remoteDigest: "e".repeat(64) }),
           }),
         ),
       }),
-    );
+      repositoryIdentityAt,
+    });
     const outcome = await dispatcher.generate(SCOPE, new AbortController().signal);
-    expect(outcome).toEqual({ reason: "stale-snapshot" });
+    expect(outcome).toEqual({ reason });
+    expect(repositoryIdentityAt).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(AbortSignal),
+      SCOPE.remoteDigest,
+    );
+    expect(generatePrDescriptionMock).not.toHaveBeenCalled();
   });
 
   // 2026-11-29 (UI walk on #4581): an issue-free run pushed to a plain Git remote, which has no
@@ -2478,24 +2501,42 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
   it.each([
     [
       "the repository the run was bound to, without GitHub",
+      "foreign-origin",
       SCOPE.remoteDigest,
       "generation-unavailable",
     ],
-    ["a repository whose GitHub origin was removed or replaced", "f".repeat(64), "stale-snapshot"],
-  ])("maps a capture without a GitHub remote identity in %s", async (_case, live, reason) => {
-    const { remoteDigest: _absent, ...foreign } = snapshotFixture();
-    const repositoryDigestAt = vi.fn(() => Promise.resolve(live));
-    const dispatcher = createProductionWorkbenchDescriptionDispatcher({
-      ...fakeDeps({
-        snapshots: fakeSnapshots(() => Promise.resolve({ reference: "ref-1", snapshot: foreign })),
-      }),
-      repositoryDigestAt,
-    });
-    const outcome = await dispatcher.generate(SCOPE, new AbortController().signal);
-    expect(outcome).toEqual({ reason });
-    expect(repositoryDigestAt).toHaveBeenCalledOnce();
-    expect(generatePrDescriptionMock).not.toHaveBeenCalled();
-  });
+    [
+      "a repository whose GitHub origin was removed or replaced",
+      "local",
+      "f".repeat(64),
+      "stale-snapshot",
+    ],
+    // The person can restore the connection, so the card must say so instead of disappearing.
+    [
+      "its own GitHub repository, whose server is disconnected",
+      "github-origin",
+      SCOPE.remoteDigest,
+      "github-connection-required",
+    ],
+  ] as const)(
+    "maps a capture without a GitHub remote identity in %s",
+    async (_case, kind, live, reason) => {
+      const { remoteDigest: _absent, ...foreign } = snapshotFixture();
+      const repositoryIdentityAt = vi.fn(() => Promise.resolve({ kind, digest: live }));
+      const dispatcher = createProductionWorkbenchDescriptionDispatcher({
+        ...fakeDeps({
+          snapshots: fakeSnapshots(() =>
+            Promise.resolve({ reference: "ref-1", snapshot: foreign }),
+          ),
+        }),
+        repositoryIdentityAt,
+      });
+      const outcome = await dispatcher.generate(SCOPE, new AbortController().signal);
+      expect(outcome).toEqual({ reason });
+      expect(repositoryIdentityAt).toHaveBeenCalledOnce();
+      expect(generatePrDescriptionMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("denies model egress and never calls the Model Gateway when no description authority admits the scope", async () => {
     const dispatcher = createProductionWorkbenchDescriptionDispatcher(

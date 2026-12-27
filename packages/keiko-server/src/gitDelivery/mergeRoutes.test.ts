@@ -65,7 +65,20 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal
   };
 });
 
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
+const mergeProviderDigests: (string | undefined)[] = [];
+vi.mock("./githubMergeProvider.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./githubMergeProvider.js")>();
+  return {
+    ...actual,
+    createGitHubMergeProvider: (
+      ...args: Parameters<typeof actual.createGitHubMergeProvider>
+    ): ReturnType<typeof actual.createGitHubMergeProvider> => {
+      mergeProviderDigests.push(args[1].repositoryDigest);
+      return actual.createGitHubMergeProvider(...args);
+    },
+  };
+});
+
 import type { CodingRuntimeSnapshotStore } from "../coding-runtime/codingRuntimeSnapshotStore.js";
 import {
   createHandleMergeApprove,
@@ -80,10 +93,13 @@ import {
   type GitDeliveryMergeSeams,
 } from "./mergeExecution.js";
 import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.js";
+import type { GitDeliveryRunAuthorityPort } from "./runBoundAuthority.js";
+import { connectedGitHubServer } from "../github/connectedServer.test-support.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
@@ -1072,7 +1088,7 @@ describe("merge approve (mints the approval execute consumes)", () => {
     })(ctxFor(APPROVE, mergeBody()), settled);
     expect(approveRes.status).toBe(200);
     expect(current).toHaveBeenCalledWith({
-      remoteDigest: codingWorkbenchRemoteDigest("oscharko-dev/Keiko"),
+      remoteDigest: githubOriginDigest(githubComOrigin("oscharko-dev/Keiko")),
       prNumber: 42,
     });
     const approval = (approveRes.body as { approval: GitDeliveryApprovalClaim }).approval;
@@ -1416,5 +1432,105 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
     expect(terminated).toHaveLength(1);
     expect(terminated[0]?.correlationId).toBe("request-correlation-merge-wiring");
     expect(terminated[0]?.extra?.childPid).toBe(9012);
+  });
+});
+
+// Two connected servers hold a repository of the same name. Only the first is the approved one.
+describe("merge on a connected GitHub server", () => {
+  const FIRST = "https://git.example.test";
+  const SECOND = "https://other.example.test";
+
+  function pointOriginAt(webUrl: string): Partial<UiHandlerDeps> {
+    execFileSync("git", ["remote", "set-url", "origin", `${webUrl}/oscharko-dev/Keiko.git`], {
+      cwd: projectId,
+    });
+    return connectedGitHubServer(webUrl, ["oscharko-dev/Keiko"]) as Partial<UiHandlerDeps>;
+  }
+
+  function admittedOn(webUrl: string): GitDeliveryRunAuthorityPort {
+    const active = deps().gitDeliveryAuthority?.current(new Date().toISOString());
+    if (active === undefined) throw new Error("the fixture needs an active run");
+    const repositoryDigest = githubOriginDigest({ webUrl, ownerAndRepo: "oscharko-dev/Keiko" });
+    return { current: () => ({ ...active, repositoryDigest }) };
+  }
+
+  async function approveThenExecute(second: string): Promise<number> {
+    const adapter = recordingMergeAdapter(READY_PROVIDER);
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const execution = seams({ approvalStore, mergeAdapterFactory: () => adapter.adapter });
+    const approved = await createHandleMergeApprove({ execution })(
+      ctxFor(APPROVE, mergeBody()),
+      deps(pointOriginAt(FIRST)),
+    );
+    expect(approved.status).toBe(200);
+    const { approval } = approved.body as { approval: GitDeliveryApprovalClaim };
+    await createHandleMergeExecute({ execution })(
+      ctxFor(EXECUTE, mergeBody({ approval })),
+      deps(pointOriginAt(second)),
+    );
+    return adapter.merges();
+  }
+
+  it("merges with the approval given for the same server", async () => {
+    expect(await approveThenExecute(FIRST)).toBe(1);
+  });
+
+  it("refuses to mint approval after origin moves away from the reviewed server", async () => {
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const issue = vi.spyOn(approvalStore, "issue");
+    const adapter = recordingMergeAdapter(READY_PROVIDER);
+    const execution = seams({ approvalStore, mergeAdapterFactory: () => adapter.adapter });
+    const preview = await createHandleMergePreview({ execution })(
+      ctxFor(PREVIEW, mergeBody()),
+      deps(pointOriginAt(FIRST)),
+    );
+    expect(preview.body).toMatchObject({
+      server: FIRST,
+      repositoryDigest: githubOriginDigest({ webUrl: FIRST, ownerAndRepo: "oscharko-dev/Keiko" }),
+    });
+    const { repositoryDigest } = preview.body as { repositoryDigest: string };
+    const approved = await createHandleMergeApprove({ execution })(
+      ctxFor(APPROVE, mergeBody({ expectedRepositoryDigest: repositoryDigest })),
+      deps(pointOriginAt(SECOND)),
+    );
+    expect(approved).toMatchObject({
+      status: 403,
+      body: { error: { code: "GIT_DELIVERY_MERGE_REPOSITORY_MISMATCH" } },
+    });
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it("refuses the approval after origin moved to another server", async () => {
+    expect(await approveThenExecute(SECOND)).toBe(0);
+  });
+
+  it("hands the approved repository to the provider that merges", async () => {
+    mergeProviderDigests.length = 0;
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const { mergeAdapterFactory: _stub, ...execution } = seams({ approvalStore });
+    const connected = deps(pointOriginAt(FIRST));
+    const approved = await createHandleMergeApprove({ execution })(
+      ctxFor(APPROVE, mergeBody()),
+      connected,
+    );
+    const { approval } = approved.body as { approval: GitDeliveryApprovalClaim };
+    await createHandleMergeExecute({ execution })(
+      ctxFor(EXECUTE, mergeBody({ approval })),
+      connected,
+    );
+    const digest = githubOriginDigest({ webUrl: FIRST, ownerAndRepo: "oscharko-dev/Keiko" });
+    expect(new Set(mergeProviderDigests)).toEqual(new Set([digest]));
+  });
+
+  it("refuses a run admitted for another server", async () => {
+    const approve = createHandleMergeApprove({ execution: seams() });
+    const connected = pointOriginAt(SECOND);
+    const request = (webUrl: string): ReturnType<typeof approve> =>
+      approve(
+        ctxFor(APPROVE, mergeBody()),
+        deps({ ...connected, gitDeliveryAuthority: admittedOn(webUrl) }),
+      );
+    expect((await request(SECOND)).status).toBe(200);
+    expect((await request(FIRST)).status).toBe(403);
   });
 });

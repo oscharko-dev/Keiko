@@ -69,6 +69,7 @@ const WRITE_REFUSALS = hintTable({
   "githubChange.connectionChanged": "connection-changed authorization-changed",
   "githubChange.accessDenied": "access-forbidden missing-permission",
   "githubChange.targetChanged": "pull-request-changed",
+  "githubChange.sendingOff": "sending-switched-off",
   "githubChange.runInProgress": "run-in-progress",
   // Like run-in-progress, only a re-run meets it; its sentence names the run, never the change.
   "githubChange.rerunNotCurrent": "run-not-current",

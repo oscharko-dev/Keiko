@@ -45,7 +45,12 @@ import { resetCodingWorkbenchContextWindowProbesForTests } from "../gateway-read
 import type { RouteContext } from "../routes.js";
 import { createRunRegistry } from "../runs.js";
 import { createInMemoryUiStore } from "../store/index.js";
-import { AT, createDraftRun, readySnapshot } from "../gitDelivery/ciObservationTest/_support.js";
+import {
+  AT,
+  REMOTE_DIGEST,
+  createDraftRun,
+  readySnapshot,
+} from "../gitDelivery/ciObservationTest/_support.js";
 import { admitModelCallWithCiRepair } from "./ciRepairModelCallAdmission.js";
 import { createCodingRuntimeCiReadinessStore } from "./codingRuntimeCiReadinessStore.js";
 import { createCodingRuntimeCiRepairBudgetStore } from "./codingRuntimeCiRepairBudgetStore.js";
@@ -107,7 +112,7 @@ function realRepairBudget(maxRuntimeMs: number): {
   const clock = { now: Date.parse(AT) };
   const context: CiRepairBudgetContext = {
     runId: "run-1",
-    remoteDigest: DIGEST,
+    remoteDigest: REMOTE_DIGEST,
     prNumber: 17,
     correlationId: "correlation-1",
     stillAuthorized: () => true,

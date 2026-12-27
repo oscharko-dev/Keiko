@@ -451,14 +451,32 @@ function chatDeployment(context: Invocation): GitHubDeployment | undefined {
   return chatReadBinding(context)?.endpoints.deployment;
 }
 
+/** Whether the administrator's switch lets Keiko push commits and open pull requests. */
+interface GitSendingPermission {
+  readonly sendingAllowed: boolean;
+}
+
 /**
- * A write is refused before any card when the message links a pull request of another GitHub (the
+ * A write is refused before any card when the administrator switched sending off (a new pull
+ * request, as from the Git window and the Workbench), or when the message links a pull request of another GitHub (the
  * answer names both hosts, as a read does), continues another action or does not name its target.
  */
 export function everydayWriteGuardRefusal(
   input: GitHubEverydayWriteInput,
   context: Pick<Invocation, "foreignLink" | "continuation" | "writeTarget">,
+  sending: GitSendingPermission,
 ): ManagedMcpToolResult | undefined {
+  if (!sending.sendingAllowed && input.operation === "github.create-pull-request")
+    return {
+      isError: true,
+      data: {
+        operation: input.operation,
+        outcome: "refused",
+        reason: "sending-switched-off",
+        message:
+          "The administrator of this installation switched off pushing and new pull requests. Nothing was changed on GitHub. Tell the person that their administrator can change this. Do not try another way.",
+      },
+    };
   const { foreignLink } = context;
   if (foreignLink !== undefined)
     return {
@@ -482,9 +500,10 @@ export function everydayWriteGuardRefusal(
 function everydayWriteForInvocation(
   input: GitHubEverydayWriteInput,
   context: Invocation,
+  sending: GitSendingPermission,
 ): Promise<ManagedMcpToolResult> {
   const { actionId } = context.mutationGuard;
-  const guarded = everydayWriteGuardRefusal(input, context);
+  const guarded = everydayWriteGuardRefusal(input, context, sending);
   if (guarded !== undefined) return Promise.resolve(guarded);
   return actionId !== undefined && context.reviews?.write !== undefined
     ? context.reviews.write(input, actionId, context.signal, context.beforeEffect)
@@ -522,9 +541,18 @@ const TARGETING: Pick<
   foreignTarget: (context) => context.foreignLink,
 };
 
+const REVIEW_CONTEXT: Pick<
+  GitHubReadProviderOptions<Invocation>,
+  "reviewSnapshotOwner" | "reviewLanguage"
+> = {
+  reviewSnapshotOwner: (context) => context.listSnapshots,
+  reviewLanguage: (context) => context.reviewLanguage ?? "en",
+};
+
 export function createGitHubChatCatalogRuntime(
   connections: GitHubConnectionRuntime,
   diagnostics: ServerDiagnosticSink | undefined,
+  sending: GitSendingPermission,
 ): ManagedChatCatalogRuntime<GitHubCatalogConsumer> {
   const read = createGitHubReadProvider<Invocation>({
     reserveSearch: connections.reserveSearch,
@@ -546,13 +574,12 @@ export function createGitHubChatCatalogRuntime(
     recordReviewAudit: (correlationId, observation) => {
       recordGitHubReviewAudit(connections.activityLog, correlationId, observation);
     },
-    reviewSnapshotOwner: (context) => context.listSnapshots,
-    reviewLanguage: (context) => context.reviewLanguage ?? "en",
+    ...REVIEW_CONTEXT,
     reviewPageReference: (context) =>
       context.continuation !== undefined && "operation" in context.continuation
         ? context.continuation.reviewPageReference
         : undefined,
-    everydayWrite: everydayWriteForInvocation,
+    everydayWrite: (input, context) => everydayWriteForInvocation(input, context, sending),
     reviewSession: reviewsForInvocation,
     request: (_binding, operation, context) => sendGitHubRequest(connections, operation, context),
     activity: chatGitHubActivity(connections),

@@ -38,6 +38,7 @@ interface PorcelainHeaders {
   headCommit?: string | undefined;
   detached: boolean;
   upstream?: GitUpstreamSummary | undefined;
+  compared?: true;
   ahead: number;
   behind: number;
 }
@@ -83,6 +84,7 @@ function applyHeader(record: string, headers: PorcelainHeaders): void {
     return;
   }
   if (body.startsWith("branch.ab ")) {
+    headers.compared = true;
     const parsed = parseAheadBehind(body.slice("branch.ab ".length));
     headers.ahead = parsed.ahead;
     headers.behind = parsed.behind;
@@ -131,6 +133,16 @@ export function isWriterStagingName(path: string): boolean {
   );
 }
 
+function observedUpstream({
+  upstream,
+  compared,
+  headCommit,
+}: PorcelainHeaders): GitUpstreamSummary | undefined {
+  return upstream === undefined || compared === true || headCommit === undefined
+    ? upstream
+    : { ...upstream, gone: true };
+}
+
 export function parsePorcelainV2Branch(
   stdout: string,
   view: "raw" | "display" = "raw",
@@ -156,7 +168,7 @@ export function parsePorcelainV2Branch(
     branch: headers.branch,
     ...(headers.headCommit === undefined ? {} : { headCommit: headers.headCommit }),
     detached: headers.detached,
-    upstream: headers.upstream,
+    upstream: observedUpstream(headers),
     ahead: headers.ahead,
     behind: headers.behind,
     stagedCount: counts.staged,

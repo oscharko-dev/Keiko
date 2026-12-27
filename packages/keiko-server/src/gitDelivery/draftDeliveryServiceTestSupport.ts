@@ -23,15 +23,13 @@ import {
   readGitIndexTreeDigest,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { createCodingRuntimeSnapshotStore } from "../coding-runtime/codingRuntimeSnapshotStore.js";
-import {
-  codingWorkbenchIssueBindingDigest,
-  codingWorkbenchRemoteDigest,
-} from "../coding-context/githubIssueResolution.js";
+import { codingWorkbenchIssueBindingDigest } from "../coding-context/githubIssueResolution.js";
 import { runMigrations } from "../store/schema.js";
 import { foreignOriginDigest } from "./verifiedRepositoryIdentity.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { DraftDeliveryController } from "./draftDeliveryService.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   DraftDeliveryFailure,
   type DraftBranchTargetResolution,
@@ -140,7 +138,9 @@ export class DraftDeliveryFixture {
     if (this.githubOrigin && this.realPublish)
       throw new Error("a github.com origin fixture publishes through the stub adapter");
     this.repositoryKind = this.githubOrigin ? "github-origin" : "foreign-origin";
-    this.branchTarget = this.githubOrigin ? { ok: true, repository: REPOSITORY } : { ok: true };
+    this.branchTarget = this.githubOrigin
+      ? { ok: true, origin: githubComOrigin(REPOSITORY) }
+      : { ok: true };
     this.branch = fixture.branch ?? (this.issueFree ? "claude/task-1" : "feature/issue-1");
     this.initializeRepository();
     runMigrations(this.db);
@@ -190,7 +190,7 @@ export class DraftDeliveryFixture {
     const fields = {
       schemaVersion: "1",
       repositoryId: "repository-1",
-      remoteDigest: codingWorkbenchRemoteDigest(REPOSITORY),
+      remoteDigest: githubOriginDigest(githubComOrigin(REPOSITORY)),
       issueNumber: 1,
       issueIdDigest: DIGEST,
       defaultBaseRef: "master",
@@ -200,7 +200,7 @@ export class DraftDeliveryFixture {
   }
   /** The identity digest the run was admitted with: the issue's remote, or the foreign origin's. */
   public get repositoryDigest(): string {
-    if (this.githubOrigin) return codingWorkbenchRemoteDigest(REPOSITORY);
+    if (this.githubOrigin) return githubOriginDigest(githubComOrigin(REPOSITORY));
     return this.issueFree ? foreignOriginDigest(this.remote) : this.issue.remoteDigest;
   }
   private makeContext(): DraftDeliveryRunContext {
@@ -386,6 +386,7 @@ export class DraftDeliveryFixture {
   }
   private makeMutationDeps(): DraftDeliveryServiceOptions["mutationDeps"] {
     return {
+      env: {},
       redactor: (value): unknown => value,
       evidenceStore: {
         put: (id, body): string => {
@@ -433,7 +434,7 @@ export class DraftDeliveryFixture {
         await this.asyncBeforeTarget?.();
         this.recordTarget(context, { ok: this.targetReason === undefined });
         return this.targetReason === undefined
-          ? { ok: true, repository: REPOSITORY }
+          ? { ok: true, origin: githubComOrigin(REPOSITORY) }
           : { ok: false, reason: this.targetReason };
       },
       inspectionAdapter: () => this.adapter,

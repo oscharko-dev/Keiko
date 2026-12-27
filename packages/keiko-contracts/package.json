@@ -475,6 +475,10 @@
       "types": "./dist/git-repository-summary.d.ts",
       "import": "./dist/git-repository-summary.js"
     },
+    "./runtime/git-person-send": {
+      "types": "./dist/git-person-send.d.ts",
+      "import": "./dist/git-person-send.js"
+    },
     "./runtime/git-sync": {
       "types": "./dist/git-sync.d.ts",
       "import": "./dist/git-sync.js"

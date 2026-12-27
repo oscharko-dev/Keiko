@@ -1,0 +1,47 @@
+/* The facts of the send confirmation: design-system/git-window.html#send. */
+.cmpDetails {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.cmpDetails,
+.cmpFacts {
+  font: var(--text-body) / 1.5 var(--font-ui);
+}
+
+.cmpFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.cmpFact {
+  display: contents;
+}
+
+.cmpFact dt {
+  color: var(--fg-muted);
+}
+
+.cmpFact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cmpCommits summary {
+  cursor: pointer;
+}
+
+.cmpCommits ol {
+  max-height: min(16rem, 30dvh);
+  margin: var(--space-2) 0 0;
+  padding-inline-start: var(--space-6);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.cmpNote {
+  margin: 0;
+  color: var(--fg-muted);
+}

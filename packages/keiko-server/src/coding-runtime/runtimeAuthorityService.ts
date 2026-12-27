@@ -954,13 +954,7 @@ export class CodingRuntimeAuthorityService {
     this.activeGitDeliveryAuthority = {
       runId,
       envelopeDigest: authorityRef.envelopeDigest,
-      // Git-delivery's `projectId` is the canonical workspace root its route resolves and then
-      // compares with `workspaceRoot` at admission. The runtime context's `projectId` is the
-      // repository identity used by runtime-fact projection, so projecting it here made every
-      // managed-worktree delivery request fail `workspace-out-of-envelope` even when the exact
-      // active root matched. Preserve both meanings at their owning boundaries.
-      projectId: context.workspaceRoot,
-      workspaceRoot: context.workspaceRoot,
+      ...deliveryWorkspace(context),
       branch: context.branch,
       authority: envelope.authority,
     };
@@ -2129,6 +2123,27 @@ function runtimeDeadlineMs(
     Date.parse(envelope.authority.expiresAt),
     Date.parse(nowIso) + envelope.authority.budget.maxRuntimeMs,
   );
+}
+
+// Git-delivery's `projectId` is the canonical workspace root its route resolves and then compares
+// with `workspaceRoot` at admission. The runtime context's `projectId` is the repository identity
+// used by runtime-fact projection, so projecting it here made every managed-worktree delivery
+// request fail `workspace-out-of-envelope` even when the exact active root matched. Preserve both
+// meanings at their owning boundaries. A run admitted on a GitHub repository delivers
+// through that one alone; any other run names none.
+function deliveryWorkspace(context: CodingRuntimeTrustedContext): {
+  readonly projectId: string;
+  readonly workspaceRoot: string;
+  readonly repositoryDigest?: string;
+  readonly repositoryKind?: NonNullable<CodingRuntimeTrustedContext["repositoryIdentity"]>["kind"];
+} {
+  const { workspaceRoot, repositoryIdentity: identity } = context;
+  return {
+    projectId: workspaceRoot,
+    workspaceRoot,
+    ...(identity === undefined ? {} : { repositoryKind: identity.kind }),
+    ...(identity?.kind === "github-origin" ? { repositoryDigest: identity.digest } : {}),
+  };
 }
 
 function stateForMint(

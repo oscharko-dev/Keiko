@@ -1,10 +1,18 @@
 "use client";
 
 import { useCallback, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ApiError, type GitDeliveryMutationResponse } from "@/lib/api";
-import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import {
+  ApiError,
+  type GitDeliveryMutationResponse,
+  type GitDeliveryMutationStatus,
+} from "@/lib/api";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
 import { Icons } from "../../Icons";
 import { codedMessage } from "@/lib/browser-session-wait";
+import { TechnicalDetails } from "./git-client/person-send-notice";
 
 const GitIcon = Icons.git;
 const CheckIcon = Icons.check;
@@ -195,18 +203,17 @@ export function useGovernedDeliveryPreview<Input, Preview, State extends Deliver
 /** Announce common delivery progress through each card's existing live region. */
 export function governedDeliveryLiveText(
   state: DeliveryRequestState & {
-    readonly outcome: { readonly status: string } | null;
+    readonly outcome: { readonly status: GitDeliveryMutationStatus } | null;
     readonly preview: { readonly recommendation: string } | null;
   },
-  operation: string,
+  t: OptionalWidgetTranslate,
   pendingMessage = "",
 ): string {
-  if (state.busy) return `${operation} action running.`;
-  if (state.error !== null) return `${operation} action failed: ${state.error}`;
+  if (state.busy) return t("governedDelivery.ui.mergeRunning");
+  if (state.error !== null) return t("governedDelivery.ui.mergeError");
   if (pendingMessage !== "") return pendingMessage;
-  if (state.outcome !== null) return `${operation} ${state.outcome.status}.`;
-  if (state.preview !== null)
-    return `Preview ready. Recommendation: ${state.preview.recommendation}.`;
+  if (state.outcome !== null) return t(`governedDelivery.mergeOutcome.${state.outcome.status}`);
+  if (state.preview !== null) return t("governedDelivery.ui.mergePreviewReady");
   return "";
 }
 
@@ -236,16 +243,23 @@ export function GovernedDeliveryOutcome({
   testId,
   details,
 }: {
-  readonly result: { readonly actionKind: string; readonly status: string } | null;
+  readonly result: { readonly status: GitDeliveryMutationStatus } | null;
   readonly error: string | null;
   readonly testId: string;
   readonly details: readonly string[];
 }): ReactNode {
+  const t = useOptionalWidgetTranslate();
   if (error !== null) {
     return (
-      <p role="alert" style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
-        <InfoIcon size={12} /> {error}
-      </p>
+      <div>
+        <p
+          role="alert"
+          style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}
+        >
+          <InfoIcon size={12} /> {t("governedDelivery.ui.mergeError")}
+        </p>
+        <TechnicalDetails codes={[error]} />
+      </div>
     );
   }
   if (result === null) return null;
@@ -255,17 +269,9 @@ export function GovernedDeliveryOutcome({
       style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}
     >
       <p style={{ fontSize: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}>
-        <CheckIcon size={12} /> {result.actionKind}: {result.status}
+        <CheckIcon size={12} /> {t(`governedDelivery.mergeOutcome.${result.status}`)}
       </p>
-      {details.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-caption)" }}>
-          {details.map((code) => (
-            <li key={code} style={{ color: "var(--fg-muted)" }}>
-              {code}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <TechnicalDetails codes={details} />
     </div>
   );
 }

@@ -7,19 +7,19 @@
 
 import { describe, expect, it } from "vitest";
 import type { CodingWorkbenchIssueBinding } from "@oscharko-dev/keiko-contracts";
+import type { DraftDeliveryRepositoryBinding } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
+import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
-import {
-  codingWorkbenchIssueBindingDigest,
-  codingWorkbenchRemoteDigest,
-} from "../coding-context/githubIssueResolution.js";
+import { codingWorkbenchIssueBindingDigest } from "../coding-context/githubIssueResolution.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
-import { resolveDraftRepository } from "./draftDeliveryFacts.js";
+import { prTargetMatches, resolveDraftRepository } from "./draftDeliveryFacts.js";
 import {
   DraftDeliveryFailure,
   type DraftDeliveryDependencies,
   type IssueBoundDraftDeliveryRunContext,
   type DraftDeliveryTargetResolution,
 } from "./draftDeliveryTypes.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -35,7 +35,7 @@ function makeIssueBinding(): CodingWorkbenchIssueBinding {
   const fields = {
     schemaVersion: "1",
     repositoryId: "repository-1",
-    remoteDigest: codingWorkbenchRemoteDigest(REPOSITORY),
+    remoteDigest: githubOriginDigest(githubComOrigin(REPOSITORY)),
     issueNumber: 1,
     issueIdDigest: DIGEST,
     defaultBaseRef: "main",
@@ -88,6 +88,7 @@ function makeDependencies(events: ServerLogEvent[], repository: string): DraftDe
       adoptDraftDeliveryFromPredecessor: neverCalled("snapshots.adoptDraftDeliveryFromPredecessor"),
     },
     mutationDeps: {
+      env: {},
       redactor: (value: unknown): unknown => value,
       evidenceStore: createInMemoryEvidenceStore(),
     },
@@ -99,7 +100,7 @@ function makeDependencies(events: ServerLogEvent[], repository: string): DraftDe
       },
     },
     resolveTarget: (): Promise<DraftDeliveryTargetResolution> =>
-      Promise.resolve({ ok: true, repository }),
+      Promise.resolve({ ok: true, origin: githubComOrigin(repository) }),
     inspectionAdapter: neverCalled("inspectionAdapter"),
     publishSeams: neverCalled("publishSeams"),
     pullRequestSeams: neverCalled("pullRequestSeams"),
@@ -182,5 +183,58 @@ describe("resolveDraftRepository repository drift", () => {
 
     await expect(resolveDraftRepository(dependencies, context)).resolves.toBe(REPOSITORY);
     expect(events).toHaveLength(0);
+  });
+});
+
+describe("prTargetMatches", () => {
+  const SERVER = "https://git.example.test/github";
+  const SHA = "1".repeat(40);
+
+  function binding(remoteDigest: string): DraftDeliveryRepositoryBinding {
+    return {
+      kind: "github-repository",
+      runId: "run-1",
+      workspaceDigest: DIGEST,
+      runtimeAuthorityDigest: DIGEST,
+      envelopeDigest: DIGEST,
+      remoteDigest,
+      remoteAlias: "origin",
+      repository: REPOSITORY,
+      baseRef: "main",
+      baseSha: "2".repeat(40),
+      headRef: "feature/work",
+      headSha: SHA,
+      verifiedCommitProposalId: "commit-1",
+      recoveryId: "recovery-1",
+    };
+  }
+
+  function pullRequestOn(webUrl: string): GitPullRequestIdentity {
+    return {
+      number: 7,
+      externalId: "PR_7",
+      url: `${webUrl}/${REPOSITORY}/pull/7`,
+      repository: REPOSITORY,
+      headRepository: REPOSITORY,
+      headRef: "feature/work",
+      headSha: SHA,
+      baseRef: "main",
+      baseSha: "2".repeat(40),
+      state: "open",
+      isDraft: true,
+    };
+  }
+
+  const onServer = githubOriginDigest({ webUrl: SERVER, ownerAndRepo: REPOSITORY });
+  const onGitHubCom = githubOriginDigest(githubComOrigin(REPOSITORY));
+
+  it.each([
+    ["a github.com run and pull request", onGitHubCom, "https://github.com", true],
+    ["a server run and its pull request", onServer, SERVER, true],
+    ["a server run and a github.com pull request", onServer, "https://github.com", false],
+    ["a github.com run and a server pull request", onGitHubCom, SERVER, false],
+    ["a server that looks alike", onServer, "https://git.example.test.attacker.test/github", false],
+  ])("compares the server of %s", (_case, remoteDigest, webUrl, matches) => {
+    expect(prTargetMatches(pullRequestOn(webUrl), binding(remoteDigest))).toBe(matches);
   });
 });

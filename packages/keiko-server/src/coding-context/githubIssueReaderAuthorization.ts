@@ -2,6 +2,7 @@ import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { ServerLogLevel, ServerLogSink } from "../observability/index.js";
+import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { realpathSync } from "node:fs";
 import { REDACTION_PLACEHOLDER } from "@oscharko-dev/keiko-security";
 import {
@@ -13,7 +14,15 @@ import {
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { readGitRemoteUrl } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 
-import { githubOwnerAndRepoFromRemoteUrl } from "../gitDelivery/branchProtectionPreflight.js";
+import {
+  githubComOrigin,
+  githubRepositoryOrigin,
+  type GitHubRepositoryOrigin,
+  type GitHubRepositoryOriginDeps,
+  type UnrecognisedGitHubOrigin,
+  type UnrecognisedGitHubOriginObserver,
+  type UnrecognisedGitHubOriginReason,
+} from "../github/repositoryOrigin.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import type { GitHubCodeContextApiPort } from "./githubCodeContextConnector.js";
 import { createGitHubConnectorCodeContextPort } from "./githubConnectorCodeContextPort.js";
@@ -62,12 +71,30 @@ const GITHUB_REMOTE_EVALUATED_OPERATION = defineActivityLogOperation({
         "resolved",
         "repository-unresolved",
         "remote-not-github",
+        "repository-not-in-pod",
+        "connection-ambiguous",
+        "connection-outdated",
+        "connection-store-unreadable",
         "remote-redacted",
         "remote-unreadable",
         "resolver-failed",
       ],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
+    frames: {
+      type: "string-array",
+      dataClass: "opaque-id",
+      required: false,
+      maxLength: 512,
+      maxItems: 8,
+    },
+    causeChain: {
+      type: "string-array",
+      dataClass: "error-kind",
+      required: false,
+      maxLength: 128,
+      maxItems: 5,
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -208,7 +235,7 @@ function decide(
  * whether GitHub reading is turned on for this local checkout, NOT which remote repository may be
  * read. Two clones of the same remote are two separate grants. Binding a per-read decision to the
  * checkout's OWN remote repository, verified fresh on every call rather than cached at grant time,
- * is a separate, stronger guarantee that this row does not carry: see `githubRemoteOwnerAndRepoFor`
+ * is a separate, stronger guarantee that this row does not carry: see `githubRemoteOriginFor`
  * below, which every read path (`codingContextRoutes.ts`'s `composeCodingContextConnectors` and its
  * editor twin) resolves per request and compares against the ref through
  * `codeContextConnector.ts`'s `connectorAuthorized`. A checkout repointed to a new remote therefore
@@ -267,16 +294,16 @@ export function gitHubCodeContextPortFor(
 /**
  * Why the checkout resolved to a GitHub repository, or why it did not.
  *
- * The four refusals are NOT interchangeable, even though every one of them denies. Three are the
- * expected shape of a checkout that simply has no GitHub remote to read; `remote-unreadable` and
- * `resolver-failed` are operational faults. Collapsing them, as this module first did, left an
+ * The refusals are NOT interchangeable, even though every one of them denies. Most are the
+ * expected shape of a checkout that has no GitHub remote or no current connection to its server;
+ * `remote-unreadable`, `resolver-failed` and `connection-store-unreadable` are operational faults. Collapsing them, as this module first did, left an
  * operator unable to tell a deployment whose `git` is broken from one that is behaving exactly as
  * designed — both were silence followed by a denied read.
  */
 export type GitHubRemoteResolutionOutcome =
   | "resolved"
   | "repository-unresolved"
-  | "remote-not-github"
+  | UnrecognisedGitHubOriginReason
   | "remote-redacted"
   | "remote-unreadable"
   | "resolver-failed";
@@ -290,6 +317,7 @@ function isOperationalFault(outcome: GitHubRemoteResolutionOutcome): boolean {
   return (
     outcome === "remote-unreadable" ||
     outcome === "resolver-failed" ||
+    outcome === "connection-store-unreadable" ||
     outcome === "remote-redacted"
   );
 }
@@ -310,6 +338,7 @@ function recordRemoteResolution(
   outcome: GitHubRemoteResolutionOutcome,
   observation: GitHubIssueReaderAuthorizationObservation,
   failureKind?: ActivityLogErrorKind,
+  cause?: unknown,
 ): void {
   const sink = observation.activityLog ?? processServerLogSink();
   sink.write(
@@ -320,7 +349,13 @@ function recordRemoteResolution(
         correlationId: observation.correlationId ?? UNKNOWN_CORRELATION_ID,
         ...(failureKind === undefined ? {} : { errorKind: failureKind }),
       },
-      { outcome, ...(failureKind === undefined ? {} : { failureKind }) },
+      {
+        outcome,
+        ...(failureKind === undefined ? {} : { failureKind }),
+        ...(cause === undefined
+          ? {}
+          : { frames: keikoStackFrames(cause), causeChain: causeChain(cause) }),
+      },
     ),
   );
 }
@@ -347,11 +382,11 @@ async function resolveThroughInjectedResolver(
   repositoryRoot: string,
   resolver: (repositoryRoot: string) => Promise<string | undefined>,
   observation: GitHubIssueReaderAuthorizationObservation,
-): Promise<string | undefined> {
+): Promise<GitHubRepositoryOrigin | undefined> {
   try {
     const resolved = await resolver(repositoryRoot);
     recordRemoteResolution(resolved === undefined ? "remote-not-github" : "resolved", observation);
-    return resolved;
+    return resolved === undefined ? undefined : githubComOrigin(resolved);
   } catch {
     recordRemoteResolution(
       "resolver-failed",
@@ -366,11 +401,14 @@ async function resolveThroughInjectedResolver(
 // closed vocabulary cannot represent: a failed remote read is a read failure, a failed resolver an
 // unavailable dependency, and either one after the request was cancelled is a cancellation.
 function remoteResolutionErrorKind(
-  outcome: Extract<GitHubRemoteResolutionOutcome, "resolver-failed" | "remote-unreadable">,
+  outcome: Extract<
+    GitHubRemoteResolutionOutcome,
+    "resolver-failed" | "remote-unreadable" | "connection-store-unreadable"
+  >,
   observation: GitHubIssueReaderAuthorizationObservation,
 ): ActivityLogErrorKind {
   if (observation.signal?.aborted === true) return "cancelled";
-  return outcome === "remote-unreadable" ? "read-failed" : "unavailable";
+  return outcome === "resolver-failed" ? "unavailable" : "read-failed";
 }
 
 /**
@@ -387,12 +425,12 @@ function remoteResolutionErrorKind(
  * widens: the caller treats "no allowed repository" as "authorize nothing". Every path says on the
  * activity log WHICH of those it was, so a denial that is really a broken `git` is visible as one.
  */
-export async function githubRemoteOwnerAndRepoFor(
+export async function githubRemoteOriginFor(
   repositoryRoot: string | undefined,
-  processEnv: NodeJS.ProcessEnv,
+  deps: GitHubRepositoryOriginDeps & Pick<UiHandlerDeps, "env">,
   resolver?: (repositoryRoot: string) => Promise<string | undefined>,
   observation: GitHubIssueReaderAuthorizationObservation = {},
-): Promise<string | undefined> {
+): Promise<GitHubRepositoryOrigin | undefined> {
   if (repositoryRoot === undefined || repositoryRoot === "") {
     recordRemoteResolution("repository-unresolved", observation);
     return undefined;
@@ -405,7 +443,7 @@ export async function githubRemoteOwnerAndRepoFor(
     remoteUrl = await readGitRemoteUrl(
       {
         workspace: contentFreeWorkspaceFor(repositoryRoot),
-        processEnv,
+        processEnv: deps.env,
         signal: observation.signal,
       },
       "origin",
@@ -420,20 +458,68 @@ export async function githubRemoteOwnerAndRepoFor(
     );
     return undefined;
   }
-  const ownerAndRepo = githubOwnerAndRepoFromRemoteUrl(remoteUrl);
-  recordRemoteResolution(unresolvedOutcomeFor(remoteUrl, ownerAndRepo), observation);
-  return ownerAndRepo;
+  const origin = githubRepositoryOrigin(
+    deps,
+    remoteUrl,
+    unrecognisedOriginRecorder(remoteUrl, observation),
+  );
+  if (origin !== undefined) recordRemoteResolution("resolved", observation);
+  return origin;
+}
+
+/**
+ * The same line for a reader that already holds the remote address (run admission, the push of a
+ * run). Without it a run on a server whose connection cannot be read starts as a plain Git run and
+ * nothing says why.
+ */
+export function unrecognisedOriginRecorder(
+  remoteUrl: string,
+  observation: GitHubIssueReaderAuthorizationObservation,
+): UnrecognisedGitHubOriginObserver {
+  return (unrecognised) => {
+    recordUnrecognisedOrigin(remoteUrl, unrecognised, observation);
+  };
+}
+
+/**
+ * For readers that run on every refresh: an ordinary Git remote is no news there, connections that
+ * cannot be read are. One read resolves several addresses, or one address twice, against the same
+ * connections, so the fault is recorded once per recorder.
+ */
+export function unreadableConnectionRecorder(
+  observation: GitHubIssueReaderAuthorizationObservation,
+): (remoteUrl: string) => UnrecognisedGitHubOriginObserver {
+  let recorded = false;
+  return (remoteUrl) => (origin) => {
+    if (recorded || origin.unrecognised !== "connection-store-unreadable") return;
+    recorded = true;
+    recordUnrecognisedOrigin(remoteUrl, origin, observation);
+  };
+}
+
+function recordUnrecognisedOrigin(
+  remoteUrl: string,
+  { unrecognised, cause }: UnrecognisedGitHubOrigin,
+  observation: GitHubIssueReaderAuthorizationObservation,
+): void {
+  const outcome = unresolvedOutcomeFor(remoteUrl, unrecognised);
+  const kind =
+    outcome === "connection-store-unreadable"
+      ? remoteResolutionErrorKind(outcome, observation)
+      : undefined;
+  recordRemoteResolution(outcome, observation, kind, cause);
 }
 
 // The marker `runCommand` substitutes for a scrubbed environment value. Checked here only to NAME
 // the outcome on the activity log; the refusal itself already comes from
-// `githubOwnerAndRepoFromRemoteUrl`, whose segment rule rejects the marker's brackets.
+// `githubRepositoryOrigin`, whose segment rule rejects the marker's brackets.
 const SPAWN_REDACTION_MARKER = REDACTION_PLACEHOLDER;
 
 function unresolvedOutcomeFor(
   remoteUrl: string,
-  ownerAndRepo: string | undefined,
-): GitHubRemoteResolutionOutcome {
-  if (ownerAndRepo !== undefined) return "resolved";
-  return remoteUrl.includes(SPAWN_REDACTION_MARKER) ? "remote-redacted" : "remote-not-github";
+  reason: UnrecognisedGitHubOriginReason,
+): "remote-redacted" | UnrecognisedGitHubOriginReason {
+  // Connections that cannot be read are the fault to name, whatever the address looks like.
+  if (reason === "connection-store-unreadable") return reason;
+  return remoteUrl.includes(SPAWN_REDACTION_MARKER) ? "remote-redacted" : reason;
 }

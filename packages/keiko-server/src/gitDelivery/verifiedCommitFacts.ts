@@ -129,7 +129,11 @@ export async function readVerifiedCommitRead(
   const { digest: repositoryDigest } = await readVerifiedRepositoryIdentity(
     deps,
     context.workspaceDigest,
-    await readGitRemoteAliases(deps),
+    {
+      aliases: await readGitRemoteAliases(deps),
+      admittedDigest: context.repositoryDigest,
+      resolveOrigin: seams.resolveOrigin,
+    },
   );
   if (repositoryDigest !== context.repositoryDigest)
     throw new Error("verified-commit-repository-drift");

@@ -89,6 +89,7 @@ function service(runner?: GitProcessRunner): RuntimeGitService {
     context,
     snapshots: createCodingRuntimeSnapshotStore(db),
     mutationDeps: {
+      env: {},
       redactor: (value): unknown => value,
       evidenceStore: {
         put: (id, body): string => {

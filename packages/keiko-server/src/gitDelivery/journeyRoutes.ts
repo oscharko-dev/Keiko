@@ -311,6 +311,12 @@ function unavailableResult(
 
 // ─── Description-status read (#3389 AC9) ───────────────────────────────────────────────────────
 
+/** The repository a run delivered to, with the digest that also names its server. */
+type JourneyRepository = Pick<
+  ConfirmedDraftDeliveryRecord["binding"],
+  "repository" | "remoteDigest"
+>;
+
 /**
  * Reads the current PR-description status through the existing receipt store read hook. Never
  * generates, refines or applies a description — a missing or unreadable receipt is a closed
@@ -320,7 +326,7 @@ function unavailableResult(
 function readDescriptionStatus(
   deps: UiHandlerDeps,
   workspace: WorkspaceInfo,
-  repository: string,
+  { repository, remoteDigest }: JourneyRepository,
   prNumber: number,
   correlationId: string,
   stillAuthorized: () => boolean,
@@ -342,6 +348,7 @@ function readDescriptionStatus(
   const context: PrDescriptionContext = {
     workspace,
     repository,
+    remoteDigest,
     prNumber,
     accessScope: {},
     // A read-only lookup mints no authority of its own; this digest only satisfies the receipt
@@ -412,17 +419,23 @@ function loadDraftDeliveryReaderModule(): Promise<DraftDeliveryReaderModule> {
   return draftDeliveryReaderModule;
 }
 
+/** The registered checkout a journey reads through, and the repository that was delivered. */
+interface DeliveredRepository {
+  readonly repositoryId: string;
+  readonly repositoryDigest: string;
+}
+
 function readerFor(
   deps: UiHandlerDeps,
   options: GitDeliveryJourneyRouteOptions,
-  repositoryId: string,
+  delivered: DeliveredRepository,
   createReader: typeof ProductionJourneyReaderFn,
 ): JourneyObservationOptions["reader"] {
   return (
     options.reader ??
     ((context): ReturnType<typeof ProductionJourneyReaderFn> =>
       createReader(deps, {
-        repositoryId,
+        ...delivered,
         correlationId: context.correlationId,
         ...(context.signal === undefined ? {} : { signal: context.signal }),
       }))
@@ -444,14 +457,14 @@ function readerFor(
 function ciReaderFor(
   deps: UiHandlerDeps,
   options: GitDeliveryJourneyRouteOptions,
-  repositoryId: string,
+  delivered: DeliveredRepository,
   createCiReader: typeof ProductionJourneyCiReaderFn,
 ): (context: JourneyObservationContext) => GitCiProviderReader | undefined {
   return (
     options.ciReader ??
     ((context): ReturnType<typeof ProductionJourneyCiReaderFn> =>
       createCiReader(deps, {
-        repositoryId,
+        ...delivered,
         correlationId: context.correlationId,
         ...(context.signal === undefined ? {} : { signal: context.signal }),
       }))
@@ -665,7 +678,12 @@ function readinessFor(
   createCiReader: typeof ProductionJourneyCiReaderFn,
 ): JourneyObservationOptions["readiness"] {
   if (options.readiness !== undefined) return options.readiness;
-  const resolveCiReader = ciReaderFor(deps, options, repositoryId, createCiReader);
+  const resolveCiReader = ciReaderFor(
+    deps,
+    options,
+    { repositoryId, repositoryDigest: draft.binding.remoteDigest },
+    createCiReader,
+  );
   return (context): Promise<ReadinessSnapshot | null> =>
     refreshJourneyReadiness(deps, draft, cached, context, resolveCiReader);
 }
@@ -674,7 +692,7 @@ function descriptionFor(
   deps: UiHandlerDeps,
   options: GitDeliveryJourneyRouteOptions,
   repositoryId: string,
-  repository: string,
+  delivered: JourneyRepository,
   prNumber: number,
   resolveCheckoutRoots: typeof ResolveJourneyDescriptionCheckoutRootsFn,
 ): JourneyObservationOptions["description"] {
@@ -691,7 +709,7 @@ function descriptionFor(
       const status = readDescriptionStatus(
         deps,
         workspace,
-        repository,
+        delivered,
         prNumber,
         context.correlationId,
         context.stillAuthorized,
@@ -708,7 +726,7 @@ function descriptionFor(
       const reobserved = await reconcileDescriptionStatusAsReader(
         deps,
         workspace,
-        { ownerAndRepo: repository, prNumber },
+        { ownerAndRepo: delivered.repository, remoteDigest: delivered.remoteDigest, prNumber },
         context.correlationId,
         options.prDescription ?? {},
       );
@@ -803,7 +821,7 @@ function buildJourneyObservationOptions(
   const reader = readerFor(
     deps,
     options,
-    repositoryId,
+    { repositoryId, repositoryDigest: draft.binding.remoteDigest },
     draftDelivery.createProductionJourneyReader,
   );
   const context = journeyContext(draft, correlationId, reader);
@@ -822,7 +840,7 @@ function buildJourneyObservationOptions(
       deps,
       options,
       repositoryId,
-      draft.binding.repository,
+      draft.binding,
       draft.pullRequest.number,
       draftDelivery.resolveJourneyDescriptionCheckoutRoots,
     ),

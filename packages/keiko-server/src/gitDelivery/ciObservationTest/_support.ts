@@ -13,8 +13,12 @@ import {
   type CodingRuntimeSnapshotStore,
 } from "../../coding-runtime/codingRuntimeSnapshotStore.js";
 
+import { githubComOrigin, githubOriginDigest } from "../../github/repositoryOrigin.js";
+
 export const AT = "2026-09-05T00:00:00.000Z";
 export const DIGEST = "a".repeat(64);
+const ORIGIN = githubComOrigin("owner/repository");
+export const REMOTE_DIGEST = githubOriginDigest(ORIGIN);
 export const COMMIT: VerifiedCommitResult = {
   schemaVersion: "1",
   runId: "run-1",
@@ -22,7 +26,7 @@ export const COMMIT: VerifiedCommitResult = {
   envelopeDigest: DIGEST,
   runtimeAuthorityDigest: DIGEST,
   workspaceDigest: DIGEST,
-  repositoryDigest: DIGEST,
+  repositoryDigest: REMOTE_DIGEST,
   baseSha: "1".repeat(40),
   parentSha: "2".repeat(40),
   stagedTreeDigest: DIGEST,
@@ -48,11 +52,11 @@ const INITIAL: IssueBoundDraftDeliveryRecord = {
     workspaceDigest: DIGEST,
     runtimeAuthorityDigest: DIGEST,
     envelopeDigest: DIGEST,
-    remoteDigest: DIGEST,
+    remoteDigest: REMOTE_DIGEST,
     issueBindingDigest: DIGEST,
     issueIdDigest: DIGEST,
     issueNumber: 1,
-    repository: "owner/repository",
+    repository: ORIGIN.ownerAndRepo,
     remoteAlias: "origin",
     baseRef: "dev",
     baseSha: "1".repeat(40),
@@ -98,7 +102,7 @@ function createRun(snapshots: CodingRuntimeSnapshotStore, issueFree: boolean): v
           issueBinding: {
             schemaVersion: "1",
             repositoryId: "repository-1",
-            remoteDigest: DIGEST,
+            remoteDigest: REMOTE_DIGEST,
             issueNumber: 1,
             issueIdDigest: DIGEST,
             defaultBaseRef: "dev",
@@ -148,9 +152,9 @@ export function createDraftRun(
               pullRequest: {
                 number: 17,
                 externalId: "PR_17",
-                url: "https://github.com/owner/repository/pull/17",
-                repository: "owner/repository",
-                headRepository: "owner/repository",
+                url: `${ORIGIN.webUrl}/${ORIGIN.ownerAndRepo}/pull/17`,
+                repository: ORIGIN.ownerAndRepo,
+                headRepository: ORIGIN.ownerAndRepo,
                 headRef: INITIAL.binding.headRef,
                 headSha: INITIAL.binding.headSha,
                 baseRef: INITIAL.binding.baseRef,

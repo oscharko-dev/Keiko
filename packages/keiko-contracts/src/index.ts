@@ -4254,6 +4254,7 @@ export type {
   GitDeliveryEvidencePreviewSummary,
   GitDeliveryEvidenceExecution,
   GitDeliveryEvidenceRepoContext,
+  GitDeliveryAuthoritySource,
   GitDeliveryEvidenceRecord,
   GitDeliveryAuditPacket,
 } from "./git-delivery-evidence.js";

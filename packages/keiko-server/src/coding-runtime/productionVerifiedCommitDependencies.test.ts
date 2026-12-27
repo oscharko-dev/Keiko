@@ -80,6 +80,8 @@ beforeEach(() => {
     store,
     evidenceStore: createNodeEvidenceStore(join(root, "evidence")),
     redactor: (value): unknown => value,
+    githubPods: undefined,
+    serverPrincipal: undefined,
     activityLog: {
       write: (event): void => {
         events.push(event);

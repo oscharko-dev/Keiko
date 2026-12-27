@@ -145,7 +145,9 @@ describe("node PR adapter — canonical reconciliation reads", () => {
     { externalId: "" },
     { externalId: "x".repeat(256) },
     { externalId: "not a node id" },
-    { url: "https://github.com.evil.test/oscharko-dev/Keiko/pull/1499" },
+    { url: "http://github.com.evil.test/oscharko-dev/Keiko/pull/1499" },
+    { url: "https://github.com@evil.test/oscharko-dev/Keiko/pull/1499" },
+    { url: "https://evil.ghe.com.test:0443/oscharko-dev/Keiko/pull/1499" },
     { url: "https://github.com/oscharko-dev/Keiko/pull/1499?token=value" },
     { repository: "elsewhere/project" },
     { headRepository: null },
@@ -531,6 +533,33 @@ describe("node PR adapter — createPullRequest", () => {
     expect(spawn.calls()).toHaveLength(0);
   });
 
+  it.each([
+    {
+      name: "an invalid head response",
+      response: { stdout: "{}" },
+      detail: { headInspection: "unreadable" },
+    },
+    {
+      name: "a denied head read",
+      response: { stderr: "gh: HTTP 403: Resource not accessible", exit: 1 },
+      detail: { rejectionReason: "permission-denied" },
+    },
+  ])(
+    "keeps the failure detail for $name without sending the create",
+    async ({ response, detail }) => {
+      const spawn = scriptedSpawn([response]);
+      const result = await makeAdapter(spawn).createPullRequest(CREATE);
+      expect(result).toStrictEqual({
+        schemaVersion: "1",
+        durationMs: 0,
+        outcome: "failed",
+        errorCode: "precondition-failed",
+        ...detail,
+      });
+      expect(spawn.calls()).toHaveLength(1);
+    },
+  );
+
   // #3394 review, finding 2 — THE REVIEWER'S EXACT SCENARIO: approve pr-create with verifiedCommitSha
   // = A; the branch has since moved to C; replaying the SAME A at execute must be refused with
   // precondition-failed, and the create must never be dispatched at all. Before this fix, nothing
@@ -542,6 +571,8 @@ describe("node PR adapter — createPullRequest", () => {
     expect(result.outcome).toBe("failed");
     expect(result.errorCode).toBe("precondition-failed");
     expect(result.observedHeadSha).toBe(movedTo);
+    expect(result).not.toHaveProperty("headInspection");
+    expect(result).not.toHaveProperty("rejectionReason");
     // The create `gh api POST /pulls` call must never have been dispatched.
     expect(spawn.calls()).toHaveLength(1);
     expect(result.createdPrExternalId).toBeUndefined();

@@ -12,6 +12,7 @@ import type {
   CommandTerminationEvidence,
   GitDeliveryActionEnvelope,
   GitDeliveryActionKind,
+  GitDeliveryAuthoritySource,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
   GitPreflightFindingCode,
@@ -80,12 +81,14 @@ import {
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 import { recordGitDeliveryMutationEvidence } from "./mutationEvidenceLedger.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
+import { withGitSendingSwitch } from "./sendingSwitch.js";
 import {
   errorKindOf,
   type ServerLogSink,
   causeChain,
   keikoStackFrames,
 } from "@oscharko-dev/keiko-activity-log";
+import { type GitHubRepositoryOriginResolver } from "../github/repositoryOrigin.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 
 /** The branches a governed local commit refuses, and a task branch may therefore not be named after. */
@@ -432,6 +435,8 @@ export const KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK: GitDeliveryRepoPolicyPack = {
 
 export interface GitDeliveryExecutionSeams {
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
+  /** Which GitHub server and repository `origin` is, from the GitHub Pods. Absent: github.com only. */
+  readonly resolveOrigin?: GitHubRepositoryOriginResolver | undefined;
   readonly beforeCommitRefUpdate?: (() => boolean) | undefined;
   readonly beforeIndexUpdate?: (() => boolean) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -485,6 +490,7 @@ export function resolveProjectWorkspace(
  */
 export type GitDeliveryMutationDeps = Pick<
   UiHandlerDeps,
+  | "env"
   | "evidenceStore"
   | "redactor"
   | "managedTaskWorkspaceRoot"
@@ -864,7 +870,7 @@ export function logGitDeliveryNoSpawnRefusal(
 }
 
 // The interactive pinned-push path's post-push `git branch --set-upstream-to=…` follow-up
-// (git-publish-node.ts's `applyUpstreamTrackingIfRequested`, #3394 review, ADR-0085 D6) could not
+// (git-publish-node.ts's `applyUpstreamTracking`, #3394 review, ADR-0085 D6) could not
 // establish tracking — either the local-only command exited non-zero or the run itself was
 // terminated/denied. Deliberately its OWN op, never folded into `git.delivery.mutation.failed`: the
 // governed push already succeeded by the time this can fire, so this line must never read, to an
@@ -906,6 +912,7 @@ export function readWorktreeSnapshotFor(
 
 async function prepareRemoteDelivery(
   workspace: WorkspaceInfo,
+  deps: Pick<UiHandlerDeps, "env">,
   seams: GitDeliveryExecutionSeams,
   correlationId: string | undefined,
   command: { readonly kind: GitDeliveryActionKind },
@@ -917,7 +924,12 @@ async function prepareRemoteDelivery(
 }> {
   const now = seams.now ?? Date.now;
   const activityLog = seams.activityLog ?? processServerLogSink();
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(defaultPack);
+  // Every push passes here, whoever asked, and every new pull request but the one of Chat's GitHub
+  // tool, which asks the switch itself (`everydayWriteGuardRefusal`).
+  const packs = withGitSendingSwitch(
+    deps,
+    seams.policyPacks ?? defaultMintableRepoPack(defaultPack),
+  );
   try {
     const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
     return {
@@ -1190,6 +1202,7 @@ export function persistGitDeliveryEvidence(
   snapshot: GitWorktreeSnapshot,
   repoId: string,
   now: () => number,
+  authoritySource?: GitDeliveryAuthoritySource,
 ): void {
   const record = buildGitDeliveryEvidenceRecord(
     {
@@ -1205,6 +1218,7 @@ export function persistGitDeliveryEvidence(
       },
       workflowRunId: `local-git-delivery:${repoId}`,
       repoId,
+      ...(authoritySource === undefined ? {} : { authoritySource }),
     },
     { now },
   );
@@ -1257,6 +1271,7 @@ interface GitDeliveryLifecycleRecordInput {
   readonly failureDetail?: GitDeliveryFailureDetail | undefined;
   /** How long the action ran and how many Git processes its scope started (body-free numbers). */
   readonly timing?: GitDeliveryMutationTiming | undefined;
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
 }
 
 /** The two numbers that show what a governed mutation cost: its duration and its Git processes. */
@@ -1278,7 +1293,14 @@ export function recordGitDeliveryLifecycle(
     input.dispatchBlockReason === undefined
       ? input.result
       : dispatchBlockedGitDeliveryLifecycle(input.result, input.dispatchBlockReason);
-  persistGitDeliveryEvidence(input.deps, lifecycle, input.snapshot, input.repoId, input.now);
+  persistGitDeliveryEvidence(
+    input.deps,
+    lifecycle,
+    input.snapshot,
+    input.repoId,
+    input.now,
+    input.authoritySource,
+  );
   logGitDeliveryMutation(
     input.activityLog,
     lifecycle,
@@ -1295,6 +1317,7 @@ export function recordGitDeliveryLifecycle(
 /** Record the exact governed outcome even when a continuity check stopped remote dispatch. */
 interface GitDeliveryRemoteExecutionSeams extends GitDeliveryExecutionSeams {
   readonly authorityDenialCapture?: { readonly result?: unknown } | undefined;
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
 }
 
 function recordRemoteGitDeliveryLifecycle<
@@ -1307,7 +1330,10 @@ function recordRemoteGitDeliveryLifecycle<
   result: Result,
   snapshot: GitWorktreeSnapshot,
   repoId: string,
-  seams: Pick<GitDeliveryRemoteExecutionSeams, "now" | "activityLog" | "authorityDenialCapture">,
+  seams: Pick<
+    GitDeliveryRemoteExecutionSeams,
+    "now" | "activityLog" | "authorityDenialCapture" | "authoritySource"
+  >,
   correlationId: string | undefined,
 ): Result {
   const lifecycle = recordGitDeliveryLifecycle({
@@ -1321,6 +1347,7 @@ function recordRemoteGitDeliveryLifecycle<
     dispatchBlockReason:
       seams.authorityDenialCapture?.result === undefined ? undefined : "authority-denied",
     failureDetail: result.failure,
+    authoritySource: seams.authoritySource,
   });
   return { ...result, lifecycle };
 }
@@ -1333,7 +1360,7 @@ export async function executeRemoteDelivery<
   },
 >(
   workspace: WorkspaceInfo,
-  deps: GitDeliveryLifecycleRecordInput["deps"],
+  deps: GitDeliveryLifecycleRecordInput["deps"] & Pick<UiHandlerDeps, "env">,
   seams: GitDeliveryRemoteExecutionSeams,
   correlationId: string | undefined,
   command: { readonly kind: GitDeliveryActionKind },
@@ -1342,6 +1369,7 @@ export async function executeRemoteDelivery<
 ): Promise<Result> {
   const prepared = await prepareRemoteDelivery(
     workspace,
+    deps,
     seams,
     correlationId,
     command,

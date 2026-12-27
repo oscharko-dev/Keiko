@@ -105,7 +105,7 @@ function fixture(
         isCurrent: current,
       },
     },
-    { workspace: WORKSPACE },
+    { repositoryDigest: undefined, workspace: WORKSPACE },
   );
   const options = { provider, spawn, signal };
   const adapter = createGitHubMergeAdapter(options);

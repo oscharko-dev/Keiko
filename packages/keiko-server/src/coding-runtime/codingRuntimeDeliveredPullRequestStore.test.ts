@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AT, DIGEST, createDraftRun } from "../gitDelivery/ciObservationTest/_support.js";
+import { AT, REMOTE_DIGEST, createDraftRun } from "../gitDelivery/ciObservationTest/_support.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 
 // #3390: the post-delivery handoff admission (ready-for-review, merge) rests on this one durable
@@ -10,7 +10,7 @@ import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js
 describe("delivered pull request lookup", () => {
   let db: DatabaseSync;
   let snapshots: CodingRuntimeSnapshotStore;
-  const SCOPE = { remoteDigest: DIGEST, prNumber: 17 };
+  const SCOPE = { remoteDigest: REMOTE_DIGEST, prNumber: 17 };
 
   function settle(): void {
     const current = snapshots.get("run-1");

@@ -398,6 +398,11 @@ case and its default port dropped; another scheme, user information, a query, a 
 ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
 (`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
 
+**The connection also names the server for code delivery (2026-12-24).** The Coding Workbench and the
+Git Client have no list of GitHub servers, no client and no token of their own. A checkout belongs to
+an Enterprise server only while a current GitHub Pod holds its repository, and every read and write
+goes through that Pod's connection (ADR-0086 D13).
+
 **A failed job's log follows one redirect (owner decision 2026-12-08).** GitHub answers
 `GET /repositories/{id}/actions/jobs/{job_id}/logs` with a redirect to its log storage. Only that
 route, without a query or a body, may follow it, and only once. The storage address must be absolute

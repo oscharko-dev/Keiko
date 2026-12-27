@@ -1,4 +1,3 @@
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import type { GitDeliveryBranchProtection } from "@oscharko-dev/keiko-contracts";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "../coding-runtime/productionRuntimeWorkspaceAuthority.js";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -78,6 +77,7 @@ import type {
   VerifiedCommitServiceOptions,
 } from "./verifiedCommitTypes.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -341,6 +341,7 @@ beforeEach(() => {
     context,
     snapshots,
     mutationDeps: {
+      env: {},
       redactor: (value): unknown => value,
       evidenceStore: {
         put: (id, body): string => {
@@ -2179,7 +2180,10 @@ describe("verified Code-task commit service", () => {
       context: (): ReturnType<typeof bound> => {
         const base = bound();
         if (base === undefined) return undefined;
-        return { ...base, repositoryDigest: codingWorkbenchRemoteDigest("example/keiko-signing") };
+        return {
+          ...base,
+          repositoryDigest: githubOriginDigest(githubComOrigin("example/keiko-signing")),
+        };
       },
     };
     options = { ...options, execution: { ...options.execution, branchProtectionReader: reader } };

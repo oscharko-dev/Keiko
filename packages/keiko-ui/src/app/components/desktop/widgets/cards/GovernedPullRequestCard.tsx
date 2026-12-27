@@ -13,14 +13,17 @@ import {
 // It surfaces a deterministic, USER-EDITABLE metadata draft (title / body / risk narrative synthesized
 // from the actual branch + risk context), a readiness summary that distinguishes "remote PR object
 // exists" from "ready for review", the draft-vs-ready recommendation, reviewer/label/linkage
-// suggestions, and the policy decision — then opens or updates the PR. Provider failures are normalized
-// into typed blocked / error states. Outcome is conveyed by TEXT + icon, never colour alone (WCAG 2.2
-// AA). Styling uses inline styles backed by existing CSS custom properties so globals.css is untouched
-// (ADR-0051 gate).
+// suggestions, and the policy decision — then opens or updates the PR. Every answer is one of the shared
+// messages: design-system/git-window.html#pull-request.
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
+import type { ReactNode, RefObject } from "react";
+import type {
+  GitPersonPullRequestReview,
+  GitPersonSendRefused,
+} from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import {
+  isGitPersonSendRefused,
   fetchGitDeliveryPrApprove,
   fetchGitDeliveryPrExecute,
   fetchGitDeliveryPrPreview,
@@ -45,23 +48,36 @@ import {
 // which is first-load-reachable from the desktop shell) so this small enum-of-languages value never
 // drags `pr-description`'s validator module into the eager chunk (epic #3384 final-audit F18) —
 // this card is already behind the `next/dynamic({ ssr: false })` boundary in widgets/repositoryHosts.tsx.
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { sendOnce, UnansweredSendError } from "@/lib/unanswered-send";
+import { isGitDeliveryRiskClass } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
+import {
+  isGitPullRequestReadinessBlockerCode,
+  isGitPullRequestRecommendation,
+} from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { PR_DESCRIPTION_LANGUAGES } from "@oscharko-dev/keiko-contracts/runtime/pr-description";
 
 import { Icons } from "../../Icons";
+import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
+import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
+import { PersonPullRequestConfirmDialog } from "./git-client/PersonSendConfirmDialog";
 import {
-  GovernedDeliveryOutcome,
-  GovernedEmpty,
-  GovernedField,
-  GovernedPolicyFacts,
-  formatGovernedDeliveryError,
-  governedDeliveryLiveText,
-  governedDeliveryOutcomeDetails,
-  useGovernedDeliveryPreview,
-} from "./governed-delivery-shared";
+  knownRefusal,
+  PersonSendNotice,
+  PullRequestSentNotice,
+  TechnicalDetails,
+  type PersonSendReason,
+  type PersonSendSteps,
+} from "./git-client/person-send-notice";
+import { GovernedEmpty, formatGovernedDeliveryError } from "./governed-delivery-shared";
+import { failedAnswer, pullRequestAnswer, type PullRequestAnswer } from "./pull-request-answer";
+import styles from "./GovernedPullRequestCard.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const GitIcon = Icons.git;
-const InfoIcon = Icons.info;
+const CheckIcon = Icons.check;
 
 // ─── Injected client (DI seam for tests) ────────────────────────────────────────────────────────
 
@@ -97,61 +113,6 @@ const DEFAULT_CLIENT: GovernedPullRequestClient = {
   prDescriptionStatus: fetchGitDeliveryPrDescriptionStatus,
 };
 
-// ─── Shared inline-style tokens (CSS custom properties — globals.css untouched) ──────────────────
-
-const SECTION_STYLE: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-2)",
-  padding: "var(--space-3)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-surface)",
-  background: "var(--card)",
-};
-const HEADING_STYLE: CSSProperties = {
-  margin: 0,
-  fontSize: "var(--text-label)",
-  color: "var(--text-heading)",
-};
-const FIELD_STYLE: CSSProperties = {
-  width: "100%",
-  padding: "var(--space-2)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-control)",
-  background: "var(--background-secondary)",
-  color: "var(--text-body)",
-  fontSize: "var(--text-body-sm)",
-};
-const ROW_STYLE: CSSProperties = { display: "flex", gap: "var(--space-2)", flexWrap: "wrap" };
-const PRIMARY_BTN: CSSProperties = {
-  padding: "var(--space-2) var(--space-3)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-control)",
-  background: "var(--button-primary-surface)",
-  color: "var(--button-primary-text)",
-  cursor: "pointer",
-};
-const GHOST_BTN: CSSProperties = {
-  padding: "var(--space-2) var(--space-3)",
-  border: "1px solid var(--border-default)",
-  borderRadius: "var(--radius-control)",
-  background: "var(--button-secondary-surface)",
-  color: "var(--button-secondary-text)",
-  cursor: "pointer",
-};
-const LABEL_STYLE: CSSProperties = {
-  fontSize: "var(--text-caption)",
-  color: "var(--fg-muted)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-1)",
-};
-const KV_LABEL: CSSProperties = {
-  fontSize: "var(--text-caption)",
-  color: "var(--fg-muted)",
-  margin: 0,
-};
-
 // ─── Form state ───────────────────────────────────────────────────────────────────────────────────
 
 // #3389 (epic #3384 correction 1): "to-ready" (mark ready) is deliberately NOT a member of this
@@ -172,25 +133,33 @@ interface PrForm {
 }
 type PrFormChange = <K extends keyof PrForm>(key: K, value: PrForm[K]) => void;
 
-function initialForm({
-  headBranchName,
-  ownerAndRepo,
-  baseBranchName,
-}: {
-  readonly headBranchName: string | undefined;
-  readonly ownerAndRepo: string | undefined;
-  readonly baseBranchName: string | undefined;
-}): PrForm {
-  return {
+type PrText = Readonly<Record<"title" | "body", string>>;
+type TypedTarget = Partial<Omit<PrForm, keyof PrText>>;
+const { alert: AlertIcon, error: ErrorIcon } = Icons;
+const NO_TEXT: PrText = { title: "", body: "" };
+
+type KnownTarget = Partial<
+  Readonly<Record<"headBranchName" | "ownerAndRepo" | "baseBranchName", string | undefined>>
+>;
+
+/** What the person typed wins; a new pull request always takes the branch and repository in use. */
+function currentForm(known: KnownTarget, typed: TypedTarget, text: PrText): PrForm {
+  const form: PrForm = {
     kind: "pr-create",
-    ownerAndRepo: ownerAndRepo ?? "",
-    headBranchName: headBranchName ?? "",
-    baseBranchName: baseBranchName ?? "",
-    title: "",
-    body: "",
+    ownerAndRepo: known.ownerAndRepo ?? "",
+    headBranchName: known.headBranchName ?? "",
+    baseBranchName: known.baseBranchName ?? "",
+    ...text,
     isDraft: false,
     prExternalId: "",
     draftTransition: "none",
+    ...typed,
+  };
+  if (form.kind === "pr-update") return form;
+  return {
+    ...form,
+    ownerAndRepo: known.ownerAndRepo ?? form.ownerAndRepo,
+    headBranchName: known.headBranchName ?? form.headBranchName,
   };
 }
 
@@ -235,73 +204,138 @@ function isValidPrNumber(value: string): boolean {
   return /^\d+$/u.test(value);
 }
 
-// ─── Async actions hook (seq-guarded; surfaces preview / outcome / error) ───────────────────────────
+// ─── Async actions hook (seq-guarded; surfaces preview / answer) ────────────────────────────────────
 
 interface PrAsyncState {
   readonly preview: GitDeliveryPrPreviewResponse | null;
-  readonly outcome: GitDeliveryPrExecuteResponse | null;
-  readonly error: string | null;
+  /** What became of the last request: the pull request, or why there is none. */
+  readonly answer: PullRequestAnswer | null;
   readonly busy: boolean;
+  /** The new pull request the person is asked to confirm. */
+  readonly ask: {
+    readonly input: GitDeliveryPrInput;
+    readonly review: GitPersonPullRequestReview;
+  } | null;
 }
 
 interface PrAsync extends PrAsyncState {
   readonly runPreview: (input: GitDeliveryPrInput) => Promise<GitDeliveryPrPreviewResponse | null>;
   readonly runExecute: (input: GitDeliveryPrInput) => void;
+  /** Reads what the person confirms before a new pull request is created. */
+  readonly runAsk: (input: GitDeliveryPrInput) => void;
+  readonly dropAsk: () => void;
+  readonly dropAnswer: () => void;
 }
 
-// #3387: mints the approval the create/update mutation now requires unconditionally FIRST, from the
-// EXACT SAME input, then attaches the returned claim to the identical input before execute — the
-// mint route binds to that exact typed command, so the claim it returns is redeemable only for this
-// same target/title/body combination (mirrors GovernedMergeCard's runExecute). `prApprove` is
-// optional on the client (see GovernedPullRequestClient), but absence fails closed before execute.
-function withMintedPrApproval(
+// #3387: mints the approval the create/update mutation requires FIRST, from the exact same input,
+// then attaches the returned claim to that input before execute: the claim is redeemable only for
+// this same target, title and body. `prApprove` is optional on the client, but absence fails closed.
+async function mintAndExecute(
   client: GovernedPullRequestClient,
   input: GitDeliveryPrInput,
-): Promise<GitDeliveryPrInput> {
-  const prApprove = client.prApprove;
-  if (prApprove === undefined) return Promise.reject(new Error("pr-approval-client-unavailable"));
-  return prApprove(input).then((approved): GitDeliveryPrInput => ({
-    ...input,
-    approval: approved.approval,
-  }));
+): Promise<GitDeliveryPrExecuteResponse | GitPersonSendRefused> {
+  if (client.prApprove === undefined) throw new Error("pr-approval-client-unavailable");
+  const approved = await client.prApprove(input);
+  if (isGitPersonSendRefused(approved)) return approved;
+  return sendOnce(() => client.prExecute({ ...input, approval: approved.approval }));
 }
 
-function withPrPreview(
-  state: PrAsyncState,
-  _input: GitDeliveryPrInput,
-  preview: GitDeliveryPrPreviewResponse,
-): PrAsyncState {
-  return { ...state, busy: false, preview };
+const PR_IDLE: PrAsyncState = { preview: null, answer: null, busy: false, ask: null };
+
+async function sendAnswer(
+  client: GovernedPullRequestClient,
+  input: GitDeliveryPrInput,
+): Promise<PullRequestAnswer> {
+  try {
+    const outcome = await mintAndExecute(client, input);
+    return isGitPersonSendRefused(outcome)
+      ? { kind: "stopped", reason: knownRefusal(outcome.refusal) }
+      : pullRequestAnswer(input, outcome);
+  } catch (error) {
+    if (error instanceof UnansweredSendError) return { kind: "stopped", reason: "no-answer" };
+    return failedAnswer(error, input.kind === "pr-create" ? "not-created" : "not-updated");
+  }
+}
+
+/** One request at a time: only the newest answer is shown. */
+function usePrRequests(): {
+  readonly state: PrAsyncState;
+  readonly patch: (next: Partial<PrAsyncState>) => void;
+  readonly run: (request: () => Promise<Partial<PrAsyncState>>) => Promise<boolean>;
+} {
+  const [state, setState] = useState(PR_IDLE);
+  const newest = useRef(0);
+  const patch = useCallback(
+    (next: Partial<PrAsyncState>): void => setState((s) => ({ ...s, ...next })),
+    [],
+  );
+  const run = useCallback(
+    async (request: () => Promise<Partial<PrAsyncState>>): Promise<boolean> => {
+      const token = (newest.current += 1);
+      patch({ busy: true, answer: null, ask: null });
+      const settled = await request();
+      if (token !== newest.current) return false;
+      patch({ ...settled, busy: false });
+      return true;
+    },
+    [patch],
+  );
+  return { state, patch, run };
 }
 
 function useGovernedPrActions(client: GovernedPullRequestClient): PrAsync {
-  const requestPreview = useCallback(
-    (input: GitDeliveryPrInput): Promise<GitDeliveryPrPreviewResponse> => client.prPreview(input),
-    [client],
+  const { state, patch, run } = usePrRequests();
+  const runPreview = useCallback(
+    async (input: GitDeliveryPrInput): Promise<GitDeliveryPrPreviewResponse | null> => {
+      let preview: GitDeliveryPrPreviewResponse | null = null;
+      const shown = await run(async () => {
+        try {
+          preview = await client.prPreview(input);
+          return { preview };
+        } catch (error) {
+          return { answer: failedAnswer(error, "no-preview") };
+        }
+      });
+      return shown ? preview : null;
+    },
+    [client, run],
   );
-  const { state, setState, begin, isCurrent, handleError, runPreview } = useGovernedDeliveryPreview<
-    GitDeliveryPrInput,
-    GitDeliveryPrPreviewResponse,
-    PrAsyncState
-  >({ preview: null, outcome: null, error: null, busy: false }, requestPreview, withPrPreview);
   const runExecute = useCallback(
     (input: GitDeliveryPrInput): void => {
-      const token = begin();
-      setState((s) => ({ ...s, busy: true, error: null, outcome: null }));
-      void withMintedPrApproval(client, input)
-        .then((executeInput) => client.prExecute(executeInput))
-        .then((outcome) => {
-          if (!isCurrent(token)) return;
-          setState((s) => ({ ...s, busy: false, outcome }));
-        })
-        .catch((err: unknown) => {
-          handleError(err, token);
-        });
+      void run(async () => ({ answer: await sendAnswer(client, input) }));
     },
-    [begin, client, handleError, isCurrent, setState],
+    [client, run],
   );
+  const runAsk = useCallback(
+    (input: GitDeliveryPrInput): void => {
+      const own = { ...input, userInitiated: true as const };
+      void run(async () => {
+        try {
+          return reviewedAsk(own, await client.prPreview(own));
+        } catch (error) {
+          return { answer: failedAnswer(error, "not-created") };
+        }
+      });
+    },
+    [client, run],
+  );
+  const dropAsk = useCallback((): void => patch({ ask: null }), [patch]);
+  const dropAnswer = useCallback((): void => patch({ answer: null }), [patch]);
 
-  return { ...state, runPreview, runExecute };
+  return { ...state, runPreview, runExecute, runAsk, dropAsk, dropAnswer };
+}
+
+/** The question to the person, or why the pull request can't be created. */
+function reviewedAsk(
+  input: GitDeliveryPrInput,
+  { review, headCommitSha }: GitDeliveryPrPreviewResponse,
+): Pick<PrAsyncState, "ask"> | Pick<PrAsyncState, "answer"> {
+  const refusal = review?.refusal;
+  if (review === undefined || refusal !== undefined || headCommitSha === undefined)
+    return { answer: { kind: "stopped", reason: knownRefusal(refusal ?? "no-branch") } };
+  // #3394: the commit is the one this review names, never read again when the person confirms.
+  const reviewed = { ...input, verifiedCommitSha: headCommitSha, reviewDigest: review.digest };
+  return { ask: { input: reviewed, review } };
 }
 
 // ─── Metadata editor section ────────────────────────────────────────────────────────────────────
@@ -309,181 +343,193 @@ function useGovernedPrActions(client: GovernedPullRequestClient): PrAsync {
 interface FieldsProps {
   readonly form: PrForm;
   readonly busy: boolean;
-  readonly onChange: <K extends keyof PrForm>(key: K, value: PrForm[K]) => void;
+  readonly onChange: PrFormChange;
 }
 
-function PrTargetFields(props: FieldsProps): ReactNode {
-  const t = useTranslate();
-  const { form, busy } = props;
-  const change = props.onChange;
+interface TextFieldProps {
+  readonly label: string;
+  /** The accessible name, where the visible label alone would be ambiguous. */
+  readonly accessibleName?: string;
+  readonly value: string;
+  readonly busy: boolean;
+  readonly onChange: (value: string) => void;
+}
+
+function TextField({ label, accessibleName, value, busy, onChange }: TextFieldProps): ReactNode {
   return (
-    <div style={ROW_STYLE}>
-      <GovernedField
-        label={t("governedDelivery.ui.repository")}
-        value={form.ownerAndRepo}
+    <label className={styles.cmpField}>
+      {label}{" "}
+      <input
+        value={value}
         disabled={busy}
-        onChange={(v) => change("ownerAndRepo", v)}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={accessibleName ?? label}
       />
-      <GovernedField
-        label={t("governedDelivery.ui.baseBranch")}
-        value={form.baseBranchName}
-        disabled={busy}
-        onChange={(v) => change("baseBranchName", v)}
-      />
-    </div>
+    </label>
   );
 }
 
-// Action (Create/Update) fieldset — extracted from PrMetadataFields (AGENTS.md §6 max-lines-per-function).
-function PrActionFieldset({ form, busy, onChange }: FieldsProps): ReactNode {
-  const tUi = useTranslate();
-  return (
-    <fieldset
-      style={{
-        border: "1px solid var(--border-default)",
-        borderRadius: "var(--radius-control)",
-        padding: "var(--space-2)",
-      }}
-    >
-      <legend style={KV_LABEL}>{tUi("governedDelivery.ui.action")}</legend>
-      <div style={ROW_STYLE}>
-        <label style={{ ...LABEL_STYLE, flexDirection: "row", alignItems: "center" }}>
-          <input
-            type="radio"
-            name="pull-request-action"
-            checked={form.kind === "pr-create"}
-            disabled={busy}
-            onChange={() => onChange("kind", "pr-create")}
-          />{" "}
-          {tUi("governedDelivery.ui.create")}
-        </label>
-        <label style={{ ...LABEL_STYLE, flexDirection: "row", alignItems: "center" }}>
-          <input
-            type="radio"
-            name="pull-request-action"
-            checked={form.kind === "pr-update"}
-            disabled={busy}
-            onChange={() => onChange("kind", "pr-update")}
-          />{" "}
-          {tUi("governedDelivery.ui.update")}
-        </label>
-      </div>
-    </fieldset>
-  );
+interface NumberFieldProps extends Omit<TextFieldProps, "accessibleName"> {
+  readonly hint: string;
+  readonly hintTestId?: string;
 }
 
-// PR number field, shown only for the "pr-update" action. `prNumberHintId` is generated by the
-// always-mounted PrMetadataFields (not here) so the id stays stable across kind switches instead
-// of being re-minted whenever this conditionally-rendered block mounts.
-interface UpdateOnlyFieldsProps extends FieldsProps {
-  readonly prNumberHintId: string;
-  readonly prIdInvalid: boolean;
-}
-
-function PrUpdatePrNumberField({
-  form,
+/** A pull request number; anything but digits is explained at the field. */
+function NumberField({
+  label,
+  value,
   busy,
   onChange,
-  prNumberHintId,
-  prIdInvalid,
-}: UpdateOnlyFieldsProps): ReactNode {
-  const t = useTranslate();
+  hint,
+  hintTestId,
+}: NumberFieldProps): ReactNode {
+  const hintId = useId();
+  const invalid = value !== "" && !isValidPrNumber(value);
   return (
-    <label style={{ ...LABEL_STYLE, flex: 1 }}>
-      {t("governedDelivery.ui.prNumber")}{" "}
+    <label className={styles.cmpField}>
+      {label}{" "}
       <input
-        style={FIELD_STYLE}
         inputMode="numeric"
-        value={form.prExternalId}
+        value={value}
         disabled={busy}
-        onChange={(e) => onChange("prExternalId", e.target.value)}
-        aria-label={t("governedDelivery.ui.prNumber")}
-        aria-invalid={prIdInvalid}
-        aria-describedby={prIdInvalid ? prNumberHintId : undefined}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={label}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? hintId : undefined}
       />
-      {prIdInvalid ? (
-        <p
-          id={prNumberHintId}
-          data-testid="gpr-pr-number-hint"
-          style={{ fontSize: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
-        >
-          {t("governedDelivery.ui.prNumberHint")}
-        </p>
+      {invalid ? (
+        <span id={hintId} className={styles.cmpInvalid} data-testid={hintTestId}>
+          {hint}
+        </span>
       ) : null}
     </label>
   );
 }
 
-function PrUpdateDraftStateField({ form, busy, onChange }: FieldsProps): ReactNode {
+/** What Keiko knows stands as a fact; only a value it doesn't know is asked for. */
+function PrSourceFields({
+  form,
+  busy,
+  onChange,
+  known,
+}: FieldsProps & { readonly known: KnownTarget }): ReactNode {
   const t = useTranslate();
+  const isFact = (value: string | undefined): value is string =>
+    form.kind === "pr-create" && value !== undefined && value !== "";
+  const facts = [
+    [t("gitClientWindow.confirm.push.repository"), known.ownerAndRepo],
+    [t("gitClientWindow.confirm.pr.from"), known.headBranchName],
+  ].filter((fact): fact is [string, string] => isFact(fact[1]));
   return (
-    <label style={{ ...LABEL_STYLE, flex: 1 }}>
-      {t("governedDelivery.ui.draftState")}{" "}
-      <select
-        style={FIELD_STYLE}
-        value={form.draftTransition}
-        disabled={busy}
-        onChange={(e) => onChange("draftTransition", e.target.value as PrForm["draftTransition"])}
-        aria-label={t("governedDelivery.ui.draftState")}
-      >
-        <option value="none">{t("governedDelivery.ui.noChange")}</option>
-        <option value="to-draft">{t("governedDelivery.ui.toDraft")}</option>
-      </select>
-      <span
-        style={{ fontSize: "var(--text-caption)", color: "var(--fg-muted)" }}
-        data-testid="gpr-mark-ready-hint"
-      >
-        {t("governedPullRequestCard.markReadyHint")}
-      </span>
-    </label>
+    <>
+      {facts.length === 0 ? null : (
+        <dl className={styles.cmpFacts} data-testid="gpr-facts">
+          {facts.map(([label, value]) => (
+            <div key={label} className={styles.cmpFact}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {facts.length === 2 ? null : (
+        <div className={styles.cmpRow}>
+          {isFact(known.ownerAndRepo) ? null : (
+            <TextField
+              label={t("governedDelivery.ui.repository")}
+              value={form.ownerAndRepo}
+              busy={busy}
+              onChange={(value) => onChange("ownerAndRepo", value)}
+            />
+          )}
+          {isFact(known.headBranchName) ? null : (
+            <TextField
+              label={t("gitClientWindow.confirm.pr.from")}
+              value={form.headBranchName}
+              busy={busy}
+              onChange={(value) => onChange("headBranchName", value)}
+            />
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
-// Wraps the two update-only fields in their shared row — thin composition, kept for the same reason
-// PrMetadataFields itself is: DOM order and grouping must stay exactly as before the decomposition.
-function PrUpdateOnlyFields(props: UpdateOnlyFieldsProps): ReactNode {
+function PrActionChoice({ form, busy, onChange }: FieldsProps): ReactNode {
+  const t = useTranslate();
+  const name = useId();
   return (
-    <div style={ROW_STYLE}>
-      <PrUpdatePrNumberField {...props} />
-      <PrUpdateDraftStateField {...props} />
+    <div
+      role="radiogroup"
+      className={styles.cmpSegments}
+      aria-label={t("governedDelivery.ui.action")}
+    >
+      {(["pr-create", "pr-update"] as const).map((kind) => (
+        <label key={kind}>
+          <input
+            type="radio"
+            name={name}
+            checked={form.kind === kind}
+            disabled={busy}
+            onChange={() => onChange("kind", kind)}
+          />{" "}
+          {t(kind === "pr-create" ? "governedDelivery.ui.create" : "governedDelivery.ui.update")}
+        </label>
+      ))}
     </div>
   );
 }
 
-function PrHeadBranchField({ form, busy, onChange }: FieldsProps): ReactNode {
+function PrUpdateOnlyFields({ form, busy, onChange }: FieldsProps): ReactNode {
   const t = useTranslate();
   return (
-    <label style={LABEL_STYLE}>
-      {t("governedDelivery.ui.headBranch")}{" "}
-      <input
-        style={FIELD_STYLE}
-        value={form.headBranchName}
-        disabled={busy}
-        onChange={(e) => onChange("headBranchName", e.target.value)}
-        aria-label={t("governedDelivery.ui.headBranch")}
+    <div className={styles.cmpRow}>
+      <NumberField
+        label={t("governedDelivery.ui.prNumber")}
+        value={form.prExternalId}
+        busy={busy}
+        onChange={(value) => onChange("prExternalId", value)}
+        hint={t("governedDelivery.ui.prNumberHint")}
+        hintTestId="gpr-pr-number-hint"
       />
-    </label>
+      <label className={styles.cmpField}>
+        {t("governedDelivery.ui.draftState")}{" "}
+        <select
+          value={form.draftTransition}
+          disabled={busy}
+          onChange={(e) => onChange("draftTransition", e.target.value as PrForm["draftTransition"])}
+          aria-label={t("governedDelivery.ui.draftState")}
+        >
+          <option value="none">{t("governedDelivery.ui.noChange")}</option>
+          <option value="to-draft">{t("governedDelivery.ui.toDraft")}</option>
+        </select>
+        <span data-testid="gpr-mark-ready-hint">{t("governedPullRequestCard.markReadyHint")}</span>
+      </label>
+    </div>
   );
 }
 
-function PrTitleBodyFields({ form, busy, onChange }: FieldsProps): ReactNode {
+function PrTextFields({ form, busy, onChange }: FieldsProps): ReactNode {
   const t = useTranslate();
   return (
     <>
-      <label style={LABEL_STYLE}>
-        {t("governedDelivery.ui.title")}{" "}
-        <input
-          style={FIELD_STYLE}
-          value={form.title}
-          disabled={busy}
-          onChange={(e) => onChange("title", e.target.value)}
-          aria-label={t("governedDelivery.ui.prTitle")}
-        />
-      </label>
-      <label style={LABEL_STYLE}>
+      <TextField
+        label={t("gitClientWindow.confirm.pr.into")}
+        value={form.baseBranchName}
+        busy={busy}
+        onChange={(value) => onChange("baseBranchName", value)}
+      />
+      <TextField
+        label={t("governedDelivery.ui.title")}
+        accessibleName={t("governedDelivery.ui.prTitle")}
+        value={form.title}
+        busy={busy}
+        onChange={(value) => onChange("title", value)}
+      />
+      <label className={styles.cmpField}>
         {t("governedDelivery.ui.body")}{" "}
         <textarea
-          style={{ ...FIELD_STYLE, minHeight: 100, resize: "vertical" }}
           value={form.body}
           disabled={busy}
           onChange={(e) => onChange("body", e.target.value)}
@@ -496,44 +542,32 @@ function PrTitleBodyFields({ form, busy, onChange }: FieldsProps): ReactNode {
 
 function PrDraftCheckbox({ form, busy, onChange }: FieldsProps): ReactNode {
   const t = useTranslate();
+  if (form.kind !== "pr-create") return null;
   return (
-    <label style={{ ...LABEL_STYLE, flexDirection: "row", alignItems: "center" }}>
+    <label className={styles.cmpCheck}>
       <input
         type="checkbox"
-        checked={form.kind === "pr-create" ? form.isDraft : false}
-        disabled={busy || form.kind !== "pr-create"}
+        checked={form.isDraft}
+        disabled={busy}
         onChange={(e) => onChange("isDraft", e.target.checked)}
-        aria-label={t("governedDelivery.ui.openDraft")}
-      />{" "}
+      />
+      <span className={styles.cmpBox} aria-hidden="true">
+        <CheckIcon size={12} />
+      </span>
       {t("governedDelivery.ui.openDraft")}
     </label>
   );
 }
 
-function PrMetadataFields({ form, busy, onChange }: FieldsProps): ReactNode {
+function PrMetadataFields(props: FieldsProps & { readonly known: KnownTarget }): ReactNode {
   const t = useTranslate();
-  const prNumberHintId = useId();
-  const prIdInvalid =
-    form.kind === "pr-update" && form.prExternalId !== "" && !isValidPrNumber(form.prExternalId);
   return (
-    <section style={SECTION_STYLE} aria-label={t("governedDelivery.ui.prMetadata")}>
-      <h3 style={HEADING_STYLE}>
-        <GitIcon size={12} /> {t("governedDelivery.ui.metadata")}
-      </h3>
-      <PrActionFieldset form={form} busy={busy} onChange={onChange} />
-      {form.kind === "pr-update" ? (
-        <PrUpdateOnlyFields
-          form={form}
-          busy={busy}
-          onChange={onChange}
-          prNumberHintId={prNumberHintId}
-          prIdInvalid={prIdInvalid}
-        />
-      ) : null}
-      <PrHeadBranchField form={form} busy={busy} onChange={onChange} />
-      <PrTargetFields form={form} busy={busy} onChange={onChange} />
-      <PrTitleBodyFields form={form} busy={busy} onChange={onChange} />
-      <PrDraftCheckbox form={form} busy={busy} onChange={onChange} />
+    <section className={styles.cmpForm} aria-label={t("governedDelivery.ui.prMetadata")}>
+      <PrActionChoice {...props} />
+      {props.form.kind === "pr-update" ? <PrUpdateOnlyFields {...props} /> : null}
+      <PrSourceFields {...props} />
+      <PrTextFields {...props} />
+      <PrDraftCheckbox {...props} />
     </section>
   );
 }
@@ -543,19 +577,51 @@ function PrSuggestions({ preview }: { readonly preview: GitDeliveryPrPreviewResp
   return (
     <>
       {preview.suggestedLabels.length > 0 ? (
-        <p style={KV_LABEL} data-field="labels">
+        <p className={styles.cmpNote} data-field="labels">
           {tUi("governedDelivery.ui.suggestedLabels", {
             value: preview.suggestedLabels.join(", "),
           })}
         </p>
       ) : null}
       {preview.suggestedIssueRefs.length > 0 ? (
-        <p style={KV_LABEL} data-field="linkage">
+        <p className={styles.cmpNote} data-field="linkage">
           {tUi("governedDelivery.ui.linkedIssues", {
             value: preview.suggestedIssueRefs.join(", "),
           })}
         </p>
       ) : null}
+    </>
+  );
+}
+
+function PrReadinessPolicy({
+  preview,
+}: {
+  readonly preview: GitDeliveryPrPreviewResponse;
+}): ReactNode {
+  const t = useTranslate();
+  const { recommendation, policyOutcome } = preview;
+  const unknown = t("governedDelivery.ui.readinessUnknown");
+  let policy = unknown;
+  if (policyOutcome === "blocked") {
+    policy = t("governedDelivery.ui.policyBlocked");
+  } else if (policyOutcome === "allowed") {
+    policy = t("governedDelivery.ui.policyAllowed");
+  } else if (policyOutcome === "approval-gated") {
+    policy = t("gitDelivery.policyDecision.approval-gated");
+  }
+  return (
+    <>
+      <p className={styles.cmpNote} data-field="recommendation">
+        {t("governedDelivery.ui.recommendation", {
+          value: isGitPullRequestRecommendation(recommendation)
+            ? t(`governedDelivery.prRecommendation.${recommendation}`)
+            : unknown,
+        })}
+      </p>
+      <p className={styles.cmpNote} data-field="policy">
+        {t("governedDelivery.ui.policy", { value: policy })}
+      </p>
     </>
   );
 }
@@ -568,7 +634,7 @@ function PrReadinessFacts({
   const tUi = useTranslate();
   return (
     <>
-      <p style={KV_LABEL} data-field="objectExists">
+      <p className={styles.cmpNote} data-field="objectExists">
         {tUi("governedDelivery.ui.remoteObject", {
           value: tUi(
             preview.readiness.objectExists
@@ -577,22 +643,20 @@ function PrReadinessFacts({
           ),
         })}
       </p>
-      <p style={KV_LABEL} data-field="reviewReady">
+      <p className={styles.cmpNote} data-field="reviewReady">
         {tUi("governedDelivery.ui.reviewReady", {
           value: tUi(
             preview.readiness.reviewReady ? "governedDelivery.ui.yes" : "governedDelivery.ui.no",
           ),
         })}
       </p>
-      <GovernedPolicyFacts
-        recommendation={preview.recommendation}
-        policyOutcome={preview.policyOutcome}
-        policyBlockReason={preview.policyBlockReason}
-      />
-      <p style={KV_LABEL} data-field="risk">
-        {tUi("governedDelivery.ui.riskNarrative", {
-          riskClass: preview.riskClass,
-          narrative: preview.riskNarrative,
+      <PrReadinessPolicy preview={preview} />
+      <p className={styles.cmpNote} data-field="risk">
+        {tUi("governedDelivery.ui.riskSeverity", {
+          riskClass: isGitDeliveryRiskClass(preview.riskClass)
+            ? tUi(`gitDelivery.risk.${preview.riskClass}`)
+            : tUi("governedDelivery.ui.readinessUnknown"),
+          severity: preview.riskSeverity,
         })}
       </p>
     </>
@@ -609,52 +673,35 @@ function PrReadinessPanel({
   const tUi = useTranslate();
   return (
     <section
-      style={SECTION_STYLE}
+      className={styles.cmpPanel}
       aria-label={tUi("governedDelivery.ui.readiness")}
       data-testid="gpr-readiness"
     >
-      <h3 style={HEADING_STYLE}>
-        <InfoIcon size={12} /> {tUi("governedDelivery.ui.readiness")}
-      </h3>
+      <h3 className={styles.cmpTitle}>{tUi("governedDelivery.ui.readiness")}</h3>
       <PrReadinessFacts preview={preview} />
       {preview.readiness.blockerCodes.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-caption)" }}>
+        <ul className={styles.cmpList}>
           {preview.readiness.blockerCodes.map((code) => (
-            <li key={code} style={{ color: "var(--fg-muted)" }} data-blocker={code}>
-              {tUi("governedDelivery.ui.blockerCode", { code })}
+            <li key={code} data-blocker={code}>
+              {isGitPullRequestReadinessBlockerCode(code)
+                ? tUi(`governedDelivery.prBlocker.${code}`)
+                : tUi("governedDelivery.prBlocker.unknown")}
             </li>
           ))}
         </ul>
       ) : null}
       <PrSuggestions preview={preview} />
+      <TechnicalDetails
+        codes={[
+          ...preview.readiness.blockerCodes.map((code) =>
+            tUi("governedDelivery.ui.blockerDetail", { code }),
+          ),
+          ...(preview.policyBlockReason === undefined
+            ? []
+            : [tUi("governedDelivery.ui.policyDetail", { code: preview.policyBlockReason })]),
+        ]}
+      />
     </section>
-  );
-}
-
-// ─── Outcome banner (text + icon; never colour alone) ──────────────────────────────────────────────
-
-function outcomeCodes(outcome: GitDeliveryPrExecuteResponse): readonly string[] {
-  return [
-    ...(outcome.createdPrExternalId !== undefined ? [`pr: #${outcome.createdPrExternalId}`] : []),
-    ...(outcome.blockReason !== undefined ? [`reason: ${outcome.blockReason}`] : []),
-    ...governedDeliveryOutcomeDetails(outcome, outcome.prRejectionReason),
-  ];
-}
-
-function PrOutcome({
-  outcome,
-  error,
-}: {
-  readonly outcome: GitDeliveryPrExecuteResponse | null;
-  readonly error: string | null;
-}): ReactNode {
-  return (
-    <GovernedDeliveryOutcome
-      testId="gpr-outcome"
-      result={outcome}
-      error={error}
-      details={outcome === null ? [] : outcomeCodes(outcome)}
-    />
   );
 }
 
@@ -699,10 +746,6 @@ interface DescriptionSeed {
   readonly prNumber: number | undefined;
 }
 
-function isValidDescriptionPrNumber(value: string): boolean {
-  return /^\d+$/u.test(value);
-}
-
 // Owner audit b1-15 — `prNumber` arrives here as either the raw form string (which may carry
 // leading zeros the user typed, e.g. "007") or `String(async.target.prNumber)`, a reconstruction of
 // the server-issued number that never has any. Normalising through `Number` here means both sides
@@ -720,7 +763,8 @@ interface DescriptionAsyncState {
   readonly target: GitDeliveryPrDescriptionTarget | null;
   readonly proposalId: string | null;
   readonly approved: boolean;
-  readonly error: string | null;
+  /** The failure itself, so that a lost browser connection keeps its own words. */
+  readonly error: unknown;
   readonly busy: boolean;
 }
 
@@ -891,7 +935,7 @@ function useGovernedPrDescriptionActions(
 
   const handleError = (err: unknown, token: number): void => {
     if (token !== seq.current) return;
-    setState((s) => ({ ...s, busy: false, error: formatGovernedDeliveryError(err) }));
+    setState((s) => ({ ...s, busy: false, error: err }));
   };
 
   const runPreview = (input: GitDeliveryPrDescriptionPreviewInput): void => {
@@ -948,7 +992,6 @@ function descriptionReasonOf(
   return result.reason;
 }
 
-// Text + icon only — never colour alone (WCAG 2.2 AA), matching PrOutcome above.
 const DESCRIPTION_STATE_LABEL_KEY: Readonly<
   Record<PrDescriptionApplicationStatus["state"], MessageKey>
 > = {
@@ -960,7 +1003,18 @@ const DESCRIPTION_STATE_LABEL_KEY: Readonly<
   failed: "governedPullRequestCard.description.state.failed",
 };
 
-function PrDescriptionStatusBadge({
+// The level of each state: design-system/messages.html#mapping.
+const DESCRIPTION_STATE_TONE = {
+  current: "ok",
+  stale: "warn",
+  partial: "warn",
+  fallback: "info",
+  blocked: "warn",
+  failed: "danger",
+} as const satisfies Record<PrDescriptionApplicationStatus["state"], string>;
+const TONE_ICON = { ok: Icons.success, info: Icons.info, warn: Icons.alert, danger: Icons.error };
+
+function PrDescriptionStatus({
   result,
   t,
 }: {
@@ -969,12 +1023,21 @@ function PrDescriptionStatusBadge({
 }): ReactNode {
   const state = descriptionStateOf(result);
   if (state === undefined) return null;
+  const tone = DESCRIPTION_STATE_TONE[state];
+  const Glyph = TONE_ICON[tone];
   const reason = descriptionReasonOf(result);
   return (
-    <p style={KV_LABEL} data-testid="gpr-description-state" data-state={state}>
-      <InfoIcon size={12} /> {t(DESCRIPTION_STATE_LABEL_KEY[state])}
-      {reason !== undefined ? ` (${reason})` : ""}
-    </p>
+    <InlineMessage
+      compact
+      announce
+      data-testid="gpr-description-state"
+      data-state={state}
+      tone={tone}
+      icon={<Glyph size={16} />}
+      title={t(DESCRIPTION_STATE_LABEL_KEY[state])}
+    >
+      <TechnicalDetails codes={reason === undefined ? [] : [reason]} />
+    </InlineMessage>
   );
 }
 
@@ -990,7 +1053,7 @@ function PrDescriptionPreviewBody({
 }): ReactNode {
   if (result?.outcome !== "preview") return null;
   return (
-    <div style={LABEL_STYLE}>
+    <div className={styles.cmpField}>
       <span>{t("governedPullRequestCard.description.previewCaption")}</span>
       <textarea
         data-testid="gpr-description-preview"
@@ -998,18 +1061,8 @@ function PrDescriptionPreviewBody({
         rows={8}
         value={result.preview.finalBody}
         aria-label={t("governedPullRequestCard.description.previewCaption")}
-        style={{
-          ...FIELD_STYLE,
-          whiteSpace: "pre-wrap",
-          maxHeight: 220,
-          overflow: "auto",
-          resize: "vertical",
-          margin: 0,
-        }}
       />
-      <span style={{ fontSize: "var(--text-caption)", color: "var(--fg-muted)" }}>
-        {result.preview.concurrencyLimitation}
-      </span>
+      <span>{result.preview.concurrencyLimitation}</span>
     </div>
   );
 }
@@ -1021,43 +1074,6 @@ interface DescriptionFieldsProps {
   readonly t: I18nTranslate;
 }
 
-function PrDescriptionPrNumberField({
-  form,
-  busy,
-  onChange,
-  t,
-}: DescriptionFieldsProps): ReactNode {
-  const prNumberHintId = useId();
-  const prNumberInvalid = form.prNumber !== "" && !isValidDescriptionPrNumber(form.prNumber);
-  // The visible label text intentionally matches the aria-label below (both say "Description pull
-  // request number", not the bare "Pull Request number" the create/update form above uses) — two
-  // fields with identical accessible names in the same DOM tree are ambiguous for assistive tech
-  // and for any `getByLabelText` query, even though they serve distinct forms.
-  return (
-    <label style={{ ...LABEL_STYLE, flex: 1 }}>
-      {t("governedPullRequestCard.description.field.prNumberAria")}{" "}
-      <input
-        style={FIELD_STYLE}
-        inputMode="numeric"
-        value={form.prNumber}
-        disabled={busy}
-        onChange={(e) => onChange("prNumber", e.target.value)}
-        aria-label={t("governedPullRequestCard.description.field.prNumberAria")}
-        aria-invalid={prNumberInvalid}
-        aria-describedby={prNumberInvalid ? prNumberHintId : undefined}
-      />
-      {prNumberInvalid ? (
-        <p
-          id={prNumberHintId}
-          style={{ fontSize: "var(--text-caption)", color: "var(--feedback-danger)", margin: 0 }}
-        >
-          {t("governedPullRequestCard.description.field.prNumberHint")}
-        </p>
-      ) : null}
-    </label>
-  );
-}
-
 function PrDescriptionLanguageField({
   form,
   busy,
@@ -1065,10 +1081,9 @@ function PrDescriptionLanguageField({
   t,
 }: DescriptionFieldsProps): ReactNode {
   return (
-    <label style={{ ...LABEL_STYLE, flex: 1 }}>
+    <label className={styles.cmpField}>
       {t("governedPullRequestCard.description.field.language")}{" "}
       <select
-        style={FIELD_STYLE}
         value={form.language}
         disabled={busy}
         onChange={(e) => onChange("language", e.target.value as PrDescriptionLanguage)}
@@ -1086,18 +1101,23 @@ function PrDescriptionLanguageField({
 
 function PrDescriptionFields(props: DescriptionFieldsProps): ReactNode {
   const { form, busy, onChange, t } = props;
-  // Same rationale as PrDescriptionPrNumberField above: the visible label matches the aria-label
-  // ("Description repository (owner/repo)"), never the create/update form's bare "Repository
-  // (owner/repo)", so the two fields never share an ambiguous accessible name.
+  // The visible labels say "Description …", never the bare words of the form above: two fields with
+  // one accessible name in the same tree are ambiguous for assistive technology.
   return (
-    <div style={ROW_STYLE}>
-      <GovernedField
+    <div className={styles.cmpRow}>
+      <TextField
         label={t("governedPullRequestCard.description.field.repositoryAria")}
         value={form.ownerAndRepo}
-        disabled={busy}
-        onChange={(v) => onChange("ownerAndRepo", v)}
+        busy={busy}
+        onChange={(value) => onChange("ownerAndRepo", value)}
       />
-      <PrDescriptionPrNumberField {...props} />
+      <NumberField
+        label={t("governedPullRequestCard.description.field.prNumberAria")}
+        value={form.prNumber}
+        busy={busy}
+        onChange={(value) => onChange("prNumber", value)}
+        hint={t("governedPullRequestCard.description.field.prNumberHint")}
+      />
       <PrDescriptionLanguageField {...props} />
     </div>
   );
@@ -1119,33 +1139,7 @@ interface DescriptionButtonsProps {
   readonly t: I18nTranslate;
 }
 
-function DescriptionActionButton({
-  testId,
-  label,
-  primary = false,
-  disabled,
-  onClick,
-}: {
-  readonly testId: string;
-  readonly label: string;
-  readonly primary?: boolean;
-  readonly disabled: boolean;
-  readonly onClick: () => void;
-}): ReactNode {
-  return (
-    <button
-      type="button"
-      style={primary ? PRIMARY_BTN : GHOST_BTN}
-      disabled={disabled}
-      onClick={onClick}
-      data-testid={testId}
-    >
-      {label}
-    </button>
-  );
-}
-
-// Reading first, then the generate -> approve -> apply lifecycle, with the one primary action last.
+// Reading first, then the generate -> approve -> apply lifecycle.
 function PrDescriptionButtons({
   busy,
   canRefresh,
@@ -1159,34 +1153,37 @@ function PrDescriptionButtons({
   t,
 }: DescriptionButtonsProps): ReactNode {
   return (
-    <div style={ROW_STYLE}>
+    <div className={styles.cmpActions}>
       {onRefresh === undefined ? null : (
-        <DescriptionActionButton
-          testId="gpr-description-status-button"
-          label={t("governedPullRequestCard.description.action.status")}
+        <Button
+          data-testid="gpr-description-status-button"
           disabled={busy || !canRefresh}
           onClick={onRefresh}
-        />
+        >
+          {t("governedPullRequestCard.description.action.status")}
+        </Button>
       )}
-      <DescriptionActionButton
-        testId="gpr-description-preview-button"
-        label={t("governedPullRequestCard.description.action.preview")}
+      <Button
+        data-testid="gpr-description-preview-button"
         disabled={busy || !canPreview}
         onClick={onPreview}
-      />
-      <DescriptionActionButton
-        testId="gpr-description-approve-button"
-        label={t("governedPullRequestCard.description.action.approve")}
+      >
+        {t("governedPullRequestCard.description.action.preview")}
+      </Button>
+      <Button
+        data-testid="gpr-description-approve-button"
         disabled={busy || !canApprove}
         onClick={onApprove}
-      />
-      <DescriptionActionButton
-        testId="gpr-description-apply-button"
-        label={t("governedPullRequestCard.description.action.apply")}
-        primary
+      >
+        {t("governedPullRequestCard.description.action.approve")}
+      </Button>
+      <Button
+        data-testid="gpr-description-apply-button"
         disabled={busy || !canApply}
         onClick={onApply}
-      />
+      >
+        {t("governedPullRequestCard.description.action.apply")}
+      </Button>
     </div>
   );
 }
@@ -1202,13 +1199,14 @@ function descriptionRefreshHint(
     ? t("governedPullRequestCard.description.refreshHint.stale")
     : t("governedPullRequestCard.description.refreshHint.targetChanged");
   return (
-    <p
-      role="alert"
-      style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}
+    <InlineMessage
+      compact
+      announce
       data-testid="gpr-description-refresh-hint"
-    >
-      <InfoIcon size={12} /> {message}
-    </p>
+      tone="warn"
+      icon={<AlertIcon size={16} />}
+      title={message}
+    />
   );
 }
 
@@ -1284,16 +1282,33 @@ function derivePrDescriptionPanelFlags(
   const { stillValid, state } = visibility;
   return {
     ...visibility,
-    canPreview: form.ownerAndRepo !== "" && isValidDescriptionPrNumber(form.prNumber),
+    canPreview: form.ownerAndRepo !== "" && isValidPrNumber(form.prNumber),
     // Observing needs only a named PR — and stays unavailable while a proposal is pending so the
     // status result can never replace a preview the user is still approving or applying.
     canRefresh:
-      form.ownerAndRepo !== "" &&
-      isValidDescriptionPrNumber(form.prNumber) &&
-      async.proposalId === null,
+      form.ownerAndRepo !== "" && isValidPrNumber(form.prNumber) && async.proposalId === null,
     canApprove: stillValid && async.proposalId !== null && !async.approved && state !== "stale",
     canApply: stillValid && async.proposalId !== null && async.approved && state !== "stale",
   };
+}
+
+function PrDescriptionFailure({ error }: { readonly error: unknown }): ReactNode {
+  const t = useTranslate();
+  if (error === null) return null;
+  if (isBrowserSessionWait(error)) return <BrowserSessionWait />;
+  return (
+    <InlineMessage
+      compact
+      announce="now"
+      data-testid="gpr-description-error"
+      tone="danger"
+      icon={<ErrorIcon size={16} />}
+      title={t("governedPullRequestCard.description.failed.title")}
+      body={t("governedPullRequestCard.description.failed.body")}
+    >
+      <TechnicalDetails codes={[formatGovernedDeliveryError(error)]} />
+    </InlineMessage>
+  );
 }
 
 function PrDescriptionPanelStatus({
@@ -1302,22 +1317,15 @@ function PrDescriptionPanelStatus({
   t,
 }: {
   readonly flags: DescriptionPanelFlags;
-  readonly error: string | null;
+  readonly error: unknown;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
     <>
       {descriptionRefreshHint(flags.hasPreviewed, flags.stillValid, flags.state, t)}
-      <PrDescriptionStatusBadge result={flags.visibleResult} t={t} />
+      <PrDescriptionStatus result={flags.visibleResult} t={t} />
       <PrDescriptionPreviewBody result={flags.visibleResult} t={t} />
-      {error !== null ? (
-        <p
-          role="alert"
-          style={{ fontSize: "var(--text-body-sm)", color: "var(--feedback-danger)" }}
-        >
-          <InfoIcon size={12} /> {error}
-        </p>
-      ) : null}
+      <PrDescriptionFailure error={error} />
     </>
   );
 }
@@ -1413,13 +1421,11 @@ function PrDescriptionPanel({
 
   return (
     <section
-      style={SECTION_STYLE}
+      className={styles.cmpPanel}
       aria-label={t("governedPullRequestCard.description.regionAria")}
       data-testid="gpr-description"
     >
-      <h3 style={HEADING_STYLE}>
-        <GitIcon size={12} /> {t("governedPullRequestCard.description.heading")}
-      </h3>
+      <h3 className={styles.cmpTitle}>{t("governedPullRequestCard.description.heading")}</h3>
       <PrDescriptionFields form={form} busy={async.busy} onChange={onChange} t={t} />
       <PrDescriptionButtons
         busy={async.busy}
@@ -1450,26 +1456,118 @@ interface GovernedPullRequestBodyProps {
   readonly descriptionProposal: GitDeliveryPrDescriptionProposalInput | undefined;
   readonly titleId: string;
   readonly liveId: string;
+  readonly steps: PersonSendSteps | undefined;
 }
 
-const CARD_BODY_STYLE: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-3)",
-  padding: "var(--space-3)",
-  overflow: "auto",
-  height: "100%",
-};
-const LIVE_REGION_STYLE: CSSProperties = {
-  position: "absolute",
-  width: 1,
-  height: 1,
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-};
+interface PrAnswerProps extends Pick<GovernedPullRequestBodyProps, "steps"> {
+  readonly answer: PullRequestAnswer | null;
+  readonly form: PrForm;
+  /** Whether the answer is about the target in use; a step for another one is not offered. */
+  readonly current: boolean;
+  /** Each absent while the form lacks something for it. */
+  readonly onSubmit: (() => void) | undefined;
+  readonly onPreview: (() => void) | undefined;
+  readonly dropAnswer: () => void;
+  readonly submitRef: RefObject<HTMLButtonElement | null>;
+  readonly previewRef: RefObject<HTMLButtonElement | null>;
+}
 
-// The visible title + visually-hidden aria-live status line — extracted from GovernedPullRequestBody
-// (AGENTS.md §6 max-lines-per-function). A Fragment, so this adds no DOM node of its own.
+/** The question before a new pull request; either answer gives the focus back. */
+function PrQuestion({
+  async: { ask, dropAsk, runExecute },
+  submitRef,
+}: {
+  readonly async: PrAsync;
+  readonly submitRef: RefObject<HTMLButtonElement | null>;
+}): ReactNode {
+  if (ask === null) return null;
+  const answer = (act: () => void): void => {
+    act();
+    restoreModalTriggerFocus(submitRef.current);
+  };
+  return (
+    <PersonPullRequestConfirmDialog
+      review={ask.review}
+      headCommit={ask.input.verifiedCommitSha}
+      onCancel={() => answer(dropAsk)}
+      onConfirm={() => answer(() => runExecute(ask.input))}
+    />
+  );
+}
+
+/** The step takes its notice away with it, so the focus goes to the button that asks again. */
+function answerSteps(
+  reason: PersonSendReason,
+  { steps, current, onSubmit, onPreview, dropAnswer, submitRef, previewRef }: PrAnswerProps,
+): PersonSendSteps {
+  if (!current) return {};
+  const preview = reason === "no-preview";
+  const onRetry = preview ? onPreview : onSubmit;
+  const { push, fetch, ...others } = steps ?? {};
+  const leaving = (step: PersonSendSteps["push"], name: "push" | "fetch"): PersonSendSteps =>
+    step === undefined
+      ? {}
+      : {
+          [name]: (trigger: HTMLButtonElement): void => {
+            submitRef.current?.focus();
+            dropAnswer();
+            step(trigger);
+          },
+        };
+  const retry =
+    onRetry === undefined
+      ? undefined
+      : (): void => {
+          (preview ? previewRef : submitRef).current?.focus();
+          onRetry();
+        };
+  return {
+    ...others,
+    ...(retry === undefined ? {} : { checkAgain: retry, tryAgain: retry }),
+    ...leaving(push, "push"),
+    ...leaving(fetch, "fetch"),
+  };
+}
+
+function PrAnswerNotice(props: PrAnswerProps): ReactNode {
+  const { answer, form } = props;
+  if (answer === null) return null;
+  if (answer.kind !== "stopped")
+    return <PullRequestSentNotice kind={answer.kind} number={answer.number} />;
+  return (
+    <PersonSendNotice
+      reason={answer.reason}
+      operation={form.kind === "pr-create" ? "pr" : "pr-update"}
+      branch={answer.reason === "base-not-allowed" ? form.baseBranchName : form.headBranchName}
+      steps={answerSteps(answer.reason, props)}
+      codes={answer.codes}
+      number={answer.number}
+    />
+  );
+}
+
+/**
+ * Keeps the answer to a click in sight: it stands below the buttons, often under the card's edge.
+ * Only the card scrolls; scrollIntoView would also move the workspace around the window.
+ */
+function PrAnswer(props: PrAnswerProps): ReactNode {
+  const shown = props.answer;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const answer = ref.current;
+    const card = answer?.parentElement;
+    if (shown === null || !answer || !card) return;
+    const end = answer.offsetTop + answer.offsetHeight;
+    card.scrollTop = Math.max(card.scrollTop, end - card.clientHeight);
+  }, [shown]);
+  return shown === null ? null : (
+    <div ref={ref}>
+      <PrAnswerNotice {...props} />
+    </div>
+  );
+}
+
+// The visible title and the status line for what no message announces by itself.
 function PrBodyHeader({
   titleId,
   liveId,
@@ -1482,18 +1580,12 @@ function PrBodyHeader({
   const tUi = useTranslate();
   return (
     <>
-      <h2 id={titleId} style={{ ...HEADING_STYLE, fontSize: "var(--text-title)" }}>
-        <GitIcon size={14} /> {tUi("governedDelivery.ui.pullRequest")}
+      <h2 id={titleId} className={styles.cmpTitle}>
+        <GitIcon size={16} /> {tUi("governedDelivery.ui.pullRequest")}
       </h2>
-      <p
-        id={liveId}
-        data-testid="gpr-live"
-        role="status"
-        aria-live="polite"
-        style={LIVE_REGION_STYLE}
-      >
+      <output id={liveId} data-testid="gpr-live" aria-live="polite" className="sr-only">
         {liveText}
-      </p>
+      </output>
     </>
   );
 }
@@ -1509,6 +1601,8 @@ function PrFormActionButtons({
   kind,
   onPreview,
   onExecute,
+  submitRef,
+  previewRef,
 }: {
   readonly busy: boolean;
   readonly canPreview: boolean;
@@ -1516,22 +1610,31 @@ function PrFormActionButtons({
   readonly kind: GitDeliveryPrKind;
   readonly onPreview: () => void;
   readonly onExecute: () => void;
+  readonly submitRef: RefObject<HTMLButtonElement | null>;
+  readonly previewRef: RefObject<HTMLButtonElement | null>;
 }): ReactNode {
   const tUi = useTranslate();
   return (
-    <div style={ROW_STYLE}>
-      <button type="button" style={GHOST_BTN} disabled={busy || !canPreview} onClick={onPreview}>
+    <div className={styles.cmpActions}>
+      {/* Both keep the focus while a request runs, so the answer finds the person where they were. */}
+      <Button
+        ref={previewRef}
+        disabled={!canPreview}
+        aria-disabled={busy}
+        onClick={busy ? undefined : onPreview}
+      >
         {tUi("governedDelivery.ui.preview")}
-      </button>
-      <button
-        type="button"
-        style={PRIMARY_BTN}
-        disabled={busy || !canExecute}
-        onClick={onExecute}
+      </Button>
+      <Button
+        ref={submitRef}
+        variant="primary"
+        disabled={!canExecute}
+        aria-disabled={busy}
+        onClick={busy ? undefined : onExecute}
         data-testid="gpr-submit"
       >
         {prSubmitLabel(kind, tUi)}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1546,92 +1649,103 @@ function derivePrFormFlags(form: PrForm): { canPreview: boolean; canExecute: boo
   return { canPreview, canExecute: canPreview && form.title !== "" };
 }
 
-interface PrVisibleState {
-  readonly visiblePreview: GitDeliveryPrPreviewResponse | null;
-  readonly visibleOutcome: GitDeliveryPrExecuteResponse | null;
-  readonly visibleError: string | null;
-}
-
-// A preview, outcome, or error is surfaced only while the form still names the exact target it was
-// produced for (targetKey), never a stale one left over from a previous target.
-function derivePrVisibleState(
-  async: Pick<PrAsyncState, "preview" | "outcome" | "error">,
-  previewedKey: string,
-  actionKey: string,
-  targetKey: string,
-): PrVisibleState {
-  return {
-    visiblePreview: previewedKey === targetKey ? async.preview : null,
-    visibleOutcome: actionKey === targetKey ? async.outcome : null,
-    visibleError: actionKey === targetKey ? async.error : null,
-  };
-}
-
-interface PrRenderState extends PrVisibleState {
+interface PrRenderState {
   readonly canPreview: boolean;
   readonly canExecute: boolean;
+  readonly visiblePreview: GitDeliveryPrPreviewResponse | null;
+  readonly visibleAnswer: PullRequestAnswer | null;
+  /** The answer is about the target in use, so its next step still fits. */
+  readonly current: boolean;
   readonly liveText: string;
 }
 
-// Bundles the pure per-render derivations (form validity, target-scoped visibility, the live-region
-// text) so GovernedPullRequestBody itself stays a thin composition.
-function derivePrRenderState(
-  form: PrForm,
-  async: PrAsyncState,
-  previewedKey: string,
-  actionKey: string,
-): PrRenderState {
-  const { canPreview, canExecute } = derivePrFormFlags(form);
-  const visible = derivePrVisibleState(async, previewedKey, actionKey, prTargetKeyOf(form));
-  const liveText = governedDeliveryLiveText(
-    {
-      busy: async.busy,
-      error: visible.visibleError,
-      outcome: visible.visibleOutcome,
-      preview: visible.visiblePreview,
-    },
-    "Pull request",
-  );
-  return { canPreview, canExecute, ...visible, liveText };
+function prLiveText(
+  busy: boolean,
+  { visiblePreview, visibleAnswer }: Pick<PrRenderState, "visiblePreview" | "visibleAnswer">,
+  t: I18nTranslate,
+): string {
+  if (busy) return t("governedPullRequestCard.live.busy");
+  // An answer announces itself.
+  return visibleAnswer === null && visiblePreview !== null
+    ? t("governedPullRequestCard.live.preview")
+    : "";
 }
 
-// The preview/execute submit handlers — extracted from GovernedPullRequestBody (AGENTS.md §6
-// max-lines-per-function). `setForm`/`setPreviewedKey`/`setActionKey` are the stable setters
-// returned by the parent's own `useState` calls, so omitting them from the dependency arrays below
-// (as the original inline callbacks did) keeps `onPreview`/`onExecute` referentially identical
-// across renders that only change unrelated state.
+// Bundles the pure per-render derivations. A preview is shown only while the form still names the
+// exact target it was produced for. An answer stays until the person sets another target: a branch
+// switched elsewhere must not swallow what became of a pull request.
+function derivePrRenderState(
+  { form, editKey }: Pick<PullRequestForm, "form" | "editKey">,
+  async: PrAsyncState,
+  previewedKey: string,
+  asked: AskedForm | null,
+  t: I18nTranslate,
+): PrRenderState {
+  const targetKey = prTargetKeyOf(form);
+  const visible = {
+    visiblePreview: previewedKey === targetKey ? async.preview : null,
+    visibleAnswer: asked?.editKey === editKey ? async.answer : null,
+  };
+  const flags = derivePrFormFlags(form);
+  return {
+    ...flags,
+    ...visible,
+    current: asked !== null && prTargetKeyOf(asked.form) === targetKey,
+    liveText: prLiveText(async.busy, visible, t),
+  };
+}
+
+/** Seeds an empty title and body with what the preview composed for the branch it was asked for. */
+type SeedText = (preview: GitDeliveryPrPreviewResponse) => void;
+
+/** What the person set about the target; the branch in use may change without them. */
+function editKeyOf(typed: TypedTarget): string {
+  return JSON.stringify([
+    typed.kind ?? "pr-create",
+    typed.ownerAndRepo,
+    typed.headBranchName,
+    typed.baseBranchName,
+    typed.prExternalId,
+  ]);
+}
+
+/** The form an answer belongs to. */
+interface AskedForm {
+  readonly form: PrForm;
+  readonly editKey: string;
+}
+
 function usePrFormActionHandlers(
-  form: PrForm,
-  setForm: Dispatch<SetStateAction<PrForm>>,
+  { form, editKey, seedText }: Pick<PullRequestForm, "form" | "editKey" | "seedText">,
   projectId: string,
   async: PrAsync,
-  previewedKey: string,
-  setPreviewedKey: Dispatch<SetStateAction<string>>,
-  setActionKey: Dispatch<SetStateAction<string>>,
-): { onPreview: () => void; onExecute: () => void } {
+): {
+  readonly previewedKey: string;
+  readonly asked: AskedForm | null;
+  readonly onPreview: () => void;
+  readonly onExecute: () => void;
+} {
+  // The targets the loaded preview and the last started action belong to.
+  const [previewedKey, setPreviewedKey] = useState("");
+  const [asked, setAsked] = useState<AskedForm | null>(null);
   const onPreview = useCallback((): void => {
     const previewedTarget = prTargetKeyOf(form);
-    setActionKey(previewedTarget);
+    setAsked({ form, editKey });
     void async.runPreview(formToInput(form, projectId)).then((preview) => {
       if (preview === null) return;
       setPreviewedKey(previewedTarget);
-      // Seed the editable fields from the synthesized draft when the user has not authored them yet.
-      setForm((f) => ({
-        ...f,
-        title: f.title === "" ? preview.composedTitle : f.title,
-        body: f.body === "" ? preview.composedBody : f.body,
-      }));
+      seedText(preview);
     });
-    // `setActionKey`/`setForm`/`setPreviewedKey` are the stable setters returned by the caller's own
-    // `useState` calls (guaranteed referentially stable by React) — listed here only to satisfy
-    // exhaustive-deps now that they arrive as parameters instead of same-scope closures; including
-    // them does not change when this callback is recreated.
-  }, [async, form, projectId, setActionKey, setForm, setPreviewedKey]);
+  }, [async, editKey, form, projectId, seedText]);
 
   const onExecute = useCallback((): void => {
     const target = prTargetKeyOf(form);
-    setActionKey(target);
+    setAsked({ form, editKey });
     const input = formToInput(form, projectId);
+    if (input.kind === "pr-create") {
+      async.runAsk(input);
+      return;
+    }
     // #3394 review: the reviewed head commit is captured HERE, from the immediately-preceding
     // preview response — never re-read at execute time. Trusted only when that preview is still for
     // THIS exact target (mirrors derivePrVisibleState's own staleness gate): a preview left over
@@ -1640,27 +1754,58 @@ function usePrFormActionHandlers(
     // closed on the missing field rather than silently redeeming an unpinned command.
     const verifiedCommitSha = previewedKey === target ? async.preview?.headCommitSha : undefined;
     async.runExecute(verifiedCommitSha === undefined ? input : { ...input, verifiedCommitSha });
-  }, [async, form, previewedKey, projectId, setActionKey]);
+  }, [async, editKey, form, previewedKey, projectId]);
 
-  return { onPreview, onExecute };
+  return { previewedKey, asked, onPreview, onExecute };
 }
 
-function usePullRequestForm(
-  headBranchName: string | undefined,
-  ownerAndRepo: string | undefined,
-  baseBranchName: string | undefined,
-): {
+interface PullRequestForm {
   readonly form: PrForm;
-  readonly setForm: Dispatch<SetStateAction<PrForm>>;
+  readonly editKey: string;
   readonly onChange: PrFormChange;
-} {
-  const [form, setForm] = useState<PrForm>(() =>
-    initialForm({ headBranchName, ownerAndRepo, baseBranchName }),
+  readonly seedText: SeedText;
+}
+
+function usePullRequestForm(known: KnownTarget): PullRequestForm {
+  const [typed, setTyped] = useState<TypedTarget>({});
+  // Title and body describe one branch: another one in use starts with its own.
+  const [texts, setTexts] = useState<Readonly<Record<string, PrText>>>({});
+  const branch = `branch:${known.headBranchName ?? ""}`;
+  // An update names its pull request itself, so its text stays whatever branch is in use: until it
+  // is edited, it shows the text of the branch the update was chosen on.
+  const [updateFrom, setUpdateFrom] = useState(branch);
+  const owner = typed.kind === "pr-update" ? "update" : branch;
+  const source = owner === "update" ? updateFrom : branch;
+  const text = texts[owner] ?? texts[source] ?? NO_TEXT;
+  const changeText = useCallback(
+    (next: (text: PrText) => PrText): void =>
+      setTexts((all) => ({ ...all, [owner]: next(all[owner] ?? all[source] ?? NO_TEXT) })),
+    [owner, source],
   );
-  const onChange = useCallback(<K extends keyof PrForm>(key: K, value: PrForm[K]): void => {
-    setForm((current) => ({ ...current, [key]: value }));
-  }, []);
-  return { form, setForm, onChange };
+  const onChange = useCallback(
+    <K extends keyof PrForm>(key: K, value: PrForm[K]): void => {
+      if (key === "title" || key === "body") changeText((text) => ({ ...text, [key]: value }));
+      else setTyped((current) => ({ ...current, [key]: value }));
+      if (key === "kind") setUpdateFrom(branch);
+    },
+    [branch, changeText],
+  );
+  const form = currentForm(known, typed, text);
+  // A new pull request's preview describes the branch in use; an update can name any other.
+  const describesSource =
+    source === branch && form.headBranchName === (known.headBranchName ?? form.headBranchName);
+  const seedText = useCallback<SeedText>(
+    ({ composedTitle, composedBody }): void =>
+      setTexts((all) => {
+        // Filling in a preview's text is no edit: an update goes on following its branch's text,
+        // unless the preview described another branch.
+        const at = all[owner] === undefined && describesSource ? source : owner;
+        const { title, body } = all[at] ?? all[source] ?? NO_TEXT;
+        return { ...all, [at]: { title: title || composedTitle, body: body || composedBody } };
+      }),
+    [describesSource, owner, source],
+  );
+  return { form, editKey: editKeyOf(typed), onChange, seedText };
 }
 
 function renderPrDescriptionPanel(
@@ -1679,54 +1824,50 @@ function renderPrDescriptionPanel(
   );
 }
 
-function GovernedPullRequestBody({
-  client,
-  projectId,
-  headBranchName,
-  ownerAndRepo,
-  baseBranchName,
-  descriptionPrNumber,
-  descriptionProposal,
-  titleId,
-  liveId,
-}: GovernedPullRequestBodyProps): ReactNode {
-  const { form, setForm, onChange } = usePullRequestForm(
-    headBranchName,
-    ownerAndRepo,
-    baseBranchName,
-  );
-  // Target keys the loaded preview / last started action are valid for. A preview, outcome, or
-  // error is rendered only while the form still names the exact target it was produced for.
-  const [previewedKey, setPreviewedKey] = useState("");
-  const [actionKey, setActionKey] = useState("");
+function GovernedPullRequestBody(props: GovernedPullRequestBodyProps): ReactNode {
+  const { client, projectId, ownerAndRepo, titleId, liveId } = props;
+  const t = useTranslate();
+  const pullRequest = usePullRequestForm(props);
+  const { form, onChange } = pullRequest;
   const async = useGovernedPrActions(client);
-  const { onPreview, onExecute } = usePrFormActionHandlers(
-    form,
-    setForm,
-    projectId,
-    async,
-    previewedKey,
-    setPreviewedKey,
-    setActionKey,
-  );
-  const { canPreview, canExecute, visiblePreview, visibleOutcome, visibleError, liveText } =
-    derivePrRenderState(form, async, previewedKey, actionKey);
-  const description = { ownerAndRepo, prNumber: descriptionPrNumber };
+  const actions = usePrFormActionHandlers(pullRequest, projectId, async);
+  const { onPreview, onExecute, previewedKey, asked } = actions;
+  const view = derivePrRenderState(pullRequest, async, previewedKey, asked, t);
+  const submitRef = useRef<HTMLButtonElement>(null);
+  const previewRef = useRef<HTMLButtonElement>(null);
   return (
-    <div style={CARD_BODY_STYLE} aria-labelledby={titleId}>
-      <PrBodyHeader titleId={titleId} liveId={liveId} liveText={liveText} />
-      <PrMetadataFields form={form} busy={async.busy} onChange={onChange} />
-      {visiblePreview !== null ? <PrReadinessPanel preview={visiblePreview} /> : null}
+    <div className={styles.cmpView} aria-labelledby={titleId}>
+      <PrBodyHeader titleId={titleId} liveId={liveId} liveText={view.liveText} />
+      <PrMetadataFields form={form} busy={async.busy} onChange={onChange} known={props} />
       <PrFormActionButtons
         busy={async.busy}
-        canPreview={canPreview}
-        canExecute={canExecute}
+        canPreview={view.canPreview}
+        canExecute={view.canExecute}
         kind={form.kind}
         onPreview={onPreview}
         onExecute={onExecute}
+        submitRef={submitRef}
+        previewRef={previewRef}
       />
-      <PrOutcome outcome={visibleOutcome} error={visibleError} />
-      {renderPrDescriptionPanel(client, projectId, description, descriptionProposal)}
+      <PrAnswer
+        answer={view.visibleAnswer}
+        form={asked?.form ?? form}
+        current={view.current}
+        onSubmit={view.canExecute ? onExecute : undefined}
+        onPreview={view.canPreview ? onPreview : undefined}
+        dropAnswer={async.dropAnswer}
+        submitRef={submitRef}
+        previewRef={previewRef}
+        steps={props.steps}
+      />
+      <PrQuestion async={async} submitRef={submitRef} />
+      {view.visiblePreview !== null ? <PrReadinessPanel preview={view.visiblePreview} /> : null}
+      {renderPrDescriptionPanel(
+        client,
+        projectId,
+        { ownerAndRepo, prNumber: props.descriptionPrNumber },
+        props.descriptionProposal,
+      )}
     </div>
   );
 }
@@ -1748,6 +1889,8 @@ export interface GovernedPullRequestCardProps {
   readonly descriptionPrNumber?: number | undefined;
   /** Exact server-held Workbench proposal to review without a second model generation. */
   readonly descriptionProposal?: GitDeliveryPrDescriptionProposalInput | undefined;
+  /** Next steps this window offers after a refusal, such as the push the pull request waits for. */
+  readonly steps?: PersonSendSteps | undefined;
   /** DI seam; defaults to the real BFF client. */
   readonly client?: GovernedPullRequestClient;
 }
@@ -1759,6 +1902,7 @@ export function GovernedPullRequestCard({
   baseBranchName,
   descriptionPrNumber,
   descriptionProposal,
+  steps,
   client = DEFAULT_CLIENT,
 }: GovernedPullRequestCardProps): ReactNode {
   const t = useTranslate();
@@ -1768,7 +1912,9 @@ export function GovernedPullRequestCard({
     return <GovernedEmpty testId="gpr-empty" text={t("governedDelivery.ui.selectProjectPr")} />;
   }
   return (
+    // Another repository starts with an empty form and no answer from the last one.
     <GovernedPullRequestBody
+      key={projectId}
       client={client}
       projectId={projectId}
       headBranchName={headBranchName}
@@ -1778,6 +1924,7 @@ export function GovernedPullRequestCard({
       descriptionProposal={descriptionProposal}
       titleId={titleId}
       liveId={liveId}
+      steps={steps}
     />
   );
 }

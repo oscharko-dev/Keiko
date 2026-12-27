@@ -1470,7 +1470,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.reason.provider-failed":
     "Der Anbieter hat den Vorgang nicht bestätigt. Vor einem erneuten Versuch muss der Zustand auf dem Server geprüft werden.",
   "codingWorkbench.draftDelivery.reason.github-connection-required":
-    "Vor einem erneuten Push die GitHub-Verbindung in den Knowledge Pods hinzufügen oder prüfen.",
+    "Prüfe in den Knowledge Pods, dass genau eine aktuelle GitHub-Verbindung dieses Repository enthält, und versuche es dann erneut.",
   "codingWorkbench.draftDelivery.reason.github-access-required":
     "Für einen Pull Request braucht Keiko den GitHub-Issue-Zugriff. Schalte ihn in den Einstellungen für dieses Repository ein, bevor du es erneut versuchst.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
@@ -1495,6 +1495,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.remote.notDraft": "Kein Entwurf",
   "codingWorkbench.draftDelivery.details": "Gespeichertes Übermittlungsziel",
   "codingWorkbench.draftDelivery.repository": "Repository",
+  "codingWorkbench.draftDelivery.server": "GitHub-Server",
   "codingWorkbench.draftDelivery.remoteName": "Remote-Ziel",
   "codingWorkbench.draftDelivery.issue": "Akzeptiertes Issue",
   "codingWorkbench.draftDelivery.headRef": "Feature-Branch",
@@ -1528,6 +1529,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das Modell war für diesen Versuch nicht autorisiert.",
   "codingWorkbench.descriptionStatus.reason.budget-exhausted":
     "Derzeit laufen zu viele Entwurfserstellungen gleichzeitig.",
+  "codingWorkbench.descriptionStatus.reason.github-connection-required":
+    "Keiko hat für dieses Repository keine nutzbare GitHub-Verbindung. Prüfe sie in den Knowledge Pods. Keiko erstellt die Beschreibung bei der nächsten Änderung.",
   "codingWorkbench.descriptionStatus.reason.interrupted":
     "Die Erstellung wurde unterbrochen und muss bei der nächsten Änderung wiederholt werden.",
   "codingWorkbench.descriptionStatus.reason.provider-failed":
@@ -2579,6 +2582,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die aktuelle Autorität erlaubt es nicht, einen Lauf an dieses Issue zu binden. Prüfe den Autonomiemodus und versuche es erneut.",
   "codingWorkbench.issue.error.cancelled":
     "Die Issue-Aufnahme wurde abgebrochen. Es wurde kein Lauf gestartet.",
+  "codingWorkbench.issue.error.repository-not-connected":
+    "Keiko hat unter diesem Pfad kein verbundenes GitHub-Repository gefunden. Liegt es auf dem GitHub-Server deiner Firma, prüfe in den Knowledge Pods, dass genau eine aktuelle Verbindung dorthin das Repository in einem GitHub Pod enthält, und sende deinen Auftrag erneut.",
   "codingWorkbench.issue.error.unknown-repository":
     "Öffne dieses Repository zuerst in der Workbench und lade dann die Vorschau des Issues.",
   "codingWorkbench.issue.error.unknown":

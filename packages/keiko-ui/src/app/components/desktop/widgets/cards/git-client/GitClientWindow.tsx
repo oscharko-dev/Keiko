@@ -21,10 +21,15 @@ import type {
   RefObject,
   SetStateAction,
 } from "react";
-import type { GitBranchListEntry, GitBranchListResponse } from "@/lib/api";
+import {
+  isGitPersonSendRefused,
+  type GitBranchListEntry,
+  type GitBranchListResponse,
+} from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import type { GitPersonPushReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type {
   GitSyncExecuteResponse,
@@ -102,6 +107,16 @@ import {
   type PullConfirmation,
   type WorktreeMutationConfirmation,
 } from "./WorktreeMutationConfirmDialog";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { UnansweredSendError } from "@/lib/unanswered-send";
+import { PersonPushConfirmDialog } from "./PersonSendConfirmDialog";
+import {
+  knownRefusal,
+  PersonSendNotice,
+  pushRejectionReason,
+  type PersonSendReason,
+  type PersonSendSteps,
+} from "./person-send-notice";
 import { deriveSyncView } from "./SyncControl";
 import {
   pushOutcomePresentation,
@@ -260,31 +275,6 @@ function normalizeDiffScopeForChange(current: GitDiffScope, change: GitChangedFi
     return "worktree";
   }
   return current;
-}
-
-function ownerRepoFromRemoteUrl(value: string | undefined): string | undefined {
-  if (value === undefined || value === "") return undefined;
-  const trimmed = value.replace(/\.git$/u, "");
-  const sshMatch = /^git@github\.com:([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)$/u.exec(trimmed);
-  if (sshMatch?.[1] !== undefined) return sshMatch[1];
-  try {
-    const url = new URL(trimmed);
-    if (url.hostname !== "github.com") return undefined;
-    const parts = url.pathname.split("/").filter(Boolean);
-    if (parts.length >= 2) return `${parts[0]}/${parts[1]}`;
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-function inferOwnerAndRepo(remotes: readonly GitRemoteSummary[]): string | undefined {
-  for (const remote of remotes) {
-    const ownerRepo =
-      ownerRepoFromRemoteUrl(remote.fetchUrl) ?? ownerRepoFromRemoteUrl(remote.pushUrl);
-    if (ownerRepo !== undefined) return ownerRepo;
-  }
-  return undefined;
 }
 
 const INTEGRATION_BRANCH_PREFERENCE = ["dev", "develop", "main", "master"] as const;
@@ -486,8 +476,21 @@ interface SyncExecutionContext {
   readonly setBusy: Dispatch<SetStateAction<boolean>>;
   readonly setOutcome: Dispatch<SetStateAction<SyncOutcomeView | null>>;
   readonly setError: Dispatch<SetStateAction<string | null>>;
+  readonly setPushStage: Dispatch<SetStateAction<PushStage | null>>;
   readonly reconcileEditorBuffers: (root: string) => Promise<void>;
 }
+
+/** What the person's own push waits on: their answer, or the next step after a refusal. */
+type PushStage =
+  | { readonly kind: "ask"; readonly input: PushInput; readonly review: GitPersonPushReview }
+  | {
+      readonly kind: "notice";
+      readonly reason: PersonSendReason;
+      /** The branch on the server, as the push names it. */
+      readonly branch: string;
+      readonly sourceBranch: string;
+      readonly projectId: string;
+    };
 
 function beginSyncExecution(
   input: Omit<SyncExecutionContext, "sequence" | "startedAt">,
@@ -497,6 +500,7 @@ function beginSyncExecution(
   input.setBusy(true);
   input.setOutcome(null);
   input.setError(null);
+  input.setPushStage(null);
   return { ...input, sequence, startedAt: performance.now() };
 }
 
@@ -660,8 +664,12 @@ function runFetchOrPullSync(
 
 type PushInput = Parameters<GitClientSeam["pushPreview"]>[0];
 
+function sendsCommits(syncView: SyncView): boolean {
+  return syncView.action === "push" || syncView.action === "publish-upstream";
+}
+
 function pushInput(projectId: string, syncView: SyncView): PushInput | null {
-  if (syncView.action !== "push" && syncView.action !== "publish-upstream") return null;
+  if (!sendsCommits(syncView)) return null;
   if (
     syncView.remoteAlias === undefined ||
     syncView.remoteBranchName === undefined ||
@@ -678,77 +686,84 @@ function pushInput(projectId: string, syncView: SyncView): PushInput | null {
   };
 }
 
-type PushPreviewResult = Awaited<ReturnType<GitClientSeam["pushPreview"]>>;
+/** The push stopped with a reason the window has words and a next step for. */
+function settlePushNotice(
+  context: SyncExecutionContext,
+  input: PushInput,
+  reason: PersonSendReason,
+  repositoryMayHaveChanged: boolean,
+): void {
+  if (repositoryMayHaveChanged)
+    notifyGitRepositoryStateInvalidated(context.projectId, context.repositoryRoot);
+  if (context.sequenceRef.current !== context.sequence) return;
+  context.setBusy(false);
+  const { projectId, remoteBranchName: branch, sourceBranchName: sourceBranch } = input;
+  context.setPushStage({ kind: "notice", reason, branch, sourceBranch, projectId });
+  recordGitPresentation("git sync outcome");
+}
 
-// Resolves a completed preview into either the execute input (with the reviewed head SHA captured
-// from THIS preview — never re-read at click time) or `undefined` once the block has already been
-// reported through `completeSync`. Extracted from `runPushSync` purely to stay under the repo's
-// max-lines-per-function budget (AGENTS.md §6) — no behavioral seam of its own.
-function pushProposeInput(
-  preview: PushPreviewResult,
+function failPush(context: SyncExecutionContext, input: PushInput, error: unknown): void {
+  if (isBrowserSessionWait(error)) settlePushNotice(context, input, "session-ended", false);
+  // Without an answer the commits may have arrived: the person looks, nothing is sent again.
+  else if (error instanceof UnansweredSendError)
+    settlePushNotice(context, input, "no-answer", true);
+  else failSync(context, error);
+}
+
+/** Reads what would leave the computer and asks the person, or says why it can't go out. */
+function reviewPush(
+  client: GitClientSeam,
+  input: PushInput | null,
+  context: SyncExecutionContext,
+): void {
+  if (input === null) {
+    context.setBusy(false);
+    return;
+  }
+  void client.pushPreview({ ...input, userInitiated: true }).then(
+    ({ review, headCommitSha }) => {
+      if (context.sequenceRef.current !== context.sequence) return;
+      const refusal = review?.refusal;
+      if (review === undefined || refusal !== undefined || headCommitSha === undefined) {
+        settlePushNotice(context, input, knownRefusal(refusal ?? "no-branch"), false);
+        return;
+      }
+      context.setBusy(false);
+      // #3394: the commit is the one this review names, never read again when the person confirms.
+      const reviewed = { ...input, verifiedCommitSha: headCommitSha, reviewDigest: review.digest };
+      context.setPushStage({ kind: "ask", input: reviewed, review });
+    },
+    (error: unknown) => failPush(context, input, error),
+  );
+}
+
+function sendPush(
+  client: GitClientSeam,
   input: PushInput,
   context: SyncExecutionContext,
   t: I18nTranslate,
-): PushInput | undefined {
-  if (preview.policyOutcome !== "allowed" || preview.preflightBlockingCodes.length > 0) {
-    completeSync(
-      context,
-      blockedOutcome(
-        t("gitClientWindow.sync.blocked", {
-          reason: preview.policyBlockReason ?? preview.preflightBlockingCodes.join(", "),
-        }),
-      ),
-      false,
-    );
-    return undefined;
-  }
-  // #3394 review: the reviewed head SHA is captured HERE, once, from the preview response that was
-  // just evaluated — never re-read at click time. `verifiedCommitSha` is mandatory for execute
-  // (pushExecution.ts fails closed on absence), so an unborn-HEAD preview (no `headCommitSha`) must
-  // not silently execute an unpinned push.
-  if (preview.headCommitSha === undefined) {
-    completeSync(
-      context,
-      blockedOutcome(
-        t("gitClientWindow.sync.blocked", { reason: preview.preflightBlockingCodes.join(", ") }),
-      ),
-      false,
-    );
-    return undefined;
-  }
-  return { ...input, verifiedCommitSha: preview.headCommitSha };
-}
-
-function runPushSync(
-  client: GitClientSeam,
-  projectId: string,
-  syncView: SyncView,
-  context: SyncExecutionContext,
-  t: I18nTranslate,
 ): void {
-  const input = pushInput(projectId, syncView);
-  if (input === null) return;
-  void client
-    .pushPreview(input)
-    .then((preview) => {
-      const proceedInput = pushProposeInput(preview, input, context, t);
-      return proceedInput === undefined ? undefined : client.pushPropose(proceedInput);
-    })
-    .then(
-      (result) => {
-        if (result === undefined) return;
-        const label =
-          syncView.action === "push"
-            ? t("gitClientWindow.sync.push")
-            : t("gitClientWindow.sync.publishUpstream");
-        completeSync(
-          context,
-          syncOutcomeWithMetrics(context, pushOutcomePresentation(label, result, t), t),
-          true,
-        );
-      },
-      (error: unknown) => failSync(context, error),
-    );
+  void client.pushPropose(input).then(
+    (result) => {
+      if (isGitPersonSendRefused(result)) {
+        settlePushNotice(context, input, knownRefusal(result.refusal), false);
+        return;
+      }
+      const reason = pushRejectionReason(result.publishRejectionReason);
+      if (reason !== undefined) {
+        settlePushNotice(context, input, reason, true);
+        return;
+      }
+      const label = t(
+        input.setUpstreamTracking === true
+          ? "gitClientWindow.sync.publishUpstream"
+          : "gitClientWindow.sync.push",
+      );
+      const outcome = pushOutcomePresentation(label, result, t);
+      completeSync(context, syncOutcomeWithMetrics(context, outcome, t), true);
+    },
+    (error: unknown) => failPush(context, input, error),
+  );
 }
 
 interface GitSyncActionOptions {
@@ -760,59 +775,60 @@ interface GitSyncActionOptions {
   readonly setBusy: Dispatch<SetStateAction<boolean>>;
   readonly setOutcome: Dispatch<SetStateAction<SyncOutcomeView | null>>;
   readonly setError: Dispatch<SetStateAction<string | null>>;
+  readonly setPushStage: Dispatch<SetStateAction<PushStage | null>>;
   readonly reconcileEditorBuffers: (root: string) => Promise<void>;
   readonly t: I18nTranslate;
   readonly optionalT: OptionalWidgetTranslate;
 }
 
-function useGitSyncAction(options: GitSyncActionOptions): (pull?: PullConfirmation) => void {
-  const {
-    client,
-    repositoryRoot,
-    selectedPath,
-    syncView,
-    sequenceRef,
-    setBusy,
-    setOutcome,
-    setError,
-    reconcileEditorBuffers,
-    t,
-    optionalT,
-  } = options;
+/** `review` reads what a push would send and asks; `push` sends what the person then confirmed. */
+type SyncRequest =
+  | FetchOrPullRequest
+  | { readonly kind: "review"; readonly input?: PushInput }
+  | { readonly kind: "push"; readonly input: PushInput };
+
+function requestedProject(request: SyncRequest): string | undefined {
+  if (request.kind === "pull") return request.projectId;
+  return request.kind === "push" || request.kind === "review"
+    ? request.input?.projectId
+    : undefined;
+}
+
+/** What the sync button does now; a pull only comes with its own confirmation. */
+function buttonRequest({ action, remoteAlias }: SyncView): SyncRequest | undefined {
+  if (action === "fetch") return { kind: "fetch", remoteAlias };
+  return action === "pull" ? undefined : { kind: "review" };
+}
+
+function runSyncRequest(
+  { client, syncView, t, optionalT }: GitSyncActionOptions,
+  request: SyncRequest,
+  context: SyncExecutionContext,
+): void {
+  if (request.kind === "review")
+    reviewPush(client, request.input ?? pushInput(context.projectId, syncView), context);
+  else if (request.kind === "push") sendPush(client, request.input, context, t);
+  else runFetchOrPullSync(client, request, context, t, optionalT);
+}
+
+function canRunSync({ disabled, action }: SyncView): boolean {
+  return !disabled && action !== "blocked";
+}
+
+function useGitSyncAction(options: GitSyncActionOptions): (request?: SyncRequest) => void {
+  const latest = useCommittedValueRef(options);
   return useCallback(
-    (pull?: PullConfirmation): void => {
-      if (selectedPath === null || syncView.disabled || syncView.action === "blocked") return;
-      if (pull === undefined ? syncView.action === "pull" : pull.projectId !== selectedPath) return;
-      const context = beginSyncExecution({
-        projectId: selectedPath,
-        repositoryRoot,
-        sequenceRef,
-        setBusy,
-        setOutcome,
-        setError,
-        reconcileEditorBuffers,
-      });
-      const request =
-        pull ??
-        (syncView.action === "fetch"
-          ? { kind: "fetch" as const, remoteAlias: syncView.remoteAlias }
-          : undefined);
-      if (request === undefined) runPushSync(client, selectedPath, syncView, context, t);
-      else runFetchOrPullSync(client, request, context, t, optionalT);
+    (requested?: SyncRequest): void => {
+      const { selectedPath: projectId, syncView } = latest.current;
+      // What the person confirmed is sent whatever a refresh shows meanwhile: the server checks it.
+      const confirmed = requested?.kind === "push";
+      if (projectId === null || (!confirmed && !canRunSync(syncView))) return;
+      const request = requested ?? buttonRequest(syncView);
+      // A confirmation only counts in the repository it was given for.
+      if (request === undefined || (requestedProject(request) ?? projectId) !== projectId) return;
+      runSyncRequest(latest.current, request, beginSyncExecution({ ...latest.current, projectId }));
     },
-    [
-      client,
-      repositoryRoot,
-      reconcileEditorBuffers,
-      optionalT,
-      selectedPath,
-      sequenceRef,
-      setBusy,
-      setError,
-      setOutcome,
-      syncView,
-      t,
-    ],
+    [latest],
   );
 }
 
@@ -1375,6 +1391,76 @@ function BranchOutcomeBanner({
 }
 
 /**
+ * Why the last push did not go out. A step can take the notice away, so its place keeps the focus.
+ */
+function PushNotice({
+  stage,
+  projectId,
+  branch,
+  steps,
+}: {
+  readonly stage: PushStage | null;
+  readonly projectId: string | null;
+  /** The branch in use; the steps would act on it. */
+  readonly branch: string | undefined;
+  readonly steps: PersonSendSteps;
+}): ReactNode {
+  const place = useRef<HTMLDivElement>(null);
+  const shown = stage?.kind === "notice" && stage.projectId === projectId ? stage : null;
+  const stepsFromHere = Object.fromEntries(
+    Object.entries(shown?.sourceBranch === branch ? steps : {}).map(([step, run]) => [
+      step,
+      (trigger: HTMLButtonElement): void => {
+        place.current?.focus();
+        run(trigger);
+      },
+    ]),
+  );
+  return (
+    <div ref={place} tabIndex={-1} style={shown === null ? undefined : { padding: "10px 18px" }}>
+      {shown === null ? null : (
+        <PersonSendNotice
+          reason={shown.reason}
+          operation="push"
+          branch={shown.branch}
+          steps={stepsFromHere}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The push button is disabled while a push runs, which can take longer than the dialog waits to give
+ * the focus back. Once it is over the button gets it, unless the person went elsewhere.
+ */
+function useFocusAfterPush(busy: boolean): (target: HTMLElement | null) => void {
+  const waiting = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    const target = waiting.current;
+    waiting.current = null;
+    if (target?.isConnected === true && document.activeElement === document.body) target.focus();
+  }, [busy]);
+  return useCallback((target): void => {
+    waiting.current = target;
+  }, []);
+}
+
+/** The notice belongs to the branch it was shown on: switching away answers it. */
+function useNoticeOfBranch(
+  branch: string | undefined,
+  setPushStage: Dispatch<SetStateAction<PushStage | null>>,
+): void {
+  const shownBranch = useRef(branch);
+  useEffect(() => {
+    if (branch === undefined || branch === shownBranch.current) return;
+    shownBranch.current = branch;
+    setPushStage((stage) => (stage?.kind === "notice" ? null : stage));
+  }, [branch, setPushStage]);
+}
+
+/**
  * A repository failure while a repository is shown: picking another repository from the toolbar
  * that cannot connect, or a repository list that fails to reload. The connect panel shows the same
  * failure when no repository is shown (#4103 F2). A window locked to the active task workspace
@@ -1558,6 +1644,95 @@ function operationBlockedReason(
   return operation === undefined ? undefined : t(`gitClientWindow.ui.operation.${operation}`);
 }
 
+interface SendSteps {
+  readonly createBranch: (trigger: HTMLButtonElement) => void;
+  readonly sync: () => void;
+  readonly fetch: () => void;
+}
+
+/** What the window can do after a push stopped. */
+function pushSteps(syncView: SyncView, { createBranch, sync, fetch }: SendSteps): PersonSendSteps {
+  return {
+    createBranch,
+    fetch,
+    ...(sendsCommits(syncView) ? { checkAgain: sync, tryAgain: sync } : {}),
+  };
+}
+
+/** What the window can do after a pull request stopped: nothing it could not start right now. */
+function pullRequestSteps(
+  syncView: SyncView,
+  syncBusy: boolean,
+  origin: boolean,
+  steps: Pick<SendSteps, "createBranch"> & Pick<PersonSendSteps, "fetch" | "push">,
+): PersonSendSteps {
+  return syncBusy || !canRunSync(syncView) || !origin
+    ? { createBranch: steps.createBranch }
+    : steps;
+}
+
+function reviewOriginPush(projectId: string, branch: string): SyncRequest {
+  return {
+    kind: "review",
+    input: {
+      projectId,
+      sourceBranchName: branch,
+      remoteAlias: "origin",
+      remoteBranchName: branch,
+      forcePush: false,
+      setUpstreamTracking: false,
+    },
+  };
+}
+
+function PushQuestion({
+  stage,
+  projectId,
+  onAnswer,
+}: {
+  readonly stage: PushStage | null;
+  readonly projectId: string | null;
+  readonly onAnswer: (confirmed: boolean) => void;
+}): ReactNode {
+  if (stage?.kind !== "ask" || stage.input.projectId !== projectId) return null;
+  return (
+    <PersonPushConfirmDialog
+      review={stage.review}
+      headCommit={stage.input.verifiedCommitSha}
+      onCancel={() => onAnswer(false)}
+      onConfirm={() => onAnswer(true)}
+    />
+  );
+}
+
+function usePushAnswer({
+  stage,
+  setStage,
+  busy,
+  returnFocusRef,
+  runSync,
+}: {
+  readonly stage: PushStage | null;
+  readonly setStage: (stage: PushStage | null) => void;
+  readonly busy: boolean;
+  readonly returnFocusRef: { current: HTMLElement | null };
+  readonly runSync: (request: SyncRequest) => void;
+}): (confirmed: boolean) => void {
+  const focusAfterPush = useFocusAfterPush(busy);
+  return useCallback(
+    (confirmed: boolean): void => {
+      const target = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (confirmed && stage?.kind === "ask") {
+        focusAfterPush(target);
+        runSync({ kind: "push", input: stage.input });
+      } else setStage(null);
+      restoreModalTriggerFocus(target);
+    },
+    [focusAfterPush, returnFocusRef, runSync, setStage, stage],
+  );
+}
+
 export function GitClientWindow({
   projectId,
   lockedToActiveRoot = false,
@@ -1641,6 +1816,8 @@ export function GitClientWindow({
   const [connectToChatOpen, setConnectToChatOpen] = useState(false);
   const [worktreeConfirmation, setWorktreeConfirmation] =
     useState<WorktreeMutationConfirmation | null>(null);
+  const [pushStage, setPushStage] = useState<PushStage | null>(null);
+  const pushReturnFocusRef = useRef<HTMLElement | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncOutcome, setSyncOutcome] = useState<SyncOutcomeView | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -1864,6 +2041,7 @@ export function GitClientWindow({
     setHistoryLimitReached(false);
     setSelectedCommitSha(null);
     setWorktreeConfirmation(null);
+    setPushStage(null);
   }, [selectedPath, resetStaging, resetCommit, resetBranchActions]);
 
   // History loads independently from status; selecting the first commit gives the detail pane a
@@ -2658,10 +2836,13 @@ export function GitClientWindow({
     setBusy: setSyncBusy,
     setOutcome: setSyncOutcome,
     setError: setSyncError,
+    setPushStage,
     reconcileEditorBuffers,
     t,
     optionalT,
   });
+
+  useNoticeOfBranch(activeSummary?.branch, setPushStage);
 
   const requestSync = useCallback((): void => {
     if (syncView.action === "pull") {
@@ -2686,8 +2867,17 @@ export function GitClientWindow({
       });
       return;
     }
+    pushReturnFocusRef.current = document.activeElement as HTMLElement | null;
     runSync();
   }, [activeSummary, runSync, selectedPath, syncView]);
+
+  const answerPush = usePushAnswer({
+    stage: pushStage,
+    setStage: setPushStage,
+    busy: syncBusy,
+    returnFocusRef: pushReturnFocusRef,
+    runSync,
+  });
 
   const closeWorktreeConfirmation = useCallback((): void => {
     setWorktreeConfirmation(null);
@@ -2730,7 +2920,11 @@ export function GitClientWindow({
 
   const visibleStagingOutcome = staging.flow.outcome;
   const currentBranch = activeStatus?.branch ?? activeSummary?.branch;
-  const inferredOwnerAndRepo = inferOwnerAndRepo(activeRemotes);
+  // Every delivery step is checked against `origin`, so a mirror never stands in for it.
+  const githubOwnerAndRepo = (
+    activeRemotes.find((remote) => remote.name === "origin") ??
+    activeRemotes.find((remote) => remote.github !== undefined)
+  )?.github?.ownerAndRepo;
   const inferredBaseBranch = inferBaseBranch(currentBranch, activeSummary, activeBranches);
   useEffect(() => {
     updateCfg?.(gitChangeConnectorCfg(currentBranch, inferredBaseBranch));
@@ -2809,6 +3003,28 @@ export function GitClientWindow({
   );
 
   const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
+  const sendSteps: SendSteps = {
+    createBranch: openNewBranchDialog,
+    sync: requestSync,
+    fetch: () => runSync({ kind: "fetch", remoteAlias: syncView.remoteAlias }),
+  };
+  const prSteps = pullRequestSteps(
+    syncView,
+    syncBusy,
+    activeSummary?.remotes.some(({ name }) => name === "origin") === true,
+    {
+      createBranch: openNewBranchDialog,
+      fetch: () => runSync({ kind: "fetch", remoteAlias: "origin" }),
+      ...(selectedPath === null || currentBranch === undefined
+        ? {}
+        : {
+            push: (): void => {
+              pushReturnFocusRef.current = document.activeElement as HTMLElement | null;
+              runSync(reviewOriginPush(selectedPath, currentBranch));
+            },
+          }),
+    },
+  );
   return (
     <div ref={workspaceRef} style={WORKSPACE_STYLE} aria-label="Git">
       <h2 className="rv-sr-only">Git</h2>
@@ -2865,6 +3081,12 @@ export function GitClientWindow({
         error={reposError}
         busy={reposLoading}
         onRetry={retryRepositoryError}
+      />
+      <PushNotice
+        stage={pushStage}
+        projectId={selectedPath}
+        branch={activeSummary?.branch}
+        steps={pushSteps(syncView, sendSteps)}
       />
       {showBranchOutcome ? (
         <BranchOutcomeBanner
@@ -2967,16 +3189,17 @@ export function GitClientWindow({
                   <GovernedPullRequestCard
                     projectId={selectedPath}
                     headBranchName={currentBranch}
-                    ownerAndRepo={inferredOwnerAndRepo}
+                    ownerAndRepo={githubOwnerAndRepo}
                     baseBranchName={inferredBaseBranch}
                     client={client}
+                    steps={prSteps}
                   />
                 }
                 mergePane={
                   <GovernedMergeCard
                     projectId={selectedPath}
                     headBranchName={currentBranch}
-                    ownerAndRepo={inferredOwnerAndRepo}
+                    ownerAndRepo={githubOwnerAndRepo}
                     baseBranchName={inferredBaseBranch}
                     client={client}
                   />
@@ -3016,6 +3239,7 @@ export function GitClientWindow({
           onConfirm={confirmWorktreeMutation}
         />
       )}
+      <PushQuestion stage={pushStage} projectId={selectedPath} onAnswer={answerPush} />
       {connectToChatOpen && selectedPath !== null ? (
         <ConnectToChatDialog
           projectId={selectedPath}

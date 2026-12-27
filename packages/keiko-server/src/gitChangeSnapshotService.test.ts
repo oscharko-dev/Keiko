@@ -15,7 +15,15 @@ import { gitLazyFetchGuardSupportedForVersion } from "@oscharko-dev/keiko-tools/
 import { createGitChangeSnapshotService } from "./gitChangeSnapshotService.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { formatServerLogLine } from "@oscharko-dev/keiko-activity-log";
-import { codingWorkbenchRemoteDigest } from "./coding-context/githubIssueResolution.js";
+import {
+  connectedGitHubServer,
+  unreadableGitHubServer,
+} from "./github/connectedServer.test-support.js";
+import {
+  githubComOrigin,
+  githubOriginDigest,
+  githubRepositoryOrigin,
+} from "./github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -117,6 +125,29 @@ async function allKinds(workspace: WorkspaceInfo): Promise<void> {
 }
 
 describe("immutable Git change snapshot production", () => {
+  // A capture resolves the origin twice, before and after it reads the content.
+  it.each([
+    ["one warning when the connections cannot be read", unreadableGitHubServer, 1],
+    ["nothing for an ordinary Git remote", connectedGitHubServer, 0],
+  ])("logs %s", async (_case, connected, count) => {
+    const workspace = await repository();
+    git(workspace.root, "remote", "add", "origin", "https://gitlab.example.test/acme/app.git");
+    const events: ServerLogEvent[] = [];
+    const github = connected("https://git.example.test", ["acme/app"]);
+    const service = createGitChangeSnapshotService({
+      logSink: { write: (event) => events.push(event) },
+      resolveOrigin: (remoteUrl, onUnrecognised) =>
+        githubRepositoryOrigin(github, remoteUrl, onUnrecognised),
+    });
+    const { snapshot } = await service.capture(inputFor(workspace));
+    expect(snapshot.outcome).toBe("complete");
+    const lines = events.filter(({ op }) => op.endsWith("github-remote.evaluated"));
+    expect(lines).toHaveLength(count);
+    for (const line of lines)
+      expect(line).toMatchObject({ level: "warn", errorKind: "read-failed", correlationId });
+    service.close();
+  });
+
   it("preserves the graceful failure result when a native error code exceeds the log bound", async () => {
     const workspace = await repository();
     const events: ServerLogEvent[] = [];
@@ -438,7 +469,7 @@ describe("immutable Git change snapshot production", () => {
     const after = await service.capture(input);
     expect(after.snapshot).toMatchObject({
       outcome: "complete",
-      remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+      remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
     });
     if (!isGitChangeSnapshot(before.snapshot) || !isGitChangeSnapshot(after.snapshot))
       throw new Error("capture failed");

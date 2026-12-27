@@ -1,4 +1,5 @@
-import { isGitHubOwnerAndRepo } from "./github-issue-reference.js";
+import { githubConnectionEndpoints } from "./github-connection-url.js";
+import { GITHUB_COM_WEB_URL, isGitHubOwnerAndRepo } from "./github-issue-reference.js";
 import { isGitObjectId, isSafeGitRefName } from "./git-repository.js";
 
 /** Bounded remote facts for exact-revision delivery and restart reconciliation (#3387). */
@@ -46,14 +47,39 @@ function validBranch(value: unknown): value is string {
   return typeof value === "string" && isSafeGitRefName(value) && !value.startsWith("refs/");
 }
 
+/**
+ * The web root of the GitHub server a pull request URL sits on, or undefined when the URL is not
+ * exactly `<web root>/<repository>/pull/<number>`. It says where the URL points, never that the
+ * server is trusted: the owner of the run compares it with the bound connection.
+ */
+export function gitPullRequestWebUrl(
+  url: string,
+  repository: string,
+  number: number,
+): string | undefined {
+  const path = `/${repository}/pull/${String(number)}`;
+  const start = url.length - path.length;
+  if (start <= 0 || url.slice(start).toLowerCase() !== path.toLowerCase()) return undefined;
+  const root = url.slice(0, start);
+  if (root.toLowerCase() === GITHUB_COM_WEB_URL) return GITHUB_COM_WEB_URL;
+  return githubConnectionEndpoints(root)?.webUrl === root ? root : undefined;
+}
+
+/** The API root of the server a pull request sits on, under which its checks and jobs are named. */
+export function gitPullRequestApiUrl(
+  identity: Pick<GitPullRequestIdentity, "url" | "repository" | "number">,
+): string | undefined {
+  const webUrl = gitPullRequestWebUrl(identity.url, identity.repository, identity.number);
+  return githubConnectionEndpoints(webUrl)?.restUrl;
+}
+
 function validProviderIdentity(value: Record<string, unknown>): boolean {
   if (!validPrNumber(value.number) || !validRepository(value.repository)) return false;
   if (typeof value.externalId !== "string" || !/^[A-Za-z0-9_=-]{1,255}$/u.test(value.externalId))
     return false;
   return (
     typeof value.url === "string" &&
-    value.url.toLowerCase() ===
-      `https://github.com/${value.repository}/pull/${String(value.number)}`.toLowerCase()
+    gitPullRequestWebUrl(value.url, value.repository, value.number) !== undefined
   );
 }
 

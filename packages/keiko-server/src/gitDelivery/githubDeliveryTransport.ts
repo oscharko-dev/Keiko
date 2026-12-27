@@ -11,11 +11,13 @@ import {
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   bindGitHubWorkspaceRemote,
   type GitHubWorkspaceBinding,
 } from "../github/workspaceBinding.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
+import { connectionIdentity } from "./githubPushPreparation.js";
 
 export type GitHubDeliveryTransportDeps = Parameters<typeof bindGitHubWorkspaceRemote>[0] & {
   readonly env?: UiHandlerDeps["env"];
@@ -29,11 +31,24 @@ export type GitHubDeliveryTransportDeps = Parameters<typeof bindGitHubWorkspaceR
     | undefined;
 };
 
+export interface ReviewedConnection {
+  /** Its `connectionIdentity`. */
+  readonly identity: string;
+  readonly onReplaced: () => void;
+}
+
 export interface GitHubDeliveryProviderOptions {
   readonly workspace: WorkspaceInfo;
   readonly correlationId?: string | undefined;
   readonly current?: (() => boolean) | undefined;
   readonly remoteAlias?: string | undefined;
+  /**
+   * The repository the operation was admitted for; the same name on another server is another.
+   * Always named, so that leaving it out is a decision: `undefined` only where nothing was admitted.
+   */
+  readonly repositoryDigest: string | undefined;
+  /** The connection a person confirmed: without it nothing is sent, and the caller is told. */
+  readonly reviewedConnection?: ReviewedConnection | undefined;
   readonly onTerminated?: ((evidence: CommandTerminationEvidence) => void) | undefined;
 }
 
@@ -52,6 +67,19 @@ function sameBinding(left: GitHubWorkspaceBinding, right: GitHubWorkspaceBinding
     left.connection.id === right.connection.id &&
     left.connection.generation === right.connection.generation &&
     left.repository.id === right.repository.id
+  );
+}
+
+function namesRepository(
+  { endpoints, repository }: GitHubWorkspaceBinding,
+  ownerAndRepo: string,
+  digest: string | undefined,
+): boolean {
+  const bound = `${repository.owner}/${repository.name}`;
+  if (githubRepositorySlug(bound) !== githubRepositorySlug(ownerAndRepo)) return false;
+  return (
+    digest === undefined ||
+    githubOriginDigest({ webUrl: endpoints.webUrl, ownerAndRepo: bound }) === digest
   );
 }
 
@@ -83,6 +111,20 @@ async function workspaceBinding(
   return remote === undefined ? undefined : bindGitHubWorkspaceRemote(deps, remote);
 }
 
+/** Why the repository in the checkout is not the one this operation was admitted or confirmed for. */
+function bindingRefusal(
+  { repositoryDigest, reviewedConnection }: GitHubDeliveryProviderOptions,
+  fresh: GitHubWorkspaceBinding | undefined,
+  ownerAndRepo: string,
+): GitHubDeliveryScopeRefusal | undefined {
+  if (fresh === undefined) return "binding-unavailable";
+  if (!namesRepository(fresh, ownerAndRepo, repositoryDigest)) return "repository-mismatch";
+  return reviewedConnection === undefined ||
+    reviewedConnection.identity === connectionIdentity(fresh)
+    ? undefined
+    : "authority-changed";
+}
+
 export function createGitHubDeliveryScope(
   deps: GitHubDeliveryTransportDeps,
   options: GitHubDeliveryProviderOptions,
@@ -91,26 +133,29 @@ export function createGitHubDeliveryScope(
   signal: AbortSignal,
   onRefusal?: (reason: GitHubDeliveryScopeRefusal) => void,
 ) => Promise<GitHubDeliveryScope | undefined> {
+  const { reviewedConnection } = options;
   let bound: GitHubWorkspaceBinding | undefined;
   return async (ownerAndRepo, signal, onRefusal): Promise<GitHubDeliveryScope | undefined> => {
+    // What was confirmed is not there any more, whichever way it went.
+    const gone = (reason: GitHubDeliveryScopeRefusal): void => {
+      if (!signal.aborted) reviewedConnection?.onReplaced();
+      onRefusal?.(reason);
+    };
     const fresh = await workspaceBinding(deps, options, signal);
-    if (fresh === undefined) {
-      onRefusal?.("binding-unavailable");
-      return undefined;
-    }
-    const { owner, name } = fresh.repository;
-    if (githubRepositorySlug(`${owner}/${name}`) !== githubRepositorySlug(ownerAndRepo)) {
-      onRefusal?.("repository-mismatch");
+    const refusal = bindingRefusal(options, fresh, ownerAndRepo);
+    if (fresh === undefined || refusal !== undefined) {
+      gone(refusal ?? "binding-unavailable");
       return undefined;
     }
     bound ??= fresh;
     const binding = bound;
-    const current = (): boolean =>
-      !signal.aborted &&
-      binding.current() &&
-      fresh.current() &&
-      sameBinding(fresh, binding) &&
-      options.current?.() !== false;
+    const connected = (): boolean =>
+      binding.current() && fresh.current() && sameBinding(fresh, binding);
+    if (!connected()) {
+      gone("authority-changed");
+      return undefined;
+    }
+    const current = (): boolean => !signal.aborted && connected() && options.current?.() !== false;
     if (!current()) {
       onRefusal?.("authority-changed");
       return undefined;

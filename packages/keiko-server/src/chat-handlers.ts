@@ -195,7 +195,7 @@ import type { PrDescriptionApplicationResult } from "./gitDelivery/prDescription
 // independently-composed service surface (AGENTS.md §5).
 import {
   resolvePrDescriptionApplicationServiceForRequest,
-  type BaseFields as PrDescriptionBaseFields,
+  type BoundBaseFields as PrDescriptionBaseFields,
   type PrDescriptionRouteOptions,
 } from "./gitDelivery/prDescriptionRoutes.js";
 // Re-derives the SAME trusted repository root the connect flow resolved, through the SAME
@@ -204,7 +204,7 @@ import { resolveChatRepository } from "./gitChangeRepository.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
 import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
 import {
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "./coding-context/githubIssueReaderAuthorization.js";
 import { hasOnlyAllowedKeys } from "./gitDelivery/requestGuards.js";
@@ -328,6 +328,7 @@ import {
   regeneratedTurnAttachments,
   retainDeliveredTurnImages,
 } from "./chat-turn-images.js";
+import { githubOriginDigest } from "./github/repositoryOrigin.js";
 import { JIRA_POD_REFUSALS, JiraPodRefusalFault } from "./chat-jira-pod-refusal.js";
 export {
   MAX_CONTEXT_MESSAGES,
@@ -3416,6 +3417,7 @@ async function holdChatDescriptionProposal(
     {
       projectId: chat.projectPath,
       ownerAndRepo: repository.ownerAndRepo,
+      remoteDigest: repository.remoteDigest,
       prNumber: scope.pullRequestNumber,
       snapshotDigest: scope.snapshotDigest,
     },
@@ -4259,7 +4261,7 @@ function findConnectedGitChangeScope(
 // flow performs for pull-request mode, so a live apply always checks the repository's CURRENT
 // GitHub-reader grant rather than trusting one observed at connect time.
 type GitChangeRepositoryResolution =
-  | { readonly ok: true; readonly ownerAndRepo: string }
+  | { readonly ok: true; readonly ownerAndRepo: string; readonly remoteDigest: string }
   | {
       readonly ok: false;
       readonly reason: GitChangeDescriptionTargetDenial;
@@ -4280,15 +4282,16 @@ async function resolveGitChangeApplyOwnerAndRepo(
   if (!isGitHubIssueReaderAuthorized(deps, repository.repositoryRoot, { correlationId })) {
     return { ok: false, reason: "reader-unauthorized" };
   }
-  const ownerAndRepo = await githubRemoteOwnerAndRepoFor(
-    repository.repositoryRoot,
-    deps.env,
-    undefined,
-    { correlationId },
-  );
-  return ownerAndRepo === undefined
+  const origin = await githubRemoteOriginFor(repository.repositoryRoot, deps, undefined, {
+    correlationId,
+  });
+  return origin === undefined
     ? { ok: false, reason: "remote-unresolved" }
-    : { ok: true, ownerAndRepo };
+    : {
+        ok: true,
+        ownerAndRepo: origin.ownerAndRepo,
+        remoteDigest: githubOriginDigest(origin),
+      };
 }
 
 function gitChangeApplyUnavailableResult(): RouteResult {
@@ -4355,6 +4358,7 @@ async function resolveGitChangeApplyTarget(
     baseFields: {
       projectId: found.chat.projectPath,
       ownerAndRepo: repository.ownerAndRepo,
+      remoteDigest: repository.remoteDigest,
       prNumber: found.scope.pullRequestNumber,
       snapshotDigest: found.scope.snapshotDigest,
     },

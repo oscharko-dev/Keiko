@@ -36,7 +36,7 @@ import { createVerifiedCommitService } from "../gitDelivery/verifiedCommitServic
 import { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import { commitFacadeFixture } from "../gitDelivery/verifiedCommitFacadeTestSupport.js";
 import type { CiObservationService } from "../gitDelivery/ciObservationService.js";
-import { createDraftRun } from "../gitDelivery/ciObservationTest/_support.js";
+import { REMOTE_DIGEST, createDraftRun } from "../gitDelivery/ciObservationTest/_support.js";
 import { DraftDeliveryFixture } from "../gitDelivery/draftDeliveryServiceTestSupport.js";
 import { DraftDeliveryController } from "../gitDelivery/draftDeliveryService.js";
 import type { VerifiedCommitRunContext } from "../gitDelivery/verifiedCommitTypes.js";
@@ -424,6 +424,7 @@ describe("scripted OpenCode transcript reaches VerifiedCommitService/RuntimeGitS
       context,
       snapshots,
       mutationDeps: {
+        env: {},
         redactor: (value: unknown): unknown => value,
         evidenceStore: {
           put: (id: string, body: string): string => {
@@ -637,7 +638,7 @@ describe("scripted OpenCode transcript reaches VerifiedCommitService/RuntimeGitS
       readonly stillAuthorized: () => boolean;
     } => ({
       runId: "run-1",
-      remoteDigest: DIGEST,
+      remoteDigest: REMOTE_DIGEST,
       prNumber: 17,
       correlationId: "scripted-ci-repair-3388",
       limits: { maxRuntimeMs: 600_000, maxToolCalls: 100 },
@@ -659,7 +660,7 @@ describe("scripted OpenCode transcript reaches VerifiedCommitService/RuntimeGitS
         const snapshot: ReadinessSnapshot = {
           schemaVersion: "1" as const,
           runId: "run-1",
-          remoteDigest: DIGEST,
+          remoteDigest: REMOTE_DIGEST,
           repository: "owner/repository",
           prNumber: 17,
           baseRef: "dev",
@@ -1111,6 +1112,7 @@ function unusedVerifiedCommitService(root: string): ReturnType<typeof createVeri
     context,
     snapshots: createCodingRuntimeSnapshotStore(db),
     mutationDeps: {
+      env: {},
       redactor: (value: unknown): unknown => value,
       evidenceStore: {
         put: (id: string, body: string): string => {

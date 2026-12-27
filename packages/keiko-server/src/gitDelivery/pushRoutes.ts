@@ -14,7 +14,8 @@
 //       rebuilds the EXACT typed GitPushCommand the execute route would build from the identical request
 //       body (the shared `validate()` below) and binds the mint to it plus the admitted run's
 //       runId/envelopeDigest, so the claim this returns is redeemable by execute for that exact push
-//       only — a claim minted for a different command, run, or operation never matches.
+//       only — a claim minted for a different command, run, or operation never matches. A person's own
+//       push (`userInitiated`, personPush.ts) binds to the digest of the review they confirmed instead.
 //   * POST /api/git-delivery/push/execute  — Governed. Drives the #476 publish gateway end-to-end through
 //       executeGovernedPublish (preflight + policy + approval + the dedicated push-only adapter) and
 //       appends content-free evidence for the allowed AND blocked outcome alike. Returns the typed
@@ -26,7 +27,6 @@
 // Content-free throughout: counts, flags, typed codes, branch/remote NAMES only — never command output,
 // diff content, secrets, or credentials. CSRF + JSON content type are enforced centrally by server.ts.
 
-import type { GitDeliveryApprovalClaim } from "@oscharko-dev/keiko-contracts";
 import type { GitPushCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
@@ -34,14 +34,17 @@ import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
-  DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
-  GIT_DELIVERY_LOCAL_OPERATOR_ID,
   resolveGitDeliveryApprovalRequirement,
   type GitDeliveryApprovalBinding,
   type ParsedGitDeliveryApprovalRequest,
 } from "./approvalStore.js";
+import { approvedDeliveryResult } from "./approvalResult.js";
 import { logGitDeliveryApprovalEvent, parseVerifiedCommitSha } from "./approvalEvents.js";
-import { gitDeliveryTerminationHandler, readWorktreeSnapshotFor } from "./execution.js";
+import {
+  logGitDeliveryPreconditionFailure,
+  gitDeliveryTerminationHandler,
+  readWorktreeSnapshotFor,
+} from "./execution.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
   buildGitDeliveryPushPreview,
@@ -67,6 +70,15 @@ import {
   signatureRequirementOf,
   type GitDeliverySignatureRequirement,
 } from "./branchProtectionPreflight.js";
+import { personPush, type PersonPushRequest } from "./personPush.js";
+import { personSendStanding } from "./personSend.js";
+import {
+  approvePersonSend,
+  PersonSendDispatchError,
+  reviewPersonSend,
+  sendPersonSend,
+} from "./personSendFlow.js";
+import { withGitSendingSwitch } from "./sendingSwitch.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
@@ -90,6 +102,8 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "setUpstreamTracking",
   "verifiedCommitSha",
   "approval",
+  "userInitiated",
+  "reviewDigest",
 ]);
 
 function optionalBool(value: unknown): boolean | undefined {
@@ -213,6 +227,39 @@ async function pushSignatureRequirement(
   }
 }
 
+/** The repository could not be read: the cause goes to the Activity Log, nothing was sent. */
+function unreadableWorktree(
+  seams: GitDeliveryPublishSeams,
+  correlationId: string,
+  error: unknown,
+): RouteResult {
+  if (!(error instanceof PersonSendDispatchError))
+    logGitDeliveryPreconditionFailure(
+      seams.activityLog ?? processServerLogSink(),
+      "push",
+      error,
+      correlationId,
+    );
+  return PUSH_REQUEST_ERRORS.worktreeUnavailable;
+}
+
+type ConfirmedPush = Extract<ReturnType<typeof validate>, { readonly kind: "ok" }>["value"];
+
+/** The person's own way for approve and send, or undefined for an accepted run's request. */
+function personPushOf(
+  route: Pick<PersonPushRequest, "ctx" | "deps" | "seams" | "workspace" | "correlationId">,
+  value: ConfirmedPush,
+  run: (request: PersonPushRequest) => Promise<RouteResult>,
+): Promise<RouteResult> | undefined {
+  const { person, projectId, command } = value;
+  if (person === undefined) return undefined;
+  const standing = personSendStanding(route.ctx, route.deps, route.workspace);
+  const request = { ...route, projectId, command, standing, reviewDigest: person.reviewDigest };
+  return run(request).catch((error: unknown) =>
+    unreadableWorktree(route.seams, route.correlationId, error),
+  );
+}
+
 // ─── Preview handler (read-only) ────────────────────────────────────────────────────────────────
 
 export const createHandlePushPreview = (
@@ -230,8 +277,11 @@ export const createHandlePushPreview = (
     );
     if (!prepared.ok) return prepared.result;
     const { workspace } = prepared;
-    const { command: partial } = prepared.value;
-    const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
+    const { command: partial, person, projectId } = prepared.value;
+    const packs = withGitSendingSwitch(
+      deps,
+      seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK),
+    );
     try {
       const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
       const command = resolvePreviewPushCommand(partial, snapshot);
@@ -242,14 +292,16 @@ export const createHandlePushPreview = (
         seams,
         correlationId,
       );
-      return {
-        status: 200,
-        body: deps.redactor(
-          buildGitDeliveryPushPreview(command, snapshot, packs, signatureRequirement),
-        ),
-      };
-    } catch {
-      return PUSH_REQUEST_ERRORS.worktreeUnavailable;
+      const preview = buildGitDeliveryPushPreview(command, snapshot, packs, signatureRequirement);
+      const standing = personSendStanding(ctx, deps, workspace);
+      const request = { ctx, deps, seams, workspace, projectId, correlationId, command, standing };
+      const review =
+        person === undefined
+          ? {}
+          : { review: (await reviewPersonSend(personPush, request, snapshot)).review };
+      return { status: 200, body: deps.redactor({ ...preview, ...review }) };
+    } catch (error) {
+      return unreadableWorktree(seams, correlationId, error);
     }
   };
 };
@@ -323,6 +375,7 @@ function pushContinuitySeams(input: PushMutationInput): GitDeliveryPublishSeams 
   };
   return {
     ...seams,
+    authoritySource: "accepted-run",
     authorityDenialCapture,
     beforeRemoteDispatch: gitDeliveryAuthorityContinuityGuard({
       ...continuity,
@@ -387,6 +440,11 @@ export const createHandlePushExecute = (
     if (!prepared.ok) return prepared.result;
     const { workspace } = prepared;
     const { projectId, command, approval } = prepared.value;
+    const route = { ctx, deps, seams, workspace, correlationId };
+    const byPerson = personPushOf(route, prepared.value, (request) =>
+      sendPersonSend(personPush, request, approval),
+    );
+    if (byPerson !== undefined) return byPerson;
     const target = {
       headBranchName: command.sourceBranchName,
       remoteBranchName: command.remoteBranchName,
@@ -416,12 +474,6 @@ export const createHandlePushExecute = (
 
 // ─── Approve handler (mints the server-issued approval claim execute consumes) ────────────────────
 
-export interface GitDeliveryPushApproveResponseBody {
-  readonly schemaVersion: "1";
-  readonly approval: GitDeliveryApprovalClaim;
-  readonly expiresAt: string;
-}
-
 export const createHandlePushApprove = (
   options: GitDeliveryPushRouteOptions = {},
 ): ((ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult>) => {
@@ -435,6 +487,11 @@ export const createHandlePushApprove = (
     if (!prepared.ok) return prepared.result;
     const { workspace } = prepared;
     const { projectId, command } = prepared.value;
+    const route = { ctx, deps, seams, workspace, correlationId };
+    const byPerson = personPushOf(route, prepared.value, (request) =>
+      approvePersonSend(personPush, request),
+    );
+    if (byPerson !== undefined) return byPerson;
     const target = {
       headBranchName: command.sourceBranchName,
       remoteBranchName: command.remoteBranchName,
@@ -447,25 +504,12 @@ export const createHandlePushApprove = (
       deliveryApprovalDeferred: true,
     });
     if (!authority.allowed) return authority.result;
-    const store = seams.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
-    const issued = store.issue({
+    return approvedDeliveryResult(deps, seams, correlationId, {
+      op: "git.delivery.push.approval.minted",
+      operation: "push",
       binding: pushApprovalBinding(projectId, command, authority),
-      approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
-      nowMs: (seams.now ?? Date.now)(),
+      origin: authority.runId,
     });
-    logGitDeliveryApprovalEvent(
-      seams.activityLog ?? processServerLogSink(),
-      "git.delivery.push.approval.minted",
-      "push",
-      correlationId,
-      authority.runId,
-    );
-    const body: GitDeliveryPushApproveResponseBody = {
-      schemaVersion: "1",
-      approval: issued.approval,
-      expiresAt: new Date(issued.expiresAtMs).toISOString(),
-    };
-    return { status: 200, body: deps.redactor(body) };
   };
 };
 

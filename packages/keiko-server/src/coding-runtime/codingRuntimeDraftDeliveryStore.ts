@@ -7,7 +7,9 @@ import {
   type DraftDeliveryPhase,
   type DraftDeliveryRecord,
 } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
+import { gitPullRequestWebUrl } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { canonicalise } from "@oscharko-dev/keiko-security";
+import { githubOriginDigest } from "../github/repositoryOrigin.js";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import {
   assertDraftDeliveryVerifiedSource,
@@ -35,12 +37,26 @@ const NEXT: Readonly<Record<DraftDeliveryPhase, ReadonlySet<DraftDeliveryPhase>>
   ]),
 };
 
+// The record's own shape admits any GitHub server's address. Which server the run was admitted with
+// only its digest says, so an address elsewhere is refused here, when a record is written and when
+// it is read. The digest already uses the same server-qualified identity for github.com.
+function onBoundServer({ binding, pullRequest }: DraftDeliveryRecord): boolean {
+  if (pullRequest === undefined) return true;
+  const { url, repository, number } = pullRequest;
+  const webUrl = gitPullRequestWebUrl(url, repository, number);
+  return (
+    webUrl !== undefined &&
+    githubOriginDigest({ webUrl, ownerAndRepo: repository }) === binding.remoteDigest
+  );
+}
+
 export function draftDeliveryFromRow(value: string | null): {
   readonly draftDelivery?: DraftDeliveryRecord;
 } {
   if (value === null) return {};
   const parsed: unknown = JSON.parse(value);
-  if (!isDraftDeliveryRecord(parsed)) throw new TypeError("invalid persisted draft delivery");
+  if (!isDraftDeliveryRecord(parsed) || !onBoundServer(parsed))
+    throw new TypeError("invalid persisted draft delivery");
   return { draftDelivery: parsed };
 }
 
@@ -48,7 +64,8 @@ export function assertDraftDeliveryForSnapshot(
   snapshot: CodingRuntimeSnapshot,
   value: DraftDeliveryRecord,
 ): void {
-  if (!isDraftDeliveryRecord(value)) throw new TypeError("invalid draft delivery record");
+  if (!isDraftDeliveryRecord(value) || !onBoundServer(value))
+    throw new TypeError("invalid draft delivery record");
   const target = value.binding;
   const issue = snapshot.issueBinding;
   const common = [

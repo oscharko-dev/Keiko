@@ -1,4 +1,6 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { connectedGitHubServer } from "../github/connectedServer.test-support.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -11,12 +13,12 @@ import { GitHubCodeContextPortError } from "./githubCodeContextPort.js";
 import { contentFreeWorkspaceFor } from "./githubIssueReaderAuthorization.js";
 import {
   codingWorkbenchIssueBindingDigest,
-  codingWorkbenchRemoteDigest,
   createGitHubIssueResolver,
   githubIssueResolutionErrorKind,
   type GitHubIssueResolutionDeps,
   type GitHubIssueResolver,
 } from "./githubIssueResolution.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -138,7 +140,7 @@ describe("server-resolved issue intake", () => {
     const result = await f.resolve(f.deps, f.input);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.binding.remoteDigest).toBe(codingWorkbenchRemoteDigest("owner/repo"));
+    expect(result.binding.remoteDigest).toBe(githubOriginDigest(githubComOrigin("owner/repo")));
     expect(result.binding.issueIdDigest).toBe(sha256Hex(f.object.nodeId));
     const { bindingDigest, ...fields } = result.binding;
     expect(bindingDigest).toBe(codingWorkbenchIssueBindingDigest(fields));
@@ -323,5 +325,58 @@ describe("server-resolved issue intake", () => {
     const second = await f.resolve(f.deps, f.input);
     if (!first.ok || !second.ok) throw new Error("expected two resolved issues");
     expect(second.binding.contentRevisionDigest).not.toBe(first.binding.contentRevisionDigest);
+  });
+});
+
+describe("an issue on a connected GitHub server", () => {
+  const SERVER = "https://git.example.test/github";
+  const ISSUE = `${SERVER}/owner/repo/issues/42`;
+
+  function onServer(connected = true): ResolverFixture {
+    const f = fixture();
+    const git = (...args: string[]): void => {
+      execFileSync("git", args, { cwd: f.root, stdio: "pipe" });
+    };
+    git("init", "-q");
+    git("remote", "add", "origin", `${SERVER}/owner/repo.git`);
+    f.object.url = ISSUE;
+    const deps = {
+      ...f.deps,
+      env: process.env,
+      codingContextGitHubRemoteResolver: undefined,
+      ...(connected ? connectedGitHubServer(SERVER, ["owner/repo"]) : {}),
+    } as GitHubIssueResolutionDeps;
+    return { ...f, deps };
+  }
+
+  it.each(["#42", "owner/repo#42", ISSUE])("binds %s to that server", async (issueRef) => {
+    const f = onServer();
+    const result = await f.resolve(f.deps, { ...f.input, issueRef });
+    const remoteDigest = githubOriginDigest({ webUrl: SERVER, ownerAndRepo: "owner/repo" });
+    expect(result).toMatchObject({ ok: true, binding: { remoteDigest } });
+    expect(JSON.stringify(result)).toContain(ISSUE);
+    expect(JSON.stringify(f.events)).not.toContain("git.example.test");
+  });
+
+  it("refuses the same issue named on github.com", async () => {
+    const f = onServer();
+    const issueRef = "https://github.com/owner/repo/issues/42";
+    expect(await f.resolve(f.deps, { ...f.input, issueRef })).toMatchObject({ ok: false });
+    expect(f.readJson).not.toHaveBeenCalled();
+  });
+
+  it("refuses an answer whose issue lies on another server", async () => {
+    const f = onServer();
+    f.object.url = "https://github.com/owner/repo/issues/42";
+    expect(await f.resolve(f.deps, f.input)).toMatchObject({ ok: false });
+  });
+
+  it("names the missing connection apart from a different repository", async () => {
+    const f = onServer(false);
+    expect(await f.resolve(f.deps, f.input)).toMatchObject({
+      ok: false,
+      failureReason: "remote-unresolved",
+    });
+    expect(f.readJson).not.toHaveBeenCalled();
   });
 });

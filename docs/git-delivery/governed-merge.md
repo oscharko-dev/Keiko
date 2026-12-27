@@ -152,8 +152,8 @@ least one approver of any identity), with `defaultRule: { decision: "blocked" }`
 kind is fail-closed. The pack governs _authorization_ (may this action proceed, and does it need
 approval); merge _prerequisites_ (checks, approvals, conflicts, strategy compatibility) live in the
 readiness layer, because the policy evaluator selects one decision per action kind and cannot express
-"approval-gated AND base-restricted AND strategy-restricted" in a single rule. A deployment may override
-with a stricter pack (e.g. naming specific `requiredApprovers`). Open **Git**, then choose **Merge…**.
+"approval-gated AND base-restricted AND strategy-restricted" in a single rule. The pack is built
+in; no setting replaces it. Open **Git**, then choose **Merge…**.
 It becomes operational only when the project worktree, a bound GitHub connection, provider readiness, eligible
 strategy, policy, and required approval are all satisfied.
 

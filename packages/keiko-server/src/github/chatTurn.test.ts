@@ -373,7 +373,9 @@ async function installGitHub(
     egress: (): undefined => undefined,
   });
   const githubPods = createGitHubPodRuntime({ configPath, connections });
-  const githubChatCatalog = createGitHubChatCatalogRuntime(connections, undefined);
+  const githubChatCatalog = createGitHubChatCatalogRuntime(connections, undefined, {
+    sendingAllowed: true,
+  });
   Object.assign(deps, { githubConnections: connections, githubPods, githubChatCatalog });
   cleanups.unshift((): Promise<void> => githubChatCatalog.close());
   const context = {

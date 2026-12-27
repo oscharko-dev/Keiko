@@ -126,6 +126,7 @@ function service(
     context: readContext,
     snapshots: createCodingRuntimeSnapshotStore(db),
     mutationDeps: {
+      env: {},
       redactor: (value): unknown => value,
       evidenceStore: {
         put: (id, body): string => {

@@ -1675,6 +1675,40 @@ export async function readGitFetchRemoteUrl(
   return urls[0];
 }
 
+/**
+ * Where Git would look for this checkout's pre-push hook and Git LFS data when the person pushes
+ * themselves: their account's and the host's `core.hooksPath` count, as a company sets it there.
+ */
+export async function readGitLocalPushStepPaths(
+  deps: NodeGitWorktreeReaderDeps,
+): Promise<readonly string[]> {
+  const policy = deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY;
+  const ctx = buildReadContext({
+    ...deps,
+    policy: { ...policy, credentialEnvAllowlist: undefined, outputScrub: "credentials-only" },
+  });
+  const { policy: pinned } = ctx.runDeps;
+  // The one read that asks where hooks are, so the pin that hides them gives way to its neighbour's.
+  // `rev-parse` starts no hook.
+  const visible = {
+    ...pinned,
+    pinnedEnv: {
+      ...pinned.pinnedEnv,
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+      GIT_CONFIG_VALUE_1: "false",
+    },
+  };
+  return parseLines(
+    await runRead({ ...ctx, runDeps: { ...ctx.runDeps, policy: visible } }, [
+      "rev-parse",
+      "--git-path",
+      "hooks/pre-push",
+      "--git-path",
+      "lfs",
+    ]),
+  );
+}
+
 /** The config-scope switch the network fetch sets and the push lane deliberately does not. */
 const FETCH_CONFIG_SCOPE_ENV: Readonly<Record<string, string>> = Object.freeze({
   GIT_CONFIG_NOSYSTEM: "1",

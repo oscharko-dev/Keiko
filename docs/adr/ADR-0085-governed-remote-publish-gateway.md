@@ -90,7 +90,7 @@ where its delivery lifecycle requires it.
   its branch upstream. The interactive surface uses the mapped ref for `git branch
   --set-upstream-to=<remoteAlias>/<remoteBranchName> <sourceBranchName>` (`buildSetUpstreamToArgv`)
   — run through the SAME sandboxed publish executor immediately after a successful pinned push
-  (`applyUpstreamTrackingIfRequested`). It sets tracking only where the branch has none, read
+  (`applyUpstreamTracking`). It sets tracking only where the branch has none, read
   through the same executor immediately before the write (`buildUpstreamRead`), so an upstream
   the operator configured is never redirected. The read takes the branch's configured merge target
   (`git config --default "" --get branch.<source>.merge`), not the tracking ref it resolves to, so
@@ -155,7 +155,13 @@ other modes ask the operator.
   and again immediately before the effect, the
   production composition re-reads `origin` and refuses (`remote-drift`) a remote that is no longer
   the identity digest the run was admitted with, an `origin` that disappeared, or a push URL it
-  cannot read.
+  cannot read. An `origin` that still names the admitted repository on a GitHub server whose
+  connection is gone is refused as `github-connection-required`. On such a server every push URL
+  must name the admitted repository; another one is `remote-drift`.
+  An SSH `origin` of a server with its own web port cannot name that port, so without the
+  connection it is `remote-drift` as well. A github.com `origin` keeps its
+  rule: only a push URL that is recognised as another repository is. An `origin` that is no GitHub
+  repository is `remote-drift` when any push URL is recognised as one on github.com.
 - **Success is the push's own exit.** No GitHub read exists for a non-GitHub remote, so there is no
   expected remote head and no pre/post remote read. A non-fast-forward or otherwise rejected push
   exits non-zero, is classified by D2 and settles the record `recovery-required`; the remote is
@@ -190,7 +196,7 @@ Raw stderr never leaves the executor. Only the typed reason, the error code, and
 
 `KEIKO_DEFAULT_PUBLISH_POLICY_PACK` (server, alongside `KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK`) authorises `push` as `constrained` by two constraints: a `risk-class-ceiling` of `publish` (which blocks force-push, classed `recovery-or-rewrite`, satisfying Force 4) and a `protected-branch` DENY-list of shared targets (`dev`, `develop`, `main`, `master`, `trunk`, `production`, `stable`, `release`, and the `release/` / `releases/` prefixes). A push whose remote target matches one of those fails the constraint and is blocked with `policy-pack-blocked`. Protected and shared targets are therefore treated more strictly than ordinary user branches purely by policy data.
 
-**This is a deny-list, not an allow-list, and the difference is load-bearing.** An earlier revision of this ADR described a `branch-pattern` allow-list of safe namespaces (`claude/`, `feat/`, …), under which anything unlisted would be BLOCKED. The shipped constraint is the inverse: `KEIKO_PROTECTED_REMOTE_BRANCHES` enumerates the shared targets to refuse, and any branch not on that list is permitted. Both postures are defensible — the deny-list keeps ordinary feature work friction-free without needing every future naming convention pre-registered — but they fail in OPPOSITE directions for an unanticipated branch name, so the text now records the one the code actually implements. Operators wanting the stricter allow-list posture author it as an org or repo pack. Operators who require approval-gating (rather than blocking) for a protected target author an org or repo pack with an `approval-gated` rule; the evaluator already supports that decision, so no code changes for that posture. The default pack is fail-closed: publish is only ever evaluated when governed git delivery is enabled, and any target outside the safe namespaces is denied.
+**This is a deny-list, not an allow-list, and the difference is load-bearing.** An earlier revision of this ADR described a `branch-pattern` allow-list of safe namespaces (`claude/`, `feat/`, …), under which anything unlisted would be BLOCKED. The shipped constraint is the inverse: `KEIKO_PROTECTED_REMOTE_BRANCHES` enumerates the shared targets to refuse, and any branch not on that list is permitted. Both postures are defensible — the deny-list keeps ordinary feature work friction-free without needing every future naming convention pre-registered — but they fail in OPPOSITE directions for an unanticipated branch name, so the text now records the one the code actually implements. The evaluator also supports stricter packs (an allow-list, an `approval-gated` rule), but the product offers no way to configure one: the packs are built in, and only tests inject others. What an administrator can set is the sending switch of D7. The default pack is fail-closed: every action kind it does not name is denied, and it is evaluated for every push.
 
 ### D5 — The publish lifecycle reuses the ledger and the response projection
 
@@ -272,6 +278,47 @@ machinery, not a call-site check.
   redeemed for another. Preview itself stays read-only and never requires the field: it has no claim
   to mint and nothing to pin yet.
 
+### D7 — A person pushes from the Git window without a run, after one confirmation (owner decision, 2026-12-24)
+
+Until now a push needed an accepted run's Authority Envelope, so the Git window offered Push and then
+refused it. A person's own commits are theirs to send, as their own commit already is: the Git window
+pushes on the person's confirmation alone.
+
+- **Who.** Only a request with `userInitiated: true` from a paired, live browser session takes this way.
+  Everything without it stays on the accepted-run way unchanged, and the agent facade refuses both
+  `userInitiated` and `reviewDigest`, so no model reaches it. A task worktree belongs to its run and is
+  refused.
+- **What is confirmed.** The preview answers with a `review` the server derived: the one push address
+  (repository and server for a connected GitHub Pod, otherwise host and path), both branch names, the
+  number and subjects of the commits, the uncommitted changes that stay, and whether a pre-push hook or
+  Git LFS is set up, because Keiko's push runs neither. A branch the server
+  does not have yet is shown as new, with its count. Where Keiko can't tell what the server has, it
+  says so instead of giving a number. Hidden characters are shown as marks.
+- **What the approval covers.** The review has a digest over every fact but the uncommitted changes,
+  which stay on the computer, plus the connection a credential would come from. The push compares
+  addresses and connection once more in the read that decides where it goes. Approve and execute derive the
+  facts again and compare; a difference is `changed` and the person looks again. The one-use approval is
+  bound to the exact command, the project and that digest. No run id is made up; evidence records
+  `authoritySource: local-user`.
+- **Order of a send.** Standing, reservation of the checkout (a run or another Git step in the same
+  checkout, or a finished task that can still be undone, refuses the push, and no run starts while it goes out), facts again, approval, dispatch. The standing is checked
+  once more immediately before the process starts.
+- **What stays denied.** Force pushes, protected names, the default branch recorded for the
+  remote in the checkout, several push addresses and addresses Keiko cannot read clearly. A GitHub
+  Pod requires the same repository for fetch and push. The configured publish policy and the
+  server's own branch rules also apply. Any Git server may receive a push. A pull request needs a
+  connected GitHub repository (ADR-0086 D14).
+- **Refusals are answers.** A refusal is HTTP 200 with a closed `refusal`, one line
+  `git.delivery.person-send.refused`, and words with the next step in the window
+  (`design-system/git-window.html#send`). A send whose answer is missing is never repeated by Keiko.
+- **The administrator's switch.** `KEIKO_GIT_PUSH=off` forbids sending for the Git window, Chat and the
+  Workbench alike, checked on the server before anything is proposed and again before it is sent. It
+  covers what Keiko itself sends, not a program a run starts or a connected MCP server. Unset, empty and `on` allow it; any other value forbids it.
+  The switch adds a blocked rule to the evaluated pack; it is no second policy system.
+
+A push through a GitHub Pod now also moves the checkout's own record of the server's branch, compared
+and swapped, as a push through Git does. Without it Keiko kept counting commits that were already sent.
+
 ## Consequences
 
 ### Positive
@@ -291,7 +338,7 @@ machinery, not a call-site check.
 ### Neutral
 
 - The publish allowlist has its own command rule set, structurally separate from the mutation and inspection rule sets. Adding a subcommand to one never touches the others.
-- `KEIKO_DEFAULT_PUBLISH_POLICY_PACK` encodes this repository's branch conventions. A deployment with different conventions overrides it via injected server config; no default behaviour changes until governed git delivery is explicitly enabled.
+- `KEIKO_DEFAULT_PUBLISH_POLICY_PACK` encodes this repository's branch conventions. It applies to every installation; a deployment has no setting that replaces it.
 - The governed-git branch uses ADR numbers 0058–0063; the merge coordinator resolves the global sequence at feat-to-dev merge.
 
 ## Alternatives Considered

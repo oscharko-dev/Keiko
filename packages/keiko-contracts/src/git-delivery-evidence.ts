@@ -176,6 +176,13 @@ export interface GitDeliveryEvidenceRepoContext {
 
 // ─── Evidence record (AC1/AC2/AC3) ────────────────────────────────────────────────────────
 
+/** An accepted Workbench run, or the person's own confirmed click with no run behind it. */
+export type GitDeliveryAuthoritySource = "accepted-run" | "local-user";
+
+function isGitDeliveryAuthoritySource(value: unknown): value is GitDeliveryAuthoritySource {
+  return value === "accepted-run" || value === "local-user";
+}
+
 export interface GitDeliveryEvidenceRecord {
   readonly schemaVersion: GitDeliveryEvidenceSchemaVersion;
   readonly evidenceId: string; // deterministic, content-free (SHA-256 derived)
@@ -195,6 +202,8 @@ export interface GitDeliveryEvidenceRecord {
   readonly repoContext: GitDeliveryEvidenceRepoContext;
   readonly recovery: GitDeliveryRecoveryMetadata;
   readonly recordedAtMs: number;
+  /** Who stood behind the attempt. Absent on older records and where no push or new pull request ran. */
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
   readonly evidenceRef?: GitDeliveryEvidenceRef | undefined;
 }
 
@@ -503,6 +512,7 @@ function hasValidEvidenceSections(value: Record<string, unknown>): boolean {
     isUndefinedOr(isEvidenceExecution)(value.execution) &&
     isEvidenceRepoContext(value.repoContext) &&
     isGitDeliveryRecoveryMetadata(value.recovery) &&
+    isUndefinedOr(isGitDeliveryAuthoritySource)(value.authoritySource) &&
     isUndefinedOr(isGitDeliveryEvidenceRef)(value.evidenceRef)
   );
 }
