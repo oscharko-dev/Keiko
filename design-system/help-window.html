@@ -187,7 +187,8 @@
               <li>
                 "Show in Keiko" marks the real control in the window the guide explains. A line
                 below the button says what happened: marked, covered, not on screen, or that the
-                window has to be opened first.
+                window has to be opened first. Pressing the button again or Esc in the guide removes
+                the mark.
               </li>
             </ul>
           </div>
@@ -222,7 +223,7 @@
               <ul>
                 <li>
                   It is there only while Keiko reads, listens or answers. On Pause it goes, and the
-                  bar says that the reading is paused.
+                  bar says "Paused at step 1 of 5".
                 </li>
                 <li>
                   It rests on the top edge, right of the middle, always at the same distance from
@@ -245,7 +246,14 @@
                 <li>
                   It closes only the steps it opened itself. A step the person opened stays open.
                 </li>
-                <li>The step being read stays in view.</li>
+                <li>
+                  The step being read stays in view, and its control is marked in the window the
+                  guide explains.
+                </li>
+                <li>
+                  In the introduction and in "Good to know" the bar names that part instead of a
+                  step.
+                </li>
                 <li>
                   Without a speech model nothing is spoken. The words are marked at a calm pace, so
                   the guide can still be followed.
@@ -286,7 +294,12 @@
               <li>
                 Without speech recognition there is no microphone in the field, and nothing says so.
               </li>
+              <li>The microphone's name says whether it is on. It has no pressed state besides.</li>
               <li>The choice of the pause shows only while the microphone is on.</li>
+              <li>
+                When no reading was started, the bar says only "Keiko is listening" or "Keiko is
+                answering", without reading controls.
+              </li>
             </ul>
           </div>
           <div class="card">
@@ -295,6 +308,10 @@
               <li>It scrolls with the guide. Only the latest question is shown.</li>
               <li>Its source names the part it comes from. A step is a link that opens it.</li>
               <li>"Continue reading" goes on where the reading was paused.</li>
+              <li>
+                A screen reader announces the answer and every line of the table below politely, the
+                microphone lines as an alert. What Keiko says aloud is not announced as well.
+              </li>
             </ul>
           </div>
         </div>
@@ -443,6 +460,10 @@
                 <tr>
                   <td>Esc at the question mark</td>
                   <td>Hides the sentence</td>
+                </tr>
+                <tr>
+                  <td>Esc in the guide, while a control is marked</td>
+                  <td>Removes the mark</td>
                 </tr>
               </tbody>
             </table>
