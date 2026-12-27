@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3d265c5802fabac6ed1d0b73be7aa037c794cf3eb30e91f3bcd70a2abf001bbd",
+    "catalogDigest": "7802d60c08decad9b56f4114e57b28c7c4dac541695e4c3481fe6514c2a31d1e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6815,6 +6815,7 @@
               "unreadable",
               "modified",
               "shortcut-unreadable",
+              "renewal-required",
               "prune-planned",
               "pruned",
               "prune-failed"
@@ -6835,6 +6836,17 @@
             "dataClass": "count",
             "required": false
           },
+          "renewalRequiredCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "surface": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["launcher-status"]
+          },
           "prunedCount": {
             "type": "integer",
             "dataClass": "count",
@@ -6847,8 +6859,8 @@
         "failureClasses": ["cli-repair-records"],
         "proofIds": ["cli.repair.records.verdict"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/repair.ts:150",
-        "emitterSites": ["packages/keiko-cli/src/repair.ts:210"]
+        "registrationSite": "packages/keiko-cli/src/repair.ts:151",
+        "emitterSites": ["packages/keiko-cli/src/repair.ts:220"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -6959,6 +6971,12 @@
             "dataClass": "count",
             "required": true
           },
+          "gatewayServiceRetention": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["ownership-unverified", "managed-outside"]
+          },
           "dryRun": {
             "type": "boolean",
             "dataClass": "closed-enum",
@@ -6971,8 +6989,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.completed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:879",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1256"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:874",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1258"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7035,10 +7053,10 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.failed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:786",
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:781",
         "emitterSites": [
-          "packages/keiko-cli/src/uninstall.ts:940",
-          "packages/keiko-cli/src/uninstall.ts:1084"
+          "packages/keiko-cli/src/uninstall.ts:941",
+          "packages/keiko-cli/src/uninstall.ts:1085"
         ]
       },
       {
@@ -7130,8 +7148,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.handoff.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:839",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1156"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:834",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1157"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7195,8 +7213,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.started.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:747",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:979"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:742",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:980"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7248,8 +7266,8 @@
         "failureClasses": ["cli-verify-not-verified"],
         "proofIds": ["cli.verify.not-verified.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/verify.ts:50",
-        "emitterSites": ["packages/keiko-cli/src/verify.ts:346"]
+        "registrationSite": "packages/keiko-cli/src/verify.ts:55",
+        "emitterSites": ["packages/keiko-cli/src/verify.ts:373"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -60549,8 +60567,8 @@
           }
         },
         "proofIds": ["security.state-file.path-refused.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:166",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:199"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:168",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:201"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -60583,8 +60601,8 @@
           }
         },
         "proofIds": ["security.state-folder.remember.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/state-folder-trust.ts:141",
-        "emitterSites": ["packages/keiko-cli/src/state-folder-trust.ts:221"]
+        "registrationSite": "packages/keiko-cli/src/state-folder-trust.ts:153",
+        "emitterSites": ["packages/keiko-cli/src/state-folder-trust.ts:236"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -60637,8 +60655,8 @@
           }
         },
         "proofIds": ["security.state-folder.trust.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/state-folder-trust.ts:104",
-        "emitterSites": ["packages/keiko-cli/src/state-folder-trust.ts:213"]
+        "registrationSite": "packages/keiko-cli/src/state-folder-trust.ts:116",
+        "emitterSites": ["packages/keiko-cli/src/state-folder-trust.ts:228"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61103,8 +61121,8 @@
           }
         },
         "proofIds": ["security.windows-launcher.system-binary-missing.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:132",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:267"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:134",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:269"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61143,8 +61161,8 @@
           }
         },
         "proofIds": ["security.windows-launcher.system-root-refused.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:104",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:217"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:106",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:219"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61183,8 +61201,8 @@
           }
         },
         "proofIds": ["security.windows-lifecycle-opener.system-binary-missing.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:153",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:297"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:155",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:299"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61223,8 +61241,8 @@
           }
         },
         "proofIds": ["security.windows-lifecycle-opener.system-root-refused.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:125",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:247"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:127",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:249"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61396,8 +61414,8 @@
         },
         "op": "security.windows-portable-alert.system-binary-missing",
         "proofIds": ["security.windows-portable-alert.system-binary-missing.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:146",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:287"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:148",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:289"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61436,8 +61454,8 @@
           }
         },
         "proofIds": ["security.windows-portable-alert.system-root-refused.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:118",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:237"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:120",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:239"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61478,8 +61496,8 @@
         "proofIds": [
           "security.windows-portable-legacy-launcher.system-binary-missing.emitted-line"
         ],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:139",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:277"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:141",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:279"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61518,8 +61536,8 @@
           }
         },
         "proofIds": ["security.windows-portable-legacy-launcher.system-root-refused.emitted-line"],
-        "registrationSite": "packages/keiko-cli/src/security-log.ts:111",
-        "emitterSites": ["packages/keiko-cli/src/security-log.ts:227"]
+        "registrationSite": "packages/keiko-cli/src/security-log.ts:113",
+        "emitterSites": ["packages/keiko-cli/src/security-log.ts:229"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -89808,6 +89826,18 @@
                   "required": true
                 },
                 {
+                  "name": "renewalRequiredCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "surface",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "unreadableCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -89946,6 +89976,12 @@
                   "type": "boolean",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "gatewayServiceRetention",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
                 },
                 {
                   "name": "ownedFileCount",
@@ -150672,7 +150708,7 @@
     {
       "op": "cli.repair.records",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/repair.ts:153",
+      "site": "packages/keiko-cli/src/repair.ts:154",
       "package": "keiko-cli"
     },
     {
@@ -150684,31 +150720,31 @@
     {
       "op": "cli.uninstall.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:882",
+      "site": "packages/keiko-cli/src/uninstall.ts:877",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:789",
+      "site": "packages/keiko-cli/src/uninstall.ts:784",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.handoff",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:842",
+      "site": "packages/keiko-cli/src/uninstall.ts:837",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.started",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:750",
+      "site": "packages/keiko-cli/src/uninstall.ts:745",
       "package": "keiko-cli"
     },
     {
       "op": "cli.verify.not-verified",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/verify.ts:53",
+      "site": "packages/keiko-cli/src/verify.ts:58",
       "package": "keiko-cli"
     },
     {
@@ -150744,67 +150780,67 @@
     {
       "op": "security.state-file.path-refused",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:177",
+      "site": "packages/keiko-cli/src/security-log.ts:179",
       "package": "keiko-cli"
     },
     {
       "op": "security.state-folder.remember",
       "category": "security",
-      "site": "packages/keiko-cli/src/state-folder-trust.ts:152",
+      "site": "packages/keiko-cli/src/state-folder-trust.ts:164",
       "package": "keiko-cli"
     },
     {
       "op": "security.state-folder.trust",
       "category": "security",
-      "site": "packages/keiko-cli/src/state-folder-trust.ts:115",
+      "site": "packages/keiko-cli/src/state-folder-trust.ts:127",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-launcher.system-binary-missing",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:134",
+      "site": "packages/keiko-cli/src/security-log.ts:136",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-launcher.system-root-refused",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:106",
+      "site": "packages/keiko-cli/src/security-log.ts:108",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-lifecycle-opener.system-binary-missing",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:155",
+      "site": "packages/keiko-cli/src/security-log.ts:157",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-lifecycle-opener.system-root-refused",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:127",
+      "site": "packages/keiko-cli/src/security-log.ts:129",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-portable-alert.system-binary-missing",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:149",
+      "site": "packages/keiko-cli/src/security-log.ts:151",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-portable-alert.system-root-refused",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:120",
+      "site": "packages/keiko-cli/src/security-log.ts:122",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-portable-legacy-launcher.system-binary-missing",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:141",
+      "site": "packages/keiko-cli/src/security-log.ts:143",
       "package": "keiko-cli"
     },
     {
       "op": "security.windows-portable-legacy-launcher.system-root-refused",
       "category": "unknown",
-      "site": "packages/keiko-cli/src/security-log.ts:113",
+      "site": "packages/keiko-cli/src/security-log.ts:115",
       "package": "keiko-cli"
     },
     {

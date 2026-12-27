@@ -85,6 +85,23 @@ describe("keiko gateway-service", () => {
     expect(calls).toEqual([["--gateway-service-uninstall"]]);
   });
 
+  it("explains the bounded Windows approval wait before calling the removal helper", async () => {
+    const captured = makeIo();
+    const runHelper = vi.fn(() => {
+      expect(captured.out()).toContain("Waiting for Windows for up to 15 minutes");
+      expect(captured.out()).toContain("Ctrl+C stops waiting");
+      expect(captured.out()).toContain(
+        "If Windows asks for approval, choose No to keep the service installed",
+      );
+      return Promise.resolve(20);
+    });
+    expect(
+      await runGatewayServiceCli(["uninstall"], captured.io, {}, { ...deps(0), runHelper }),
+    ).toBe(1);
+    expect(runHelper).toHaveBeenCalledOnce();
+    expect(captured.err()).toContain("declined");
+  });
+
   it.each([
     [10, "keiko gateway-service install"],
     [11, "keiko gateway-service repair"],

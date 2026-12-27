@@ -6552,6 +6552,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unreadable",
           "modified",
           "shortcut-unreadable",
+          "renewal-required",
           "prune-planned",
           "pruned",
           "prune-failed",
@@ -6571,6 +6572,17 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      renewalRequiredCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      surface: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["launcher-status"],
       },
       prunedCount: {
         type: "integer",
@@ -6687,6 +6699,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      gatewayServiceRetention: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["ownership-unverified", "managed-outside"],
       },
       dryRun: {
         type: "boolean",

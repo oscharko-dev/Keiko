@@ -19,6 +19,7 @@ import { lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs";
 import {
   basename,
   dirname,
+  isAbsolute,
   join,
   normalize,
   parse,
@@ -36,6 +37,40 @@ import { safeForTerminal } from "./terminal-text.js";
 // touches it.
 export function isNetworkPath(path: string): boolean {
   return /^[\\/]{2}/u.test(path);
+}
+
+export function linkedShortcutProjectError(): LauncherError {
+  return new LauncherError(
+    "SHORTCUT_FOLDER_LINKED",
+    "keiko: the project folder uses a link. Open the real project folder and run the command again.",
+  );
+}
+
+export function isNativePathWithin(base: string, dir: string): boolean {
+  const tail = relative(base, dir);
+  return tail !== ".." && !tail.startsWith(`..${sep}`) && !isAbsolute(tail);
+}
+
+export function assertShortcutDataContained(home: string, dir: string): void {
+  if (!isAbsolute(dir) || isNetworkPath(dir) || dir.includes("\0")) throw dataFolderOutsideHome();
+  const base = [home, resolveWithExistingAncestor(home)].find((path) =>
+    isNativePathWithin(path, dir),
+  );
+  if (base === undefined || !linksStayWithin(base, dir)) throw dataFolderOutsideHome();
+  try {
+    assertRealpathContained(home, dir);
+  } catch (error) {
+    if (error instanceof LauncherError && error.code === "PATH_ESCAPE")
+      throw dataFolderOutsideHome();
+    throw error;
+  }
+}
+
+function dataFolderOutsideHome(): LauncherError {
+  return new LauncherError(
+    "SHORTCUT_STATE_ESCAPE",
+    "keiko launcher: a shortcut needs its data folders inside your home folder. Choose a data folder there and try again.",
+  );
 }
 
 // True when `path` is absolute and spelled at or below `approvedDir`, compared with the Windows rules

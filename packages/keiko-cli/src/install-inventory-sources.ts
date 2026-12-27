@@ -267,7 +267,9 @@ function launcherHealth(
   readFailureLog: InstallReadFailureLog,
 ): LauncherHealth {
   try {
-    return classifyLauncherEntry(entry);
+    const health = classifyLauncherEntry(entry);
+    // Both legacy forms retain ownership. Status and repair report Windows launchability.
+    return health === "legacy" || health === "legacy-windows-script" ? "intact" : health;
   } catch (error) {
     // A shortcut that exists but cannot be read no longer proves what Keiko wrote.
     readFailureLog.record("launcher-shortcut", error, entry.path);

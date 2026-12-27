@@ -1395,8 +1395,7 @@ timed out (10060) before the exemption.
 Amended by D21 (2026-11-19): no launch uses this broker any more. `keiko start` no longer installs
 or repairs it, readiness no longer reads its state, and the Workbench offers no Repair; the bullets
 on automatic setup, visibility and Repair below describe the retired path. The explicit
-`keiko gateway-service` command and its removal by a full `keiko uninstall` remain, so a machine
-that carries the service from an earlier release can be cleaned up.
+`keiko gateway-service` command remains for an operator who administers the machine-wide service.
 
 Issue #4068 needs the D18 broker on a customer machine. `keiko gateway-service
 <status|install|repair|uninstall>` owns that lifecycle (proposed 2026-11-02, pending repository-owner approval):
@@ -1482,11 +1481,11 @@ Issue #4068 needs the D18 broker on a customer machine. `keiko gateway-service
   answers `gateway-service-managed-outside` for any broker state that is not ready, because Keiko
   installs no system service there; a broker an administrator installed is still used. The launch
   stays fail-closed regardless of the last reading.
-  A full `keiko uninstall` removes the service too, through the same `keiko gateway-service
-  uninstall` (one UAC prompt), before the installation's own helper is deleted. A declined approval
-  or a guard that still protects a live tree keeps the service, names the command that removes it
-  later, and lets the rest of the uninstall continue; `--scripts`/`--launchers` alone and
-  `--dry-run` never touch it.
+  The service registration and installed binary identify a machine-wide service. Without a binding
+  to one Keiko installation, `keiko uninstall` reports that any installed service stays in place.
+  An operator who owns the service can use
+  `keiko gateway-service uninstall` before removing the app. That command describes the bounded
+  wait and how to decline Windows approval.
 - **Standard users.** Status and launch read the running broker's image path from the service
   configuration. The default service DACL lets an interactive user read it, while the LocalSystem
   process itself denies that user `PROCESS_QUERY_LIMITED_INFORMATION`. On 2026-11-06 (#4068) a

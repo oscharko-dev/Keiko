@@ -1040,7 +1040,9 @@ kind.
 verdict from `keiko repair`. It also records launcher record pruning and modified shortcuts.
 The repair inspection correlation binds each line in the independent CLI control log. The line
 contains the record kind, outcome and any closed error kind. Shortcut checks add the count of
-records for missing shortcuts and the counts of modified and unreadable shortcuts. The line
+records for missing shortcuts and the counts of modified, unreadable and renewal-required shortcuts.
+When `keiko launcher status` detects a Windows shortcut that needs renewal, it uses the same
+verdict with the `launcher-status` surface and its own invocation correlation. The line
 includes the pruned record count when confirmed. A dry run records zero pruned.
 
 ## Chat citations

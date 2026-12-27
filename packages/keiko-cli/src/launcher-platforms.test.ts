@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import {
   launcherFor,
+  legacyWindowsLauncherInvokesScript,
   linuxLauncher,
   macosLauncher,
   parseWindowsLauncherContent,
@@ -11,6 +12,7 @@ import {
   LauncherError,
   MIN_PORT,
   MAX_PORT,
+  shortcutNamesDataFolder,
 } from "./launcher-platforms.js";
 
 // Adversarial executable paths that MUST be refused. Each one targets a distinct
@@ -164,6 +166,18 @@ describe("linuxLauncher", () => {
 });
 
 describe("macosLauncher", () => {
+  it("uses the supplied Node executable to start a bundled CLI script", () => {
+    const content = macosLauncher.generateContent({
+      exe: "/Applications/Keiko.app/Contents/Resources/runtime/bin/node",
+      cliEntry: "/Applications/Keiko.app/Contents/Resources/dist/cli/index.js",
+      port: undefined,
+      location: "safe_location-N7",
+    });
+    expect(content).toContain(
+      "exec /Applications/Keiko.app/Contents/Resources/runtime/bin/node -- /Applications/Keiko.app/Contents/Resources/dist/cli/index.js start --open --shortcut-location safe_location-N7",
+    );
+  });
+
   it("installs under ~/Applications", () => {
     expect(macosLauncher.installDirFor("/Users/u")).toBe("/Users/u/Applications");
   });
@@ -198,6 +212,63 @@ describe("macosLauncher", () => {
 describe("windowsLauncher", () => {
   const powerShellPath = String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
   const parseOptions = { resolveTrustedWindowsPowerShell: (): string => powerShellPath };
+
+  it("recognizes the previously shipped encoded script shortcut and leaves legacy executables usable", () => {
+    const script = previouslyShippedWindowsLauncher(String.raw`C:\Spaced npm\cli\index.JS`);
+    const executable = previouslyShippedWindowsLauncher(String.raw`C:\Spaced Keiko\keiko.exe`);
+    expect(legacyWindowsLauncherInvokesScript(script)).toBe(true);
+    expect(legacyWindowsLauncherInvokesScript(executable)).toBe(false);
+    expect(legacyWindowsLauncherInvokesScript(script.replace("@endlocal", "@rem modified"))).toBe(
+      false,
+    );
+  });
+
+  it("passes the location as a literal argument in the plain npm Start Menu command", () => {
+    const content = windowsLauncher.generateContent({
+      exe: String.raw`C:\node\node.exe`,
+      cliEntry: String.raw`C:\npm\keiko\dist\cli\index.js`,
+      location: "safe_location-N7",
+      port: 3290,
+    });
+    expect(content).toBe(
+      '@start "" C:\\node\\node.exe -- C:\\npm\\keiko\\dist\\cli\\index.js start --open --port 3290 --shortcut-location safe_location-N7\r\n',
+    );
+    expect(shortcutNamesDataFolder(content)).toBe(true);
+    expect(legacyWindowsLauncherInvokesScript(content)).toBe(false);
+    expect(parseWindowsLauncherContent(content, parseOptions)).toBeUndefined();
+  });
+
+  it("keeps a spaced npm script out of batch syntax and runs it through the checked Node executable", () => {
+    const exe = String.raw`C:\Program Files\nodejs\node.exe`;
+    const cliEntry = String.raw`C:\Users\Grüße % ' profile\npm\keiko\dist\cli\index.js`;
+    const content = windowsLauncher.generateContent({
+      exe,
+      cliEntry,
+      location: "safe_location-N7",
+      port: undefined,
+      windowsPowerShellPath: powerShellPath,
+    });
+    expect(content).not.toContain(cliEntry);
+    expect(content).toContain(`@set "KEIKO_CLI_B64=${Buffer.from(cliEntry).toString("base64")}"`);
+    expect(content).toContain('@set "KEIKO_SHORTCUT_LOCATION=safe_location-N7"');
+    expect(content).toContain(
+      `@"${powerShellPath}" -NoLogo -NoProfile -NonInteractive -EncodedCommand `,
+    );
+    expect(shortcutNamesDataFolder(content)).toBe(true);
+    expect(parseWindowsLauncherContent(content, parseOptions)).toBeUndefined();
+  });
+
+  it("refuses a bound Windows shortcut when its script path fails the program path check", () => {
+    expect(() =>
+      windowsLauncher.generateContent({
+        exe: String.raw`C:\node\node.exe`,
+        cliEntry: 'C:\\bad"folder\\index.js',
+        location: "safe_location-N7",
+        port: undefined,
+        windowsPowerShellPath: powerShellPath,
+      }),
+    ).toThrow(/quote or control character/u);
+  });
   it("installs under %APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs", () => {
     expect(windowsLauncher.installDirFor("C:\\Users\\me")).toBe(
       "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs",
