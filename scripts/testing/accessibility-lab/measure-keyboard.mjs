@@ -301,13 +301,27 @@ async function currentTabInventory(page) {
   );
 }
 
+async function recordClosedSurface(ctx) {
+  await ctx.record({
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    rule: "tab-stop-unvisited",
+    outcome: "review",
+    element: { role: "", tag: "", classes: [], parentClasses: [], anchor: "surface", label: "" },
+    detail:
+      "The surface closed after the Tab walk, so stops the walk missed could not be checked; can every control be reached with the keyboard?",
+  });
+}
+
 async function recordUnvisitedStops(ctx, walk, initial) {
   if (walk.end !== "cycled" && walk.end !== "left") return;
   const expected = new Set(initial.flatMap((group) => group.stops));
   const visited = new Set(walk.stops.map((info) => info.stop));
   // Count candidates that were still eligible at the end of the walk. Tab alone cannot establish
   // whether a different key or control lets someone perform the same action.
-  for (const { stops, element } of await currentTabInventory(ctx.page)) {
+  const current = await currentTabInventory(ctx.page);
+  if (current === null) return recordClosedSurface(ctx);
+  for (const { stops, element } of current) {
     if (!stops.some((stop) => expected.has(stop)) || stops.some((stop) => visited.has(stop)))
       continue;
     await ctx.record({

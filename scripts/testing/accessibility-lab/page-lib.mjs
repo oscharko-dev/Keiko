@@ -4,7 +4,7 @@
 // DevTools protocol (no inline script tag, so Keiko's content security policy stays on). Every probe
 // then calls `window.__a11yLab`. Nothing here returns content beyond accessible names, roles,
 // classes and geometry.
-/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, setTimeout */
+/* global document, window, getComputedStyle, CSS, Node, Element, SVGSVGElement, requestAnimationFrame, setTimeout */
 
 const FOCUSABLE =
   'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
@@ -548,7 +548,9 @@ function leavesBox(element, style) {
 
 function clipsContent(node, style) {
   // Overflow has no effect on an inline box, whose client size is 0, so it cannot cut anything off.
-  if (["contents", "inline"].includes(style.display)) return false;
+  // An outer <svg> computes as inline too, but clips like any replaced box.
+  const inlineBox = style.display === "inline" && !(node instanceof SVGSVGElement);
+  if (style.display === "contents" || inlineBox) return false;
   if (node === document.body && pageTakesBody()) return false;
   return style.overflowX !== "visible" || style.overflowY !== "visible";
 }
@@ -997,9 +999,9 @@ function radioTabStops(element, root) {
 
 /** The rendered, enabled controls eligible for sequential focus in the measured surface. */
 function tabInventory(root) {
+  // The surface may have closed since the Tab walk: that is not the same as having no stops.
+  if (root === null) return null;
   const groups = [];
-  // The surface may have closed since the Tab walk.
-  if (root === null) return groups;
   for (const element of root.querySelectorAll(FOCUSABLE)) {
     if (!tabReachable(element)) continue;
     const stops = radioTabStops(element, root);

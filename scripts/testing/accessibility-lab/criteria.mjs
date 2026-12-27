@@ -120,7 +120,7 @@ export const MEASUREMENTS = Object.freeze({
     title: "axe-core rules",
     criterion: undefined,
     method:
-      "axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA tags over the document; document rules share one location, other element results count only inside the measured surface, and each violation names its impact.",
+      "axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA tags over the document; document rules share one location, element results outside the measured surface are not recorded unless the node can no longer be found, and each violation names its impact.",
     limits:
       "Incomplete axe results need human review. Most of non-text contrast (1.4.11), meaningful names and labels, and criteria without axe rules still need human assessment.",
   },

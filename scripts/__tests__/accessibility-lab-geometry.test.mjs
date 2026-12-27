@@ -762,6 +762,11 @@ describe("accessibility lab layout facts", () => {
       0,
     ],
     [
+      "a control cut off by an outer svg, which clips although it computes as inline",
+      `<svg style="display: inline; overflow: hidden" data-rect="0,0,100,20" data-client="100,20"><foreignObject><button data-rect="10,40,20,20" data-top>Drawn</button></foreignObject></svg>`,
+      1,
+    ],
+    [
       "a control in the border of its box",
       `<div style="overflow: hidden" data-rect="0,0,100,100" data-client="60,60" data-border="20"><button data-rect="0,30,20,20" data-top>Border</button></div>`,
       1,
@@ -870,8 +875,8 @@ describe("accessibility lab layout facts", () => {
     expect(window.__a11yLab.tabInventory(document.getElementById("root"))).toEqual([]);
   });
 
-  it("lists nothing for a surface that closed after the walk", () => {
-    expect(window.__a11yLab.tabInventory(null)).toEqual([]);
+  it("tells a surface that closed after the walk from one without stops", () => {
+    expect(window.__a11yLab.tabInventory(null)).toBeNull();
   });
 
   it("lets the page, not the body, cut off what a short body hides", () => {
@@ -1744,6 +1749,14 @@ describe("accessibility lab Tab walk verdicts", () => {
     ["limit", []],
   ])("reviews no stop after a walk that ended at %s", async (_end, presses) => {
     expect(unvisited(await walked(presses, [group("a"), group("b")]))).toEqual([]);
+  });
+
+  it("reviews the surface itself when it closed before the stops could be compared", async () => {
+    const observations = await walked([stop("a"), stop("a")], [group("a"), group("b")], null);
+    expect(observations).toContainEqual(
+      expect.objectContaining({ outcome: "review", rule: "tab-stop-unvisited" }),
+    );
+    expect(unvisited(observations)).toEqual([""]);
   });
 
   it("finds Tab leaving an open modal for a page element", async () => {
