@@ -73,23 +73,23 @@ export async function inPodRefreshTurn<T>(
  * report a cancelled outcome and leave the pod alone. It must be synchronous, so that no run can start
  * writing the pod between the check and its last row.
  */
-export function whenNoRunWritesPod<T>(
+export async function whenNoRunWritesPod<T>(
   turn: PodRefreshTurn,
   signal: AbortSignal | undefined,
   publish: () => T,
 ): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const publishWhenIdle = (): void => {
-      if (!isPodBeingIndexed(turn.capsuleId) || signal?.aborted === true) {
-        resolve(publish());
-        return;
-      }
-      // Another writer may already have acquired the Pod when a release wakes this waiter.
+  try {
+    // Another writer may already have acquired the Pod when a release wakes this waiter.
+    while (isPodBeingIndexed(turn.capsuleId) && signal?.aborted !== true) {
       const idle = waitUntilPodIsIdle(turn.capsuleId, signal);
-      waitForTurn(turn, idle, signal).then(publishWhenIdle).catch(reject);
-    };
-    publishWhenIdle();
-  });
+      await waitForTurn(turn, idle, signal);
+    }
+    return publish();
+  } catch (error) {
+    throw error instanceof Error
+      ? error
+      : new Error("Could not publish Pod refresh", { cause: error });
+  }
 }
 
 // `giveUp` is the signal that ends the wait early. After its abort the other run may still write the

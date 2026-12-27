@@ -43,6 +43,17 @@ describe("runOverTurns", () => {
     expect(await turnsDuring(steps(Array.from({ length: 6 }, () => WORK_PER_TURN / 2)))).toBe(3);
   });
 
+  it.each([1, WORK_PER_TURN])("keeps a non-Error cause after %i units", async (size) => {
+    const cause = Symbol("parser");
+    function* failing(): SteppedWork<never> {
+      yield size;
+      throw cause;
+    }
+    const result = runOverTurns(failing());
+    await expect(result).rejects.toBeInstanceOf(Error);
+    await expect(result).rejects.toHaveProperty("cause", cause);
+  });
+
   it("rejects with the error of the work", async () => {
     function* failing(): SteppedWork<never> {
       yield WORK_PER_TURN;

@@ -32,15 +32,16 @@ function runWorkTurn<T>(work: SteppedWork<T>): IteratorResult<number, T> {
 }
 
 /** Runs the work over many turns of the event loop, so timers and other requests run in between. */
-export function runOverTurns<T>(work: SteppedWork<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const advance = (): void => {
+export async function runOverTurns<T>(work: SteppedWork<T>): Promise<T> {
+  try {
+    for (;;) {
       const step = runWorkTurn(work);
-      if (step.done === true) resolve(step.value);
-      else yieldToEventLoop().then(advance).catch(reject);
-    };
-    advance();
-  });
+      if (step.done === true) return step.value;
+      await yieldToEventLoop();
+    }
+  } catch (error) {
+    throw error instanceof Error ? error : new Error("A parser step failed", { cause: error });
+  }
 }
 
 /** Runs the work in one piece, for a synchronous caller whose input is small or bounded. */

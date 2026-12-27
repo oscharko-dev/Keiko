@@ -195,6 +195,20 @@ describe("whenNoRunWritesPod", () => {
     expect(phases(lines)).toStrictEqual(["queued", "started", "queued", "started"]);
   });
 
+  it.each([false, true])(
+    "preserves a non-Error publication cause (waiting %s)",
+    async (waiting) => {
+      const release = waiting ? holdPodForIndexing(POD) : undefined;
+      const cause = Symbol("publication");
+      const published = whenNoRunWritesPod({ capsuleId: POD }, undefined, (): never => {
+        throw cause;
+      });
+      release?.();
+      await expect(published).rejects.toBeInstanceOf(Error);
+      await expect(published).rejects.toHaveProperty("cause", cause);
+    },
+  );
+
   it("rejects with the publication error after the indexing run releases the pod", async () => {
     const release = holdPodForIndexing(POD);
     const error = new Error("fixture publication failed");
