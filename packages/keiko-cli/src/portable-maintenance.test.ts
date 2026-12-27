@@ -42,9 +42,8 @@ import {
   windowsStartMenuRegistrationPath,
 } from "./portable-maintenance.js";
 
-// The one path whose second `lstat` (the one without options) finds it gone; unset, every call
-// reaches the file system.
-// Fails the reader's second lstat of one path, so a test names the error code on every system.
+// Fails the reader's second lstat of one path with a named code, so a test chooses the error on
+// every system. With no path set, every call reaches the file system.
 const secondRead = vi.hoisted(() => ({ path: undefined as string | undefined, code: "ENOENT" }));
 
 vi.mock("node:fs", async (importOriginal) => {
