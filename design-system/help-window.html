@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Help window · Keiko Design System</title>
+    <script>
+      try {
+        var t = localStorage.getItem("keiko-ds-theme");
+        document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
+        var c = localStorage.getItem("keiko-ds-contrast");
+        if (c === "more") document.documentElement.dataset.hc = "more";
+      } catch {
+        // localStorage can throw when storage is disabled or restricted; the dark fallback is
+        // the complete handling on a static page without a logging sink.
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
+    <link rel="stylesheet" href="workbench-frame.css" />
+    <link rel="stylesheet" href="fold-page.css" />
+    <link rel="stylesheet" href="help-window.css" />
+  </head>
+  <body class="ds">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="nav" data-ds-nav aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
+    <script src="marks.js"></script>
+    <script src="specimen.js"></script>
+    <main class="main" id="main">
+      <header class="phero">
+        <div class="ey">Patterns · Help window</div>
+        <h1>Help that stays <span class="dim">beside the work.</span></h1>
+        <p class="lead">
+          Every window explains itself in a guide. It is calm when it opens, goes deeper on a click,
+          and Keiko reads it aloud or answers a question about it. <a href="?lang=de">Deutsch</a> ·
+          <a href="?">English</a>.
+        </p>
+      </header>
+
+      <section class="sec" id="status">
+        <div class="sec-head">
+          <div class="num">00 — PROPOSAL</div>
+          <h2>What this page changes</h2>
+          <p>
+            This page is a proposal and is not built. Its form was agreed on
+            <a href="https://github.com/oscharko-dev/Keiko/issues/4976">issue 4976</a>. "Today" is
+            the help on its feature branch, which is not in the product yet.
+          </p>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="sev-table map-table">
+            <thead>
+              <tr>
+                <th>Today</th>
+                <th>Here</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>The hint at the question mark is a card</td>
+                <td>One sentence with the window's name and F1</td>
+                <td>Details come on a click</td>
+              </tr>
+              <tr>
+                <td>All steps are written out, with a row of jump buttons above them</td>
+                <td>Each step is a line that opens</td>
+                <td>The titles already are the overview</td>
+              </tr>
+              <tr>
+                <td>The figure and a second panel lie over the guide while Keiko reads</td>
+                <td>The word is marked in the guide itself, the controls are a slim bar</td>
+                <td>Nothing covers the text being read</td>
+              </tr>
+              <tr>
+                <td>A question can only be asked in that panel</td>
+                <td>The question field is always at the bottom</td>
+                <td>Nobody has to start the reading in order to ask</td>
+              </tr>
+              <tr>
+                <td>An animated 3D figure</td>
+                <td>The still picture</td>
+                <td>The 3D figure follows with issue 4714</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="hint">
+        <div class="sec-head">
+          <div class="num">01 — THE HINT</div>
+          <h2>One sentence at the question mark</h2>
+          <p>
+            The question mark sits inside the window, under its close button. Pointer and keyboard
+            focus show the same sentence; a click or F1 opens the guide.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>Under the pointer</figcaption>
+            <div data-hw="hover"></div>
+          </figure>
+          <figure>
+            <figcaption>With keyboard focus</figcaption>
+            <div data-hw="focus"></div>
+          </figure>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Place</h3>
+            <ul>
+              <li>The sentence stands left of the question mark and never covers it.</li>
+              <li>
+                The window keeps the column under its close button free, so the question mark covers
+                none of its controls.
+              </li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Words</h3>
+            <ul>
+              <li>
+                The sentence is also the button's name, so a screen reader says it once and nothing
+                else.
+              </li>
+              <li>What the window is for stands as the introduction in the guide, not here.</li>
+              <li>Esc hides the sentence until the pointer or the focus has left.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="steps">
+        <div class="sec-head">
+          <div class="num">02 — THE GUIDE</div>
+          <h2>Closed it is calm, a click opens one step</h2>
+          <p>
+            The steps are the lines of <a href="patterns.html#depth">One line, then deeper</a>. Open
+            and close them here.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>When it opens: all steps closed</figcaption>
+            <div data-hw="closed"></div>
+          </figure>
+          <figure>
+            <figcaption>One click: one step open</figcaption>
+            <div data-hw="open"></div>
+          </figure>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Steps</h3>
+            <ul>
+              <li>Several steps can be open at once. Opening one never closes another.</li>
+              <li>
+                "Open all steps" is for reading from top to bottom and for find in page, which does
+                not reach closed text. Once all are open it says "Close all steps".
+              </li>
+              <li>
+                "Good to know" is one more line that opens. It has no number, because it is nothing
+                to do.
+              </li>
+              <li>"Show in Keiko" marks the real control in the window the guide explains.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Below the steps</h3>
+            <ul>
+              <li>The other guides are plain links. A hidden window has no guide in this list.</li>
+              <li>"Ask in Chat" is a plain link too. It is the way on, not the main action.</li>
+              <li>The guide scrolls. The question field stays where it is.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="reading">
+        <div class="sec-head">
+          <div class="num">03 — READING ALOUD</div>
+          <h2>The step being read opens by itself</h2>
+          <p>
+            Each word is marked as it is spoken, and a slim bar replaces the "Read aloud" button. It
+            works without a chat model.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>While Keiko reads</figcaption>
+            <div data-hw="reading"></div>
+          </figure>
+          <div class="wf-rules">
+            <div class="card" id="figure">
+              <h3>The figure</h3>
+              <ul>
+                <li>It is there only while Keiko reads, listens or answers.</li>
+                <li>
+                  It rests on the top edge, right of the middle, always at the same distance from
+                  the window buttons. The title keeps the left side.
+                </li>
+                <li>
+                  It covers no text and no button, and it lets every click through to the header.
+                </li>
+                <li>
+                  It is the still picture from the <a href="avatars.html#library">artwork</a>,
+                  without a name for screen readers. The bar says what Keiko is doing.
+                </li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>The reading</h3>
+              <ul>
+                <li>It goes through the introduction, the steps and "Good to know".</li>
+                <li>
+                  It closes only the steps it opened itself. A step the person opened stays open.
+                </li>
+                <li>The step being read stays in view.</li>
+                <li>
+                  Starting puts the focus on Pause. When the reading ends or is stopped, the focus
+                  is back on "Read aloud".
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="asking">
+        <div class="sec-head">
+          <div class="num">04 — ASKING</div>
+          <h2>A question about this guide</h2>
+          <p>
+            A question can be typed at any time, or spoken where speech recognition is available.
+            Asking pauses the reading. Keiko answers from this guide only.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>Listening: the microphone is on</figcaption>
+            <div data-hw="listening"></div>
+          </figure>
+          <figure>
+            <figcaption>Answering: at the end of the guide, above the field</figcaption>
+            <div data-hw="answering"></div>
+          </figure>
+        </div>
+        <div class="wf-rules">
+          <div class="card">
+            <h3>Speaking</h3>
+            <ul>
+              <li>
+                Without speech recognition there is no microphone in the field, and nothing says so.
+              </li>
+              <li>The choice of the pause shows only while the microphone is on.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>The answer</h3>
+            <ul>
+              <li>It scrolls with the guide. Only the latest question is shown.</li>
+              <li>Its source is a link that opens the step.</li>
+              <li>"Continue reading" goes on where the reading was paused.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="card" style="padding: 8px 24px">
+          <table class="sev-table map-table">
+            <thead>
+              <tr>
+                <th>What happens</th>
+                <th>What the window says</th>
+                <th>Where</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Keiko looks for the answer</td>
+                <td>"Keiko is looking it up in this guide …"</td>
+                <td>In the place of the answer</td>
+              </tr>
+              <tr>
+                <td>The guide does not cover it</td>
+                <td>"This guide does not cover that." and the way on, "Ask in Chat"</td>
+                <td>In the place of the answer, without a source</td>
+              </tr>
+              <tr>
+                <td>The answer fails</td>
+                <td>"Keiko could not answer the question. Try again."</td>
+                <td>In the place of the answer</td>
+              </tr>
+              <tr>
+                <td>The browser refuses the microphone</td>
+                <td>
+                  "Keiko may not use the microphone. Allow it in the browser or type your question."
+                </td>
+                <td>Below the field; the microphone is off</td>
+              </tr>
+              <tr>
+                <td>Speaking does not work</td>
+                <td>"Speaking did not work. Keiko shows you the guide as text."</td>
+                <td>In the bar; the word is still marked</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="sec" id="no-model">
+        <div class="sec-head">
+          <div class="num">05 — NO CHAT MODEL</div>
+          <h2>The guide and the reading stay</h2>
+          <p>
+            Without an active chat model one calm line takes the place of the question field. It is
+            a
+            <a href="messages.html#mapping">hint</a>, never a warning.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>No active chat model</figcaption>
+            <div data-hw="nomodel"></div>
+          </figure>
+          <div class="wf-rules">
+            <div class="card">
+              <h3>The line</h3>
+              <ul>
+                <li>It says what is missing and links to the model settings. That is all.</li>
+                <li>Reading aloud and "Show in Keiko" work as always.</li>
+                <li>Once a chat model is active, the question field is back in this place.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="less-room">
+        <div class="sec-head">
+          <div class="num">06 — LESS ROOM</div>
+          <h2>No room, no figure</h2>
+          <p>
+            The window never moves to make room. The bar and the marked word already show that Keiko
+            is reading.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>Narrow: below 460 px the figure would reach the title</figcaption>
+            <div data-hw="narrow"></div>
+          </figure>
+          <figure>
+            <figcaption>Maximized, or at the top edge of the workspace</figcaption>
+            <div class="hw-stage">
+              <div class="hw-edge">Keiko's header, the workspace begins below it</div>
+              <div data-hw="maximised"></div>
+            </div>
+          </figure>
+        </div>
+      </section>
+
+      <section class="sec" id="keys">
+        <div class="sec-head">
+          <div class="num">07 — KEYBOARD</div>
+          <h2>Everything without a mouse</h2>
+          <p>
+            Tab goes from "Read aloud" to the steps, the links, the reading controls and the
+            question field. The figure is not in this order.
+          </p>
+        </div>
+        <div class="hw-pair">
+          <figure>
+            <figcaption>Focus on a step and in the question field</figcaption>
+            <div data-hw="parts"></div>
+          </figure>
+          <div class="card" style="padding: 8px 24px">
+            <table class="sev-table map-table">
+              <thead>
+                <tr>
+                  <th>Key</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>F1 in a window</td>
+                  <td>Opens its guide</td>
+                </tr>
+                <tr>
+                  <td>Enter or Space on a step</td>
+                  <td>Opens or closes it</td>
+                </tr>
+                <tr>
+                  <td>Enter in the question field</td>
+                  <td>Sends the question</td>
+                </tr>
+                <tr>
+                  <td>Esc at the question mark</td>
+                  <td>Hides the sentence</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="fold.js"></script>
+    <script src="help-window.js"></script>
+    <script src="theme-control.js"></script>
+  </body>
+</html>
