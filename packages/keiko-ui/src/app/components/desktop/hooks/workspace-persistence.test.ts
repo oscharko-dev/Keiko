@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import * as diagnostics from "@/lib/client-diagnostics";
 import { createHash } from "node:crypto";
 import {
@@ -387,6 +387,9 @@ describe("workspace-persistence", () => {
     ])[0]?.cfg.pendingTaskPlace;
 
   it.each(workspaceIds)("retains a held worktree asked for from %s (N153)", (previous) => {
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     for (const withUuid of [true, false]) {
       if (!withUuid)
         vi.stubGlobal("crypto", {
@@ -399,10 +402,6 @@ describe("workspace-persistence", () => {
       report.mockRestore();
       vi.unstubAllGlobals();
     }
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it("retains a held worktree whose random id reads like a card number (N153)", () => {

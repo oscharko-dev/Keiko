@@ -161,7 +161,7 @@ describe("a new task whose worktree is not bound (N153)", () => {
     expect(hook.result.current.session.error).toBe(false);
 
     Object.assign(server, { next: "healthy", refusal: undefined });
-    await act(async () => hook.result.current.session.newPlace?.retry());
+    await act(async () => hook.result.current.session.newPlace?.retry?.());
 
     await waitFor(() => expect(hook.result.current.session.newPlace).toBeUndefined());
     expect(hook.result.current.workspace.activeInstance?.workspaceId).toBe("ws-b");
@@ -217,7 +217,7 @@ describe("a new task whose worktree is not bound (N153)", () => {
     server.next = "locked";
     await act(() => hook.result.current.session.newTask());
 
-    await act(async () => hook.result.current.session.newPlace?.retry());
+    await act(async () => hook.result.current.session.newPlace?.retry?.());
 
     expect(hook.result.current.session.newPlace).toBeDefined();
   });
@@ -296,7 +296,7 @@ describe("the hold on a new task's place (N153)", () => {
     expect(after.result.current.session.newPlace).toBeDefined();
 
     server.next = "healthy";
-    await act(async () => after.result.current.session.newPlace?.retry());
+    await act(async () => after.result.current.session.newPlace?.retry?.());
 
     expect(after.result.current.workspace.activeInstance?.workspaceId).toBe("ws-b");
     expect(after.result.current.session.newPlace).toBeUndefined();
@@ -320,7 +320,7 @@ describe("the hold on a new task's place (N153)", () => {
     const hook = await refusedNewTask();
     const held = holdProvision();
 
-    act(() => hook.result.current.session.newPlace?.retry());
+    act(() => hook.result.current.session.newPlace?.retry?.());
     expect(hook.result.current.session.newPlace?.busy).toBe("retry");
 
     await act(() => held.fail());
@@ -331,7 +331,7 @@ describe("the hold on a new task's place (N153)", () => {
   it("is not raised again by a retry that a later new task replaced", async () => {
     const hook = await refusedNewTask();
     const held = holdProvision();
-    act(() => hook.result.current.session.newPlace?.retry());
+    act(() => hook.result.current.session.newPlace?.retry?.());
     await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
 
     server.next = "healthy";
@@ -351,7 +351,7 @@ describe("the hold on a new task's place (N153)", () => {
   it("stays with the newer request when an older retry fails late", async () => {
     const hook = await refusedNewTask();
     const older = holdProvision();
-    act(() => hook.result.current.session.newPlace?.retry());
+    act(() => hook.result.current.session.newPlace?.retry?.());
     await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
     const newer = holdProvision();
     act(() => void hook.result.current.session.newTask());
