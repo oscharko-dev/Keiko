@@ -320,7 +320,11 @@ async function recordUnvisitedStops(ctx, walk, initial) {
   // Count candidates that were still eligible at the end of the walk. Tab alone cannot establish
   // whether a different key or control lets someone perform the same action.
   const current = await currentTabInventory(ctx.page);
-  if (current === null) return recordClosedSurface(ctx);
+  if (current === null) {
+    // With every stop visited there is nothing left to compare.
+    if (![...expected].every((stop) => visited.has(stop))) await recordClosedSurface(ctx);
+    return;
+  }
   for (const { stops, element } of current) {
     if (!stops.some((stop) => expected.has(stop)) || stops.some((stop) => visited.has(stop)))
       continue;
