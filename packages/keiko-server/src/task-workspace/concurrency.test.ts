@@ -228,7 +228,11 @@ describe("a reconciliation pass during a provision", () => {
       "task-workspace.lifecycle",
       "blocked",
     ]);
-    expect(activityLog.events.map((line) => line.extra?.failureKind)).toContain("LOCK_CONTENTION");
+    const blocked = activityLog.events.find(
+      (line) => line.extra?.failureKind === "LOCK_CONTENTION",
+    );
+    expect(blocked?.extra?.outcome).toBe("blocked");
+    expect(blocked?.correlationId).toBeDefined();
     finishAdd.open();
     await expect(provisioned).resolves.toMatchObject({ created: true });
   });
@@ -339,6 +343,7 @@ describe("a reconciliation pass during a provision", () => {
     ]);
 
     expect(results[0].status).toBe("fulfilled");
+    expect(results[1].status).toBe("fulfilled");
   });
 
   // A provision of an existing row waits for the pass reading it, so the pass cannot write last.

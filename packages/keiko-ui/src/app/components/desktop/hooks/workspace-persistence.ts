@@ -284,6 +284,10 @@ function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] 
   return typeof value === "string" && isSafeOpaqueReference(value) ? value : undefined;
 }
 
+// These ids are made by Keiko itself. The secret heuristic read some random UUIDs as card numbers and
+// dropped the held place, so they are held to their shape instead.
+const HELD_PLACE_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+
 function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
   if (value === undefined) return undefined;
   if (typeof value !== "string") {
@@ -298,7 +302,7 @@ function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
   const safe =
     root === place.request.root &&
     branch === place.request.baseBranch &&
-    identifiers.every(isSafeOpaqueReference);
+    identifiers.every((id) => HELD_PLACE_ID.test(id));
   if (!safe) reportUnreadableTaskPlace();
   return safe ? JSON.stringify(place) : undefined;
 }

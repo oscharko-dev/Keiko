@@ -193,6 +193,20 @@ describe("a new task whose worktree is not bound (N153)", () => {
     expect(hook.result.current.session.newPlace).toBeDefined();
   });
 
+  it("forgets the hold, and says so, when New task needs no worktree", async () => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    (await refusedNewTask()).unmount();
+    const local = renderSession("local");
+    await ready(local);
+
+    await act(() => local.result.current.session.newTask());
+
+    expect(windowCfg.newPlace).toBeUndefined();
+    expect(report.mock.calls.map(([note]) => note)).toContain(
+      "[keiko] coding task held workspace ended",
+    );
+  });
+
   it("is over once the window works in another worktree", async () => {
     const hook = renderSession();
     await ready(hook);
@@ -201,6 +215,9 @@ describe("a new task whose worktree is not bound (N153)", () => {
 
     await act(() => hook.result.current.workspace.switchTo("ws-c"));
 
+    expect(hook.result.current.session.newPlace).toBeUndefined();
+    expect(windowCfg.newPlace).toBeUndefined();
+    await act(() => hook.result.current.workspace.switchTo("ws-a"));
     expect(hook.result.current.session.newPlace).toBeUndefined();
   });
 });

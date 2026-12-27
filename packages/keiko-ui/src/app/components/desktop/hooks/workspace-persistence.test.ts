@@ -366,7 +366,17 @@ describe("workspace-persistence", () => {
       ])[0]?.cfg.pendingTaskPlace;
 
     expect(kept(JSON.stringify(held))).toBe(JSON.stringify(held));
+    // A random UUID that the secret heuristic takes for a card number.
+    const digits = {
+      ...held,
+      request: { ...held.request, taskId: "coding-19711960-5630-4842-ae64-85824ef5b354" },
+    };
+    expect(kept(JSON.stringify(digits))).toBe(JSON.stringify(digits));
     expect(kept(JSON.stringify({ ...held, extra: true }))).toBe(JSON.stringify(held));
+    const quiet = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    expect(kept(undefined)).toBeUndefined();
+    expect(quiet).not.toHaveBeenCalled();
+    quiet.mockRestore();
     for (const damaged of [
       "{",
       "null",

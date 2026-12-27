@@ -508,10 +508,11 @@ stays unlocked because its callers (e.g. `repair.ts`) already hold the same
 it there again would self-deadlock.
 
 **A row under provision is left alone.** A provision holds `ws:<workspaceId>` while
-`git worktree add` runs (ADR-0093 D1), which can take minutes. A pass that meets a
+`git worktree add` runs (ADR-0093 D1), which can take up to the 30-second
+command limit. A pass that meets a
 row in `provisioning` with a live provisioning lock neither queues behind it nor
 writes it: it reports the row as `locked`, logs the blocked outcome with
-`LOCK_CONTENTION`, and the next pass judges the finished row. Once that lock has
+`LOCK_CONTENTION`, and a later pass judges the finished row. Once that lock has
 expired the pass treats the row like any other.
 
 **Worktree-list freshness (PR #3348 review finding, same lock).** The re-read above

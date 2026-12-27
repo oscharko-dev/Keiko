@@ -135,16 +135,26 @@ export function useNewTaskPlace(input: NewTaskPlaceInput): NewTaskPlace {
   const active = input.workspace?.activeInstance?.workspaceId;
   // A task on screen does not end it: a reload may show the previous task again by itself.
   const settled = held !== undefined && active !== undefined && active !== held.previous;
+  const ended = useRef(held);
+  ended.current = held;
+  // The hold ends without the person answering it: the log says so, under the refusal's id.
+  const end = useCallback((): void => {
+    if (ended.current === undefined) return;
+    reportClientDiagnostic("[keiko] coding task held workspace ended", {
+      correlationId: ended.current.correlationId,
+    });
+    forget();
+  }, [forget]);
   useEffect(() => {
-    if (settled) forget();
-  }, [settled, forget]);
+    if (settled) end();
+  }, [settled, end]);
 
   const open = useCallback(
     (current: NewTaskPlaceInput): Promise<boolean | undefined> => {
-      forget();
+      end();
       return openPlace(current, bind);
     },
-    [bind, forget],
+    [bind, end],
   );
 
   const shown = held !== undefined && !settled && concerns(input, held) ? held : undefined;

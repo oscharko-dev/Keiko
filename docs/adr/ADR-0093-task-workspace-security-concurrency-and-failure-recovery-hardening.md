@@ -150,7 +150,7 @@ The workspaceId is known before any row exists, so a provision holds
 pass on that row therefore cannot read it, spend time in Git and write the stale
 row back after the provision finalised it. A repair that re-materialises a
 worktree already holds `ws:` and says so to `provision()`, which then takes only
-the `prov:` section. A pass that meets a row under a live provisioning lock does
+its `repo:` and `prov:` keys. A pass that meets a row under a live provisioning lock does
 not queue for it either: it reports the row as locked and writes nothing
 (ADR-0091). `ws:` orders the writers that take it; folder workspaces, the local
 checkout and the drift mark on an active read write their rows without it.
@@ -314,7 +314,8 @@ live batch `reconcile()` path is mutating, not a read path: since KEIKO-0996/#33
 its per-instance fact-gathering + classification + write run INSIDE the
 `ws:<workspaceId>` critical section (ADR-0091's "Concurrency guarantee"), so it
 queues behind, and serializes with, any other mutating flow for the same instance —
-row (a) above already prices that in. Rapid switching is
+row (a) above already prices that in. The one
+exception is a row under a live provisioning lock, which a pass reports and leaves alone. Rapid switching is
 O(1) per switch and serialized, so K switches complete in O(K) with no
 interleaving corruption — the measurable assertion is "K serial `setActive` calls
 each within budget and the final pointer equals the last requested workspace."
