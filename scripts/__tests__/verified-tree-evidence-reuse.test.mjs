@@ -342,6 +342,7 @@ const BROWSER_SMOKE_JOBS = [
     env: "FIREFOX_RESULT",
     script: "test:e2e:smoke:firefox",
     project: "firefox",
+    referenceTests: "",
     step: "Release smoke E2E (Firefox)",
     upload: "Upload Firefox smoke traces on failure",
     artifact: "playwright-firefox-smoke-traces-${{ matrix.shard }}",
@@ -352,6 +353,8 @@ const BROWSER_SMOKE_JOBS = [
     env: "WEBKIT_RESULT",
     script: "test:e2e:smoke:webkit",
     project: "webkit",
+    // The design reference's WebKit cases run here, before Playwright so `--shard` still reaches it.
+    referenceTests: "node design-system/run-tests.js webkit && ",
     step: "Release smoke E2E (WebKit Safari proxy)",
     upload: "Upload WebKit smoke traces on failure",
     artifact: "playwright-webkit-smoke-traces-${{ matrix.shard }}",
@@ -381,6 +384,7 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
     const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
     expect(manifest.scripts[browser.script]).toBe(
       "npm run build:packages && npm run build:ui && " +
+        browser.referenceTests +
         `playwright test --config tests/e2e/config/playwright.config.ts --project=${browser.project} --grep @smoke`,
     );
     expect(readFileSync(join(repoRoot, "tests/e2e/config/playwright.config.ts"), "utf8")).toMatch(

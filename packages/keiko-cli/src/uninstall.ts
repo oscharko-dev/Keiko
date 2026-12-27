@@ -34,7 +34,7 @@ import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 
 import { existsSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { homedir as defaultHomedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   activityLogErrorKindOr,
   activityLogEvent,
@@ -85,9 +85,11 @@ import {
   defaultIsProcessAlive,
   inspectStateRoot,
   isInsidePath,
+  MEMORY_KEY_RELATIVE_PATH,
   resolveStateDir,
   scanRuntimeState,
   type RetainedNode,
+  type RuntimeStateNode,
   type RuntimeStateScan,
   type StateRootInspection,
   type PidClassification,
@@ -498,6 +500,21 @@ function applyScriptsStep(plan: PreparedScriptsStep, io: CliIo, dryRun: boolean)
   return plan.removeNames.length;
 }
 
+function stateFileRemovalOrder(files: readonly RuntimeStateNode[]): readonly RuntimeStateNode[] {
+  const key = files.find(({ relPath }) => relPath === MEMORY_KEY_RELATIVE_PATH);
+  if (key === undefined) return files;
+  const folder = dirname(key.absPath);
+  const afterMemory = files.reduce(
+    (end, { absPath }, index) => (isInsidePath(folder, absPath) ? index + 1 : end),
+    0,
+  );
+  return [
+    ...files.slice(0, afterMemory).filter((file) => file !== key),
+    key,
+    ...files.slice(afterMemory),
+  ];
+}
+
 // Issue #1321: remove every Keiko-owned sensitive runtime artifact under the state dir,
 // not only the three lifecycle/launcher files. The set is the allowlisted manifest in
 // `state-paths.ts` (UI/Memory/Knowledge DBs + sidecars, Evidence/QI records, the sealed
@@ -510,7 +527,9 @@ function removeOwnedFiles(
   dryRun: boolean,
   held: ReadonlySet<string>,
 ): void {
-  for (const file of scan.files) {
+  // The scan retains the key when it finds retained files in Memory. The remaining files in
+  // that folder are unlinked before the key, so a failed unlink leaves the key in place.
+  for (const file of stateFileRemovalOrder(scan.files)) {
     if (held.has(file.absPath)) continue;
     if (dryRun) {
       io.out(`would-remove: ${safeForTerminal(file.absPath)}\n`);
@@ -613,7 +632,7 @@ function stateRemovalDisposition(
 
 // `held` names state files that stay until the end because a helper removes them last: the
 // registration and the journal keep an installation registered, and resumable, until its last file
-// is gone.
+// is gone. Both are state-root files, outside the Memory directory.
 function removeStateStep(
   opts: UninstallOptions,
   io: CliIo,

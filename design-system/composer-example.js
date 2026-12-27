@@ -142,7 +142,7 @@
     }
     function simulate() {
       const simulation = document.querySelector("#simulation");
-      switch (simulation instanceof window.HTMLSelectElement ? simulation.value : "done") {
+      switch (simulation instanceof window.ReferenceSelect ? simulation.value : "done") {
         case "failed":
           setStatus("Connection failed. Check the connection and send again.", "failed", "error");
           draft.focus();
@@ -179,8 +179,9 @@
             window.HTMLButtonElement,
             picker,
           );
-          model.title = selected ? option.textContent.trim() : "Choose a model";
-          get(".cmp-name", window.HTMLSpanElement, model).textContent = model.title;
+          const label = selected ? option.textContent.trim() : "Choose a model";
+          model.dataset.referenceTip = label;
+          get(".cmp-name", window.HTMLSpanElement, model).textContent = label;
           ready();
           setStatus(idle);
         },
@@ -189,6 +190,7 @@
       for (const option of picker.querySelectorAll("button")) {
         if (option.value) option.setAttribute("aria-pressed", String(option.value === choice));
       }
+      model.focus({ preventScroll: true });
       picker.showModal();
       get('button[aria-pressed="true"]', window.HTMLButtonElement, picker).focus();
     });

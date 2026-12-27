@@ -12,6 +12,7 @@ Historical agent surfaces conflict with the ordinary Editor. Runtime, dirty and 
 ## Migration package 4
 
 - [EditorStatusBar.tsx](../../packages/keiko-editor/src/components/EditorStatusBar.tsx)
+- [EditorStatusStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorStatusStrip.tsx)
 - [KeikoCodeEditor.tsx](../../packages/keiko-editor/src/components/KeikoCodeEditor.tsx)
 - [KeikoDiffEditor.tsx](../../packages/keiko-editor/src/components/KeikoDiffEditor.tsx)
 - [theme-resolver.ts](../../packages/keiko-editor/src/monaco/theme-resolver.ts)

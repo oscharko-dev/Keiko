@@ -77,6 +77,10 @@ From the project directory, run `node ./node_modules/@oscharko-dev/keiko/dist/cl
 for its installed package or `npm run keiko:start` for a built Keiko checkout. Remove an extra install only if you no longer
 use it.
 
+When Doctor also finds a different readable version for the running installation, it shows the
+running and installed versions together. If the installed version is newer, restart Keiko from
+that location to use it.
+
 1. Decide which install you want to use. The `current` one is the newest found on this computer.
 2. For every other install, follow its **next step**. A stale global npm install lives in its own
    npm folder (its location without `node_modules\@oscharko-dev\keiko` on Windows, or without

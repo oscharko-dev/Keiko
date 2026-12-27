@@ -137,6 +137,9 @@ function entryLines(
     // A record kind shows a version only when it names one; another install says it is missing.
     lines.push("    version: (not readable)");
   }
+  if (entry.installedVersion !== undefined) {
+    lines.push(`    installed version: ${printableText(entry.installedVersion)}`);
+  }
   if (entry.location !== undefined) {
     lines.push(`    location: ${displayLocation(entry.location, context.home, context.platform)}`);
   }

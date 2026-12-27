@@ -218,33 +218,6 @@
 .c-search input::placeholder {
   color: var(--input-placeholder);
 }
-.c-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.c-select select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 9px 36px 9px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--input-border);
-  background: var(--surface-primary);
-  color: var(--text-primary);
-  font: 13px var(--font-ui);
-  cursor: pointer;
-  outline: none;
-}
-.c-select select:focus {
-  border-color: var(--input-border-focus);
-  box-shadow: 0 0 0 3px var(--input-ring-focus);
-}
-.c-select .chev {
-  position: absolute;
-  right: 11px;
-  pointer-events: none;
-  color: var(--text-faint);
-}
 .c-label {
   display: block;
   font-size: 11px;
@@ -655,7 +628,7 @@
   padding: var(--composer-inset);
   box-shadow: var(--card-shadow);
 }
-.c-composer:focus-within {
+.c-composer:has(textarea:focus) {
   border-color: var(--input-border-focus);
   box-shadow:
     0 0 0 3px var(--input-ring-focus),
@@ -673,6 +646,26 @@
   resize: vertical;
   color: var(--text-primary);
   font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
+}
+.c-composer textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.c-composer:has(textarea:focus-visible) {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  box-shadow: var(--card-shadow);
+}
+
+@media (forced-colors: active) {
+  .c-composer textarea:focus-visible {
+    outline: none !important;
+  }
+
+  .c-composer:has(textarea:focus-visible) {
+    outline-color: Highlight;
+  }
 }
 .c-composer textarea::placeholder {
   color: var(--input-placeholder);
@@ -747,6 +740,11 @@
     min-inline-size: var(--target-touch);
   }
 }
+.c-composer-bar span:is(.c-iconbtn, .c-composer-send) {
+  cursor: default;
+  pointer-events: none;
+}
+
 .c-composer-send:enabled:hover {
   background: var(--button-primary-surface-hover);
   color: var(--accent-solid-ink);

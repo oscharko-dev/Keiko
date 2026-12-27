@@ -1089,7 +1089,7 @@
         font-size: var(--text-caption);
         color: var(--fg-muted);
       }
-      #merge-form .c-select select {
+      #merge-form .c-keiko-select-trigger {
         inline-size: 100%;
       }
       @media (forced-colors: active) {
@@ -1106,6 +1106,8 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -1948,18 +1950,13 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           <label class="c-form-row"
             >Head branch<input class="c-field" value="feature/review"
           /></label>
-          <label class="c-form-row"
-            >Merge strategy<span class="c-select"
-              ><select>
-                <option>Squash and merge</option>
-                <option>Rebase and merge</option></select
-              ><span
-                class="chev ico"
-                data-licon="chevron"
-                data-size="14"
-                aria-hidden="true"
-              ></span></span
-          ></label>
+          <div class="c-form-row">
+            <label for="merge-strategy-trigger">Merge strategy</label>
+            <keiko-select id="merge-strategy" aria-label="Merge strategy">
+              <span data-option="Squash and merge">Squash and merge</span>
+              <span data-option="Rebase and merge">Rebase and merge</span>
+            </keiko-select>
+          </div>
           <label class="c-check"
             ><input type="checkbox" /><span class="bx" aria-hidden="true"
               ><span data-licon="check" data-size="12"></span></span
@@ -1967,7 +1964,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           >
         </div>
         <details lang="de">
-          <summary>Merge-Formular auf Deutsch</summary>
+          <summary class="c-disclosure">Merge-Formular auf Deutsch</summary>
           <div class="card c-form-grid">
             <label class="c-form-row"
               >Repository (Eigentümer/Repo)<input class="c-field" value="octo/example"
@@ -1979,18 +1976,13 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             <label class="c-form-row"
               >Head-Branch<input class="c-field" value="feature/review"
             /></label>
-            <label class="c-form-row"
-              >Merge-Strategie<span class="c-select"
-                ><select>
-                  <option>Squash und Merge</option>
-                  <option>Rebase und Merge</option></select
-                ><span
-                  class="chev ico"
-                  data-licon="chevron"
-                  data-size="14"
-                  aria-hidden="true"
-                ></span></span
-            ></label>
+            <div class="c-form-row">
+              <label for="merge-strategie-trigger">Merge-Strategie</label>
+              <keiko-select id="merge-strategie" aria-label="Merge-Strategie">
+                <span data-option="Squash und Merge">Squash und Merge</span>
+                <span data-option="Rebase und Merge">Rebase und Merge</span>
+              </keiko-select>
+            </div>
             <label class="c-check"
               ><input type="checkbox" /><span class="bx" aria-hidden="true"
                 ><span data-licon="check" data-size="12"></span></span
@@ -2126,6 +2118,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
     </main>
 
     <script src="theme-control.js"></script>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="git-window.js"></script>
   </body>

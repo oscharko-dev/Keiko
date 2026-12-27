@@ -146,9 +146,9 @@
       }
       .sum {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 16px;
-        margin-bottom: 26px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+        gap: var(--space-5);
+        margin-bottom: var(--space-7);
       }
       .sum .s {
         padding: 20px 22px;
@@ -160,8 +160,10 @@
         color: var(--accent-text);
       }
       .sum .s .big {
-        font-size: 34px;
-        font-weight: 600;
+        font-size: var(--text-title-lg);
+        font-weight: var(--weight-semibold);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
         letter-spacing: -0.02em;
         margin-top: 8px;
       }
@@ -172,6 +174,7 @@
         line-height: 1.5;
       }
     </style>
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -221,7 +224,12 @@
             into groups; the worst-mode column is what ships.
           </p>
         </div>
-        <div class="card" style="padding: 8px 24px; overflow-x: auto">
+        <section
+          class="card c-scroll-region"
+          aria-label="Contrast measurements"
+          tabindex="0"
+          style="padding: 8px 24px"
+        >
           <table class="m-tbl">
             <thead>
               <tr>
@@ -237,7 +245,7 @@
             </thead>
             <tbody id="rows"></tbody>
           </table>
-        </div>
+        </section>
         <div class="note flag" style="margin-top: 18px">
           <span class="tag">Method</span>
           <div>
@@ -483,5 +491,6 @@
           : "");
     </script>
     <script src="theme-control.js"></script>
+    <script src="reference-reading.js"></script>
   </body>
 </html>

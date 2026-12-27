@@ -1,8 +1,9 @@
 // Run from the repository root with node --test design-system/reference.test.js.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { test } from "node:test";
 import { chromium } from "@playwright/test";
+import { chromiumTest as test } from "./test-engines.js";
+import { chooseReferenceOption } from "./select-test-support.js";
 import { createRequire } from "node:module";
 import postcss from "postcss";
 import { auditPalette } from "./audit-palette.js";
@@ -133,7 +134,7 @@ async function visit(browser, name, theme, hasTouch = name === "components") {
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
   const wrongScheme = await page
-    .locator("html, input, select, textarea")
+    .locator("html, input, keiko-select button, textarea")
     .evaluateAll(
       (nodes, appearance) =>
         nodes
@@ -192,7 +193,8 @@ async function compareComposer(page) {
   const browser = page.context().browser();
   if (!browser) throw new Error("Missing browser");
   const theme = await page.locator("html").getAttribute("data-theme");
-  const spec = await browser.newPage({ reducedMotion: "reduce" });
+  const hasTouch = await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches);
+  const spec = await browser.newPage({ reducedMotion: "reduce", hasTouch });
   await spec.addInitScript(
     (value) => localStorage.setItem("keiko-ds-theme", value),
     theme ?? "dark",
@@ -210,10 +212,11 @@ async function compareComposer(page) {
         [el, ...el.querySelectorAll("textarea, .c-composer-bar, .c-composer-bar button")].map(
           (node) => {
             const s = getComputedStyle(node);
+            const icon = node.querySelector(":scope > .ico");
+            const glyph = icon instanceof window.HTMLElement ? icon.dataset.licon : undefined;
             return [
               node.className,
-              node.querySelector(":scope > .ico")?.getAttribute("data-licon") ??
-                node.querySelector(":scope > svg path")?.getAttribute("d"),
+              glyph ?? node.querySelector(":scope > svg path")?.getAttribute("d"),
               s.backgroundColor,
               s.color,
               s.font,
@@ -288,7 +291,7 @@ async function exerciseComposer(page) {
     const alert = box.getByRole("alert");
     const status = box.getByRole("status");
     assert.equal((await alert.textContent())?.trim(), "");
-    await page.locator("#simulation").selectOption("failed");
+    await chooseReferenceOption(page.locator("#simulation"), "failed");
     await draft.press("Enter");
     assert.match(await draft.inputValue(), /Review the tests/u);
     assert.match(await alert.innerText(), /Connection failed/u);
@@ -298,7 +301,7 @@ async function exerciseComposer(page) {
     await draft.fill("Try again");
     assert.equal((await alert.textContent())?.trim(), "");
     assert.match(await status.innerText(), /Enter sends/u);
-    await page.locator("#simulation").selectOption("done");
+    await chooseReferenceOption(page.locator("#simulation"), "done");
     await draft.press("Enter");
     assert.equal(await draft.inputValue(), "");
     assert.match(await status.innerText(), /Delivered/u);
@@ -306,7 +309,7 @@ async function exerciseComposer(page) {
     assert.equal((await alert.textContent())?.trim(), "");
   }
   for (const label of ["Failed", "Stopped", "Passed", "Skipped"]) {
-    await page.locator("#outcome").selectOption({ label });
+    await chooseReferenceOption(page.locator("#outcome"), label);
     assert.equal(
       await page.locator("#review-result").innerText(),
       await page.locator("#verdict").innerText(),
@@ -355,11 +358,11 @@ async function exerciseControls(page) {
   await page.locator("#sample-save").click();
   assert.match(await page.locator("#field-note").innerText(), /created/u);
   for (const label of ["Table", "List"]) {
-    await page.locator("#view").selectOption({ label });
+    await chooseReferenceOption(page.locator("#view"), label);
     await page.locator("#filter").fill("no matches");
-    await page.locator("#refresh").selectOption({ label: "Loading" });
+    await chooseReferenceOption(page.locator("#refresh"), "Loading");
     assert.match(await page.locator("#result").innerText(), /Refreshing. No matches. Clear/u);
-    await page.locator("#refresh").selectOption({ label: "Failed" });
+    await chooseReferenceOption(page.locator("#refresh"), "Failed");
     assert.equal(await page.locator("#items").isVisible(), false);
     assert.match(await page.locator("#result").innerText(), /Refresh failed. No matches. Clear/u);
     await page.locator("#retry").click();
@@ -367,12 +370,12 @@ async function exerciseControls(page) {
     assert.match(await page.locator("#result").innerText(), /^No matches/u);
     await page.locator("#clear").click();
   }
-  await page.locator("#view").selectOption({ label: "List" });
+  await chooseReferenceOption(page.locator("#view"), "List");
   assert.equal(await page.locator("#items li:visible").count(), 2);
-  await page.locator("#refresh").selectOption({ label: "Failed" });
+  await chooseReferenceOption(page.locator("#refresh"), "Failed");
   await page.locator("#retry").click();
   assert.equal(await page.locator("#result").innerText(), "2 Pods");
-  await page.locator("#view").selectOption({ label: "Table" });
+  await chooseReferenceOption(page.locator("#view"), "Table");
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -386,6 +389,14 @@ async function narrowComposer(page) {
     assert.equal(await page.locator("#models button[aria-pressed=true]:focus").innerText(), name);
     await page.keyboard.press("Escape");
     assert.ok(await chip.evaluate((el) => el.matches(":focus")));
+    await page.mouse.move(0, 0);
+    const tooltip = page.getByRole("tooltip");
+    if (await tooltip.isVisible()) await page.keyboard.press("Escape");
+    assert.ok(await tooltip.isHidden());
+    await chip.hover();
+    assert.equal(await tooltip.innerText(), name);
+    await page.keyboard.press("Escape");
+    assert.ok(await tooltip.isHidden());
   }
   const layouts = await page.locator(".c-composer").evaluateAll((forms) =>
     forms.map((form) => {
@@ -396,7 +407,7 @@ async function narrowComposer(page) {
       const picker = model.getBoundingClientRect();
       const action = button.getBoundingClientRect();
       return {
-        label: model.title,
+        label: model.dataset.referenceTip,
         width: picker.width,
         action: action.width,
         wrapped: action.top >= picker.bottom,
@@ -462,8 +473,9 @@ async function exerciseGauges(page) {
     const button = gauge.locator("button");
     const detail = gauge.getByRole("tooltip", { includeHidden: true });
     assert.equal(await detail.isVisible(), false);
-    await gauge.locator("..").locator("button").first().focus();
+    await button.focus();
     await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
     assert.equal(await detail.isVisible(), true);
     await page.keyboard.press("Escape");
     assert.equal(await detail.isVisible(), false);
@@ -490,13 +502,16 @@ async function gaugeHover(page) {
   const tip = page.locator("#sp-t1");
   await button.scrollIntoViewIfNeeded();
   const bounds = await button.boundingBox();
-  assert.ok(bounds);
-  await page.mouse.move(bounds.x + 180, bounds.y + 15);
+  const stage = await page.locator(".sp-stage").first().boundingBox();
+  assert.ok(bounds && stage);
+  const blank = stage.x + stage.width - 4;
+  assert.ok(blank > bounds.x + bounds.width && blank < 320);
+  await page.mouse.move(blank, bounds.y + bounds.height / 2);
   assert.equal(await tip.isVisible(), false);
   await button.hover();
   await tip.hover();
   assert.equal(await tip.isVisible(), true);
-  await page.mouse.move(bounds.x + 180, bounds.y + 15);
+  await page.mouse.move(blank, bounds.y + bounds.height / 2);
   assert.equal(await tip.isVisible(), false);
 }
 
@@ -547,13 +562,13 @@ async function gaugeBounds(page) {
     const speed = page.locator("#speed");
     assert.equal(
       await speed
-        .getByRole("button", { name: lang === "en" ? "Attach" : "Anhängen", exact: true })
+        .getByRole("img", { name: lang === "en" ? "Attach" : "Anhängen", exact: true })
         .count(),
       4,
     );
     assert.equal(
       await speed
-        .getByRole("button", { name: lang === "en" ? "Send" : "Senden", exact: true })
+        .getByRole("img", { name: lang === "en" ? "Send" : "Senden", exact: true })
         .count(),
       4,
     );
@@ -565,10 +580,18 @@ async function gaugeBounds(page) {
         .count(),
       3,
     );
-    for (const width of [320, 900, 901, 980, 1280]) {
+    for (const width of [320, 390, 900, 901, 980, 1280]) {
       await gaugeEdges(page, width);
       await page.setViewportSize({ width, height: 900 });
       for (const face of await page.locator(".c-speed-face").all()) {
+        const besideModel = await face.evaluate((node) => {
+          const chip = node.closest(".sp-comp")?.querySelector(".cmpModelChip");
+          if (!chip) return false;
+          const model = chip.getBoundingClientRect();
+          const dial = node.getBoundingClientRect();
+          return dial.left >= model.right && dial.top < model.bottom && dial.bottom > model.top;
+        });
+        assert.ok(besideModel, "Gauge beside the model chip in " + lang + " at " + width);
         await face.focus();
         await page.keyboard.press("Tab");
         await page.keyboard.press("Shift+Tab");
@@ -728,25 +751,24 @@ async function exerciseSurfaces(page) {
     nodes.forEach((node) => node.parentElement?.setAttribute("open", "")),
   );
   for (const state of ["empty", "loading", "failed", "unavailable", "ready"]) {
-    const results = await tiles.evaluateAll(
-      (nodes, value) =>
-        nodes.map((node) => {
-          const picker = node.querySelector("select");
-          if (!picker) throw new Error("Missing state picker");
-          picker.value = value;
-          picker.dispatchEvent(new window.Event("change"));
-          const spoken = Array.from(node.querySelectorAll("output, [role=alert]")).filter((part) =>
-            part.textContent.trim(),
-          );
-          return [
-            picker.value,
-            node.querySelector("[data-result]")?.getAttribute("aria-busy"),
-            spoken.length,
-            spoken[0]?.tagName,
-            spoken[0]?.textContent.trim(),
-          ];
-        }),
-      state,
+    for (const tile of await tiles.all()) {
+      await chooseReferenceOption(tile.locator("keiko-select"), state);
+    }
+    const results = await tiles.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const picker = node.querySelector("keiko-select");
+        if (!(picker instanceof window.ReferenceSelect)) throw new Error("Missing state picker");
+        const spoken = Array.from(node.querySelectorAll("output, [role=alert]")).filter((part) =>
+          part.textContent.trim(),
+        );
+        return [
+          picker.value,
+          node.querySelector("[data-result]")?.getAttribute("aria-busy"),
+          spoken.length,
+          spoken[0]?.tagName,
+          spoken[0]?.textContent.trim(),
+        ];
+      }),
     );
     for (const result of results) {
       assert.deepEqual(result.slice(0, 4), [
@@ -764,13 +786,15 @@ async function exerciseSurfaces(page) {
     );
     await recoveryContent(page, state);
   }
-  const first = tiles.first().locator("select");
-  await first.focus();
-  await first.press("e");
-  assert.equal(await first.inputValue(), "empty");
+  const first = tiles.first().locator("keiko-select");
+  await first.getByRole("button").press("e");
+  await first.getByRole("listbox").press("Enter");
+  const value = () =>
+    first.evaluate((node) => node instanceof window.ReferenceSelect && node.value);
+  assert.equal(await value(), "empty");
   assert.match(await tiles.first().getByRole("status").innerText(), /Choose a project/u);
-  await first.selectOption("ready");
-  assert.equal(await first.inputValue(), "ready");
+  await chooseReferenceOption(first, "ready");
+  assert.equal(await value(), "ready");
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -795,10 +819,28 @@ async function workbenchLevels(page) {
 /** @param {import("@playwright/test").Page} page */
 async function translatedStatus(page) {
   const status = page.locator("#mock-wb-error .st");
+  const heading = page.locator('#placement [data-copy="place.title"]');
   assert.equal((await status.textContent())?.trim(), "Failed");
-  await page.locator('[data-lang-set="de"]').click();
-  assert.equal((await status.textContent())?.trim(), "Fehlgeschlagen");
-  await page.locator('[data-lang-set="en"]').click();
+  for (const [section, language, failure, update] of [
+    ["in-product", "de", "Fehlgeschlagen", "Update verfügbar"],
+    ["placement", "en", "Failed", "Update available"],
+    ["placement", "de", "Fehlgeschlagen", "Update verfügbar"],
+    ["in-product", "en", "Failed", "Update available"],
+  ]) {
+    await page.locator(`#${section} [data-lang-set="${language}"]`).click();
+    assert.equal((await status.textContent())?.trim(), failure);
+    assert.equal((await heading.textContent())?.trim(), update);
+    assert.deepEqual(
+      await page
+        .locator('[data-lang-set][aria-pressed="true"]')
+        .evaluateAll((buttons) =>
+          buttons.map((button) =>
+            button instanceof window.HTMLElement ? button.dataset.langSet : undefined,
+          ),
+        ),
+      [language, language],
+    );
+  }
 }
 /** @param {import("@playwright/test").Page} page */
 async function avatarFocus(page) {
@@ -1061,7 +1103,7 @@ async function exerciseAvatars(page) {
   assert.equal(await page.locator("main a[download], a[href$='.gif']").count(), 0);
   const links = page.locator("main [data-original]");
   const files = await links.evaluateAll((nodes) =>
-    nodes.map((link) => link.getAttribute("data-original")),
+    nodes.map((link) => (link instanceof window.HTMLElement ? link.dataset.original : undefined)),
   );
   assert.equal(files.length, 8);
   assert.equal(new Set(files).size, 8);
@@ -1136,16 +1178,16 @@ async function exercisePage(page, name) {
     const failed = await page.evaluate(() => window.referenceContrastFailures);
     assert.deepEqual(failed, []);
     const filter = page.locator("#availability");
-    await filter.selectOption("reference");
+    await chooseReferenceOption(filter, "reference");
     assert.ok(await page.getByText("--control-edge", { exact: true }).isVisible());
     assert.ok(await page.getByText("--space-1", { exact: true }).isHidden());
-    await filter.selectOption("component");
+    await chooseReferenceOption(filter, "component");
     assert.ok(await page.getByText("--speed-fill", { exact: true }).isVisible());
     assert.ok(await page.getByText("--workbench-column", { exact: true }).isVisible());
-    await filter.selectOption("product");
+    await chooseReferenceOption(filter, "product");
     assert.ok(await page.getByText("--control-edge", { exact: true }).isHidden());
     assert.ok(await page.getByText("--space-1", { exact: true }).isVisible());
-    await filter.selectOption("all");
+    await chooseReferenceOption(filter, "all");
   }
   if (name === "inputs") {
     await exerciseSchedule(page);
@@ -1383,11 +1425,13 @@ async function gitPatchWithExplanation(page, touch) {
     assert.ok(firstPage.visible, "The whole scroll viewport fits on screen");
     if (!touch) {
       await patch.evaluate((el) => {
-        el.removeAttribute("data-page-read");
+        if (!(el instanceof window.HTMLElement)) throw new Error("Expected a diff reading region");
+        const { dataset } = el;
+        delete dataset.pageRead;
         function settled() {
           if (el.scrollTop === 0) return;
           el.removeEventListener("scrollend", settled);
-          el.setAttribute("data-page-read", "true");
+          dataset.pageRead = "true";
         }
         el.addEventListener("scrollend", settled);
       });
@@ -1801,7 +1845,11 @@ test("avatar downloads and previews only use the published artwork catalogue", a
   const links = page.locator("a[download]");
   const expected = await page
     .locator("code[data-original]")
-    .evaluateAll((files) => files.slice(1, -1).map((file) => file.getAttribute("data-original")));
+    .evaluateAll((files) =>
+      files
+        .slice(1, -1)
+        .map((file) => (file instanceof window.HTMLElement ? file.dataset.original : undefined)),
+    );
   assert.equal(expected.length, 6);
   assert.deepEqual(
     await links.evaluateAll((items) => items.map((item) => item.getAttribute("href"))),
@@ -1846,6 +1894,7 @@ test("Markdown keeps keyboard focus separate from the selected view", async (t) 
   const page = await visit(browser, "editor-markdown", "dark", true);
   await page.setViewportSize({ width: 320, height: 800 });
   const switcher = page.getByRole("group", { name: "Markdown view" });
+  assert.ok(await switcher.evaluate((node) => node instanceof window.HTMLFieldSetElement));
   const code = switcher.getByRole("button", { name: "Code" });
   for (const forcedColors of /** @type {const} */ (["none", "active"])) {
     await page.emulateMedia({ forcedColors });

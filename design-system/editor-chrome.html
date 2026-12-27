@@ -9,10 +9,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -24,6 +22,8 @@
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="keiko-editor-views.css" />
     <link rel="stylesheet" href="file-types.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -550,7 +550,7 @@
                 class="ev-dismiss"
                 type="button"
                 aria-label="Dismiss"
-                title="Dismiss"
+                data-reference-tip=""
               >
                 <span
                   class="ico"
@@ -572,7 +572,7 @@
                 class="ev-dismiss"
                 type="button"
                 aria-label="Dismiss"
-                title="Dismiss"
+                data-reference-tip=""
               >
                 <span
                   class="ico"
@@ -618,7 +618,7 @@
                 class="ev-dismiss"
                 type="button"
                 aria-label="Ausblenden"
-                title="Ausblenden"
+                data-reference-tip=""
               >
                 <span
                   class="ico"
@@ -880,5 +880,18 @@
     </main>
 
     <script src="theme-control.js"></script>
+    <script>
+      for (const button of document.querySelectorAll(".ev-dismiss")) {
+        button.addEventListener("click", () => {
+          const message = button.closest(".di");
+          const bar = button.closest(".ev-status");
+          if (!message || !bar) return;
+          message.hidden = true;
+          bar.tabIndex = -1;
+          bar.focus({ preventScroll: true });
+        });
+      }
+    </script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

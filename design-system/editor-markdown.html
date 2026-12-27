@@ -9,10 +9,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -33,6 +31,10 @@
         border: 1px solid var(--line-soft);
         border-radius: 8px;
         padding: var(--space-3);
+      }
+      fieldset.vsw {
+        margin: 0;
+        min-inline-size: 0;
       }
       .vsw button {
         position: relative;
@@ -262,6 +264,7 @@
         border-color: var(--accent);
       }
     </style>
+    <link rel="stylesheet" href="reference-tooltip.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -291,14 +294,14 @@
           <div class="ev-tabs">
             <div class="ev-tab on"><span data-file="review.md" data-size="16"></span>review.md</div>
             <span class="grow"></span>
-            <span style="display: flex; align-items: center; padding: 0 10px">
-              <span class="vsw" role="group" aria-label="Markdown view">
+            <div style="display: flex; align-items: center; padding: 0 10px">
+              <fieldset class="vsw" aria-label="Markdown view">
                 <button
                   type="button"
                   data-view="code"
                   aria-pressed="false"
                   aria-label="Code"
-                  title="Code"
+                  data-reference-tip=""
                 >
                   <span class="ico" data-licon="code" data-size="16"></span>
                 </button>
@@ -307,7 +310,7 @@
                   data-view="split"
                   aria-pressed="true"
                   aria-label="Split"
-                  title="Split"
+                  data-reference-tip=""
                 >
                   <span class="ico" data-licon="split" data-size="16"></span>
                 </button>
@@ -316,12 +319,12 @@
                   data-view="preview"
                   aria-pressed="false"
                   aria-label="Preview"
-                  title="Preview"
+                  data-reference-tip=""
                 >
                   <span class="ico" data-licon="eye" data-size="16"></span>
                 </button>
-              </span>
-            </span>
+              </fieldset>
+            </div>
           </div>
           <div class="mdbody">
             <div class="ev-code mdcode" style="padding: 12px 0">
@@ -774,5 +777,6 @@
       })();
     </script>
     <script src="theme-control.js"></script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

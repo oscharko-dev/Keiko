@@ -120,6 +120,8 @@ export interface InstallInventoryEntry {
   // What the install is, for people, including its PATH role (install-inventory-text.ts).
   readonly label: string;
   readonly version: string | undefined;
+  // A different, readable version at the running entry's own install location.
+  readonly installedVersion?: string;
   // Absolute location. Only the terminal shows it, with the home folder shortened to `~`.
   readonly location: string | undefined;
   readonly status: InstallInventoryStatus;
@@ -232,8 +234,10 @@ function mergeCandidates(
 }
 
 interface MergedCandidate {
-  readonly candidate: InstallCandidate;
-  readonly sources: readonly InstallInventoryKind[];
+  candidate: InstallCandidate;
+  readonly sources: InstallInventoryKind[];
+  readonly runningVersion: string | undefined;
+  installedVersion: string | undefined;
 }
 
 // One install found through several sources (the running entry that is also the PATH winner, a
@@ -241,15 +245,25 @@ interface MergedCandidate {
 export function mergeByIdentity(
   candidates: readonly InstallCandidate[],
 ): readonly MergedCandidate[] {
-  const merged: { candidate: InstallCandidate; sources: InstallInventoryKind[] }[] = [];
+  const merged: MergedCandidate[] = [];
   for (const candidate of candidates) {
     const existing =
       candidate.identity === undefined
         ? undefined
         : merged.find((item) => item.candidate.identity === candidate.identity);
     if (existing === undefined) {
-      merged.push({ candidate, sources: [candidate.kind] });
+      merged.push({
+        candidate,
+        sources: [candidate.kind],
+        runningVersion:
+          candidate.kind === "running-entry" ? comparableVersion(candidate) : undefined,
+        installedVersion: undefined,
+      });
       continue;
+    }
+    if (existing.runningVersion !== undefined && candidate.kind !== "running-entry") {
+      // The producers run in order, so the latest usable disk read takes precedence.
+      existing.installedVersion = comparableVersion(candidate) ?? existing.installedVersion;
     }
     existing.candidate = mergeCandidates(existing.candidate, existing.sources, candidate);
   }
@@ -275,11 +289,13 @@ function newer(current: string | undefined, version: string): string {
 }
 
 // A damaged or mismatched install never makes a healthy one stale.
-export function newestComparableVersions(candidates: readonly InstallCandidate[]): NewestVersions {
+export function newestComparableVersions(
+  candidates: readonly InstallCandidate[],
+  installedVersions: readonly (string | undefined)[] = [],
+): NewestVersions {
   let newest: string | undefined;
   let newestRelease: string | undefined;
-  for (const candidate of candidates) {
-    const version = comparableVersion(candidate);
+  for (const version of [...candidates.map(comparableVersion), ...installedVersions]) {
     if (version === undefined) continue;
     newest = newer(newest, version);
     if (isStableProductVersion(version)) newestRelease = newer(newestRelease, version);
@@ -317,11 +333,20 @@ export function entryFor(
   candidate: InstallCandidate,
   newest: NewestVersions,
   sources: readonly InstallInventoryKind[] = [candidate.kind],
+  installedVersion?: string,
 ): InstallInventoryEntry {
   const reason = reasonFor(candidate, newest);
   const advice = adviceKind(candidate.kind, sources);
   const reference =
     candidate.version === undefined ? undefined : referenceVersionFor(candidate.version, newest);
+  const repairAdvice = candidate.repairUsesProfileState
+    ? profileRegistrationRecommendation(reason)
+    : undefined;
+  const runningVersion = comparableVersion(candidate);
+  const newerAtThisLocation =
+    installedVersion !== undefined &&
+    runningVersion !== undefined &&
+    compareProductVersions(installedVersion, runningVersion) > 0;
   return {
     kind: candidate.kind,
     sources,
@@ -332,12 +357,13 @@ export function entryFor(
       candidate.pathWinnerUncertain,
     ),
     version: candidate.version,
+    ...(installedVersion === undefined ? {} : { installedVersion }),
     location: candidate.location,
     status: INSTALL_INVENTORY_REASON_STATUS[reason],
     reason,
-    recommendation:
-      (candidate.repairUsesProfileState ? profileRegistrationRecommendation(reason) : undefined) ??
-      installRecommendation(advice, reason, candidate.installedAs, reference),
+    recommendation: newerAtThisLocation
+      ? "Restart Keiko from this location to use the installed version."
+      : (repairAdvice ?? installRecommendation(advice, reason, candidate.installedAs, reference)),
     pathRole: candidate.pathRole,
   };
 }
@@ -346,9 +372,20 @@ export function inventoryFrom(
   results: readonly InstallSourceResult[],
   readFailures: readonly InstallReadFailure[] = [],
 ): InstallInventory {
-  const merged = mergeByIdentity(results.flatMap((result) => result.candidates));
-  const newest = newestComparableVersions(merged.map((item) => item.candidate));
-  const entries = merged.map(({ candidate, sources }) => entryFor(candidate, newest, sources));
+  const merged = mergeByIdentity(results.flatMap((result) => result.candidates)).map((item) => ({
+    ...item,
+    installedVersion:
+      item.candidate.finding === undefined && item.installedVersion !== item.runningVersion
+        ? item.installedVersion
+        : undefined,
+  }));
+  const newest = newestComparableVersions(
+    merged.map(({ candidate }) => candidate),
+    merged.map(({ installedVersion }) => installedVersion),
+  );
+  const entries = merged.map(({ candidate, sources, installedVersion }) =>
+    entryFor(candidate, newest, sources, installedVersion),
+  );
   return {
     schemaVersion: INSTALL_INVENTORY_SCHEMA_VERSION,
     newestVersion: newest.newest,

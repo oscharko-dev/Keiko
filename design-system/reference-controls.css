@@ -1,0 +1,296 @@
+/* Reference-only extensions to the pinned input family. */
+.ds :is(.c-check, .c-radio) {
+  position: relative;
+  min-block-size: var(--target-floor);
+  min-inline-size: var(--target-floor);
+  gap: var(--space-4);
+}
+
+.ds :is(.c-check, .c-radio) > input {
+  inset-block-start: 50%;
+  inset-inline-start: 0;
+  transform: translateY(-50%);
+  margin: 0;
+  inline-size: var(--target-floor);
+  block-size: var(--target-floor);
+  cursor: inherit;
+}
+
+.ds :is(.c-check > .bx, .c-radio > .rb) {
+  pointer-events: none;
+}
+
+.ds :is(.c-check, .c-radio):has(input:disabled) {
+  cursor: default;
+}
+
+.ds .c-check:has(input:focus-visible) > .bx,
+.ds .c-radio:has(input:focus-visible) > .rb {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  box-shadow: none;
+}
+
+@media (pointer: coarse) {
+  .ds :is(.c-check, .c-radio) {
+    min-block-size: var(--target-touch);
+  }
+}
+
+.ds .c-disclosure {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  list-style: none;
+  cursor: pointer;
+}
+
+.c-disclosure::-webkit-details-marker {
+  display: none;
+}
+
+/* Lift chevronR, with the same geometry as lift-glyphs.js. */
+.c-disclosure::before {
+  content: "";
+  flex: 0 0 var(--icon-inline);
+  inline-size: var(--icon-inline);
+  block-size: var(--icon-inline);
+  align-self: center;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6 l6 6 -6 6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  forced-color-adjust: none;
+}
+
+details[open] > .c-disclosure::before {
+  transform: rotate(90deg);
+}
+
+.ds .c-reference-progress {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  color: var(--progress-ink);
+  background: var(--progress-track);
+}
+
+.c-reference-progress::-webkit-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--progress-track);
+}
+
+.c-reference-progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.c-reference-progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+@media (forced-colors: active) {
+  .ds .c-reference-progress {
+    color: Highlight;
+    background: Canvas;
+    outline: var(--stroke) solid CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .c-reference-progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  .ds .c-check input:checked + .bx,
+  .ds .c-check input:indeterminate + .bx {
+    border-color: Highlight;
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .ds .c-check input:indeterminate + .bx::after {
+    background: HighlightText;
+  }
+
+  .ds .c-radio input:checked + .rb {
+    border-color: Highlight;
+  }
+
+  .ds .c-radio input:checked + .rb::after {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+.ds .c-slider input[type="range"] {
+  --reference-slider-fill: 0%;
+  background: transparent;
+}
+
+.ds .c-slider input[type="range"]::-webkit-slider-runnable-track {
+  block-size: var(--space-2);
+  background: linear-gradient(
+    to right,
+    var(--slider-fill) var(--reference-slider-fill),
+    var(--slider-track) var(--reference-slider-fill)
+  );
+}
+
+@media (forced-colors: active) {
+  .ds .c-slider input[type="range"]::-webkit-slider-runnable-track {
+    background: linear-gradient(
+      to right,
+      Highlight var(--reference-slider-fill),
+      CanvasText var(--reference-slider-fill)
+    );
+    forced-color-adjust: none;
+  }
+}
+
+.ds .c-combo-input input:focus-visible,
+.ds .c-stepper input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.ds .c-combo-input:focus-within,
+.ds .c-stepper:focus-within {
+  box-shadow: none;
+}
+
+.ds .c-stepper:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+}
+
+@media (forced-colors: active) {
+  /* The pinned global focus rule is important. Draw that ring on the shell. */
+  .ds .c-stepper input:focus-visible {
+    outline: none !important;
+  }
+
+  .ds .c-stepper:has(input:focus-visible) {
+    outline-color: Highlight;
+  }
+}
+
+.ds .c-stepper {
+  justify-self: start;
+  align-self: start;
+  inline-size: fit-content;
+}
+
+.ds .c-stepper input[type="number"],
+.ds .c-datefield input[type="number"],
+.ds input.c-datefield[type="date"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.ds :is(.c-stepper, .c-datefield) input[type="number"]::-webkit-inner-spin-button,
+.ds :is(.c-stepper, .c-datefield) input[type="number"]::-webkit-outer-spin-button,
+.ds input.c-datefield::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.ds .c-reference-date {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.ds .c-reference-date input {
+  inline-size: max-content;
+  max-inline-size: 100%;
+}
+
+.c-calendar {
+  border: var(--stroke) solid var(--popover-border);
+  border-radius: var(--radius-surface);
+  color: var(--text-primary);
+  background: var(--popover-surface);
+  box-shadow: var(--popover-shadow);
+  padding: var(--space-5);
+  inline-size: min(100% - var(--space-7), var(--measure-dialog));
+  max-block-size: calc(100dvh - var(--space-7));
+}
+
+.c-calendar::backdrop {
+  background: var(--modal-backdrop);
+}
+
+.c-calendar h3 {
+  margin-block: 0 var(--space-4);
+}
+
+.c-calendar-navigation {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--space-3);
+}
+
+.c-calendar-navigation p {
+  grid-area: 1 / 1 / auto / -1;
+  margin: 0;
+  text-align: center;
+  font-weight: var(--weight-semibold);
+}
+
+.c-calendar-navigation .c-btn {
+  justify-content: center;
+  white-space: normal;
+}
+
+.c-calendar-navigation button[aria-disabled="true"] {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+.c-calendar-grid {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: var(--space-1);
+  margin-block: var(--space-3);
+  text-align: center;
+}
+
+.c-calendar-grid td {
+  padding: 0;
+}
+
+.c-calendar-grid th {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.c-calendar-grid .c-btn {
+  inline-size: 100%;
+  padding: 0;
+  min-block-size: var(--control-height);
+  justify-content: center;
+}
+
+.c-calendar-grid .c-btn.c-calendar-chosen {
+  border-color: var(--focus-ring);
+  background: var(--control-selected);
+  font-weight: var(--weight-semibold);
+}
+
+.c-reference-radio-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset.c-datefield {
+  margin: 0;
+  min-inline-size: 0;
+}

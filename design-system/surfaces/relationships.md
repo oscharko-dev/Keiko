@@ -15,4 +15,6 @@ Canvas links need a non-spatial equivalent for edge creation, inspection, impact
 - [RelationshipImpactCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipImpactCard.tsx)
 - [RelationshipInspectorPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipInspectorPanel.tsx)
 - [RelationshipListPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipListPanel.tsx)
+- [RelationshipValues.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipValues.module.css)
+- [RelationshipsView.module.css](../../packages/keiko-ui/src/app/relationships/RelationshipsView.module.css)
 - [RelationshipsView.tsx](../../packages/keiko-ui/src/app/relationships/RelationshipsView.tsx)

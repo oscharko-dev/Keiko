@@ -9,10 +9,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -251,7 +249,8 @@
         color: var(--ed-syn-regexp);
       }
 
-      /* swatch tables */
+      /* swatch tables: six columns, so the narrow cell padding lets the table fit its card beside
+         the sidebar, also with a reader's expanded text spacing. */
       .swt {
         width: 100%;
         border-collapse: collapse;
@@ -263,11 +262,11 @@
         letter-spacing: 0.05em;
         text-transform: uppercase;
         color: var(--fg-faint);
-        padding: 0 12px 11px;
+        padding: 0 var(--space-2) 11px;
         border-bottom: 1px solid var(--line);
       }
       .swt td {
-        padding: 9px 12px;
+        padding: 9px var(--space-2);
         border-bottom: 1px solid var(--line-soft);
         vertical-align: middle;
         color: var(--fg-muted);

@@ -170,6 +170,14 @@ export interface ShimPackage {
   readonly installType: PackageInstallType;
 }
 
+type ShimResolution = ShimPackage | "foreign-link" | undefined;
+
+function hasWindowsNpmShim(folder: string, readFailureLog: InstallReadFailureLog): boolean {
+  const api = pathApiFor("win32");
+  const isFile = regularFileProbe(readFailureLog);
+  return WINDOWS_NPM_SHIM_NAMES.some((name) => isFile(api.join(folder, name)));
+}
+
 /**
  * How npm installed the package at `root`, `<owner>/node_modules/@oscharko-dev/keiko`. npm's own
  * sign of a global install wins: the shims beside `node_modules` on Windows, and on POSIX its command
@@ -185,9 +193,7 @@ export function packageInstallType(
   const owner = api.dirname(api.dirname(api.dirname(root)));
   const globalPrefix =
     platform === "win32"
-      ? WINDOWS_NPM_SHIM_NAMES.some((name) =>
-          regularFileProbe(readFailureLog)(api.join(owner, name)),
-        )
+      ? hasWindowsNpmShim(owner, readFailureLog)
       : folderName(owner, platform) === "lib" &&
         isNpmCommandLink(api.dirname(owner), platform, readFailureLog);
   if (globalPrefix) return "global";
@@ -195,14 +201,14 @@ export function packageInstallType(
 }
 
 /**
- * Where npm put the package a shim in `folder` starts and how, or `undefined` when the POSIX
- * `keiko` in it leads to no npm package. Only these fixed places are looked at.
+ * The npm package the shim starts, if known. A project link to a different program rules out both
+ * the project's package and the portable fallback. Only these fixed places are looked at.
  */
 export function packageForShimFolder(
   folder: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
-): ShimPackage | undefined {
+): ShimResolution {
   const api = pathApiFor(platform);
   try {
     // npm's relative command link is interpreted inside the real directory. Ordinary paths
@@ -214,12 +220,9 @@ export function packageForShimFolder(
     readFailureLog.record("real-path", error, folder);
     return undefined;
   }
+  if (platform === "win32") return windowsShimPackage(folder, readFailureLog);
   if (isNodeModulesBin(folder, platform))
     return projectShimPackage(folder, platform, readFailureLog);
-  if (platform === "win32") {
-    const root = api.join(folder, "node_modules", "@oscharko-dev", "keiko");
-    return { root, installType: packageInstallType(root, platform, readFailureLog) };
-  }
   // npm's own command link, also one a half-installed package left dangling, names its prefix.
   const prefix = api.dirname(folder);
   if (
@@ -230,50 +233,89 @@ export function packageForShimFolder(
     return { root, installType: "global" };
   }
   // Any other link counts only when it leads into an npm package, installed however npm did it.
-  const linked = linkedPackageRoot(folder, platform, readFailureLog);
+  const command = api.join(folder, "keiko");
+  const linked = packageRootOfCliEntry(realPathOrSelf(command, readFailureLog), platform);
   return linked === undefined ? undefined : npmPackage(linked, platform, readFailureLog);
 }
 
-/** The package behind a project's `node_modules/.bin`. */
+function windowsShimPackage(
+  folder: string,
+  readFailureLog: InstallReadFailureLog,
+): ShimPackage | undefined {
+  const api = pathApiFor("win32");
+  // An executable without npm's command shims is not evidence that the adjacent package runs.
+  if (
+    regularFileProbe(readFailureLog)(api.join(folder, "keiko.exe")) &&
+    !hasWindowsNpmShim(folder, readFailureLog)
+  ) {
+    return undefined;
+  }
+  const modules = isNodeModulesBin(folder, "win32")
+    ? api.dirname(folder)
+    : api.join(folder, "node_modules");
+  const root = api.join(modules, "@oscharko-dev", "keiko");
+  return { root, installType: packageInstallType(root, "win32", readFailureLog) };
+}
+
+/** The package behind a POSIX project's `node_modules/.bin`. */
 function projectShimPackage(
   folder: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
-): ShimPackage | undefined {
+): ShimResolution {
   const api = pathApiFor(platform);
   const root = api.join(api.dirname(folder), "@oscharko-dev", "keiko");
-  const elsewhere = commandLinkElsewhere(folder, root, platform, readFailureLog);
-  if (elsewhere !== undefined) return npmPackage(elsewhere, platform, readFailureLog);
+  const commandRoot = projectCommandRoot(folder, root, platform, readFailureLog);
+  if (commandRoot === undefined) return "foreign-link";
+  if (commandRoot !== root)
+    return npmPackage(commandRoot, platform, readFailureLog) ?? "foreign-link";
   return { root, installType: packageInstallType(root, platform, readFailureLog) };
 }
 
-/** The npm package the `keiko` in `folder` leads into, if it leads into one. */
-function linkedPackageRoot(
-  folder: string,
-  platform: NodeJS.Platform,
-  readFailureLog: InstallReadFailureLog,
-): string | undefined {
-  const command = pathApiFor(platform).join(folder, "keiko");
-  return packageRootOfCliEntry(realPathOrSelf(command, readFailureLog), platform);
-}
-
-/**
- * A POSIX command link in a project's `.bin` that was pointed at another package than the project's
- * own: the shell starts that one. A Windows shim is a script, so there is no link to follow.
- */
-function commandLinkElsewhere(
+/** A regular shim uses the project package. A POSIX link names the command the shell starts. */
+function projectCommandRoot(
   folder: string,
   projectRoot: string,
   platform: NodeJS.Platform,
   readFailureLog: InstallReadFailureLog,
 ): string | undefined {
-  if (platform === "win32") return undefined;
-  const linked = linkedPackageRoot(folder, platform, readFailureLog);
+  const api = pathApiFor(platform);
+  const command = api.join(folder, "keiko");
+  let realCommand: string;
+  try {
+    if (lstatSync(command, { throwIfNoEntry: false })?.isSymbolicLink() !== true)
+      return projectRoot;
+    realCommand = realpathSync.native(command);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      readFailureLog.record("real-path", error, command);
+      return undefined;
+    }
+    // Guided repair also recognises an incomplete project package with its original dangling link.
+    const namesProject = recordingProbe(readFailureLog, (file) => {
+      const target = readlinkSync(file);
+      const spelling = api.isAbsolute(target) ? target : `${folder}${api.sep}${target}`;
+      const root = packageRootOfCliEntry(spelling, platform);
+      return root !== undefined && samePackageRoot(root, projectRoot, readFailureLog);
+    })(command);
+    return namesProject ? projectRoot : undefined;
+  }
+  const linked = packageRootOfCliEntry(realCommand, platform);
   if (linked === undefined) return undefined;
-  // A linked checkout or an alias above the project names the same package in another spelling.
-  return realPathOrSelf(linked, readFailureLog) === realPathOrSelf(projectRoot, readFailureLog)
-    ? undefined
-    : linked;
+  // Keep the project spelling when npm links that package to a checkout.
+  return samePackageRoot(linked, projectRoot, readFailureLog) ? projectRoot : linked;
+}
+
+function samePackageRoot(
+  left: string,
+  right: string,
+  readFailureLog: InstallReadFailureLog,
+): boolean {
+  return (
+    realPathOrSelf(left, readFailureLog, realpathSync.native) ===
+    realPathOrSelf(right, readFailureLog, realpathSync.native)
+  );
 }
 
 /** The package at `root` when npm put it in some `node_modules/@oscharko-dev`, with its install type. */
@@ -311,10 +353,13 @@ function shimCandidate(
 ): InstallCandidate {
   const found = packageForShimFolder(folder, context.platform, context.readFailureLog);
   const probe =
-    found === undefined ? undefined : probeInventoryPath(found.root, context.readFailureLog);
-  if (found === undefined || probe?.kind === "absent") {
+    typeof found === "object" ? probeInventoryPath(found.root, context.readFailureLog) : undefined;
+  if (typeof found !== "object" || probe?.kind === "absent") {
     // A portable root on PATH starts its own launcher, `Keiko.exe` on Windows.
-    const portable = portableRootCandidate(folder, context, { kind: "path-shim", pathRole });
+    const portable =
+      found === "foreign-link"
+        ? undefined
+        : portableRootCandidate(folder, context, { kind: "path-shim", pathRole });
     if (portable !== undefined) return portable;
     return {
       kind: "path-shim",

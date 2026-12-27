@@ -522,6 +522,88 @@ describe("inventory status rules", () => {
 });
 
 describe("project and running entry", () => {
+  it("shows a newer installed version at the running entry and tells the operator to restart", () => {
+    const cwd = makeRoot();
+    writeCheckout(cwd, "1.8.0");
+    const ctx = context(cwd, { argv: [process.execPath, join(cwd, "dist", "cli", "index.js")] });
+    const inventory = collect(ctx);
+
+    expect(inventory.newestVersion).toBe("1.8.0");
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({
+        kind: "running-entry",
+        sources: ["running-entry", "project-build"],
+        version: "1.7.2",
+        installedVersion: "1.8.0",
+        status: "stale",
+        recommendation: "Restart Keiko from this location to use the installed version.",
+      }),
+    ]);
+    expect(renderInstallInventory(inventory, ctx)).toContain("installed version: 1.8.0");
+  });
+
+  it("reports a newer prerelease on disk while comparing the running release to stable releases", () => {
+    const cwd = makeRoot();
+    writeCheckout(cwd, "1.8.0-rc.1");
+    const ctx = context(cwd, { argv: [process.execPath, join(cwd, "dist", "cli", "index.js")] });
+    const inventory = collect(ctx);
+    expect(inventory.newestVersion).toBe("1.8.0-rc.1");
+    expect(inventory.newestReleaseVersion).toBe("1.7.2");
+    expect(inventory.entries[0]).toMatchObject({
+      installedVersion: "1.8.0-rc.1",
+      status: "current",
+      recommendation: "Restart Keiko from this location to use the installed version.",
+    });
+  });
+
+  it("keeps the most recent readable disk version when the same files change during collection", () => {
+    const identity = "same";
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", version: "1.7.2", identity }),
+          candidate({ kind: "project-package", version: "1.7.2", identity }),
+          candidate({ version: "1.8.0", identity, pathRole: "winner" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries).toEqual([
+      expect.objectContaining({ version: "1.7.2", installedVersion: "1.8.0", pathRole: "winner" }),
+    ]);
+  });
+
+  it("directs a restart to the running install when that install is shadowed on PATH", () => {
+    const identity = "same";
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          candidate({ kind: "running-entry", version: "1.7.2", identity }),
+          candidate({ version: "1.8.1", identity: "other", pathRole: "winner" }),
+          candidate({ version: "1.8.0", identity, pathRole: "shadowed" }),
+        ],
+        skipped: [],
+      },
+    ]);
+    expect(inventory.entries[0]).toMatchObject({
+      pathRole: "shadowed",
+      installedVersion: "1.8.0",
+      recommendation: "Restart Keiko from this location to use the installed version.",
+    });
+  });
+
+  it("reports a rolled-back disk version without recommending a restart", () => {
+    const cwd = makeRoot();
+    writeCheckout(cwd, "1.7.1");
+    const ctx = context(cwd, { argv: [process.execPath, join(cwd, "dist", "cli", "index.js")] });
+    expect(collect(ctx).entries[0]).toMatchObject({
+      version: "1.7.2",
+      installedVersion: "1.7.1",
+      status: "current",
+      recommendation: undefined,
+    });
+  });
+
   it("finds a built checkout and merges the running entry into it", () => {
     const cwd = makeRoot();
     writeCheckout(cwd, "1.7.2");
@@ -536,6 +618,7 @@ describe("project and running entry", () => {
         status: "current",
       }),
     ]);
+    expect(inventory.entries[0]?.installedVersion).toBeUndefined();
   });
 
   it("finds a project package and calls an older running global install stale", () => {

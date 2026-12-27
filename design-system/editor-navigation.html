@@ -9,10 +9,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -39,6 +37,7 @@
         justify-content: flex-start;
       }
     </style>
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -70,7 +69,7 @@
             next move.
           </p>
         </div>
-        <div class="ev-stage">
+        <figure class="ev-stage">
           <div class="ev-overlay">
             <div class="ev-otabs">
               <div class="ev-otab on">All</div>
@@ -137,7 +136,10 @@
               ><span style="margin-left: auto"><span class="ev-kbd">⌥↵</span> open in split</span>
             </div>
           </div>
-        </div>
+          <figcaption class="muted-cap">
+            Snapshot of omni-search results across all scopes.
+          </figcaption>
+        </figure>
         <p class="muted-cap" style="margin-top: 14px">
           Selected result carries the accent wash (<code>--accent-dim</code>) and the match
           substring is accent-coloured, never bolded into noise. Group labels are monospace

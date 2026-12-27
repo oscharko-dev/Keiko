@@ -14,6 +14,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import {
   entryFor,
+  inventoryFrom,
   INSTALL_INVENTORY_REASONS,
   INSTALL_INVENTORY_SKIP_REASONS,
   type InstallInventory,
@@ -119,6 +120,7 @@ describe("install inventory activity log proof", () => {
       correlationId,
       entryCount: 3,
       runningEntryCount: 1,
+      runningVersionDiffers: false,
       runningPathRole: "winner",
       pathShimCount: 1,
       launcherRecordCount: 1,
@@ -153,6 +155,39 @@ describe("install inventory activity log proof", () => {
     expect(doctorInventoryActivityLogEvent(alternates, correlationId).extra).toMatchObject({
       runningPathRole: "shadowed",
     });
+  });
+
+  it("records the on-disk version difference without logging either version", () => {
+    const identity = "fixture-install";
+    const inventory = inventoryFrom([
+      {
+        candidates: [
+          {
+            kind: "running-entry",
+            version: "6.7.8",
+            location: undefined,
+            identity,
+            finding: undefined,
+          },
+          {
+            kind: "path-shim",
+            version: "6.7.9",
+            location: undefined,
+            identity,
+            finding: undefined,
+          },
+        ],
+        skipped: [],
+      },
+    ]);
+    const correlationId = "00000000-0000-4000-8000-000000000361";
+    const event = doctorInventoryActivityLogEvent(inventory, correlationId);
+    expect(event).toMatchObject({
+      op: "cli.doctor.inventory",
+      correlationId,
+      extra: { runningVersionDiffers: true, staleCount: 1, entryCount: 1 },
+    });
+    expect(JSON.stringify(event)).not.toMatch(/6\.7\.[89]/u);
   });
 
   it("keeps project build, portable registration, unsupported and ambiguous counts distinct", () => {

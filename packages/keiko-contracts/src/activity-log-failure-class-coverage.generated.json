@@ -7242,6 +7242,12 @@
               "required": true
             },
             {
+              "name": "runningVersionDiffers",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "shadowedCount",
               "type": "integer",
               "dataClass": "count",
