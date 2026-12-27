@@ -80,7 +80,7 @@ function useHeldPlace(input: NewTaskPlaceInput): HeldPlace {
     async (api, next, awaited) => {
       // Recorded before the server answers: a reload in between must hold Start as well.
       const request = keep(next, awaited);
-      const bound = await api.provision(next.request);
+      const bound = await api.provision({ ...next.request, correlationId: next.correlationId });
       if (request !== latest.current) return;
       if (bound) {
         reportClientDiagnostic("[keiko] coding task held workspace bound", {

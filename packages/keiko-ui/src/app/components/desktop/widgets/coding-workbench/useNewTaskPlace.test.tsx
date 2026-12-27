@@ -182,6 +182,13 @@ describe("a new task whose worktree is not bound (N153)", () => {
     expect(report.mock.calls.map(([note]) => note)).not.toContain(
       "[keiko] coding task held workspace ended",
     );
+    // Every bind call carries the refusal's id, so its server lines join the client's.
+    const refusal = report.mock.calls.find(
+      ([note]) => note === "[keiko] coding task new workspace not ready",
+    )?.[1];
+    expect(
+      vi.mocked(api.provisionTaskWorkspace).mock.calls.map(([sent]) => sent.correlationId),
+    ).toEqual([refusal?.correlationId, refusal?.correlationId]);
     // The retry completes the worktree already made instead of leaving it behind for another one.
     const calls = vi.mocked(api.provisionTaskWorkspace).mock.calls;
     expect(calls).toHaveLength(2);
