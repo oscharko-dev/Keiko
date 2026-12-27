@@ -303,6 +303,27 @@ describe("extractDocument — progressive large-document path", () => {
       },
     );
 
+    it("ends the read, not the process, when the count cannot be written at abort", async () => {
+      await readUntilProcessEnds(crashing);
+      const controller = new AbortController();
+      const failing: ProgressiveExtractor = {
+        ...createProgressivePdfExtractor(),
+        // eslint-disable-next-line require-yield -- the read is aborted before its first window
+        async *extractWindows(): AsyncIterable<ProgressiveExtractionWindow> {
+          await Promise.resolve();
+          store._internal.db.exec(
+            "CREATE TRIGGER full BEFORE INSERT ON parser_diagnostics " +
+              "WHEN NEW.code = 'READ_STARTED' BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+          );
+          controller.abort();
+        },
+      };
+
+      await expect(readPdfInWindows(crashing, failing, controller.signal)).rejects.toThrow(
+        "disk full",
+      );
+    });
+
     it("counts a new document that ends the process before its first window", async () => {
       const readings: string[] = [];
       for (let run = 0; run <= LIMIT + 1; run += 1) {
