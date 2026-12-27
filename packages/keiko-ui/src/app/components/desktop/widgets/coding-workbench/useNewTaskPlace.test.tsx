@@ -211,6 +211,20 @@ describe("a new task whose worktree is not bound (N153)", () => {
     expect(saved?.cfg.pendingTaskPlace).toBe(windowCfg.newPlace);
   });
 
+  it("says a new task's worktree was bound when the first try succeeds", async () => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    const hook = renderSession();
+    await ready(hook);
+
+    await act(() => hook.result.current.session.newTask());
+
+    expect(hook.result.current.session.newPlace).toBeUndefined();
+    expect(report.mock.calls).toContainEqual([
+      "[keiko] coding task held workspace bound",
+      { correlationId: expect.any(String) },
+    ]);
+  });
+
   it("frees the start once the person keeps the previous worktree", async () => {
     const hook = renderSession();
     await ready(hook);
