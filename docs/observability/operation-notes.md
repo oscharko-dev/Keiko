@@ -1935,8 +1935,8 @@ and the next start asks without starting the supervisor again, until the Workben
 
 `project.launch-directory.seeded` records whether a start counted as opening its launch folder
 (`registered`) or left a known project as it was (`kept`). `unreadableFolderCount` counts stored
-project folders the system refused to resolve while the start looked for a known one; they are
-passed over, and no path is recorded.
+folders of projects without a workspace record that the system refused to resolve while the start
+looked for a known one; they are passed over, and no path is recorded.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
 The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
