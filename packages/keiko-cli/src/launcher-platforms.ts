@@ -80,6 +80,11 @@ export class LauncherError extends Error {
   }
 }
 
+/** Whether a path may stand as it is in a launcher's command line. */
+export function isExecPathSafe(path: string): boolean {
+  return EXEC_PATH_RE.test(path);
+}
+
 export function validateExecPath(path: string): string {
   if (path.length === 0) {
     throw new LauncherError(

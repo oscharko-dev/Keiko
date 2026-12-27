@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7802d60c08decad9b56f4114e57b28c7c4dac541695e4c3481fe6514c2a31d1e",
+    "catalogDigest": "cb119eeb290c4480bb2c7999b3ef31c46767785da899549f8717cb1982dcb312",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6242,6 +6242,45 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:21",
         "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:70"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "cli.launcher.entry-selected",
+        "category": "diagnostic",
+        "owner": "keiko-cli",
+        "emitter": "launcher-activity-log.emitLauncherEntryForm",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "entryForm": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["node-and-entry", "program-only", "entry-only-unsafe-node-path"]
+          },
+          "programArgumentCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["cli-launcher-entry-form"],
+        "proofIds": ["cli.launcher.entry-selected.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-cli/src/launcher-activity-log.ts:17",
+        "emitterSites": ["packages/keiko-cli/src/launcher-activity-log.ts:48"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -70258,6 +70297,27 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "cli-launcher-entry-form",
+        "requiredProductSurfaces": ["keiko-cli"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["cli.launcher.entry-selected"],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["cli.launcher.entry-selected"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["cli.launcher.entry-selected"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["cli.launcher.entry-selected"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "cli-uninstall",
         "requiredProductSurfaces": ["keiko-cli"],
         "requiredLifecycleOperations": {
@@ -82197,8 +82257,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 465,
-      "completeClassCount": 465,
+      "supportedClassCount": 466,
+      "completeClassCount": 466,
       "completeness": "complete",
       "classes": [
         {
@@ -89758,6 +89818,62 @@
                 "causeChain": false
               },
               "proofIds": ["cli.install-layout.normalized.before-support-snapshot"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "cli-launcher-entry-form",
+          "requirementContract": "cli-launcher-entry-form",
+          "productSurfaces": ["keiko-cli"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["cli.launcher.entry-selected"],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "cli.launcher.entry-selected",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["cli.launcher.entry-selected"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "cli.launcher.entry-selected",
+              "owner": "keiko-cli",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "entryForm",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "programArgumentCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["cli.launcher.entry-selected.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -150640,6 +150756,12 @@
       "package": "keiko-cli"
     },
     {
+      "op": "cli.launcher.entry-selected",
+      "category": "diagnostic",
+      "site": "packages/keiko-cli/src/launcher-activity-log.ts:20",
+      "package": "keiko-cli"
+    },
+    {
       "op": "cli.lifecycle.browser-handoff",
       "category": "diagnostic",
       "site": "packages/keiko-cli/src/lifecycle-browser-activity.ts:14",
@@ -159334,6 +159456,7 @@
     "cli.gateway-service.started",
     "cli.install-layout.normalized",
     "cli.launcher-secret.cleanup-failed",
+    "cli.launcher.entry-selected",
     "cli.lifecycle.browser-handoff",
     "cli.lifecycle.health",
     "cli.lifecycle.launch-order",

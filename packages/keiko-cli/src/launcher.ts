@@ -43,8 +43,10 @@ import { dirname, join } from "node:path";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { resolveWindowsPowerShellExecutable } from "@oscharko-dev/keiko-security";
 import type { CliIo } from "./runner.js";
+import { emitLauncherEntryForm, type LauncherEntryForm } from "./launcher-activity-log.js";
 import {
   LauncherError,
+  isExecPathSafe,
   launcherFor,
   validatePort,
   windowsLauncherNeedsPowerShell,
@@ -310,11 +312,22 @@ interface InstallPlan {
   readonly fileMode: number;
 }
 
-function launcherExecutable(exe: string): Pick<LauncherContentInput, "exe" | "cliEntry"> {
-  if (/\.[cm]?js$/iu.test(exe)) {
-    return { exe: process.execPath, cliEntry: exe };
+type LauncherExecutable = Pick<LauncherContentInput, "exe" | "cliEntry">;
+
+/**
+ * A script entry is run by this Node, so the launcher needs no `node` on the PATH it starts with. A
+ * Linux or macOS launcher writes paths unquoted, so where this Node's path cannot stand there the
+ * entry is named alone and finds `node` itself. Windows carries any path.
+ */
+function launcherExecutable(
+  exe: string,
+  platform: Platform,
+): { readonly form: LauncherEntryForm; readonly executable: LauncherExecutable } {
+  if (!/\.[cm]?js$/iu.test(exe)) return { form: "program-only", executable: { exe } };
+  if (platform !== "win32" && !isExecPathSafe(process.execPath)) {
+    return { form: "entry-only-unsafe-node-path", executable: { exe } };
   }
-  return { exe };
+  return { form: "node-and-entry", executable: { exe: process.execPath, cliEntry: exe } };
 }
 
 function buildInstallPlan(
@@ -433,12 +446,16 @@ function cmdInstall(
   const install = (): number => {
     const location = validateInstallLocation(deps, env, home);
     writeInstallLayoutOverrideEvidence(deps.inspectionSink, env);
-    const executable = launcherExecutable(deps.resolveExe(env));
+    const { form, executable } = launcherExecutable(deps.resolveExe(env), launcher.id);
     const plan = buildInstallPlan(launcher, home, args, executable, location, () =>
       deps.resolveWindowsPowerShell(env),
     );
     assertRealpathContained(plan.approvedDir, plan.targetPath);
-    if (!dryRun) return publishInstall(plan, io, records);
+    if (!dryRun) {
+      // A dry run writes no shortcut and therefore no line either.
+      emitLauncherEntryForm(records.securityLogSink, form, deps.correlationId);
+      return publishInstall(plan, io, records);
+    }
     requireLauncherRecords(io, records);
     io.out(describePlan(plan, args.explain));
     if (args.dryRun) io.out("(dry run — no file written.)\n");
@@ -719,6 +736,7 @@ interface ResolvedDeps {
 interface InstallContext extends ResolvedDeps {
   readonly securityLogSink?: SecurityLogSink | undefined;
   readonly inspectionSink?: SecurityLogSink | undefined;
+  readonly correlationId: string;
 }
 
 function defaultResolveWindowsPowerShell(env: EnvSource): string {
@@ -803,7 +821,12 @@ function dispatchLauncher(
       factory,
       correlationId,
     );
-    return dispatchInstall(args, io, env, { ...deps, securityLogSink, inspectionSink });
+    return dispatchInstall(args, io, env, {
+      ...deps,
+      securityLogSink,
+      inspectionSink,
+      correlationId,
+    });
   }
   writeInstallLayoutOverrideEvidenceWithFactory(factory, stateDir, env);
   const records = {

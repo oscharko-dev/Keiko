@@ -226,6 +226,8 @@ describe("runLauncherCli install — happy paths", () => {
     const originalArgv = [...process.argv];
     const pathValue = `${staleBinDir}:${process.env.PATH ?? ""}`;
 
+    const node = process.execPath;
+    Object.defineProperty(process, "execPath", { value: "/opt/node/bin/node", configurable: true });
     process.argv.splice(0, process.argv.length, originalArgv[0] ?? "node", currentEntry);
     try {
       await withEnvVar("KEIKO_CLI_BIN_PATH", undefined, async () => {
@@ -241,12 +243,61 @@ describe("runLauncherCli install — happy paths", () => {
       });
     } finally {
       process.argv.splice(0, process.argv.length, ...originalArgv);
+      Object.defineProperty(process, "execPath", { value: node, configurable: true });
     }
 
     const content = readFileSync(h.targetPath, "utf8");
     expect(content).toContain(
-      `Exec=${process.execPath} -- ${currentEntry} start --open --shortcut-location `,
+      `Exec=/opt/node/bin/node -- ${currentEntry} start --open --shortcut-location `,
     );
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "names the entry alone on %s when the Node path cannot stand in the launcher",
+    async (platform) => {
+      const entry = "/opt/keiko/dist/cli/index.js";
+      const events: SecurityLogEvent[] = [];
+      const h = makeHarness(platform, entry);
+      const c = makeIo();
+      const node = process.execPath;
+      Object.defineProperty(process, "execPath", {
+        value: "/Users/pat/My Tools/bin/node",
+        configurable: true,
+      });
+      try {
+        const deps = {
+          ...h.deps,
+          securityLogSinkFactory: () => ({
+            write: (event: SecurityLogEvent) => void events.push(event),
+          }),
+        };
+        expect(await runLauncherCli(["install"], c.io, {}, deps)).toBe(0);
+      } finally {
+        Object.defineProperty(process, "execPath", { value: node, configurable: true });
+      }
+      const content = readFileSync(h.targetPath, "utf8");
+      expect(content).toContain(`${entry} start --open --shortcut-location `);
+      expect(content).not.toContain("My Tools");
+      expect(events.filter((event) => event.op === "cli.launcher.entry-selected")).toMatchObject([
+        { extra: { entryForm: "entry-only-unsafe-node-path" } },
+      ]);
+    },
+  );
+
+  it.each(["--dry-run", "--explain"])("writes no log line for %s", async (flag) => {
+    const h = makeHarness();
+    const c = makeIo();
+    const events: SecurityLogEvent[] = [];
+    const deps = {
+      ...h.deps,
+      securityLogSinkFactory: () => ({
+        write: (event: SecurityLogEvent) => void events.push(event),
+      }),
+    };
+
+    await runLauncherCli(["install", flag, "--dry-run"], c.io, {}, deps);
+
+    expect(events.filter((event) => event.op === "cli.launcher.entry-selected")).toEqual([]);
   });
 
   it("install --port 3000 bakes the port into the Exec line", async () => {

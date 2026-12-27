@@ -67,6 +67,7 @@
     "keiko-cli/launch-failure-note",
     "keiko-cli/launch-order",
     "keiko-cli/launcher",
+    "keiko-cli/launcher-activity-log",
     "keiko-cli/launcher-location",
     "keiko-cli/launcher-paths",
     "keiko-cli/launcher-platforms",

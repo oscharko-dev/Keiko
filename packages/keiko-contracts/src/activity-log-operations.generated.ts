@@ -6012,6 +6012,43 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "cli.launcher.entry-selected",
+    category: "diagnostic",
+    owner: "keiko-cli",
+    emitter: "launcher-activity-log.emitLauncherEntryForm",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      entryForm: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["node-and-entry", "program-only", "entry-only-unsafe-node-path"],
+      },
+      programArgumentCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["cli-launcher-entry-form"],
+    proofIds: ["cli.launcher.entry-selected.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "cli.lifecycle.browser-handoff",
     category: "diagnostic",
     owner: "keiko-cli",

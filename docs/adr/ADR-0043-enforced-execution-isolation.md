@@ -54,9 +54,10 @@ Windows npm runtime package's own supervisor (proposed 2026-11-09, pending repos
 
 1.10 — One-step Windows setup amends D19 (2026-11-17): a healthy `keiko start` installs or repairs
 the broker itself, at most one UAC prompt per helper pin, so installing and updating Keiko brings
-the service along; the Workbench offers Repair instead of a terminal command, and a full
-`keiko uninstall` removes the service in the same command. An installation managed outside the app
-(ADR-0121 D9) sets up no service and offers no Repair.
+the service along; the Workbench offers Repair instead of a terminal command. A full
+`keiko uninstall` leaves the machine-wide service in place and says so; its owner removes it with
+`keiko gateway-service uninstall`. An installation managed outside the app (ADR-0121 D9) sets up no
+service and offers no Repair.
 
 1.11 — #4068 adds D21 (2026-11-19): the runtime supervisor confines every Windows run itself, as
 the signed-in standard user, in an AppContainer without network capabilities whose only way out is

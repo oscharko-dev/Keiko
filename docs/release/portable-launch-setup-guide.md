@@ -107,8 +107,9 @@ runtime supervisor confines each run in a pipe-relayed AppContainer it sets up a
 standard user, and `keiko start` asks Windows for nothing.
 
 - An earlier 1.5.x installation may have left the `KeikoRuntimeGateway` service installed. Remove
-  it with `keiko gateway-service uninstall` (one Windows approval) or with the full
-  `keiko uninstall`, which removes it as well.
+  it with `keiko gateway-service uninstall` (one Windows approval) before you remove Keiko. The full
+  `keiko uninstall` leaves the service in place and says so: the service belongs to the whole
+  machine, so no single Keiko installation removes it.
 - `keiko gateway-service status|install|repair|uninstall` remains available for operators.
 
 The managed install root is separate from `.keiko` runtime state. Runtime state stores local app

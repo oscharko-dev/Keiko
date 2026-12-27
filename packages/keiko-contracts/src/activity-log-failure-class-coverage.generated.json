@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 465,
-  "completeClassCount": 465,
+  "supportedClassCount": 466,
+  "completeClassCount": 466,
   "completeness": "complete",
   "classes": [
     {
@@ -7494,6 +7494,62 @@
             "causeChain": false
           },
           "proofIds": ["cli.install-layout.normalized.before-support-snapshot"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "cli-launcher-entry-form",
+      "requirementContract": "cli-launcher-entry-form",
+      "productSurfaces": ["keiko-cli"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["cli.launcher.entry-selected"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "cli.launcher.entry-selected",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["cli.launcher.entry-selected"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "cli.launcher.entry-selected",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "entryForm",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "programArgumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["cli.launcher.entry-selected.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

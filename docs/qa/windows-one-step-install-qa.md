@@ -38,9 +38,9 @@ Findings from the real uninstall:
   decision rather than a broader delete.
 - **F2 (fixed):** on a desktop install it suggested `npm uninstall -g @oscharko-dev/keiko`. It no
   longer does.
-- **F3 (fixed):** the service needed its own `keiko gateway-service uninstall`. A full
-  `keiko uninstall` now removes it in the same command (one UAC prompt) and names the command when
-  the approval is declined.
+- **F3 (superseded):** the service needs its own `keiko gateway-service uninstall`. A full
+  `keiko uninstall` removed it in the same command for a while; it now leaves a machine-wide
+  service in place and says so, because nothing binds the service to one installation.
 - **F4 (open):** the uninstall's own Activity Log stays in `%LOCALAPPDATA%\Keiko\control`.
 
 ## Fresh install through npm

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7802d60c08decad9b56f4114e57b28c7c4dac541695e4c3481fe6514c2a31d1e"
+    "catalogDigest": "cb119eeb290c4480bb2c7999b3ef31c46767785da899549f8717cb1982dcb312"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 897,
-    "proofCount": 923,
-    "resolvedProofCount": 923,
-    "failureClassCount": 465,
+    "operationCount": 898,
+    "proofCount": 924,
+    "resolvedProofCount": 924,
+    "failureClassCount": 466,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -89,6 +89,7 @@
       "ports": ["ServerLogSink"],
       "operations": [
         "cli.launcher-secret.cleanup-failed",
+        "cli.launcher.entry-selected",
         "cli.lifecycle.browser-handoff",
         "cli.lifecycle.health",
         "cli.lifecycle.launch-order",
@@ -1148,6 +1149,7 @@
     "cli-install-layout-normalization": ["runtime-packages.dependency-failure"],
     "cli-repair-records": ["runtime-packages.dependency-failure"],
     "cli-support-export": ["runtime-packages.dependency-failure"],
+    "cli-launcher-entry-form": ["ui.dependency-failure"],
     "cli-uninstall": ["runtime-packages.dependency-failure"],
     "client-update-notice": ["client-diagnostics.dependency-failure"],
     "client-knowledge-catalog-refresh": ["client-diagnostics.dependency-failure"],
@@ -1823,6 +1825,9 @@
     ],
     "cli.launcher-secret.cleanup-failed.phase": [
       "packages/keiko-cli/src/launcher-secret-file.test.ts"
+    ],
+    "cli.launcher.entry-selected.emitted-line": [
+      "packages/keiko-cli/src/launcher-activity-log.activity-log-proof.test.ts"
     ],
     "cli.lifecycle.browser-handoff.outcome": [
       "packages/keiko-cli/src/lifecycle-browser-default.test.ts",
