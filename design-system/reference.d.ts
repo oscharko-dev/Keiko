@@ -11,7 +11,12 @@ interface ContrastResult {
   aaa: boolean;
   unresolved: boolean;
 }
+interface ReferenceSelectElement extends HTMLElement {
+  value: string;
+  readonly selectedLabel: string;
+}
 interface Window {
+  ReferenceSelect: new () => ReferenceSelectElement;
   paletteWrites: number;
   axe: typeof import("axe-core");
   LiftGlyph: { render(root?: ParentNode): void; svg(name: string, size: number): string };

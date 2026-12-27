@@ -19,6 +19,8 @@ import {
   REPORT_ROOT,
 } from "./lib/security-mutation-parts.mjs";
 
+import { strykerPlugins } from "./lib/security-mutation-load-reporter.mjs";
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const strykerBin = resolve(repoRoot, "node_modules/@stryker-mutator/core/bin/stryker.js");
 export const NOT_MEASURED = 3;
@@ -68,7 +70,12 @@ export function runMutationPart(part, input = {}) {
   const report = resolve(root, partReport(part.id));
   rmSync(report, { force: true });
   const config = `${REPORT_ROOT}/configs/${part.id}.json`;
-  writeJson(root, config, partConfig(part, readText(root)));
+  const settings = partConfig(part, readText(root));
+  writeJson(root, config, {
+    ...settings,
+    plugins: [...settings.plugins, "./scripts/lib/security-mutation-load-reporter.mjs"],
+    reporters: [...settings.reporters, strykerPlugins[0].name],
+  });
   log(`mutation-security: RUN - ${part.id}`);
   // Stryker also ends red when a score is below its threshold; that is the verdict's question.
   spawn(process.execPath, [strykerBin, "run", config], { cwd: root, stdio: "inherit" });

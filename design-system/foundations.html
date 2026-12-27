@@ -10,10 +10,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -21,6 +19,7 @@
     <link rel="stylesheet" href="keiko-tokens.css" />
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -590,7 +589,7 @@
           <div class="num">REFERENCE</div>
           <h2>Where the tokens live</h2>
         </div>
-        <div class="code">
+        <section class="code c-scroll-region" aria-label="Token source example" tabindex="0">
           <pre>
 /* keiko-tokens.css — single source of truth, lifted from
    packages/keiko-ui/src/app/globals.css */
@@ -613,10 +612,11 @@
 @media (prefers-contrast: more) { :root { /* dark+HC */ } [data-theme="light"] { /* light+HC */ } }
 [data-hc="more"]                 { /* dark+HC, explicit override  */ }
 [data-hc="more"][data-theme="light"] { /* light+HC */ }</pre>
-        </div>
+        </section>
       </section>
     </main>
 
     <script src="theme-control.js"></script>
+    <script src="reference-reading.js"></script>
   </body>
 </html>

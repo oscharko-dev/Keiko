@@ -37,7 +37,7 @@
   const entries = items.querySelectorAll("li");
   function draw() {
     const query = filter.value.trim().toLowerCase();
-    const isTable = get("#view", window.HTMLSelectElement).value === "Table";
+    const isTable = get("#view", window.ReferenceSelect).value === "Table";
     let count = 0;
     Array.from(rows).forEach((row, index) => {
       const show = row.cells[0].textContent.toLowerCase().includes(query);
@@ -53,7 +53,7 @@
   }
   /** @param {number} count */
   function report(count) {
-    const state = get("#refresh", window.HTMLSelectElement).value;
+    const state = get("#refresh", window.ReferenceSelect).value;
     items.setAttribute("aria-busy", String(state === "Loading"));
     get("#retry", window.HTMLButtonElement).hidden = state !== "Failed";
     const empty = "No matches. Clear the filter to see all Pods.";
@@ -80,12 +80,12 @@
     draw();
   });
   get("#retry", window.HTMLButtonElement).addEventListener("click", () => {
-    get("#refresh", window.HTMLSelectElement).value = "Ready";
-    get("#refresh", window.HTMLSelectElement).focus();
+    get("#refresh", window.ReferenceSelect).value = "Ready";
+    get("#refresh", window.ReferenceSelect).focus();
     draw();
   });
   filter.addEventListener("input", draw);
-  get("#view", window.HTMLSelectElement).addEventListener("change", draw);
-  get("#refresh", window.HTMLSelectElement).addEventListener("change", draw);
+  get("#view", window.ReferenceSelect).addEventListener("change", draw);
+  get("#refresh", window.ReferenceSelect).addEventListener("change", draw);
   draw();
 })();

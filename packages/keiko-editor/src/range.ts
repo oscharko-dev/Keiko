@@ -39,9 +39,8 @@ function measureNewText(newText: string): NewTextShape {
   // edit matches apply-text-edits.ts's line-terminator semantics (GEN-DUP-SEMANTIC-017). An
   // LF-only `split("\n")` silently mis-counted lines when an inserted newText carried a lone CR.
   const lineStarts = computeLineStarts(newText);
-  // computeLineStarts always yields at least one entry (starts[0] === 0); noUncheckedIndexedAccess
-  // types the read as possibly-undefined, so the `?? 0` is load-bearing for the compiler only.
-  const lastLineStart = lineStarts[lineStarts.length - 1] ?? 0;
+  // computeLineStarts starts at zero. Keep the zero fallback when the last offset is absent.
+  const lastLineStart = lineStarts.at(-1) ?? 0;
   return { addedLines: lineStarts.length - 1, lastLineLength: newText.length - lastLineStart };
 }
 

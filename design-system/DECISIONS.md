@@ -14,6 +14,22 @@ These reference choices let design work continue. They grant no new product perm
 | Retained features                      | Follow [the existing offer policy](../packages/keiko-ui/src/app/components/desktop/windows/interfaceOffer.ts). Historical examples do not enable anything. The ordinary Editor remains human-operated.                                                                                                                                                                                                           | The four feature families remain subject to [#4846](https://github.com/oscharko-dev/Keiko/issues/4846). No placeholder, shortcut or restoration exception.                             |
 | Evidence and ownership                 | This work adds reference-only aliases without changing the product bindings or the nine pinned design inputs. [Migration](MIGRATION.md) assigns their adoption to the owning package.                                                                                                                                                                                                                            | Integration and evidence acceptance remain with the existing repository owners.                                                                                                        |
 
+## Native semantics in the reference
+
+- Use native checkboxes, radios, disclosure, progress, range and numeric elements for their semantics.
+  The reference owns the marks, focus, track, value and spacing. Number edits keep the native
+  keyboard, paste and range validation. Keiko draws the nudge buttons where the design calls for them.
+- Use the reference calendar dialog for schedule selection. Keep the date input for direct editing,
+  value conversion and validation. The platform may present a native date editor on mobile when the
+  user chooses to edit the date directly. That editor belongs to the platform input method.
+- Use a hidden file input behind the named Keiko button. File selection opens the system chooser
+  because the browser owns the consent and filesystem boundary.
+- Keep browser scroll behavior and platform preferences. A user can scroll a long value list
+  with the keyboard. In forced colours use the system ink and highlight where the OS needs them.
+- Keep the platform search clear action where it is available and paint it with the Lift close
+  mark. If the reference has a named Clear control, use that one. The library search can also
+  clear with Escape, including in browsers that omit the in-field pointer action.
+
 ## Keiko avatar library
 
 Keep the [eight original assets](avatars.html) under descriptive names. The two submitted GIFs are identical. The green orca remains Keiko in product copy. The whiteboard and the desk follow the existing [empty surface contract](patterns.html#empty). The other poses are reference material. New placements need a surface-specific purpose and a review of the still image in both themes. Do not introduce a floating assistant or an animated presence indicator. The motion file is an opt-in design preview and stays out of application bundles and landing page demos.

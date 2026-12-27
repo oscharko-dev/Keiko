@@ -26,6 +26,15 @@
 
     <style>
       /* Page-local specimens; the product draws the same parts in its shared file components. */
+      .ff-snapshots {
+        margin: 0;
+      }
+      .ff-snapshots figcaption {
+        grid-column: 1 / -1;
+      }
+      .ff-snapshots :is(.ff-act, .ff-copy) {
+        cursor: default;
+      }
       .ff-family {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
@@ -341,7 +350,7 @@
         color: var(--fg-muted);
         cursor: pointer;
       }
-      .ff-act:hover {
+      button.ff-act:hover {
         background: var(--button-ghost-surface-hover);
         color: var(--fg);
       }
@@ -400,7 +409,7 @@
         font: 12px var(--font-ui);
         cursor: pointer;
       }
-      .ff-copy:hover {
+      button.ff-copy:hover {
         background: var(--button-ghost-surface-hover);
         color: var(--fg);
       }
@@ -445,6 +454,7 @@
         box-shadow: var(--shadow-card);
       }
     </style>
+    <link rel="stylesheet" href="reference-tooltip.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -776,8 +786,7 @@
                       <span class="ff-well"
                         ><span data-file="Angebot.pdf" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Angebot.pdf"
-                          ><span>Ange</span><span>bot.pdf</span></span
+                        ><span class="ff-name"><span>Ange</span><span>bot.pdf</span></span
                         ><span class="ff-meta"
                           ><span data-de="PDF-Dokument · 1,2 MB">PDF document · 1.2 MB</span></span
                         ></span
@@ -823,8 +832,7 @@
                             fill="#9fb0bb"
                           /></svg></span
                       ><span
-                        ><span class="ff-name" title="Umsatz.png"
-                          ><span>Ums</span><span>atz.png</span></span
+                        ><span class="ff-name"><span>Ums</span><span>atz.png</span></span
                         ><span class="ff-meta"
                           ><span data-de="Bild · 340 KB">Image · 340 KB</span></span
                         ></span
@@ -845,8 +853,7 @@
                     <li class="ff-chip">
                       <span class="ff-well"><span data-file="format.js" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="format.js"
-                          ><span>for</span><span>mat.js</span></span
+                        ><span class="ff-name"><span>for</span><span>mat.js</span></span
                         ><span class="ff-meta"
                           ><span data-de="JavaScript · 4 KB">JavaScript · 4 KB</span></span
                         ></span
@@ -873,7 +880,8 @@
                       ><span
                         ><span
                           class="ff-name"
-                          title="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                          data-reference-tip="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                          tabindex="0"
                           ><span>Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_fi</span
                           ><span>nal.xlsx</span></span
                         ><span class="ff-meta"
@@ -897,8 +905,7 @@
                       <span class="ff-well"
                         ><span data-file="Vertrag.docx" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Vertrag.docx"
-                          ><span>Vert</span><span>rag.docx</span></span
+                        ><span class="ff-name"><span>Vert</span><span>rag.docx</span></span
                         ><span class="ff-meta"
                           ><i class="ff-spin"></i
                           ><span data-de="Wird gelesen …">Reading …</span></span
@@ -921,8 +928,7 @@
                       <span class="ff-well"
                         ><span data-file="Protokoll.txt" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Protokoll.txt"
-                          ><span>Protok</span><span>oll.txt</span></span
+                        ><span class="ff-name"><span>Protok</span><span>oll.txt</span></span
                         ><span class="ff-meta"
                           ><span data-de="Nur der Anfang">Only the beginning</span></span
                         ></span
@@ -1118,8 +1124,7 @@
                       <span class="ff-well"
                         ><span data-file="Angebot.pdf" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Angebot.pdf"
-                          ><span>Ange</span><span>bot.pdf</span></span
+                        ><span class="ff-name"><span>Ange</span><span>bot.pdf</span></span
                         ><span class="ff-meta"
                           ><span data-de="PDF-Dokument">PDF document</span></span
                         ></span
@@ -1128,8 +1133,7 @@
                     <div class="ff-chip">
                       <span class="ff-well"><span data-file="format.js" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="format.js"
-                          ><span>for</span><span>mat.js</span></span
+                        ><span class="ff-name"><span>for</span><span>mat.js</span></span
                         ><span class="ff-meta">JavaScript</span></span
                       ><span></span>
                     </div>
@@ -1216,7 +1220,14 @@
             with the picture icon in its format colour, never grey.
           </p>
         </div>
-        <div class="ff-stage ff-mock" lang="en">
+        <figure class="ff-stage ff-mock ff-snapshots" lang="en" aria-labelledby="large-snapshots">
+          <figcaption
+            class="muted-cap"
+            id="large-snapshots"
+            data-de="Beispiele für die Bildansicht"
+          >
+            Image viewer snapshots
+          </figcaption>
           <div class="ff-view">
             <div class="ff-vh">
               <span data-file="Umsatz.png" data-size="20"></span>
@@ -1228,63 +1239,57 @@
                   ></small
                 >
               </div>
-              <button
-                class="ff-act"
-                type="button"
-                aria-label="Previous image"
-                data-de-label="Vorheriges Bild"
-                title="Previous image"
-              >
-                <span
-                  class="ico"
-                  data-licon="chevronR"
-                  data-size="18"
-                  aria-hidden="true"
-                  style="transform: scaleX(-1)"
-                ></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Next image"
-                data-de-label="Nächstes Bild"
-                title="Next image"
-              >
-                <span
-                  class="ico"
-                  data-licon="chevronR"
-                  data-size="18"
-                  aria-hidden="true"
-                ></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Original size"
-                data-de-label="Originalgröße"
-                title="Original size"
-              >
-                <span class="ico" data-licon="max" data-size="16" aria-hidden="true"></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Download"
-                data-de-label="Herunterladen"
-                title="Download"
-              >
-                <span
-                  class="ico"
-                  data-licon="download"
-                  data-size="16"
-                  aria-hidden="true"
-                ></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Close"
-                data-de-label="Schließen"
-                title="Close"
-              >
-                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
-              </button>
+              <span class="ff-act"
+                ><span class="ico" style="transform: scaleX(-1)"
+                  ><svg
+                    role="img"
+                    aria-label="Previous image"
+                    data-de-label="Vorheriges Bild"
+                    data-licon="chevronR"
+                    width="18"
+                    height="18"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Next image"
+                    data-de-label="Nächstes Bild"
+                    data-licon="chevronR"
+                    width="18"
+                    height="18"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Original size"
+                    data-de-label="Originalgröße"
+                    data-licon="max"
+                    width="16"
+                    height="16"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Download"
+                    data-de-label="Herunterladen"
+                    data-licon="download"
+                    width="16"
+                    height="16"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Close"
+                    data-de-label="Schließen"
+                    data-licon="close"
+                    width="18"
+                    height="18"
+                  ></svg></span
+              ></span>
             </div>
             <div class="ff-vb">
               <svg
@@ -1314,22 +1319,24 @@
               <div>
                 <b>Umsatz.png</b><small><span data-de="Bild">Image</span></small>
               </div>
-              <button
-                class="ff-act"
-                type="button"
-                aria-label="Close"
-                data-de-label="Schließen"
-                title="Close"
-              >
-                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
-              </button>
+              <span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Close"
+                    data-de-label="Schließen"
+                    data-licon="close"
+                    width="18"
+                    height="18"
+                  ></svg></span
+              ></span>
             </div>
             <div class="ff-vb ff-vb-gone">
               <span data-file="Umsatz.png" data-size="40"></span>
               <p data-de="Vorschau nicht mehr verfügbar">Preview no longer available</p>
             </div>
           </div>
-        </div>
+        </figure>
       </section>
       <section class="sec" id="copy">
         <div class="sec-head">
@@ -1346,7 +1353,10 @@
             says what to do, for six seconds. A screen reader hears either once.
           </p>
         </div>
-        <div class="ff-two ff-mock" lang="en">
+        <figure class="ff-two ff-mock ff-snapshots" lang="en" aria-labelledby="copy-snapshots">
+          <figcaption class="muted-cap" id="copy-snapshots" data-de="Beispiele für Kopierzustände">
+            Copy control snapshots
+          </figcaption>
           <div class="ff-win">
             <h3><span data-de="In Ruhe">At rest</span></h3>
             <div class="ff-body">
@@ -1359,42 +1369,48 @@
                 <div class="ff-out">
                   <div>
                     <span>JavaScript</span
-                    ><button
-                      class="ff-copy"
-                      type="button"
-                      title="Copy"
-                      aria-label="Copy code"
-                      data-de-label="Code kopieren"
-                    >
-                      <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                    </button>
+                    ><span class="ff-copy"
+                      ><span class="ico"
+                        ><svg
+                          role="img"
+                          aria-label="Copy code"
+                          data-de-label="Code kopieren"
+                          data-licon="copy"
+                          width="15"
+                          height="15"
+                        ></svg></span
+                    ></span>
                   </div>
                   <pre>const days = fill(range);</pre>
                 </div>
                 <div>
-                  <button
-                    class="ff-copy"
-                    type="button"
-                    title="Copy"
-                    aria-label="Copy answer"
-                    data-de-label="Antwort kopieren"
-                  >
-                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                  </button>
+                  <span class="ff-copy"
+                    ><span class="ico"
+                      ><svg
+                        role="img"
+                        aria-label="Copy answer"
+                        data-de-label="Antwort kopieren"
+                        data-licon="copy"
+                        width="15"
+                        height="15"
+                      ></svg></span
+                  ></span>
                 </div>
               </div>
               <div class="ff-out">
                 <div>
                   <span class="mono">$ npm test</span
-                  ><button
-                    class="ff-copy"
-                    type="button"
-                    title="Copy"
-                    aria-label="Copy output"
-                    data-de-label="Ausgabe kopieren"
-                  >
-                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                  </button>
+                  ><span class="ff-copy"
+                    ><span class="ico"
+                      ><svg
+                        role="img"
+                        aria-label="Copy output"
+                        data-de-label="Ausgabe kopieren"
+                        data-licon="copy"
+                        width="15"
+                        height="15"
+                      ></svg></span
+                  ></span>
                 </div>
                 <pre>7 passed · 3.1 s</pre>
               </div>
@@ -1406,10 +1422,10 @@
               <div class="ff-out">
                 <div>
                   <span>JavaScript</span
-                  ><button class="ff-copy ok" type="button">
+                  ><span class="ff-copy ok">
                     <span class="ico" data-licon="check" data-size="15" aria-hidden="true"></span
                     ><span data-de="Kopiert">Copied</span>
-                  </button>
+                  </span>
                 </div>
                 <pre>const days = fill(range);</pre>
               </div>
@@ -1418,21 +1434,23 @@
                   <span class="mono">$ npm test</span
                   ><output data-de="Nicht kopiert. Markiere den Text und kopiere ihn."
                     >Not copied. Select the text and copy it.</output
-                  ><button
-                    class="ff-copy"
-                    type="button"
-                    title="Copy"
-                    aria-label="Copy output"
-                    data-de-label="Ausgabe kopieren"
-                  >
-                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                  </button>
+                  ><span class="ff-copy"
+                    ><span class="ico"
+                      ><svg
+                        role="img"
+                        aria-label="Copy output"
+                        data-de-label="Ausgabe kopieren"
+                        data-licon="copy"
+                        width="15"
+                        height="15"
+                      ></svg></span
+                  ></span>
                 </div>
                 <pre>expected &quot;1 s&quot;, received &quot;1.0 s&quot;</pre>
               </div>
             </div>
           </div>
-        </div>
+        </figure>
         <table class="tbl" style="margin-top: 18px">
           <thead>
             <tr>
@@ -1575,11 +1593,7 @@
         const buttons = [...document.querySelectorAll("[data-lang-set]")];
         function row(type, lang) {
           const known = [...type.names, ...type.endings];
-          const shown = [
-            ...type.endings.slice(0, type.names.length > 0 ? 3 : 5),
-            ...type.names.slice(0, 2),
-          ].join(" ");
-          return `<li>${types.svg(type, 28)}<span><b>${type[lang]}</b><small title="${known.join(" ")}">${shown}</small></span></li>`;
+          return `<li>${types.svg(type, 28)}<span><b>${type[lang]}</b><small>${known.join(" ")}</small></span></li>`;
         }
         function apply(lang) {
           for (const node of texts) node.textContent = node.dataset[lang];
@@ -1601,5 +1615,6 @@
       })();
     </script>
     <script src="theme-control.js"></script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

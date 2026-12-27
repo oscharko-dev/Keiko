@@ -185,7 +185,7 @@ function shimFolder(folder: string, context: InstallInventoryScope): ClassifiedF
   if (!hasShim(folder, context.platform, fileOrLinkProbe(context.readFailureLog))) return undefined;
   const found = packageForShimFolder(folder, context.platform, context.readFailureLog);
   if (
-    found === undefined ||
+    typeof found !== "object" ||
     probeInventoryPath(found.root, context.readFailureLog).kind !== "present"
   )
     return undefined;

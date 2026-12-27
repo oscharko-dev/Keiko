@@ -20,6 +20,7 @@ import {
   partConfig,
   partReport,
 } from "../lib/security-mutation-parts.mjs";
+import { strykerPlugins } from "../lib/security-mutation-load-reporter.mjs";
 import { main, NOT_MEASURED } from "../run-security-mutation-suite.mjs";
 
 const config = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -29,6 +30,43 @@ const sliceOf = (pattern) => {
   const [path, range] = pattern.split(":");
   return { path, range: range?.split("-").map(Number) };
 };
+
+describe("mutation measurement diagnostics", () => {
+  it("counts the runner and nested workers without counting other jobs on the machine", () => {
+    const pid = process.pid;
+    const otherParent = pid + 1;
+    const ps = [
+      `${otherParent} 0 65536`,
+      `${pid} ${otherParent} 1024`,
+      `${pid + 2} ${pid} 2048`,
+      `${pid + 3} ${pid + 2} 4096`,
+      `${pid + 4} ${otherParent} 7168`,
+    ];
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce({ status: 0, stdout: ps.join("\n") })
+      .mockReturnValueOnce({ status: 0, stdout: ps[0] });
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const Reporter = strykerPlugins[0].injectableClass;
+    try {
+      const reporter = new Reporter(spawn);
+      reporter.onMutationTestingPlanReady({
+        mutantPlans: [{ mutant: { static: true }, netTime: 3 }, { mutant: {} }],
+      });
+      reporter.wrapUp();
+      const samples = output.mock.calls.map(([line]) =>
+        JSON.parse(line.slice("mutation-part-load: ".length)),
+      );
+      expect(samples).toEqual([
+        expect.objectContaining({ stage: "start", processTree: { processes: 3, rssMiB: 7 } }),
+        { stage: "plan", mutants: 2, staticMutants: 1, estimatedTestMs: 3 },
+        expect.objectContaining({ stage: "finish", processTree: null }),
+      ]);
+    } finally {
+      output.mockRestore();
+    }
+  });
+});
 
 describe("the parts of the security mutation scope", () => {
   it("mutates every source of both configurations in exactly one part", () => {
@@ -285,6 +323,17 @@ describe("security mutation suite runner", () => {
   it("calls a part green that measured, whatever it found", () => {
     expect(run("--part", "authority")).toBe(0);
     expect(spawn).toHaveBeenCalledTimes(1);
+    const [, args] = spawn.mock.calls[0];
+    const derived = config(join(root, args[2]));
+    const normal = partConfig(
+      MUTATION_PARTS.find(({ id }) => id === "authority"),
+      (path) => readFileSync(join(root, path), "utf8"),
+    );
+    expect(derived).toEqual({
+      ...normal,
+      plugins: [...normal.plugins, "./scripts/lib/security-mutation-load-reporter.mjs"],
+      reporters: [...normal.reporters, "keiko-part-load"],
+    });
   });
 
   it.each([[["--part"]], [["--part", "all"]], [["--verdict", "gateway"]], [["gateway"]]])(

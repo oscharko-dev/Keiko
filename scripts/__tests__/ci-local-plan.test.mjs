@@ -209,7 +209,7 @@ describe("the plan for ci.yml", () => {
 
   it("names what it cannot answer, the final gate included", () => {
     expect(named("Cross-platform smoke (windows-latest)").reason).toBe("needs Windows");
-    expect(named("Portable secure-read smoke (macos-x64)").reason).toBe("needs an Intel Mac");
+    expect(named("Portable secure-read smoke (macos-x64)")).toBeUndefined();
     expect(named("Portable secure-read smoke (linux-x64)").reason).toBe("needs an x64 processor");
     expect(legs.find((leg) => leg.key === "ci.yml/ci").reason).toContain("not checked here");
   });
@@ -260,7 +260,8 @@ describe("the register of local answers", () => {
 
   it.each(X64_ONLY_LEGS)("$workflow $job still has the leg $value", (entry) => {
     const { strategy } = workflow(entry.workflow).definition.jobs[entry.job];
-    expect(strategy.matrix.include.map((leg) => leg[entry.key])).toContain(entry.value);
+    const scope = expressionScope(ENVIRONMENT.contexts);
+    expect(expandMatrix(strategy, scope).map((leg) => leg[entry.key])).toContain(entry.value);
   });
 
   it("does not answer the check of a title and text that do not exist yet", () => {

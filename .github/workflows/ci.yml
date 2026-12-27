@@ -30,6 +30,11 @@ on:
       - dev
   workflow_dispatch:
   workflow_call:
+    inputs:
+      run-intel-secure-read:
+        description: Include the Intel Mac portable secure-read leg in nightly full control.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -374,6 +379,17 @@ jobs:
       GITLEAKS_LOG_OPTS: "--text --no-textconv"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: initial-checkout
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Retry checkout once
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() && steps.initial-checkout.outcome == 'failure' }}
+        timeout-minutes: 2
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -1182,12 +1198,23 @@ jobs:
       MAC_PROOF: ${{ needs.mac-coverage.result == 'success' && needs.mac-coverage.outputs.attempt == github.run_attempt && fromJSON(needs.mac-coverage.outputs.proofs || '{}')[format('linux-coverage-scripts-{0}', matrix.shard)] || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: initial-checkout
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           # A proven job needs only the script that restores its files.
           fetch-depth: ${{ env.MAC_PROOF != '' && 1 || 0 }}
           persist-credentials: false
           # Every run, a dispatched one included, measures its own immutable commit, so its coverage
           # cannot be mixed with a checkout of another revision.
+          ref: ${{ github.sha }}
+      - name: Retry checkout once
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() && steps.initial-checkout.outcome == 'failure' }}
+        timeout-minutes: 2
+        with:
+          fetch-depth: ${{ env.MAC_PROOF != '' && 1 || 0 }}
+          persist-credentials: false
           ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1867,17 +1894,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform_target: linux-x64
-            runner: ubuntu-latest
-          - platform_target: windows-x64
-            runner: windows-latest
-          # macos-15 had no free arm64 machine for an hour on 2026-12-22, macos-26 had one in
-          # seconds. The helper is built for macOS 13 on either image.
-          - platform_target: macos-arm64
-            runner: macos-26
-          - platform_target: macos-x64
-            runner: macos-15-intel
+        # Build the rows before runner allocation. The nightly caller appends Intel to the three
+        # integration rows. macos-26 keeps the Apple Silicon leg on the available hosted image.
+        include: >-
+          ${{ fromJSON(format(
+          '[{{"platform_target":"linux-x64","runner":"ubuntu-latest"}},
+          {{"platform_target":"windows-x64","runner":"windows-latest"}},
+          {{"platform_target":"macos-arm64","runner":"macos-26"}}{0}]',
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          inputs.run-intel-secure-read && ',{"platform_target":"macos-x64","runner":"macos-15-intel"}'
+          || '')) }}
     # Where our Mac answers the Apple Silicon leg, it runs on Linux, passes with a signed proof for
     # this exact tree and is red without one (docs/qa/local-ci.md). On `dev`, a leg the pull-request
     # run proved needs no machine of its kind (ADR-0178 D9).

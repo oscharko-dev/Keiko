@@ -24,6 +24,8 @@
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="keiko-inputs.css" />
     <link rel="stylesheet" href="keiko-data.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -54,7 +56,7 @@
         </div>
 
         <div class="demo-row" style="margin-bottom: 16px; gap: 10px">
-          <div class="c-seg" role="radiogroup" aria-label="Density">
+          <div class="c-density-choices" role="radiogroup" aria-label="Density">
             <label class="c-radio"
               ><input type="radio" name="density" data-den="comfortable" checked /><span
                 class="rb"
@@ -522,11 +524,7 @@
       });
       // density + zebra
       document.querySelectorAll("[data-den]").forEach(function (b) {
-        b.addEventListener("click", function () {
-          document.querySelectorAll("[data-den]").forEach(function (x) {
-            x.setAttribute("aria-checked", "false");
-          });
-          b.setAttribute("aria-checked", "true");
+        b.addEventListener("change", function () {
           document.documentElement.dataset.density =
             b.dataset.den === "compact" ? "compact" : "comfortable";
         });

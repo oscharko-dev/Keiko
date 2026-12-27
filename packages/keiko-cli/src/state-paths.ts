@@ -1402,6 +1402,7 @@ const editorHotExitSubtree: OwnedSubtree = {
 };
 
 const MEMORY_KEY_FILE = "vault.key"; // keiko-memory-vault/src/cipher.ts (KEYFILE_NAME)
+export const MEMORY_KEY_RELATIVE_PATH = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;
 const memorySubtree: OwnedSubtree = {
   category: "memory-vault",
   whole: false,
@@ -1891,11 +1892,14 @@ function corroborateRuntimeArtifacts(acc: ScanAccumulator): RuntimeStateScanPart
       relPath.startsWith(`${MEMORY_SUBDIR}/`) &&
       (memory || (owned && isSqliteFamily(MEMORY_DB_FILENAME, basename(relPath)))),
   );
-  const keyPath = `${MEMORY_SUBDIR}/${MEMORY_KEY_FILE}`;
   const confirmed = retainUnconfirmedNodes(acc.files, acc.retained, ({ relPath }) =>
-    isLaunchOrderArtifact(relPath) ? !runtime : relPath === keyPath && !memory && !databaseRetained,
+    isLaunchOrderArtifact(relPath)
+      ? !runtime
+      : relPath === MEMORY_KEY_RELATIVE_PATH && !memory && !databaseRetained,
   );
-  const files = databaseRetained ? retainDatabaseKey(confirmed, acc.retained, keyPath) : confirmed;
+  const files = databaseRetained
+    ? retainDatabaseKey(confirmed, acc.retained, MEMORY_KEY_RELATIVE_PATH)
+    : confirmed;
   const codingRuntime = `${DEFAULT_UI_STATE_SUBDIR}/${CODING_RUNTIME_SUBDIR}`;
   const emptyUiPaths = new Set([
     `${DEFAULT_UI_STATE_SUBDIR}/${TASK_WORKSPACES_SUBDIR}`,

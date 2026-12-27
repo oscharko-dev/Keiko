@@ -31,6 +31,8 @@ const faults = vi.hoisted(
     vanishedDir?: string | undefined;
     vanishedFile?: string | undefined;
     unreadableFile?: string | undefined;
+    keyFirstDirectory?: string | undefined;
+    busyMemoryFile?: string | undefined;
   } => ({}),
 );
 vi.mock("node:fs", async (importOriginal) => {
@@ -53,7 +55,18 @@ vi.mock("node:fs", async (importOriginal) => {
         fs.rmdirSync(faults.vanishedDir);
         faults.vanishedDir = undefined;
       }
+      if (typeof path === "string" && path === faults.keyFirstDirectory && args.length === 0) {
+        const entries = fs.readdirSync(path);
+        const key = "vault.key";
+        if (entries.includes(key)) return [key, ...entries.filter((name) => name !== key)];
+      }
       return Reflect.apply(fs.readdirSync, fs, [path, ...args]);
+    },
+    unlinkSync: (path: Parameters<typeof fs.unlinkSync>[0]): void => {
+      if (path === faults.busyMemoryFile) {
+        throw Object.assign(new Error("Fixture memory file is locked"), { code: "EBUSY" });
+      }
+      fs.unlinkSync(path);
     },
   };
 });
@@ -66,6 +79,8 @@ afterEach(() => {
   faults.vanishedDir = undefined;
   faults.vanishedFile = undefined;
   faults.unreadableFile = undefined;
+  faults.keyFirstDirectory = undefined;
+  faults.busyMemoryFile = undefined;
   for (const root of ROOTS.splice(0)) rmSync(root, { force: true, recursive: true });
 });
 
@@ -153,6 +168,38 @@ describe("uninstall's state manifest against files Keiko produces", () => {
     const completed = events.find(({ op }) => op === "cli.uninstall.completed");
     expect(typeof completed?.correlationId).toBe("string");
     expect(completed?.extra).toMatchObject({ stateDisposition: "removed", retainedCount: 0 });
+  });
+
+  it("keeps the memory key on each uninstall while its database cannot be removed", async () => {
+    const target = isolatedState();
+    await produceRuntimeState(target);
+    const memory = join(target.stateDir, "memory");
+    const database = join(memory, "keiko-memory.db");
+    const key = join(memory, "vault.key");
+    const originalKey = readFileSync(key);
+    faults.keyFirstDirectory = memory;
+    faults.busyMemoryFile = database;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { code, errors, events } = await uninstallFixture(target);
+      expect(code, errors).toBe(1);
+      expect(errors).toContain("Fixture memory file is locked");
+      expect(existsSync(database)).toBe(true);
+      expect(existsSync(key)).toBe(true);
+      expect(readFileSync(key).equals(originalKey)).toBe(true);
+      const failure = events.find(({ op }) => op === "cli.uninstall.failed");
+      expect(failure).toMatchObject({
+        correlationId: events[0]?.correlationId,
+        errorKind: "internal",
+        extra: { failureKind: "EBUSY", reason: "operation-error" },
+      });
+      expect(JSON.stringify(failure)).not.toContain(memory);
+    }
+
+    faults.busyMemoryFile = undefined;
+    const retry = await uninstallFixture(target);
+    expect(retry.code, retry.errors).toBe(0);
+    expect(existsSync(target.stateDir)).toBe(false);
   });
 
   it("keeps personal files and similar names inside owned store directories", async () => {

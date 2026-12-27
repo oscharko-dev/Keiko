@@ -79,20 +79,17 @@
   color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
-.book :is(.c-field, .c-select select, .c-btn, summary, .jump a) {
+.book :is(.c-field, .c-keiko-select-trigger, .c-btn, summary, .jump a) {
   min-block-size: var(--control-height);
   max-inline-size: 100%;
   height: auto;
 }
-.book :is(.c-field, .c-select select, .c-btn:not(.c-btn--primary)) {
+.book :is(.c-field, .c-keiko-select-trigger, .c-btn:not(.c-btn--primary)) {
   border-color: var(--control-edge);
 }
-.book :is(.c-field, .c-select select):focus-visible {
+.book :is(.c-field, .c-keiko-select-trigger):focus-visible {
   outline: var(--focus-width) solid var(--control-focus);
   outline-offset: var(--control-offset);
-}
-.book .c-select {
-  max-inline-size: 100%;
 }
 .book .c-btn {
   padding-block: var(--space-3);
@@ -108,12 +105,6 @@
   cursor: pointer;
   padding-block: var(--space-3);
   font-weight: var(--weight-medium);
-}
-.book input[type="checkbox"] {
-  margin: 0;
-  inline-size: var(--target-floor);
-  block-size: var(--target-floor);
-  accent-color: var(--control-focus);
 }
 .book figure :is(.hint, [role="alert"]):has(span:last-child:empty) {
   margin-block-start: calc(-1 * var(--space-3));
@@ -205,11 +196,6 @@
 }
 .book dialog::backdrop {
   background: var(--modal-backdrop);
-}
-.book progress {
-  accent-color: var(--progress-ink);
-  background: var(--progress-track);
-  max-inline-size: 100%;
 }
 .book table {
   border-collapse: collapse;

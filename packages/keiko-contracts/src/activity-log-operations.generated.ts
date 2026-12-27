@@ -5632,6 +5632,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      runningVersionDiffers: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       runningPathRole: {
         type: "string",
         dataClass: "closed-enum",

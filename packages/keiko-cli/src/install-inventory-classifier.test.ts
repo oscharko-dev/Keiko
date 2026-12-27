@@ -313,6 +313,28 @@ describe("classifyInstallFolder", () => {
   });
 
   it.skipIf(process.platform === "win32")(
+    "recognizes an incomplete project through an alias and a dangling absolute npm link",
+    () => {
+      const root = makeRoot();
+      const project = join(root, "project");
+      const packageRoot = writeProject(project, "1.6.0");
+      const entry = join(packageRoot, "dist", "cli", "index.js");
+      rmSync(entry);
+      writeNpmCommand(join(project, "node_modules", ".bin"), entry);
+      const alias = join(root, "alias");
+      symlinkSync(project, alias, "dir");
+
+      expect(
+        classifyInstallFolder(join(alias, "node_modules", ".bin"), context(root)),
+      ).toMatchObject({
+        layout: "project",
+        reason: "install-incomplete",
+        version: "1.6.0",
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "takes npm's command link over a package.json in lib at every entry point",
     () => {
       const root = makeRoot();

@@ -1025,8 +1025,9 @@ oldest of them had waited. See [learning passes](../memory/memoria-viva-learning
 correlation: the number of installs per kind (running entry, project build, project package, PATH
 shim, portable registration, launcher record) and per status (`current`, `stale`, `unsupported`,
 `ambiguous`, `repair-required`), the shadowed PATH installs and the running install's
-`runningPathRole` (`winner`, `shadowed` or `not-on-path`). A merged install counts under its first
-source. The line also records the number of places not checked
+`runningPathRole` (`winner`, `shadowed` or `not-on-path`). `runningVersionDiffers` records whether
+Doctor found a different readable version at the running entry's own install location. A merged
+install counts under its first source. The line also records the number of places not checked
 (`skippedCount`), the distinct reason and skip-reason codes, and the failed reads as a count,
 closed read steps (`readFailureSteps`) and closed error kinds
 (`readFailureKinds`). Never an install's location or version, a PATH entry, an error message or a
@@ -1049,6 +1050,11 @@ includes the pruned record count when confirmed. A dry run records zero pruned.
 shortcut: Node with the entry, a program on its own, or the entry alone because the Node path cannot
 stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. No
 path is recorded, and a dry run writes no line.
+
+`cli.uninstall.failed` records a state-file removal error under the uninstall correlation with
+`reason=operation-error` and the closed filesystem error code in `failureKind`. Uninstall removes
+the Memory key after the other owned files in its folder. If a Memory database file cannot be
+removed, its key stays available for a retry after the lock or permission issue is cleared.
 
 ## Chat citations
 

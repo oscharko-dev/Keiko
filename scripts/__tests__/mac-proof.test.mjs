@@ -1840,6 +1840,34 @@ describe("this repository", () => {
     ]);
   });
 
+  it("plans the registered Apple Silicon VM check and refuses an Intel leg for a PR", () => {
+    const identity = { base: "b", head: "h", merge: "m", pull: 1 };
+    const check = { job: "portable-secure-read", leg: { platform_target: "macos-arm64" } };
+    expect(jobPlan(workflow, check, identity, parse).steps).toContainEqual(
+      expect.objectContaining({
+        script: "node scripts/qualify-portable-secure-read.mjs macos-arm64",
+      }),
+    );
+    const intel = { ...check, leg: { platform_target: "macos-x64" } };
+    expect(() => jobPlan(workflow, intel, identity, parse)).toThrow(
+      "the job has no single leg for this check",
+    );
+  });
+
+  it.each([
+    ["${{ needs.mac-proof.outputs.legs }}", "Unknown expression context needs"],
+    ["${{ 'not rows' }}", "the job has no readable matrix include"],
+  ])("refuses an unsafe or unreadable matrix include %s in the Mac proof", (include, reason) => {
+    const identity = { base: "b", head: "h", merge: "m", pull: 1 };
+    const check = { job: "portable-secure-read", leg: { platform_target: "macos-arm64" } };
+    const withUncheckedMatrix = (source) => {
+      const definition = parse(source);
+      definition.jobs[check.job].strategy.matrix.include = include;
+      return definition;
+    };
+    expect(() => jobPlan(workflow, check, identity, withUncheckedMatrix)).toThrow(reason);
+  });
+
   it("asks dev's verifier in both places, with the same base", () => {
     const decide = parse(workflow).jobs["mac-proof"].steps.at(-1);
     const required = leg().steps.find((step) => step.name === require);

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -23,6 +23,7 @@ import { handleGatewayCertificate } from "./gateway-certificate-route.js";
 import { discoverGatewayRerankers, handleGatewaySetup } from "./gateway-setup.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import type { RouteContext, RouteResult } from "./routes.js";
+import { resetServerShuttingDownForTests } from "./sse-write.js";
 
 function chatAnswer(stream: boolean): { type: string; body: string } {
   const message = { role: "assistant", content: "OK" };
@@ -63,20 +64,41 @@ function ctx(body: unknown): RouteContext {
   return { req, res: new ServerResponse(req), params: {}, url, correlationId: undefined };
 }
 
+async function closeGatewayFixture(
+  directory: string,
+  server: Server | undefined,
+  deps: UiHandlerDeps | undefined,
+): Promise<void> {
+  try {
+    await deps?.dispose?.();
+  } finally {
+    resetServerShuttingDownForTests();
+    try {
+      if (server !== undefined) {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+}
+
 describe("adding a company certificate in model setup", () => {
-  let server: Server;
-  let directory: string;
   let deps: UiHandlerDeps;
   let baseUrl: string;
   let authority: string;
 
-  beforeAll(async () => {
-    directory = await mkdtemp(join(realpathSync(tmpdir()), "keiko-gw-cert-"));
-    server = gatewayServer();
+  beforeEach(async ({ onTestFinished }) => {
+    const directory = await mkdtemp(join(realpathSync(tmpdir()), "keiko-gw-cert-"));
+    const fixture: { server?: Server; deps?: UiHandlerDeps } = {};
+    onTestFinished(() => closeGatewayFixture(directory, fixture.server, fixture.deps));
+    const server = gatewayServer();
+    fixture.server = server;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     authority = `127.0.0.1:${String((server.address() as AddressInfo).port)}`;
     baseUrl = `https://${authority}/v1`;
-    deps = buildUiHandlerDeps({
+    fixture.deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: join(directory, "evidence"),
       env: {
@@ -85,13 +107,7 @@ describe("adding a company certificate in model setup", () => {
       },
       uiDbPath: join(directory, "keiko-ui.db"),
     });
-  });
-
-  afterAll(async () => {
-    await deps.dispose?.();
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-    rmSync(directory, { recursive: true, force: true });
+    deps = fixture.deps;
   });
 
   function check(certificate: string, address = baseUrl): Promise<RouteResult> {
@@ -116,6 +132,11 @@ describe("adding a company certificate in model setup", () => {
 
   async function confirmed(): Promise<string> {
     return ((await check(TEST_CA_CERT)).body as { certificateId: string }).certificateId;
+  }
+
+  async function installTrustedCertificate(): Promise<void> {
+    const result = await setup({ gatewayCertificate: await confirmed() });
+    expect(result.status).toBe(200);
   }
 
   it("shows what would be trusted, and for which address, before anything is", async () => {
@@ -189,6 +210,7 @@ describe("adding a company certificate in model setup", () => {
   });
 
   it("uses it when the gateway is asked for its rerankers", async () => {
+    await installTrustedCertificate();
     const provider = deps.gatewayConfig?.current()?.providers[0];
     if (provider === undefined) throw new Error("no provider");
     const asked: (readonly string[])[] = [];
@@ -208,26 +230,31 @@ describe("adding a company certificate in model setup", () => {
     expect(asked).toEqual([[authority]]);
   });
 
-  it("uses it for the tool check of the model too", () => {
+  it("uses it for the tool check of the model too", async () => {
+    await installTrustedCertificate();
     const capability = deps.gatewayConfig?.current()?.capabilities?.[0];
     expect(capability?.toolCallingVerification?.status).toBe("unsupported");
   });
 
   it("adds it to a running configuration that already has a certificate block", async () => {
-    await setup({ gatewayCertificate: await confirmed() });
+    await installTrustedCertificate();
+    await installTrustedCertificate();
     expect(running()).toEqual([authority]);
   });
 
   it("is already trusted once added", async () => {
+    await installTrustedCertificate();
     expect((await check(TEST_CA_CERT)).body).toMatchObject({ verdict: "fits" });
   });
 
   it("does not remove it for a save that fails", async () => {
+    await installTrustedCertificate();
     expect((await setup({ gatewayCertificate: null })).status).toBe(502);
     expect(running()).toEqual([authority]);
   });
 
   it("removes it without having to reach the gateway", async () => {
+    await installTrustedCertificate();
     const events: Record<string, unknown>[] = [];
     const sink = {
       write: (event: unknown): void => void events.push(event as Record<string, unknown>),

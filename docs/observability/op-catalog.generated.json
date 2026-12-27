@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cb119eeb290c4480bb2c7999b3ef31c46767785da899549f8717cb1982dcb312",
+    "catalogDigest": "119a9ccace76b0a867b03cfd7db14ecf0fa8cad46746a01119885694b85c77a3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -5833,6 +5833,11 @@
             "dataClass": "count",
             "required": true
           },
+          "runningVersionDiffers": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "runningPathRole": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -5983,7 +5988,7 @@
         "proofIds": ["cli.doctor.inventory.counts-only"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-cli/src/install-inventory-activity-log.ts:31",
-        "emitterSites": ["packages/keiko-cli/src/install-inventory-activity-log.ts:162"]
+        "emitterSites": ["packages/keiko-cli/src/install-inventory-activity-log.ts:164"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7028,8 +7033,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.completed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:874",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1258"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:893",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1277"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7092,10 +7097,10 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.failed.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:781",
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:800",
         "emitterSites": [
-          "packages/keiko-cli/src/uninstall.ts:941",
-          "packages/keiko-cli/src/uninstall.ts:1085"
+          "packages/keiko-cli/src/uninstall.ts:960",
+          "packages/keiko-cli/src/uninstall.ts:1104"
         ]
       },
       {
@@ -7187,8 +7192,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.handoff.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:834",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1157"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:853",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:1176"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -7252,8 +7257,8 @@
         "failureClasses": ["cli-uninstall"],
         "proofIds": ["cli.uninstall.started.persisted"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/uninstall.ts:742",
-        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:980"]
+        "registrationSite": "packages/keiko-cli/src/uninstall.ts:761",
+        "emitterSites": ["packages/keiko-cli/src/uninstall.ts:999"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -89566,6 +89571,12 @@
                   "required": true
                 },
                 {
+                  "name": "runningVersionDiffers",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "shadowedCount",
                   "type": "integer",
                   "dataClass": "count",
@@ -150842,25 +150853,25 @@
     {
       "op": "cli.uninstall.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:877",
+      "site": "packages/keiko-cli/src/uninstall.ts:896",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:784",
+      "site": "packages/keiko-cli/src/uninstall.ts:803",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.handoff",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:837",
+      "site": "packages/keiko-cli/src/uninstall.ts:856",
       "package": "keiko-cli"
     },
     {
       "op": "cli.uninstall.started",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/uninstall.ts:745",
+      "site": "packages/keiko-cli/src/uninstall.ts:764",
       "package": "keiko-cli"
     },
     {

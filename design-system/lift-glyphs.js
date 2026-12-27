@@ -612,7 +612,20 @@
   function render(root) {
     (root || document).querySelectorAll("[data-licon]").forEach(function (el) {
       if (el.dataset.liconDone) return;
-      el.innerHTML = svg(el.dataset.licon, Number.parseInt(el.dataset.size || "22", 10));
+      var nativeSvg = el.localName === "svg" && el.namespaceURI === "http://www.w3.org/2000/svg";
+      var size = nativeSvg ? el.getAttribute("width") : el.dataset.size;
+      var markup = svg(el.dataset.licon, Number.parseInt(size || "22", 10));
+      if (nativeSvg) {
+        var template = document.createElement("template");
+        template.innerHTML = markup;
+        var drawing = template.content.firstElementChild;
+        for (var attribute of drawing.attributes) {
+          if (attribute.name !== "aria-hidden") el.setAttribute(attribute.name, attribute.value);
+        }
+        el.replaceChildren(...drawing.childNodes);
+      } else {
+        el.innerHTML = markup;
+      }
       el.dataset.liconDone = "1";
     });
   }

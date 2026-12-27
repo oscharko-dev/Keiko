@@ -89,9 +89,13 @@ export function readPackageManifest(
 }
 
 // The real path of an existing entry (links resolved), or the path as given.
-export function realPathOrSelf(path: string, readFailureLog: InstallReadFailureLog): string {
+export function realPathOrSelf(
+  path: string,
+  readFailureLog: InstallReadFailureLog,
+  resolveRealPath: (path: string) => string = realpathSync,
+): string {
   try {
-    return realpathSync(path);
+    return resolveRealPath(path);
   } catch (error) {
     // An entry that exists but cannot be resolved keeps its own spelling.
     const code = (error as NodeJS.ErrnoException).code;

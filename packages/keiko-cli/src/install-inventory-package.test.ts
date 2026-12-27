@@ -7,7 +7,11 @@ import { dirname, join, resolve, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyInstallFolder } from "./install-inventory-classifier.js";
 import { collectInstallInventory, defaultInstallInventoryContext } from "./install-inventory.js";
-import { packageForShimFolder, packageInstallType } from "./install-inventory-path.js";
+import {
+  collectPathCandidates,
+  packageForShimFolder,
+  packageInstallType,
+} from "./install-inventory-path.js";
 import { createInstallReadFailureLog } from "./install-inventory-failures.js";
 import {
   canonicalIdentity,
@@ -32,13 +36,22 @@ function refuse(): never {
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  const host = <T>(path: T): T =>
-    windowsSpelling.active && typeof path === "string" ? (path.replaceAll("\\", "/") as T) : path;
+  const host = <T>(path: T): T => {
+    if (!windowsSpelling.active || typeof path !== "string" || process.platform === "win32") {
+      return path;
+    }
+    // The host's resolve() prepends its cwd to a Windows spelling it sees as relative.
+    const cwdPrefix = `${process.cwd()}/`;
+    const windowsPath = path.startsWith(`${cwdPrefix}\\`) ? path.slice(cwdPrefix.length) : path;
+    return windowsPath.replaceAll("\\", "/") as T;
+  };
   return {
     ...actual,
     readFileSync: (
       ...args: Parameters<typeof actual.readFileSync>
     ): ReturnType<typeof actual.readFileSync> => actual.readFileSync(host(args[0]), args[1]),
+    openSync: (...args: Parameters<typeof actual.openSync>): number =>
+      actual.openSync(host(args[0]), args[1], args[2]),
     existsSync: (path: string): boolean =>
       refusal.path === path
         ? false
@@ -65,6 +78,17 @@ afterEach(() => {
   windowsSpelling.active = false;
 });
 
+function writeBuiltPackage(root: string, version: string): void {
+  mkdirSync(join(root, "dist", "cli"), { recursive: true });
+  mkdirSync(join(root, "dist", "ui", "static"), { recursive: true });
+  writeFileSync(join(root, "dist", "cli", "index.js"), "");
+  writeFileSync(join(root, "dist", "ui", "static", "index.html"), "");
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ name: "@oscharko-dev/keiko", version }),
+  );
+}
+
 describe("shared package readers", () => {
   it.each(["darwin", "win32", "linux"] as const)("canonicalizes identity for %s", (platform) => {
     const scope = {
@@ -89,6 +113,50 @@ describe("shared package readers", () => {
     windowsFiles.add(`${folder}\\keiko.cmd`);
     expect(packageInstallType(packageRoot, "win32", createInstallReadFailureLog())).toBe("global");
   });
+
+  it.each([undefined, "keiko.cmd", "keiko.ps1"])(
+    "classifies a Windows portable launcher beside a leftover package with npm shim %s",
+    (shim) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-inventory-portable-path-")));
+      try {
+        const layout = layoutFor("windows-x64", join(root, "Keiko"));
+        writeBuiltPackage(layout.appRoot, "1.8.0");
+        writeBuiltPackage(
+          join(layout.installRoot, "node_modules", "@oscharko-dev", "keiko"),
+          "1.7.2",
+        );
+        mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+        mkdirSync(dirname(layout.runtimeNodePath), { recursive: true });
+        writeFileSync(layout.setupManifestPath, '{"schemaVersion":1}');
+        writeFileSync(layout.primaryLauncherPath, "");
+        writeFileSync(layout.runtimeNodePath, "");
+        const folder = win32.normalize(layout.installRoot);
+        windowsFiles.add(win32.join(folder, "keiko.exe"));
+        if (shim !== undefined) writeFileSync(join(layout.installRoot, shim), "");
+        windowsSpelling.active = true;
+        const scope = {
+          ...defaultInstallInventoryContext({
+            cwd: root,
+            env: { PATH: folder },
+            platform: "win32",
+          }),
+          readFailureLog: createInstallReadFailureLog(),
+        };
+
+        const { candidates } = collectPathCandidates(scope);
+        expect(candidates).toEqual([
+          expect.objectContaining({
+            version: shim === undefined ? "1.8.0" : "1.7.2",
+            finding: undefined,
+            pathRole: "winner",
+          }),
+        ]);
+        expect(candidates[0]?.installedAs).toBe(shim === undefined ? "portable-root" : undefined);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   // A Windows npm global folder as the working folder is not a project, whatever package.json it has.
   it("lists a project package only while no npm command shim lies beside it", () => {

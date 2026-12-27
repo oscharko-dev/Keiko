@@ -14,20 +14,25 @@
       source.textContent = index === 0 ? original : '1  expect(unit).toBe("s")';
     }),
   );
-  const outcome = get("#outcome", window.HTMLSelectElement);
-  const states = [
-    ["ok", "success", "2 tests passed · exit 0", "stdout   2 passed\nstderr   empty"],
+  const outcome = get("#outcome", window.ReferenceSelect);
+  const states = new Map([
+    ["Passed", ["ok", "success", "2 tests passed · exit 0", "stdout   2 passed\nstderr   empty"]],
     [
-      "failed",
-      "error",
-      "1 test failed · exit 1",
-      "stdout   1 passed, 1 failed\nstderr   Expected s, received sec",
+      "Failed",
+      [
+        "failed",
+        "error",
+        "1 test failed · exit 1",
+        "stdout   1 passed, 1 failed\nstderr   Expected s, received sec",
+      ],
     ],
-    ["", "info", "Skipped · no check requested", "No command ran."],
-    ["", "stop", "Stopped by you", "Output incomplete."],
-  ];
+    ["Skipped", ["", "info", "Skipped · no check requested", "No command ran."]],
+    ["Stopped", ["", "stop", "Stopped by you", "Output incomplete."]],
+  ]);
   outcome.addEventListener("change", () => {
-    const [tone, glyph, summary, text] = states[outcome.selectedIndex];
+    const state = states.get(outcome.value);
+    if (!state) return;
+    const [tone, glyph, summary, text] = state;
     for (const selector of ["#verdict", "#review-result"]) {
       const verdict = get(selector, window.HTMLElement);
       window.reference.announce(verdict, summary, tone, glyph);
@@ -35,5 +40,12 @@
     }
     get("#transcript", window.HTMLPreElement).textContent =
       outcome.value === "Skipped" ? text : "npm test\n" + text;
+  });
+  const earlier = get("#show-earlier", window.HTMLButtonElement);
+  earlier.addEventListener("click", () => {
+    const message = get("#earlier-message", window.HTMLElement);
+    message.hidden = false;
+    message.focus({ preventScroll: true });
+    earlier.hidden = true;
   });
 })();

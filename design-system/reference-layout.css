@@ -1,0 +1,35 @@
+/* Reference reading surfaces. Keep comparisons local to their own scroll region. */
+.ds .c-scroll-region {
+  max-inline-size: 100%;
+  overflow: auto;
+}
+
+.ds .ev-otabs {
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.ds .ev-otab {
+  flex: none;
+  padding-inline: var(--space-4);
+  white-space: nowrap;
+}
+
+.ds .c-density-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.ds figure.ev-stage {
+  margin: 0;
+}
+
+.ds .kx-ctl[aria-hidden="true"] {
+  cursor: default;
+}
+
+.ds .ev-status .di[hidden] {
+  display: none;
+}

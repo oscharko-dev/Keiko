@@ -168,12 +168,12 @@ as executed and `dev` may reuse those uploads. Conditions: `docs/qa/local-ci.md`
 The run of points 4 and 5 must name this pull request and the base it was merged into (`run-name`,
 D6): a run measures the merge of head and base, so the same head against another base is another tree.
 
-The portable secure-read matrix requires successful evidence for all four exact native job names,
-not merely one matching matrix prefix. Missing or unsuccessful evidence for either macOS
-architecture, Linux x64, or Windows x64 forces fresh execution of that leg on `dev`, and of the
-whole matrix elsewhere. Its fixture is shared with the
-post-merge portable workflow, while archive identity, staging, signing, and attestation remain
-release-specific proofs outside this reuse claim.
+Portable secure-read evidence requires success under all three integration leg names: Linux x64,
+Windows x64, and macOS arm64. Missing or unsuccessful evidence forces fresh execution of that
+leg on `dev`, and of the integration matrix elsewhere. The amendment of 2026-12-27 defines when
+Intel is measured. The post-merge portable workflow shares the secure-read fixture. Archive
+identity, staging, signing, and attestation remain release-specific proofs outside this reuse
+claim.
 
 ### D3 — Every uncertainty runs the full matrix
 
@@ -365,6 +365,23 @@ failed download or an unreadable one included, builds on the tag as before.
 - A partial re-run of the pull request's build keeps files of an earlier attempt, which cannot be
   assembled with the new ones: the tag build then builds. Re-run all jobs to keep the reuse.
 - A release pull request merged before its build finished releases as before.
+
+### Amendment 2026-12-27 — Intel secure-read runs in nightly full control
+
+On 2026-12-27, PR #5018's Intel portable secure-read leg received no runner and executed no
+steps. It was the only unavailable leg in
+[both attempts of the CI run](https://github.com/oscharko-dev/Keiko/actions/runs/52132467749).
+The owner's decision moves that measurement to `nightly-test-control.yml`, both on its
+schedule and when started by hand.
+
+The reusable CI workflow adds the `macos-15-intel` row before runner allocation, when the
+nightly caller opts in. A regular pull request, merge group, push, or direct dispatch of CI
+creates only the Linux x64, Windows x64, and macOS arm64 rows. The aggregate still requires
+the selected native matrix to succeed. Every Intel failure in nightly full control makes the
+nightly run red. Pull-request runs lend evidence only for their three native rows.
+
+The nightly check can surface an Intel-only failure after integration.
+The release builds retain their Intel Mac qualification.
 
 ## Consequences
 

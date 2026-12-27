@@ -12,6 +12,8 @@ import {
   REUSED_JOB_NAMES,
   REUSED_JOB_PREFIXES,
 } from "../resolve-verified-tree-evidence.mjs";
+import { expressionScope } from "../lib/ci-local/expressions.mjs";
+import { expandMatrix } from "../lib/ci-local/plan.mjs";
 import { pullRequestJobNames } from "../lib/workflow-trigger-scenarios.mjs";
 import { describe, expect, it } from "vitest";
 
@@ -30,6 +32,15 @@ import { describe, expect, it } from "vitest";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const workflow = YAML.parse(readFileSync(join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
 const jobs = workflow.jobs;
+const nightly = YAML.parse(
+  readFileSync(join(repoRoot, ".github", "workflows", "nightly-test-control.yml"), "utf8"),
+);
+const portableTargets = [
+  { platform_target: "linux-x64", runner: "ubuntu-latest" },
+  { platform_target: "windows-x64", runner: "windows-latest" },
+  { platform_target: "macos-arm64", runner: "macos-26" },
+];
+const intelTarget = { platform_target: "macos-x64", runner: "macos-15-intel" };
 
 /** Every job whose verdict a verified tree lets this run reuse. */
 const GATED_JOBS = Object.freeze([
@@ -298,7 +309,8 @@ function gatedDisplayNames(job) {
     );
   }
   if (!name.includes("${{ matrix.platform_target }}")) return [name];
-  return definition.strategy.matrix.include.map((target) =>
+  const context = expressionScope({ github: { event_name: "pull_request" }, inputs: {} });
+  return expandMatrix(definition.strategy, context).map((target) =>
     name.replace("${{ matrix.platform_target }}", target.platform_target),
   );
 }
@@ -342,6 +354,7 @@ const BROWSER_SMOKE_JOBS = [
     env: "FIREFOX_RESULT",
     script: "test:e2e:smoke:firefox",
     project: "firefox",
+    referenceTests: "",
     step: "Release smoke E2E (Firefox)",
     upload: "Upload Firefox smoke traces on failure",
     artifact: "playwright-firefox-smoke-traces-${{ matrix.shard }}",
@@ -352,6 +365,8 @@ const BROWSER_SMOKE_JOBS = [
     env: "WEBKIT_RESULT",
     script: "test:e2e:smoke:webkit",
     project: "webkit",
+    // The design reference's WebKit cases run here, before Playwright so `--shard` still reaches it.
+    referenceTests: "node design-system/run-tests.js webkit && ",
     step: "Release smoke E2E (WebKit Safari proxy)",
     upload: "Upload WebKit smoke traces on failure",
     artifact: "playwright-webkit-smoke-traces-${{ matrix.shard }}",
@@ -381,6 +396,7 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
     const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
     expect(manifest.scripts[browser.script]).toBe(
       "npm run build:packages && npm run build:ui && " +
+        browser.referenceTests +
         `playwright test --config tests/e2e/config/playwright.config.ts --project=${browser.project} --grep @smoke`,
     );
     expect(readFileSync(join(repoRoot, "tests/e2e/config/playwright.config.ts"), "utf8")).toMatch(
@@ -593,14 +609,47 @@ describe("the aggregator still fails closed", () => {
     expect(runAggregator({ PORTABLE_SECURE_READ_RESULT: "skipped" })).toBe(1);
   });
 
-  it("requires the four native portable secure-read legs before merging", () => {
+  it("lets the nightly caller opt in to Intel through a default-off boolean", () => {
+    expect(workflow.on.workflow_call?.inputs?.["run-intel-secure-read"]).toMatchObject({
+      type: "boolean",
+      default: false,
+    });
+    expect(nightly.jobs["full-control"]).toMatchObject({
+      uses: "./.github/workflows/ci.yml",
+      with: { "run-intel-secure-read": true },
+    });
+    expect(Object.keys(nightly.on)).toEqual(["schedule", "workflow_dispatch"]);
+  });
+
+  it.each([
+    ["pull_request", {}, portableTargets],
+    ["merge_group", {}, portableTargets],
+    ["push", {}, portableTargets],
+    ["workflow_dispatch", {}, portableTargets],
+    ["schedule", {}, portableTargets],
+    ["pull_request", { "run-intel-secure-read": true }, portableTargets],
+    ["merge_group", { "run-intel-secure-read": true }, portableTargets],
+    ["push", { "run-intel-secure-read": true }, portableTargets],
+    ["schedule", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
+    ["workflow_dispatch", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
+  ])("selects portable secure-read legs for %s with inputs %j", (event, inputs, targets) => {
+    const context = expressionScope({ github: { event_name: event }, inputs: inputs ?? {} });
+    expect(expandMatrix(jobs["portable-secure-read"].strategy, context)).toEqual(targets);
+  });
+
+  it.each(["schedule", "workflow_dispatch"])(
+    "refuses an unsuccessful portable matrix in nightly %s",
+    (event) => {
+      for (const result of ["failure", "cancelled", "skipped", ""]) {
+        expect(runAggregator({ CI_EVENT_NAME: event, PORTABLE_SECURE_READ_RESULT: result })).toBe(
+          1,
+        );
+      }
+    },
+  );
+
+  it("keeps every selected native portable secure-read leg required", () => {
     const job = jobs["portable-secure-read"];
-    expect(job.strategy.matrix.include).toEqual([
-      { platform_target: "linux-x64", runner: "ubuntu-latest" },
-      { platform_target: "windows-x64", runner: "windows-latest" },
-      { platform_target: "macos-arm64", runner: "macos-26" },
-      { platform_target: "macos-x64", runner: "macos-15-intel" },
-    ]);
     const qualify = job.steps.filter(
       (step) =>
         step.run === "node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}",

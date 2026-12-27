@@ -182,32 +182,6 @@
         font-size: 13px;
         color: var(--fg-muted);
       }
-      .sm-pick {
-        position: relative;
-        display: flex;
-        align-items: center;
-        height: 32px;
-        padding: 0 32px 0 11px;
-        border: 1px solid var(--input-border);
-        border-radius: var(--radius-control);
-        background: var(--surface-primary);
-        font-size: 13px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        flex-wrap: wrap;
-      }
-      .sm-pick small {
-        color: var(--fg-muted);
-        font-size: 12px;
-        padding-left: 6px;
-      }
-      .sm-pick .chev {
-        position: absolute;
-        right: 10px;
-        top: 8px;
-        color: var(--fg-muted);
-      }
       .sm-under {
         grid-column: 2 / -1;
         margin: -6px 0 0 -10px;
@@ -251,24 +225,6 @@
       }
       .sm-row--setup {
         grid-template-columns: 28px minmax(0, 1fr) 150px 210px;
-      }
-      .sm-pick.sm-pick--one {
-        white-space: nowrap;
-      }
-      .sm-pick-t {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        min-width: 0;
-        flex: 1;
-      }
-      /* Phone width: no picker can hold a model id in one line, so it wraps instead of hiding it. */
-      @media (max-width: 420px) {
-        .sm-pick.sm-pick--one {
-          white-space: normal;
-        }
-        .sm-pick-t {
-          overflow-wrap: anywhere;
-        }
       }
       @container (max-width: 40rem) {
         .sm-row--setup {
@@ -394,12 +350,10 @@
       }
       .sm-name,
       .sm-st,
-      .sm-pick,
       .sm .c-btn,
       .sm-dlg .c-btn {
         white-space: normal;
       }
-      .sm-pick,
       .sm .c-btn,
       .sm-dlg .c-btn {
         block-size: auto;
@@ -443,6 +397,7 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="select.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -590,10 +545,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
-                    ><span class="sm-pick-t">gpt-oss-120b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">gpt-oss-120b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -608,10 +562,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="qwen3-embedding-8b"
-                    ><span class="sm-pick-t">qwen3-embedding-8b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">qwen3-embedding-8b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -626,10 +579,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
-                    ><span class="sm-pick-t">qwen3-reranker-4b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">qwen3-reranker-4b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -642,10 +594,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="whisper-large-v3"
-                    ><span class="sm-pick-t">whisper-large-v3</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">whisper-large-v3</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -658,10 +609,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="tts-1"
-                    ><span class="sm-pick-t">tts-1</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">tts-1</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -706,10 +656,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
-                    ><span class="sm-pick-t">gpt-oss-120b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">gpt-oss-120b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -745,10 +694,9 @@
                   <span class="sm-st"
                     ><span class="ico" data-licon="clock" data-size="15"></span
                     ><span data-copy="su.unf">Check didn't finish</span></span
-                  ><span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
-                    ><span class="sm-pick-t">qwen3-reranker-4b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">qwen3-reranker-4b</span></span
+                  >
                 </div>
               </div>
               <div class="sm-dlg-f">
@@ -776,10 +724,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
-                    ><span class="sm-pick-t">gpt-oss-120b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">gpt-oss-120b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1051,10 +998,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="gpt-oss-120b"
-                    ><span class="sm-pick-t">gpt-oss-120b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">gpt-oss-120b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1069,10 +1015,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="qwen3-embedding-8b"
-                    ><span class="sm-pick-t">qwen3-embedding-8b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">qwen3-embedding-8b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1087,10 +1032,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="qwen3-reranker-4b"
-                    ><span class="sm-pick-t">qwen3-reranker-4b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">qwen3-reranker-4b</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1103,10 +1047,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="whisper-large-v3"
-                    ><span class="sm-pick-t">whisper-large-v3</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">whisper-large-v3</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1119,10 +1062,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="tts-1"
-                    ><span class="sm-pick-t">tts-1</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">tts-1</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1384,11 +1326,11 @@
                       Processes documents for search in every Knowledge Pod.
                     </div>
                   </div>
-                  <span class="sm-pick sm-pick--one" title="qwen3-embedding-8b"
-                    ><span class="sm-pick-t" data-copy="role.emb.auto"
+                  <span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model" data-copy="role.emb.auto"
                       >Automatic · qwen3-embedding-8b</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                    ></span
+                  >
                 </div>
                 <div class="sm-row sm-row--role">
                   <span class="sm-ico"
@@ -1852,10 +1794,9 @@
                     until all are ready.
                   </div>
                 </div>
-                <span class="sm-pick"
-                  >qwen3-embedding-8b<small>→ bge-m3</small
-                  ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                ></span>
+                <span class="c-select-specimen-value"
+                  >qwen3-embedding-8b<small>→ bge-m3</small></span
+                >
                 <div class="sm-under">
                   <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.pods">
                     Open Knowledge Pods
@@ -1872,10 +1813,9 @@
                     Keiko sorts search hits by its own search score.
                   </div>
                 </div>
-                <span class="sm-pick"
-                  ><span data-copy="role.rr.off">Off</span
-                  ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                ></span>
+                <span class="c-select-specimen-value"
+                  ><span data-copy="role.rr.off">Off</span></span
+                >
               </div>
             </div>
             <div class="c-msg c-msg--hint c-msg--compact">
@@ -1915,10 +1855,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="whisper-large-v3"
-                    ><span class="sm-pick-t">whisper-large-v3</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">whisper-large-v3</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"
@@ -1931,10 +1870,9 @@
                   <span class="sm-st sm-st--ok"
                     ><span class="ico" data-licon="success" data-size="15"></span
                     ><span data-copy="st.ready">Ready</span></span
-                  ><span class="sm-pick sm-pick--one" title="tts-1"
-                    ><span class="sm-pick-t">tts-1</span
-                    ><span class="chev ico" data-licon="chevron" data-size="14"></span
-                  ></span>
+                  ><span class="c-select-specimen-value"
+                    ><span class="c-select-specimen-model">tts-1</span></span
+                  >
                 </div>
                 <div class="sm-row sm-row--setup">
                   <span class="sm-ico"

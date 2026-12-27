@@ -12,6 +12,7 @@ The answer pattern lacks live scope changes, context budgets, incomplete evidenc
 ## Migration package 2
 
 - [CopyButton.tsx](../../packages/keiko-ui/src/app/components/desktop/copy/CopyButton.tsx), the one copy button of every output ([files.html](../files.html#copy))
+- [copyButton.module.css](../../packages/keiko-ui/src/app/components/desktop/copy/copyButton.module.css)
 - [ChatConnectorsControl.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatConnectorsControl.tsx)
 - [ChatContextMeter.module.css](../../packages/keiko-ui/src/app/components/desktop/ChatContextMeter.module.css)
 - [ChatContextMeter.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatContextMeter.tsx)
@@ -22,6 +23,8 @@ The answer pattern lacks live scope changes, context budgets, incomplete evidenc
 - [ConnectedEvidenceInspection.tsx](../../packages/keiko-ui/src/app/components/desktop/ConnectedEvidenceInspection.tsx)
 - [ConnectedScopePill.tsx](../../packages/keiko-ui/src/app/components/desktop/ConnectedScopePill.tsx)
 - [ConnectionNoticeUnavailable.tsx](../../packages/keiko-ui/src/app/components/desktop/ConnectionNoticeUnavailable.tsx)
+- [SourceConnectionNotice.tsx](../../packages/keiko-ui/src/app/components/desktop/SourceConnectionNotice.tsx)
+- [PodKeywordOnlyNotice.tsx](../../packages/keiko-ui/src/app/components/desktop/PodKeywordOnlyNotice.tsx)
 - [ConnectorScopePill.tsx](../../packages/keiko-ui/src/app/components/desktop/ConnectorScopePill.tsx)
 - [ConnectorsMenu.module.css](../../packages/keiko-ui/src/app/components/desktop/ConnectorsMenu.module.css)
 - [ConnectorsMenu.tsx](../../packages/keiko-ui/src/app/components/desktop/ConnectorsMenu.tsx)

@@ -587,7 +587,7 @@ function toolActivity(timeline: Locator, tool: string): Locator {
 async function openCompletedTool(row: Locator, label: string): Promise<void> {
   await expect(row).toHaveCount(1);
   await expect(row).toBeVisible();
-  const summary = row.locator("summary");
+  const summary = row.locator(":scope > summary");
   await summary.click();
   await expect(row).toHaveAttribute("open", "");
   await expect(summary.getByText(label, { exact: true })).toBeVisible();
@@ -601,6 +601,7 @@ test("#2386 authority: matches a completed tool with quotes in its identifier", 
       <li>
         <details data-tool-state="succeeded">
           <summary><span title='tool"quoted'>Localized tool name</span></summary>
+          <details><summary>Technical details</summary></details>
           <p>Tool output</p>
         </details>
       </li>

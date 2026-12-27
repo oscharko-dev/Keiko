@@ -6,7 +6,7 @@
     (section) => section instanceof window.HTMLElement && section.dataset.group !== undefined,
   );
   const search = get("#search-tokens", window.HTMLInputElement);
-  const availability = get("#availability", window.HTMLSelectElement);
+  const availability = get("#availability", window.ReferenceSelect);
   /** @param {HTMLElement} token */
   function availabilityOf(token) {
     if (token.dataset.referenceOnly !== undefined) return "reference";
