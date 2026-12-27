@@ -41,6 +41,25 @@ import {
   windowsStartMenuRegistrationPath,
 } from "./portable-maintenance.js";
 
+// The one path whose second `lstat` (the one without options) finds it gone; unset, every call
+// reaches the file system.
+const vanishing = vi.hoisted(() => ({ path: undefined as string | undefined }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    lstatSync: (
+      ...args: Parameters<typeof actual.lstatSync>
+    ): ReturnType<typeof actual.lstatSync> => {
+      if (args[0] === vanishing.path && args[1] === undefined) {
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      }
+      return actual.lstatSync(...args);
+    },
+  };
+});
+
 const TRUSTED_WINDOWS_POWERSHELL = String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
 
 it("admits the Linux supervisor without admitting arbitrary native runtime entries", () => {
@@ -822,6 +841,24 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
       rmSync(root, { recursive: true, force: true });
     }
     expect(failures).toEqual([expect.objectContaining({ code: "ENAMETOOLONG" })]);
+  });
+
+  it("does not report a shortcut that disappears while it is being read", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-shortcut-vanishes-"));
+    const failures: unknown[] = [];
+    const options = {
+      onAttestationError: (error: unknown): void => void failures.push(error),
+    };
+    try {
+      const shortcut = join(root, "Keiko.lnk");
+      writeFileSync(shortcut, "x");
+      vanishing.path = shortcut;
+      expect(parseWindowsStartMenuRegistration(shortcut, {}, options)).toBeUndefined();
+    } finally {
+      vanishing.path = undefined;
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(failures).toEqual([]);
   });
 });
 

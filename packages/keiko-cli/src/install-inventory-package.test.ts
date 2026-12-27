@@ -1,9 +1,9 @@
 // The read-failure branches of the shared package readers (#3618): a folder Keiko may not look
 // into, an entry whose real path cannot be resolved and a manifest that cannot be read. File
 // systems cannot refuse these portably, so `node:fs` refuses them here.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyInstallFolder } from "./install-inventory-classifier.js";
 import { collectInstallInventory, defaultInstallInventoryContext } from "./install-inventory.js";
@@ -16,8 +16,11 @@ import {
   readPackageManifest,
   realPathOrSelf,
 } from "./install-inventory-package.js";
+import { layoutFor } from "./portable-shared.js";
 
 const windowsFiles = vi.hoisted(() => new Set<string>());
+// While `active`, a Windows spelling reaches the file it names, on every host.
+const windowsSpelling = vi.hoisted(() => ({ active: false }));
 const refusal = vi.hoisted(() => ({
   code: undefined as string | undefined,
   path: undefined as string | undefined,
@@ -29,19 +32,28 @@ function refuse(): never {
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
+  const host = <T>(path: T): T =>
+    windowsSpelling.active && typeof path === "string" ? (path.replaceAll("\\", "/") as T) : path;
   return {
     ...actual,
+    readFileSync: (
+      ...args: Parameters<typeof actual.readFileSync>
+    ): ReturnType<typeof actual.readFileSync> => actual.readFileSync(host(args[0]), args[1]),
     existsSync: (path: string): boolean =>
-      refusal.path === path ? false : refusal.code === undefined ? actual.existsSync(path) : true,
+      refusal.path === path
+        ? false
+        : refusal.code === undefined
+          ? actual.existsSync(host(path))
+          : true,
     statSync: (...args: Parameters<typeof actual.statSync>): ReturnType<typeof actual.statSync> =>
       refusal.code === undefined || (refusal.path !== undefined && refusal.path !== args[0])
         ? typeof args[0] === "string" && windowsFiles.has(args[0])
           ? actual.statSync(import.meta.filename)
-          : actual.statSync(...args)
+          : actual.statSync(host(args[0]), args[1])
         : refuse(),
     realpathSync: (path: string): string =>
       refusal.code === undefined || (refusal.path !== undefined && refusal.path !== path)
-        ? actual.realpathSync(path)
+        ? actual.realpathSync(host(path))
         : refuse(),
   };
 });
@@ -50,6 +62,7 @@ afterEach(() => {
   refusal.code = undefined;
   refusal.path = undefined;
   windowsFiles.clear();
+  windowsSpelling.active = false;
 });
 
 describe("shared package readers", () => {
@@ -75,6 +88,51 @@ describe("shared package readers", () => {
     });
     windowsFiles.add(`${folder}\\keiko.cmd`);
     expect(packageInstallType(packageRoot, "win32", createInstallReadFailureLog())).toBe("global");
+  });
+
+  // A Windows npm global folder as the working folder is not a project, whatever package.json it has.
+  it("lists a project package only while no npm command shim lies beside it", () => {
+    const cwd = resolve("fixtures", "npm-global");
+    const root = resolve(cwd, "node_modules", "@oscharko-dev", "keiko");
+    windowsFiles.add(root);
+    windowsFiles.add(win32.join(cwd, "package.json"));
+    const scope = defaultInstallInventoryContext({
+      cwd,
+      home: cwd,
+      env: {},
+      argv: [],
+      platform: "win32",
+    });
+    const kinds = (): string[] => collectInstallInventory(scope).entries.map((entry) => entry.kind);
+    expect(kinds()).toContain("project-package");
+    windowsFiles.add(win32.join(cwd, "keiko.cmd"));
+    expect(kinds()).not.toContain("project-package");
+  });
+
+  // The manifest names no app, so only the folder's place below the root makes it portable.
+  it("places the app folder of a Windows generation whose setup manifest is damaged", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-inventory-generation-")));
+    try {
+      const layout = layoutFor("windows-x64", join(root, "Keiko"));
+      const app = join(layout.installRoot, ".portable", "generations", "a".repeat(64), "app");
+      mkdirSync(dirname(layout.setupManifestPath), { recursive: true });
+      writeFileSync(layout.setupManifestPath, "{ broken", "utf8");
+      mkdirSync(app, { recursive: true });
+      windowsSpelling.active = true;
+      const scope = defaultInstallInventoryContext({
+        cwd: root,
+        home: root,
+        env: {},
+        argv: [],
+        platform: "win32",
+      });
+      expect(classifyInstallFolder(app, scope)).toMatchObject({
+        layout: "portable",
+        version: undefined,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps a refused project package distinct from an absent install", () => {

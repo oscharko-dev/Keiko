@@ -203,6 +203,20 @@ describe("doctor", () => {
     expect(out.indexOf("Diagnosis:")).toBeLessThan(out.indexOf("Installs on this computer:"));
   });
 
+  it.each(["--help", "-h"])("prints only its usage for %s", async (flag) => {
+    const captured = makeCapturedIo();
+    const code = await runDoctorCli(
+      [flag],
+      captured.io,
+      {},
+      { cwd: makeRoot(), activityLog: LOG_MUST_NOT_LOAD },
+    );
+    expect(code).toBe(0);
+    expect(captured.out()).toMatch(/^Usage:\n {2}keiko doctor\n/u);
+    expect(captured.out()).not.toContain("Diagnosis:");
+    expect(captured.err()).toBe("");
+  });
+
   it("prints remediation guidance", async () => {
     const root = makeRoot();
     const c = makeCapturedIo();
@@ -382,6 +396,29 @@ describe("doctor launch report on a hostile path", () => {
     expect(printed).not.toContain("\u009b");
     expect(printed).not.toMatch(/^Status: all good/mu);
   });
+
+  // The second warning needs the running entry to be the checkout's own build, so only a hostile
+  // checkout folder reaches its two locations.
+  it.skipIf(process.platform === "win32")(
+    "prints the local-install warning of a hostile checkout folder without control characters",
+    () => {
+      const root = join(makeRoot(), hostileName);
+      writeInstalledPackage(root);
+      mkdirSync(join(root, "dist", "cli"), { recursive: true });
+      mkdirSync(join(root, "dist", "ui", "static"), { recursive: true });
+      writeFileSync(join(root, "package.json"), '{"name":"@oscharko-dev/keiko"}', "utf8");
+      writeFileSync(join(root, "dist", "cli", "index.js"), "", "utf8");
+      writeFileSync(join(root, "dist", "ui", "static", "index.html"), "", "utf8");
+      const captured = makeCapturedIo();
+      const argv = [process.execPath, join(root, "dist", "cli", "index.js")];
+      emitDoctorWarning(captured.io, { cwd: root, argv });
+      expect(captured.err()).toContain("package installed in this workspace");
+      expect(captured.err()).toContain("Status: all good");
+      expect(captured.err()).not.toContain("\u001b");
+      expect(captured.err()).not.toContain("\u009b");
+      expect(captured.err()).not.toMatch(/^Status: all good/mu);
+    },
+  );
 
   // Windows has no control characters in file names.
   it.skipIf(process.platform === "win32")(

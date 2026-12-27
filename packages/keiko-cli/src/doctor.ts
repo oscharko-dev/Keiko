@@ -22,6 +22,12 @@ import {
   resolvePreferredInstallLayout,
 } from "./install-layout.js";
 
+const USAGE = `Usage:
+  keiko doctor
+
+Shows which Keiko runs and which other installs on this computer are stale.
+`;
+
 interface PackageJsonLike {
   readonly version?: unknown;
 }
@@ -206,11 +212,15 @@ function printLaunchReport(io: CliIo, report: DoctorReport): void {
 // exactly what is broken. So the whole report is printed and the exit code fixed first; the log
 // line comes last, and a log that cannot be written changes neither.
 export async function runDoctorCli(
-  _args: readonly string[],
+  args: readonly string[],
   io: CliIo,
   env: EnvSource,
   deps: DoctorCliDeps = {},
 ): Promise<number> {
+  if (args.includes("--help") || args.includes("-h")) {
+    io.out(USAGE);
+    return 0;
+  }
   printLaunchReport(io, collectDoctorReport(deps));
   const context = inventoryContext(env, deps);
   const inventory = collectInstallInventory(context);

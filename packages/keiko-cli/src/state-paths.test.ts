@@ -1169,3 +1169,16 @@ describe("scanRuntimeState memory key beside a copy of the database", () => {
     );
   });
 });
+
+describe("scanRuntimeState memory key beside only its database", () => {
+  it("claims the key, since the database is Keiko's own proof for it", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(join(stateDir, "memory"), { recursive: true });
+    writeFileSync(join(stateDir, "memory", "keiko-memory.db"), "x", "utf8");
+    writeFileSync(join(stateDir, "memory", "vault.key"), Buffer.alloc(32).toString("base64"));
+
+    const scan = scanRuntimeState(stateDir);
+
+    expect(scan.files.map(({ relPath }) => relPath)).toContain("memory/vault.key");
+  });
+});
