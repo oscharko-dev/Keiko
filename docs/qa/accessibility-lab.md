@@ -145,7 +145,8 @@ the findings:
   or one member of an unchecked group. Arrow-key widgets with roving tabindex contribute their
   current Tab stop. A transparent control can still take focus, and image-map links use their
   associated image's box. A person checks whether the missed control has another keyboard path. A
-  surface that closed before this comparison, with stops not yet visited, is a review item too;
+  surface that closed before this comparison, with stops not yet visited, is a review item too. Editable regions and media controls without
+  a `tabindex` attribute are not part of this comparison;
 - Tab leaving an open modal with the page body active. Chromium does this at a bare native
   `showModal()` boundary when it loses document focus, then the next Tab returns to the first
   control. Keiko's command palette keeps focus in its search field. The body reading needs human

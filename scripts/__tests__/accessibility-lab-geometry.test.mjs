@@ -767,6 +767,16 @@ describe("accessibility lab layout facts", () => {
       1,
     ],
     [
+      "a control inside a nested svg, which has no client size",
+      `<svg data-rect="0,0,200,200" data-client="200,200"><svg style="overflow: hidden" data-rect="0,0,100,100" data-client="0,0"><foreignObject><button data-rect="10,10,20,20" data-top>Nested</button></foreignObject></svg></svg>`,
+      0,
+    ],
+    [
+      "a control outside a scaled svg, whose client size is unscaled",
+      `<svg style="overflow: hidden" data-rect="0,0,50,50" data-client="100,100"><foreignObject><button data-rect="60,10,20,20" data-top>Scaled</button></foreignObject></svg>`,
+      1,
+    ],
+    [
       "a control in the border of its box",
       `<div style="overflow: hidden" data-rect="0,0,100,100" data-client="60,60" data-border="20"><button data-rect="0,30,20,20" data-top>Border</button></div>`,
       1,

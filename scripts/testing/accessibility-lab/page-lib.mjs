@@ -4,7 +4,7 @@
 // DevTools protocol (no inline script tag, so Keiko's content security policy stays on). Every probe
 // then calls `window.__a11yLab`. Nothing here returns content beyond accessible names, roles,
 // classes and geometry.
-/* global document, window, getComputedStyle, CSS, Node, Element, SVGSVGElement, requestAnimationFrame, setTimeout */
+/* global document, window, getComputedStyle, CSS, Node, Element, HTMLElement, SVGSVGElement, requestAnimationFrame, setTimeout */
 
 const FOCUSABLE =
   'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
@@ -703,6 +703,11 @@ function scrollPort(node) {
     return { left: 0, top: 0, right: clientWidth, bottom: clientHeight, scaleX: 1, scaleY: 1 };
   }
   const rect = node.getBoundingClientRect();
+  // An SVG box has no offset size, and a nested one no client size: its drawn box is the port.
+  if (!(node instanceof HTMLElement)) {
+    const { left, top, right, bottom } = rect;
+    return { left, top, right, bottom, scaleX: 1, scaleY: 1 };
+  }
   const scaleX = axisScale(rect.width, node.offsetWidth);
   const scaleY = axisScale(rect.height, node.offsetHeight);
   const left = rect.left + node.clientLeft * scaleX;
