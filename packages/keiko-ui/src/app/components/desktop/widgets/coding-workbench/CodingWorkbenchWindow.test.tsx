@@ -8914,7 +8914,8 @@ describe("CodingWorkbenchWindow prompt inputs while a turn runs (ADR-0137 D10)",
     async (runState) => {
       const user = userEvent.setup();
       const live = actions();
-      const run = snapshot({ state: runState, runId: "run-1" });
+      // The effective mode lets a paused run take a follow-up at all.
+      const run = snapshot({ state: runState, runId: "run-1", effectiveMode: "governed-assist" });
       runtimeHookMock.mockReturnValue({
         state: running({ canStart: false, run: { status: "ready", value: run, error: null } }),
         actions: live,
@@ -8929,9 +8930,11 @@ describe("CodingWorkbenchWindow prompt inputs while a turn runs (ADR-0137 D10)",
       const draft = screen.getByRole("textbox", { name: "Task instructions" });
       await user.type(draft, "for the new task");
 
-      for (const name of ["Send now", "Queue message"]) {
-        const button = screen.queryByRole("button", { name });
-        if (button !== null) await user.click(button);
+      const delivery = screen.queryAllByRole("button", { name: /^(Send now|Queue message)$/ });
+      expect(delivery).toHaveLength(runState === "running" ? 2 : 0);
+      for (const button of delivery) {
+        expect(button).toHaveAttribute("aria-disabled", "true");
+        await user.click(button);
       }
       await user.type(draft, "{Enter}");
       await user.type(draft, "{Control>}{Enter}{/Control}");
@@ -8939,6 +8942,15 @@ describe("CodingWorkbenchWindow prompt inputs while a turn runs (ADR-0137 D10)",
 
       // The draft stays for the person to send once the question is answered.
       expect((draft as HTMLTextAreaElement).value).toContain("for the new task");
+      // The shown run's own controls stay: an empty draft still pauses it, and Resume resumes it.
+      if (runState === "running") {
+        await user.clear(draft);
+        await user.type(draft, "{Enter}");
+        expect(live.pause).toHaveBeenCalledOnce();
+      } else {
+        await user.click(screen.getByRole("button", { name: "Resume run" }));
+        expect(live.resume).toHaveBeenCalledOnce();
+      }
     },
   );
 
