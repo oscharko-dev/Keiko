@@ -226,6 +226,34 @@ describe("a reconciliation pass during a provision", () => {
     await expect(provisioned).resolves.toMatchObject({ created: true });
   });
 
+  it("waits for a row whose provisioning lock has expired and judges the finished one", async () => {
+    const added = gate();
+    const finishAdd = gate();
+    const createAdapter = (workspace: WorkspaceInfo): ReturnType<typeof adapterFor> => {
+      const adapter = adapterFor(workspace);
+      return {
+        ...adapter,
+        addWorktree: async (
+          args: Parameters<typeof adapter.addWorktree>[0],
+        ): ReturnType<typeof adapter.addWorktree> => {
+          const result = await adapter.addWorktree(args);
+          added.open();
+          await finishAdd.opened;
+          return result;
+        },
+      };
+    };
+    const deps = servicesDeps(createAdapter);
+    const provisioned = createWorkspaceProvisioningService(deps).provision(provisionRequest("new"));
+    await added.opened;
+    const later = { ...deps, now: (): number => Date.now() + 60 * 60 * 1000 };
+    const report = createWorkspaceReconciliationService(later).reconcile(repoRoot);
+    finishAdd.open();
+
+    await expect(provisioned).resolves.toMatchObject({ created: true });
+    await expect(report).resolves.toMatchObject({ entries: [{ status: "healthy" }] });
+  });
+
   // What the browser does: the bind pass it sends after the 201 must read the new row healthy at
   // once, although a pass that began during the checkout is still running.
   it("binds on the first attempt while a pass from during the checkout still runs", async () => {

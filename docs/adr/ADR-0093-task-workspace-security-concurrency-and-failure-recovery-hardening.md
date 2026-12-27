@@ -138,32 +138,30 @@ resources; each maps to a string key:
 
 | Scope | Key | Guards |
 |---|---|---|
-| Individual workspace instance | `ws:<workspaceId>` | provision-resume, activate, pause, handoff, repair, request/complete-cleanup of a known instance, live reconcile's whole per-instance critical section — re-read + fact-gathering + write (#447) |
+| Individual workspace instance | `ws:<workspaceId>` | provision (first and resume), activate, pause, handoff, repair, request/complete-cleanup of a known instance, live reconcile's whole per-instance critical section — re-read + fact-gathering + write (#447) |
 | Shared managed root for a `(repo, task)` not yet provisioned | `prov:<repositoryId>:<taskId>` | first-time `provision()` — the workspaceId does not exist yet, so the instance key cannot be used; the `(repo,task)` pair is the contended resource (the racy `git worktree add` target) |
 | Activation / active-pointer retargeting | `active:<repositoryId>` | `setActive` / resume — serializes pointer flips so the singleton active pointer for a repository cannot interleave with a concurrent switch |
 
 `prov:<repositoryId>:<taskId>` and `ws:<workspaceId>` are deterministically
 related: `workspaceId = deriveWorkspaceId(repositoryId, taskId)` (`naming.ts`).
-The provisioning flow therefore **first** takes `prov:<repositoryId>:<taskId>` (it
-must serialize before it knows whether a row exists), and once it has loaded or
-created the instance it operates entirely under that key for the remainder of the
-call. Because the prov-key is derived from the same `(repo,task)` that derives the
-instance id, a concurrent `activate`/`pause` on an *already-provisioned* instance
-contends on `ws:<workspaceId>` while provisioning holds `prov:<...>` — these are
-**different** keys for the same logical instance only during the first-provision
-window, which is exactly when no other flow can target the instance (its id is not
-yet returned to any caller). After first provision, every flow uses
-`ws:<workspaceId>`.
+The workspaceId is known before any row exists, so a provision holds
+`ws:<workspaceId>` around its `prov:` section for the whole call. A reconciliation
+pass on that row therefore cannot read it, spend time in Git and write the stale
+row back after the provision finalised it. A repair that re-materialises a
+worktree already holds `ws:` and says so to `provision()`, which then takes only
+the `prov:` section. A pass that meets a row under a live provisioning lock does
+not queue for it either: it reports the row as locked and writes nothing
+(ADR-0091). `ws:` orders the writers that take it; folder workspaces, the local
+checkout and the drift mark on an active read write their rows without it.
 
 **Canonical lock-acquisition order (deadlock avoidance).** When a flow needs more
-than one key (only activation/retargeting does: it touches both the instance and
-the repository's active pointer), keys are acquired in the single canonical order
+than one key (activation/retargeting and provisioning do), keys are acquired in the single canonical order
 **`active:*` before `ws:*` before `prov:*`**, and within a tier lexicographically.
 `runExclusive` enforces this by sorting its `keys` argument with this comparator
-before chaining, so a caller cannot accidentally request keys out of order. Since
-every flow that takes multiple keys takes them in one `runExclusive` call under
-the same global order, no hold-and-wait cycle can form — deadlock is structurally
-impossible (this is the standard resource-ordering deadlock-prevention result).
+before chaining, so a caller cannot accidentally request keys out of order. A provision
+acquires `ws:` first and then, in a second call, its `repo:` and `prov:` keys, and
+no flow that holds one of those keys then asks for a `ws:` key: every nested
+acquisition follows the same order, so no wait cycle can form.
 
 **Composition with the persisted advisory lock (the critical interaction).** The
 mutex and the advisory lock answer two different questions:

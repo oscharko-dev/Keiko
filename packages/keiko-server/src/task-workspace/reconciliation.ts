@@ -796,16 +796,8 @@ function adapterForRepository(
   }
 }
 
-// One instance of the live pass. A row whose live facts cannot be gathered — a proof that could
-// not run (IDENTITY_PROOF_FAILED), an adapter that could not spawn, a denied path — is logged with
-// its frames under this run's correlation and carried forward unchanged: the last classification
-// stands until the facts can be gathered again, so one unreadable worktree or unreachable
-// repository never aborts the reconciliation of every other workspace (Cursor review on f50133b95;
-// widened from the identity-proof failure to every gathering failure by the 2026-09-03 audit).
-// Only the gathering is isolated: a failure to persist or evidence the verdict is not a fact about
-// the repository and propagates under its own name, never relabelled as an unreachable repository.
 // A row a provision is writing right now. That provision holds the row's `ws:` key for its whole
-// checkout, and nothing read now could be stored, so the pass neither waits for it nor writes.
+// checkout, so while its lock is live the pass neither waits for it nor writes.
 function provisioningInFlight(
   ctx: ReconcileCtx,
   workspaceId: string,
@@ -833,6 +825,14 @@ function reportProvisioningRow(ctx: ReconcileCtx, row: WorkspaceInstance): Works
   return { ...row, health: "locked-out" };
 }
 
+// One instance of the live pass. A row whose live facts cannot be gathered — a proof that could
+// not run (IDENTITY_PROOF_FAILED), an adapter that could not spawn, a denied path — is logged with
+// its frames under this run's correlation and carried forward unchanged: the last classification
+// stands until the facts can be gathered again, so one unreadable worktree or unreachable
+// repository never aborts the reconciliation of every other workspace (Cursor review on f50133b95;
+// widened from the identity-proof failure to every gathering failure by the 2026-09-03 audit).
+// Only the gathering is isolated: a failure to persist or evidence the verdict is not a fact about
+// the repository and propagates under its own name, never relabelled as an unreachable repository.
 async function reconcileOneOrCarryForward(
   ctx: ReconcileCtx,
   adapter: GitWorktreeAdapter,

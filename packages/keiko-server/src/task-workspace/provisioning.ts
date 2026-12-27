@@ -944,9 +944,9 @@ async function provisionImpl(
       () => provisionLocked(ctx, request, repo),
     );
   if (request.holdsWorkspaceKey === true) return mutation();
-  // Every writer of a row holds its `ws:` key, this one included: without it a pass that read the
-  // row during the checkout wrote that stale copy back over the finished one. Taken before `repo:`,
-  // never together with it: a queued `repo:` would stand in front of a repair that holds `ws:`.
+  // Without the row's `ws:` key a reconciliation pass that read the row during the checkout wrote
+  // that stale copy back over the finished one. Taken before `repo:`, never together with it: a
+  // queued `repo:` would stand in front of a repair that already holds `ws:`.
   return ctx.deps.mutex.runExclusive([workspaceKey(repo.workspaceId)], mutation);
 }
 
