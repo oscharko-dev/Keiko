@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -151,6 +152,35 @@ describe("finishedOrSwitched", () => {
 });
 
 describe("keiko start with a prepared update", () => {
+  it("carries a shortcut's argument and selected state through the activator", async () => {
+    const { cli, activator } = installation("one", true);
+    const cwd = join(root, "one");
+    const stateDir = join(cwd, ".keiko");
+    mkdirSync(stateDir);
+    vi.stubEnv("KEIKO_STATE_DIR", join(root, "unrelated"));
+    const calls: Spawned[] = [];
+    const shortcutArgs = ["--open", "--shortcut-location", "fixture", "--port", "4391"];
+    expect(
+      await runLifecycleCli(
+        "start",
+        ["--open", "--port", "4391"],
+        { out: vi.fn(), err: vi.fn() },
+        { KEIKO_CLI_BIN_PATH: cli, KEIKO_STATE_DIR: undefined },
+        {
+          cwd,
+          homedir: () => root,
+          isPortAvailable: () => Promise.resolve(true),
+          spawnFn: spawning({ exit: 0 }, calls),
+          shortcutArgs,
+        },
+      ),
+    ).toBe(0);
+    expect(calls[0]?.args).toEqual([activator, "start", ...shortcutArgs]);
+    expect(calls[0]?.options.cwd).toBe(cwd);
+    expect(calls[0]?.options.env?.[ACTIVATION_STATE_DIR_ENV]).toBe(stateDir);
+    expect(calls[0]?.options.env).not.toHaveProperty("KEIKO_STATE_DIR");
+  });
+
   it.each(["start", "restart"] as const)("switches first on `keiko %s`", async (command) => {
     const { cli, activator } = installation("one", true);
     const calls: Spawned[] = [];

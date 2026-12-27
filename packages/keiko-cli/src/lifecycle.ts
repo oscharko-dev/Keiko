@@ -6,6 +6,7 @@ import { createServer as createNetServer } from "node:net";
 import { get as httpGet } from "node:http";
 import { homedir as defaultHomedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { recheckShortcutLocation, shortcutUiDataDir } from "./launcher-location.js";
 import { fileURLToPath } from "node:url";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
@@ -86,6 +87,7 @@ import type { CliIo } from "./runner.js";
 import {
   createCliSecurityLogSink,
   createIndependentCliControlLogSink,
+  createShortcutControlLogSink,
   emitCliWindowsSystemFailure,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
@@ -264,6 +266,7 @@ export interface LifecycleCliDeps {
   readonly nodeVersion?: string | undefined;
   readonly nativeUiRuntime?: NativeUiRuntime | undefined;
   readonly cwd?: string | undefined;
+  readonly shortcutArgs?: readonly string[] | undefined;
   readonly homedir?: (() => string) | undefined;
   readonly spawnFn?: SpawnFn | undefined;
   readonly fetchImpl?: FetchFn | undefined;
@@ -292,6 +295,7 @@ export interface LifecycleCliDeps {
 }
 
 interface LifecycleRuntimeDeps {
+  readonly checkShortcutFolders?: (() => boolean) | undefined;
   readonly nodeVersion?: string | undefined;
   readonly nativeUiRuntime?: NativeUiRuntime | undefined;
   readonly home: string;
@@ -985,12 +989,13 @@ async function reportHealthyStart(
 function spawnUiProcess(
   options: LifecycleOptions,
   env: EnvSource,
-  deps: Pick<LifecycleRuntimeDeps, "spawnFn">,
+  deps: Pick<LifecycleRuntimeDeps, "spawnFn" | "checkShortcutFolders">,
   cwd: string,
   pairingSecret: string,
   launchId: string,
 ): ChildProcess {
-  mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
+  if (deps.checkShortcutFolders === undefined)
+    mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
   const layout = resolveLaunchInstallLayout(cwd, env);
   const entry = layout?.binPath ?? join(dirname(fileURLToPath(import.meta.url)), "index.js");
   const child = deps.spawnFn(process.execPath, uiProcessArguments(options, entry, launchId), {
@@ -1739,6 +1744,7 @@ async function refusedOrSwitched(
   deps: LifecycleRuntimeDeps,
 ): Promise<LifecycleResult | undefined> {
   if (!(await ensureStartPortAvailable(options, io, deps))) return startFailed(deps, "port-in-use");
+  if (deps.checkShortcutFolders?.() === false) return startFailed(deps, "state-dir");
   if (!clearStaleShutdownRequest(options.stateDir, io)) {
     return startFailed(deps, "stale-shutdown-request");
   }
@@ -1819,9 +1825,17 @@ function ensureStartStateDir(
   }
 }
 
+function prepareUiStateForSpawn(context: OwnedUiStartContext, createBeforeSpawn: boolean): boolean {
+  const { options, io, deps } = context;
+  return (
+    deps.checkShortcutFolders?.() ??
+    (!createBeforeSpawn || ensureStartStateDir(options, io, deps.securityLogSink))
+  );
+}
+
 async function startDirectUi(context: OwnedUiStartContext): Promise<number> {
   const { options, io, env, deps, cwd, pairingSecret, launchId } = context;
-  if (deps.platform === "win32" && !ensureStartStateDir(options, io, deps.securityLogSink)) {
+  if (!prepareUiStateForSpawn(context, deps.platform === "win32")) {
     return startFailed(deps, "state-dir");
   }
   let child: ChildProcess;
@@ -1969,10 +1983,9 @@ async function startOwnedUi(
   context: OwnedUiStartContext,
   runtime: NativeUiRuntime,
 ): Promise<number> {
-  const { options, io, deps, pairingSecret, launchId } = context;
+  const { options, deps, pairingSecret, launchId } = context;
   const deadline = performance.now() + options.startTimeoutMs;
-  if (!ensureStartStateDir(options, io, deps.securityLogSink))
-    return startFailed(deps, "state-dir");
+  if (!prepareUiStateForSpawn(context, true)) return startFailed(deps, "state-dir");
   let secretFile: LauncherSecretFile;
   try {
     secretFile = writeLauncherSecretFile(
@@ -2435,19 +2448,62 @@ function lifecycleLogContext(
   readonly correlationId: string;
   readonly securityLogSink: SecurityLogSink | undefined;
   readonly reservationLogSink: SecurityLogSink | undefined;
+  readonly shortcutStartUiDataDir?: string | null | undefined;
 } {
   const correlationId = lifecycleInvocationCorrelationId(env);
   const factory = deps.securityLogSinkFactory;
   const injected = bindSecurityLogCorrelation(deps.securityLogSink, correlationId);
+  if (deps.shortcutArgs !== undefined) {
+    const folders = { stateDir, uiDataDir: shortcutUiDataDir(env) };
+    const sink = createShortcutControlLogSink(folders, home, factory, correlationId) ?? injected;
+    return {
+      correlationId,
+      securityLogSink: sink,
+      reservationLogSink: sink,
+      shortcutStartUiDataDir: command === "start" ? folders.uiDataDir : undefined,
+    };
+  }
   const securityLogSink = injected ?? createCliSecurityLogSink(stateDir, factory, correlationId);
   if (command === "status") {
-    // Layout and reservation evidence must survive even when status cannot own its target state.
     const controlSink = createIndependentCliControlLogSink(stateDir, home, factory, correlationId);
     writeInstallLayoutOverrideEvidence(controlSink, env);
     return { correlationId, securityLogSink, reservationLogSink: controlSink ?? injected };
   }
   writeInstallLayoutOverrideEvidenceWithFactory(factory, stateDir, env);
   return { correlationId, securityLogSink, reservationLogSink: securityLogSink };
+}
+
+function shortcutFoldersAvailable(context: ShortcutStartContext): boolean {
+  const { options, io, env, deps, cwd, reservationLogSink } = context;
+  try {
+    recheckShortcutLocation(cwd, options.stateDir, env, deps.home);
+  } catch (error) {
+    const message =
+      error instanceof LauncherError
+        ? error.message
+        : "keiko start: the shortcut's folders could not be checked. Check access and try again.";
+    io.err(`${message}\n`);
+    emitLifecycleHealth(reservationLogSink, "start", "state-dir-unavailable", false);
+    return false;
+  }
+  return true;
+}
+
+function startWithShortcutLocation(context: ShortcutStartContext): Promise<LifecycleResult> {
+  const { options, io, env, deps, cwd } = context;
+  const checkShortcutFolders = (): boolean => shortcutFoldersAvailable(context);
+  if (!checkShortcutFolders()) return Promise.resolve(startFailed(deps, "state-dir"));
+  writeInstallLayoutOverrideEvidence(deps.securityLogSink, env);
+  return cmdStart(options, io, env, { ...deps, checkShortcutFolders }, cwd);
+}
+
+interface ShortcutStartContext {
+  readonly options: LifecycleOptions;
+  readonly io: CliIo;
+  readonly env: EnvSource;
+  readonly deps: LifecycleRuntimeDeps;
+  readonly cwd: string;
+  readonly reservationLogSink: SecurityLogSink | undefined;
 }
 
 async function runLifecycle(
@@ -2464,37 +2520,31 @@ async function runLifecycle(
     io.out(USAGE);
     return 0;
   }
-  if (outcome.kind === "usage") {
-    io.err(USAGE);
-    return 2;
-  }
   if (outcome.kind === "refuse") {
     return refusedAtParse(outcome, io, deps.recordFailure);
   }
 
-  const options = outcome.value;
-  if (misplacedOrderFlag(command, options)) {
+  if (outcome.kind === "usage" || misplacedOrderFlag(command, outcome.value)) {
     io.err(USAGE);
     return 2;
   }
-  const { correlationId, securityLogSink, reservationLogSink } = lifecycleLogContext(
-    command,
-    options.stateDir,
+  const options = outcome.value;
+  const log = lifecycleLogContext(command, options.stateDir, home, env, deps);
+  const { reservationLogSink, shortcutStartUiDataDir } = log;
+  const fullDeps = runtimeDeps(deps, env, log.securityLogSink, log.correlationId);
+  const operation =
+    shortcutStartUiDataDir !== undefined
+      ? (): Promise<LifecycleResult> =>
+          startWithShortcutLocation({ options, io, env, deps: fullDeps, cwd, reservationLogSink })
+      : lifecycleHandlers(options, io, env, fullDeps, cwd)[command];
+  const result = await guardedLifecycleInvocation(command, options.stateDir, io, operation, {
     home,
-    env,
-    deps,
-  );
-  const fullDeps = runtimeDeps(deps, env, securityLogSink, correlationId);
-
-  const result = await guardedLifecycleInvocation(
-    command,
-    options.stateDir,
-    io,
-    lifecycleHandlers(options, io, env, fullDeps, cwd)[command],
-    { home, recordFailure: deps.recordFailure, securityLogSink: reservationLogSink },
-  );
+    recordFailure: deps.recordFailure,
+    securityLogSink: reservationLogSink,
+    shortcutUiDataDir: shortcutStartUiDataDir,
+  });
   return finishedOrSwitched(result, {
-    args,
+    args: deps.shortcutArgs ?? args,
     env: childEnv(env),
     stateDir: options.stateDir,
     cwd,
@@ -2532,13 +2582,29 @@ async function guardedLifecycleInvocation(
   stateDir: string,
   io: CliIo,
   operation: () => Promise<LifecycleResult>,
-  deps: Pick<LifecycleRuntimeDeps, "home" | "recordFailure" | "securityLogSink">,
+  deps: Pick<LifecycleRuntimeDeps, "home" | "recordFailure" | "securityLogSink"> & {
+    readonly shortcutUiDataDir: string | null | undefined;
+  },
 ): Promise<LifecycleResult> {
   try {
-    const result = await withUiLifecycleGuard(stateDir, command !== "status", operation, deps.home);
+    const result = await withUiLifecycleGuard(
+      stateDir,
+      command !== "status",
+      operation,
+      deps.home,
+      {
+        requireResolvedState: true,
+        shortcutUiDataDir: deps.shortcutUiDataDir,
+      },
+    );
     if (result.kind === "complete") return result.value;
     if (result.kind === "absent") return stoppedStatus(io);
   } catch (error) {
+    if (error instanceof LauncherError && error.code === "SHORTCUT_GUARD_OVERLAP") {
+      io.err(`${error.message}\n`);
+      emitLifecycleHealth(deps.securityLogSink, "start", "state-dir-unavailable", false);
+      return startFailed(deps, "state-dir");
+    }
     const reason =
       error instanceof UiLifecycleTrackingError
         ? "UI lifecycle ownership remains uncertain"

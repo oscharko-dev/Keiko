@@ -283,7 +283,7 @@ describe("a launcher record whose file name holds control characters", () => {
       removeLauncherShortcuts(io, { stateDir, homedir: home, dryRun });
     };
   const status = (io: Io): void => {
-    runLauncherCli(["status"], io, {}, { stateDir, homedir: () => home });
+    void runLauncherCli(["status"], io, {}, { stateDir, homedir: () => home });
   };
 
   function printed(command: (io: Io) => void): string {
@@ -343,9 +343,9 @@ describe("every command that reads launcher records logs a refusal", () => {
     writeRecords([`//${HOST}/share/a`]);
   });
 
-  it("launcher status", () => {
+  it("launcher status", async () => {
     const { events, sink } = recordingSink();
-    runLauncherCli(
+    await runLauncherCli(
       ["status"],
       silentIo,
       {},
@@ -355,7 +355,10 @@ describe("every command that reads launcher records logs a refusal", () => {
         securityLogSinkFactory: () => sink,
       },
     );
-    expect(events).toMatchObject([REFUSED_LAUNCHER_LINE]);
+    expect(events).toMatchObject([
+      REFUSED_LAUNCHER_LINE,
+      { ...REFUSED_LAUNCHER_LINE, errorKind: "unavailable" },
+    ]);
   });
 
   it("the program itself, on every platform", async () => {
@@ -374,13 +377,18 @@ describe("every command that reads launcher records logs a refusal", () => {
 
   it("launcher removal, which uninstall shares", () => {
     const { events, sink } = recordingSink();
-    removeLauncherShortcuts(silentIo, {
-      stateDir,
-      homedir: home,
-      dryRun: true,
-      securityLogSink: sink,
-    });
-    expect(events).toMatchObject([REFUSED_LAUNCHER_LINE]);
+    expect(() =>
+      removeLauncherShortcuts(silentIo, {
+        stateDir,
+        homedir: home,
+        dryRun: true,
+        securityLogSink: sink,
+      }),
+    ).toThrow(/launcher-state.json is damaged/u);
+    expect(events).toMatchObject([
+      REFUSED_LAUNCHER_LINE,
+      { ...REFUSED_LAUNCHER_LINE, errorKind: "unavailable" },
+    ]);
   });
 
   it("repair", async () => {

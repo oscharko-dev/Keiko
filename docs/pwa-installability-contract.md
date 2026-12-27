@@ -80,23 +80,27 @@ activate the installed app.
 
 ### Step 6 — Optional: create an OS launcher shortcut
 
-To create a shortcut that starts the server and opens the app in one action, run:
+To create a shortcut that starts the server and opens the app in one action, run this from
+the project folder you normally start Keiko from:
 
 ```
 keiko launcher install
 ```
 
-This command generates a platform-appropriate shortcut file in a user-accessible location and
-prints the file path. The exact path depends on your operating system:
+The shortcut remembers the project folder and the data folder inside your home directory.
+The command prints the shortcut's location for your operating system.
 
 - **Linux:** `~/.local/share/applications/keiko.desktop`
 - **macOS:** `~/Applications/Keiko Launcher.command`
 - **Windows:** `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Keiko.bat`
 
 No administrator privileges are required. The shortcut is not created automatically; this
-command is always explicit. To delete a shortcut you previously created, run `keiko launcher
-remove`, which removes the recorded shortcut after verifying its content has not been tampered
-with.
+command is always explicit. Run `keiko launcher status` from the same project and data folder
+to check the shortcut. Windows shortcuts that open the JavaScript entry directly need manual
+renewal. If status or repair asks you to renew a shortcut, run `keiko launcher remove` and then
+`keiko launcher install` from the intended project and data folder. If a folder the shortcut remembers is missing,
+restore the folder. To create a replacement, delete the existing shortcut at its operating
+system location above, then install from the project you want to open.
 
 ### Step 7 — Relaunch flow
 

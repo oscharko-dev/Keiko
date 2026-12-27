@@ -175,14 +175,16 @@ function seedInstalledLayout(root: string): void {
   writeFileSync(join(pkgRoot, "dist", "ui", "static", "index.html"), "<html></html>\n", "utf8");
 }
 
-function installLauncher(root: string, stateDir = join(root, ".keiko")): string {
+async function installLauncher(root: string, stateDir = join(root, ".keiko")): Promise<string> {
   const c = makeIo();
-  const code = runLauncherCli(
+  const project = join(root, "project");
+  mkdirSync(project, { recursive: true });
+  const code = await runLauncherCli(
     ["install"],
     c.io,
     {},
     {
-      cwd: root,
+      cwd: project,
       homedir: (): string => root,
       platform: (): NodeJS.Platform => "linux",
       resolveExe: (): string => "/usr/local/bin/keiko",
@@ -476,7 +478,7 @@ describe("runRepairCli — launcher records", () => {
   it("verifies an intact shortcut as ok", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    installLauncher(root);
+    await installLauncher(root);
     const c = makeIo();
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(0);
     expect(c.out()).toContain("shortcut(s) verified");
@@ -485,7 +487,7 @@ describe("runRepairCli — launcher records", () => {
   it("prunes a dangling record when the shortcut file was deleted", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     rmSync(shortcut, { force: true });
     const c = makeIo();
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(0);
@@ -497,7 +499,7 @@ describe("runRepairCli — launcher records", () => {
   it("flags a modified shortcut as an action item and exits 1", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     writeFileSync(shortcut, "tampered\n", "utf8");
     const c = makeIo();
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(1);
@@ -507,7 +509,7 @@ describe("runRepairCli — launcher records", () => {
   it("prunes a missing shortcut record despite another shortcut needing manual action", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const state = loadState(stateDir, { homedir: root });
     const [modified] = state.entries;
@@ -557,7 +559,7 @@ describe("runRepairCli — launcher records", () => {
   it("keeps all launcher records when the inventory also reports a damaged state file", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const file = join(stateDir, "launcher-state.json");
     const state = loadState(stateDir, { homedir: root });
@@ -581,7 +583,7 @@ describe("runRepairCli — launcher records", () => {
       const root = makeRoot();
       seedInstalledLayout(root);
       const stateDir = join(root, "selected-state");
-      const shortcut = installLauncher(root, stateDir);
+      const shortcut = await installLauncher(root, stateDir);
       const file = join(stateDir, "launcher-state.json");
       const original = readFileSync(file, "utf8");
       rmSync(shortcut);
@@ -635,7 +637,7 @@ describe("runRepairCli — launcher records", () => {
   it("reports an oversized matching shortcut as requiring action and keeps its record", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const state = loadState(stateDir, { homedir: root });
     const content = "x".repeat(MAX_SMALL_STATE_BYTES + 1);
@@ -684,7 +686,7 @@ describe("runRepairCli — launcher records", () => {
   it("logs a refused record and its verdict under one correlation", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    installLauncher(root);
+    await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const state = loadState(stateDir, { homedir: root });
     // A record outside the shortcut folder is refused: one line per destination of the run.

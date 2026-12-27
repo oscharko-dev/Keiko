@@ -252,7 +252,7 @@ self-contained release unit therefore needs no service: `keiko start` installs a
 the Workbench offers no Repair, and the supervisor's verified pin is the only Windows precondition
 (`gateway-service-unqualified` when it is missing). A person never runs a separate step after
 installing or updating. A machine carrying the 1.5.x `KeikoRuntimeGateway` service removes it with
-`keiko gateway-service uninstall` or a full `keiko uninstall` (2026-11-17, superseded 2026-11-19).
+`keiko gateway-service uninstall`; a full `keiko uninstall` leaves the machine-wide service in place.
 
 ### D4 — macOS uses an entitled Endpoint Security System Extension
 

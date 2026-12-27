@@ -1,3 +1,4 @@
+import { openOnlyWorkbench } from "./support/open-only-workbench.js";
 import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // Issue #2386 — Code Task real-authority journey: the browser drives the mounted question / pause /
 // resume / follow-up surfaces against the REAL coding runtime composition. The webServer entry
@@ -514,9 +515,7 @@ async function repairAppSession(page: Page): Promise<void> {
   await page.goto(`/${launcherPairingFragment()}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
-  await expect(launcher).toBeVisible();
-  // The launcher opens one more Workbench per click, so it is clicked only while none is open.
-  if ((await workbench(page).count()) === 0) await launcher.click();
+  await openOnlyWorkbench(page, launcher);
   await expect(workbench(page)).toBeVisible();
 }
 

@@ -1789,6 +1789,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "cli-launcher-entry-form",
+    requiredProductSurfaces: ["keiko-cli"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["cli.launcher.entry-selected"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["cli.launcher.entry-selected"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["cli.launcher.entry-selected"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["cli.launcher.entry-selected"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "cli-uninstall",
     requiredProductSurfaces: ["keiko-cli"],
     requiredLifecycleOperations: {

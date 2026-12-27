@@ -54,7 +54,7 @@ import {
 import type { CliIo } from "./runner.js";
 import { LauncherError } from "./launcher-platforms.js";
 import { safeForTerminal } from "./terminal-text.js";
-import { removeLauncherShortcuts } from "./launcher.js";
+import { prepareLauncherShortcutRemoval } from "./launcher.js";
 import {
   KEIKO_START_SCRIPT,
   KEIKO_STOP_SCRIPT,
@@ -77,9 +77,8 @@ import {
 } from "./uninstall-managed-removal.js";
 import { isPortableInstallRegistrationCorrupt } from "./portable-registration.js";
 import {
-  removeWindowsGatewayServiceForUninstall,
-  type GatewayServiceRemovalOutcome,
-  type GatewayServiceRemovalRunner,
+  reportWindowsGatewayServiceRetention,
+  type GatewayServiceRetention,
 } from "./uninstall-gateway-service.js";
 import {
   classifyPid,
@@ -154,8 +153,6 @@ export interface UninstallCliDeps {
   readonly pid?: number | undefined;
   /** Test seams of the managed-install removal: the helper start and the entry removal. */
   readonly managedRemoval?: Pick<ManagedRemovalDeps, "helper" | "unlink" | "rmdir"> | undefined;
-  /** Test seam: the Windows gateway service removal (`keiko gateway-service uninstall`). */
-  readonly gatewayServiceRemoval?: GatewayServiceRemovalRunner | undefined;
 }
 
 interface RawUninstallArgs {
@@ -255,7 +252,6 @@ interface ResolvedDeps {
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   readonly verifyLaunchIdentity?: ((pid: number, launchId: string) => boolean) | undefined;
   readonly managedRemoval: ManagedRemovalDeps;
-  readonly gatewayServiceRemoval?: GatewayServiceRemovalRunner | undefined;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -293,7 +289,6 @@ function resolveDeps(deps: UninstallCliDeps): ResolvedDeps {
     killWindowsTree: deps.killWindowsTree,
     processEnv: deps.processEnv,
     verifyLaunchIdentity: deps.verifyLaunchIdentity,
-    gatewayServiceRemoval: deps.gatewayServiceRemoval,
   };
 }
 
@@ -374,21 +369,21 @@ function nativeTrackingHeld(stateDir: string, record: PidClassification): boolea
   );
 }
 
-function removeLaunchersStep(
+function prepareLaunchersStep(
   opts: UninstallOptions,
   io: CliIo,
   deps: ResolvedDeps,
   stateDir: string,
   securityLogSink: SecurityLogSink | undefined,
-): number {
-  if (!opts.scopes.launchers) return 0;
-  const result = removeLauncherShortcuts(io, {
+): () => number {
+  if (!opts.scopes.launchers) return () => 0;
+  const remove = prepareLauncherShortcutRemoval(io, {
     stateDir,
     securityLogSink,
     homedir: deps.homedir(),
     dryRun: opts.dryRun,
   });
-  return result.refused;
+  return () => remove().refused;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -902,6 +897,12 @@ const CLI_UNINSTALL_COMPLETED_OPERATION = defineActivityLogOperation({
     ownedFileCount: { type: "integer", dataClass: "count", required: true },
     retainedCount: { type: "integer", dataClass: "count", required: true },
     scriptCount: { type: "integer", dataClass: "count", required: true },
+    gatewayServiceRetention: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["ownership-unverified", "managed-outside"],
+    },
     dryRun: { type: "boolean", dataClass: "closed-enum", required: true },
   },
   causal: "none",
@@ -1250,6 +1251,7 @@ function emitUninstallCompleted(
   opts: UninstallOptions,
   stateOutcome: StateRemovalOutcome,
   scriptCount: number,
+  gatewayServiceRetention: GatewayServiceRetention | undefined,
 ): void {
   emitSecurityLogEvent(
     activity.sink,
@@ -1264,6 +1266,7 @@ function emitUninstallCompleted(
         retainedCount: stateOutcome.retainedCount,
         scriptCount,
         dryRun: opts.dryRun,
+        ...(gatewayServiceRetention === undefined ? {} : { gatewayServiceRetention }),
       },
     ),
   );
@@ -1316,6 +1319,7 @@ async function executeUninstall(
   }
   const scripts = prepareScriptsStep(opts);
   const context = managedRemovalContext(opts, io, env, deps, stateDir, activity.sink);
+  const removeLaunchers = prepareLaunchersStep(opts, io, deps, stateDir, context.securityLogSink);
   const planned: ManagedRemovalPlanResult = opts.scopes.state
     ? await planManagedRemoval(context)
     : { kind: "none" };
@@ -1326,10 +1330,10 @@ async function executeUninstall(
     emitUninstallFailure(activity, "UninstallStateInUseError", "server-stop-refused");
     return 1;
   }
-  // Only once every guard passed: a refused uninstall must not have removed the machine-wide
-  // service, and the installation's own helper is still in place here.
-  await removeGatewayServiceStep(opts, io, env, deps, stateDir);
-  const launcherRefused = removeLaunchersStep(opts, io, deps, stateDir, context.securityLogSink);
+  const gatewayServiceRetention = opts.scopes.state
+    ? reportWindowsGatewayServiceRetention({ platform: deps.platform, env, io })
+    : undefined;
+  const launcherRefused = removeLaunchers();
   const scriptCount = applyScriptsStep(scripts, io, opts.dryRun);
   const managed = applyManagedStep(planned, context, activity);
   if (managed.incomplete) {
@@ -1343,7 +1347,7 @@ async function executeUninstall(
     emitUninstallFailure(activity, "LauncherRemovalRefused", "launcher-removal-refused");
     return 1;
   }
-  emitUninstallCompleted(activity, opts, stateOutcome, scriptCount);
+  emitUninstallCompleted(activity, opts, stateOutcome, scriptCount, gatewayServiceRetention);
   return 0;
 }
 
@@ -1366,26 +1370,8 @@ function reportUninstallException(
   return 1;
 }
 
-// The LocalSystem broker lies outside the state directory, and removing it takes an administrator's
-// approval (ADR-0043 D19). A full uninstall removes it in the same command (one UAC prompt), before
-// the installation's own helper is gone; a scripts- or launchers-only uninstall leaves it alone.
-function removeGatewayServiceStep(
-  opts: UninstallOptions,
-  io: CliIo,
-  env: EnvSource,
-  resolved: ResolvedDeps,
-  stateDir: string,
-): Promise<GatewayServiceRemovalOutcome> {
-  if (!opts.scopes.state) return Promise.resolve("absent");
-  return removeWindowsGatewayServiceForUninstall({
-    platform: resolved.platform,
-    env,
-    stateDir,
-    dryRun: opts.dryRun,
-    io,
-    exists: existsSync,
-    run: resolved.gatewayServiceRemoval,
-  });
+function uninstallNeedsLifecycleGuard(options: UninstallOptions): boolean {
+  return !options.dryRun && (options.scopes.state || options.scopes.launchers);
 }
 
 export async function runUninstallCli(
@@ -1414,8 +1400,10 @@ export async function runUninstallCli(
     // Preflight stays inside this catch: EACCES/EIO is a scoped command failure, not a fatal crash.
     const operation = (): Promise<number> =>
       executeUninstall(opts, io, env, resolved, stateDir, activity);
-    if (!opts.scopes.state || opts.dryRun) return await operation();
-    const guarded = await withUiLifecycleGuard(stateDir, true, operation, resolved.homedir());
+    if (!uninstallNeedsLifecycleGuard(opts)) return await operation();
+    const guarded = await withUiLifecycleGuard(stateDir, true, operation, resolved.homedir(), {
+      launcherProjectDir: opts.scopes.launchers ? resolved.cwd : undefined,
+    });
     if (guarded.kind === "complete") return guarded.value;
     emitUninstallFailure(activity, "UninstallStateInUseError", "server-stop-refused");
     io.err("keiko uninstall: another UI lifecycle operation is in progress; state retained.\n");

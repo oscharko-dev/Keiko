@@ -19,6 +19,7 @@ import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-secu
 
 const windowsLocalVolumeTestControl = vi.hoisted(() => ({
   acceptLocalFixture: false,
+  slowHost: false,
   checkedPaths: [] as string[],
 }));
 
@@ -33,6 +34,15 @@ vi.mock("@oscharko-dev/keiko-security/windows-local-volume", async (importOrigin
     ): void => {
       if (windowsLocalVolumeTestControl.acceptLocalFixture) {
         windowsLocalVolumeTestControl.checkedPaths.push(path);
+        if (windowsLocalVolumeTestControl.slowHost) {
+          options?.securityLogSink?.write({
+            category: "diagnostic",
+            level: "info",
+            op: "security.windows-program.run",
+            durationMs: 2000,
+            extra: { program: "local-volume", outcome: "completed", languageMode: "full" },
+          });
+        }
         return;
       }
       actual.assertWindowsLocalVolume(path, options);
@@ -406,29 +416,38 @@ const INVALID_SETUP_MANIFEST_CASES: readonly InvalidSetupManifestCase[] = [
 ];
 
 describe("runPortableCli", () => {
-  it("records install-layout normalization for non-status commands", async () => {
+  it("records one install-layout normalization even when the Windows volume check is slow", async () => {
     const home = tempRoot();
     const stateDir = join(home, ".keiko");
     const events: SecurityLogEvent[] = [];
     const correlationId = "00000000-0000-4000-8000-000000000001";
 
-    await runPortableCli(
-      ["resolve-root", "--target", "windows-x64", "--state-dir", stateDir],
-      capture().io,
-      {
-        ...windowsPortableEnv(home),
-        [INSTALL_LAYOUT_OVERRIDES_ENV]: "cli-bin",
-        [INSTALL_LAYOUT_CORRELATION_ID_ENV]: correlationId,
-      },
-      {
-        homedir: () => home,
-        securityLogSinkFactory: () => ({
-          write: (event): void => void events.push(event),
-        }),
-      },
-    );
+    windowsLocalVolumeTestControl.acceptLocalFixture = true;
+    windowsLocalVolumeTestControl.slowHost = true;
+    try {
+      await runPortableCli(
+        ["resolve-root", "--target", "windows-x64", "--state-dir", stateDir],
+        capture().io,
+        {
+          ...windowsPortableEnv(home),
+          [INSTALL_LAYOUT_OVERRIDES_ENV]: "cli-bin",
+          [INSTALL_LAYOUT_CORRELATION_ID_ENV]: correlationId,
+        },
+        {
+          homedir: () => home,
+          securityLogSinkFactory: () => ({
+            write: (event): void => void events.push(event),
+          }),
+        },
+      );
+    } finally {
+      windowsLocalVolumeTestControl.acceptLocalFixture = false;
+      windowsLocalVolumeTestControl.slowHost = false;
+      windowsLocalVolumeTestControl.checkedPaths.length = 0;
+    }
 
-    expect(events).toEqual([
+    expect(events.some((event) => event.op === "security.windows-program.run")).toBe(true);
+    expect(events.filter((event) => event.op === "cli.install-layout.normalized")).toEqual([
       expect.objectContaining({ op: "cli.install-layout.normalized", correlationId }),
     ]);
   });
@@ -882,7 +901,9 @@ describe("runPortableCli", () => {
       expect(selectedStateDirs).toEqual([stateDir]);
       // #4358: the failed command also leaves its closed `portable.launch.failed` line. The pin on
       // the refusal itself is unchanged: exactly one security event, correlated and body-free.
-      const refusal = events.filter((event) => event.op !== "portable.launch.failed");
+      const refusal = events.filter(
+        (event) => event.op === "security.windows-shortcut.system-root-refused",
+      );
       expect(refusal).toHaveLength(1);
       expect(refusal[0]).toMatchObject({
         category: "security",
@@ -2819,8 +2840,11 @@ describe("runPortableCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(events).toHaveLength(1);
-    expect(events[0]?.correlationId).toMatch(/^[0-9a-f-]{36}$/u);
+    const opener = events.filter(
+      (event) => event.op === "security.windows-lifecycle-opener.system-root-refused",
+    );
+    expect(opener).toHaveLength(1);
+    expect(opener[0]?.correlationId).toMatch(/^[0-9a-f-]{36}$/u);
   });
 
   it("surfaces a failed launch through the failure notifier with the launch environment", async () => {

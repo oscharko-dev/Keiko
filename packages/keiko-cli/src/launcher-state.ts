@@ -37,7 +37,13 @@ import {
   atomicPublishRename,
   WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
 } from "@oscharko-dev/keiko-security/fs-atomic-rename";
-import { LauncherError, launcherFor, type Platform } from "./launcher-platforms.js";
+import {
+  LauncherError,
+  launcherFor,
+  legacyWindowsLauncherInvokesScript,
+  shortcutNamesDataFolder,
+  type Platform,
+} from "./launcher-platforms.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   isRealpathContained,
@@ -73,10 +79,14 @@ export function hashContent(content: string): string {
 /** Checks a contained shortcut. An unreadable shortcut raises a read failure. */
 export function classifyLauncherEntry(
   entry: LauncherStateEntry,
-): "missing" | "modified" | "intact" {
+): "missing" | "modified" | "intact" | "legacy" | "legacy-windows-script" {
   const content = readSmallStateFile(entry.path);
   if (content === undefined) return "missing";
-  return hashContent(content) === entry.contentSha256 ? "intact" : "modified";
+  if (hashContent(content) !== entry.contentSha256) return "modified";
+  if (shortcutNamesDataFolder(content)) return "intact";
+  return entry.platform === "win32" && legacyWindowsLauncherInvokesScript(content)
+    ? "legacy-windows-script"
+    : "legacy";
 }
 
 export function stateFilePath(stateDir: string): string {

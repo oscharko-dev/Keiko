@@ -1681,8 +1681,8 @@ Security review for implementation under this ADR must cover:
   (D5, 2026-11-17) and the `gateway-service-managed-outside` reason of D9 are gone: the runtime
   supervisor confines every Windows Coding run itself as the signed-in user, so an update
   relaunch, a first launch and a folder package install, repair and ask for nothing. A machine that
-  carries the service from 1.5.x removes it with `keiko gateway-service uninstall` or a full
-  `keiko uninstall`. The two entries below that name the service describe the superseded behavior.
+  carries the service from 1.5.x removes it with `keiko gateway-service uninstall`; a full
+  `keiko uninstall` leaves the machine-wide service in place. The two entries below that name the service describe the superseded behavior.
 - **2026-11-19 — D9, program folder, trimmed Node.js runtime, Node.js support:** A Keiko that runs
   inside its own program folder starts without a default project, its read surface refuses that
   folder as a root while a Chat without a folder keeps working, and the sensitive-path denial names

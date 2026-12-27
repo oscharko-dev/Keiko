@@ -1040,8 +1040,15 @@ kind.
 verdict from `keiko repair`. It also records launcher record pruning and modified shortcuts.
 The repair inspection correlation binds each line in the independent CLI control log. The line
 contains the record kind, outcome and any closed error kind. Shortcut checks add the count of
-records for missing shortcuts and the counts of modified and unreadable shortcuts. The line
+records for missing shortcuts and the counts of modified, unreadable and renewal-required shortcuts.
+When `keiko launcher status` detects a Windows shortcut that needs renewal, it uses the same
+verdict with the `launcher-status` surface and its own invocation correlation. The line
 includes the pruned record count when confirmed. A dry run records zero pruned.
+
+`cli.launcher.entry-selected` records which program `keiko launcher install` wrote into a desktop
+shortcut: Node with the entry, a program on its own, or the entry alone because the Node path cannot
+stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. No
+path is recorded, and a dry run writes no line.
 
 ## Chat citations
 

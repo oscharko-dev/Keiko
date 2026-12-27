@@ -37,11 +37,37 @@ const WINDOWS_POWERSHELL_COMMAND = Buffer.from(WINDOWS_POWERSHELL_SCRIPT, "utf16
 const PREVIOUSLY_SHIPPED_WINDOWS_POWERSHELL_COMMAND = `@powershell.exe${WINDOWS_POWERSHELL_SUFFIX}${WINDOWS_POWERSHELL_COMMAND}`;
 const WINDOWS_ENCODED_EXE_PREFIX = '@set "KEIKO_EXE_B64=';
 const WINDOWS_ENCODED_PORT_PREFIX = '@set "KEIKO_PORT=';
+const WINDOWS_ENCODED_ENTRY_PREFIX = '@set "KEIKO_CLI_B64=';
+const WINDOWS_ENCODED_LOCATION_PREFIX = '@set "KEIKO_SHORTCUT_LOCATION=';
+const WINDOWS_BOUND_LAUNCH_SCRIPT = [
+  "$exe=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:KEIKO_EXE_B64))",
+  "$arguments=@('start','--open','--shortcut-location',$env:KEIKO_SHORTCUT_LOCATION)",
+  "if($env:KEIKO_PORT){$arguments+=@('--port',$env:KEIKO_PORT)}",
+  `if($env:KEIKO_CLI_B64){$entry=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:KEIKO_CLI_B64));$arguments=@('--',('"{0}"' -f $entry))+$arguments}`,
+  "Start-Process -FilePath $exe -ArgumentList $arguments",
+].join(";");
+const WINDOWS_BOUND_LAUNCH_COMMAND = Buffer.from(WINDOWS_BOUND_LAUNCH_SCRIPT, "utf16le").toString(
+  "base64",
+);
 const WINDOWS_LEGACY_REGISTRATION_RE =
   /^@start "" ([A-Za-z0-9_@\-./\\:]+) start --open(?: --port (\d+))?\r\n$/;
 
 export const MIN_PORT = 1024;
 export const MAX_PORT = 65535;
+export const SHORTCUT_LOCATION_FLAG = "--shortcut-location";
+const SHORTCUT_LOCATION_TOKEN = /^[A-Za-z0-9_-]+$/u;
+const WINDOWS_BATCH_LINE_LIMIT = 8191;
+
+export function isShortcutLocationToken(token: string): boolean {
+  return token.length <= WINDOWS_BATCH_LINE_LIMIT && SHORTCUT_LOCATION_TOKEN.test(token);
+}
+
+export function shortcutNamesDataFolder(content: string): boolean {
+  return (
+    content.includes(` ${SHORTCUT_LOCATION_FLAG} `) ||
+    content.includes(WINDOWS_ENCODED_LOCATION_PREFIX)
+  );
+}
 
 export type Platform = "linux" | "darwin" | "win32";
 
@@ -52,6 +78,11 @@ export class LauncherError extends Error {
     this.code = code;
     this.name = "LauncherError";
   }
+}
+
+/** Whether a path may stand as it is in a launcher's command line. */
+export function isExecPathSafe(path: string): boolean {
+  return EXEC_PATH_RE.test(path);
 }
 
 export function validateExecPath(path: string): string {
@@ -89,6 +120,8 @@ export function validatePort(port: number): number {
 export interface LauncherContentInput {
   readonly exe: string;
   readonly port: number | undefined;
+  readonly location?: string | undefined;
+  readonly cliEntry?: string | undefined;
   // Required only when the Windows executable needs the encoded transport. Production callers
   // resolve this absolute path through keiko-security's OS-identity-checked SystemRoot boundary;
   // keeping it explicit prevents a generated Start Menu BAT from deferring trust to a mutable
@@ -114,8 +147,20 @@ function portFlag(port: number | undefined): string {
   return ` --port ${String(port)}`;
 }
 
-function requireSafeExe(exe: string): string {
-  return validateExecPath(exe);
+function locationFlag(location: string | undefined): string {
+  if (location === undefined) return "";
+  if (!isShortcutLocationToken(location)) {
+    throw new LauncherError(
+      "SHORTCUT_LOCATION_INVALID",
+      "keiko launcher: the folder names cannot fit in a shortcut. Choose shorter paths and try again.",
+    );
+  }
+  return ` ${SHORTCUT_LOCATION_FLAG} ${location}`;
+}
+
+function posixExecutable(exe: string, cliEntry: string | undefined): string {
+  const interpreter = validateExecPath(exe);
+  return cliEntry === undefined ? interpreter : `${interpreter} -- ${validateExecPath(cliEntry)}`;
 }
 
 function requireWindowsLauncherExe(exe: string): string {
@@ -143,8 +188,10 @@ function requireWindowsLauncherExe(exe: string): string {
   return exe;
 }
 
-export function windowsLauncherNeedsPowerShell(exe: string): boolean {
-  return !EXEC_PATH_RE.test(requireWindowsLauncherExe(exe));
+export function windowsLauncherNeedsPowerShell(exe: string, cliEntry?: string): boolean {
+  const safeExe = requireWindowsLauncherExe(exe);
+  const safeEntry = cliEntry === undefined ? undefined : requireWindowsLauncherExe(cliEntry);
+  return !EXEC_PATH_RE.test(safeExe) || (safeEntry !== undefined && !EXEC_PATH_RE.test(safeEntry));
 }
 
 function requireWindowsPowerShellPath(path: string | undefined): string {
@@ -164,8 +211,8 @@ function requireWindowsPowerShellPath(path: string | undefined): string {
   return path;
 }
 
-function windowsPowerShellCommand(path: string): string {
-  return `@"${path}"${WINDOWS_POWERSHELL_SUFFIX}${WINDOWS_POWERSHELL_COMMAND}`;
+function windowsPowerShellCommand(path: string, command = WINDOWS_POWERSHELL_COMMAND): string {
+  return `@"${path}"${WINDOWS_POWERSHELL_SUFFIX}${command}`;
 }
 
 function encodedWindowsLauncherContent(
@@ -196,6 +243,39 @@ function windowsLauncherContent(
   }
   const trustedPowerShell = requireWindowsPowerShellPath(powerShellPath);
   return encodedWindowsLauncherContent(safeExe, port, windowsPowerShellCommand(trustedPowerShell));
+}
+
+function boundWindowsLauncherContent(input: LauncherContentInput, location: string): string {
+  const { exe, port, cliEntry, windowsPowerShellPath } = input;
+  const entryArgument = cliEntry === undefined ? "" : ` -- ${cliEntry}`;
+  const flags = portFlag(port) + locationFlag(location);
+  const lines = windowsLauncherNeedsPowerShell(exe, cliEntry)
+    ? encodedBoundWindowsLines(input, location, requireWindowsPowerShellPath(windowsPowerShellPath))
+    : [`@start "" ${exe}${entryArgument} start --open${flags}`];
+  if (lines.some((line) => line.length > WINDOWS_BATCH_LINE_LIMIT)) {
+    throw new LauncherError(
+      "SHORTCUT_LOCATION_TOO_LONG",
+      "keiko launcher: the folder names cannot fit in the Windows shortcut. Choose shorter paths and try again.",
+    );
+  }
+  return [...lines, ""].join("\r\n");
+}
+
+function encodedBoundWindowsLines(
+  input: LauncherContentInput,
+  location: string,
+  powerShell: string,
+): string[] {
+  const encode = (path: string): string => Buffer.from(path, "utf8").toString("base64");
+  return [
+    "@setlocal DisableDelayedExpansion",
+    `${WINDOWS_ENCODED_EXE_PREFIX}${encode(input.exe)}"`,
+    `${WINDOWS_ENCODED_PORT_PREFIX}${input.port === undefined ? "" : String(input.port)}"`,
+    `${WINDOWS_ENCODED_ENTRY_PREFIX}${input.cliEntry === undefined ? "" : encode(input.cliEntry)}"`,
+    `${WINDOWS_ENCODED_LOCATION_PREFIX}${location}"`,
+    windowsPowerShellCommand(powerShell, WINDOWS_BOUND_LAUNCH_COMMAND),
+    "@endlocal",
+  ];
 }
 
 function canonicalBase64Utf8(encoded: string): string | undefined {
@@ -292,6 +372,13 @@ function decodeEncodedWindowsLauncherContent(
   }
 }
 
+/** An old batch file can select a JavaScript file itself, leaving Windows to choose its handler. */
+export function legacyWindowsLauncherInvokesScript(content: string): boolean {
+  const parsed =
+    parseLegacyWindowsLauncherContent(content) ?? decodeEncodedWindowsLauncherContent(content);
+  return parsed?.executablePath.toLowerCase().endsWith(".js") === true;
+}
+
 function acceptsEncodedPowerShell(
   registration: DecodedEncodedRegistration,
   options: WindowsLauncherParseOptions | undefined,
@@ -344,16 +431,16 @@ export const linuxLauncher: PlatformLauncher = {
   installDirFor: (homedir) => posixPath.join(homedir, ".local", "share", "applications"),
   safeFileName: () => "keiko.desktop",
   fileMode: 0o644,
-  generateContent: ({ exe, port }) => {
-    const safeExe = requireSafeExe(exe);
+  generateContent: ({ exe, cliEntry, port, location }) => {
+    const safeExe = posixExecutable(exe, cliEntry);
     const flag = portFlag(port);
     return [
       "[Desktop Entry]",
       "Type=Application",
       "Name=Keiko",
       "Comment=Keiko local developer-assist workspace",
-      `Exec=${safeExe} start --open${flag}`,
-      "Terminal=false",
+      `Exec=${safeExe} start --open${flag}${locationFlag(location)}`,
+      `Terminal=${String(location !== undefined)}`,
       "Categories=Development;",
       "StartupNotify=true",
       "",
@@ -366,15 +453,15 @@ export const macosLauncher: PlatformLauncher = {
   installDirFor: (homedir) => posixPath.join(homedir, "Applications"),
   safeFileName: () => "Keiko Launcher.command",
   fileMode: 0o755,
-  generateContent: ({ exe, port }) => {
-    const safeExe = requireSafeExe(exe);
+  generateContent: ({ exe, cliEntry, port, location }) => {
+    const safeExe = posixExecutable(exe, cliEntry);
     const flag = portFlag(port);
     return [
       "#!/usr/bin/env bash",
       "# Keiko launcher — generated by `keiko launcher install`. Edit at your own risk.",
       "# Remove with: keiko launcher remove",
       "set -euo pipefail",
-      `exec ${safeExe} start --open${flag}`,
+      `exec ${safeExe} start --open${flag}${locationFlag(location)}`,
       "",
     ].join("\n");
   },
@@ -390,8 +477,10 @@ export const windowsLauncher: PlatformLauncher = {
     win32Path.join(homedir, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs"),
   safeFileName: () => "Keiko.bat",
   fileMode: 0o644,
-  generateContent: ({ exe, port, windowsPowerShellPath }) =>
-    windowsLauncherContent(exe, port, windowsPowerShellPath),
+  generateContent: (input) =>
+    input.location === undefined
+      ? windowsLauncherContent(input.exe, input.port, input.windowsPowerShellPath)
+      : boundWindowsLauncherContent(input, input.location),
 };
 
 const REGISTRY: Readonly<Record<Platform, PlatformLauncher>> = {
