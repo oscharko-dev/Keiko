@@ -1655,6 +1655,41 @@ function retainedReadingFailure(
   };
 }
 
+function keptDocument(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  previous: NonNullable<ReturnType<typeof existingReadablePages>>,
+  { documentId, contentHash, pages }: RecognitionAttempt,
+): DocumentRecord {
+  const stored = storedReadingRecord(params, documentId, previous.row);
+  const recovered =
+    previous.row.content_hash === contentHash &&
+    [...previous.pages].every((page) => pages.has(page));
+  return recovered ? withoutEarlierFailure(deps, params, stored) : stored;
+}
+
+// A retry that reads every stored page of the same bytes ends the failure of an earlier retry.
+function withoutEarlierFailure(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  document: DocumentRecord,
+): DocumentRecord {
+  const { db } = deps.store._internal;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const removed = db
+      .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
+      .run({ c: params.capsuleId, id: `${String(document.id)}#replacement-read` });
+    const failedRead = Number(removed.changes) > 0;
+    if (failedRead) updateDocumentStatusRow(db, params.capsuleId, document.id, "extracted");
+    db.exec("COMMIT");
+    return failedRead ? { ...document, status: "extracted" } : document;
+  } catch (cause) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw cause;
+  }
+}
+
 interface RecognitionAttempt {
   readonly contentHash: string;
   readonly documentId: DocumentId;
@@ -1723,7 +1758,7 @@ function retainReadingWhenNeeded(
   if (decision === "store") return undefined;
   if (decision === "cancelled") return cancelledBeforePublication(deps, params, documentId);
   if (previous === undefined) return undefined;
-  const document = storedReadingRecord(params, documentId, previous.row);
+  const document = keptDocument(deps, params, previous, attempt);
   if (decision === "refused" && refusal !== undefined) {
     return retainedReadingFailure(
       deps,

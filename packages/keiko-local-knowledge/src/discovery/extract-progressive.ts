@@ -1271,6 +1271,72 @@ function publishProgressiveReading(
   }
 }
 
+// A replacement reads into a store that ends with the process. The live store therefore notes each
+// start. A pause keeps the starts counted so far, and a read that ends by itself drops the note.
+function replacementNoteId(sinkDeps: SinkDeps): string {
+  return `${String(sinkDeps.documentId)}#replacement-start`;
+}
+
+function clearReplacementNote(sinkDeps: SinkDeps): void {
+  sinkDeps.store._internal.db
+    .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
+    .run({ c: sinkDeps.capsuleId, id: replacementNoteId(sinkDeps) });
+}
+
+function unfinishedReplacements(sinkDeps: SinkDeps, contentHash: string): number {
+  const row = sinkDeps.store._internal.db
+    .prepare("SELECT message FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
+    .get({ c: sinkDeps.capsuleId, id: replacementNoteId(sinkDeps) }) as
+    { readonly message: string } | undefined;
+  const [notedHash, count] = row?.message.split(" ") ?? [];
+  return notedHash === contentHash ? Number(count) : 0;
+}
+
+function noteReplacementStart(sinkDeps: SinkDeps, contentHash: string, starts: number): void {
+  clearReplacementNote(sinkDeps);
+  persistStandaloneDiagnostic(
+    sinkDeps,
+    parserDiagnostic(
+      "REPLACEMENT_READ_STARTED",
+      `${contentHash} ${String(starts)}`,
+      sinkDeps.documentId,
+      "info",
+    ),
+    "replacement-start",
+  );
+}
+
+async function runCountedReplacement(
+  sinkDeps: SinkDeps,
+  params: ExtractDocumentParams,
+  context: ProgressiveExtractContext,
+  run: PlannedProgressiveRun,
+  checkReading: CheckReplacementReading,
+): Promise<ExtractionResult> {
+  const earlier = unfinishedReplacements(sinkDeps, run.contentHash);
+  if (earlier > context.policy.maxRetryCount) {
+    clearReplacementNote(sinkDeps);
+    const refused = progressiveFailureResult(
+      sinkDeps,
+      params,
+      run.extractor,
+      run.contentHash,
+      parserFailure(retryLimitDiagnostic(sinkDeps.documentId)),
+    );
+    return checkReading(refused, sinkDeps.store) ?? refused;
+  }
+  noteReplacementStart(sinkDeps, run.contentHash, earlier + 1);
+  try {
+    return await runProgressiveReplacement(sinkDeps, params, context, run, checkReading);
+  } finally {
+    if (params.parserOptions?.signal?.aborted === true && earlier > 0) {
+      noteReplacementStart(sinkDeps, run.contentHash, earlier);
+    } else {
+      clearReplacementNote(sinkDeps);
+    }
+  }
+}
+
 async function runProgressiveReplacement(
   sinkDeps: SinkDeps,
   params: ExtractDocumentParams,
@@ -1323,7 +1389,7 @@ export async function extractDocumentProgressive(
     !start.plan.resume &&
     hasRetainedText(deps.store._internal.db, params.capsuleId, sinkDeps.documentId)
   ) {
-    return runProgressiveReplacement(sinkDeps, params, context, run, checkReading);
+    return runCountedReplacement(sinkDeps, params, context, run, checkReading);
   }
   return runPlannedProgressiveExtraction(sinkDeps, params, context, run);
 }

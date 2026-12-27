@@ -2707,6 +2707,7 @@ async function* handleBoundedDocument(
   const { chunkCount } = prepared;
   yield* chunkedDocumentEvents(state, sourceId, documentId, result.relativePath, chunkCount, {
     totalPages: checkpoint.totalPages,
+    recognitionRefusal: recognitionRefusal(result.diagnostics),
   });
   persistJobProgress(state);
   const alreadyEmbedded = countVectorsForDocument(db, state.capsule.id, documentId);

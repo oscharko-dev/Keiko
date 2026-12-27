@@ -143,6 +143,44 @@ function readPdfInWindows(
   );
 }
 
+// A killed process leaves only what was durable: the read is abandoned after its first window.
+async function readUntilProcessEnds(content: Uint8Array): Promise<string> {
+  const base = createProgressivePdfExtractor();
+  let ended: () => void = () => undefined;
+  const processEnd = new Promise<string>((resolve) => {
+    ended = (): void => {
+      resolve("process ended");
+    };
+  });
+  const dying: ProgressiveExtractor = {
+    ...base,
+    async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
+      for await (const window of base.extractWindows(input, options)) {
+        yield window;
+        ended();
+        await new Promise<never>(() => undefined);
+      }
+    },
+  };
+  const read = readPdfInWindows(content, dying).then((result) =>
+    result.outcome.kind === "failed" ? result.outcome.error.message : result.outcome.kind,
+  );
+  return Promise.race([read, processEnd]);
+}
+
+function abortingExtractor(controller: AbortController): ProgressiveExtractor {
+  const base = createProgressivePdfExtractor();
+  return {
+    ...base,
+    async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
+      for await (const window of base.extractWindows(input, options)) {
+        yield window;
+        controller.abort();
+      }
+    },
+  };
+}
+
 describe("extractDocument — progressive large-document path", () => {
   it("keeps a readable PDF when the replacement exceeds its budget before accepting a window", async () => {
     const text = "Published text from the first PDF";
@@ -158,6 +196,51 @@ describe("extractDocument — progressive large-document path", () => {
     expect(replacement.outcome).toMatchObject({ kind: "failed", document: { contentHash } });
     const { db, contentCipher } = store._internal;
     expect(readDocumentTextSpan(db, contentCipher, capsuleId, id, 0, text.length)).toBe(text);
+  });
+
+  it("stops reading a replacement that keeps ending the process", async () => {
+    const first = await readPdfInWindows(buildTextPdf(["old one", "old two"]));
+    const { id } = first.outcome.document;
+    const next = buildTextPdf(Array.from({ length: 12 }, (_, page) => `new ${String(page)}`));
+    const readings: string[] = [];
+    for (let run = 0; run <= DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxRetryCount + 1; run += 1) {
+      readings.push(await readUntilProcessEnds(next));
+    }
+
+    expect(readings).toEqual([
+      "process ended",
+      "process ended",
+      "process ended",
+      "process ended",
+      "large-document retry count exceeded the configured resource policy",
+    ]);
+    const { db, contentCipher } = store._internal;
+    expect(readDocumentTextSpan(db, contentCipher, capsuleId, id, 0, 7)).toBe("old one");
+  });
+
+  it("keeps the ended processes counted across a paused replacement", async () => {
+    await readPdfInWindows(buildTextPdf(["old one", "old two"]));
+    const next = buildTextPdf(Array.from({ length: 12 }, (_, page) => `new ${String(page)}`));
+    await readUntilProcessEnds(next);
+    await readUntilProcessEnds(next);
+    const controller = new AbortController();
+    await readPdfInWindows(next, abortingExtractor(controller), controller.signal);
+    await readUntilProcessEnds(next);
+    await readUntilProcessEnds(next);
+
+    expect(await readUntilProcessEnds(next)).toContain("retry count exceeded");
+  });
+
+  it("does not count a paused replacement as one that ended the process", async () => {
+    await readPdfInWindows(buildTextPdf(["old one", "old two"]));
+    const next = buildTextPdf(["new one", "new two"]);
+    for (let run = 0; run <= DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxRetryCount + 1; run += 1) {
+      const controller = new AbortController();
+      const paused = await readPdfInWindows(next, abortingExtractor(controller), controller.signal);
+      expect(paused.outcome).toMatchObject({ kind: "failed", error: { code: "CANCELLED" } });
+    }
+
+    expect((await readPdfInWindows(next)).outcome.kind).toBe("persisted");
   });
 
   it("commits a refused page with its cursor so a resumed read remains eligible for OCR", async () => {
@@ -179,7 +262,7 @@ describe("extractDocument — progressive large-document path", () => {
     });
     const interrupted: ProgressiveExtractor = {
       ...extractor,
-      async *extractWindows(input, options) {
+      async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
         for await (const window of extractor.extractWindows(input, options)) {
           yield window;
           // A process exit here leaves only what the window transaction made durable.

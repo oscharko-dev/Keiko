@@ -28,6 +28,7 @@ import type { IndexingLogContext } from "../../indexing/types.js";
 import type { KnowledgeLogSink } from "../../knowledge-log.js";
 
 import { largeDocumentDiagnostic } from "./diagnostics.js";
+import { recognitionRefusal } from "../ocr/ocr-pipeline-parser.js";
 
 // ─── Byte source ──────────────────────────────────────────────────────────────
 export interface ProgressiveExtractionSource {
@@ -207,6 +208,7 @@ function stopDiagnostic(
 }
 
 function hasPartialCoverageWarning(diagnostics: readonly ParserDiagnostic[]): boolean {
+  if (recognitionRefusal(diagnostics) !== undefined) return true;
   return diagnostics.some(
     (diagnostic) =>
       diagnostic.severity !== "info" &&

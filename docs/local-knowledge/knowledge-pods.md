@@ -581,7 +581,11 @@ Such a document fails alone. The run records it, continues with the next documen
 and settles; only a failure of the whole source ends the run. The same internal error in five documents
 in a row ends the run as well. A changed document that recognition refuses before reading any text
 keeps its previous text and vectors. A large PDF keeps its previous reading while the new pages are
-read in a staging store. A failed or stopped read does not publish those pages.
+read in a staging store. Apart from a protected file (below), a cancelled
+or failed read does not publish those pages; a read that stops at
+a resource bound can publish the pages it read, with partial coverage. The staging store is not
+durable: after a pause or a crash such a replacement starts again at the first page. A file that ends
+the process repeatedly is given up after the retry limit.
 
 A partial read of different bytes may replace an earlier partial reading. A temporary engine problem
 keeps an earlier complete reading until the changed file can be read. For identical bytes, a retry

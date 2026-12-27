@@ -498,6 +498,52 @@ describe("keeping usable text until a reading can replace it", () => {
     },
   );
 
+  it.each(["buffered", "progressive"] as const)(
+    "stops calling a %s reading failed once a retry reads its accepted pages again",
+    async (path) => {
+      const progressive = path === "progressive";
+      const scan = buildTextPdf(["", ""]);
+      const partial = (page: number): OcrPageResult =>
+        page === 1 ? reads(OLD_TEXT) : { ok: false, reason: "unsupported-input" };
+      const rerun = (): Promise<readonly IndexingEvent[]> =>
+        run(scan, "minutes.pdf", undefined, undefined, happyAdapter(), progressive);
+      answers = partial;
+      await rerun();
+      answers = (): OcrPageResult => ({ ok: false, reason: "engine-error" });
+      await rerun();
+      expect(documentRow().status).toBe("failed");
+
+      answers = partial;
+      await rerun();
+
+      expect(documentRow()).toMatchObject({ status: "extracted", parser_version: "3.refused" });
+      expect(
+        store._internal.db
+          .prepare("SELECT id FROM parser_diagnostics WHERE id LIKE '%#replacement-read'")
+          .all(),
+      ).toEqual([]);
+    },
+  );
+
+  it("records the refusal of a partly read large PDF", async () => {
+    const lines: KnowledgeLogEvent[] = [];
+    answers = (page): OcrPageResult =>
+      page === 1 ? reads(OLD_TEXT) : { ok: false, reason: "engine-error" };
+
+    await run(
+      buildTextPdf(["", ""]),
+      "minutes.pdf",
+      { write: (line) => void lines.push(line) },
+      undefined,
+      happyAdapter(),
+      true,
+    );
+
+    expect(lines.find((line) => line.op === "indexing.document.extracted")?.extra).toMatchObject({
+      recognitionRefusal: "engine-error",
+    });
+  });
+
   it("does not rebuild the same partial reading when recognition is refused again", async () => {
     const lines: KnowledgeLogEvent[] = [];
     const attemptedPages: number[] = [];
