@@ -399,6 +399,15 @@ describe("packageForShimFolder", () => {
       symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(bin, "keiko"));
       expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(own);
 
+      // A linked checkout is the project's own package under another spelling.
+      const checkout = realpathSync(makeRoot());
+      mkdirSync(join(checkout, "dist", "cli"), { recursive: true });
+      writeFileSync(join(checkout, "dist", "cli", "index.js"), "");
+      writeFileSync(join(checkout, "package.json"), '{"name":"@oscharko-dev/keiko"}');
+      rmSync(own, { recursive: true });
+      symlinkSync(checkout, own);
+      expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(own);
+
       const prefix = realpathSync(makeRoot());
       writeGlobalInstall(prefix, "1.0.0");
       const other = join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");

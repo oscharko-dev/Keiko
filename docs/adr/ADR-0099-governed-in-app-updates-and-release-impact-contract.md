@@ -93,8 +93,8 @@ Keiko's reviewed release-impact catalog.
   affected by the update and the required carry-forward action, if any.
 - `patchNotes` records concise human-readable bullets: the list lines of the release's
   `CHANGELOG.md` entry, which the release cut writes from the reviewed structured metadata, and the
-  reviewed catalog bullets (amended 2026-12-25, #4871). An installed updater shows at most the first
-  12 list lines of the entry, so later lines are hidden. Where the entry has headings, its
+  reviewed catalog bullets (amended 2026-12-25, #4871). An updater of an earlier
+  version shows only the first 12 list lines of the entry; the current one shows up to 512. Where the entry has headings, its
   sections show the headed lines only and no catalog bullet.
 
 GitHub Release notes or catalog copy are human-readable compatibility inputs only. They are not an
