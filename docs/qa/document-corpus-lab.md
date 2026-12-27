@@ -121,13 +121,10 @@ Required properties (issue #4836): `multilingual-cyrillic`, `mixed-scripts`, `re
 `right-to-left-script`, `cjk-script` and `indic-script` (text in Arabic or Hebrew, Chinese,
 Japanese or Korean, and Devanagari scripts).
 
-Every property but one has at least one entry and most have several. `identity-h-without-tounicode`
-has none and stands in the list's `uncoveredProperties` with its reason, which every result's
-property table repeats: no source with clear terms of its own was found. qpdf's 739 test files, the
-2020 Census language guides in 26 scripts, every other PDF of this list and a sampled Internet
-Archive scan all carry ToUnicode maps, and the pdf.js Talos file that lacks one records no origin, so
-its terms are not clear. A declared property that an entry does cover is refused, so the gap closes
-in the list as soon as a source is found.
+Every required property has at least one entry and most have several. A list may declare a required
+property uncovered in `uncoveredProperties` with its reason, which every result's property table then
+repeats; the list declares none today. A declared property that an entry does cover is refused, so
+such a gap closes in the list as soon as a source is found.
 
 Sources are addresses that do not change: files in public repositories at a full commit SHA,
 year-pinned public-domain government documents and archive items. A changed source is a clear
@@ -222,7 +219,11 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    than the documents the lab saw settle are `job-counters-inconsistent`. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
    document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
-   all-documents job, on every path with a resumed run. Where the all-documents job or the cancel job
+   all-documents job, on every path with a resumed run. A resumed run that reaches its end must also
+   report every document, an unchanged one as skipped; `resume-document-not-reported:<count>` names
+   how many it passed over in silence. The cancel is sent when a document settles, so no document is
+   in the middle of its extraction then: continuing a partly read large document from its checkpoint
+   is not tested. Where the all-documents job or the cancel job
    has no result, the resumed run never came, either side has no end, or either side has no pod counts, that part is not
    comparable (`null`, `cancel-resume-not-comparable`),
    never a difference nobody measured; the missing side is its own job's finding.

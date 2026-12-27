@@ -1,11 +1,5 @@
 {
   "schemaVersion": 1,
-  "uncoveredProperties": [
-    {
-      "property": "identity-h-without-tounicode",
-      "reason": "no source with clear terms of its own was found: every qpdf test file, the 2020 Census language guides, the IRS, FAA, NASA and govinfo documents of this list and a sampled Internet Archive scan carry ToUnicode maps, and the pdf.js Talos file that lacks one records no origin"
-    }
-  ],
   "documents": [
     {
       "id": "pdfjs-freeculture",
@@ -627,6 +621,34 @@
       },
       "rationale": "248 scanned pages, each one image, no fonts and no text layer; with OCR off the product has no text to index and reports the document as unsupported",
       "verifiedBy": "pypdf 6.21.4 scan: 248 pages; 0 text characters in the first 60 pages; 60 image XObjects; startxref table-ok; all 248 pages: 0 text characters and no fonts"
+    },
+    {
+      "id": "pdfjs-noembed-identity-h",
+      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/noembed-identity.pdf",
+      "sha256": "b9bdcc78758415331a3f94c0d05a45fd605c462f907da38ec1e79be1fe37517b",
+      "sizeBytes": 3054,
+      "licence": "Apache-2.0: a test file a pdf.js contributor made for the project's own test suite (commit bff75fa629), covered by the repository licence",
+      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
+      "properties": ["identity-h-without-tounicode"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "the page draws text with a font that is not embedded, uses Identity-H and has no ToUnicode map; its Adobe-Japan1 character collection still fixes the Unicode value of every code, so the page has a readable text layer and must index",
+      "verifiedBy": "pypdf: 1 page, 1 Identity-H font, none with a ToUnicode map, 15 text characters; the descendant font (Ryumin-Light) names the collection Adobe-Japan1 and has no embedded font file"
+    },
+    {
+      "id": "pdfjs-noembed-identity-h-2",
+      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/noembed-identity-2.pdf",
+      "sha256": "457ee3ddbb36b2c42ac3f7bad8d595694d606a31cf0e925cff53c22969eb731f",
+      "sizeBytes": 2147,
+      "licence": "Apache-2.0: a test file a pdf.js contributor made for the project's own test suite (commit 0df411a3da), covered by the repository licence",
+      "termsUrl": "https://github.com/mozilla/pdf.js/blob/7204814331937410c6ba1b45f4fdc4c9aace24f9/LICENSE",
+      "properties": ["identity-h-without-tounicode"],
+      "expected": {
+        "outcome": "indexed"
+      },
+      "rationale": "the page draws text with a font that is not embedded, uses Identity-H and has no ToUnicode map; its Adobe-Japan1 character collection still fixes the Unicode value of every code, so the page has a readable text layer and must index",
+      "verifiedBy": "pypdf: 1 page, 1 Identity-H font (MS-PGothic, Adobe-Japan1), none with a ToUnicode map, no embedded font file, 12 text characters"
     }
   ]
 }

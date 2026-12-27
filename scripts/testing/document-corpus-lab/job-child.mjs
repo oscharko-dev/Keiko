@@ -445,6 +445,10 @@ async function runCancelResume(product, spec, setup) {
     mode: spec.mode,
     cancelled: runSummary(cancelled),
     resumed: runSummary(resumed),
+    // The merge below keeps the first run's state for these, so their silence is a problem of its own.
+    resumeUnreported: [...setup.placed]
+      .filter((name) => resumed.documents[name] === undefined)
+      .sort(),
     documents: mergeResumed(cancelled.documents, resumed.documents),
     counts,
     afterJobErrors: errors,
@@ -519,7 +523,11 @@ export function throttledHeartbeat(send, now = () => performance.now()) {
   };
 }
 
-async function main(specPath) {
+/**
+ * The whole life of a job process: shuts the network, reads the spec, loads the product and runs the
+ * job. `load` is replaced only by the lab's tests, which run this same entry with a small product.
+ */
+export async function runJobProcess(specPath, load = loadProduct) {
   const send = (message) => process.send?.(message);
   refuseNetwork();
   const spec = readSpec(specPath);
@@ -530,7 +538,7 @@ async function main(specPath) {
   setInterval(() => undefined, KEEP_ALIVE_MS);
   let result;
   try {
-    const product = await loadProduct();
+    const product = await load();
     // `indexing` reaches the parent right before each `runIndexingJob`: an exit or silence before
     // the first one is the lab's own setup failing, never the product's.
     const options = {
@@ -552,5 +560,5 @@ async function main(specPath) {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main(process.argv[2]);
+  await runJobProcess(process.argv[2]);
 }

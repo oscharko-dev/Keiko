@@ -379,6 +379,14 @@ function lateWork(cancelled) {
   return (cancelled.startedAfterAbort ?? 0) + (cancelled.embeddingAfterAbort ?? 0);
 }
 
+// A resumed run that reached its end has reported every document, an unchanged one as skipped: one it
+// passed over in silence would otherwise keep the cancelled run's outcome and count as equal.
+function unreportedProblems({ resumed, resumeUnreported = [] }) {
+  if (resumed === null || resumed.job.status === NO_END) return [];
+  const count = resumeUnreported.length;
+  return count === 0 ? [] : [`resume-document-not-reported:${String(count)}`];
+}
+
 // Every problem of both runs that does not depend on where the cancel landed, in one place for every
 // path of the step. A resumed run that never came (the store did not reopen) adds none.
 function bothRunsProblems(result, available) {
@@ -395,6 +403,7 @@ function bothRunsProblems(result, available) {
   const problems = [
     ...runProblems(cancelled),
     ...resumedProblems,
+    ...unreportedProblems(result),
     ...afterJobProblems(result),
     // The cancelled run's status is "cancelled" by design; only its cause is judged.
     ...jobStatusProblems(cancelled.job, undefined),
