@@ -33,6 +33,11 @@ afterEach(() => {
 it("loads the report code before anyone asks, and makes up for a load that failed", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const diagnostic = vi.spyOn(clientDiagnostics, "reportClientDiagnostic");
+  // Only the load failures count: a shown notice reports its own stage on the same channel.
+  const loadFailures = (): unknown[] =>
+    diagnostic.mock.calls.filter(
+      ([message]) => message === "Support report code could not load ahead of use.",
+    );
   const broken = (): never => {
     throw new TypeError("private chunk address");
   };
@@ -52,7 +57,7 @@ it("loads the report code before anyone asks, and makes up for a load that faile
     vi.advanceTimersByTime(4_999);
     expect(chunks.api).toHaveBeenCalledOnce();
     vi.advanceTimersByTime(1);
-    await vi.waitFor(() => expect(diagnostic).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(loadFailures()).toHaveLength(2));
     expect(chunks.api).toHaveBeenCalledTimes(2);
 
     // Not for ever: after two longer pauses it waits for the next change.
@@ -61,7 +66,7 @@ it("loads the report code before anyone asks, and makes up for a load that faile
       [120_000, 4],
     ] as const) {
       vi.advanceTimersByTime(pause);
-      await vi.waitFor(() => expect(diagnostic).toHaveBeenCalledTimes(loads));
+      await vi.waitFor(() => expect(loadFailures()).toHaveLength(loads));
     }
     expect(vi.getTimerCount()).toBe(0);
 
@@ -74,7 +79,7 @@ it("loads the report code before anyone asks, and makes up for a load that faile
     vi.advanceTimersByTime(200_000);
     view.rerender(notices("loading"));
     expect(chunks.api).toHaveBeenCalledTimes(5);
-    expect(diagnostic).toHaveBeenCalledTimes(4);
+    expect(loadFailures()).toHaveLength(4);
   } finally {
     vi.useRealTimers();
   }
