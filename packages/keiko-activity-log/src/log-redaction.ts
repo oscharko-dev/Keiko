@@ -635,6 +635,7 @@ const BODY_FREE_CLIENT_NOTES: ReadonlySet<string> = new Set([
   "[keiko] coding workbench issue intake opened",
   "[keiko] coding task new workspace not ready",
   "[keiko] coding task previous workspace kept",
+  "[keiko] coding task held workspace bound",
   "[keiko] coding task held workspace ended",
   "[keiko] coding task held workspace saved without retry",
   "[keiko] coding task held workspace entry unreadable",

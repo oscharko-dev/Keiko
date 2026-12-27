@@ -66,7 +66,7 @@ export interface CodingTaskSession {
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
-  /** Present while a new task's worktree is not bound: nothing starts until the person answers. */
+  /** Present while a new task's worktree is not bound: nothing starts until that question ends. */
   readonly newPlace?: UnreadyTaskPlace;
   readonly finish: () => Promise<void>;
   /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */

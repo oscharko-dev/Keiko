@@ -83,6 +83,9 @@ function useHeldPlace(input: NewTaskPlaceInput): HeldPlace {
       const bound = await api.provision(next.request);
       if (request !== latest.current) return;
       if (bound) {
+        reportClientDiagnostic("[keiko] coding task held workspace bound", {
+          correlationId: next.correlationId,
+        });
         keep(undefined);
         return;
       }

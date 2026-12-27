@@ -431,7 +431,11 @@ describe("workspace-persistence", () => {
         ["[keiko] coding task held workspace saved without retry", { correlationId }],
       ]);
       // The saved form survives the next reload as it is, and there is nothing more to say.
-      const stripped = JSON.stringify({ previous: held.previous, correlationId });
+      // A fresh id, as after a real reload: nothing has been said about this hold yet.
+      const stripped = JSON.stringify({
+        previous: held.previous,
+        correlationId: newClientCorrelationId(),
+      });
       report.mockClear();
       expect(kept(stripped)).toBe(stripped);
       expect(report).not.toHaveBeenCalled();

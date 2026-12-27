@@ -166,7 +166,14 @@ describe("a new task whose worktree is not bound (N153)", () => {
 
     await waitFor(() => expect(hook.result.current.session.newPlace).toBeUndefined());
     expect(hook.result.current.workspace.activeInstance?.workspaceId).toBe("ws-b");
-    // A bind that succeeds ends the question by answering it, not by dropping it.
+    // A bind that succeeds ends the question by answering it, under the refusal's id.
+    const under = (note: string): unknown =>
+      report.mock.calls.find(([message]) => message === note)?.[1];
+    expect(under("[keiko] coding task held workspace bound")).toBeDefined();
+    expect(under("[keiko] coding task held workspace bound")).toEqual(
+      under("[keiko] coding task new workspace not ready"),
+    );
+    // It does not drop the question.
     expect(report.mock.calls.map(([note]) => note)).not.toContain(
       "[keiko] coding task held workspace ended",
     );
