@@ -1331,20 +1331,22 @@ async function runCountedRead(
     else clearReadNote(sinkDeps);
   };
   const signal = params.parserOptions?.signal;
-  // A listener that throws ends the process. The finally below repeats the write, where a failure
-  // ends this read like any other.
+  // A listener that throws ends the process. As a promise the write still happens at once, and a
+  // failure of it ends this read in the finally below, like any other.
+  let atAbort = Promise.resolve();
   const uncountAtAbort = (): void => {
-    try {
+    atAbort = new Promise<void>((resolve) => {
       uncount();
-    } catch {
-      return;
-    }
+      resolve();
+    });
+    void atAbort.catch(() => undefined);
   };
   signal?.addEventListener("abort", uncountAtAbort, { once: true });
   try {
     return await read();
   } finally {
     signal?.removeEventListener("abort", uncountAtAbort);
+    await atAbort;
     if (signal?.aborted === true) uncount();
     else clearReadNote(sinkDeps);
   }

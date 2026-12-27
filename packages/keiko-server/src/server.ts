@@ -837,12 +837,13 @@ function uiSurface(deps: UiServerDeps): ListenerSurface {
 
 // Closing ends the process shortly after. Aborting the indexing runs here, before anything else is
 // closed, lets each one take back the start it noted: a quit is not a crash.
-function abortIndexingOnClose(server: Server): void {
+function abortIndexingOnClose(server: Server): Server {
   const close = server.close.bind(server);
   server.close = (callback?: (error?: Error) => void): Server => {
     localKnowledgeIndexingRegistry.reset();
     return close(callback);
   };
+  return server;
 }
 
 // The Windows start checks take their time once per Keiko start: begin them before anyone asks.
@@ -895,7 +896,6 @@ export function createUiServer(deps: UiServerDeps): Server {
     liveDictation.closeAll();
   });
   bindOperatorCapability(server, handlerDeps.operatorCapability);
-  abortIndexingOnClose(server);
   server.on("listening", () => {
     // #4213: what was left unlearned before the last stop is learned once this server is idle.
     memoryLearningRuntime(handlerDeps).start();
@@ -906,5 +906,5 @@ export function createUiServer(deps: UiServerDeps): Server {
       );
     }
   });
-  return warmWindowsStartChecks(server, handlerDeps);
+  return abortIndexingOnClose(warmWindowsStartChecks(server, handlerDeps));
 }
