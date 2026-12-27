@@ -1492,3 +1492,10 @@ committed ones.
 The records were produced again on the sources merged with `dev`'s typed chat text and Jira and GitHub
 outcomes. All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced
 are the committed ones.
+
+The records were produced again after the Git window's translations (#4967) changed the two optional
+message catalogs. All nine Chromium cases passed on Linux x64 with Node 26. Only the source digests
+and `generatedAt` changed. The run also wrote all 14 captures anew, and each was compared by eye with
+its committed one: same texts, controls and states. They differ in the container's font with the line
+breaks and offsets it causes, and captures 11 and 13 caught the moving progress bar at another place.
+The committed captures stay.
