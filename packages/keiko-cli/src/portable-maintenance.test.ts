@@ -44,7 +44,8 @@ import {
 
 // The one path whose second `lstat` (the one without options) finds it gone; unset, every call
 // reaches the file system.
-const vanishing = vi.hoisted(() => ({ path: undefined as string | undefined }));
+// Fails the reader's second lstat of one path, so a test names the error code on every system.
+const secondRead = vi.hoisted(() => ({ path: undefined as string | undefined, code: "ENOENT" }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -53,8 +54,8 @@ vi.mock("node:fs", async (importOriginal) => {
     lstatSync: (
       ...args: Parameters<typeof actual.lstatSync>
     ): ReturnType<typeof actual.lstatSync> => {
-      if (args[0] === vanishing.path && args[1] === undefined) {
-        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      if (args[0] === secondRead.path && args[1] === undefined) {
+        throw Object.assign(new Error("second read"), { code: secondRead.code });
       }
       return actual.lstatSync(...args);
     },
@@ -829,13 +830,17 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
     const options = {
       onAttestationError: (error: unknown): void => void failures.push(error),
     };
-    const unreadable = join(realpathSync(tmpdir()), "k".repeat(300));
-    expect(parseWindowsStartMenuRegistration(unreadable, {}, options)).toBeUndefined();
     const missing = join(realpathSync(tmpdir()), "keiko-no-such-folder", "Keiko.lnk");
     expect(parseWindowsStartMenuRegistration(missing, {}, options)).toBeUndefined();
+    // Refused to this account. Simulated: a name that is too long, say, reads as missing on Windows.
     // A path below a regular file (ENOTDIR) or through a link to itself (ELOOP) names nothing.
     const root = realTempFolder("keiko-shortcut-absent-");
     try {
+      const refused = join(root, "Keiko.lnk");
+      writeFileSync(refused, "x");
+      Object.assign(secondRead, { path: refused, code: "EACCES" });
+      expect(parseWindowsStartMenuRegistration(refused, {}, options)).toBeUndefined();
+      secondRead.path = undefined;
       writeFileSync(join(root, "file"), "");
       const belowFile = join(root, "file", "Keiko.lnk");
       expect(parseWindowsStartMenuRegistration(belowFile, {}, options)).toBeUndefined();
@@ -845,9 +850,10 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
         expect(parseWindowsStartMenuRegistration(looped, {}, options)).toBeUndefined();
       }
     } finally {
+      secondRead.path = undefined;
       rmSync(root, { recursive: true, force: true });
     }
-    expect(failures).toEqual([expect.objectContaining({ code: "ENAMETOOLONG" })]);
+    expect(failures).toEqual([expect.objectContaining({ code: "EACCES" })]);
   });
 
   it("does not report a shortcut that disappears while it is being read", () => {
@@ -859,10 +865,10 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
     try {
       const shortcut = join(root, "Keiko.lnk");
       writeFileSync(shortcut, "x");
-      vanishing.path = shortcut;
+      Object.assign(secondRead, { path: shortcut, code: "ENOENT" });
       expect(parseWindowsStartMenuRegistration(shortcut, {}, options)).toBeUndefined();
     } finally {
-      vanishing.path = undefined;
+      secondRead.path = undefined;
       rmSync(root, { recursive: true, force: true });
     }
     expect(failures).toEqual([]);
