@@ -299,6 +299,18 @@ describe("the hold on a new task's place (N153)", () => {
     expect(local.result.current.session.newPlace).toBeUndefined();
   });
 
+  it("holds nothing for a damaged entry, and says so in the log", async () => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    windowCfg.newPlace = "{";
+    const hook = renderSession();
+    await ready(hook);
+
+    expect(hook.result.current.session.newPlace).toBeUndefined();
+    expect(report.mock.calls.map(([note]) => note)).toContain(
+      "[keiko] coding task held workspace entry unreadable",
+    );
+  });
+
   it("logs the refusal and the person's choice under one correlation id", async () => {
     const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
     const hook = await refusedNewTask();

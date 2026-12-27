@@ -1,6 +1,9 @@
 // The worktree a Coding Workbench window asked for with "New task" and does not work in yet. It is
 // kept in the window's configuration so that a reload cannot free Start in the previous worktree.
 
+import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+
 export interface PendingTaskPlace {
   readonly request: {
     readonly root: string;
@@ -30,6 +33,9 @@ function parsed(saved: string): unknown {
     return JSON.parse(saved);
   } catch {
     // A damaged entry holds nothing; the persisted-layout sanitizer drops it too.
+    reportClientDiagnostic("[keiko] coding task held workspace entry unreadable", {
+      correlationId: newClientCorrelationId(),
+    });
     return undefined;
   }
 }
