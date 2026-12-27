@@ -59,9 +59,9 @@
       "properties": ["encrypted-user-password", "linearized", "object-streams"],
       "expected": {
         "outcome": "failed",
-        "cause": "DISCOVERY_FAILED:PARSER_FAILED"
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
       },
-      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a parser refusal that is neither malformed input, a timeout nor an oversize as PARSER_FAILED",
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
       "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; linearization dictionary; object streams; startxref stream-ok"
     },
     {
@@ -74,9 +74,9 @@
       "properties": ["encrypted-user-password", "object-streams"],
       "expected": {
         "outcome": "failed",
-        "cause": "DISCOVERY_FAILED:PARSER_FAILED"
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
       },
-      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a parser refusal that is neither malformed input, a timeout nor an oversize as PARSER_FAILED",
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
       "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; object streams; startxref stream-ok"
     },
     {
@@ -89,9 +89,9 @@
       "properties": ["encrypted-user-password"],
       "expected": {
         "outcome": "failed",
-        "cause": "DISCOVERY_FAILED:PARSER_FAILED"
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
       },
-      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a parser refusal that is neither malformed input, a timeout nor an oversize as PARSER_FAILED",
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
       "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; startxref table-ok"
     },
     {
@@ -524,9 +524,9 @@
       "properties": ["encrypted-user-password"],
       "expected": {
         "outcome": "failed",
-        "cause": "DISCOVERY_FAILED:PARSER_FAILED"
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
       },
-      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a parser refusal that is neither malformed input, a timeout nor an oversize as PARSER_FAILED",
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
       "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; object streams; startxref stream-ok"
     },
     {
@@ -539,9 +539,9 @@
       "properties": ["encrypted-user-password"],
       "expected": {
         "outcome": "failed",
-        "cause": "DISCOVERY_FAILED:PARSER_FAILED"
+        "cause": "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT"
       },
-      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a parser refusal that is neither malformed input, a timeout nor an oversize as PARSER_FAILED",
+      "rationale": "needs a user password and Keiko has none, so the PDF parser refuses it; discovery reports a password-protected file as ENCRYPTED_DOCUMENT, apart from a parser that failed",
       "verifiedBy": "pypdf 6.21.4 scan: encrypted, empty user password does not open; linearization dictionary; startxref table-ok"
     },
     {

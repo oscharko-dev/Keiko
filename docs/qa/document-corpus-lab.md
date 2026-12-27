@@ -83,6 +83,8 @@ missing one is a lab failure, never a job run without it. The differences, state
   job's heartbeat. Neither changes what is indexed.
 - **No embedding preflight cache scope and no id source**: each job is a fresh store with one
   capsule, so there is nothing to share or to number apart.
+- **No search-model reader** (`searchModel`): the server passes it so that a pod can answer questions
+  while it is indexed. The lab asks none, and the reader changes nothing that is indexed.
 - **Resume** is `resume: true` on a store reopened in the same process, without the server's
   choice of which interrupted job to resume and without superseding it.
 - **The source** is one folder source with `recursive: false` over copies of the documents named
@@ -145,7 +147,7 @@ the entry says `undecided`; it is reported and never counted as green.
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `indexed`             | The document is extracted and chunked, and has vectors.                                                                                                             |
 | `skipped-unsupported` | The product reports the document as unsupported (for example a PDF without any text layer while OCR is off).                                                        |
-| `failed` + cause      | The document fails, with this closed cause code from the product's event stream, for example `DISCOVERY_FAILED:PARSER_FAILED` for a PDF that needs a user password. |
+| `failed` + cause      | The document fails, with this closed cause code from the product's event stream, for example `DISCOVERY_FAILED:ENCRYPTED_DOCUMENT` for a PDF that needs a user password. |
 | `undecided`           | The right outcome is open; reported, not counted as green.                                                                                                          |
 
 Observed outcomes may also be `empty` (processed without any chunk), `not-embedded` (chunks but no
