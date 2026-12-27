@@ -220,6 +220,8 @@ describe("a new task whose worktree is not bound (N153)", () => {
     await act(async () => hook.result.current.session.newPlace?.retry?.());
 
     expect(hook.result.current.session.newPlace).toBeDefined();
+    expect(hook.result.current.session.newPlace?.retry).toBeDefined();
+    expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2);
   });
 
   it("forgets the hold, and says so, when New task needs no worktree", async () => {
