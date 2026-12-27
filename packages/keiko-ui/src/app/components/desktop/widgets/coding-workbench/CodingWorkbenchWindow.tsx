@@ -4228,6 +4228,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       canResume={operatorResumeAvailable(resume.mode, resume.pauseReason)}
       mutationPending={composerDraftOwned(issuePending, state)}
       draftHeld={history.draftHeld}
+      newPlaceHeld={history.newPlace !== undefined}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}

@@ -8907,6 +8907,41 @@ describe("CodingWorkbenchWindow prompt inputs while a turn runs (ADR-0137 D10)",
     });
   }
 
+  // A new task's worktree is not bound: the draft belongs to the new task, and the shown run still
+  // works in the previous one.
+  it.each(["running", "paused"] as const)(
+    "sends nothing into the previous %s run while the new task's worktree is awaited (N153)",
+    async (runState) => {
+      const user = userEvent.setup();
+      const live = actions();
+      const run = snapshot({ state: runState, runId: "run-1" });
+      runtimeHookMock.mockReturnValue({
+        state: running({ canStart: false, run: { status: "ready", value: run, error: null } }),
+        actions: live,
+      });
+      // The window still works where the previous task did, and says so.
+      taskSessionHookMock.mockReturnValue({
+        ...defaultTaskSession(),
+        newPlace: { busy: undefined, retry: undefined, keepPrevious: vi.fn() },
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByTestId("coding-new-place-unready")).toBeInTheDocument();
+      const draft = screen.getByRole("textbox", { name: "Task instructions" });
+      await user.type(draft, "for the new task");
+
+      for (const name of ["Send now", "Queue message"]) {
+        const button = screen.queryByRole("button", { name });
+        if (button !== null) await user.click(button);
+      }
+      await user.type(draft, "{Enter}");
+      await user.type(draft, "{Control>}{Enter}{/Control}");
+      expect(live.submitFollowUp).not.toHaveBeenCalled();
+
+      // The draft stays for the person to send once the question is answered.
+      expect((draft as HTMLTextAreaElement).value).toContain("for the new task");
+    },
+  );
+
   it("sends the draft into the running turn with Send now and queues it with Queue", async () => {
     const user = userEvent.setup();
     const live = renderWorkbench(running());
