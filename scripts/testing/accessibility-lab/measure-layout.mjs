@@ -77,11 +77,12 @@ const SAME_CONTROL = Object.freeze([
 ]);
 
 /**
- * The controls that 100 % reached and a zoom level does not. Look-alike controls (row actions) share a
- * signature, so each control is paired with one of the inventory: one that was out of reach at 100 %
- * stands for itself and for no other. A control of the zoom level without a counterpart is not
- * checked: it exists only there. A control that 100 % reached and that nothing is paired with is gone:
- * the layout took it out of the page, or a script gave it another class.
+ * The controls that had a usable centre hit at 100 % (reached or already clipped there) and are lost,
+ * clipped, hidden or gone at a zoom level; one clipped at both stays a review item. Look-alike
+ * controls (row actions) share a signature, so each control is paired with one of the inventory: one
+ * that was out of reach at 100 % stands for itself and for no other. A control of the zoom level
+ * without a counterpart is not checked: it exists only there. A control with such a hit that nothing
+ * is paired with is gone: the layout took it out of the page, or a script gave it another class.
  */
 function newlyMissed(facts, inventory) {
   const open = [...inventory];

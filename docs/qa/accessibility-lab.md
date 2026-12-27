@@ -118,7 +118,7 @@ cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited versi
 
 | Measurement    | Criterion | Clause   | Method                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, once per replayed document state and condition. Document rules share one report location. Other results are attributed to the measured surface.                                                                                                                                         |
+| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, once per replayed document state and condition. Document rules share one report location. Element results inside the measured surface are attributed to it, also a node that can no longer be found; element results outside it are not recorded for that surface.                      |
 | keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not in the Tab order (not focusable, or `tabindex="-1"`), not inside a focusable control or a composite the keyboard can enter (a native list box included) and not a label of a control; one hidden from assistive technology (`aria-hidden`) and a container around a rendered control Tab reaches are review items |
 | keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                                                                                                                                                                                                                                                             |
 | focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab reaching content behind an open modal; page body active while a modal stays open, or Shift+Tab failing to retrace Tab (review)                                                                                                                                                                                                                          |
@@ -183,16 +183,16 @@ the finding keys of two runs and exits 2 when they differ or when the earlier ru
   level, or that a script gives another class there, is not checked for loss.
 - For a control that showed at 100 %, the zoom probe intersects its box with the viewport and
   overflow clipping edges inside ancestor borders. It tries the permitted scroll placements before
-  judging the visible part. A visible, uncovered sliver below 24 CSS pixels in either dimension
-  needs review. When the control started smaller in a dimension, the probe checks for that entire
-  dimension. The 24-pixel reference comes from minimum pointer target size. A centre hit and a
+  judging the visible part. A visible, uncovered sliver needs review: in either dimension, less than
+  24 CSS pixels of the control is visible, or less than all of it if the control is smaller than that
+  at this zoom level. The 24-pixel reference comes from minimum pointer target size. A centre hit and a
   rectangular area cannot establish whether the remaining label or hit region is usable, or whether
   another target can serve the same purpose. [WCAG 2.2, Target Size (Minimum)](https://www.w3.org/TR/WCAG22/#target-size-minimum).
 - The Tab walk puts every scroll position back: focus also scrolls boxes a person cannot scroll.
 - The bench measures chromium only.
 - Entries of a list, such as the command palette's commands, are choices, not openers: discovery
   does not select them and lists them under the skipped controls. A surface reachable only through
-  one still has to be in `A11Y_SURFACES`, or the coverage check names it missing.
+  one is not measured; the coverage check names it missing only if it is in `A11Y_SURFACES`.
 - Discovery opens a fixture file's context menu, not the file itself: the editor's text area
   (Monaco) is not walked. Monaco takes Tab for indentation; its exit (Ctrl+M) is a manual check.
 - Target size is measured for targets inside the 1280 × 1024 viewport; the scrolled-off part of a

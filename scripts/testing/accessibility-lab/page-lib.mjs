@@ -547,7 +547,9 @@ function leavesBox(element, style) {
 }
 
 function clipsContent(node, style) {
-  if (style.display === "contents" || (node === document.body && pageTakesBody())) return false;
+  // Overflow has no effect on an inline box, whose client size is 0, so it cannot cut anything off.
+  if (["contents", "inline"].includes(style.display)) return false;
+  if (node === document.body && pageTakesBody()) return false;
   return style.overflowX !== "visible" || style.overflowY !== "visible";
 }
 
@@ -996,6 +998,8 @@ function radioTabStops(element, root) {
 /** The rendered, enabled controls eligible for sequential focus in the measured surface. */
 function tabInventory(root) {
   const groups = [];
+  // The surface may have closed since the Tab walk.
+  if (root === null) return groups;
   for (const element of root.querySelectorAll(FOCUSABLE)) {
     if (!tabReachable(element)) continue;
     const stops = radioTabStops(element, root);

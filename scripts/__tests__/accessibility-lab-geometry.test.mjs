@@ -10,6 +10,9 @@ import {
   MOTION_THRESHOLD_MS,
   motionObservations,
 } from "../testing/accessibility-lab/measure-motion.mjs";
+import { measurementContext } from "../testing/accessibility-lab/bench-run.mjs";
+import { measureAxe } from "../testing/accessibility-lab/measure-axe.mjs";
+import { measureWalk } from "../testing/accessibility-lab/measure-keyboard.mjs";
 import { PLANTED, evaluateControl } from "../testing/accessibility-lab/negative-control.mjs";
 import {
   PAGE_LIBRARY_SOURCE,
@@ -360,6 +363,16 @@ function installLayout() {
     clientLeft: given("data-border", 0),
     clientTop: given("data-border", 0),
   };
+  // jsdom defines the laid-out size itself, on HTMLElement, as 0.
+  const offsets = {
+    offsetWidth: given("data-offset", 0),
+    offsetHeight: given("data-offset", 1),
+  };
+  const html = window.HTMLElement.prototype;
+  const keptOffsets = Object.keys(offsets).map((name) => [
+    name,
+    Object.getOwnPropertyDescriptor(html, name),
+  ]);
   const kept = ["getBoundingClientRect", "matches", ...Object.keys(sizes)].map((name) => [
     name,
     Object.getOwnPropertyDescriptor(proto, name),
@@ -368,6 +381,7 @@ function installLayout() {
   const returns = [];
   const native = proto.matches;
   Object.defineProperties(proto, sizes);
+  Object.defineProperties(html, offsets);
   proto.matches = function matches(selector) {
     const layer = { ":modal": "modal", ":popover-open": "popover" }[selector];
     return layer === undefined
@@ -419,6 +433,10 @@ function installLayout() {
       // First, so a spy on one of these stubs does not put the stub back.
       vi.restoreAllMocks();
       for (const [name, descriptor] of kept) Object.defineProperty(proto, name, descriptor);
+      for (const [name, descriptor] of keptOffsets) {
+        if (descriptor === undefined) Reflect.deleteProperty(html, name);
+        else Object.defineProperty(html, name, descriptor);
+      }
       delete proto.scrollBy;
       delete proto.scrollTo;
       delete proto.checkVisibility;
@@ -738,10 +756,122 @@ describe("accessibility lab layout facts", () => {
       '<div style="overflow: clip" data-rect="0,0,900,5"><button data-rect="50,40,20,20" data-top>Below</button></div>',
       1,
     ],
+    [
+      "a control in an inline box, which overflow does not apply to",
+      `<span style="display: inline; overflow: hidden" data-rect="0,0,100,20" data-client="0,0"><button data-rect="10,0,20,20" data-top>Inline</button></span>`,
+      0,
+    ],
+    [
+      "a control in the border of its box",
+      `<div style="overflow: hidden" data-rect="0,0,100,100" data-client="60,60" data-border="20"><button data-rect="0,30,20,20" data-top>Border</button></div>`,
+      1,
+    ],
+    // Drawn half as wide and as tall as laid out: the port ends at 100 pixels.
+    [
+      "a control past the port of a box scaled in width only",
+      `<div style="overflow: hidden" data-rect="0,0,100,200" data-client="200,200" data-offset="200,200"><button data-rect="110,10,20,20" data-top>Wide</button></div>`,
+      1,
+    ],
+    [
+      "a control past the port of a box scaled in height only",
+      `<div style="overflow: hidden" data-rect="0,0,200,100" data-client="200,200" data-offset="200,200"><button data-rect="10,110,20,20" data-top>Tall</button></div>`,
+      1,
+    ],
+    [
+      "a control inside the port of a box scaled in height only",
+      `<div style="overflow: hidden" data-rect="0,0,200,100" data-client="200,200" data-offset="200,200"><button data-rect="150,10,20,20" data-top>Kept</button></div>`,
+      0,
+    ],
   ])("cuts off %s: %s lost", (_name, markup, lost) => {
     const found = factsOf(markup);
     expect(found.laidOut).toHaveLength(1);
     expect(found.lost).toHaveLength(lost);
+  });
+
+  it.each([
+    ["23 of 40 pixels of its width", 23, 40, 40, 1],
+    ["24 of 40 pixels of its width", 24, 40, 40, 0],
+    ["25 of 40 pixels of its width", 25, 40, 40, 0],
+    ["23 of 40 pixels of its height", 40, 23, 40, 1],
+    ["all of a control of 16 pixels", 16, 16, 16, 0],
+    ["15 of 16 pixels of a small control", 15, 16, 16, 1],
+  ])("judges a control that shows %s", (_name, width, height, size, clipped) => {
+    const found = factsOf(`<div style="overflow: hidden" data-rect="0,0,${width},${height}"
+      data-client="${width},${height}"><button data-rect="0,0,${size},${size}" data-top>Cut</button></div>`);
+    expect([found.lost.length, found.clipped.length]).toEqual([0, clipped]);
+  });
+
+  it("does not call a control clipped that shows fully at a later placement", () => {
+    // The first placement leaves a sliver; only a later one shows it all.
+    document.documentElement.style.overflow = "hidden";
+    document.body.innerHTML = `<section id="root"><div class="box" style="overflow: auto"
+      data-rect="0,0,100,100" data-client="100,100" data-scroll="100,900">
+      <button data-top>Moving</button></div></section>`;
+    const [box, button] = ["div", "button"].map((tag) => document.querySelector(tag));
+    const still = Element.prototype.getBoundingClientRect;
+    vi.spyOn(button, "getBoundingClientRect").mockImplementation(() => {
+      // It shows 10 of its 40 pixels at first and also after the shortest scroll to it (30), as behind
+      // a header that follows; any further scroll moves it up.
+      const top = box.scrollTop === 30 ? 90 : 90 - box.scrollTop;
+      button.setAttribute("data-rect", `10,${top},20,40`);
+      return still.call(button);
+    });
+    const found = window.__a11yLab.layout(document.getElementById("root"));
+    expect(layout.moves.length).toBeGreaterThan(0);
+    expect([found.lost.length, found.clipped.length]).toEqual([0, 0]);
+  });
+
+  /** The labels in the Tab inventory of a surface, one list of stops per entry. */
+  function inventoryLabels(markup) {
+    document.body.innerHTML = `<section id="root">${markup}</section>`;
+    return window.__a11yLab
+      .tabInventory(document.getElementById("root"))
+      .map((group) => [group.element.label, group.stops.length]);
+  }
+
+  const radio = (label, attributes = "", name = "n") =>
+    `<input type="radio" name="${name}" aria-label="${label}" ${attributes}>`;
+
+  it.each([
+    ["an unchecked group by one entry for both members", radio("A") + radio("B"), [["A", 2]]],
+    ["a checked group by its checked member", radio("A") + radio("B", "checked"), [["B", 1]]],
+    [
+      "a group whose checked member takes no focus by another one",
+      radio("A") + radio("B", "checked disabled"),
+      [["A", 1]],
+    ],
+    [
+      "radios of one name in two forms as two groups",
+      `<form>${radio("A")}</form><form>${radio("B")}</form>`,
+      [
+        ["A", 1],
+        ["B", 1],
+      ],
+    ],
+    [
+      "radios without a name one by one",
+      radio("A", "", "") + radio("B", "", ""),
+      [
+        ["A", 1],
+        ["B", 1],
+      ],
+    ],
+    [
+      "only controls that Tab reaches",
+      '<button>A</button><button tabindex="-1">B</button><button disabled>C</button>',
+      [["A", 1]],
+    ],
+  ])("lists %s", (_name, markup, expected) => {
+    expect(inventoryLabels(markup)).toEqual(expected);
+  });
+
+  it("lists nothing in a group whose checked radio lies outside the surface", () => {
+    document.body.innerHTML = `${radio("Outside", "checked")}<section id="root">${radio("A")}</section>`;
+    expect(window.__a11yLab.tabInventory(document.getElementById("root"))).toEqual([]);
+  });
+
+  it("lists nothing for a surface that closed after the walk", () => {
+    expect(window.__a11yLab.tabInventory(null)).toEqual([]);
   });
 
   it("lets the page, not the body, cut off what a short body hides", () => {
@@ -950,6 +1080,14 @@ describe("accessibility lab layout verdicts", () => {
       }),
       expect.objectContaining({ outcome: "review", rule: "clipped-control", element: partly }),
     ]);
+  });
+
+  it("reviews a control that was clipped at 100 percent and is gone at a zoom level", () => {
+    const partly = control("Partly visible");
+    const before = inventoryOf(facts({ laidOut: [partly], clipped: [partly] }));
+    expect(layoutObservations(facts({}), 200, before).map((entry) => entry.element.anchor)).toEqual(
+      ["#gone"],
+    );
   });
 
   it("turns many lost controls of one surface into one observation with examples", () => {
@@ -1361,6 +1499,41 @@ describe("accessibility lab negative control verdict", () => {
     expect(evaluateControl([...all, intentional]).passed).toBe(true);
   });
 
+  const clean = (measurement, signature, rule, surface = "control-clean") => ({
+    measurement,
+    criterion: "1.4.10",
+    rule,
+    outcome: "review",
+    surface,
+    signature: { classes: [], parentClasses: [], anchor: "", ...signature },
+  });
+  const contrast = { classes: ["commands"] };
+  const file = { anchor: "type=file", parentClasses: ["stand-in"] };
+  const tray = { classes: ["tray"], anchor: "#scroll-x" };
+
+  it.each([
+    ["axe on the commands", clean("axe", contrast, "color-contrast"), true],
+    ["axe over the glass", clean("axe", { parentClasses: ["glass-wrap"] }, "color-contrast"), true],
+    ["axe by another rule", clean("axe", contrast, "label"), false],
+    ["axe on another element", clean("axe", { classes: ["other"] }, "color-contrast"), false],
+    ["the covered file input", clean("focus-obscured", file), true],
+    ["another covered input", clean("focus-obscured", { ...file, anchor: "type=text" }), false],
+    ["a covered file input elsewhere", clean("focus-obscured", { anchor: "type=file" }), false],
+    ["a covered input by a rule", clean("focus-obscured", file, "other"), false],
+    ["the tray scroller", clean("reflow", tray), true],
+    ["another scroller", clean("reflow", { ...tray, classes: ["log"] }), false],
+    ["the tray for another reason", clean("reflow", { ...tray, anchor: "#lost" }), false],
+    ["the tray by a rule", clean("reflow", tray, "other"), false],
+    [
+      "an allowed control on another clean surface",
+      clean("axe", contrast, "color-contrast", "control-clean>dialog"),
+      false,
+    ],
+  ])("judges a review on the clean page: %s, allowed: %s", (_name, observation, allowed) => {
+    const { unexpectedReviews } = evaluateControl([observation]);
+    expect(unexpectedReviews).toHaveLength(allowed ? 0 : 1);
+  });
+
   it("finds each planted case only by its own observation", () => {
     for (const left of PLANTED) {
       const others = PLANTED.filter((entry) => entry !== left).map((entry) => finding(entry));
@@ -1415,6 +1588,185 @@ describe("accessibility lab page script", () => {
       role: "button",
       classes: ["x"],
       label: "Go",
+    });
+  });
+});
+
+describe("accessibility lab report places", () => {
+  it.each([
+    ["document", { key: "s", documentPlace: "control-x>document" }, "control-x>document"],
+    ["document", { key: "s" }, "Document"],
+    [undefined, { key: "s", documentPlace: "control-x>document" }, "s"],
+    ["surface", { key: "s" }, "s"],
+  ])("records an observation of place %s under %j as %s", (place, surface, expected) => {
+    const recorder = { record: vi.fn() };
+    measurementContext("page", surface, "condition", recorder).record("observation", place);
+    expect(recorder.record.mock.calls).toEqual([["page", expected, "condition", "observation"]]);
+  });
+});
+
+/** A page whose scripts run in this document, so the measurements' own page functions are tested. */
+const pageHere = () => ({
+  evaluate: async (inPage, argument) =>
+    typeof inPage === "function" ? inPage(argument) : undefined,
+  mouse: { move: async () => undefined },
+  keyboard: { press: async () => undefined },
+});
+
+describe("accessibility lab axe results", () => {
+  afterEach(() => {
+    delete window.axe;
+    delete window.__a11yLab;
+    document.body.innerHTML = "";
+  });
+
+  /** What measureAxe records for one scan of a surface with one control and one toast beside it. */
+  async function recorded({ violations = [], incomplete = [], contrast = "baseline" }) {
+    document.body.innerHTML = `<div data-a11y-lab-root="current"><button id="in">In</button></div>
+      <p id="toast">Toast</p>`;
+    const ids = [...violations, ...incomplete].map((rule) => rule.id);
+    window.axe = {
+      run: async () => ({ violations, incomplete }),
+      getRules: () => ids.map((ruleId) => ({ ruleId, tags: ["wcag2a", "wcag412"] })),
+    };
+    window.__a11yLab = {
+      describe: (element) => ({ role: "", tag: element.id, anchor: `id=${element.id}` }),
+    };
+    const record = vi.fn();
+    await measureAxe({ page: pageHere(), condition: { contrast }, record });
+    return record.mock.calls;
+  }
+
+  const rule = (id, ...selectors) => ({
+    id,
+    impact: "serious",
+    help: "Help",
+    nodes: selectors.map((selector) => ({ target: [selector] })),
+  });
+
+  it("records nothing for an element outside the measured surface", async () => {
+    const calls = await recorded({ violations: [rule("label", "#toast", "#in")] });
+    expect(calls.map(([observation, place]) => [observation.element.anchor, place])).toEqual([
+      ["id=in", "surface"],
+    ]);
+  });
+
+  it("keeps a node that is gone, keyed by rule and target", async () => {
+    const [[observation]] = await recorded({ violations: [rule("label", "#gone")] });
+    expect(observation.element.anchor).toBe('axe-target=label:["#gone"]');
+  });
+
+  it("keeps an incomplete sighting apart from a violation of the same node, as a review", async () => {
+    const calls = await recorded({
+      violations: [rule("label", "#in")],
+      incomplete: [rule("label", "#in")],
+    });
+    expect(calls.map(([{ outcome, element }]) => [outcome, element.anchor])).toEqual([
+      ["finding", "id=in"],
+      ["review", "id=in#axe-incomplete"],
+    ]);
+  });
+
+  it("reviews a contrast result under forced colours, and no other one", async () => {
+    const violations = [rule("color-contrast", "#in"), rule("label", "#in")];
+    const outcomes = async (contrast) =>
+      (await recorded({ violations, contrast })).map(([observation]) => observation.outcome);
+    expect(await outcomes("forced-colors")).toEqual(["review", "finding"]);
+    expect(await outcomes("baseline")).toEqual(["finding", "finding"]);
+  });
+
+  it("fails on a rule without a success criterion", async () => {
+    document.body.innerHTML = "";
+    window.axe = {
+      run: async () => ({ violations: [rule("own-rule", "#in")], incomplete: [] }),
+      getRules: () => [{ ruleId: "own-rule", tags: ["best-practice"] }],
+    };
+    await expect(measureAxe({ page: pageHere(), record: vi.fn() })).rejects.toThrow(
+      "axe rule without a criterion tag: own-rule",
+    );
+  });
+});
+
+describe("accessibility lab Tab walk verdicts", () => {
+  afterEach(() => delete window.__a11yLab);
+
+  const stop = (id) => ({
+    stop: id,
+    onBody: false,
+    inRoot: true,
+    rootOpen: true,
+    rootModal: true,
+    obscured: "visible",
+    element: { label: id },
+  });
+  const group = (...ids) => ({ stops: ids, element: { label: ids.join("+") } });
+  const outside = { ...stop("x"), inRoot: false };
+
+  /** What a walk records when Tab visits `presses` and the two inventories read these groups. */
+  async function walked(presses, before, after = before) {
+    const inventories = [before, after];
+    const queue = [...presses];
+    let fresh = 0;
+    window.__a11yLab = {
+      keepScroll: () => undefined,
+      restoreScroll: () => undefined,
+      describe: () => ({ label: "surface" }),
+      // Past the scripted presses every Tab reaches another new stop, up to the walk's limit.
+      focusInfo: () => queue.shift() ?? stop(`more-${String((fresh += 1))}`),
+      tabInventory: () => inventories.shift(),
+    };
+    const record = vi.fn();
+    await measureWalk({ page: pageHere(), record }, { visible: false, reverse: false });
+    return record.mock.calls.map(([observation]) => observation);
+  }
+
+  const unvisited = (observations) =>
+    observations
+      .filter((observation) => observation.rule === "tab-stop-unvisited")
+      .map((observation) => observation.element.label);
+
+  it.each([
+    ["cycled", [stop("a"), stop("a")]],
+    ["left", [stop("a"), { ...outside, rootModal: false }]],
+  ])("reviews the stops a walk that %s never visited", async (_end, presses) => {
+    const inventory = [group("a"), group("b"), group("c")];
+    expect(unvisited(await walked(presses, inventory))).toEqual(["b", "c"]);
+  });
+
+  it("reviews only stops that were eligible before and still are, by group", async () => {
+    const before = [group("a", "a2"), group("gone")];
+    const after = [group("a", "a2"), group("new")];
+    expect(unvisited(await walked([stop("a2"), stop("a2")], before, after))).toEqual([]);
+  });
+
+  it.each([
+    ["closed", [stop("a"), { ...stop("a"), rootOpen: false }]],
+    ["limit", []],
+  ])("reviews no stop after a walk that ended at %s", async (_end, presses) => {
+    expect(unvisited(await walked(presses, [group("a"), group("b")]))).toEqual([]);
+  });
+
+  it("finds Tab leaving an open modal for a page element", async () => {
+    const [observation] = await walked([stop("a"), outside], []);
+    expect(observation).toMatchObject({
+      measurement: "focus-order",
+      outcome: "finding",
+      element: { label: "x" },
+    });
+    expect(observation.rule).toBeUndefined();
+  });
+
+  it.each([
+    [true, "Tab left the modal open without a focused page control. "],
+    [false, "page control and the document has lost focus. "],
+  ])("reviews Tab reaching the body, document focused: %s", async (documentHasFocus, text) => {
+    const body = { onBody: true, inRoot: false, rootOpen: true, rootModal: true, documentHasFocus };
+    const [observation] = await walked([stop("a"), body], []);
+    expect(observation).toMatchObject({
+      rule: "modal-body-focus",
+      outcome: "review",
+      element: { label: "surface" },
+      detail: expect.stringContaining(text),
     });
   });
 });

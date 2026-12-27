@@ -163,6 +163,19 @@ describe("accessibility lab incomplete evidence", () => {
     expect(renderReport(built)).toContain("The run does not count");
   });
 
+  it("names the unexpected reviews of the clean page, as the reason and in the report", () => {
+    const control = { verdict: { ...passedControl.verdict, passed: false } };
+    control.verdict.unexpectedReviews = ["keyboard-reach:2.1.1"];
+    const built = result({ control: { ...control, errors: [] }, keiko: keikoRaw() });
+    expect(built.failures).toContain(
+      "unexpected reviews on the clean control page: keyboard-reach:2.1.1",
+    );
+    expect(built.failures).not.toContain("the negative control did not pass");
+    expect(renderReport(built)).toContain(
+      "Unexpected reviews on the clean page: keyboard-reach:2.1.1.",
+    );
+  });
+
   it("does not count a failed control verdict without any diagnostics", () => {
     for (const control of [{}, { verdict: { passed: false } }]) {
       const built = result({ control, keiko: undefined });

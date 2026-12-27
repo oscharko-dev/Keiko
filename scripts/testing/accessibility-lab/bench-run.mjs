@@ -80,7 +80,7 @@ async function recordClosedByZoom(ctx, surface) {
   return true;
 }
 
-function measurementContext(page, surface, condition, recorder) {
+export function measurementContext(page, surface, condition, recorder) {
   return {
     page,
     condition,
