@@ -2,7 +2,7 @@
    are .c-fold lines, opened by fold.js. */
 (() => {
   "use strict";
-  const { german, esc, attr, icon, file, paint } = window.KeikoSpecimen;
+  const { german, esc, icon, file, paint } = window.KeikoSpecimen;
 
   /* `help` and `chevronL` are not in the icon system yet (#4976). Until they are, the page draws a
      question mark in a ring and the forward chevron turned round; it takes the real ones once they
@@ -94,8 +94,8 @@
   };
 
   /* ── the window ──────────────────────────────────────────── */
-  const iconButton = (label, sign, { name = "c-iconbtn", pressed, more = "" } = {}) =>
-    `<button type="button" class="${name}" aria-label="${esc(label)}"${attr("aria-pressed", pressed)}${more}>${sign}</button>`;
+  const iconButton = (label, sign, { name = "c-iconbtn", more = "" } = {}) =>
+    `<button type="button" class="${name}" aria-label="${esc(label)}"${more}>${sign}</button>`;
 
   const windowButtons = (maximised) =>
     `<span class="hw-traffic">${[
@@ -153,7 +153,7 @@
         <span aria-hidden="true">${esc(["Other guides", "Weitere Anleitungen"])}</span>
         ${OTHER_GUIDES.map((name) => `<button type="button" class="hw-link">${esc(name)}</button>`).join("")}
       </div>
-      <button type="button" class="hw-link">${esc(["Ask in Chat", "Im Chat nachfragen"])}</button>
+      <button type="button" class="hw-link">${esc(["Ask in a chat", "Im Chat nachfragen"])}</button>
     </div>`;
 
   const answer = (id) => `<div class="hw-answer">
@@ -162,7 +162,7 @@
         "Yes. Delete is in the file actions menu, and Keiko asks before it deletes.",
         "Ja. Löschen steht im Menü Dateiaktionen, und vor dem Löschen fragt Keiko nach.",
       ])}</p>
-      <p class="hw-source">${esc(["Source:", "Quelle:"])} <a href="#${id}-4-line">${esc(["Step 4 · Manage files", "Schritt 4 · Dateien verwalten"])}</a></p>
+      <p class="hw-source">${esc(["Source:", "Quelle:"])} <a href="#${id}-4-line">${esc(["Step 4 of 5 · Manage files", "Schritt 4 von 5 · Dateien verwalten"])}</a></p>
     </div>`;
 
   /* ── what stays at the bottom: the bar, the field ────────── */
@@ -189,7 +189,7 @@
           ? ["Turn the microphone off", "Mikrofon ausschalten"]
           : ["Talk to Keiko", "Mit Keiko sprechen"],
         icon("mic", 18),
-        { pressed: listening },
+        { more: listening ? " data-on" : "" },
       )}
       <button type="submit" class="c-composer-send" aria-label="${esc(["Send question", "Frage senden"])}" disabled>${icon("send", 18)}</button>
     </form>`;
@@ -204,13 +204,13 @@
     </div>`;
 
   const needsModel = `<div class="c-alert c-alert--hint">${icon("model", 16)}
-      <span>${esc(["Answers need an active chat model.", "Antworten brauchen ein aktives Chat-Modell."])}
+      <span>${esc(["To answer questions, Keiko needs an active chat model.", "Für Antworten braucht Keiko ein aktives Chat-Modell."])}
       <button type="button" class="hw-link">${esc(["Open model settings", "Modelleinstellungen öffnen"])}</button></span>
     </div>`;
 
   function dock({ state, model = true }) {
     const listening = state === "listening";
-    return `<div class="hw-dock">${state ? bar(state) : ""}
+    return `<div>${state ? bar(state) : ""}
       <div class="hw-entry">${model ? field({ listening }) : needsModel}${listening ? pauseChoice : ""}</div>
     </div>`;
   }
@@ -234,18 +234,23 @@
   }
 
   /* ── the window that is explained, with the question mark under its close button ── */
-  function filesWindow(id, { focus = false }) {
+  const HINT = ["Open help for the Files window · F1", "Hilfe zum Fenster „Dateien“ öffnen · F1"];
+  function filesWindow({ focus = false }) {
     const tools = [
-      iconButton(["Back", "Zurück"], backSign(16), { more: " disabled" }),
-      iconButton(["Forward", "Vor"], icon("chevronR", 16), { more: " disabled" }),
-      iconButton(["Parent folder", "Übergeordneter Ordner"], icon("send", 16)),
+      iconButton(["Back to previous folder", "Zum vorherigen Ordner"], backSign(16), {
+        more: " disabled",
+      }),
+      iconButton(["Forward to next folder", "Zum nächsten Ordner"], icon("chevronR", 16), {
+        more: " disabled",
+      }),
+      iconButton(["Open parent folder", "Übergeordneten Ordner öffnen"], icon("send", 16)),
     ];
     const PATH = "/home/user/sample";
     return `<div class="hw-win">
       ${head(icon("files", 16), ["Files", "Dateien"], { path: `<code class="hw-path">${PATH}</code>` })}
       <div class="hw-help">
-        <span class="hw-hint" role="tooltip" id="${id}-hint">${esc(["Open help for the Files window · F1", "Hilfe zum Fenster „Dateien“ öffnen · F1"])}</span>
-        <button type="button" class="hw-help-btn${focus ? " hw-focus" : ""}" aria-labelledby="${id}-hint">${helpSign(17)}</button>
+        <span class="hw-hint" aria-hidden="true">${esc(HINT)}</span>
+        <button type="button" class="hw-help-btn${focus ? " hw-focus" : ""}" aria-label="${esc(HINT)}">${helpSign(17)}</button>
       </div>
       <div class="hw-files">
         <div class="hw-tools">${tools.join("")}</div>
@@ -268,8 +273,8 @@
     </div>`;
 
   const VIEWS = {
-    hover: (id) => filesWindow(id, {}),
-    focus: (id) => filesWindow(id, { focus: true }),
+    hover: () => filesWindow({}),
+    focus: () => filesWindow({ focus: true }),
     closed: (id) => guideWindow(id, {}),
     open: (id) => guideWindow(id, { open: 1 }),
     reading: (id) => guideWindow(id, { open: 1, state: "reading", figure: true }),

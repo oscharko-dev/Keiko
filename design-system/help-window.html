@@ -39,9 +39,9 @@
         <div class="ey">Patterns · Help window</div>
         <h1>Help that stays <span class="dim">beside the work.</span></h1>
         <p class="lead">
-          Every window explains itself in a guide. It is calm when it opens, goes deeper on a click,
-          and Keiko reads it aloud or answers a question about it. <a href="?lang=de">Deutsch</a> ·
-          <a href="?">English</a>.
+          Every window in the left rail explains itself in a guide. It is calm when it opens, goes
+          deeper on a click, and Keiko reads it aloud or answers a question about it.
+          <a href="?lang=de">Deutsch</a> · <a href="?">English</a>.
         </p>
       </header>
 
@@ -76,14 +76,27 @@
                 <td>The titles already are the overview</td>
               </tr>
               <tr>
+                <td>The introduction is a paragraph</td>
+                <td>One sentence</td>
+                <td>The steps come into view at once</td>
+              </tr>
+              <tr>
                 <td>The figure and a second panel lie over the guide while Keiko reads</td>
                 <td>The word is marked in the guide itself, the controls are a slim bar</td>
                 <td>Nothing covers the text being read</td>
               </tr>
               <tr>
-                <td>A question can only be asked in that panel</td>
-                <td>The question field is always at the bottom</td>
+                <td>A question can only be asked in that panel, behind "Read aloud &amp; ask"</td>
+                <td>
+                  The question field is at the bottom from the start, and the button says "Read
+                  aloud"
+                </td>
                 <td>Nobody has to start the reading in order to ask</td>
+              </tr>
+              <tr>
+                <td>Without a chat model two sentences explain what still works</td>
+                <td>One line with a link to the model settings</td>
+                <td>The button beside the title already offers the reading</td>
               </tr>
               <tr>
                 <td>An animated 3D figure</td>
@@ -171,14 +184,18 @@
                 "Good to know" is one more line that opens. It has no number, because it is nothing
                 to do.
               </li>
-              <li>"Show in Keiko" marks the real control in the window the guide explains.</li>
+              <li>
+                "Show in Keiko" marks the real control in the window the guide explains. A line
+                below the button says what happened: marked, covered, not on screen, or that the
+                window has to be opened first.
+              </li>
             </ul>
           </div>
           <div class="card">
             <h3>Below the steps</h3>
             <ul>
               <li>The other guides are plain links. A hidden window has no guide in this list.</li>
-              <li>"Ask in Chat" is a plain link too. It is the way on, not the main action.</li>
+              <li>"Ask in a chat" is a plain link too. It is the way on, not the main action.</li>
               <li>The guide scrolls. The question field stays where it is.</li>
             </ul>
           </div>
@@ -203,7 +220,10 @@
             <div class="card" id="figure">
               <h3>The figure</h3>
               <ul>
-                <li>It is there only while Keiko reads, listens or answers.</li>
+                <li>
+                  It is there only while Keiko reads, listens or answers. On Pause it goes, and the
+                  bar says that the reading is paused.
+                </li>
                 <li>
                   It rests on the top edge, right of the middle, always at the same distance from
                   the window buttons. The title keeps the left side.
@@ -212,8 +232,9 @@
                   It covers no text and no button, and it lets every click through to the header.
                 </li>
                 <li>
-                  It is the still picture from the <a href="avatars.html#library">artwork</a>,
-                  without a name for screen readers. The bar says what Keiko is doing.
+                  It is a small copy of the still picture from the
+                  <a href="avatars.html#library">artwork</a>, without a name for screen readers. The
+                  bar says what Keiko is doing.
                 </li>
               </ul>
             </div>
@@ -225,6 +246,10 @@
                   It closes only the steps it opened itself. A step the person opened stays open.
                 </li>
                 <li>The step being read stays in view.</li>
+                <li>
+                  Without a speech model nothing is spoken. The words are marked at a calm pace, so
+                  the guide can still be followed.
+                </li>
                 <li>
                   Starting puts the focus on Pause. When the reading ends or is stopped, the focus
                   is back on "Read aloud".
@@ -240,8 +265,8 @@
           <div class="num">04 — ASKING</div>
           <h2>A question about this guide</h2>
           <p>
-            A question can be typed at any time, or spoken where speech recognition is available.
-            Asking pauses the reading. Keiko answers from this guide only.
+            With a chat model, a question can be typed at any time, or spoken where speech
+            recognition is available. Asking pauses the reading. Keiko answers from this guide only.
           </p>
         </div>
         <div class="hw-pair">
@@ -268,7 +293,7 @@
             <h3>The answer</h3>
             <ul>
               <li>It scrolls with the guide. Only the latest question is shown.</li>
-              <li>Its source is a link that opens the step.</li>
+              <li>Its source names the part it comes from. A step is a link that opens it.</li>
               <li>"Continue reading" goes on where the reading was paused.</li>
             </ul>
           </div>
@@ -290,7 +315,14 @@
               </tr>
               <tr>
                 <td>The guide does not cover it</td>
-                <td>"This guide does not cover that." and the way on, "Ask in Chat"</td>
+                <td>"This guide does not cover that." and the way on, "Ask in a chat"</td>
+                <td>In the place of the answer, without a source</td>
+              </tr>
+              <tr>
+                <td>The answer is not reliable</td>
+                <td>
+                  "Keiko could not find a reliable answer in this guide. Ask again in other words."
+                </td>
                 <td>In the place of the answer, without a source</td>
               </tr>
               <tr>
@@ -303,6 +335,11 @@
                 <td>
                   "Keiko may not use the microphone. Allow it in the browser or type your question."
                 </td>
+                <td>Below the field; the microphone is off</td>
+              </tr>
+              <tr>
+                <td>The microphone fails</td>
+                <td>"The microphone did not work. Try again or type your question."</td>
                 <td>Below the field; the microphone is off</td>
               </tr>
               <tr>
@@ -372,8 +409,9 @@
           <div class="num">07 — KEYBOARD</div>
           <h2>Everything without a mouse</h2>
           <p>
-            Tab goes from "Read aloud" to the steps, the links, the reading controls and the
-            question field. The figure is not in this order.
+            Tab goes from "Read aloud" to "Open all steps", the steps, the links and the question
+            field. While Keiko reads, "Read aloud" is gone and the reading controls come before the
+            field. The figure is not in this order.
           </p>
         </div>
         <div class="hw-pair">
