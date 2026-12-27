@@ -90,12 +90,14 @@ missing one is a lab failure, never a job run without it. The differences, state
 - **The source** is one folder source with `recursive: false` over copies of the documents named
   `<id>.<extension>`, never the original file names. The corpus is flat, so neither changes an
   outcome. Before each run the server resolves a source root to its real path, refuses one in a
-  denied location and stores the resolved root (`canonicalizeCapsuleSourceRoots`, `isDenied`). The
+  denied location and stores the resolved root (`canonicalizeCapsuleSourceRoots`): the deny list
+  (`isDenied`) and Keiko's own program, installation and data folders (`installationDenialCause`). The
   product's own discovery resolves and admits the root again inside every job. The lab applies the
-  server's `isDenied` to each job folder's real path, resolved natively as the server resolves it
+  server's deny list, `isDenied`, to each job folder's real path, resolved natively as the server resolves it
   (a substituted drive or a short name included), before the job: a hit is a lab failure (exit
   code 2) that says to pass `--lab-dir` outside it, never a job that would only measure where the
-  lab put its files. It does not rewrite the stored root. A checkout under `.claude` is such a
+  lab put its files. The second half is private to the server, so the lab does not check it: do not
+  put the lab folder inside a Keiko installation or its data folder. It does not rewrite the stored root. A checkout under `.claude` is such a
   location, so the default `.keiko-lab` inside one is refused; the recorded runs pass `--lab-dir`.
 - **The pod** is created with the lab's fixed embedding identity, which carries an
   embedding-space fingerprint, a fixed id and storage reference, and no audit sink. The server
@@ -218,7 +220,7 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    settled documents than the lab saw settle before it cancelled, more than the corpus holds, or other
    than the documents the lab saw settle are `job-counters-inconsistent`. The cancelled
    run's own job cause is judged like every other job's. The resumed state (job status, every
-   document's outcome and cause, document, chunk and vector counts) must equal the uninterrupted
+   document's outcome, cause and message digest, document, chunk and vector counts) must equal the uninterrupted
    all-documents job, on every path with a resumed run. A resumed run that reaches its end must also
    report every document, an unchanged one as skipped; `resume-document-not-reported:<count>` names
    how many it passed over in silence. The cancel is sent when a document settles, so no document is
@@ -232,7 +234,8 @@ the lab does not read them, and it does not judge warnings. Nor does it see whic
    for memory only by its peak file or the watchdog's own last line on stderr with this job's
    limit, so product text that merely quotes the marker cannot make a job a `memory-limit`. The limit is a constant in
    `job-runner.mjs` and is written into every result; it is never raised silently.
-6. **Consistency**: a document gets the same outcome alone and inside the all-documents job. An
+6. **Consistency**: a document gets the same outcome, cause and message digest alone and inside the
+   all-documents job. An
    all-documents job that left no result (a crash, a hang, the memory limit) or no end is a finding,
    and its comparison with the single jobs is `null`, shown as "not comparable"; a document whose
    single job left no result or no end is not compared, so no difference is claimed for it.

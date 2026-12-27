@@ -97,7 +97,8 @@ export async function runJob(ctx, name, documents, extra = {}) {
   const storeDir = join(jobDir, "store");
   placeDocuments(ctx, docsDir, documents);
   // The server refuses a source whose real path lies in a denied location before it indexes
-  // (`canonicalizeCapsuleSourceRoots`); a job there would only measure the lab's placement. The path
+  // (`canonicalizeCapsuleSourceRoots`); a job there would only measure the lab's placement. Only the
+  // deny list is public; its rule for Keiko's own installation and data folders is not. The path
   // is resolved natively, as the server's `nodeWorkspaceFs.realPath` does, so a substituted drive or a
   // short name resolves to the same folder the server would check.
   const realPath = ctx.realPath ?? realpathSync.native;

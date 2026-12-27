@@ -2,10 +2,11 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   cachePathFor,
@@ -92,6 +93,27 @@ describe("document corpus lab: download", () => {
     const missing = join(cacheDir(), "absent");
     const { fetchImpl } = scripted(answer(200));
     await expect(downloadEntry(entry(), { cacheDir: missing, fetchImpl })).rejects.toThrow();
+  });
+
+  it("stores every byte although the system writes fewer than asked at once", async () => {
+    const dir = cacheDir();
+    const probe = await open(join(dir, "probe"), "w");
+    const handle = Object.getPrototypeOf(probe);
+    await probe.close();
+    const write = handle.write;
+    const short = vi.spyOn(handle, "write").mockImplementation(function (bytes) {
+      return write.call(this, bytes.subarray(0, Math.max(1, bytes.length - 5)));
+    });
+    try {
+      const outcome = await downloadEntry(entry(), {
+        cacheDir: dir,
+        fetchImpl: scripted(answer(200)).fetchImpl,
+      });
+      expect(outcome.status).toBe("downloaded");
+      expect(readFileSync(join(dir, DIGEST)).equals(BYTES)).toBe(true);
+    } finally {
+      short.mockRestore();
+    }
   });
 
   it("stops a transfer that passes the declared size mid-stream", async () => {

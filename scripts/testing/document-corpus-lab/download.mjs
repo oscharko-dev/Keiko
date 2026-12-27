@@ -128,7 +128,8 @@ async function writeCapped(body, file, entry, stall) {
       throw new DownloadRefusal("size-exceeded", "the transfer passed the declared size");
     }
     hash.update(chunk);
-    await file.write(chunk); // NOSONAR typescript:S9382 -- chunks are written in order, one at a time.
+    // `writeFile` on the open handle appends until every byte is stored; `write` may store fewer.
+    await file.writeFile(chunk); // NOSONAR typescript:S9382 -- chunks are written in order, one at a time.
   }
   return { written, digest: hash.digest("hex") };
 }
