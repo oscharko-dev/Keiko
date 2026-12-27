@@ -77,6 +77,15 @@ export function runNpmCheck(name, { spawn = spawnSync, npm = hostNpm } = {}) {
   return result.status === 0;
 }
 
+function runSearchCheck(spawn = spawnSync) {
+  return (
+    spawn(process.execPath, ["scripts/check-release-search-quality.mjs"], {
+      cwd: repoRoot,
+      stdio: "inherit",
+    }).status === 0
+  );
+}
+
 function resolveIo(io) {
   return {
     log: io.log ?? console.log,
@@ -84,6 +93,7 @@ function resolveIo(io) {
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
     runCheck: io.runCheck ?? ((name) => runNpmCheck(name, { spawn: io.spawn })),
+    runSearch: io.runSearch ?? (() => runSearchCheck(io.spawn)),
   };
 }
 
@@ -92,7 +102,7 @@ function resolveIo(io) {
  * are proven without running the real checks.
  */
 export function runReleasePrEvidence(env = process.env, io = {}) {
-  const { log, readBaseManifest, readHeadManifest, runCheck } = resolveIo(io);
+  const { log, readBaseManifest, readHeadManifest, runCheck, runSearch } = resolveIo(io);
   const baseSha = env.KEIKO_PR_BASE_SHA ?? "";
   if (!/^[0-9a-f]{40}$/u.test(baseSha)) {
     log("::error::release-pr-evidence: KEIKO_PR_BASE_SHA must be the 40-hex base commit");
@@ -100,7 +110,18 @@ export function runReleasePrEvidence(env = process.env, io = {}) {
   }
   const release = isReleasePullRequest(readBaseManifest(baseSha), readHeadManifest());
   const failed = RELEASE_PR_CHECKS.filter((name) => !runCheck(name));
+  const unsearched = release && !runSearch();
+  if (unsearched) {
+    log(
+      "::error::release-pr-evidence: the release has no passing search-quality result or waiver.",
+    );
+  }
+  return reportChecks({ log, release, failed, unsearched });
+}
+
+function reportChecks({ log, release, failed, unsearched }) {
   if (failed.length === 0) {
+    if (unsearched) return 1;
     log(
       `release-pr-evidence: PASS - ${String(RELEASE_PR_CHECKS.length)} release-only checks hold.`,
     );

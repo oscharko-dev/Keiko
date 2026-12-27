@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { releaseImpactCatalogFile, validateReleaseImpactCatalog } from "./check-release-impact.mjs";
+import { publicContentFailures } from "./lib/public-content.mjs";
 
 const priorityOrder = ["critical", "high", "normal", "low", "internal"];
 const categoryOrder = [
@@ -31,30 +32,6 @@ const categoryLabels = new Map([
   ["ui-polish", "UI Polish"],
   ["internal-only", "Internal Only"],
 ]);
-const unsafePublicContentPatterns = [
-  {
-    label: "absolute local filesystem path",
-    patterns: [
-      /(?:^|[\s(["'`])(?:\/Users\/|\/home\/|\/private\/|\/var\/folders\/|[A-Za-z]:\\|\\\\[A-Za-z0-9_.-]+\\)/u,
-    ],
-  },
-  {
-    label: "secret-like token",
-    patterns: [
-      /\bsk-[\w-]{8,}\b/u,
-      /\bghp_\w{12,}\b/u,
-      /\bgithub_pat_\w{12,}\b/u,
-      /\bnpm_\w{12,}\b/u,
-      /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/u,
-      /\bAKIA[0-9A-Z]{16}\b/u,
-    ],
-  },
-  {
-    label: "private key material",
-    patterns: [/-----BEGIN [A-Z ]*PRIVATE KEY-----/u],
-  },
-];
-
 function readJson(root, relativePath, failures) {
   const path = join(root, relativePath);
   if (!existsSync(path)) {
@@ -231,23 +208,6 @@ function groupedBullets(entries) {
   return groups;
 }
 
-function addGroupedBullet(groups, key, text) {
-  const group = groups.get(key) ?? [];
-  if (!group.some((bullet) => normalizedNote(bullet) === normalizedNote(text))) {
-    group.push(text);
-  }
-  groups.set(key, group);
-}
-
-function addPortableReleasePromotion(groups, options) {
-  if (options.portableReleasePromotion !== true) return;
-  addGroupedBullet(
-    groups,
-    "normal\u0000update-notes",
-    "Download Keiko for Windows x64, macOS arm64, or macOS x64 and start from the bundled launcher; npm remains available for developer and compatibility workflows.",
-  );
-}
-
 function traceability(entry) {
   const references = new Set([`catalog:${entry.id}`, `review:${entry.review.approvalReference}`]);
   for (const bullet of entry.releaseNoteBullets) {
@@ -274,7 +234,6 @@ function renderTechnicalEntry(entry) {
 
 function renderNotes(entries, rootManifest, options) {
   const groups = groupedBullets(entries);
-  addPortableReleasePromotion(groups, options);
   const technicalEntries = publicTechnicalEntries(entries);
   const lines = [`## Keiko ${rootManifest.version} Release Notes`, ""];
 
@@ -307,16 +266,6 @@ function renderNotes(entries, rootManifest, options) {
   }
   lines.push("", "</details>");
   return lines.join("\n");
-}
-
-function publicContentFailures(notes) {
-  const failures = [];
-  for (const { label, patterns } of unsafePublicContentPatterns) {
-    if (patterns.some((pattern) => pattern.test(notes))) {
-      failures.push(`release-impact: generated release notes contain ${label}.`);
-    }
-  }
-  return failures;
 }
 
 export function renderReleaseImpactNotes(catalog, rootManifest, options = {}) {

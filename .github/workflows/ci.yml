@@ -2965,6 +2965,8 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           KEIKO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Reads the owner's approval of a search-quality waiver without the shared rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-release-pr-evidence.mjs
       # Upload only metric documents that passed the redaction-closing schema and canonical-byte
       # gate above. Raw traces can contain workspace fixture text and remain outside this boundary.

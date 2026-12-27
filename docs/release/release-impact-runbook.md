@@ -103,7 +103,7 @@ Before adding a release-note bullet:
 3. Prefer the broadest accurate issue/PR as the source when several implementation slices support one outcome.
 4. Mark narrow implementation details as `internal-only` unless they create observable impact.
 
-Duplicate default patch-note bullets fail `npm run check:release-impact`. During release-note generation, issue or PR references are stripped from default user-facing bullets and retained in the technical traceability footer for entries that are public by default, so duplicate human-facing notes are collapsed before GitHub Release metadata is written. Non-observable `internal-only` entries and entries with `defaultPatchNotes: false` stay out of the public GitHub Release body, including the technical details block.
+Duplicate default patch-note bullets fail `npm run check:release-impact`. During release-note generation, issue or PR references are stripped from default user-facing bullets, so duplicate human-facing notes are collapsed; the references stay in the catalog. Non-observable `internal-only` entries and entries with `defaultPatchNotes: false` stay out of the rendered notes. The GitHub Release body itself is the version's `CHANGELOG.md` entry, which the release cut writes from these rows ([release policy](release-policy.md#changelog)).
 
 ## Exceptions
 
@@ -126,4 +126,4 @@ Run:
 npm run check:release-impact
 ```
 
-`npm run release:plan -- --tag beta` and `npm run release:publish -- --tag <tag>` also run the release-impact gate. The release plan prints the generated GitHub Release notes between `BEGIN KEIKO RELEASE NOTES` and `END KEIKO RELEASE NOTES` markers without publishing a live release. Release-note generation fails closed when public notes contain obvious local filesystem paths, private key material, or common secret-token patterns. The gate fails when metadata is missing, invalid, contradictory, duplicated, not reviewed, not bundled, or not tied to the current package version.
+`npm run release:plan -- --tag beta` and `npm run release:publish -- --tag <tag>` also run the release-impact gate. The release plan prints the GitHub Release text, the version's `CHANGELOG.md` entry, between `BEGIN KEIKO RELEASE NOTES` and `END KEIKO RELEASE NOTES` markers without publishing a live release. Both the rendered catalog notes and that entry fail closed when they contain obvious local filesystem paths, private key material, or common secret-token patterns. The gate fails when metadata is missing, invalid, contradictory, duplicated, not reviewed, not bundled, or not tied to the current package version.

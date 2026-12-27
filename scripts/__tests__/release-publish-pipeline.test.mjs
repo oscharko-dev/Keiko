@@ -39,8 +39,9 @@
 
 import { generateKeyPairSync } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { changelogSection } from "../lib/changelog-release.mjs";
 import { PORTABLE_EVALUATION_MANIFEST_ASSET_NAME } from "../lib/portable-evaluation-manifest.mjs";
 import { codingRuntimeReleasesForPublishTest } from "./support/coding-runtime-releases-fixture.mjs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -104,6 +105,24 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expectNoPublicationSideEffect(lastRun.calls);
     });
 
+    function currentEntry() {
+      return changelogSection(
+        readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8"),
+        RELEASE_VERSION,
+      );
+    }
+
+    // What GitHub receives, not only what the preview shows.
+    function sentReleaseTexts(calls) {
+      return calls
+        .filter((line) => line.startsWith("gh ["))
+        .flatMap((line) => JSON.parse(line.slice(3)))
+        .flatMap((arg, index, all) => {
+          if (all[index - 1] === "--notes") return [arg];
+          return arg.startsWith("body=") ? [arg.slice("body=".length)] : [];
+        });
+    }
+
     it("publishes targets staged in an earlier attempt of the authorized run", () => {
       lastRun = runPublish({
         npmBody: npmStub(passthroughViewBody()),
@@ -114,6 +133,13 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.stderr).toBe("");
       expect(lastRun.status).toBe(0);
       expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
+      const entry = changelogSection(
+        readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8"),
+        RELEASE_VERSION,
+      );
+      const sent = sentReleaseTexts(lastRun.calls);
+      expect(sent.length).toBeGreaterThan(0);
+      expect(new Set(sent)).toEqual(new Set([entry]));
     });
 
     // "Re-run failed jobs" stages only the failed target again, so one release holds two attempts.
@@ -562,6 +588,48 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
     });
 
+    it("publishes the changelog entry of the version as the release text, and nothing else", () => {
+      const changelog = readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8");
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: true, tagged: true },
+        extraArgs: ["--plan-only"],
+      });
+
+      expect(lastRun.status, lastRun.stderr).toBe(0);
+      const body = lastRun.stdout
+        .split("-----BEGIN KEIKO RELEASE NOTES-----\n")[1]
+        .split("\n-----END KEIKO RELEASE NOTES-----")[0];
+      expect(body).toBe(changelogSection(changelog, RELEASE_VERSION));
+      expect(body.startsWith("### ")).toBe(true);
+    });
+
+    it.each([
+      ["has no entry for the version", "# Changelog\n\n## 0.0.1\n\n### Fixed\n\n- a\n"],
+      ["has an empty entry", `# Changelog\n\n## ${RELEASE_VERSION}\n\n## 0.0.1\n`],
+    ])("refuses to publish when CHANGELOG.md %s", (_name, text) => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: false, tagged: true, changelog: text },
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(`CHANGELOG.md has no entry for ${RELEASE_VERSION}`);
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses to publish an entry that names a local path", () => {
+      const changelog = `# Changelog\n\n## ${RELEASE_VERSION}\n\n### Fixed\n\n- Files under /home/someone/p are read.\n`;
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: false, tagged: true, changelog },
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("release notes contain absolute local filesystem path");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
     it("refuses a stable latest release whose downloads lack Keiko release trust", () => {
       // The release-owner-scoped path for the first public release: the governed evaluation lane
       // publishes the four unsigned-but-sealed downloads onto the tag with the evidence that
@@ -599,6 +667,96 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith('gh ["release","create"'))).toBe(false);
       expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
     });
+
+    it("refuses a published release with another text before anything reaches npm", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: {
+          published: false,
+          tagged: true,
+          releasePublished: true,
+          releaseBody: "an older text",
+        },
+        portableAssets: false,
+        extraArgs: ["--tag", "next"],
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("body does not match the CHANGELOG.md entry");
+      expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
+    });
+
+    it("refuses a release whose text changed while npm was publishing", () => {
+      const npm = npmStub(passthroughViewBody()).replace(
+        'if (sub === "publish") {',
+        'if (sub === "publish") {\n  setState({ releaseBody: "an older text" });',
+      );
+      lastRun = runPublish({
+        npmBody: npm,
+        initState: {
+          published: false,
+          tagged: true,
+          releasePublished: true,
+          releaseBody: currentEntry(),
+        },
+        portableAssets: false,
+        extraArgs: ["--tag", "next"],
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("body does not match the CHANGELOG.md entry");
+      expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(true);
+      expect(lastRun.calls.some((l) => l.startsWith('gh ["release","edit"'))).toBe(false);
+      // Both reads of the release ask for the body they judge.
+      const views = lastRun.calls
+        .filter((l) => l.startsWith('gh ["release","view"'))
+        .map((l) => JSON.parse(l.slice(3)).at(-1).split(","));
+      expect(views).toHaveLength(2);
+      for (const fields of views) expect(fields).toContain("body");
+    });
+
+    it("refuses a portable release whose public text differs before anything reaches npm", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: false, tagged: true, snapshotBody: "an older text" },
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("body does not match the CHANGELOG.md entry");
+      expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
+    });
+
+    it.each([
+      ["cannot be read", { releaseViewUnreadable: true }, "(gh exit 1: HTTP 502)"],
+      ["is a draft", { existingReleaseIsDraft: true }, "exists as a draft"],
+      ["is owned by the evaluation", { existingEvaluationRelease: true }, "evaluation lane"],
+    ])("publishes nothing to npm when the release %s", (_label, initState, message) => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: { published: false, tagged: true, ...initState },
+        portableAssets: false,
+        extraArgs: ["--tag", "next"],
+      });
+
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(message);
+      expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
+    });
+
+    it.each(["--skip-github-release", "--dry-run"])(
+      "does not ask for the release with %s",
+      (flag) => {
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody()),
+          initState: { published: false, tagged: true, releaseViewUnreadable: true },
+          portableAssets: false,
+          extraArgs: ["--tag", "next", flag],
+        });
+
+        expect(lastRun.stderr).not.toContain("could not read GitHub release");
+        expect(lastRun.status).toBe(0);
+      },
+    );
 
     it("refuses prepublished downloads that carry no evaluation evidence", () => {
       // A name and a non-zero size authorize nothing: without the manifest that binds these bytes

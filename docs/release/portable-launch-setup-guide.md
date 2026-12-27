@@ -46,6 +46,12 @@ See [ADR-0183 D2](../adr/ADR-0183-linux-desktop-community-tier.md#d2--the-linux-
 | `macos-arm64`   | `keiko-macos-arm64.zip` | `Keiko.app`      |
 | `macos-x64`     | `keiko-macos-x64.zip`   | `Keiko.app`      |
 
+An unsigned evaluation build asks for one confirmation on first launch. On Windows, SmartScreen
+offers it under **More info → Run anyway**. On macOS, use **Open Anyway** in **System Settings →
+Privacy & Security**. A machine with Smart App Control offers no such step (see
+[Smart App Control](../troubleshooting/portable-launch-setup.md#smart-app-control)), and a managed
+SmartScreen policy can remove it; ask your administrator.
+
 `keiko-windows-x64-setup.exe` is the companion install surface for the Windows ZIP. The protected
 Keiko release manifest signature covers the exact bytes of the companion, including unsigned builds.
 Users who need the archive-first fallback may still download, extract, and open

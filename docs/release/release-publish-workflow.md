@@ -23,6 +23,9 @@ A stable release starts from a reviewed, unpublished version already integrated 
    evidence that must be regenerated from the actual release source. Account for every integrated
    change since the previous stable release, not only the last feature PR. Published catalog rows,
    historical release notes and independent platform-runtime versions are not rewritten.
+   It also carries the version's `CHANGELOG.md` entry; without it the pull request's release checks
+   fail. A [search quality result](search-quality.md) belongs to it when search changed; a missing
+   one is reported and does not fail the checks.
 2. Land that signed pull request through the protected `dev` delivery path, with the required
    checks passing on its exact head and every review conversation resolved. A feature PR may carry
    the release preparation; an additional version-only PR is not required. The catalog's durable
@@ -96,9 +99,10 @@ follow-up.
 
 Release-impact metadata is governed by the [release-impact runbook](release-impact-runbook.md) and
 validated from [`release-impact.catalog.json`](../../release-impact.catalog.json). Publish metadata
-must be reviewed by a release owner before it is used for a stable package release. GitHub Release
-notes are generated from that same structured catalog, so the updater can keep consuming metadata
-without parsing prose.
+must be reviewed by a release owner before it is used for a stable package release. The text of the
+GitHub Release is the version's `CHANGELOG.md` entry, written from that catalog. The updater shows
+the first 12 list lines of that text as its patch notes and takes update decisions from the
+structured metadata only.
 
 Portable archive layout, launcher, and manifest rules are documented in
 [Portable Runtime Artifact Contract](portable-runtime-artifact-contract.md).
@@ -153,12 +157,22 @@ instead; a `dev` build would then either fail the containment check below or bui
 commit. It refuses before minting anything unless the checkout is the built commit and clean, the
 commit is contained in that same resolved release source branch, every required check has passed
 on that exact commit, and the structured review metadata names a release owner from the resolved
-allowlist. This evaluation command does not validate a GitHub approval comment or require the
-stable workflow's owner dispatch. The normal stable workflow follows signed delivery into protected
+allowlist. It runs the [search quality check](search-quality.md), which refuses only when it is set to block. This evaluation
+command validates no release approval comment and does not require the stable workflow's owner
+dispatch; only a search-quality waiver has its approval checked. The normal stable workflow follows signed delivery into protected
 `dev` and an allowlisted owner's release-button request. The evaluation command then publishes the
 four downloads plus
-`keiko-portable-evaluation-manifest.json` at `v<version>` as the Latest release, with both the
-first-launch instructions and the governed catalog notes in its body.
+`keiko-portable-evaluation-manifest.json` at `v<version>` as the Latest release. Its body is
+exactly the version's `CHANGELOG.md` entry at the built commit. The entry must include the line below for a stable
+evaluation build. The [first-launch guide](portable-launch-setup-guide.md) gives the setup steps.
+
+```markdown
+- This unsigned evaluation build requires first-launch approval on macOS and may show a SmartScreen warning on Windows.
+```
+
+Evaluation beta bodies include the built commit's changelog entry alongside their signing status,
+setup instructions and asset checksums. The supersession edit adds a pointer to a previous beta's
+existing body. The separate `npm-folder-<version>` transport lists its own component archives.
 
 Stable npm publication happens only after the supplied bundle has been validated, uploaded, signed,
 and re-downloaded over the same unauthenticated URL a customer uses. A broken or unevidenced
@@ -809,12 +823,13 @@ linker and does not prove Plug'n'Play support. Linux npm runtime availability is
 coding engine remains on the packaged lane described by ADR-0140. The Windows package is published
 since 2026-11-20 and completes coding runs on Windows 11 as a standard user.
 
-Release notes are generated from the current version's approved catalog entries by
-`scripts/release-impact-notes.mjs` and published in GitHub Releases. Preview them with
-`npm run release:plan -- --tag latest`. From 1.6.0 on, the release-cut pull request also writes the
-curated `CHANGELOG.md` entry from the same approved catalog rows and checks that the GitHub Release
-notes say the same ([release policy](release-policy.md)). Preserve source issue/PR references in
-the catalog, deduplicate equivalent user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as the release evidence supports.
+The text of the GitHub Release is the `CHANGELOG.md` entry of the released version, read from the
+tagged commit and published without its `## x.y.z` line. The release-cut pull request writes that
+entry from the current version's approved catalog rows ([release policy](release-policy.md)).
+Publishing stops when the entry is missing or empty. Preview the text with
+`npm run release:plan -- --tag latest`. Preserve source issue/PR references, deduplicate equivalent
+user outcomes, and exclude unfinished work. Describe platform and update eligibility only as far as
+the release evidence supports.
 
 ## Triggering
 
@@ -900,14 +915,20 @@ the tag still identifies its immutable workflow SHA, resolves the exact successf
 attempt, and then executes the full release plan and publish gates.
 
 `npm run release:plan -- --tag latest` validates version consistency, publish manifests and
-release-impact metadata, resolves the applicable portable-asset inputs, and prints the generated
-GitHub Release notes without publishing. It exits before `runReleaseGates`; a successful preview is
+release-impact metadata, resolves the applicable portable-asset inputs, and prints the GitHub
+Release text without publishing. It exits before `runReleaseGates`; a successful preview is
 not a build, test, SBOM, installation-smoke or publication qualification.
 
 The actual publish path runs `npm run prepack` through `runReleaseGates`, in addition to the
 workflow's exact-commit required checks and qualification jobs. Its artifact, supply-chain and
 registry-install checks remain mandatory. Governed portable beta tags stay on the separate
 prerelease orchestration path and are never accepted as stable `latest` publishes.
+
+The `publish` job checks search quality after checkout and toolchain verification, before
+installing dependencies or touching publication. The release-cut pull request runs the same gate
+through its existing release-only checks. Run `node scripts/check-release-search-quality.mjs` locally
+on the committed candidate to see whether a [measurement document](search-quality.md) is missing.
+The publish preflight rechecks the evidence for local recovery and a resumed npm publication.
 
 ## Publish control
 
@@ -997,7 +1018,8 @@ The script:
   compatibility path,
 - keeps `npm run smoke:portable-launch-setup` green for deterministic launch/setup evidence and
   validates staged target directories when `--stage-root` is supplied,
-- generates GitHub Release notes from reviewed release-impact metadata,
+- takes the GitHub Release text from the version's `CHANGELOG.md` entry, and requires reviewed
+  release-impact metadata that renders without unsafe public content,
 - requires `HEAD` to match `v<package.json version>` for stable `latest` publishes,
 - rejects `--allow-untagged` when `--tag latest` is selected,
 - rejects credential-bearing registry URLs before logging or release-note generation,
@@ -1010,7 +1032,7 @@ The script:
   tarball-local `file:` archives under `vendor/` and are never resolved from the registry,
 - verifies the root npm package version and selected dist-tag,
 - runs mandatory npm and Yarn registry install smokes,
-- creates or updates the matching GitHub Release with generated release-impact notes,
+- creates or updates the matching GitHub Release with that changelog entry,
 - marks stable `--tag latest` publishes as GitHub `Latest`.
 
 Prerelease package versions are blocked from publishing with the `latest` dist-tag, and the
@@ -1163,14 +1185,14 @@ This exception is limited to tag verification. `release/1.0` PR branch protectio
 require `Review dependency diff (dev/main)` before a hotfix can merge.
 
 The GitHub Release entry is owned by `scripts/release-publish.mjs`; do not create it manually as
-a separate step. Default user-facing bullets omit issue and PR numbers. Catalog ids, approval
-references, source issue/PR references, affected state stores, remediation, registry, and dist-tag
-details are retained in a collapsed technical metadata section for entries that are public by
-default. Non-observable `internal-only` entries stay out of the public GitHub Release body.
-Release-note generation fails closed when public notes contain obvious local filesystem paths,
-private key material, or common secret-token patterns. Re-running `npm run release:publish -- --tag
+a separate step. Its body is the version's `CHANGELOG.md` entry and nothing else; the downloads are
+the release's assets. Catalog ids, approval references and the other technical fields stay in
+`release-impact.catalog.json`. Publishing fails closed when the entry, or the notes rendered from the
+catalog, contain obvious local filesystem paths, private key material, or common secret-token
+patterns. Re-running `npm run release:publish -- --tag
 latest` is idempotent for already published packages: it verifies npm versions/dist-tags, reruns the
-registry smoke, and updates the GitHub Release metadata from the already-rendered notes snapshot.
+registry smoke, and checks that the published body matches the changelog entry. A resumed
+production draft sets that same body in the edit that makes the draft public.
 
 ## Release alignment (issue #3252)
 
