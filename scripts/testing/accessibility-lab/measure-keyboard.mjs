@@ -321,8 +321,9 @@ async function recordUnvisitedStops(ctx, walk, initial) {
   // whether a different key or control lets someone perform the same action.
   const current = await currentTabInventory(ctx.page);
   if (current === null) {
-    // With every stop visited there is nothing left to compare.
-    if (![...expected].every((stop) => visited.has(stop))) await recordClosedSurface(ctx);
+    // One visited member reaches its group; with every group reached there is nothing to compare.
+    if (initial.some(({ stops }) => !stops.some((stop) => visited.has(stop))))
+      await recordClosedSurface(ctx);
     return;
   }
   for (const { stops, element } of current) {

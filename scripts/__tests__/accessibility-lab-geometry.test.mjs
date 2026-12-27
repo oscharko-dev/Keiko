@@ -1759,8 +1759,11 @@ describe("accessibility lab Tab walk verdicts", () => {
     expect(unvisited(observations)).toEqual([""]);
   });
 
-  it("reviews nothing for a closed surface when every stop was visited", async () => {
-    expect(unvisited(await walked([stop("a"), stop("a")], [group("a")], null))).toEqual([]);
+  it.each([
+    ["every stop was visited", [stop("a"), stop("a")], [group("a")]],
+    ["one member reached each group", [stop("a2"), stop("a2")], [group("a", "a2")]],
+  ])("reviews nothing for a closed surface when %s", async (_name, presses, before) => {
+    expect(unvisited(await walked(presses, before, null))).toEqual([]);
   });
 
   it("finds Tab leaving an open modal for a page element", async () => {
