@@ -63,6 +63,7 @@
     "lab:accessibility": "node scripts/testing/accessibility-lab/run.mjs",
     "lab:gateway": "node scripts/testing/gateway-lab/run.mjs",
     "lab:release": "node scripts/testing/release-lab/run.mjs",
+    "lab:upgrade": "node scripts/testing/upgrade-lab/run.mjs",
     "test:e2e:smoke": "npm run build:packages && npm run build:ui && playwright test --config tests/e2e/config/playwright.config.ts --project=chromium --grep @smoke",
     "test:e2e:smoke:firefox": "npm run build:packages && npm run build:ui && playwright test --config tests/e2e/config/playwright.config.ts --project=firefox --grep @smoke",
     "test:e2e:smoke:webkit": "npm run build:packages && npm run build:ui && playwright test --config tests/e2e/config/playwright.config.ts --project=webkit --grep @smoke",
