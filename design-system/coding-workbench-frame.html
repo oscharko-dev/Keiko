@@ -1592,6 +1592,15 @@
                 Its first answer is a button, the second one the quiet button.
               </li>
               <li>
+                When a new task's worktree cannot be bound, the window still stands in the previous
+                one. Say so as a warning with "Retry" and "Use the previous one", and start nothing
+                until the person answers, presses New task again, or another workspace becomes
+                active. While a retry runs, both buttons wait. The question is still there after a
+                reload. If the reload could not keep what a retry would ask, the warning offers only
+                "Use the previous one". While Local is selected, or another repository while a retry
+                is still possible, the question is set aside, not answered.
+              </li>
+              <li>
                 When the options of a question are the answers, they start right under the title and
                 scroll as a list; nothing is pinned over them.
               </li>
@@ -3959,6 +3968,34 @@ received &quot;1.0 s&quot;</pre>
                 </button>
                 <button type="button" class="c-btn c-btn--sm c-btn--ghost" data-de="Lokal arbeiten">
                   Work in Local
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact">
+            <span class="c-msg-ico"
+              ><span class="ico" data-licon="alert" data-size="18" aria-hidden="true"></span
+            ></span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt" data-de="Der neue Worktree ist noch nicht bereit">
+                The new worktree is not ready yet
+              </div>
+              <div
+                class="c-msg-tx"
+                data-de="Keiko ist noch nicht auf den neuen Worktree gewechselt, darum startet nichts."
+              >
+                Keiko has not switched to the new worktree yet, so nothing starts.
+              </div>
+              <div class="c-msg-act">
+                <button type="button" class="c-btn c-btn--sm" data-de="Erneut versuchen">
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  class="c-btn c-btn--sm c-btn--ghost"
+                  data-de="Bisherigen verwenden"
+                >
+                  Use the previous one
                 </button>
               </div>
             </div>

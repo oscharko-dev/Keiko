@@ -6,6 +6,7 @@ import { I18nProvider, I18N_STORAGE_KEY, resetLoadedMessageCatalogs } from "@/li
 import {
   LocationBindingNotices,
   locationBlockerKey,
+  NewTaskPlaceNotice,
   type LocationChoiceProps,
 } from "./CodingWorkbenchLocationNotices";
 import { translateCodingWorkbench } from "./coding-workbench-i18n";
@@ -256,5 +257,16 @@ describe("a worktree that is gone", () => {
     expect(locationBlockerKey(state({ question: "lost" }))).toBe(
       "codingWorkbench.repository.worktreeLostBody",
     );
+  });
+});
+
+describe("NewTaskPlaceNotice", () => {
+  it("offers only the previous worktree when there is nothing a retry could ask", () => {
+    const keepPrevious = vi.fn();
+    render(<NewTaskPlaceNotice place={{ busy: undefined, retry: undefined, keepPrevious }} />);
+
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use the previous one" }));
+    expect(keepPrevious).toHaveBeenCalledTimes(1);
   });
 });

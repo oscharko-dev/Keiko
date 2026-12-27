@@ -79,6 +79,8 @@ export interface ActiveWorkspaceApi {
     readonly root: string;
     readonly taskId: string;
     readonly baseBranch: string;
+    /** Joins the bind's log lines to what the caller says about the same request. */
+    readonly correlationId?: string;
   }) => Promise<boolean>;
 }
 

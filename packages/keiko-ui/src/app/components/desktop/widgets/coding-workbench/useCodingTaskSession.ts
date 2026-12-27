@@ -25,6 +25,7 @@ import { secureRandomId } from "@/lib/secure-random";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import type { ClientDiagnosticCodingHistoryScope } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { useNewTaskPlace, type NewTaskPlace, type UnreadyTaskPlace } from "./useNewTaskPlace";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 
 /** The task the person chose to fork, and where: just before a user message, or as it ended. */
@@ -65,6 +66,8 @@ export interface CodingTaskSession {
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
+  /** Present while a new task's worktree is not bound: nothing starts there until that question ends. */
+  readonly newPlace?: UnreadyTaskPlace;
   readonly finish: () => Promise<void>;
   /** Repeats the read or update that failed and raised `error`; absent when nothing can be repeated. */
   readonly retry: (() => void) | undefined;
@@ -119,6 +122,9 @@ interface SessionInput {
   /** The run the person left with New task in this window; a reload does not follow it again. */
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: ((runId: string | undefined) => void) | undefined;
+  /** A new task's worktree this window does not work in yet, as the window saved it. */
+  readonly savedNewPlace?: string | undefined;
+  readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
 }
 
 /**
@@ -220,7 +226,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const { slotTask, ...taskSwitch } = useSlotTaskSwitch(latest, controller);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks, taskSwitch.releaseDraftOf);
   const { switchTo, syncScope } = taskSwitch;
-  const newTask = useNewTask(
+  const taskStart = useNewTaskWithPlace(
     latest,
     ignoredRun,
     awaitingRun,
@@ -228,14 +234,14 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
     scopeTasks,
     taskSwitch.forgetDraftOwner,
   );
-  const steps = { load, switchTo, newTask };
+  const steps = { load, switchTo, newTask: taskStart.newTask };
   const resolvedRun = useSessionSelection(input, steps, ignoredRun, awaitingRun, scopeTasks);
   useScopeRestore(latest, scopeTasks, switchTo, syncScope);
   const { finish, retry } = useFinishAndRetry(
     input.active,
     JSON.stringify([root, options.workspace?.activeInstance?.workspaceId]),
     controller,
-    newTask,
+    taskStart.newTask,
   );
   const scoped = detail !== null && taskScopeMatches(detail, input, false) ? detail : null;
   const fork = useTaskFork(input, scoped, setForkTarget);
@@ -244,7 +250,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   return {
     ...heldSessionView(input, controller, view, taskSwitch.draftHeld),
     preview: taskPreview(controller, ignoredRun, awaitingRun),
-    newTask,
+    ...taskStart,
     finish,
     retry,
     forkTargets: forkTargetsOf(input, scoped),
@@ -1482,6 +1488,23 @@ function reportTaskLeft(current: SessionInput): void {
   }
 }
 
+/** Gives the new task its place; the session stays pending until that has answered. */
+async function placeNewTask(
+  place: () => Promise<boolean | undefined>,
+  { setError, setPending }: Pick<TaskLoader, "setError" | "setPending">,
+): Promise<void> {
+  try {
+    const ok = await place();
+    reportClientDiagnostic("[keiko] coding task new workspace requested");
+    setError(!ok);
+  } catch (cause) {
+    reportFailure(cause);
+    setError(true);
+  } finally {
+    setPending(false);
+  }
+}
+
 function newTaskLocked(input: SessionInput): boolean {
   return input.active || input.waitingForDraft === true;
 }
@@ -1493,6 +1516,7 @@ function useNewTask(
   controller: TaskLoader,
   scopeTasks: ScopeTasks,
   forgetDraftOwner: () => void,
+  openPlace: NewTaskPlace["open"],
 ): () => Promise<void> {
   const { sequence, setDetail, setError, setPending, retryOperation, setPreview } = controller;
   const newTask = useCallback(async (): Promise<void> => {
@@ -1511,16 +1535,7 @@ function useNewTask(
     setDetail(null);
     setError(false);
     setPending(true);
-    try {
-      const ok = await provisionNewTask(current);
-      reportClientDiagnostic("[keiko] coding task new workspace requested");
-      setError(!ok);
-    } catch (cause) {
-      reportFailure(cause);
-      setError(true);
-    } finally {
-      setPending(false);
-    }
+    await placeNewTask(() => openPlace(current), { setError, setPending });
   }, [
     latest,
     forgetDraftOwner,
@@ -1533,22 +1548,31 @@ function useNewTask(
     setPending,
     retryOperation,
     scopeTasks,
+    openPlace,
   ]);
   return newTask;
 }
 
-async function provisionNewTask(current: SessionInput): Promise<boolean | undefined> {
-  if (current.location === "local" || current.placeOpen === true) return true;
-  const workspace = current.workspace;
-  if (workspace === null) return undefined;
-  const root = current.root ?? workspace.activeInstance?.repositoryRoot;
-  const baseBranch = workspace.activeInstance?.baseBranch;
-  if (root === undefined || baseBranch === undefined) return await workspace.clearActive();
-  return await workspace.provision({
-    root,
-    baseBranch,
-    taskId: `coding-${secureRandomId("task")}`,
-  });
+/** New task, and the place it is still waiting for when its worktree was not bound. */
+function useNewTaskWithPlace(
+  latest: { current: SessionInput },
+  ignoredRun: { current: string | undefined },
+  awaitingRun: { current: AwaitedRun },
+  controller: TaskLoader,
+  scopeTasks: ScopeTasks,
+  forgetDraftOwner: () => void,
+): Pick<CodingTaskSession, "newTask" | "newPlace"> {
+  const place = useNewTaskPlace(latest.current);
+  const newTask = useNewTask(
+    latest,
+    ignoredRun,
+    awaitingRun,
+    controller,
+    scopeTasks,
+    forgetDraftOwner,
+    place.open,
+  );
+  return { newTask, ...(place.unready === undefined ? {} : { newPlace: place.unready }) };
 }
 
 interface SelectionSteps {

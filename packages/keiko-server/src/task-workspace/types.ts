@@ -50,6 +50,11 @@ export interface WorkspaceProvisionRequest {
    */
   readonly operatorApprovedRepair?: boolean | undefined;
   /**
+   * The caller already holds the `ws:` mutex key of the row this call writes. Set only by the repair
+   * service; every other caller leaves the key to provisioning, which takes it itself.
+   */
+  readonly holdsWorkspaceKey?: true | undefined;
+  /**
    * The server's write guard for an existing row of this task: it runs inside the critical section
    * before the reuse or drift write, and again after the provisionability check's last await before
    * the row moves to `provisioning`. From then on the row is neither active nor free of its
@@ -198,8 +203,8 @@ export interface WorkspaceProvisioningServiceDeps extends WorkspaceActivityLogSe
   // Optional: how long a provisioning/activation lock stays valid before it is treated as stale.
   readonly lockTtlMs?: number | undefined;
   // In-process serializer shared across all mutating workspace services (#449, ADR-0093 D1): provision
-  // takes the `prov:<repo>:<task>` key, activate the `ws:<workspaceId>` key, so concurrent same-resource
-  // mutations queue instead of racing. Must be the SAME instance the lifecycle/repair/cleanup services
+  // takes the `ws:<workspaceId>` key and then its `repo:` and `prov:<repo>:<task>` keys, activate the
+  // `ws:` key, so concurrent same-resource mutations queue instead of racing. Must be the SAME instance the lifecycle/repair/cleanup services
   // hold so they serialize against each other on the shared `ws:` keyspace.
   readonly mutex: WorkspaceMutexRegistry;
 }

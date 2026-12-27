@@ -2010,6 +2010,41 @@ describe("CodingWorkbenchWindow", () => {
     });
   });
 
+  // N153: the new worktree was not bound, the composer stayed open, and the run started in the
+  // previous task's worktree.
+  it("sends no start while a new task's worktree is not bound", async () => {
+    const user = userEvent.setup();
+    const actual =
+      await vi.importActual<typeof import("./useCodingTaskSession")>("./useCodingTaskSession");
+    taskSessionHookMock.mockImplementation(actual.useCodingTaskSession);
+    const workspace = activeWorkspaceWithBinding("/repo", "/worktrees/task-1");
+    vi.mocked(workspace.provision).mockResolvedValue(false);
+    const liveActions = renderWorkbench(liveState(), actions(), undefined, workspace);
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+
+    const notice = await screen.findByTestId("coding-new-place-unready");
+    expect(notice).toHaveTextContent("The new worktree is not ready yet");
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Second task");
+    const start = screen.getByRole("button", { name: "Start coding run" });
+    await user.click(start);
+    expect(liveActions.start).not.toHaveBeenCalled();
+    expect(screen.getAllByText("The new worktree is not ready yet").length).toBeGreaterThan(1);
+
+    let answer: (bound: boolean) => void = () => undefined;
+    vi.mocked(workspace.provision).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answer = resolve)),
+    );
+    await user.click(within(notice).getByRole("button", { name: "Retry" }));
+    expect(workspace.provision).toHaveBeenCalledTimes(2);
+    expect(within(notice).getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(within(notice).getByRole("button", { name: "Use the previous one" })).toBeDisabled();
+    await act(async () => answer(false));
+    await user.click(within(notice).getByRole("button", { name: "Use the previous one" }));
+    await user.click(start);
+    expect(liveActions.start).toHaveBeenCalledOnce();
+  });
+
   // #4491: a continued local task whose checkout moved to another branch was refused by the server
   // with an opaque "Review the live state and retry"; the Workbench now names both branches first.
   it("names both branches instead of starting a local task whose checkout moved", async () => {
@@ -8871,6 +8906,53 @@ describe("CodingWorkbenchWindow prompt inputs while a turn runs (ADR-0137 D10)",
       ...overrides,
     });
   }
+
+  // A new task's worktree is not bound: the draft belongs to the new task, and the shown run still
+  // works in the previous one.
+  it.each(["running", "paused"] as const)(
+    "sends nothing into the previous %s run while the new task's worktree is awaited (N153)",
+    async (runState) => {
+      const user = userEvent.setup();
+      const live = actions();
+      // The effective mode lets a paused run take a follow-up at all.
+      const run = snapshot({ state: runState, runId: "run-1", effectiveMode: "governed-assist" });
+      runtimeHookMock.mockReturnValue({
+        state: running({ canStart: false, run: { status: "ready", value: run, error: null } }),
+        actions: live,
+      });
+      // The window still works where the previous task did, and says so.
+      taskSessionHookMock.mockReturnValue({
+        ...defaultTaskSession(),
+        newPlace: { busy: undefined, retry: undefined, keepPrevious: vi.fn() },
+      });
+      render(<CodingWorkbenchWindow selectedRoot="/repo" />);
+      expect(screen.getByTestId("coding-new-place-unready")).toBeInTheDocument();
+      const draft = screen.getByRole("textbox", { name: "Task instructions" });
+      await user.type(draft, "for the new task");
+
+      const delivery = screen.queryAllByRole("button", { name: /^(Send now|Queue message)$/ });
+      expect(delivery).toHaveLength(runState === "running" ? 2 : 0);
+      for (const button of delivery) {
+        expect(button).toHaveAttribute("aria-disabled", "true");
+        await user.click(button);
+      }
+      await user.type(draft, "{Enter}");
+      await user.type(draft, "{Control>}{Enter}{/Control}");
+      expect(live.submitFollowUp).not.toHaveBeenCalled();
+
+      // The draft stays for the person to send once the question is answered.
+      expect((draft as HTMLTextAreaElement).value).toContain("for the new task");
+      // The shown run's own controls stay: an empty draft still pauses it, and Resume resumes it.
+      if (runState === "running") {
+        await user.clear(draft);
+        await user.type(draft, "{Enter}");
+        expect(live.pause).toHaveBeenCalledOnce();
+      } else {
+        await user.click(screen.getByRole("button", { name: "Resume run" }));
+        expect(live.resume).toHaveBeenCalledOnce();
+      }
+    },
+  );
 
   it("sends the draft into the running turn with Send now and queues it with Queue", async () => {
     const user = userEvent.setup();

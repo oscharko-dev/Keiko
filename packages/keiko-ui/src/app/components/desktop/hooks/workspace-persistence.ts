@@ -1,5 +1,11 @@
 "use client";
 
+import { isWorkspaceId } from "@oscharko-dev/keiko-contracts/runtime/task-workspace-primitives";
+import {
+  pendingTaskPlaceOf,
+  reportUnreadableTaskPlace,
+  type PendingTaskPlace,
+} from "./pendingTaskPlace";
 import {
   isLiveConnectorKind,
   isLocalKnowledgeConnectorKind,
@@ -159,6 +165,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "openWorkRoots",
     "leftRunId",
     "heldDraftTaskId",
+    // A new task's worktree that is not bound yet: Start stays held after a reload (N153).
+    "pendingTaskPlace",
     "taskSeedReference",
     // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
     // reload reconnects each window to its own runs and active workspace.
@@ -281,6 +289,57 @@ function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] 
   return typeof value === "string" && isSafeOpaqueReference(value) ? value : undefined;
 }
 
+// The held place keeps Start shut after a reload, so it is saved whenever it can name the workspace it
+// holds against. These ids are made by Keiko and held to their shape: the secret heuristic reads some
+// random ids as card numbers.
+const HELD_PLACE_ID = /^[A-Za-z0-9-]{1,128}$/u;
+
+// The layout is saved again and again while a hold lasts, so its missing retry is said once per hold.
+const SAID_WITHOUT_RETRY = new Set<string>();
+
+function sayWithoutRetry(correlationId: string): void {
+  if (SAID_WITHOUT_RETRY.has(correlationId)) return;
+  if (SAID_WITHOUT_RETRY.size >= 100) SAID_WITHOUT_RETRY.clear();
+  SAID_WITHOUT_RETRY.add(correlationId);
+  reportClientDiagnostic("[keiko] coding task held workspace saved without retry", {
+    correlationId,
+  });
+}
+
+// The retry request follows the layout's own rules for a repository and a branch. What they refuse is
+// not saved; the hold is, without its retry.
+function savedRequest(place: PendingTaskPlace): PendingTaskPlace["request"] {
+  const { request } = place;
+  if (request === undefined) return undefined;
+  const safe =
+    sanitizeCodingRoot(request.root) === request.root &&
+    sanitizeCodingBranch(request.baseBranch) === request.baseBranch &&
+    HELD_PLACE_ID.test(request.taskId);
+  if (!safe) sayWithoutRetry(place.correlationId);
+  return safe ? request : undefined;
+}
+
+function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    reportUnreadableTaskPlace();
+    return undefined;
+  }
+  // An entry the parser refuses is already said there.
+  const place = pendingTaskPlaceOf(value);
+  if (place === undefined) return undefined;
+  if (!isWorkspaceId(place.previous) || !HELD_PLACE_ID.test(place.correlationId)) {
+    reportUnreadableTaskPlace();
+    return undefined;
+  }
+  const request = savedRequest(place);
+  return JSON.stringify({
+    ...(request === undefined ? {} : { request }),
+    previous: place.previous,
+    correlationId: place.correlationId,
+  });
+}
+
 function sanitizeSha256Digest(value: unknown): AppWindow["cfg"][string] {
   return typeof value === "string" && SHA256_HEX_DIGEST.test(value) ? value : undefined;
 }
@@ -323,6 +382,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
   "coding:heldDraftTaskId": sanitizeOpaqueReferenceValue,
+  "coding:pendingTaskPlace": sanitizePendingTaskPlace,
   "coding:workbenchSlot": sanitizeWorkbenchSlot,
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,

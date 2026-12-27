@@ -262,6 +262,7 @@ import { useCodingWorkbenchRevert } from "@/lib/useCodingWorkbenchRevert";
 import { CodingWorkbenchInboxPanel } from "./CodingWorkbenchInboxPanel";
 import {
   LocationBindingNotices,
+  NewTaskPlaceNotice,
   WorkspaceHoldNotice,
   locationBlockerKey,
 } from "./CodingWorkbenchLocationNotices";
@@ -1267,7 +1268,12 @@ function historyRuntimeState(
   // a fresh run in the already bound workspace. Keep the alert, but do not strand the composer.
   // A held draft belongs to another task, and a preview is only looked at: neither a start nor a
   // Retry of the shown run may send from it.
-  const sendable = !history.pending && history.draftHeld !== true && history.preview === undefined;
+  // Nor may one before a new task's own worktree is bound: it would run in the previous task's.
+  const sendable =
+    !history.pending &&
+    history.draftHeld !== true &&
+    history.preview === undefined &&
+    history.newPlace === undefined;
   const canStart = state.canStart && sendable;
   if (history.visibleRun) return { ...state, canStart, canRetry: state.canRetry && sendable };
   return {
@@ -1680,6 +1686,8 @@ export function CodingWorkbenchWindow({
   onOpenSettings,
   leftRun,
   onLeftRun,
+  savedNewPlace,
+  onSaveNewPlace,
   onOpenEditorFile,
   taskSeed,
   onTaskSeedHandled,
@@ -1707,6 +1715,9 @@ export function CodingWorkbenchWindow({
   /** The run this window left with New task, persisted in its window configuration. */
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: ((runId: string | undefined) => void) | undefined;
+  /** A new task's worktree not bound yet, persisted in the window configuration (N153). */
+  readonly savedNewPlace?: string | undefined;
+  readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
   readonly onOpenGit?: ((target: CodingWorkbenchGitTarget) => void) | undefined;
   /** Persists the Workbench's repository selection in its own window configuration. */
   readonly onSelectRepository?: ((root: string) => void) | undefined;
@@ -1779,6 +1790,8 @@ export function CodingWorkbenchWindow({
     onDraftReset,
     leftRun,
     onLeftRun,
+    savedNewPlace,
+    onSaveNewPlace,
     onTaskPicked: pickTask,
   });
   shownDetail.current = selectedHistory.detail;
@@ -3400,8 +3413,10 @@ function workbenchStartBlocker(
     modelReadiness,
     setup,
     awaitingSavedModel,
+    history,
   }: Pick<
     WorkbenchContentProps,
+    | "history"
     | "state"
     | "authority"
     | "activeWorkspace"
@@ -3417,6 +3432,7 @@ function workbenchStartBlocker(
   const { runHold } = activeWorkspace;
   if (runHold !== undefined) return t(workspaceHoldNoticeKey(runHold));
   if (!locationState.ready) return t(locationBlockerKey(locationState));
+  if (history.newPlace !== undefined) return t("codingWorkbench.repository.newPlaceTitle");
   if (taskBranchMove !== null)
     return t("codingWorkbench.composer.taskBranchMoved", { ...taskBranchMove });
   if (awaitingSavedModel) return t("codingWorkbench.composer.blocked.modelSource");
@@ -3430,12 +3446,18 @@ function workbenchStartBlockerCode({
   locationState,
   taskBranchMove,
   awaitingSavedModel,
+  history,
 }: Pick<
   WorkbenchContentProps,
-  "state" | "activeWorkspace" | "locationState" | "taskBranchMove" | "awaitingSavedModel"
+  | "history"
+  | "state"
+  | "activeWorkspace"
+  | "locationState"
+  | "taskBranchMove"
+  | "awaitingSavedModel"
 >): ClientCodingWorkbenchStartBlocker {
   if (activeWorkspace.runHold !== undefined) return "workspace-held";
-  if (!locationState.ready) return "location-unavailable";
+  if (!locationState.ready || history.newPlace !== undefined) return "location-unavailable";
   if (taskBranchMove !== null) return "task-branch-moved";
   if (awaitingSavedModel) return "source-checking";
   return codingWorkbenchStartBlocker(state) ?? "unclassified";
@@ -4206,6 +4228,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       canResume={operatorResumeAvailable(resume.mode, resume.pauseReason)}
       mutationPending={composerDraftOwned(issuePending, state)}
       draftHeld={history.draftHeld}
+      newPlaceHeld={history.newPlace !== undefined}
       stopPending={pendingMutation === "stop"}
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}
@@ -4550,6 +4573,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
               offeredLocations={offeredExecutionLocations(state)}
               onSelectLocation={props.onSelectLocation}
             />
+            <NewTaskPlaceNotice place={history.newPlace} />
             <CodingTaskForkNotice
               fork={history.fork}
               completed={completedTaskTitle(history, runIsActive)}

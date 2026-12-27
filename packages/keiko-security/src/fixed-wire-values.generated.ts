@@ -11260,6 +11260,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "wrong-kind",
   "wrong-model-kind",
   "wrong-name",
+  "ws_",
   "x-keiko-chat-carried",
   "x-keiko-chat-page",
   "x-keiko-operator-capability",

@@ -289,6 +289,8 @@ async function applyProvisioningRepair(
     // Reaching here already required `operatorApproved`; this is what lets the re-materialization
     // reissue an identity that the ordinary provision path refuses.
     operatorApprovedRepair: true,
+    // The repair runs inside this row's `ws:` key, which the mutex does not hand out twice.
+    holdsWorkspaceKey: true,
     // The prune awaited: provisioning runs the guard again before it writes the row.
     admit: (): void => {
       ctx.admit();
@@ -625,8 +627,8 @@ async function repairLocked(
 }
 
 // Serializes the whole repair (advisory check → live reconcile → lock acquire → strategy mutation) under
-// the workspace's `ws:` key (#449, ADR-0093 D1). The nested provisioning re-materialization runs under
-// the distinct `prov:` key, so there is no self-deadlock against this `ws:` hold.
+// the workspace's `ws:` key (#449, ADR-0093 D1). The nested provisioning re-materialization is told
+// that this key is held (`holdsWorkspaceKey`) and adds only its own `repo:` and `prov:` keys.
 function repairImpl(
   ctx: RepairCtx,
   request: WorkspaceRepairRequest,

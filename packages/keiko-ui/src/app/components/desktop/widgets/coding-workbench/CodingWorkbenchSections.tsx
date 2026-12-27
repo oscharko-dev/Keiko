@@ -218,6 +218,11 @@ interface TaskStartSectionProps {
    */
   readonly draftHeld?: boolean | undefined;
   /**
+   * A new task's own worktree is not bound yet: nothing written here is sent into the shown run,
+   * which works in the previous one. Pause, Resume and Stop keep working.
+   */
+  readonly newPlaceHeld?: boolean | undefined;
+  /**
    * True only while a Stop is itself pending. Any other pending mutation leaves Stop enabled: Stop
    * ends that mutation's client wait instead of queueing behind it (#4109).
    */
@@ -322,6 +327,7 @@ function submitBlockedReason(
 ): string | null {
   if (input.mutationPending) return t("codingWorkbench.composer.blocked.busy");
   if (input.draftHeld === true) return t("codingWorkbench.history.draftHeld");
+  if (sendsIntoPreviousPlace(input)) return t("codingWorkbench.repository.newPlaceTitle");
   if (input.runState === "running") {
     // Send now and Queue need a message; a plain submit while running still means "pause".
     return mode !== undefined && input.taskIntent.trim().length === 0
@@ -462,6 +468,12 @@ interface ComposerLists {
   readonly menu: SlashMenu;
   readonly mentions: ComposerMentions;
   readonly attachments: WorkbenchAttachments;
+}
+
+// Only a submit that sends something is held: a plain submit that pauses the run stays.
+function sendsIntoPreviousPlace(input: TaskStartSectionProps): boolean {
+  const liveTurn = input.runState === "running" || input.runState === "paused";
+  return liveTurn && input.newPlaceHeld === true && submitSendsPrompt(input, input.taskIntent);
 }
 
 // A plain submit while a turn runs pauses the run when it cannot send the draft; only a submit that
@@ -895,7 +907,8 @@ function useTaskComposerController(
     menu,
     skillMenu: mentions.skillMenu,
     deliveryEnabled,
-    deliveryBlocked: draftLocked(input) || taskIntent.trim().length === 0,
+    deliveryBlocked:
+      draftLocked(input) || input.newPlaceHeld === true || taskIntent.trim().length === 0,
     onKeyDown,
     attachments,
     model,

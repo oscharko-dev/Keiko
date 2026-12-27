@@ -635,7 +635,12 @@ export function useActiveWorkspaceState(
   );
 
   const provision = useCallback(
-    (input: { root: string; taskId: string; baseBranch: string }): Promise<boolean> =>
+    (input: {
+      root: string;
+      taskId: string;
+      baseBranch: string;
+      correlationId?: string;
+    }): Promise<boolean> =>
       mutate(async (isCurrent) => {
         // Only the Coding Workbench provisions, so the shell keeps the bind sequence out of its
         // first-load bundle and fetches it at the first provision (#4667).

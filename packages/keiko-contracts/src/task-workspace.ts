@@ -44,7 +44,10 @@ export {
   FOLDER_WORKSPACE_ID_PREFIX,
   isInPlaceWorkspaceId,
   isWorkspaceFailureClass,
+  isWorkspaceId,
   LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
+  TASK_WORKSPACE_ID_DIGEST_LENGTH,
+  TASK_WORKSPACE_ID_PREFIX,
   WORKSPACE_FAILURE_CLASSES,
   type WorkspaceFailureClass,
 } from "./task-workspace-primitives.js";
