@@ -51,3 +51,17 @@ const IN_PLACE_WORKSPACE_ID = new RegExp(
 export function isInPlaceWorkspaceId(value: string): boolean {
   return IN_PLACE_WORKSPACE_ID.test(value);
 }
+
+/** Namespace of a managed task worktree; the first 24 characters of its SHA-256 identity follow. */
+export const TASK_WORKSPACE_ID_PREFIX = "ws_";
+export const TASK_WORKSPACE_ID_DIGEST_LENGTH = 24;
+
+const TASK_WORKSPACE_ID = new RegExp(
+  `^${TASK_WORKSPACE_ID_PREFIX}[a-f0-9]{${String(TASK_WORKSPACE_ID_DIGEST_LENGTH)}}$`,
+  "u",
+);
+
+/** True for every form a workspace id takes: task worktree, local checkout or folder. */
+export function isWorkspaceId(value: string): boolean {
+  return TASK_WORKSPACE_ID.test(value) || isInPlaceWorkspaceId(value);
+}

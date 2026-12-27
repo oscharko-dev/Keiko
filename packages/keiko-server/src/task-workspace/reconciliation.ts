@@ -796,6 +796,35 @@ function adapterForRepository(
   }
 }
 
+// A row a provision is writing right now. That provision holds the row's `ws:` key for its whole
+// checkout, so while its lock is live the pass neither waits for it nor writes.
+function provisioningInFlight(
+  ctx: ReconcileCtx,
+  workspaceId: string,
+): WorkspaceInstance | undefined {
+  const row = ctx.deps.store.getById(workspaceId);
+  if (row?.lifecycleState !== "provisioning" || row.lock?.reason !== "provisioning")
+    return undefined;
+  return lockIsLive(row.lock, ctx.deps.now(), ctx.lockTtlMs) ? row : undefined;
+}
+
+/** The report says `locked`, as a live lock always has; the row stays the provision's to write. */
+function reportProvisioningRow(ctx: ReconcileCtx, row: WorkspaceInstance): WorkspaceInstance {
+  logWorkspaceLifecycle(ctx.deps, {
+    operation: "reconcile",
+    outcome: "blocked",
+    workspaceId: row.workspaceId,
+    taskId: row.taskId,
+    correlationId: ctx.correlationId,
+    parentCorrelationId: ctx.parentCorrelationId,
+    attempt: 1,
+    durationMs: 0,
+    worktreeCount: 0,
+    errorCode: "LOCK_CONTENTION",
+  });
+  return { ...row, health: "locked-out" };
+}
+
 // One instance of the live pass. A row whose live facts cannot be gathered — a proof that could
 // not run (IDENTITY_PROOF_FAILED), an adapter that could not spawn, a denied path — is logged with
 // its frames under this run's correlation and carried forward unchanged: the last classification
@@ -819,8 +848,10 @@ async function reconcileOneOrCarryForward(
       correlationId,
       parentCorrelationId: ctx.parentCorrelationId,
     },
-    () =>
-      ctx.deps.mutex.runExclusive(
+    async () => {
+      const inFlight = provisioningInFlight(ctx, instance.workspaceId);
+      if (inFlight !== undefined) return reportProvisioningRow(ctx, inFlight);
+      return ctx.deps.mutex.runExclusive(
         [workspaceKey(instance.workspaceId)],
         async (): Promise<WorkspaceInstance | undefined> => {
           const fresh = ctx.deps.store.getById(instance.workspaceId);
@@ -842,7 +873,8 @@ async function reconcileOneOrCarryForward(
           if (hold !== undefined) return runHeldRow(ctx, fresh, gathered, nowMs, hold);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
-      ),
+      );
+    },
   );
 }
 

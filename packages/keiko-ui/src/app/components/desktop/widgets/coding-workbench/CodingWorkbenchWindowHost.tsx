@@ -425,6 +425,20 @@ function windowNavigation(context: WindowRenderContext): {
   };
 }
 
+// A new task's worktree that is not bound yet, held in the window so a reload keeps Start held.
+function newPlaceMemory(
+  cfg: WindowCfgRecord,
+  context: WindowRenderContext,
+): {
+  readonly savedNewPlace: string | undefined;
+  readonly onSaveNewPlace: (pendingTaskPlace: string | undefined) => void;
+} {
+  return {
+    savedNewPlace: typeof cfg.pendingTaskPlace === "string" ? cfg.pendingTaskPlace : undefined,
+    onSaveNewPlace: (pendingTaskPlace): void => context.updateCfg({ pendingTaskPlace }),
+  };
+}
+
 function CodingWorkbenchSlotWindow({
   cfg,
   context,
@@ -454,6 +468,7 @@ function CodingWorkbenchSlotWindow({
         {...windowNavigation(context)}
         leftRun={typeof cfg.leftRunId === "string" ? cfg.leftRunId : undefined}
         onLeftRun={(leftRunId) => context.updateCfg({ leftRunId })}
+        {...newPlaceMemory(cfg, context)}
         activationTrigger={activationTrigger}
         selectedRoot={root ?? undefined}
         selectedBranch={targetBranch}

@@ -1,3 +1,4 @@
+import { isWorkspaceId } from "@oscharko-dev/keiko-contracts/task-workspace";
 // Coverage for deterministic task-workspace naming/identity (Issue #445). Proves the idempotency-key
 // property (AC3) and that every derived branch name is a safe git ref regardless of task-id content.
 
@@ -98,5 +99,12 @@ describe("deriveManagedWorktreePath / marker", () => {
 
   it("exposes the ownership marker filename", () => {
     expect(MANAGED_ROOT_MARKER_FILENAME).toBe(".keiko-managed-root");
+  });
+});
+
+describe("the workspace id shape the contracts promise", () => {
+  it("covers every id this server derives", () => {
+    for (const taskId of ["a", "coding-19711960-5630-4842-ae64-85824ef5b354", "x".repeat(200)])
+      expect(isWorkspaceId(deriveWorkspaceId({ repositoryId: "repo_1", taskId }))).toBe(true);
   });
 });

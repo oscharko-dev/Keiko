@@ -209,7 +209,7 @@ describe("createWorkspaceMutexRegistry", () => {
     expect(seen).toEqual(Array.from({ length: 25 }, (_unused, i) => i));
   });
 
-  it("exposes content-free key builders for the three lock scopes", () => {
+  it("exposes content-free key builders for the lock scopes", () => {
     expect(workspaceKey("ws-abc")).toBe("ws:ws-abc");
     expect(provisionKey("repo-1", "task-2")).toBe("prov:repo-1:task-2");
     expect(activePointerKey("repo-1")).toBe("active:repo-1");

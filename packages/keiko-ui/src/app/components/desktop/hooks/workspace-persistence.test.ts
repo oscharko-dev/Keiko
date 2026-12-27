@@ -1,7 +1,17 @@
 import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
 import * as diagnostics from "@/lib/client-diagnostics";
+import { createHash } from "node:crypto";
+import {
+  FOLDER_WORKSPACE_ID_PREFIX,
+  LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
+  TASK_WORKSPACE_ID_DIGEST_LENGTH,
+  TASK_WORKSPACE_ID_PREFIX,
+} from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
+import type { PendingTaskPlace } from "./pendingTaskPlace";
+import { secureRandomId } from "@/lib/secure-random";
 import { listAtlassianConnectors } from "@/lib/atlassian-connectors-api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { ConnectorPickerWidget } from "../widgets/cards/ConnectorPickerWidget";
@@ -351,6 +361,111 @@ describe("workspace-persistence", () => {
         win({ id: "coding-1", type: "coding", cfg: { leftRunId: value } }),
       ]);
       expect(dropped?.cfg).toEqual({});
+    }
+  });
+
+  // Every way a window can stand when New task asks for a worktree, with the ids made the way the
+  // product makes them. The hold must survive each of them, or a reload frees Start.
+  const digest = (seed: string): string => createHash("sha256").update(seed).digest("hex");
+  const workspaceIds = [
+    `${TASK_WORKSPACE_ID_PREFIX}${digest("worktree").slice(0, TASK_WORKSPACE_ID_DIGEST_LENGTH)}`,
+    `${LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX}${digest("local")}`,
+    `${FOLDER_WORKSPACE_ID_PREFIX}${digest("folder")}`,
+  ];
+  const heldAgainst = (previous: string): Required<PendingTaskPlace> => ({
+    request: {
+      root: "/repos/a",
+      baseBranch: "main",
+      taskId: `coding-${secureRandomId("task")}`,
+    },
+    previous,
+    correlationId: newClientCorrelationId(),
+  });
+  const kept = (value: unknown): unknown =>
+    sanitizePersistedWindows([
+      win({ id: "coding-1", type: "coding", cfg: { pendingTaskPlace: value as string } }),
+    ])[0]?.cfg.pendingTaskPlace;
+
+  it.each(workspaceIds)("retains a held worktree asked for from %s (N153)", (previous) => {
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    for (const withUuid of [true, false]) {
+      if (!withUuid)
+        vi.stubGlobal("crypto", {
+          getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+        });
+      const held = JSON.stringify(heldAgainst(previous));
+      const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+      expect(kept(held)).toBe(held);
+      expect(report).not.toHaveBeenCalled();
+      report.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retains a held worktree whose random id reads like a card number (N153)", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const digits = JSON.stringify({
+      ...held,
+      request: { ...held.request, taskId: "coding-19711960-5630-4842-ae64-85824ef5b354" },
+    });
+    expect(kept(digits)).toBe(digits);
+  });
+
+  it("keeps the hold without its retry when the layout refuses a part of the request", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    for (const request of [
+      { ...held.request, root: "relative/path" },
+      { ...held.request, baseBranch: "-main" },
+      { ...held.request, taskId: "a b" },
+    ]) {
+      const correlationId = newClientCorrelationId();
+      const entry = JSON.stringify({ ...held, request, correlationId });
+      report.mockClear();
+      for (let save = 0; save < 3; save += 1) {
+        expect(kept(entry)).toBe(JSON.stringify({ previous: held.previous, correlationId }));
+      }
+      expect(report.mock.calls).toEqual([
+        ["[keiko] coding task held workspace saved without retry", { correlationId }],
+      ]);
+      // The saved form survives the next reload as it is, and there is nothing more to say.
+      // A fresh id, as after a real reload: nothing has been said about this hold yet.
+      const stripped = JSON.stringify({
+        previous: held.previous,
+        correlationId: newClientCorrelationId(),
+      });
+      report.mockClear();
+      expect(kept(stripped)).toBe(stripped);
+      expect(report).not.toHaveBeenCalled();
+    }
+    report.mockRestore();
+  });
+
+  it("drops a held entry that is not whole, and says so (N153)", () => {
+    const held = heldAgainst(workspaceIds[0] ?? "");
+    const quiet = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    expect(kept(undefined)).toBeUndefined();
+    expect(quiet).not.toHaveBeenCalled();
+    quiet.mockRestore();
+    for (const damaged of [
+      "{",
+      "null",
+      "[]",
+      42,
+      JSON.stringify({ ...held, previous: "" }),
+      JSON.stringify({ ...held, previous: "ws a" }),
+      JSON.stringify({ ...held, correlationId: "a b" }),
+      JSON.stringify({ ...held, correlationId: "a_b" }),
+      JSON.stringify({ ...held, request: { root: "/repos/a", baseBranch: "main" } }),
+    ]) {
+      const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+      expect(kept(damaged)).toBeUndefined();
+      expect(report.mock.calls.map(([note]) => note)).toEqual([
+        "[keiko] coding task held workspace entry unreadable",
+      ]);
+      report.mockRestore();
     }
   });
 
