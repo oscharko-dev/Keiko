@@ -149,6 +149,7 @@ const REFUSALS = [
 
 describe("a new task whose worktree is not bound (N153)", () => {
   it.each(REFUSALS)("starts nothing until the person answers: %s", async (_case, answer) => {
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
     const hook = renderSession();
     await ready(hook);
     Object.assign(server, answer);
@@ -165,6 +166,10 @@ describe("a new task whose worktree is not bound (N153)", () => {
 
     await waitFor(() => expect(hook.result.current.session.newPlace).toBeUndefined());
     expect(hook.result.current.workspace.activeInstance?.workspaceId).toBe("ws-b");
+    // A bind that succeeds ends the question by answering it, not by dropping it.
+    expect(report.mock.calls.map(([note]) => note)).not.toContain(
+      "[keiko] coding task held workspace ended",
+    );
     // The retry completes the worktree already made instead of leaving it behind for another one.
     const calls = vi.mocked(api.provisionTaskWorkspace).mock.calls;
     expect(calls).toHaveLength(2);
@@ -362,6 +367,29 @@ describe("the hold on a new task's place (N153)", () => {
     await act(() => older.fail());
 
     expect(hook.result.current.session.newPlace?.busy).toBe("first");
+    await act(() => newer.fail());
+  });
+
+  it("stays with the newer request when an older retry succeeds late", async () => {
+    const hook = await refusedNewTask();
+    server.next = "healthy";
+    let release: (() => void) | undefined;
+    vi.mocked(api.setActiveTaskWorkspace).mockImplementationOnce(async ({ workspaceId }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return view(workspaceId);
+    });
+    act(() => hook.result.current.session.newPlace?.retry?.());
+    await act(() => vi.waitFor(() => expect(release).toBeDefined()));
+    const newer = holdProvision();
+    act(() => void hook.result.current.session.newTask());
+    await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(3)));
+
+    await act(async () => release?.());
+
+    expect(hook.result.current.session.newPlace?.busy).toBe("first");
+    expect(windowCfg.newPlace).toBeDefined();
     await act(() => newer.fail());
   });
 

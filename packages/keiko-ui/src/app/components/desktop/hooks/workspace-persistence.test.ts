@@ -430,6 +430,11 @@ describe("workspace-persistence", () => {
       expect(report.mock.calls).toEqual([
         ["[keiko] coding task held workspace saved without retry", { correlationId }],
       ]);
+      // The saved form survives the next reload as it is, and there is nothing more to say.
+      const stripped = JSON.stringify({ previous: held.previous, correlationId });
+      report.mockClear();
+      expect(kept(stripped)).toBe(stripped);
+      expect(report).not.toHaveBeenCalled();
     }
     report.mockRestore();
   });

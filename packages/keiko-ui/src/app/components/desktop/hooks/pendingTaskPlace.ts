@@ -7,7 +7,7 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 export interface PendingTaskPlace {
   /**
    * What a retry asks again. Absent after a reload when the layout refused to save a part of it:
-   * Start stays held, and only the person's own choice frees it.
+   * Start stays held without a retry, until the person chooses or another workspace becomes active.
    */
   readonly request?: {
     readonly root: string;
