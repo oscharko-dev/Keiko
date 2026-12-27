@@ -21,11 +21,13 @@ function productionSources(folder: string): readonly string[] {
   );
 }
 
+const NAMES_GITHUB_COM = /\bgithub\.com\b/u;
+
 function codeNamingGitHubCom(path: string): readonly string[] {
   return readFileSync(path, "utf8")
     .split(/\r?\n/u)
     .map((line) => line.trim())
-    .filter((line) => line.includes("github.com") && !/^(?:\/\/|\/?\*)/u.test(line))
+    .filter((line) => NAMES_GITHUB_COM.test(line) && !/^(?:\/\/|\/?\*)/u.test(line))
     .filter((line) => !ADMITTED.some((admitted) => admitted.test(line)));
 }
 
