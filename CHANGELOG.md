@@ -5,6 +5,54 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.12.0
+
+### Improved
+
+- Coding Workbench: When you paste a file where none can be attached, Keiko now names the file and says that it was not attached. #5010
+- Git: When you choose Retry, the message stays in place while Keiko reads again, and the keyboard focus is kept. #5009
+- Git: The merge form uses the same controls and text sizes as the rest of Keiko, and fits narrow, zoomed and high-contrast windows. #5009
+- Git: Keiko stops an unfinished read of a repository when the Git window asks for a newer one or you close the browser page. #5009
+- Editor: When you retry the Git marks beside the lines, the Retry button stays in place while Keiko reads again. #5009
+- Updates and installation: `keiko doctor` now also lists the Keiko installs and launch shortcuts it can find from PATH, the current folder and its own records, and says which are out of date or need repair. #3618 #5016
+- Updates and installation: The Update window shows every section of the release notes with its number of entries, and links to the full notes. #5016
+- Updates and installation: `keiko repair` explains damaged or unreadable installation records, names a link that stops it from reading a portable installation, and removes records of missing shortcuts while keeping shortcuts that need your attention. #5016
+- Start and stop: `keiko status` now reports the address of the Keiko that is actually running and checks its diagnostics there, also when you pass another port. #5016
+- Start and stop: The notice that error reports may be incomplete is now a calm hint instead of a red alert. #5016
+- General: At 400% zoom and in narrow windows, dialogs stay reachable, the connect handles of windows are easier to hit, and dividers show the keyboard focus in high-contrast mode. #5010
+
+### Fixed
+
+- Chat: The Chat History shows the chats of every folder and names the folder on each row. Before, it listed only the folder you opened last. #5008
+- Chat: In the Chat History you can also search by folder name, and a history that could not be loaded says so and offers Retry. #5008
+- Chat: Text you type while an older unsent message is being restored is kept. Before, it could vanish, and Send sent the older message. #5006
+- Chat: A sent picture that is no longer available keeps its picture color instead of turning grey. #5010
+- Coding Workbench: A new task no longer starts in the previous task's worktree when its own is not ready. Keiko holds the start until you choose Retry or Use the previous one. #5015
+- Editor: A failed or blocked check stays in the status bar until you close it or start the next check. Before, it vanished after a few seconds. #5010
+- Editor: In the German interface, the check status in the status bar is now in German. #5010
+- Git: A large change is shown again when Git converts line endings. #5009
+- Git: A comparison that is not available says so. Before, it looked like an empty change. #5009
+- Git: You can scroll a long list of repositories back to its top. #5009
+- Git: Keiko leaves out a last sync time that lies more than a day in the future. #5009
+- Git: In the German interface, the merge strategies are now named in German. #5009
+- Git: A missing pull request, issue or file on GitHub is no longer reported as a repository your token cannot reach. #5006
+- MCP servers: A declined write action is shown as not performed, not as an unconfirmed result. #5006
+- Jira: Moving an issue to the status it already has is no longer reported as uncertain. #5006
+- Jira: A draft with an Epic and issues under it is no longer refused when the issue template names the parent field by its name. #5006
+- Jira: When an issue already exists from an earlier draft, the result card no longer shows an instruction meant for the model. #5006
+- Updates and installation: Uninstalling now also removes files Keiko had left behind, such as empty folders it created, and keeps your own files. #5016
+- Project checks: On Windows, `keiko verify` no longer waits up to half an hour when another program stands in place of Keiko's sandbox helper. After about a minute it stops and says what to do. #5006
+- Start and stop: Starting Keiko from a different spelling of a known folder keeps the time the project was last opened. #5016
+
+### Known limits
+
+- On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
+- On Windows, the first Workbench task after Keiko starts can take about 5 seconds longer to begin than in 1.9.1. This was measured for 1.10.0, on average about 23 instead of 19 seconds with five Workbenches starting at once, and not again since. #4931
+- In the Git window, pushing a branch and creating or changing a pull request work only while a task is running in your first Coding Workbench window, and only in the folder of that task. After the task has ended, push with your usual Git program. #4931
+- Jira: Keiko does not send a move to the status an issue already has, unless it sets fields, so a workflow step that only runs an automatic action on that status does not run. #5006
+- On Windows without a container runtime, `keiko verify` checks a private copy of the project: files a build writes are not kept. #4842
+- When you change the model for new Chats in another browser window, Settings shows it only after you open or reload Settings again. #4842
+
 ## 1.11.0
 
 ### Before you update
