@@ -173,7 +173,11 @@ describe("findAmbientLaunchProject among older rows", () => {
       mkdirSync(moved);
       const { rootRef } = inspectWorkspaceRootIdentity(folder);
       // Another spelling of the folder: without the manifest this row would be taken.
-      const rows = [{ path: `${folder}/.`, lastOpenedAt: 1 }];
+      // The stale root has its own row, which must not be returned either.
+      const rows = [
+        { path: `${folder}/.`, lastOpenedAt: 1 },
+        { path: moved, lastOpenedAt: 2 },
+      ];
       const index = {
         ...legacyIndex(rows),
         findWorkspaceManifestRecordByRoot: () => ({

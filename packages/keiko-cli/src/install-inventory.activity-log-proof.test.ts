@@ -244,20 +244,20 @@ describe("install inventory activity log proof", () => {
       ...times(3, "project-package" as const),
       ...times(4, "path-shim" as const),
       ...times(5, "portable-registration" as const),
-      ...times(6, "launcher-record" as const),
+      ...times(25, "launcher-record" as const),
     ];
     const statuses = [
-      ...times(1, "current" as const),
-      ...times(2, "stale" as const),
-      ...times(3, "unsupported" as const),
-      ...times(4, "ambiguous" as const),
-      ...times(11, "repair-required" as const),
+      ...times(6, "current" as const),
+      ...times(7, "stale" as const),
+      ...times(8, "unsupported" as const),
+      ...times(9, "ambiguous" as const),
+      ...times(10, "repair-required" as const),
     ];
     const entries = kinds.map((kind, index) => ({
       ...template,
       kind,
       status: statuses[index] ?? "current",
-      pathRole: index < 7 ? ("shadowed" as const) : undefined,
+      pathRole: index < 11 ? ("shadowed" as const) : undefined,
     }));
 
     expect(
@@ -266,19 +266,19 @@ describe("install inventory activity log proof", () => {
         "00000000-0000-4000-8000-000000000361",
       ).extra,
     ).toMatchObject({
-      entryCount: 21,
+      entryCount: 40,
       runningEntryCount: 1,
       projectBuildCount: 2,
       projectPackageCount: 3,
       pathShimCount: 4,
       portableRegistrationCount: 5,
-      launcherRecordCount: 6,
-      currentCount: 1,
-      staleCount: 2,
-      unsupportedCount: 3,
-      ambiguousCount: 4,
-      repairRequiredCount: 11,
-      shadowedCount: 7,
+      launcherRecordCount: 25,
+      currentCount: 6,
+      staleCount: 7,
+      unsupportedCount: 8,
+      ambiguousCount: 9,
+      repairRequiredCount: 10,
+      shadowedCount: 11,
     });
   });
 

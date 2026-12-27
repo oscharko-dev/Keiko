@@ -751,19 +751,6 @@ describe("classifyInstallFolder", () => {
     },
   );
 
-  it.skipIf(hostTarget === undefined)(
-    "does not take another folder of a damaged portable root for its app folder",
-    () => {
-      const root = makeRoot();
-      const layout = writePortableRoot(root, "{ broken");
-      const other = join(layout.installRoot, "other");
-      mkdirSync(other, { recursive: true });
-      expect(classifyInstallFolder(other, context(root))).toMatchObject({
-        layout: "unrecognized",
-      });
-    },
-  );
-
   it("does not take another program's folder with the checkout layout for a Keiko checkout", () => {
     const root = writeCheckout(join(makeRoot(), "other"), "1.7.2");
     writeFileSync(

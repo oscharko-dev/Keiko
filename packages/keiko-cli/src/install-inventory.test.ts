@@ -783,6 +783,16 @@ describe("portable registration", () => {
     });
   });
 
+  it("still checks the profile registration when KEIKO_STATE_DIR is empty", () => {
+    const home = makeRoot();
+    attestation.root = join(home, "Programs", "Keiko");
+    writeRegistration(join(home, ".keiko"), managedRecord(hostTarget));
+    const env = { PATH: "", KEIKO_STATE_DIR: "" };
+    expect(collect(context(makeRoot(), { home, env })).entries).toEqual([
+      expect.objectContaining({ kind: "portable-registration", location: attestation.root }),
+    ]);
+  });
+
   it("shows only a product version from the registration", () => {
     const cwd = makeRoot();
     attestation.root = join(cwd, "Keiko");
@@ -1291,15 +1301,5 @@ describe("hostile and unusual versions", () => {
     ]);
     expect(inventory.newestReleaseVersion).toBeUndefined();
     expect(inventory.entries.map((entry) => entry.status)).toEqual(["stale", "current"]);
-  });
-
-  it("still checks the profile registration when KEIKO_STATE_DIR is empty", () => {
-    const home = makeRoot();
-    attestation.root = join(home, "Programs", "Keiko");
-    writeRegistration(join(home, ".keiko"), managedRecord(hostTarget));
-    const env = { PATH: "", KEIKO_STATE_DIR: "" };
-    expect(collect(context(makeRoot(), { home, env })).entries).toEqual([
-      expect.objectContaining({ kind: "portable-registration", location: attestation.root }),
-    ]);
   });
 });

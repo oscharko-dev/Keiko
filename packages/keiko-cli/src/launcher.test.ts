@@ -772,17 +772,9 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     expect(c.err()).toContain(h.targetPath);
   });
 
-  // KEIKO-0795: `remove` used to throw mid-iteration on the first unreadable shortcut
-  // and abort every remaining entry. processRemoveEntry's catch now converts that into
-  // a "refused" outcome so the loop keeps processing.
-  //
-  // #2906 round 3 (comment 3865273720): `cmdRemove` returns `result.refused > 0 ? 1 : 0` —
-  // deterministic, not "may still exit 0 or 1". A single-entry fixture also cannot prove the
-  // loop CONTINUES past a refusal (a loop that aborts on the first refusal and a loop that
-  it.each(["status", "remove"] as const)(
+  it.skipIf(osPlatform() === "win32").each(["status", "remove"] as const)(
     "%s does not follow a recorded shortcut that became a link to the same content",
     (command) => {
-      if (osPlatform() === "win32") return;
       const h = makeHarness();
       expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
       const moved = join(h.approvedDir, "moved.desktop");
@@ -797,6 +789,13 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     },
   );
 
+  // KEIKO-0795: `remove` used to throw mid-iteration on the first unreadable shortcut
+  // and abort every remaining entry. processRemoveEntry's catch now converts that into
+  // a "refused" outcome so the loop keeps processing.
+  //
+  // #2906 round 3 (comment 3865273720): `cmdRemove` returns `result.refused > 0 ? 1 : 0` —
+  // deterministic, not "may still exit 0 or 1". A single-entry fixture also cannot prove the
+  // loop CONTINUES past a refusal (a loop that aborts on the first refusal and a loop that
   // keeps going both produce the exact same one refused-and-nothing-else outcome). Seed a
   // second, valid shortcut after the refused one so only a loop that truly continues removes it.
   it("KEIKO-0795 — remove reports 'refused' for an unreadable shortcut and keeps processing the rest", (ctx) => {

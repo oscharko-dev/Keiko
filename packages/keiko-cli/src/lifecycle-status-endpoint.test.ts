@@ -161,17 +161,21 @@ describe("the running Keiko's lifecycle address", () => {
       health: "answers",
       answer: (): Promise<Response> => Promise.resolve(healthResponse(LAUNCH_ID)),
       line: "Diagnostic evidence: unknown (the health answer did not come from the tracked Keiko).",
+      commandLine: undefined,
     },
     {
       health: "is unreachable",
       answer: (): Promise<Response> => Promise.reject(new Error("not listening")),
       line: "Diagnostic evidence: unknown (health check unavailable).",
+      // A tracked address is otherwise reported even while its health is unreachable.
+      commandLine: `Keiko app.js ui --port ${OWN_PORT} --host localhost ${UI_LAUNCH_ID_FLAG} ${LAUNCH_ID}`,
     },
   ])(
     "reports no address when the launch is replaced while its health $health",
-    async ({ answer, line }) => {
+    async ({ answer, line, commandLine }) => {
       let pidFile = "";
       const fixture = statusFixture({
+        ...(commandLine === undefined ? {} : { commandLine }),
         fetchImpl: () => {
           rmSync(pidFile);
           writeExclusivePidFile(pidFile, 12346, "cd".repeat(16), true);

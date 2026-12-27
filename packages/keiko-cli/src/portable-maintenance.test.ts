@@ -797,12 +797,6 @@ describe("portable native registration policy", () => {
   });
 });
 
-// PR #3355 review (IDX62 follow-up): readWindowsShortcutDefinition RE-THROWS a
-// WindowsSystemDirectoryError instead of masking a hostile/malformed SystemRoot as "absent"
-// (windows-shortcuts.ts). parseWindowsStartMenuRegistration sits one frame above that call, on
-// the real `keiko portable setup` installation-detection path (portable-install.ts's
-// windowsRegisteredLauncherTargets), behind a bare `catch { return undefined }` that used to
-// swallow the rethrow right back into the same silent "absent" signal it exists to avoid.
 describe("parseWindowsStartMenuRegistration read failures", () => {
   it("reports a shortcut it could not read, but not a missing one", () => {
     const failures: unknown[] = [];
@@ -813,10 +807,30 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
     expect(parseWindowsStartMenuRegistration(unreadable, {}, options)).toBeUndefined();
     const missing = join(tmpdir(), "keiko-no-such-folder", "Keiko.lnk");
     expect(parseWindowsStartMenuRegistration(missing, {}, options)).toBeUndefined();
+    // A path below a regular file (ENOTDIR) or through a link to itself (ELOOP) names nothing.
+    const root = mkdtempSync(join(tmpdir(), "keiko-shortcut-absent-"));
+    try {
+      writeFileSync(join(root, "file"), "");
+      const belowFile = join(root, "file", "Keiko.lnk");
+      expect(parseWindowsStartMenuRegistration(belowFile, {}, options)).toBeUndefined();
+      if (process.platform !== "win32") {
+        symlinkSync(join(root, "loop"), join(root, "loop"));
+        const looped = join(root, "loop", "Keiko.lnk");
+        expect(parseWindowsStartMenuRegistration(looped, {}, options)).toBeUndefined();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
     expect(failures).toEqual([expect.objectContaining({ code: "ENAMETOOLONG" })]);
   });
 });
 
+// PR #3355 review (IDX62 follow-up): readWindowsShortcutDefinition RE-THROWS a
+// WindowsSystemDirectoryError instead of masking a hostile/malformed SystemRoot as "absent"
+// (windows-shortcuts.ts). parseWindowsStartMenuRegistration sits one frame above that call, on
+// the real `keiko portable setup` installation-detection path (portable-install.ts's
+// windowsRegisteredLauncherTargets), behind a bare `catch { return undefined }` that used to
+// swallow the rethrow right back into the same silent "absent" signal it exists to avoid.
 describe("parseWindowsStartMenuRegistration propagates a trust-boundary refusal", () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
 
