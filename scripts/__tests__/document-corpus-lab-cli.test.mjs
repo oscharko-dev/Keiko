@@ -1,4 +1,5 @@
 // Document corpus lab (#4836): the command line, its result files and exit codes, without network.
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import {
 import {
   fileNameFor,
   MIN_ENTRIES,
+  parseCorpus,
   REQUIRED_PROPERTIES,
 } from "../testing/document-corpus-lab/corpus.mjs";
 import { buildDocx, buildTextPdf } from "../testing/document-corpus-lab/test-documents.mjs";
@@ -246,6 +248,35 @@ describe("document corpus lab: command line", () => {
     ).toContain("run download first");
   });
 
+  it("carries why the download refused a document into the run, for the same list only", async () => {
+    const dir = freshDir();
+    const { corpusPath, documents, bytesByDigest } = generatedList(dir);
+    // The source of the first document now serves other bytes of the pinned size.
+    const changed = Buffer.alloc(documents[0].sizeBytes, 120);
+    await commandDownload({
+      labDir: dir,
+      corpusPath,
+      fetchImpl: fetchFrom(documents, new Map([...bytesByDigest, [documents[0].sha256, changed]])),
+      log: () => undefined,
+    });
+    const corpus = parseCorpus(readFileSync(corpusPath, "utf8"));
+    expect([...readDownloadStatus(dir, corpus)]).toEqual([[documents[0].id, "checksum-mismatch"]]);
+    expect(readDownloadStatus(dir, { ...corpus, digest: "other" }).size).toBe(0);
+    const available = documents.slice(1);
+    expect(
+      await commandRun({
+        labDir: dir,
+        corpusPath,
+        runId: "refused",
+        productBuilt: () => true,
+        runOptions: { spawn: okSpawn(available) },
+        log: () => undefined,
+      }),
+    ).toBe(1);
+    const result = JSON.parse(readFileSync(join(dir, "runs", "refused", "result.json"), "utf8"));
+    expect(result.documents[0].observed.outcome).toBe("checksum-mismatch");
+  }, 120_000);
+
   // Five runs over 40 generated documents copy and remove many files: slow on a busy Windows disk.
   it("runs a downloaded list into a result and compares two runs", async () => {
     const dir = freshDir();
@@ -323,6 +354,13 @@ describe("document corpus lab: command line", () => {
     expect(refusal).toEqual([
       "FAIL compare: a run whose result does not count cannot confirm another",
     ]);
+    // One side that does not count is enough, on either side.
+    for (const files of [
+      [first, failedPath],
+      [failedPath, first],
+    ]) {
+      expect(commandCompare({ files, log: () => undefined })).toBe(2);
+    }
     const crashing = {
       ...options,
       runOptions: { spawn: () => Promise.reject(new RangeError("disk")) },
@@ -343,7 +381,6 @@ describe("document corpus lab: command line", () => {
       }),
     ).toBe(2);
     expect(downloadLines.at(-1)).toMatch(/^FAIL download: lab error /);
-    expect(readDownloadStatus(dir, { digest: "other" }).size).toBe(0);
   }, 240_000);
 
   it("finds the built product and reports a missing one", () => {

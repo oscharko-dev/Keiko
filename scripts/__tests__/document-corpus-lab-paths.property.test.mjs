@@ -159,6 +159,25 @@ async function indexSections(paths) {
   }
 }
 
+const sumOf = (events, kind, field) =>
+  events.filter((event) => event.kind === kind).reduce((sum, event) => sum + event[field], 0);
+
+// The chunks and vectors of a list as long as the generated one whose paths are all different, over
+// the same text: what the generated list must store too when no section is dropped.
+const controls = new Map();
+async function storedWithDistinctPaths(length) {
+  if (!controls.has(length)) {
+    const { events } = await indexSections(
+      Array.from({ length }, (_value, index) => [`Distinct ${String(index)}`]),
+    );
+    controls.set(length, {
+      chunks: sumOf(events, "document-chunked", "chunkCount"),
+      vectors: sumOf(events, "document-embedded", "vectorCount"),
+    });
+  }
+  return controls.get(length);
+}
+
 describe("document corpus lab: section paths", () => {
   afterAll(() => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
@@ -182,12 +201,14 @@ describe("document corpus lab: section paths", () => {
         expect(terminal?.result.status).toBe("succeeded");
         expect(running).toBeUndefined();
         // A succeeding job proves uniqueness only if the sections were stored and embedded.
-        const stored = (kind, field) =>
-          events
-            .filter((event) => event.kind === kind)
-            .reduce((sum, event) => sum + event[field], 0);
-        expect(stored("document-chunked", "chunkCount")).toBeGreaterThan(0);
-        expect(stored("document-embedded", "vectorCount")).toBeGreaterThan(0);
+        const stored = {
+          chunks: sumOf(events, "document-chunked", "chunkCount"),
+          vectors: sumOf(events, "document-embedded", "vectorCount"),
+        };
+        expect(stored.chunks).toBeGreaterThan(0);
+        expect(stored.vectors).toBeGreaterThan(0);
+        // A section dropped for its repeated path would leave fewer than distinct paths do.
+        expect(stored).toEqual(await storedWithDistinctPaths(paths.length));
       },
     });
     // The property is vacuous unless repeated paths were actually generated.

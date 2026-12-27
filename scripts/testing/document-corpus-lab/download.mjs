@@ -133,14 +133,16 @@ async function writeCapped(body, file, entry, stall) {
   return { written, digest: hash.digest("hex") };
 }
 
-function stallGuard(controller, stallMs) {
+const SYSTEM_TIMERS = { setTimeout, clearTimeout };
+
+function stallGuard(controller, stallMs, timers) {
   let timer;
   const touch = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(), stallMs);
+    timers.clearTimeout(timer);
+    timer = timers.setTimeout(() => controller.abort(), stallMs);
   };
   touch();
-  return { touch, stop: () => clearTimeout(timer) };
+  return { touch, stop: () => timers.clearTimeout(timer) };
 }
 
 function checkTransfer({ written, digest }, entry) {
@@ -161,9 +163,9 @@ async function streamIntoPart(response, partPath, entry, stall) {
   }
 }
 
-async function transfer(entry, partPath, { fetchImpl, stallMs }) {
+async function transfer(entry, partPath, { fetchImpl, stallMs, timers }) {
   const controller = new globalThis.AbortController();
-  const stall = stallGuard(controller, stallMs);
+  const stall = stallGuard(controller, stallMs, timers);
   try {
     const response = await fetchFollowing(entry.url, fetchImpl, controller.signal);
     if (response.status !== 200 || response.body === null) {
@@ -185,13 +187,13 @@ async function transfer(entry, partPath, { fetchImpl, stallMs }) {
 /** Downloads one entry into the cache; returns its closed status. */
 export async function downloadEntry(
   entry,
-  { cacheDir, fetchImpl = globalThis.fetch, stallMs = DEFAULT_STALL_MS },
+  { cacheDir, fetchImpl = globalThis.fetch, stallMs = DEFAULT_STALL_MS, timers = SYSTEM_TIMERS },
 ) {
   if (await isCachedAndVerified(cacheDir, entry)) return { id: entry.id, status: "cached" };
   rmSync(cachePathFor(cacheDir, entry), { force: true });
   const partPath = join(cacheDir, `${entry.sha256}.part-${randomUUID()}`);
   try {
-    await transfer(entry, partPath, { fetchImpl, stallMs });
+    await transfer(entry, partPath, { fetchImpl, stallMs, timers });
     renameSync(partPath, cachePathFor(cacheDir, entry));
     return { id: entry.id, status: "downloaded" };
   } catch (error) {

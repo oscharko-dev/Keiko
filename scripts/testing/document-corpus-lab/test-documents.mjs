@@ -8,8 +8,15 @@ function escapePdfText(text) {
   return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)");
 }
 
-/** A valid one-page PDF whose page shows the given lines in a standard font. */
-export function buildTextPdf(lines) {
+// The standard security handler with an owner and a user entry no password was ever computed for, so
+// the empty password a reader tries first does not open the file: it needs a password nobody has.
+const PASSWORD_PROTECTION = `<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O <${"5a".repeat(32)}> /U <${"a5".repeat(32)}> >>`;
+
+/**
+ * A valid one-page PDF whose page shows the given lines in a standard font; with
+ * `passwordProtected` it declares an encryption the empty password does not open.
+ */
+export function buildTextPdf(lines, { passwordProtected = false } = {}) {
   const content = [
     "BT /F1 12 Tf 72 720 Td 14 TL",
     ...lines.map((line) => `(${escapePdfText(line)}) Tj T*`),
@@ -21,7 +28,12 @@ export function buildTextPdf(lines) {
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
     `<< /Length ${String(Buffer.byteLength(content, "latin1"))} >>\nstream\n${content}\nendstream`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...(passwordProtected ? [PASSWORD_PROTECTION] : []),
   ];
+  const id = "3c".repeat(16);
+  const encrypt = passwordProtected
+    ? ` /Encrypt ${String(objects.length)} 0 R /ID [<${id}> <${id}>]`
+    : "";
   let body = "%PDF-1.4\n";
   const offsets = [];
   objects.forEach((object, index) => {
@@ -33,7 +45,7 @@ export function buildTextPdf(lines) {
     .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
     .join("");
   body += `xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n${entries}`;
-  body += `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xrefOffset)}\n%%EOF\n`;
+  body += `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R${encrypt} >>\nstartxref\n${String(xrefOffset)}\n%%EOF\n`;
   return Buffer.from(body, "latin1");
 }
 

@@ -119,6 +119,15 @@ function generatedCorpus(cacheDir) {
       outcome: "undecided",
     }),
   );
+  documents.push(
+    cacheEntry(
+      cacheDir,
+      "pdf-protected",
+      "pdf",
+      buildTextPdf(proseLines("locked"), { passwordProtected: true }),
+      { outcome: "failed", cause: "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT" },
+    ),
+  );
   return { digest: "g".repeat(64), documents };
 }
 
@@ -154,6 +163,10 @@ describe("document corpus lab: run on generated documents", () => {
     expect(observed["pdf-0"]).toMatchObject({ outcome: "indexed", jobStatus: "succeeded" });
     expect(observed["pdf-0"].vectors).toBeGreaterThan(0);
     expect(observed["pdf-5"]).toMatchObject({ outcome: "failed", cause: NEGATIVE_CONTROL_CAUSE });
+    expect(observed["pdf-protected"]).toMatchObject({
+      outcome: "failed",
+      cause: "DISCOVERY_FAILED:ENCRYPTED_DOCUMENT",
+    });
     expect(observed["word-0"].outcome).toBe("indexed");
     expect([...run.records.values()].every((rec) => rec.problems.length === 0)).toBe(true);
     expect(run.allDocuments.differsFromSingle).toEqual([]);
@@ -166,7 +179,7 @@ describe("document corpus lab: run on generated documents", () => {
     });
     expect(run.negativeControl.ok).toBe(true);
     const result = buildResult({ corpus, run, setup: { summary: "test" }, runId: "t" });
-    expect(result.summary).toEqual({ "as-expected": 7, finding: 0, undecided: 1 });
+    expect(result.summary).toEqual({ "as-expected": 8, finding: 0, undecided: 1 });
     expect(result.exitCode).toBe(0);
     expect(JSON.stringify(result)).not.toContain("ferry leaves");
     expect(existsSync(join(root, "run", "jobs", "single-pdf-0", "store"))).toBe(false);
@@ -257,6 +270,17 @@ describe("document corpus lab: measured job process", () => {
         peakRssBytes: 1,
         memoryMarker: true,
         result: undefined,
+        memoryLimitBytes: 10,
+      }),
+    ).toBe("memory-limit");
+    // A clean exit whose peak passed the limit, before the watchdog could stop it, counts too.
+    expect(
+      classifyExit({
+        hung: false,
+        code: 0,
+        peakRssBytes: 99,
+        memoryMarker: false,
+        result: {},
         memoryLimitBytes: 10,
       }),
     ).toBe("memory-limit");
@@ -871,11 +895,12 @@ function indexedSingle(entries, extra = {}) {
 }
 
 // The resumed run of a stub, or none when the store did not reopen.
-function resumedStub(resumed, resumedStatus) {
+function resumedStub({ resumed, resumedStatus, resumedCounts, resumeUnreported }) {
   if (resumed === null) return { resumed: null, counts: null };
   return {
     resumed: { job: { status: resumedStatus }, notRunning: true, escaped: null },
-    counts: { chunkCount: 1, vectorCount: 1, documentCount: 1 },
+    resumeUnreported,
+    counts: { chunkCount: 1, vectorCount: 1, documentCount: 1, ...resumedCounts },
   };
 }
 
@@ -888,15 +913,17 @@ const CANCEL_STUB_DEFAULTS = {
   embeddingAfterAbort: 0,
   cancelledNotRunning: true,
   resumedStatus: "succeeded",
+  resumedCounts: {},
+  resumeUnreported: [],
   documents: {},
 };
 
 function cancelResumeStub(options) {
-  const { settled, resumed, status, escaped, errors, abortSent, startedAfterAbort } = {
+  const { settled, status, escaped, errors, abortSent, startedAfterAbort } = {
     ...CANCEL_STUB_DEFAULTS,
     ...options,
   };
-  const { embeddingAfterAbort, cancelledNotRunning, resumedStatus, documents } = {
+  const { embeddingAfterAbort, cancelledNotRunning, documents } = {
     ...CANCEL_STUB_DEFAULTS,
     ...options,
   };
@@ -915,7 +942,7 @@ function cancelResumeStub(options) {
         settledSeen,
         embeddingAfterAbort,
       },
-      ...resumedStub(resumed, resumedStatus),
+      ...resumedStub({ ...CANCEL_STUB_DEFAULTS, ...options }),
       documents,
       afterJobErrors: errors,
     });
@@ -1850,5 +1877,187 @@ describe("document corpus lab: who a throw belongs to", () => {
     const run = await runOnce(fakeProduct(events), {}, { ...options, cancelAfter: 1 });
     expect(run.abortSent).toBe(true);
     expect(run.startedAfterAbort).toBe(2);
+  });
+});
+
+describe("document corpus lab: a difference is measured, not assumed", () => {
+  it("names the document whose outcome differs inside the all-documents job", async () => {
+    const fixture = twoEntryCache("all-differs");
+    const single = indexedSingle(fixture.entries);
+    const all = indexedSingle(fixture.entries, {
+      documents: {
+        ...indexedDocuments(fixture.entries),
+        [fileNameFor(fixture.docx)]: { outcome: "empty", chunks: 0 },
+      },
+    });
+    const run = await runCorpus(
+      { documents: fixture.entries },
+      {
+        cacheDir: fixture.cacheDir,
+        runDir: join(fixture.cacheDir, "run"),
+        log: () => undefined,
+        spawn: stubSpawn({ single, all, "cancel-resume": cancelResumeStub({ settled: 1 }) }),
+      },
+    );
+    expect(run.allDocuments.differsFromSingle).toEqual([fixture.docx.id]);
+  });
+
+  it("reports a resumed state with other counts, another status or a document left out", async () => {
+    const fixture = twoEntryCache("resume-differs");
+    const documents = indexedDocuments(fixture.entries);
+    const resume = async (extra) =>
+      (await runStubbed(fixture, cancelResumeStub({ settled: 1, documents, ...extra })))
+        .cancelResume;
+    expect(await resume({})).toMatchObject({
+      midway: true,
+      statusEqual: true,
+      countsEqual: true,
+      differsFromUninterrupted: [],
+      problems: [],
+    });
+    for (const key of ["documentCount", "chunkCount", "vectorCount"]) {
+      expect(await resume({ resumedCounts: { [key]: 2 } }), key).toMatchObject({
+        statusEqual: true,
+        countsEqual: false,
+      });
+    }
+    expect(await resume({ resumedStatus: "failed" })).toMatchObject({
+      statusEqual: false,
+      countsEqual: true,
+    });
+    // A document the resumed run never reported keeps the cancelled run's outcome in the merge, so
+    // only its silence shows that it was passed over.
+    const silent = await resume({ resumeUnreported: [fileNameFor(fixture.pdf)] });
+    expect(silent.differsFromUninterrupted).toEqual([]);
+    expect(silent.problems).toEqual(["resume-document-not-reported:1"]);
+  });
+
+  it("keeps each job's documents and store only when asked", async () => {
+    const fixture = twoEntryCache("keep-stores");
+    const run = async (name, keepStores) => {
+      const runDir = join(fixture.cacheDir, name);
+      const single = indexedSingle(fixture.entries);
+      await runCorpus(
+        { documents: fixture.entries },
+        {
+          cacheDir: fixture.cacheDir,
+          runDir,
+          keepStores,
+          log: () => undefined,
+          spawn: stubSpawn({
+            single,
+            all: single,
+            "cancel-resume": cancelResumeStub({ settled: 1 }),
+          }),
+        },
+      );
+      return existsSync(join(runDir, "jobs", `single-${fixture.pdf.id}`, "docs"));
+    };
+    expect(await run("kept", true)).toBe(true);
+    expect(await run("removed", false)).toBe(false);
+  });
+});
+
+describe("document corpus lab: the real job process", () => {
+  const dir = freshDir("real-child");
+  const jobChild = new URL("../testing/document-corpus-lab/job-child.mjs", import.meta.url).href;
+
+  // The real entry of a job over a small product whose `runIndexingJob` is the given source.
+  function realChild(name, runIndexingJob) {
+    return childScript(
+      dir,
+      name,
+      `import { runJobProcess } from ${JSON.stringify(jobChild)};
+const store = { close: () => undefined };
+const nothing = () => undefined;
+const lk = {
+  nullOcrAdapter: { ocrPage: nothing },
+  discoverExtractionCapabilities: async () => ({ ocr: "unavailable" }),
+  openKnowledgeStore: () => store,
+  createCapsule: nothing,
+  addSourceToCapsule: nothing,
+  createDefaultParserRegistry: nothing,
+  createProgressivePdfExtractor: nothing,
+  findResumableJob: nothing,
+  getCapsule: nothing,
+  buildKnowledgePodSummary: () => ({ counts: { documentCount: 1, chunkCount: 1, vectorCount: 1 } }),
+  runIndexingJob: ${runIndexingJob},
+};
+await runJobProcess(process.argv[2], async () => ({
+  lk,
+  testing: { scriptedAdapter: () => ({ request: nothing }) },
+  largeDocument: {},
+  policy: { standardPodModelUsePolicy: nothing },
+  workspace: {},
+}));
+`,
+    );
+  }
+
+  function jobSpec(name) {
+    const docsDir = join(dir, name, "docs");
+    mkdirSync(docsDir, { recursive: true });
+    return { mode: "single", docsDir, storeDir: join(dir, name, "store") };
+  }
+
+  it("has the network shut before any product code runs", async () => {
+    // A data address needs no network, so an open fetch would answer it.
+    const childPath = realChild(
+      "fetching",
+      'async function* () { await fetch("data:text/plain,open"); yield { kind: "job-started" }; }',
+    );
+    const job = await spawnJob(jobSpec("fetching"), { jobDir: join(dir, "j-fetching"), childPath });
+    expect(job.status).toBe("completed");
+    expect(job.result.escaped).toBe("Error");
+    expect(job.result.malformedEvents).toEqual([]);
+  }, 120_000);
+
+  it("ends a product that waits forever as a hang, not as Node's own exit", async () => {
+    const childPath = realChild(
+      "waiting",
+      "() => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) })",
+    );
+    // The first wait covers the start of the process; once it said it calls the product, a job that
+    // is kept alive falls silent, while one that is not has already ended by itself.
+    let waits = 0;
+    const timers = {
+      clearTimeout: globalThis.clearTimeout,
+      setTimeout: (expire) => {
+        waits += 1;
+        return globalThis.setTimeout(expire, waits === 1 ? 100_000 : 2000);
+      },
+    };
+    const job = await spawnJob(jobSpec("waiting"), {
+      jobDir: join(dir, "j-waiting"),
+      childPath,
+      timers,
+    });
+    expect(job.status).toBe("hang");
+  }, 120_000);
+
+  it("starts a job with the allowlisted environment only", async () => {
+    const seen = [];
+    vi.stubEnv("KEIKO_LOCAL_KNOWLEDGE_TOKENIZER", "leaks");
+    try {
+      const forkImpl = (_path, _args, options) => {
+        seen.push(options);
+        const child = new EventEmitter();
+        child.kill = () => undefined;
+        globalThis.queueMicrotask(() => child.emit("error", new Error("not started")));
+        return child;
+      };
+      const jobDir = join(dir, "j-environment");
+      const job = await spawnJob(jobSpec("environment"), { jobDir, forkImpl });
+      expect(job.status).toBe("bench-error");
+      expect(seen).toHaveLength(1);
+      expect(seen[0].windowsHide).toBe(true);
+      expect(seen[0].env).toEqual(
+        childEnvironment(join(jobDir, "peak-rss.txt"), 2 * 1024 * 1024 * 1024),
+      );
+      expect(seen[0].env).not.toHaveProperty("KEIKO_LOCAL_KNOWLEDGE_TOKENIZER");
+      expect(seen[0].env.KEIKO_OS_KEYCHAIN).toBe("off");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

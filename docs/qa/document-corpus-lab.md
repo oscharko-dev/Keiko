@@ -140,12 +140,12 @@ The expected outcome of every entry is fixed in the list **before the first run*
 document's property, never copied from an observed result. Where the right outcome is really open,
 the entry says `undecided`; it is reported and never counted as green.
 
-| Expected              | Meaning                                                                                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `indexed`             | The document is extracted and chunked, and has vectors.                                                                                                             |
-| `skipped-unsupported` | The product reports the document as unsupported (for example a PDF without any text layer while OCR is off).                                                        |
+| Expected              | Meaning                                                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `indexed`             | The document is extracted and chunked, and has vectors.                                                                                                                  |
+| `skipped-unsupported` | The product reports the document as unsupported (for example a PDF without any text layer while OCR is off).                                                             |
 | `failed` + cause      | The document fails, with this closed cause code from the product's event stream, for example `DISCOVERY_FAILED:ENCRYPTED_DOCUMENT` for a PDF that needs a user password. |
-| `undecided`           | The right outcome is open; reported, not counted as green.                                                                                                          |
+| `undecided`           | The right outcome is open; reported, not counted as green.                                                                                                               |
 
 Observed outcomes may also be `empty` (processed without any chunk), `not-embedded` (chunks but no
 vector and no failure), `missing` (no outcome for the document at all), `hang`, `crash`,

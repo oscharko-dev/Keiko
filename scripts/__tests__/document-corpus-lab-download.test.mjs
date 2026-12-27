@@ -228,6 +228,44 @@ describe("document corpus lab: download", () => {
     ).toBe("not-available");
   });
 
+  it("keeps a slow transfer that never stalls", async () => {
+    // A hand-driven clock: every byte comes after 60 of the 100 ms limit, so the whole transfer takes
+    // far longer than the limit while no single wait does.
+    let clock = 0;
+    let pending;
+    const timers = {
+      clearTimeout: () => {
+        pending = undefined;
+      },
+      setTimeout: (expire, ms) => {
+        pending = { expire, at: clock + ms };
+        return pending;
+      },
+    };
+    let sent = 0;
+    const steady = async (_url, init) =>
+      new globalThis.Response(
+        new globalThis.ReadableStream(
+          {
+            pull(controller) {
+              if (sent === BYTES.length) return controller.close();
+              clock += 60;
+              if (pending !== undefined && pending.at <= clock) pending.expire();
+              if (init.signal.aborted) return controller.error(new Error("aborted"));
+              controller.enqueue(new Uint8Array(BYTES.subarray(sent, sent + 1)));
+              sent += 1;
+              return undefined;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        { status: 200 },
+      );
+    const options = { cacheDir: cacheDir(), fetchImpl: steady, stallMs: 100, timers };
+    expect((await downloadEntry(entry(), options)).status).toBe("downloaded");
+    expect(clock).toBeGreaterThan(1000);
+  });
+
   it("skips an already verified file and replaces a damaged cached copy", async () => {
     const dir = cacheDir();
     writeFileSync(cachePathFor(dir, entry()), BYTES);

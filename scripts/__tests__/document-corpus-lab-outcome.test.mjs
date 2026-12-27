@@ -492,7 +492,8 @@ const PRODUCT_SRC = join(
 );
 
 function unionMembers(file, typeName) {
-  const text = readFileSync(join(PRODUCT_SRC, file), "utf8");
+  // Without comments: one inside the union may hold the semicolon that would end it early.
+  const text = readFileSync(join(PRODUCT_SRC, file), "utf8").replaceAll(/\/\/.*$/gmu, "");
   const start = text.indexOf(`export type ${typeName} =`);
   const body = text.slice(start, text.indexOf(";", start));
   return [...body.matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]);
