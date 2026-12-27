@@ -95,7 +95,7 @@ describe("document corpus lab: download", () => {
     await expect(downloadEntry(entry(), { cacheDir: missing, fetchImpl })).rejects.toThrow();
   });
 
-  it("stores every byte although the system writes fewer than asked at once", async () => {
+  it("never stores a chunk through a write that may stop short", async () => {
     const dir = cacheDir();
     const probe = await open(join(dir, "probe"), "w");
     const handle = Object.getPrototypeOf(probe);
