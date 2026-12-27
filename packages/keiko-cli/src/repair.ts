@@ -567,10 +567,8 @@ function checkRuntimeStateArtifacts(
   tightenNodes(scan.files, RUNTIME_STATE_FILE_MODE, dryRun, findings, unreadable);
   tightenNodes(keptDatabaseKeys(scan), RUNTIME_STATE_FILE_MODE, dryRun, findings, unreadable);
 
-  const results: CheckResult[] = [];
-  for (const category of new Set(findings.map((f) => f.category))) {
-    results.push(summarizeLooseCategory(category, findings, dryRun));
-  }
+  const categories = [...new Set(findings.map((f) => f.category))];
+  const results = categories.map((category) => summarizeLooseCategory(category, findings, dryRun));
   collectRuntimeStateFindings(unreadable, refusedOwned, results);
   if (results.length === 0) {
     results.push(
