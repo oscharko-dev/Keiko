@@ -1294,18 +1294,27 @@ function unfinishedReads(sinkDeps: SinkDeps, reading: string): number {
   return noted === reading ? Number(count) : 0;
 }
 
+// One transaction: a note that cannot be written leaves the earlier count in place.
 function noteReadStart(sinkDeps: SinkDeps, reading: string, starts: number): void {
-  clearReadNote(sinkDeps);
-  persistStandaloneDiagnostic(
-    sinkDeps,
-    parserDiagnostic(
-      READ_STARTED_CODE,
-      `${reading} ${String(starts)}`,
-      sinkDeps.documentId,
-      "info",
-    ),
-    "read-start",
-  );
+  const { db } = sinkDeps.store._internal;
+  db.exec("BEGIN");
+  try {
+    clearReadNote(sinkDeps);
+    persistStandaloneDiagnostic(
+      sinkDeps,
+      parserDiagnostic(
+        READ_STARTED_CODE,
+        `${reading} ${String(starts)}`,
+        sinkDeps.documentId,
+        "info",
+      ),
+      "read-start",
+    );
+    db.exec("COMMIT");
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw cause;
+  }
 }
 
 interface CountedRead {

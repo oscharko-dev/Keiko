@@ -322,6 +322,11 @@ describe("extractDocument — progressive large-document path", () => {
       await expect(readPdfInWindows(crashing, failing, controller.signal)).rejects.toThrow(
         "disk full",
       );
+      // The two starts counted so far survive the write that failed.
+      store._internal.db.exec("DROP TRIGGER full");
+      await readUntilProcessEnds(crashing);
+      await readUntilProcessEnds(crashing);
+      expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
     });
 
     it("counts a new document that ends the process before its first window", async () => {
