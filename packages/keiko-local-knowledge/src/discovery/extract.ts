@@ -38,6 +38,7 @@ import {
   largeDocumentPolicyFingerprint,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import { isSafeScopePath } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-paths";
+import { DOCUMENT_STATUSES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
 import type { WorkspaceFs, WorkspaceStat } from "@oscharko-dev/keiko-workspace";
 import {
   isDenied,
@@ -95,7 +96,14 @@ import {
   insertParsedUnitRow,
   insertSectionRows,
   readExistingDocumentRow,
+  updateDocumentStatusRow,
 } from "./persist.js";
+import {
+  decideRecognitionReading,
+  hasRetainedText,
+  readablePagesInStore,
+  REFUSED_READING_SUFFIX,
+} from "./recognition-reading.js";
 import { decodeUtf8 } from "../parsers/_internal.js";
 import {
   documentIdFor,
@@ -105,6 +113,13 @@ import {
   type ExtractionOutcome,
   type ExtractionResult,
 } from "./types.js";
+import {
+  hasRecognisableExtension,
+  isOcrCandidate,
+  recognitionRefusal,
+  refusalDiagnostic,
+  type RecognitionRefusal,
+} from "../parsers/ocr/ocr-pipeline-parser.js";
 
 export interface ExtractDocumentParams {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -285,28 +300,15 @@ function shouldPersistFailureRow(
   optionPersist: boolean,
 ): boolean {
   if (!optionPersist) return false;
+  if (error.code === "INTERNAL_ERROR") {
+    return !hasRetainedText(deps.store._internal.db, params.capsuleId, documentId);
+  }
   const isTransient = error.code === "READ_FAILED" || error.code === "STAT_FAILED";
   if (!isTransient) return true;
   const db = deps.store._internal.db;
   const existing = readExistingDocumentRow(db, params.capsuleId, documentId);
   if (existing === undefined) return true;
   return existing.status === "failed" && !hasRetainedText(db, params.capsuleId, documentId);
-}
-
-// Text or passages: a large document keeps its text in bounded windows, never in document_texts.
-const RETAINED_CONTENT_SQL = [
-  "SELECT 1 AS present FROM document_texts WHERE capsule_id = :c AND document_id = :d",
-  "UNION ALL SELECT 1 FROM chunks WHERE capsule_id = :c AND document_id = :d",
-  "LIMIT 1",
-].join(" ");
-
-function hasRetainedText(
-  db: ExtractDocumentDeps["store"]["_internal"]["db"],
-  capsuleId: KnowledgeCapsuleId,
-  documentId: DocumentId,
-): boolean {
-  const row = db.prepare(RETAINED_CONTENT_SQL).get({ c: capsuleId, d: documentId });
-  return row !== undefined;
 }
 
 const DEFAULT_BUILD_FAILURE_RESULT_OPTIONS = Object.freeze({ persist: true });
@@ -424,7 +426,11 @@ function standardExtractionCoverage(
   status: DocumentRecord["status"],
   parserResult: InternalParserResult,
 ): CoverageQuality {
-  if (parserResult.diagnostics.some((diagnostic) => diagnostic.code === "UNIT_LIMIT_REACHED")) {
+  if (
+    status === "extracted" &&
+    (recognitionRefusal(parserResult.diagnostics) !== undefined ||
+      parserResult.diagnostics.some((diagnostic) => diagnostic.code === "UNIT_LIMIT_REACHED"))
+  ) {
     return "partial";
   }
   if (status === "extracted") return "complete";
@@ -846,13 +852,85 @@ function currentParserVersion(deps: ExtractDocumentDeps, parserId: string): stri
   return extractors.find((extractor) => extractor.strategyId === parserId)?.parserVersion;
 }
 
+type StoredReading = NonNullable<ReturnType<typeof readExistingDocumentRow>>;
+
+function legacyOcrRefusal(
+  deps: ExtractDocumentDeps,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  existing: StoredReading,
+): boolean {
+  if (existing.parser_version !== "2") return false;
+  if (existing.parser_id === "ocr-pipeline") {
+    return hasStoredDiagnostic(deps, capsuleId, documentId, "ocr adapter returned ok:false%");
+  }
+  return (
+    existing.parser_id === "progressive-pdf" &&
+    (hasStoredDiagnostic(deps, capsuleId, documentId, "%no OCR capability is configured%") ||
+      hasStoredDiagnostic(
+        deps,
+        capsuleId,
+        documentId,
+        "OCR returned no text for a no-text-layer page%",
+      ))
+  );
+}
+
+// Version 2 (1.11.0 and before) recorded a refusal as a file without text. Its rows with text and no
+// refused page are still current; version 3 changed nothing else.
+function sameReadingAsCurrent(
+  deps: ExtractDocumentDeps,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  existing: StoredReading,
+): boolean {
+  return (
+    (existing.parser_id === "ocr-pipeline" || existing.parser_id === "progressive-pdf") &&
+    existing.parser_version === "2" &&
+    existing.status !== "unsupported" &&
+    existing.status !== "extracted-image" &&
+    !legacyOcrRefusal(deps, capsuleId, documentId, existing)
+  );
+}
+
+// A repair of 1.11.0 ran without any recognition and stored scans and pictures as unsupported under
+// another parser. They are read once recognition is wired again.
+function neverRecognised(
+  deps: ExtractDocumentDeps,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  existing: StoredReading,
+  matchesOcr = hasRecognisableExtension(extensionOf(existing.document_path)),
+): string | undefined {
+  if (existing.status !== "unsupported" || !matchesOcr) return undefined;
+  const scanWithoutEngine =
+    existing.parser_id === "pdf" &&
+    (hasStoredDiagnostic(deps, capsuleId, documentId, "%OCR is not configured") ||
+      hasStoredDiagnostic(
+        deps,
+        capsuleId,
+        documentId,
+        "text recognition failed (ocr-not-configured)",
+      ));
+  if (existing.parser_id !== "unsupported" && !scanWithoutEngine) return undefined;
+  return currentParserVersion(deps, "ocr-pipeline");
+}
+
 /** The version that replaces the stored one; undefined while the stored text is current. */
 function supersededParserVersion(
   deps: ExtractDocumentDeps,
-  existing: { readonly parser_id: string; readonly parser_version: string },
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  existing: StoredReading,
+  matchesOcr?: boolean,
 ): string | undefined {
+  const unrecognised = neverRecognised(deps, capsuleId, documentId, existing, matchesOcr);
+  if (unrecognised !== undefined) return unrecognised;
   const current = currentParserVersion(deps, existing.parser_id);
-  return current === undefined || current === existing.parser_version ? undefined : current;
+  if (current === undefined || current === existing.parser_version) return undefined;
+  return current === "3" && sameReadingAsCurrent(deps, capsuleId, documentId, existing)
+    ? undefined
+    : current;
 }
 
 /** The change a run is about to apply to this document, read before it replaces the row. */
@@ -863,8 +941,12 @@ function pendingParserChange(
 ): ParserDiagnostic | undefined {
   const existing = readExistingDocumentRow(deps.store._internal.db, params.capsuleId, documentId);
   if (existing === undefined) return undefined;
-  const replacement = supersededParserVersion(deps, existing);
-  if (replacement === undefined) return undefined;
+  const replacement = supersededParserVersion(deps, params.capsuleId, documentId, existing);
+  // A file read again because recognition never ran has no changed parser to report.
+  if (replacement === undefined || existing.parser_version.endsWith(REFUSED_READING_SUFFIX)) {
+    return undefined;
+  }
+  if (neverRecognised(deps, params.capsuleId, documentId, existing) !== undefined) return undefined;
   return {
     severity: "info",
     code: "PARSER_VERSION_CHANGED",
@@ -896,11 +978,22 @@ function readUnchangedFastPath(
   params: ExtractDocumentParams,
   documentId: DocumentId,
   contentHash: string,
+  input?: ParserSelectionInput,
 ): ExtractionResult | undefined {
   const existing = readExistingDocumentRow(deps.store._internal.db, params.capsuleId, documentId);
   if (existing === undefined) return undefined;
   if (existing.content_hash !== contentHash) return undefined;
-  if (supersededParserVersion(deps, existing) !== undefined) return undefined;
+  if (
+    existing.parser_version.endsWith(REFUSED_READING_SUFFIX) ||
+    supersededParserVersion(
+      deps,
+      params.capsuleId,
+      documentId,
+      existing,
+      input === undefined ? undefined : isOcrCandidate(input),
+    ) !== undefined
+  )
+    return undefined;
   // Skip only terminal-good states. A `pending` row is an interrupted progressive extraction
   // (Issue #1286) and `failed` should be retried; both must re-extract rather than be skipped.
   if (
@@ -909,7 +1002,25 @@ function readUnchangedFastPath(
     existing.status !== "unsupported"
   )
     return undefined;
-  const document: DocumentRecord = {
+  return {
+    capsuleId: params.capsuleId,
+    sourceId: params.source.id,
+    relativePath: params.file.relativePath,
+    outcome: {
+      kind: "skipped",
+      document: storedReadingRecord(params, documentId, existing),
+      reason: "unchanged",
+    },
+    diagnostics: [],
+  };
+}
+
+function storedReadingRecord(
+  params: ExtractDocumentParams,
+  documentId: DocumentId,
+  existing: StoredReading,
+): DocumentRecord {
+  return {
     id: documentId,
     capsuleId: params.capsuleId,
     sourceId: params.source.id,
@@ -922,15 +1033,8 @@ function readUnchangedFastPath(
       parserVersion: existing.parser_version,
     },
     lastExtractedAt: existing.last_extracted_at,
-    status: existing.status,
+    status: DOCUMENT_STATUSES.find((status) => status === existing.status) ?? "failed",
     safeDisplayName: existing.safe_display_name,
-  };
-  return {
-    capsuleId: params.capsuleId,
-    sourceId: params.source.id,
-    relativePath: params.file.relativePath,
-    outcome: { kind: "skipped", document, reason: "unchanged" },
-    diagnostics: [],
   };
 }
 
@@ -1133,13 +1237,6 @@ function selectionInput(
   };
 }
 
-function isUnsupportedResult(result: ParserResult): boolean {
-  return (
-    result.parser.parserId === "unsupported" ||
-    (result.units.length > 0 && result.units.every((unit) => unit.kind === "unsupported-media"))
-  );
-}
-
 const FAILED_PARSER_DIAGNOSTIC_CODES: ReadonlySet<string> = new Set([
   "OVERSIZED_FILE",
   "PARSER_TIMEOUT",
@@ -1152,6 +1249,16 @@ function firstParserFailureDiagnostic(result: ParserResult): ParserDiagnostic | 
   return result.diagnostics.find(
     (diagnostic) =>
       diagnostic.severity === "error" || FAILED_PARSER_DIAGNOSTIC_CODES.has(diagnostic.code),
+  );
+}
+
+// A parser that reports a failure did not read the file. That is not the same as a file without
+// readable content, even when it has no unit to show.
+function isUnsupportedResult(result: ParserResult): boolean {
+  if (firstParserFailureDiagnostic(result) !== undefined) return false;
+  return (
+    result.parser.parserId === "unsupported" ||
+    (result.units.length > 0 && result.units.every((unit) => unit.kind === "unsupported-media"))
   );
 }
 
@@ -1178,7 +1285,9 @@ function discoveryErrorCodeForParserDiagnostic(diagnostic: ParserDiagnostic): Di
   if (diagnostic.code === "OVERSIZED_FILE") return "OVERSIZED_FILE";
   if (diagnostic.code === "PARSER_CANCELLED") return "CANCELLED";
   if (diagnostic.code === "MALFORMED_INPUT") return "MALFORMED_INPUT";
-  if (diagnostic.code === "PARSER_TIMEOUT") return "PARSER_TIMEOUT";
+  if (diagnostic.code === "PARSER_TIMEOUT" || recognitionRefusal([diagnostic]) === "timeout") {
+    return "PARSER_TIMEOUT";
+  }
   return isEncryptedDiagnostic(diagnostic) ? "ENCRYPTED_DOCUMENT" : "PARSER_FAILED";
 }
 
@@ -1266,15 +1375,7 @@ function pdfNeedsOcrResult(
   return {
     ...result,
     units: [{ kind: "unsupported-media", documentId, reason: "pdf-ocr-not-configured" }],
-    diagnostics: [
-      ...result.diagnostics,
-      {
-        severity: "info",
-        code: "UNSUPPORTED_FORMAT",
-        message: "pdf has no extractable text layer and OCR is not configured",
-        documentId,
-      },
-    ],
+    diagnostics: [...result.diagnostics, refusalDiagnostic("ocr-not-configured", documentId)],
   };
 }
 
@@ -1370,6 +1471,7 @@ async function runOcrForImageOnlyPdf(
   let cursor = 0;
   let parser = pdfResult.parser;
   for (const page of pdfResult.pages) {
+    if (options.signal?.aborted === true) break;
     const input: ParserSelectionInput = {
       documentId,
       bytes,
@@ -1404,6 +1506,282 @@ async function runOcrForImageOnlyPdf(
   };
 }
 
+function hasStoredDiagnostic(
+  deps: ExtractDocumentDeps,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  messagePattern: string,
+): boolean {
+  return (
+    deps.store._internal.db
+      .prepare(
+        "SELECT 1 FROM parser_diagnostics WHERE capsule_id = :c AND document_id = :d AND message LIKE :m",
+      )
+      .get({ c: capsuleId, d: documentId, m: messagePattern }) !== undefined
+  );
+}
+
+// Why recognition did not read this file, or nothing when it ran or had no part in it.
+function refusedRecognition(
+  deps: ExtractDocumentDeps,
+  input: ParserSelectionInput,
+  result: InternalParserResult,
+): RecognitionRefusal | undefined {
+  const reported = recognitionRefusal(result.diagnostics);
+  if (reported !== undefined) return reported;
+  // A file the parser failed on, a protected one above all, keeps its own judgement.
+  if (findOcrParser(deps.parserRegistry) !== undefined || !isUnsupportedResult(result)) {
+    return undefined;
+  }
+  return isOcrCandidate(input) ? "ocr-not-configured" : undefined;
+}
+
+function existingReadablePages(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  documentId: DocumentId,
+):
+  | { readonly row: StoredReading; readonly pages: ReadonlySet<number>; readonly partial: boolean }
+  | undefined {
+  const existing = readExistingDocumentRow(deps.store._internal.db, params.capsuleId, documentId);
+  if (
+    existing === undefined ||
+    !hasRetainedText(deps.store._internal.db, params.capsuleId, documentId)
+  )
+    return undefined;
+  return {
+    row: existing,
+    pages: readablePagesInStore(deps.store._internal.db, params.capsuleId, documentId),
+    partial:
+      existing.parser_version.endsWith(REFUSED_READING_SUFFIX) ||
+      legacyOcrRefusal(deps, params.capsuleId, documentId, existing),
+  };
+}
+
+function pagesWithText(result: InternalParserResult): ReadonlySet<number> {
+  if (!hasExtractedText(result)) return new Set();
+  if (result.pages.length === 0) return new Set([1]);
+  return new Set(
+    result.pages
+      .filter((page) => page.characterEnd > page.characterStart)
+      .map((page) => page.pageNumber),
+  );
+}
+
+function recognisedParserResult(
+  result: InternalParserResult,
+  refusal: RecognitionRefusal,
+): InternalParserResult {
+  const all =
+    recognitionRefusal(result.diagnostics) === undefined
+      ? [...result.diagnostics, refusalDiagnostic(refusal, result.documentId)]
+      : result.diagnostics;
+  const diagnostics = hasExtractedText(result)
+    ? all.map((entry) =>
+        recognitionRefusal([entry]) === undefined ? entry : { ...entry, severity: "info" as const },
+      )
+    : unsupportedRecognitionDiagnostics(result.documentId, all, refusal);
+  return {
+    ...result,
+    parser: {
+      ...result.parser,
+      parserVersion: `${result.parser.parserVersion}${REFUSED_READING_SUFFIX}`,
+    },
+    diagnostics,
+  };
+}
+
+function unsupportedRecognitionDiagnostics(
+  documentId: DocumentId,
+  diagnostics: readonly ParserDiagnostic[],
+  refusal: RecognitionRefusal,
+): readonly ParserDiagnostic[] {
+  if (refusal === "engine-error" || refusal === "timeout") return diagnostics;
+  if (diagnostics.some((entry) => entry.code === "UNSUPPORTED_FORMAT")) return diagnostics;
+  // Existing inventory consumers use this code to identify a scan without a readable text layer.
+  return [
+    ...diagnostics,
+    {
+      documentId,
+      code: "UNSUPPORTED_FORMAT",
+      severity: "info",
+      message: "document has no text that this reader can extract",
+    },
+  ];
+}
+
+function retainedReadingFailure(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  previous: DocumentRecord,
+  diagnostic: ParserDiagnostic,
+  diagnostics: readonly ParserDiagnostic[],
+): ExtractionResult {
+  const { db, now } = deps.store._internal;
+  const { id } = previous;
+  const diagnosticId = `${String(id)}#replacement-read`;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    updateDocumentStatusRow(db, params.capsuleId, id, "failed");
+    db.prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id").run({
+      c: params.capsuleId,
+      id: diagnosticId,
+    });
+    insertDiagnosticRow(db, {
+      id: diagnosticId,
+      capsuleId: params.capsuleId,
+      diagnostic,
+      createdAt: now(),
+    });
+    db.exec("COMMIT");
+  } catch (cause) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw cause;
+  }
+  return {
+    capsuleId: params.capsuleId,
+    sourceId: params.source.id,
+    relativePath: params.file.relativePath,
+    outcome: {
+      kind: "failed",
+      retainedPrevious: true,
+      document: { ...previous, status: "failed" },
+      error: {
+        code: discoveryErrorCodeForParserDiagnostic(diagnostic),
+        message: diagnostic.message,
+      },
+    },
+    diagnostics: [diagnostic, ...diagnostics],
+  };
+}
+
+function keptDocument(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  previous: NonNullable<ReturnType<typeof existingReadablePages>>,
+  { documentId, contentHash, pages }: RecognitionAttempt,
+): DocumentRecord {
+  const stored = storedReadingRecord(params, documentId, previous.row);
+  const recovered =
+    previous.row.content_hash === contentHash &&
+    [...previous.pages].every((page) => pages.has(page));
+  return recovered ? withoutEarlierFailure(deps, params, stored) : stored;
+}
+
+// A retry that reads every stored page of the same bytes ends the failure of an earlier retry.
+function withoutEarlierFailure(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  document: DocumentRecord,
+): DocumentRecord {
+  const { db } = deps.store._internal;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const removed = db
+      .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
+      .run({ c: params.capsuleId, id: `${String(document.id)}#replacement-read` });
+    const failedRead = Number(removed.changes) > 0;
+    if (failedRead) updateDocumentStatusRow(db, params.capsuleId, document.id, "extracted");
+    db.exec("COMMIT");
+    return failedRead ? { ...document, status: "extracted" } : document;
+  } catch (cause) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw cause;
+  }
+}
+
+interface RecognitionAttempt {
+  readonly contentHash: string;
+  readonly documentId: DocumentId;
+  readonly pages: ReadonlySet<number>;
+  readonly refusal: RecognitionRefusal | undefined;
+  readonly diagnostics: readonly ParserDiagnostic[];
+  readonly cancelled: boolean;
+}
+
+function cancelledBeforePublication(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  documentId: DocumentId,
+): ExtractionResult {
+  return buildFailureResult(
+    deps,
+    params,
+    documentId,
+    {
+      code: "CANCELLED",
+      message: "caller stopped document extraction before publication",
+    },
+    { persist: false },
+  );
+}
+
+function failedParserRead(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  documentId: DocumentId,
+): ExtractionResult {
+  const code = "PARSER_FAILED";
+  const message = "parser adapter failed while extracting document";
+  const { db } = deps.store._internal;
+  const previous = readExistingDocumentRow(db, params.capsuleId, documentId);
+  if (previous !== undefined && hasRetainedText(db, params.capsuleId, documentId)) {
+    return retainedReadingFailure(
+      deps,
+      params,
+      storedReadingRecord(params, documentId, previous),
+      { code, message, documentId, severity: "error" },
+      [],
+    );
+  }
+  return buildFailureResult(deps, params, documentId, {
+    code,
+    message,
+    relativePath: params.file.relativePath,
+  });
+}
+
+function retainReadingWhenNeeded(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  attempt: RecognitionAttempt,
+): ExtractionResult | undefined {
+  const { documentId, contentHash, pages, refusal, diagnostics, cancelled } = attempt;
+  const previous = cancelled ? undefined : existingReadablePages(deps, params, documentId);
+  const decision = decideRecognitionReading({
+    ...(previous === undefined ? {} : { previous }),
+    changed: previous?.row.content_hash !== contentHash,
+    pages,
+    refusal,
+    cancelled,
+  });
+  if (decision === "store") return undefined;
+  if (decision === "cancelled") return cancelledBeforePublication(deps, params, documentId);
+  if (previous === undefined) return undefined;
+  const document = keptDocument(deps, params, previous, attempt);
+  if (decision === "refused" && refusal !== undefined) {
+    return retainedReadingFailure(
+      deps,
+      params,
+      document,
+      {
+        ...refusalDiagnostic(refusal, documentId),
+        severity: "error",
+        message:
+          "text recognition could not complete the update; the previous reading is still stored",
+      },
+      diagnostics,
+    );
+  }
+  return {
+    capsuleId: params.capsuleId,
+    sourceId: params.source.id,
+    relativePath: params.file.relativePath,
+    outcome: { kind: "skipped", document, reason: "recognition-retained" },
+    diagnostics,
+  };
+}
+
 async function applyImageOnlyPdfOcrIfNeeded(
   deps: ExtractDocumentDeps,
   documentId: DocumentId,
@@ -1412,7 +1790,8 @@ async function applyImageOnlyPdfOcrIfNeeded(
   options: ParserOptions,
   result: InternalParserResult,
 ): Promise<InternalParserResult> {
-  if (!isImageOnlyPdfResult(result)) return result;
+  if (!isImageOnlyPdfResult(result) || firstParserFailureDiagnostic(result) !== undefined)
+    return result;
   return runOcrForImageOnlyPdf(deps, documentId, params, bytes, options, result);
 }
 
@@ -1542,9 +1921,6 @@ async function parseAndPersistDocument(
   contentHash: string,
   options: ParserOptions,
 ): Promise<ExtractionResult> {
-  const mediaType = mediaTypeFor(extensionOf(params.file.relativePath));
-  const rawByteLength = bytes.byteLength;
-  const pdfBlobCandidate = pdfBlobCandidateBytes(mediaType, bytes);
   let parserResult: InternalParserResult;
   try {
     parserResult = await runParserForPersistence(deps, documentId, params, bytes, options);
@@ -1557,21 +1933,72 @@ async function parseAndPersistDocument(
       parserResult,
     );
   } catch {
-    return buildFailureResult(deps, params, documentId, {
-      code: "PARSER_FAILED",
-      message: "parser adapter failed while extracting document",
-      relativePath: params.file.relativePath,
-    });
+    if (options.signal?.aborted === true) {
+      return cancelledBeforePublication(deps, params, documentId);
+    }
+    return failedParserRead(deps, params, documentId);
   }
-  const redactedParserResult = redactParserResult(parserResult, params.source);
-  const status = statusForResult(redactedParserResult);
+  return persistBoundedReading(deps, params, bytes, {
+    documentId,
+    parserResult,
+    contentHash,
+    cancelled:
+      options.signal?.aborted === true ||
+      parserResult.diagnostics.some((entry) => entry.code === "PARSER_CANCELLED"),
+  });
+}
+
+function persistBoundedReading(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  bytes: Uint8Array,
+  outcome: {
+    readonly documentId: DocumentId;
+    readonly parserResult: InternalParserResult;
+    readonly contentHash: string;
+    readonly cancelled: boolean;
+  },
+): ExtractionResult {
+  const { documentId, parserResult, contentHash, cancelled } = outcome;
+  const input = selectionInput(documentId, params.file.relativePath, bytes);
+  const result = redactParserResult(parserResult, params.source);
+  const refusal = refusedRecognition(deps, input, result);
+  const reading = refusal === undefined ? result : recognisedParserResult(result, refusal);
+  if (
+    cancelled ||
+    refusal !== undefined ||
+    ((result.parser.parserId === "ocr-pipeline" || result.parser.parserId === "pdf") &&
+      firstParserFailureDiagnostic(result) === undefined)
+  ) {
+    const retained = retainReadingWhenNeeded(deps, params, {
+      documentId,
+      contentHash,
+      pages: pagesWithText(reading),
+      refusal,
+      cancelled,
+      diagnostics: reading.diagnostics,
+    });
+    if (retained !== undefined) return retained;
+  }
+  return storeBoundedReading(deps, params, input, contentHash, reading);
+}
+
+function storeBoundedReading(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  input: ParserSelectionInput,
+  contentHash: string,
+  reading: InternalParserResult,
+): ExtractionResult {
+  const { bytes, documentId } = input;
+  const status = statusForResult(reading);
   const document = buildDocumentRecord({
     documentId,
     params,
-    mediaType,
+    mediaType: input.mediaType,
     contentHash,
-    parserResult: redactedParserResult,
-    sizeBytes: rawByteLength,
+    parserResult: reading,
+    sizeBytes: bytes.byteLength,
     status,
   });
   persistExtractedDocument(
@@ -1579,10 +2006,10 @@ async function parseAndPersistDocument(
     params,
     documentId,
     document,
-    redactedParserResult,
-    pdfBlobBytesForPersistence(document, status, pdfBlobCandidate),
+    reading,
+    pdfBlobBytesForPersistence(document, status, pdfBlobCandidateBytes(input.mediaType, bytes)),
   );
-  return parserExtractionResult(params, document, redactedParserResult, status);
+  return parserExtractionResult(params, document, reading, status);
 }
 
 async function runPinnedProgressiveExtraction(
@@ -1625,8 +2052,76 @@ async function runPinnedProgressiveExtraction(
     pinned.source,
     contentHash,
     extractor,
+    (replacement, staged) => checkProgressiveReading(deps, params, pinned, replacement, staged),
   );
   return withParserChangeEvidence(deps, params, documentId, parserChange, result);
+}
+
+function checkProgressiveReading(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  pinned: PinnedProgressiveSource,
+  replacement: ExtractionResult,
+  staged: KnowledgeStore,
+): ExtractionResult | undefined {
+  const { outcome, diagnostics } = replacement;
+  const { id: documentId, contentHash } = outcome.document;
+  if (!pinned.isPinnedGenerationCurrent()) {
+    return buildFailureResult(
+      deps,
+      params,
+      documentId,
+      {
+        code: "READ_FAILED",
+        message: "selected file changed before the replacement was published",
+      },
+      { persist: false },
+    );
+  }
+  if (outcome.kind === "failed") {
+    return failedProgressiveReplacement(deps, params, outcome, diagnostics);
+  }
+  const { db } = staged._internal;
+  return retainReadingWhenNeeded(deps, params, {
+    documentId,
+    contentHash,
+    pages: hasRetainedText(db, params.capsuleId, documentId)
+      ? readablePagesInStore(db, params.capsuleId, documentId)
+      : new Set(),
+    refusal: recognitionRefusal(diagnostics),
+    diagnostics,
+    cancelled: params.parserOptions?.signal?.aborted === true,
+  });
+}
+
+function failedProgressiveReplacement(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  outcome: Extract<ExtractionOutcome, { readonly kind: "failed" }>,
+  diagnostics: readonly ParserDiagnostic[],
+): ExtractionResult | undefined {
+  const { id } = outcome.document;
+  const { code, message } = outcome.error;
+  if (code === "ENCRYPTED_DOCUMENT") return undefined;
+  if (code === "CANCELLED") return cancelledBeforePublication(deps, params, id);
+  if (code === "READ_FAILED") {
+    return buildFailureResult(deps, params, id, { code, message }, { persist: false });
+  }
+  const previous = readExistingDocumentRow(deps.store._internal.db, params.capsuleId, id);
+  if (previous === undefined)
+    return buildFailureResult(deps, params, id, outcome.error, { persist: false });
+  return retainedReadingFailure(
+    deps,
+    params,
+    storedReadingRecord(params, id, previous),
+    {
+      code,
+      message,
+      documentId: id,
+      severity: "error",
+    },
+    diagnostics,
+  );
 }
 
 async function progressiveExtractionResult(
@@ -1685,7 +2180,8 @@ async function standardExtractionResult(
   const bytes = await readBoundedDocumentBytes(deps, params, documentId, resolved, options);
   if (!(bytes instanceof Uint8Array)) return bytes;
   const contentHash = hashBytes(bytes);
-  const fast = readUnchangedFastPath(deps, params, documentId, contentHash);
+  const input = selectionInput(documentId, params.file.relativePath, bytes);
+  const fast = readUnchangedFastPath(deps, params, documentId, contentHash, input);
   if (fast !== undefined) return fast;
   const parserChange = pendingParserChange(deps, params, documentId);
   const parsed = await parseAndPersistDocument(

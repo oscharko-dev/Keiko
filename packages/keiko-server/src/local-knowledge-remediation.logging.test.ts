@@ -182,11 +182,37 @@ function capture(): BufferedServerLogSink {
 }
 
 describe("local knowledge remediation wires the process activity log", () => {
+  it("reads scans with the configured text recognition", async () => {
+    const { runtimeStateDir, docsRoot } = seedWorkspace();
+    writeFileSync(join(docsRoot, "board.png"), Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1]));
+    const port = createLocalKnowledgeRemediationPort({
+      runtimeStateDir,
+      currentConfig: () => config(),
+      env: {
+        KEIKO_LOCAL_KNOWLEDGE_OCR_ENGINE: "tesseract",
+        KEIKO_LOCAL_KNOWLEDGE_OCR_TESSERACT_BIN: join(runtimeStateDir, "no-such-tesseract"),
+      },
+      embeddingRequest: (request) =>
+        Promise.resolve({
+          ok: true as const,
+          value: { vector: vectorFor(request.input), modelId: MODEL_ID },
+        }),
+      embeddingBatchRequest: batchRequest,
+    });
+    const sink = capture();
+
+    await port.reindexAll();
+
+    const failed = sink.events.find((event) => event.op === "indexing.document.extraction-failed");
+    expect(failed?.extra?.recognitionRefusal).toBe("engine-error");
+  });
+
   it("puts the reindex run's embedding flush on the record", async () => {
     const { runtimeStateDir } = seedWorkspace();
     const port = createLocalKnowledgeRemediationPort({
       runtimeStateDir,
       currentConfig: () => config(),
+      env: {},
       embeddingRequest: (request) =>
         Promise.resolve({
           ok: true as const,
@@ -217,6 +243,7 @@ describe("local knowledge remediation wires the process activity log", () => {
       const port = createLocalKnowledgeRemediationPort({
         runtimeStateDir,
         currentConfig: () => config(),
+        env: {},
         embeddingRequest: (request) =>
           Promise.resolve({ ok: true as const, value: answer(request.input) }),
         embeddingBatchRequest: (request) => {
@@ -248,6 +275,7 @@ describe("local knowledge remediation wires the process activity log", () => {
     const port = createLocalKnowledgeRemediationPort({
       runtimeStateDir,
       currentConfig: () => config(),
+      env: {},
     });
     const sink = capture();
 
@@ -290,6 +318,7 @@ describe("local knowledge remediation wires the process activity log", () => {
       const port = createLocalKnowledgeRemediationPort({
         runtimeStateDir,
         currentConfig: () => both,
+        env: {},
         diagnostics: {
           record: (entry) => {
             skipped.push(entry.errorClass);

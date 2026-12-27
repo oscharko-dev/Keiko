@@ -25,6 +25,7 @@
 // Recovery mode (partial vector coverage, non-force): re-embeds using existing chunks
 // only — the chunker runs with force=false so it reuses the already-correct chunk rows.
 
+import { recognitionRefusal, type RecognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -40,6 +41,7 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSource,
   KnowledgeSourceId,
+  ParserDiagnostic,
 } from "@oscharko-dev/keiko-contracts";
 import {
   checkpointCompatibility,
@@ -1536,14 +1538,7 @@ function* finalizeEmbeddedDocument(
     restoreSnapshotOnCancellation(state, documentId);
     return;
   }
-  const handling = applyEmbedResult(
-    state,
-    result.sourceId,
-    documentId,
-    result.relativePath,
-    [],
-    embedResult,
-  );
+  const handling = applyEmbedResult(state, result, documentId, [], embedResult);
   restoreSnapshotOnFailure(state, documentId, handling.events);
   yield* persistedEvents(handling);
 }
@@ -1686,16 +1681,21 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
 }
 
 // ─── Document handlers ────────────────────────────────────────────────────────
-function handleExtractionSkipped(state: RunState, result: ExtractionResult): IndexingEvent {
+function handleExtractionSkipped(
+  state: RunState,
+  result: ExtractionResult,
+  outcome: Extract<ExtractionOutcome, { readonly kind: "skipped" }>,
+): IndexingEvent {
   state.skippedDocuments += 1;
   trackInternalFailure(state, undefined);
-  const documentId =
-    result.outcome.kind === "skipped" ? result.outcome.document.id : ("" as DocumentId);
+  const documentId = outcome.document.id;
+  const refusal = recognitionRefusal(result.diagnostics);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.skipped",
     context: documentLogContext(state, documentId),
-    reason: "unchanged",
+    reason: outcome.reason,
     skippedDocuments: state.skippedDocuments,
+    ...(refusal === undefined ? {} : { recognitionRefusal: refusal }),
   });
   return {
     kind: "document-skipped",
@@ -1718,12 +1718,19 @@ const TRANSIENT_DISCOVERY_CODES: ReadonlySet<string> = new Set(["READ_FAILED", "
 // the part that decides the repair: an unreadable mount, an unstattable entry and a parser that
 // rejected the bytes are three different problems. The message is never written; it quotes the
 // path, or the fragment of content that failed to parse.
-function logExtractionFailed(state: RunState, documentId: DocumentId, discoveryCode: string): void {
+function logExtractionFailed(
+  state: RunState,
+  documentId: DocumentId,
+  discoveryCode: string,
+  diagnostics: readonly ParserDiagnostic[],
+): void {
+  const refusal = recognitionRefusal(diagnostics);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extraction-failed",
     context: documentLogContext(state, documentId),
     failureKind: discoveryCode,
     failedDocuments: state.failedDocuments,
+    ...(refusal === undefined ? {} : { recognitionRefusal: refusal }),
   });
 }
 
@@ -1760,7 +1767,8 @@ function transientRereadSkip(
   };
 }
 
-// The file's new content could not be read as a document: half-saved, damaged, too large. It fails,
+// The file's new content could not be read as a document: half-saved, damaged, too large, or a scan
+// text recognition did not read. It fails,
 // and its previous version keeps answering, as after a failed embedding. A file that is protected now
 // or in an old Office format, a path the workspace policy withholds or that leads out of the source, and a format that
 // is no longer accepted are not on this list: their old text goes. A file the system refuses to open
@@ -1775,20 +1783,35 @@ const UNREADABLE_VERSION_CODES: ReadonlySet<string> = new Set([
 function failExtractedDocument(
   state: RunState,
   result: ExtractionResult,
-  documentId: DocumentId,
-  discoveryCode: string,
-  message: string,
+  outcome: FailedExtractionOutcome,
 ): IndexingEvent {
+  const documentId = outcome.document.id;
+  const { code: discoveryCode, message } = outcome.error;
   countFailedDocument(state, documentId);
   trackInternalFailure(state, undefined);
-  logExtractionFailed(state, documentId, discoveryCode);
-  clearDocumentArtifacts(state, documentId, { deleteChunks: true });
-  markDocumentFailed(state, documentId);
-  if (UNREADABLE_VERSION_CODES.has(discoveryCode)) {
-    returnToPreviousVersion(state, documentId, "failed");
-  } else {
-    // Settled here, before anyone hears of it: a run that ends at this event must not bring it back.
+  logExtractionFailed(state, documentId, discoveryCode, result.diagnostics);
+  if (outcome.retainedPrevious === true) {
     discardRestoreSnapshot(state, documentId);
+    emitIndexingActivity(state.options.logSink, {
+      op: "indexing.document.restored",
+      context: documentLogContext(state, documentId),
+      reason: "failed",
+      restoredVectorCount: countVectorsForDocument(
+        state.options.store._internal.db,
+        state.capsule.id,
+        documentId,
+      ),
+      outcome: "kept-in-place",
+      documentStatus: outcome.document.status,
+    });
+  } else {
+    clearDocumentArtifacts(state, documentId, { deleteChunks: true });
+    markDocumentFailed(state, documentId);
+    if (UNREADABLE_VERSION_CODES.has(discoveryCode)) {
+      returnToPreviousVersion(state, documentId, "failed");
+    } else {
+      discardRestoreSnapshot(state, documentId);
+    }
   }
   const error: IndexingJobError = { code: `DISCOVERY_FAILED:${discoveryCode}`, message };
   state.lastError = error;
@@ -1826,7 +1849,7 @@ function handleExtractionFailed(
   if (preservedChunks > 0) {
     return transientRereadSkip(state, result, documentId, errCode, preservedChunks);
   }
-  return failExtractedDocument(state, result, documentId, errCode, outcome.error.message);
+  return failExtractedDocument(state, result, outcome);
 }
 
 interface PersistedHandling {
@@ -1925,6 +1948,7 @@ function chunkPersistedDocument(
       documentId,
       result.relativePath,
       chunkCount,
+      { recognitionRefusal: recognitionRefusal(result.diagnostics) },
     ),
     documentId,
     chunkCount,
@@ -1937,7 +1961,10 @@ function chunkedDocumentEvents(
   documentId: DocumentId,
   relativePath: string,
   chunkCount: number,
-  totalPages?: number,
+  extracted: {
+    readonly totalPages?: number | undefined;
+    readonly recognitionRefusal?: RecognitionRefusal | undefined;
+  } = {},
 ): readonly IndexingEvent[] {
   // The per-document half of the spine. `chunkCount` is the denominator of the "0 of 36 vectors"
   // the operator sees: with this line an operator can say the chunker produced 36 and embedding
@@ -1946,7 +1973,10 @@ function chunkedDocumentEvents(
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extracted",
     context: documentLogContext(state, documentId),
-    ...(totalPages === undefined ? {} : { totalPages }),
+    ...(extracted.totalPages === undefined ? {} : { totalPages: extracted.totalPages }),
+    ...(extracted.recognitionRefusal === undefined
+      ? {}
+      : { recognitionRefusal: extracted.recognitionRefusal }),
   });
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.chunked",
@@ -2256,12 +2286,12 @@ function trackGatewayEvidence(state: RunState, embedResult: EmbedDocumentResult)
 // Maps an EmbedDocumentResult into PersistedHandling events, mutating run-state counters.
 function applyEmbedResult(
   state: RunState,
-  sourceId: KnowledgeSourceId,
+  result: ExtractionResult,
   documentId: DocumentId,
-  relativePath: string,
   priorEvents: readonly IndexingEvent[],
   embedResult: EmbedDocumentResult,
 ): PersistedHandling {
+  const { sourceId, relativePath } = result;
   const events: IndexingEvent[] = [...priorEvents];
   if (isCancellationOnlyEmbedResult(state, embedResult)) {
     return { events };
@@ -2286,6 +2316,14 @@ function applyEmbedResult(
     });
   }
   publishParkedVersion(state, documentId);
+  if (result.outcome.document.status === "failed" && hasCompleteVectorCoverage(state, documentId)) {
+    updateDocumentStatusRow(
+      state.options.store._internal.db,
+      state.capsule.id,
+      documentId,
+      "extracted",
+    );
+  }
   return completeEmbeddedDocument(state, events, sourceId, documentId, embedResult);
 }
 
@@ -2643,7 +2681,7 @@ async function persistBoundedEmbeddingResult(
     chunkCount,
     embedResult,
   );
-  return applyEmbedResult(state, result.sourceId, documentId, result.relativePath, [], {
+  return applyEmbedResult(state, result, documentId, [], {
     vectorCount: embedResult.vectorCount,
     errors: embedResult.errors,
     lastChunkId: embedResult.lastChunkId,
@@ -2667,14 +2705,10 @@ async function* handleBoundedDocument(
     return;
   }
   const { chunkCount } = prepared;
-  yield* chunkedDocumentEvents(
-    state,
-    sourceId,
-    documentId,
-    result.relativePath,
-    chunkCount,
-    checkpoint.totalPages,
-  );
+  yield* chunkedDocumentEvents(state, sourceId, documentId, result.relativePath, chunkCount, {
+    totalPages: checkpoint.totalPages,
+    recognitionRefusal: recognitionRefusal(result.diagnostics),
+  });
   persistJobProgress(state);
   const alreadyEmbedded = countVectorsForDocument(db, state.capsule.id, documentId);
   writeBoundedCheckpoint({
@@ -2713,6 +2747,7 @@ function* handleUnsupportedDocument(
   // scanned PDF or an image saw a run that looked identical to one wedged in the gateway. The
   // `extracted` line keeps this lane countable next to the chunked lane's own; `documentStatus`
   // is the closed enum the extractor assigned, never a file name.
+  const refusal = recognitionRefusal(result.diagnostics);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extracted",
     context: documentLogContext(state, documentId),
@@ -2723,6 +2758,7 @@ function* handleUnsupportedDocument(
     reason: "unsupported",
     documentStatus: result.outcome.document.status,
     skippedDocuments: state.skippedDocuments,
+    ...(refusal === undefined ? {} : { recognitionRefusal: refusal }),
   });
   yield {
     kind: "document-extracted",
@@ -2844,19 +2880,12 @@ async function* handlePersistedDocument(
   yield* embedAndFinalizeChunkedDocument(state, result, documentId);
 }
 
-function* handleExtractionSkippedEvents(
-  state: RunState,
-  result: ExtractionResult,
-): Generator<IndexingEvent> {
-  yield handleExtractionSkipped(state, result);
-}
-
 function* handleExtractionFailedEvents(
   state: RunState,
   result: ExtractionResult,
   outcome: FailedExtractionOutcome,
 ): Generator<IndexingEvent> {
-  yield handleExtractionFailed(state, result, outcome);
+  if (outcome.error.code !== "CANCELLED") yield handleExtractionFailed(state, result, outcome);
 }
 
 // Routes a file-extracted event: force-skipped docs are re-shaped to persisted so the
@@ -2869,7 +2898,7 @@ async function* handleFileExtracted(
     // In force mode, an "unchanged" document still needs chunk-and-embed because the
     // caller explicitly requested a fresh embedding pass. Re-shape the skipped outcome as
     // a persisted outcome (the document row exists and is valid) so the standard pipeline
-    // runs. Outside force/recovery mode, surface the skip as-is.
+    // runs. An unpublishable OCR candidate leaves the stored reading eligible for that recovery.
     const { db } = state.options.store._internal;
     const staleChunks = hasStaleChunksForDocument(
       db,
@@ -2877,9 +2906,11 @@ async function* handleFileExtracted(
       result.outcome.document.id,
       chunkingStrategyKey(chunkingOptionsForState(state)),
     );
+    const hasReading =
+      result.outcome.document.status === "extracted" ||
+      result.outcome.reason === "recognition-retained";
     const missingVectors =
-      result.outcome.document.status === "extracted" &&
-      !hasCompleteVectorCoverage(state, result.outcome.document.id);
+      hasReading && !hasCompleteVectorCoverage(state, result.outcome.document.id);
     if (state.force || staleChunks || missingVectors) {
       const synthetic: ExtractionResult = {
         capsuleId: result.capsuleId,
@@ -2896,7 +2927,7 @@ async function* handleFileExtracted(
       yield* persistedEvents(renewedDocument(state, result.sourceId, documentId));
       return;
     }
-    yield* handleExtractionSkippedEvents(state, result);
+    yield handleExtractionSkipped(state, result, result.outcome);
     return;
   }
   if (result.outcome.kind === "failed") {
@@ -3024,7 +3055,12 @@ async function* handleDiscoveryEvent(
   }
   if (evt.kind === "file-error") {
     const { documentId, relativePath, cause } = evt;
-    yield* recordContainedError(state, { sourceId: source.id, documentId, relativePath }, cause);
+    yield* recordContainedError(
+      state,
+      { sourceId: source.id, documentId, relativePath },
+      cause,
+      resumesFromCheckpoint(state, documentId),
+    );
     return;
   }
   if (evt.kind === "cancelled" || evt.kind === "completed") {

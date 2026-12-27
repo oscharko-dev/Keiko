@@ -28,6 +28,7 @@ import type { IndexingLogContext } from "../../indexing/types.js";
 import type { KnowledgeLogSink } from "../../knowledge-log.js";
 
 import { largeDocumentDiagnostic } from "./diagnostics.js";
+import { recognitionRefusal } from "../ocr/ocr-pipeline-parser.js";
 
 // ─── Byte source ──────────────────────────────────────────────────────────────
 export interface ProgressiveExtractionSource {
@@ -207,6 +208,7 @@ function stopDiagnostic(
 }
 
 function hasPartialCoverageWarning(diagnostics: readonly ParserDiagnostic[]): boolean {
+  if (recognitionRefusal(diagnostics) !== undefined) return true;
   return diagnostics.some(
     (diagnostic) =>
       diagnostic.severity !== "info" &&
@@ -246,6 +248,20 @@ function settledStopReason(
   return stopReason === "completed" && isAborted(signal) ? "cancelled" : stopReason;
 }
 
+// Some readers end their stream on Stop and others reject the pending read. Normalize only
+// reader cancellation here so errors from persisting a window still reach the storage failure path.
+async function* windowsUntilStopped(
+  extractor: ProgressiveExtractor,
+  source: ProgressiveExtractionSource,
+  options: ProgressiveExtractionOptions,
+): AsyncGenerator<ProgressiveExtractionWindow> {
+  try {
+    yield* extractor.extractWindows(source, options);
+  } catch (cause) {
+    if (!isAborted(options.signal)) throw cause;
+  }
+}
+
 // Pulls windows one at a time, enforces the resource policy between windows, and flushes each
 // window through the sink. Returns a content-free summary. The driver never holds more than one
 // window's text in memory.
@@ -266,7 +282,7 @@ export async function runProgressiveExtraction(
   };
   let stopReason: ProgressiveStopReason = "completed";
 
-  for await (const window of extractor.extractWindows(source, options)) {
+  for await (const window of windowsUntilStopped(extractor, source, options)) {
     const stop = limitStop(state, window, options, lastProgressAt);
     if (stop !== undefined) {
       stopReason = stop;

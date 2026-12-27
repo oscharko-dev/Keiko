@@ -99,8 +99,11 @@ const DELETE_DOCUMENT_TEXT_SQL =
   "DELETE FROM document_texts WHERE capsule_id = :c AND document_id = :d";
 const DELETE_PARSED_UNITS_SQL =
   "DELETE FROM parsed_units WHERE capsule_id = :c AND document_id = :d";
-const DELETE_DIAGNOSTICS_SQL =
-  "DELETE FROM parser_diagnostics WHERE capsule_id = :c AND document_id = :d";
+// The note of a read that has started and not ended (extract-progressive.ts). It outlives the rows of
+// a reading, or a file that ends the process would be read again for ever. It goes with its document.
+export const READ_STARTED_CODE = "READ_STARTED";
+
+const DELETE_DIAGNOSTICS_SQL = `DELETE FROM parser_diagnostics WHERE capsule_id = :c AND document_id = :d AND code <> '${READ_STARTED_CODE}'`;
 const DELETE_CAPSULE_DIAGNOSTICS_BY_CODE_SQL =
   "DELETE FROM parser_diagnostics WHERE capsule_id = :c AND document_id IS NULL AND code = :code";
 const SELECT_DOCUMENT_TEXT_SQL =

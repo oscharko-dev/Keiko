@@ -263,6 +263,35 @@ describe("runProgressiveExtraction", () => {
     expect(summary.pageCount).toBe(2);
   });
 
+  it.each(["OCR_ENGINE_FAILED", "OCR_TIMEOUT", "OCR_INPUT_REFUSED"])(
+    "reports partial coverage when a page was refused with %s",
+    async (code) => {
+      const extractor = syntheticProgressiveExtractor({
+        totalPages: 2,
+        pageChars: 8,
+        pagesPerWindow: 2,
+      });
+      const summary = await runProgressiveExtraction(
+        {
+          ...extractor,
+          async *extractWindows(input, extraction) {
+            for await (const window of extractor.extractWindows(input, extraction)) {
+              yield {
+                ...window,
+                diagnostics: [{ documentId: DOC, code, severity: "warning", message: "refused" }],
+              };
+            }
+          },
+        },
+        syntheticStreamingSource({ totalPages: 2, pageChars: 8, pagesPerWindow: 2 }),
+        options(),
+        collectingSink(),
+      );
+
+      expect(summary.coverage).toBe("partial");
+    },
+  );
+
   it("reports no coverage for an empty document", async () => {
     const config = { totalPages: 0, pageChars: 10, pagesPerWindow: 2 };
     const summary = await runProgressiveExtraction(
