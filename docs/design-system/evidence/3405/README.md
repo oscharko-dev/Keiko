@@ -1492,3 +1492,10 @@ committed ones.
 The records were produced again on the sources merged with `dev`'s typed chat text and Jira and GitHub
 outcomes. All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced
 are the committed ones.
+
+## Live Files with several connected sources — 2026-12-27 (#4987)
+
+The optional message catalogs carry one new reason in the chat's grounding picker for a chat with several
+connected folders or files and no Knowledge Pod. No updater text or layout changed. All nine Chromium
+cases passed on Linux x64 with Node 26.13.1, and the three records bind the new sources. The captures were
+not kept; the committed captures stay.
