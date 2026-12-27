@@ -4,7 +4,7 @@
 // DevTools protocol (no inline script tag, so Keiko's content security policy stays on). Every probe
 // then calls `window.__a11yLab`. Nothing here returns content beyond accessible names, roles,
 // classes and geometry.
-/* global document, window, getComputedStyle, CSS, Node, Element, requestAnimationFrame, setTimeout */
+/* global document, window, getComputedStyle, CSS, Node, Element, HTMLElement, SVGSVGElement, requestAnimationFrame, setTimeout */
 
 const FOCUSABLE =
   'a[href], area[href], button, input:not([type="hidden"]), select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable=""], [contenteditable="true"], [tabindex]';
@@ -114,6 +114,7 @@ const INPUT_ROLES = {
   reset: "button",
   image: "button",
 };
+const MIN_TARGET_SIZE = 24;
 const NATIVE_TYPES = ["checkbox", "radio", "range", "color", "file", "date", "time"];
 
 /** Stable class names: CSS-module hashes cut to the local name, state and generated classes left out. */
@@ -280,9 +281,18 @@ function isRendered(element) {
   return typeof element.checkVisibility !== "function" || element.checkVisibility(options);
 }
 
+/** An image-map link has no box of its own. Its associated image supplies the rendered box. */
+function hasRenderedMapImage(area) {
+  const name = area.closest("map[name]")?.getAttribute("name");
+  if (!name) return false;
+  const images = area.getRootNode().querySelectorAll(`img[usemap="#${CSS.escape(name)}"]`);
+  return [...images].some((image) => isRendered(image) && !isInert(image));
+}
+
 /** In the Tab order: focusable, rendered and not taken out of it with a negative tabindex. */
 function tabReachable(element) {
-  return isFocusable(element) && element.tabIndex >= 0 && isRendered(element);
+  if (!isFocusable(element) || element.tabIndex < 0) return false;
+  return element.tagName === "AREA" ? hasRenderedMapImage(element) : isRendered(element);
 }
 
 /**
@@ -439,7 +449,7 @@ export function circleHitsRect(cx, cy, radius, rect) {
 }
 
 export function isUndersized(rect) {
-  return rect.width + 0.01 < 24 || rect.height + 0.01 < 24;
+  return rect.width + 0.01 < MIN_TARGET_SIZE || rect.height + 0.01 < MIN_TARGET_SIZE;
 }
 
 function centre(rect) {
@@ -537,7 +547,11 @@ function leavesBox(element, style) {
 }
 
 function clipsContent(node, style) {
-  if (style.display === "contents" || (node === document.body && pageTakesBody())) return false;
+  // Overflow has no effect on an inline box, whose client size is 0, so it cannot cut anything off.
+  // An outer <svg> computes as inline too, but clips like any replaced box.
+  const inlineBox = style.display === "inline" && !(node instanceof SVGSVGElement);
+  if (style.display === "contents" || inlineBox) return false;
+  if (node === document.body && pageTakesBody()) return false;
   return style.overflowX !== "visible" || style.overflowY !== "visible";
 }
 
@@ -576,9 +590,9 @@ function visibleBox(element) {
   let right = Math.min(box.right, window.innerWidth);
   let bottom = Math.min(box.bottom, window.innerHeight);
   for (const ancestor of clipAncestors(element)) {
-    const clip = ancestor.getBoundingClientRect();
+    const clip = scrollPort(ancestor);
     const { overflowX, overflowY } = getComputedStyle(ancestor);
-    // `overflow: clip` can cut in one direction only.
+    // Content clips at the scroll port inside the border, and may clip in only one direction.
     if (overflowX !== "visible") {
       left = Math.max(left, clip.left);
       right = Math.min(right, clip.right);
@@ -678,22 +692,33 @@ function scrollsByHand(node, overflow) {
   return own === "auto" || own === "scroll";
 }
 
-/** The rectangle a box shows its content in, and how large the box is drawn relative to its layout. */
+function axisScale(drawn, laidOut) {
+  return laidOut > 0 ? drawn / laidOut : 1;
+}
+
+/** The visible port and the scale of each axis, which can differ under a CSS transform. */
 function scrollPort(node) {
   const { clientWidth, clientHeight } = node;
   if (node === pageScroller()) {
-    return { left: 0, top: 0, right: clientWidth, bottom: clientHeight, scale: 1 };
+    return { left: 0, top: 0, right: clientWidth, bottom: clientHeight, scaleX: 1, scaleY: 1 };
   }
   const rect = node.getBoundingClientRect();
-  const scale = drawnScale(node);
-  const left = rect.left + node.clientLeft * scale;
-  const top = rect.top + node.clientTop * scale;
+  // An SVG box has no offset size, and a nested one no client size: its drawn box is the port.
+  if (!(node instanceof HTMLElement)) {
+    const { left, top, right, bottom } = rect;
+    return { left, top, right, bottom, scaleX: 1, scaleY: 1 };
+  }
+  const scaleX = axisScale(rect.width, node.offsetWidth);
+  const scaleY = axisScale(rect.height, node.offsetHeight);
+  const left = rect.left + node.clientLeft * scaleX;
+  const top = rect.top + node.clientTop * scaleY;
   return {
     left,
     top,
-    right: left + clientWidth * scale,
-    bottom: top + clientHeight * scale,
-    scale,
+    right: left + clientWidth * scaleX,
+    bottom: top + clientHeight * scaleY,
+    scaleX,
+    scaleY,
   };
 }
 
@@ -708,33 +733,39 @@ function scrollIntoReach(element, shift) {
     const left = sideways ? shift(box.left, box.right, port.left, port.right) : 0;
     const top = upright ? shift(box.top, box.bottom, port.top, port.bottom) : 0;
     if (left !== 0 || top !== 0) {
-      node.scrollBy({ left: left / port.scale, top: top / port.scale, behavior: "instant" });
+      node.scrollBy({ left: left / port.scaleX, top: top / port.scaleY, behavior: "instant" });
     }
   }
 }
 
-/** Whether the element shows where it is now: not cut off, and not covered at its centre. */
+/** What shows now: the control, a sliver needing review, or no usable centre hit. */
 function shows(element) {
   const box = visibleBox(element);
-  return (
-    box.width >= 1 &&
-    box.height >= 1 &&
-    topIsOwn(element, box.left + box.width / 2, box.top + box.height / 2)
-  );
+  if (box.width < 1 || box.height < 1) return "lost";
+  if (!topIsOwn(element, box.left + box.width / 2, box.top + box.height / 2)) return "lost";
+  const { width, height } = element.getBoundingClientRect();
+  const cut =
+    box.width + 0.01 < Math.min(width, MIN_TARGET_SIZE) ||
+    box.height + 0.01 < Math.min(height, MIN_TARGET_SIZE);
+  return cut ? "clipped" : "reached";
 }
 
 /**
- * Whether a person can bring the element into view: where it comes in, or at one of five places from the
- * middle to the edges of its boxes, so bars that stick to the edges do not hide it.
+ * Brings the element into view where it comes in, or at five places from the middle to the edges of
+ * its boxes. A sliver at the first placement may show fully when a person scrolls further.
  */
 function reachable(element) {
   const placed = [0.5, 0, 1, 0.25, 0.75].map(
     (part) => (start, end, from, to) => partShift(start, end, from, to, part),
   );
-  return [nearestShift, ...placed].some((shift) => {
+  let best = "lost";
+  for (const shift of [nearestShift, ...placed]) {
     scrollIntoReach(element, shift);
-    return shows(element);
-  });
+    const state = shows(element);
+    if (state === "reached") return state;
+    if (state === "clipped") best = state;
+  }
+  return best;
 }
 
 /** Whether a box can scroll further to its left and to its right from where it is. */
@@ -753,8 +784,8 @@ function sidewaysRoom(box) {
 function pastSides(rect, port) {
   if (rect.width * rect.height <= 1) return false;
   return (
-    (port.roomRight && rect.right > port.right + port.scale) ||
-    (port.roomLeft && rect.left < port.left - port.scale)
+    (port.roomRight && rect.right > port.right + port.scaleX) ||
+    (port.roomLeft && rect.left < port.left - port.scaleX)
   );
 }
 
@@ -861,8 +892,7 @@ function scrollFacts(root) {
 
 /** How large the surface is drawn relative to its layout size: below 1 when an ancestor scales it. */
 function drawnScale(root) {
-  const width = root.offsetWidth;
-  return width > 0 ? root.getBoundingClientRect().width / width : 1;
+  return axisScale(root.getBoundingClientRect().width, root.offsetWidth);
 }
 
 /** Every scrolled or scrollable box and the page, so a measurement can put them back. */
@@ -912,6 +942,7 @@ function layoutFacts(root) {
   const laidOut = [];
   const hidden = [];
   const lost = [];
+  const clipped = [];
   // Before the controls are scrolled into view: the report frames each box where it is drawn.
   const drawn = { root: describe(root), ...scrollFacts(root) };
   for (const element of root.querySelectorAll(TARGET_SELECTOR)) {
@@ -920,13 +951,17 @@ function layoutFacts(root) {
       hidden.push(describe(element));
       continue;
     }
-    laidOut.push(describe(element));
-    if (!reachable(element)) lost.push(describe(element));
+    const described = describe(element);
+    laidOut.push(described);
+    const state = reachable(element);
+    if (state === "lost") lost.push(described);
+    if (state === "clipped") clipped.push(described);
   }
   return {
     laidOut,
     hidden,
     lost,
+    clipped,
     ...drawn,
     scale: drawnScale(root),
   };
@@ -955,6 +990,31 @@ function markStop(element) {
   return stop;
 }
 
+/** Native radio groups have one Tab entry. With no selection, any eligible member represents it. */
+function radioTabStops(element, root) {
+  if (!element.matches('input[type="radio"]') || element.name === "") return [element];
+  const group = [...element.getRootNode().querySelectorAll('input[type="radio"]')].filter(
+    (radio) => radio.name === element.name && radio.form === element.form,
+  );
+  const checked = group.find((radio) => radio.checked);
+  if (checked && tabReachable(checked)) return checked === element ? [element] : [];
+  const available = group.filter((radio) => root.contains(radio) && tabReachable(radio));
+  return available[0] === element ? available : [];
+}
+
+/** The rendered, enabled controls eligible for sequential focus in the measured surface. */
+function tabInventory(root) {
+  // The surface may have closed since the Tab walk: that is not the same as having no stops.
+  if (root === null) return null;
+  const groups = [];
+  for (const element of root.querySelectorAll(FOCUSABLE)) {
+    if (!tabReachable(element)) continue;
+    const stops = radioTabStops(element, root);
+    if (stops.length > 0) groups.push({ stops: stops.map(markStop), element: describe(element) });
+  }
+  return groups;
+}
+
 function isModal(root) {
   return root.matches(":modal") || root.getAttribute("aria-modal") === "true";
 }
@@ -963,9 +1023,16 @@ function isModal(root) {
 function focusInfo(rootSelector) {
   const root = document.querySelector(rootSelector);
   const rootOpen = root !== null && isVisible(root);
+  const rootModal = root !== null && isModal(root);
   const active = document.activeElement;
   if (active === null || active === document.body || active === document.documentElement) {
-    return { onBody: true, inRoot: false, rootOpen };
+    return {
+      onBody: true,
+      inRoot: false,
+      rootOpen,
+      rootModal,
+      documentHasFocus: document.hasFocus(),
+    };
   }
   const rect = active.getBoundingClientRect();
   return {
@@ -973,7 +1040,7 @@ function focusInfo(rootSelector) {
     stop: markStop(active),
     inRoot: root !== null && (root === active || root.contains(active)),
     rootOpen,
-    rootModal: root !== null && isModal(root),
+    rootModal,
     obscured: sampleObscured(active),
     clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
     element: describe(active),
@@ -1061,6 +1128,7 @@ const EXPORTED = {
   targetSize,
   layout,
   focusInfo,
+  tabInventory,
   blurActive,
   focusStop,
   settle,
@@ -1072,6 +1140,7 @@ const EXPORTED = {
 const HELPERS = [
   pointerOnlyName,
   isRendered,
+  hasRenderedMapImage,
   tabReachable,
   scrollPositions,
   layoutFacts,
@@ -1123,6 +1192,7 @@ const HELPERS = [
   partShift,
   pageScroller,
   scrollsByHand,
+  axisScale,
   scrollPort,
   scrollIntoReach,
   shows,
@@ -1142,6 +1212,7 @@ const HELPERS = [
   drawnScale,
   sampleObscured,
   markStop,
+  radioTabStops,
   isModal,
   motionProperties,
   motionRecord,
@@ -1170,6 +1241,7 @@ function constantsPrelude() {
     `const POINTER_NAME_MAX = ${String(POINTER_NAME_MAX)};`,
     `const PAINTING_TAGS = ${JSON.stringify(PAINTING_TAGS)};`,
     `const NATIVE_TYPES = ${JSON.stringify(NATIVE_TYPES)};`,
+    `const MIN_TARGET_SIZE = ${MIN_TARGET_SIZE};`,
   ].join("\n");
 }
 

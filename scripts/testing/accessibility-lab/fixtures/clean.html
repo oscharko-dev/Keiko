@@ -283,6 +283,22 @@
         outline: 2px solid #005fcc;
         outline-offset: 2px;
       }
+      .crop-sample {
+        position: relative;
+        overflow: clip;
+        width: 160px;
+        height: 48px;
+      }
+      .crop-sample > button {
+        position: absolute;
+        left: 0;
+        top: 0;
+        margin: 0;
+      }
+      .crop-sample.bordered {
+        border-right: 48px solid #ddd;
+        border-bottom: 36px solid #ddd;
+      }
       .modal {
         position: fixed;
         inset: 120px auto auto 120px;
@@ -291,12 +307,32 @@
         border: 2px solid #111;
         z-index: 20;
       }
+      @media (max-width: 700px) {
+        .modal {
+          inset: 12px auto auto 12px;
+          max-width: calc(100vw - 24px);
+          max-height: calc(100vh - 24px);
+          box-sizing: border-box;
+          overflow: auto;
+        }
+        /* A narrower drawing leaves the vertical clipping edge where it was. */
+        .crop-sample.bordered {
+          height: 72px;
+          transform: scaleX(0.5);
+          transform-origin: top left;
+        }
+        .crop-sample.bordered > button {
+          top: 39px;
+        }
+      }
     </style>
   </head>
   <body>
     <button type="button">Not hidden</button>
     <main>
       <h1>Clean control</h1>
+      <p class="contrast">Contrast over a solid background</p>
+      <p><a href="./negative-control.html">About this control</a></p>
       <p class="contrast">Readable text</p>
       <label>Name <input type="text" /></label>
       <button type="button">Document order</button>
@@ -304,6 +340,7 @@
       <button type="button">Default focus indicator</button>
       <button type="button" class="opener">Open dialog</button>
       <p><button type="button" class="panel-opener">Open panel</button></p>
+      <p><button type="button" class="native-opener">Open native dialog</button></p>
       <div>
         <button type="button" class="small" aria-label="Small one"></button
         ><button type="button" class="small" aria-label="Small two"></button>
@@ -331,7 +368,15 @@
         </select>
       </p>
       <p>
-        <button type="button" class="hidden-caret" tabindex="-1" aria-hidden="true">+</button>
+        <button
+          type="button"
+          class="hidden-caret"
+          data-testid="pointer-duplicate"
+          tabindex="-1"
+          aria-hidden="true"
+        >
+          +
+        </button>
         <span role="tree" aria-label="Folders"
           ><span role="treeitem" class="folder" tabindex="0" aria-expanded="false"
             >Folder</span
@@ -389,8 +434,55 @@
         <button type="button">Group one</button>
         <button type="button">Group two</button>
       </div>
+      <div class="crop-sample">
+        <button type="button">Fully visible</button>
+      </div>
+      <div class="crop-sample bordered">
+        <button type="button">Inside the border</button>
+      </div>
+      <fieldset>
+        <legend>Checked radio group</legend>
+        <label><input type="radio" name="checked" /> One</label>
+        <label><input type="radio" name="checked" checked /> Two</label>
+      </fieldset>
+      <fieldset>
+        <legend>Unchecked radio group</legend>
+        <label><input type="radio" name="unchecked" /> One</label>
+        <label><input type="radio" name="unchecked" /> Two</label>
+      </fieldset>
+      <div role="listbox" aria-label="Roving choices" class="roving-list">
+        <div role="option" aria-selected="true" tabindex="0">Choice one</div>
+        <div role="option" aria-selected="false" tabindex="-1">Choice two</div>
+      </div>
     </main>
+    <dialog class="native-control-modal" aria-labelledby="native-title">
+      <h2 id="native-title">Contained native modal</h2>
+      <button type="button">Close native dialog</button>
+    </dialog>
     <script>
+      const nativeDialog = document.querySelector(".native-control-modal");
+      const closeNative = nativeDialog.querySelector("button");
+      document
+        .querySelector(".native-opener")
+        .addEventListener("click", () => nativeDialog.showModal());
+      closeNative.addEventListener("click", () => nativeDialog.close());
+      nativeDialog.addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        closeNative.focus();
+      });
+      const choices = [...document.querySelectorAll(".roving-list [role=option]")];
+      choices[0].parentElement.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        const current = choices.indexOf(document.activeElement);
+        const next = current === 0 ? 1 : 0;
+        choices[current].tabIndex = -1;
+        choices[current].setAttribute("aria-selected", "false");
+        choices[next].tabIndex = 0;
+        choices[next].setAttribute("aria-selected", "true");
+        choices[next].focus();
+      });
       // The panel and the dialog are opened with a mouse click and keep the browser's default focus
       // ring, which is drawn through :focus-visible: a walk that reached their first control without a
       // real Tab press would see no ring and report a false finding here.
@@ -419,21 +511,27 @@
         modal.setAttribute("role", "dialog");
         modal.setAttribute("aria-modal", "true");
         modal.setAttribute("aria-label", "Dialog");
-        modal.innerHTML = '<p>Dialog</p><button type="button">Close</button>';
+        modal.innerHTML =
+          '<p id="dialog-title">Dialog</p><button type="button">Close</button>' +
+          '<div><label>Optional <input type="checkbox"></label></div>' +
+          '<p><a href="#dialog-title">Mapped action</a></p>' +
+          '<button type="button">Other action</button>';
+        const [first, last] = modal.querySelectorAll("button");
         const close = () => {
           modal.remove();
           opener.focus();
         };
         modal.addEventListener("keydown", (event) => {
           if (event.key === "Escape") close();
-          if (event.key === "Tab") {
-            event.preventDefault();
-            modal.querySelector("button").focus();
-          }
+          if (event.key !== "Tab") return;
+          const from = event.shiftKey ? first : last;
+          if (document.activeElement !== from) return;
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
         });
-        modal.querySelector("button").addEventListener("click", close);
+        first.addEventListener("click", close);
         document.body.append(modal);
-        modal.querySelector("button").focus();
+        first.focus();
       });
     </script>
   </body>

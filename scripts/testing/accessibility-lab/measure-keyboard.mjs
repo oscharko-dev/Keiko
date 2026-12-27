@@ -54,10 +54,6 @@ async function focusStart(page) {
     ({ selector, marker }) => {
       const root = document.querySelector(selector);
       if (root === null) return;
-      if (root === document.body) {
-        document.activeElement?.blur?.();
-        return;
-      }
       if (!root.matches("[tabindex]")) {
         root.setAttribute("tabindex", "-1");
         root.setAttribute(marker, "");
@@ -230,21 +226,35 @@ async function judgeReverse(ctx, stops) {
   }
 }
 
-/** Tab left an open modal dialog for other content of the page (not the page body). */
+/** The surface is still modal when Tab leaves its tree. */
 export function leftModal(walk) {
-  const modal = walk.stops[0]?.rootModal ?? walk.info?.rootModal;
-  return walk.end === "left" && modal === true && walk.info?.onBody === false;
+  return walk.end === "left" && walk.info?.rootModal === true;
+}
+
+async function recordModalExit(ctx, info) {
+  const criterion = { measurement: "focus-order", criterion: "2.4.3" };
+  if (info.onBody) {
+    const focusReading = info.documentHasFocus ? "" : " and the document has lost focus";
+    await ctx.record({
+      ...criterion,
+      rule: "modal-body-focus",
+      outcome: "review",
+      element: await rootDescription(ctx.page),
+      detail: `Tab left the modal open without a focused page control${focusReading}. Check how keyboard focus returns to the dialog.`,
+    });
+    return;
+  }
+  await ctx.record({
+    ...criterion,
+    outcome: "finding",
+    element: info.element,
+    detail: "Tab moves focus out of an open modal dialog.",
+  });
 }
 
 async function judgeWalkEnd(ctx, walk) {
   if (leftModal(walk)) {
-    await ctx.record({
-      measurement: "focus-order",
-      criterion: "2.4.3",
-      outcome: "finding",
-      element: walk.info.element,
-      detail: "Tab moves focus out of an open modal dialog.",
-    });
+    await recordModalExit(ctx, walk.info);
   } else if (walk.end === "cycled") {
     await judgeCycle(ctx, walk);
   } else if (walk.end === "closed") {
@@ -284,17 +294,67 @@ export async function measureWalk(ctx, { visible = true, reverse = true } = {}) 
   }
 }
 
+async function currentTabInventory(page) {
+  return page.evaluate(
+    (selector) => window.__a11yLab.tabInventory(document.querySelector(selector)),
+    ROOT_SELECTOR,
+  );
+}
+
+async function recordClosedSurface(ctx) {
+  await ctx.record({
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    rule: "tab-stop-unvisited",
+    outcome: "review",
+    element: { role: "", tag: "", classes: [], parentClasses: [], anchor: "surface", label: "" },
+    detail:
+      "The surface closed after the Tab walk, so stops the walk missed could not be checked; can every control be reached with the keyboard?",
+  });
+}
+
+async function recordUnvisitedStops(ctx, walk, initial) {
+  if (walk.end !== "cycled" && walk.end !== "left") return;
+  const expected = new Set(initial.flatMap((group) => group.stops));
+  const visited = new Set(walk.stops.map((info) => info.stop));
+  // Count candidates that were still eligible at the end of the walk. Tab alone cannot establish
+  // whether a different key or control lets someone perform the same action.
+  const current = await currentTabInventory(ctx.page);
+  if (current === null) {
+    // One visited member reaches its group; with every group reached there is nothing to compare.
+    if (initial.some(({ stops }) => !stops.some((stop) => visited.has(stop))))
+      await recordClosedSurface(ctx);
+    return;
+  }
+  for (const { stops, element } of current) {
+    if (!stops.some((stop) => expected.has(stop)) || stops.some((stop) => visited.has(stop)))
+      continue;
+    await ctx.record({
+      measurement: "keyboard-reach",
+      criterion: "2.1.1",
+      rule: "tab-stop-unvisited",
+      outcome: "review",
+      element,
+      detail:
+        "The Tab walk ended without reaching this eligible stop; can it be reached with the keyboard?",
+    });
+  }
+}
+
 async function walkSurface(ctx, { visible, reverse }) {
   // The walk starts at the surface's start even when the app focused a later control (a composer,
   // a middle field) or nothing in it (a panel, a notice), so none of its controls goes unmeasured.
   await focusStart(ctx.page);
+  let initial;
   let walk;
   try {
+    initial = await currentTabInventory(ctx.page);
     walk = await forwardWalk(ctx, { visible });
   } finally {
     await restoreStart(ctx.page);
   }
   if (await closedAtOnce(ctx, walk)) return { stops: 0, end: "closed" };
+  await recordUnvisitedStops(ctx, walk, initial);
   await judgeWalkEnd(ctx, walk);
   if (reverse && walk.end === "left") await judgeReverse(ctx, walk.stops);
   return { stops: walk.stops.length, end: walk.end };

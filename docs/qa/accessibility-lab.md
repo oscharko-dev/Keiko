@@ -39,17 +39,19 @@ Output goes to `.keiko-lab/accessibility/<run>/` (ignored by git):
 | `raw/`, `playwright/` | What the two specs wrote (redacted like the report), and Playwright's own output (not redacted: page snapshots of a failed test)                  |
 
 Exit codes: **0** no findings; **1** findings; **2** the run does not count
-(the server did not start, the negative control missed a planted defect or found one on the clean
+(the server did not start, the negative control missed a planted defect or produced a finding or unexpected review on the clean
 page, discovery missed a contract surface, a surface could not be replayed, a measurement failed, or
 `--compare` found different findings, or Playwright failed for another reason). A `--quick` run
 exits 0 or 1 like a full one, but its report says "Partial run": it measures a subset.
 
 ## What it does
 
-1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 27 planted
-   defects and its clean twin `fixtures/clean.html`, go through the very same measurements. Each
-   planted defect must be found (three of them as the review item they are), the clean page must have
-   none. Otherwise the Keiko measurement is skipped and the run exits 2.
+1. **Negative control first.** Two local pages, `fixtures/negative-control.html` with 38 planted
+   defects and its clean twin `fixtures/clean.html`, go through the same measurements. Each planted
+   defect must be found (thirteen as review items). The clean page must have zero findings and zero
+   unexpected reviews. Its controls for the documented manual-review limits, such as a transparent
+   overlay and a visually hidden input with a visible stand-in, can still produce their expected
+   review items. Otherwise the Keiko measurement is skipped and the run exits 2.
 2. **Fixture data.** A Git repository with one committed and then changed file is registered as a
    project; the mock chat model is activated through the same check Settings > Models sends
    (ADR-0171 D2); a chat gets one answered turn through the chat window. Windows then show content,
@@ -116,10 +118,10 @@ cited in the Official Journal of the EU, V3.2.1 (WCAG 2.1) stays the cited versi
 
 | Measurement    | Criterion | Clause   | Method                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, scoped to the surface                                                                                                                                                                                                                                                                   |
+| axe            | per rule  | per rule | axe-core with the WCAG 2.0, 2.1 and 2.2 A/AA tags, through `tests/e2e/support/axe.ts`, once per replayed document state and condition. Document rules share one report location. Element results inside the measured surface are attributed to it, also a node that can no longer be found; element results outside it are not recorded for that surface.                      |
 | keyboard-reach | 2.1.1     | 9.2.1.1  | visible, enabled elements with a pointer cursor that are not in the Tab order (not focusable, or `tabindex="-1"`), not inside a focusable control or a composite the keyboard can enter (a native list box included) and not a label of a control; one hidden from assistive technology (`aria-hidden`) and a container around a rendered control Tab reaches are review items |
 | keyboard-trap  | 2.1.2     | 9.2.1.2  | the Tab walk cycles in a non-modal surface and neither Shift+Tab nor Escape leaves                                                                                                                                                                                                                                                                                             |
-| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab leaving an open modal; Shift+Tab not retracing (review)                                                                                                                                                                                                                                                                                                 |
+| focus-order    | 2.4.3     | 9.2.4.3  | positive tabindex; Tab reaching anything outside an open modal; page body active while a modal stays open, or Shift+Tab failing to retrace Tab (review)                                                                                                                                                                                                                        |
 | focus-visible  | 2.4.7     | 9.2.4.7  | at 100 %, pixels of the focused control and 6 px around it compared with the same control unfocused (animations off, caret hidden)                                                                                                                                                                                                                                             |
 | focus-obscured | 2.4.11    | 9.2.4.11 | every sample point of the focused control covered by other content                                                                                                                                                                                                                                                                                                             |
 | focus-return   | 2.4.3     | 9.2.4.3  | dialog opened with Enter on its focused opener (an opener that does not take or keep the focus gets no key: review), closed with Escape: focus still on the page body or a removed element 1.5 s later is a finding (the palette opens by shortcut: a return to the body is right there)                                                                                       |
@@ -132,16 +134,30 @@ Each measurement has a written limit in `criteria.mjs` (what a machine cannot ju
 lists them under "What a machine cannot judge". Uncertain results go to the review list, never to
 the findings:
 
+- axe results marked incomplete, such as text over a gradient whose contrast needs a person,
+  and contrast results under forced colours;
 - a large pointer-only area (backdrop or drop zone), or a pointer-only control inside a tree, list or
   grid item whose keys may operate it;
 - a clickable container (a card, a row) around a control Tab reaches: that control may do the same or
   something else;
+- a rendered, enabled Tab candidate present before and after a walk that left the surface or
+  repeated a stop, but that the walk never visited. Native groups enter through the checked radio
+  or one member of an unchecked group. Arrow-key widgets with roving tabindex contribute their
+  current Tab stop. A transparent control can still take focus, and image-map links use their
+  associated image's box. A person checks whether the missed control has another keyboard path. A
+  surface that closed before this comparison, with stops not yet visited, is a review item too. Editable regions and media controls without
+  a `tabindex` attribute are not part of this comparison;
+- Tab leaving an open modal with the page body active. Chromium does this at a bare native
+  `showModal()` boundary when it loses document focus, then the next Tab returns to the first
+  control. Keiko's command palette keeps focus in its search field. The body reading needs human
+  review because it does not identify a focusable control behind the modal;
 - a text field whose only focus indicator is the caret, and a focused control that is not rendered
   visibly (a stand-in may show its focus);
 - a surface that closes when the viewport shrinks (a window that swaps its content for a "too small"
   notice closes an open dialog with it), and a surface the workspace draws smaller at 200 or 400 %,
   with the magnification its text really gets;
-- controls shown at 100 % and hidden at a zoom level or no longer in the surface, horizontal scrolling around an editor or a
+- controls shown at 100 % and clipped, hidden or no longer in the surface at a zoom level,
+  horizontal scrolling around an editor or a
   table, and a box that scrolls horizontally although the bench finds no text or element that reaches
   past its sides (a hidden tooltip or generated content may widen it);
 - a surface reached in one language only, endless animations, a Tab walk longer than 150 stops,
@@ -167,11 +183,18 @@ the finding keys of two runs and exits 2 when they differ or when the earlier ru
   screen is no zoom defect. Look-alike controls (the same action in every row) are paired one by one
   with those at 100 %, by name where they have different ones. A control that exists only at a zoom
   level, or that a script gives another class there, is not checked for loss.
+- For a control that showed at 100 %, the zoom probe intersects its box with the viewport and
+  overflow clipping edges inside ancestor borders. It tries the permitted scroll placements before
+  judging the visible part. A visible, uncovered sliver needs review: in either dimension, less than
+  24 CSS pixels of the control is visible, or less than all of it if the control is smaller than that
+  at this zoom level. The 24-pixel reference comes from minimum pointer target size. A centre hit and a
+  rectangular area cannot establish whether the remaining label or hit region is usable, or whether
+  another target can serve the same purpose. [WCAG 2.2, Target Size (Minimum)](https://www.w3.org/TR/WCAG22/#target-size-minimum).
 - The Tab walk puts every scroll position back: focus also scrolls boxes a person cannot scroll.
 - The bench measures chromium only.
 - Entries of a list, such as the command palette's commands, are choices, not openers: discovery
   does not select them and lists them under the skipped controls. A surface reachable only through
-  one still has to be in `A11Y_SURFACES`, or the coverage check names it missing.
+  one is not measured; the coverage check names it missing only if it is in `A11Y_SURFACES`.
 - Discovery opens a fixture file's context menu, not the file itself: the editor's text area
   (Monaco) is not walked. Monaco takes Tab for indentation; its exit (Ctrl+M) is a manual check.
 - Target size is measured for targets inside the 1280 × 1024 viewport; the scrolled-off part of a

@@ -120,17 +120,17 @@ export const MEASUREMENTS = Object.freeze({
     title: "axe-core rules",
     criterion: undefined,
     method:
-      "axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA tags over the surface; each violation's impact named in its detail.",
+      "axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA tags over the document; document rules share one location, element results outside the measured surface are not recorded unless the node can no longer be found, and each violation names its impact.",
     limits:
-      "Most of non-text contrast (1.4.11), whether names and labels are meaningful, and every criterion axe has no rule for.",
+      "Incomplete axe results need human review. Most of non-text contrast (1.4.11), meaningful names and labels, and criteria without axe rules still need human assessment.",
   },
   "keyboard-reach": {
-    title: "Pointer-only control",
+    title: "Keyboard reachability",
     criterion: "2.1.1",
     method:
-      "A visible element with a pointer cursor that is neither in the Tab order nor inside a control that is, nor a member of a composite widget the keyboard can enter; a container around a control Tab reaches is listed for review.",
+      "A visible element with a pointer cursor that is neither in the Tab order nor inside a control that is, nor a member of a composite widget the keyboard can enter; a container around a control Tab reaches is listed for review. A completed walk also lists eligible Tab stops it missed.",
     limits:
-      "Whether every function has a keyboard path elsewhere; a pointer cursor on an element without a click handler.",
+      "Whether every function has a keyboard path elsewhere; a pointer cursor on an element without a click handler. The Tab inventory groups native radios and follows authored roving tabindex.",
   },
   "keyboard-trap": {
     title: "Keyboard trap",
@@ -146,7 +146,7 @@ export const MEASUREMENTS = Object.freeze({
     method:
       "A positive tabindex inside the surface, or Tab moving focus out of an open modal dialog while it stays open.",
     limits:
-      "Whether the order is sensible against the visual layout; a Shift+Tab sequence that is not the reverse of Tab is listed for review.",
+      "Whether the order is sensible against the visual layout; an open modal that leaves the body active or a Shift+Tab sequence that does not retrace Tab needs review.",
   },
   "focus-visible": {
     title: "Focus not visible",
@@ -177,7 +177,7 @@ export const MEASUREMENTS = Object.freeze({
     method:
       "At 200 % (640 by 512 CSS pixels): a control laid out in the surface that a person cannot scroll into view (a box with overflow hidden does not scroll for them) or that is covered after scrolling.",
     limits:
-      "Truncated text; a control the layout hides on purpose behind another control is listed for review.",
+      "Truncated text; a control clipped below the reachability size or hidden behind another control is listed for review.",
   },
   reflow: {
     title: "Reflow at 400 %",
@@ -185,7 +185,7 @@ export const MEASUREMENTS = Object.freeze({
     method:
       "At 400 % (320 by 256 CSS pixels): horizontal scrolling of the page or of a visible box in the surface, where a person can scroll it, and controls that a person cannot scroll into view or that are covered.",
     limits:
-      "Whether content needs a two-dimensional layout (editor, table, grid, canvas: listed for review); what widens a box that shows nothing past its sides (listed for review); whether a hidden control has an equivalent.",
+      "Whether content needs a two-dimensional layout (editor, table, grid, canvas: listed for review); what widens a box that shows nothing past its sides (listed for review); whether a clipped control is usable or a hidden control has an equivalent.",
   },
   "target-size": {
     title: "Target smaller than 24 by 24",
