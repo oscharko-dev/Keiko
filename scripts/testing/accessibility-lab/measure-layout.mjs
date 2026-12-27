@@ -29,22 +29,28 @@ export async function measureTargetSize(ctx) {
   }
 }
 
-/** Every control of the facts with its state; those that a person cannot reach come first. */
+/** Every control of the facts with its state; unavailable and clipped controls come first. */
 function controlStates(facts) {
   const lost = facts.lost.map((element) => ({ element, state: "lost" }));
+  const clipped = facts.clipped.map((element) => ({ element, state: "clipped" }));
   const hidden = facts.hidden.map((element) => ({ element, state: "hidden" }));
-  const left = facts.lost.map(identityOf);
+  const left = [...facts.lost, ...facts.clipped].map(identityOf);
   const reached = facts.laidOut.filter((element) => {
     const at = left.indexOf(identityOf(element));
     if (at >= 0) left.splice(at, 1);
     return at < 0;
   });
-  return [...lost, ...hidden, ...reached.map((element) => ({ element, state: "reached" }))];
+  return [
+    ...lost,
+    ...clipped,
+    ...hidden,
+    ...reached.map((element) => ({ element, state: "reached" })),
+  ];
 }
 
 /**
- * What 100 % showed: every control with its state (reached, lost or hidden). A control lost or hidden
- * at a zoom level counts only when 100 % reached it: a skip link parked off screen is no zoom defect.
+ * What 100 % showed: reached, partly clipped, lost and hidden controls. A control parked off screen
+ * at 100 %, such as a skip link, does not count as a zoom loss.
  */
 export function inventoryOf(facts) {
   return controlStates(facts).map(({ element, state }) => ({
@@ -54,11 +60,16 @@ export function inventoryOf(facts) {
   }));
 }
 
+/** A usable centre hit existed at 100 %, including a control that was already clipped. */
+function reachedAtBaseline(state) {
+  return state === "reached" || state === "clipped";
+}
+
 /** How a control finds itself again in the inventory among its look-alikes, the surest way first. */
 const SAME_CONTROL = Object.freeze([
   (was, now) => was.label === now.element.label && was.state === now.state,
   // Of several with its name, the one 100 % reached: a loss is not explained away.
-  (was, now) => was.label === now.element.label && was.state === "reached",
+  (was, now) => was.label === now.element.label && reachedAtBaseline(was.state),
   (was, now) => was.label === now.element.label,
   // A name can change in between ("2 min ago").
   (was, now) => was.state === now.state,
@@ -66,11 +77,12 @@ const SAME_CONTROL = Object.freeze([
 ]);
 
 /**
- * The controls that 100 % reached and a zoom level does not. Look-alike controls (row actions) share a
- * signature, so each control is paired with one of the inventory: one that was out of reach at 100 %
- * stands for itself and for no other. A control of the zoom level without a counterpart is not
- * checked: it exists only there. A control that 100 % reached and that nothing is paired with is gone:
- * the layout took it out of the page, or a script gave it another class.
+ * The controls that had a usable centre hit at 100 % (reached or already clipped there) and are lost,
+ * clipped, hidden or gone at a zoom level; one clipped at both stays a review item. Look-alike
+ * controls (row actions) share a signature, so each control is paired with one of the inventory: one
+ * that was out of reach at 100 % stands for itself and for no other. A control of the zoom level
+ * without a counterpart is not checked: it exists only there. A control with such a hit that nothing
+ * is paired with is gone: the layout took it out of the page, or a script gave it another class.
  */
 function newlyMissed(facts, inventory) {
   const open = [...inventory];
@@ -86,10 +98,10 @@ function newlyMissed(facts, inventory) {
   }
   const missed = (state) =>
     now
-      .filter((control) => control.state === state && before.get(control) === "reached")
+      .filter((control) => control.state === state && reachedAtBaseline(before.get(control)))
       .map((control) => control.element);
-  const gone = open.filter((was) => was.state === "reached");
-  return { lost: missed("lost"), hidden: missed("hidden"), gone };
+  const gone = open.filter((was) => reachedAtBaseline(was.state));
+  return { lost: missed("lost"), clipped: missed("clipped"), hidden: missed("hidden"), gone };
 }
 
 /** The inventory of the surface as it is open now, at 100 %. */
@@ -141,6 +153,15 @@ function lostObservation(facts, zoom, lost) {
       detail: `${String(lost.length)} of ${String(facts.laidOut.length)} controls cannot be brought into view at ${String(zoom)} %${examples(lost)}.`,
     },
   ];
+}
+
+function clippedObservations(zoom, clipped) {
+  return clipped.map((element) => ({
+    outcome: "review",
+    rule: "clipped-control",
+    element,
+    detail: `At ${String(zoom)} % a part of this control is visible, but even after scrolling one dimension stays below its size up to 24 CSS pixels. Can a person identify and operate it?`,
+  }));
 }
 
 function hiddenObservation(facts, zoom, vanished) {
@@ -221,6 +242,7 @@ export function layoutObservations(facts, zoom, inventory) {
   const missed = newlyMissed(facts, inventory);
   return [
     ...lostObservation(facts, zoom, missed.lost),
+    ...clippedObservations(zoom, missed.clipped),
     ...hiddenObservation(facts, zoom, missed.hidden),
     ...goneObservation(facts, zoom, missed.gone),
     ...scrollObservations(facts, zoom),

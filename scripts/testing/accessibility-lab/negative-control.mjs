@@ -1,6 +1,6 @@
 // Accessibility lab (#4958): the negative control. Every run measures two local pages first: one
 // with planted defects, at least one per measurement, and its clean twin. Each planted defect must be
-// found with its criterion and the clean page must have no finding; otherwise the run does not count.
+// found with its criterion. The clean page permits only its deliberate manual-review controls.
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { boundContext, claimBody, replayPath, waitForStable } from "./surface.mjs";
@@ -23,6 +23,20 @@ function lostWhenZoomed(id, surface) {
   ];
 }
 
+/** A visible sliver is a review item at both zoom levels. */
+function clippedWhenZoomed(id, name) {
+  const shape = {
+    rule: "clipped-control",
+    outcome: "review",
+    surface: "control-planted",
+    match: hasClass(name),
+  };
+  return [
+    { ...shape, id: `${id}-at-200`, measurement: "resize-text", criterion: "1.4.4" },
+    { ...shape, id: `${id}-at-400`, measurement: "reflow", criterion: "1.4.10" },
+  ];
+}
+
 /** A box inside the page that scrolls horizontally at 400 %. */
 function innerScroller(id, name) {
   const match = (finding) => hasClass(name)(finding) && hasAnchor("#scroll-x")(finding);
@@ -35,6 +49,31 @@ function innerScroller(id, name) {
  * in for another.
  */
 export const PLANTED = Object.freeze([
+  {
+    id: "axe-incomplete",
+    measurement: "axe",
+    criterion: "1.4.3",
+    rule: "color-contrast",
+    outcome: "review",
+    match: hasClass("planted-axe-incomplete"),
+  },
+  {
+    id: "axe-page-language",
+    measurement: "axe",
+    criterion: "3.1.1",
+    rule: "html-has-lang",
+    surface: "control-planted>document",
+    match: () => true,
+  },
+  {
+    id: "axe-bypass-blocks",
+    measurement: "axe",
+    criterion: "2.4.1",
+    rule: "bypass",
+    outcome: "review",
+    surface: "control-planted>document",
+    match: () => true,
+  },
   { id: "missing-label", measurement: "axe", rule: "label", match: hasClass("planted-label") },
   {
     id: "low-contrast",
@@ -80,6 +119,42 @@ export const PLANTED = Object.freeze([
     criterion: "2.1.2",
     surface: "control-planted",
     match: () => true,
+  },
+  {
+    id: "modal-unvisited-action",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    outcome: "review",
+    rule: "tab-stop-unvisited",
+    surface: "control-planted>dialog",
+    match: hasClass("planted-skipped-action"),
+  },
+  {
+    id: "modal-unvisited-transparent-input",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    outcome: "review",
+    rule: "tab-stop-unvisited",
+    surface: "control-planted>dialog",
+    match: hasClass("planted-faded-input"),
+  },
+  {
+    id: "modal-unvisited-image-map",
+    measurement: "keyboard-reach",
+    criterion: "2.1.1",
+    outcome: "review",
+    rule: "tab-stop-unvisited",
+    surface: "control-planted>dialog",
+    match: hasClass("planted-map-action"),
+  },
+  {
+    id: "modal-body-boundary",
+    measurement: "focus-order",
+    criterion: "2.4.3",
+    outcome: "review",
+    rule: "modal-body-focus",
+    surface: "control-planted>native-modal",
+    match: hasClass("native-control-modal"),
   },
   {
     id: "positive-tabindex",
@@ -134,6 +209,8 @@ export const PLANTED = Object.freeze([
   ...lostWhenZoomed("clipped", "control-planted"),
   ...lostWhenZoomed("hidden-overflow", "control-planted>cut-panel"),
   ...lostWhenZoomed("look-alike-controls", "control-planted>rows-panel"),
+  ...clippedWhenZoomed("partly-clipped", "planted-sliver"),
+  ...clippedWhenZoomed("partly-clipped-at-padding-edge", "planted-bordered-sliver"),
   innerScroller("inner-scroller", "planted-scroller"),
   innerScroller("wrapped-scroller", "planted-wrapped-scroller"),
   {
@@ -167,19 +244,51 @@ function controlFacts(observations, page) {
       criterion: observation.criterion,
       rule: observation.rule ?? null,
       classes: observation.signature.classes,
+      parentClasses: observation.signature.parentClasses ?? [],
       anchor: observation.signature.anchor,
     }));
 }
 
-/**
- * The verdict: every planted defect found with its criterion (and axe rule), no finding on the clean
- * page. Pure, so it is unit tested with hostile inputs.
- */
+// These clean controls exercise documented limits of the measurements.
+const CLEAN_REVIEW_MATCHERS = new Map([
+  [
+    "axe",
+    (fact) =>
+      fact.rule === "color-contrast" &&
+      (hasClass("commands")(fact) || fact.parentClasses.includes("glass-wrap")),
+  ],
+  [
+    "keyboard-reach",
+    (fact) => fact.rule === null && fact.anchor.includes("data-testid=pointer-duplicate"),
+  ],
+  [
+    "focus-obscured",
+    (fact) =>
+      fact.rule === null && fact.anchor === "type=file" && fact.parentClasses.includes("stand-in"),
+  ],
+  [
+    "reflow",
+    (fact) =>
+      fact.rule === null &&
+      fact.anchor === "#scroll-x" &&
+      ["table-box", "menu", "tray"].some((name) => hasClass(name)(fact)),
+  ],
+]);
+
+function expectedCleanReview(fact) {
+  return (
+    fact.surface === "control-clean" && CLEAN_REVIEW_MATCHERS.get(fact.measurement)?.(fact) === true
+  );
+}
+
+function controlName(fact) {
+  return `${fact.measurement}:${fact.rule ?? fact.criterion}`;
+}
+
+/** Every planted defect must match and only deliberate review controls may appear on the clean page. */
 export function evaluateControl(observations) {
   const planted = controlFacts(observations, "control-planted");
-  const clean = controlFacts(observations, "control-clean").filter(
-    (fact) => fact.outcome === "finding",
-  );
+  const clean = controlFacts(observations, "control-clean");
   const cases = PLANTED.map((entry) => {
     const found = planted.some(
       (finding) =>
@@ -193,14 +302,16 @@ export function evaluateControl(observations) {
     return { id: entry.id, measurement: entry.measurement, found };
   });
   const missed = cases.filter((entry) => !entry.found).map((entry) => entry.id);
-  const falseFindings = clean.map(
-    (finding) => `${finding.measurement}:${finding.rule ?? finding.criterion}`,
-  );
+  const falseFindings = clean.filter((fact) => fact.outcome === "finding").map(controlName);
+  const unexpectedReviews = clean
+    .filter((fact) => fact.outcome === "review" && !expectedCleanReview(fact))
+    .map(controlName);
   return {
-    passed: missed.length === 0 && falseFindings.length === 0,
+    passed: missed.length === 0 && falseFindings.length === 0 && unexpectedReviews.length === 0,
     cases,
     missed,
     falseFindings,
+    unexpectedReviews,
   };
 }
 
@@ -236,9 +347,18 @@ const PLANTED_PANELS = Object.freeze([
 export function controlSurfaces() {
   const out = [];
   for (const [name, file] of Object.entries(CONTROL_PAGES)) {
-    const base = { kind: "shell", path: [], file, emptyState: false, windowType: null, depth: 0 };
+    const base = {
+      kind: "shell",
+      path: [],
+      file,
+      documentPlace: `control-${name}>document`,
+      emptyState: false,
+      windowType: null,
+      depth: 0,
+    };
     out.push({ ...base, key: `control-${name}`, name: `Control page (${name})` });
     out.push(controlDialog(base, name, "panel", "Open panel"));
+    out.push(controlDialog(base, name, "native-modal", "Open native dialog"));
     if (name === "planted")
       out.push(...PLANTED_PANELS.map((panel) => controlDialog(base, name, ...panel)));
     out.push(

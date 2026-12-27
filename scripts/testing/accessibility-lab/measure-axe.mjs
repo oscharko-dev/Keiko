@@ -1,8 +1,7 @@
-// Accessibility lab (#4958): axe-core over the surface through the shared runner of the axe smoke
-// (`runAxe`, imported unchanged). The runner returns rule ids without their tags, so the bench reads
-// each rule's WCAG tags from the axe bundle it injected and maps them to the success criterion.
+// Accessibility lab (#4958): one axe-core scan of the document in each replayed page state.
+// Document rules share a report location. Element rules are attributed to the measured surface.
 /* global document, window */
-import { runAxe } from "../../../tests/e2e/support/axe.ts";
+import { runDocumentAxe } from "../../../tests/e2e/support/axe.ts";
 import { criterionFromAxeTag } from "./criteria.mjs";
 import { ROOT_SELECTOR } from "./surface.mjs";
 
@@ -21,23 +20,34 @@ async function ruleTags(page) {
   );
 }
 
-/**
- * The element an axe node targets. A target entry that is a list walks shadow roots; a target of
- * more than one entry lies in a frame, which the bench does not enter: it gets an element built
- * from the rule and the target, so the violation is still recorded.
- */
-async function nodeElement(page, rule, target) {
-  const element = await page.evaluate((parts) => {
-    if (parts.length !== 1) return null;
-    const chain = Array.isArray(parts[0]) ? parts[0] : [parts[0]];
-    let scope = document;
-    for (const selector of chain.slice(0, -1)) {
-      scope = scope?.querySelector(selector)?.shadowRoot ?? null;
-    }
-    const found = scope?.querySelector(chain.at(-1)) ?? null;
-    return found === null ? null : window.__a11yLab.describe(found);
-  }, target);
-  return element ?? targetElement(rule, target);
+/** Locates the outer target, following a selector chain through any shadow roots. */
+async function locateNode(page, target) {
+  return page.evaluate(
+    ({ parts, rootSelector }) => {
+      const root = document.querySelector(rootSelector);
+      if (root === null) throw new Error("Axe surface is missing");
+      let scope = document;
+      let found;
+      let inside = false;
+      for (const selector of [parts[0]].flat()) {
+        found = scope?.querySelector(selector);
+        if (!found) return null;
+        inside ||= root.contains(found);
+        scope = found.shadowRoot;
+      }
+      if (found.matches("html, head, head *, body") && parts.length === 1) {
+        const { role, tag, anchor, label } = window.__a11yLab.describe(found);
+        return { place: "document", element: { role, tag, anchor, label } };
+      }
+      if (!inside) return { place: "outside" };
+      // A longer target points into a frame. Keep the node, with a signature from its selectors.
+      return {
+        place: "surface",
+        element: parts.length === 1 ? window.__a11yLab.describe(found) : null,
+      };
+    },
+    { parts: target, rootSelector: ROOT_SELECTOR },
+  );
 }
 
 /** A stand-in element for a node the bench cannot find again: its key rests on rule and target. */
@@ -52,37 +62,43 @@ export function targetElement(rule, target) {
   };
 }
 
-/**
- * Under forced colours the browser replaces Keiko's palette with system colours, so a contrast
- * result there measures the system palette, not Keiko's tokens: it is a review item.
- */
+async function recordNode(ctx, target, result, incomplete) {
+  const located = await locateNode(ctx.page, target);
+  if (located?.place === "outside") return;
+  const element = located?.element ?? targetElement(result.rule, target);
+  // Keep an incomplete sighting visible even when the same node has a violation in another state.
+  if (incomplete) element.anchor += "#axe-incomplete";
+  await ctx.record({ ...result, element }, located?.place);
+}
+
+async function recordRule(ctx, rule, criterion, incomplete) {
+  // Forced colours replace Keiko's palette with system colours. A contrast result there needs review.
+  const forcedContrast = ctx.condition.contrast === "forced-colors" && rule.id.includes("contrast");
+  const status = incomplete ? "needs manual review" : (rule.impact ?? "no impact");
+  const result = {
+    measurement: "axe",
+    criterion,
+    rule: rule.id,
+    impact: rule.impact,
+    outcome: incomplete || forcedContrast ? "review" : "finding",
+    detail: `${rule.help} (axe ${rule.id}, ${status})`,
+  };
+  for (const node of rule.nodes) await recordNode(ctx, node.target, result, incomplete);
+}
+
 export async function measureAxe(ctx) {
-  const violations = await runAxe(ctx.page, ROOT_SELECTOR);
-  if (violations.length === 0) return;
+  const { violations, incomplete } = await runDocumentAxe(ctx.page);
+  if (violations.length === 0 && incomplete.length === 0) return;
   const tags = await ruleTags(ctx.page);
-  const unmapped = [];
-  for (const violation of violations) {
-    const criterion = criterionOfRule(tags[violation.id] ?? []);
-    if (criterion === undefined) {
-      unmapped.push(violation.id);
-      continue;
-    }
-    const forcedContrast =
-      ctx.condition.contrast === "forced-colors" && violation.id.includes("contrast");
-    for (const node of violation.nodes) {
-      const element = await nodeElement(ctx.page, violation.id, node.target);
-      await ctx.record({
-        measurement: "axe",
-        criterion,
-        rule: violation.id,
-        impact: violation.impact,
-        outcome: forcedContrast ? "review" : "finding",
-        element,
-        detail: `${violation.help} (axe ${violation.id}, ${violation.impact ?? "no impact"})`,
-      });
+  for (const [rules, needsReview] of [
+    [violations, false],
+    [incomplete, true],
+  ]) {
+    for (const rule of rules) {
+      const criterion = criterionOfRule(tags[rule.id] ?? []);
+      // A rule without a success criterion is a bench error, so the gap cannot read as a pass.
+      if (criterion === undefined) throw new Error(`axe rule without a criterion tag: ${rule.id}`);
+      await recordRule(ctx, rule, criterion, needsReview);
     }
   }
-  // A rule the bench cannot map to a success criterion is a bench error, never a silent gap.
-  if (unmapped.length > 0)
-    throw new Error(`axe rules without a criterion tag: ${unmapped.join(", ")}`);
 }

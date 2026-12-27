@@ -80,6 +80,20 @@ async function recordClosedByZoom(ctx, surface) {
   return true;
 }
 
+export function measurementContext(page, surface, condition, recorder) {
+  return {
+    page,
+    condition,
+    record: (observation, place) =>
+      recorder.record(
+        page,
+        place === "document" ? (surface.documentPlace ?? "Document") : surface.key,
+        condition,
+        observation,
+      ),
+  };
+}
+
 async function runStep({ page, surface, session, step, recorder, errors, inventory }) {
   await page.setViewportSize(ZOOMS[step.zoom]);
   await applyContrast(page, step.contrast);
@@ -90,11 +104,7 @@ async function runStep({ page, surface, session, step, recorder, errors, invento
     lang: session.lang,
     zoom: step.zoom,
   };
-  const ctx = {
-    page,
-    condition,
-    record: (observation) => recorder.record(page, surface.key, condition, observation),
-  };
+  const ctx = measurementContext(page, surface, condition, recorder);
   if (!(await rootOpen(page))) {
     if (await recordClosedByZoom(ctx, surface)) return;
     // At 100 % a closed surface is a bench error: measuring the page behind it would read as clean.
@@ -183,11 +193,9 @@ export async function runPlanOver(plan, targetsFor, recorder, errors) {
     )) {
       const condition = { theme: entry.theme, contrast: "baseline", lang: entry.lang, zoom: 100 };
       await guarded(errors, surface, condition, "focus-return", () =>
-        measureFocusReturn(open, surface, condition, (page) => ({
-          page,
-          condition,
-          record: (observation) => recorder.record(page, surface.key, condition, observation),
-        })),
+        measureFocusReturn(open, surface, condition, (page) =>
+          measurementContext(page, surface, condition, recorder),
+        ),
       );
     }
   }
@@ -201,11 +209,9 @@ export async function runPlanOver(plan, targetsFor, recorder, errors) {
         motion: "reduced-motion",
       };
       await guarded(errors, surface, condition, "reduced-motion", () =>
-        measureMotion(open, surface, condition, (page) => ({
-          page,
-          condition,
-          record: (observation) => recorder.record(page, surface.key, condition, observation),
-        })),
+        measureMotion(open, surface, condition, (page) =>
+          measurementContext(page, surface, condition, recorder),
+        ),
       );
     }
   }

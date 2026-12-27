@@ -24,47 +24,54 @@ export interface AxeViolation {
   readonly nodes: readonly { readonly target: readonly string[] }[];
 }
 
+interface AxeScan {
+  readonly violations: readonly AxeViolation[];
+  readonly incomplete: readonly AxeViolation[];
+}
+
 // Runs axe over the element matched by `selector` and returns every violation. Callers decide which
 // impact levels are gating (the smoke gate fails on serious/critical, matching the W10 criterion).
 export async function runAxe(page: Page, selector: string): Promise<readonly AxeViolation[]> {
-  // A single page is scanned more than once by callers that re-measure one surface across contrast
-  // modes, so inject the bundle only when it is not already there instead of re-evaluating it per
-  // scan. The bundle is an IIFE assigning `window.axe`, so a re-inject would be correct but wasteful.
+  return (await scanAxe(page, selector)).violations;
+}
+
+// The lab also needs document-wide rules and nodes that axe leaves for human review.
+export async function runDocumentAxe(page: Page): Promise<AxeScan> {
+  return scanAxe(page, null);
+}
+
+async function scanAxe(page: Page, selector: string | null): Promise<AxeScan> {
+  // Evaluated through the DevTools protocol rather than an inline <script>, which the installed
+  // artifact's Content-Security-Policy refuses (#4857). Reuse it across scans of one document.
   const alreadyInjected = await page.evaluate(() => "axe" in window);
-  // Evaluated through the DevTools protocol rather than an inline <script>: the installed artifact
-  // enforces its Content-Security-Policy, which refuses an inline script tag, and the lab must keep
-  // that policy on so a CSP defect in the product stays visible (#4857).
   if (!alreadyInjected) await page.evaluate(AXE_SOURCE);
   return page.evaluate(
     async ({ rootSelector, tags }) => {
-      const root = document.querySelector(rootSelector);
-      if (root === null) throw new Error(`Axe target not found: ${rootSelector}`);
+      const root = rootSelector === null ? document : document.querySelector(rootSelector);
+      if (root === null) throw new Error(`Axe target not found: ${String(rootSelector)}`);
       const axeRunner = (
         window as unknown as {
           readonly axe: {
             readonly run: (
-              context: Element,
+              context: Document | Element,
               options: {
                 readonly runOnly: { readonly type: "tag"; readonly values: readonly string[] };
               },
-            ) => Promise<{
-              readonly violations: readonly {
-                readonly id: string;
-                readonly impact: string | null;
-                readonly help: string;
-                readonly nodes: readonly { readonly target: readonly string[] }[];
-              }[];
-            }>;
+            ) => Promise<AxeScan>;
           };
         }
       ).axe;
       const result = await axeRunner.run(root, { runOnly: { type: "tag", values: tags } });
-      return result.violations.map((violation) => ({
-        id: violation.id,
-        impact: violation.impact ?? null,
-        help: violation.help,
-        nodes: violation.nodes.map((node) => ({ target: node.target })),
-      }));
+      const projectRule = (rule: AxeViolation): AxeViolation => ({
+        id: rule.id,
+        impact: rule.impact ?? null,
+        help: rule.help,
+        nodes: rule.nodes.map((node) => ({ target: node.target })),
+      });
+      return {
+        violations: result.violations.map(projectRule),
+        incomplete: rootSelector === null ? result.incomplete.map(projectRule) : [],
+      };
     },
     { rootSelector: selector, tags: [...WCAG_TAGS] },
   );
