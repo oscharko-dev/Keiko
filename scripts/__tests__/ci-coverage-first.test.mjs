@@ -74,3 +74,23 @@ describe("the coverage shards are queued first", () => {
     expect(jobs["coverage-first"].permissions).toEqual({});
   });
 });
+
+describe("checkout recovery is confined to setup", () => {
+  it.each(["secret-scan", "coverage-scripts"])("bounds one retry of %s checkout", (id) => {
+    const [initial, retry, next] = jobs[id].steps;
+    expect(initial.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/u);
+    expect(initial).toMatchObject({
+      id: "initial-checkout",
+      "timeout-minutes": 2,
+      "continue-on-error": true,
+    });
+    expect(retry).toMatchObject({
+      uses: initial.uses,
+      if: "${{ !cancelled() && steps.initial-checkout.outcome == 'failure' }}",
+      with: initial.with,
+      "timeout-minutes": 2,
+    });
+    expect(retry["continue-on-error"]).toBeUndefined();
+    expect(next.uses).toMatch(/^actions\/setup-node@[0-9a-f]{40}$/u);
+  });
+});

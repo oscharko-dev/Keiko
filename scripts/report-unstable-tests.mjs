@@ -11,13 +11,17 @@
 // unstable tests and the consistently failing ones, append the table to the job summary in CI, and
 // exit 1 when either list is not empty, or 2 when no verdict could be read or no test executed.
 
-import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { Buffer } from "node:buffer";
+import { spawn as spawnProcess } from "node:child_process";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { compareStrings } from "./lib/compare-strings.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
+
+import StabilityReporter from "./lib/vitest-stability-reporter.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VITEST_BIN = join(ROOT, "node_modules", "vitest", "vitest.mjs");
@@ -174,6 +178,7 @@ export function vitestPlan(argv) {
  * killed run is a measurement failure, since its report can show every test passed.
  */
 export function explainedVerdicts(result, verdicts, seed) {
+  if (result.error) throw result.error;
   const failed = [...verdicts.values()].includes("failed");
   if (result.status === 0 || (result.status === 1 && failed)) return verdicts;
   const exit =
@@ -183,9 +188,80 @@ export function explainedVerdicts(result, verdicts, seed) {
   );
 }
 
-function runVitest({ shard, filters }, seed, directory, spawn) {
+function vitestProgress(journal) {
+  const started = new Map();
+  const errors = [];
+  // When the process is killed mid-write, the journal still has every complete event.
+  for (const line of readFileSync(journal, "utf8").split("\n").slice(0, -1)) {
+    const { event, id, path, message } = JSON.parse(line);
+    if (event === "started") started.set(id, path);
+    if (event === "finished") started.delete(id);
+    if (event === "error") errors.push(message);
+  }
+  return { unfinished: [...new Set(started.values())].sort(compareStrings), errors };
+}
+
+function readVitestResult(output, result, seed) {
+  try {
+    const report = JSON.parse(readFileSync(output, "utf8"));
+    const verdicts = vitestVerdicts(report);
+    const failures = report.testResults
+      .flatMap((file) => [
+        file.message,
+        ...(file.assertionResults ?? []).flatMap((test) => test.failureMessages ?? []),
+      ])
+      .filter(Boolean);
+    return { verdicts, failures, measurementError: vitestMeasurementError(result, verdicts, seed) };
+  } catch (error) {
+    const verdicts = new Map();
+    const exit = vitestMeasurementError(result, verdicts, seed);
+    return {
+      verdicts,
+      failures: [],
+      measurementError: [exit, error.message].filter(Boolean).join("\n"),
+    };
+  }
+}
+
+function vitestMeasurementError(result, verdicts, seed) {
+  try {
+    explainedVerdicts(result, verdicts, seed);
+    if (executedTestCount(mergeVerdicts([verdicts])) === 0)
+      return "no test executed in this repetition";
+    return undefined;
+  } catch (error) {
+    return error.message;
+  }
+}
+
+const STDERR_TAIL_BYTES = 8_000;
+
+function spawnVitest(node, args, options) {
+  return new Promise((resolveExit) => {
+    const child = spawnProcess(node, args, { ...options, stdio: ["inherit", "inherit", "pipe"] });
+    let tail = Buffer.alloc(0);
+    let error;
+    child.stderr.on("data", (chunk) => {
+      const suffix = chunk.subarray(-STDERR_TAIL_BYTES);
+      const remaining = STDERR_TAIL_BYTES - suffix.length;
+      const prefix = remaining === 0 ? Buffer.alloc(0) : tail.subarray(-remaining);
+      tail = Buffer.concat([prefix, suffix]);
+    });
+    child.stderr.pipe(process.stderr, { end: false });
+    child.on("error", (failure) => {
+      error = failure;
+    });
+    child.on("close", (status, signal) => {
+      resolveExit({ status, signal, error, stderr: tail.toString("utf8").trim() });
+    });
+  });
+}
+
+async function runVitest({ shard, filters }, seed, directory, spawn) {
   const output = join(directory, `run-${String(seed)}.json`);
-  const result = spawn(
+  const journal = join(directory, `run-${String(seed)}.jsonl`);
+  writeFileSync(journal, "");
+  const result = await spawn(
     process.execPath,
     [
       VITEST_BIN,
@@ -195,28 +271,67 @@ function runVitest({ shard, filters }, seed, directory, spawn) {
       `--sequence.seed=${String(seed)}`,
       "--reporter=dot",
       "--reporter=json",
+      `--reporter=${StabilityReporter.modulePath}`,
       `--outputFile.json=${output}`,
       ...filters,
     ],
-    { cwd: ROOT, stdio: "inherit" },
+    {
+      cwd: ROOT,
+      stdio: "inherit",
+      env: { ...process.env, KEIKO_VITEST_STABILITY_JOURNAL: journal },
+    },
   );
-  return explainedVerdicts(result, vitestVerdicts(JSON.parse(readFileSync(output, "utf8"))), seed);
+  const progress = vitestProgress(journal);
+  const reading = readVitestResult(output, result, seed);
+  const stderr =
+    progress.errors.length === 0 && reading.measurementError ? result.stderr : undefined;
+  return { seed, ...progress, ...reading, stderr };
 }
 
-function measureVitest(argv, { spawn }) {
+async function measureVitest(argv, { log, spawn }) {
   const plan = vitestPlan(argv);
   const { shard, seeds } = plan;
   const directory = mkdtempSync(join(tmpdir(), "keiko-unstable-"));
   try {
-    const runs = seeds.map((seed) => runVitest(plan, seed, directory, spawn));
+    // Finish each repetition before starting the next seed to keep its load independent.
+    const runs = await Array.fromAsync(seeds, (seed) => {
+      log("Starting Vitest seed " + String(seed));
+      return runVitest(plan, seed, directory, spawn);
+    });
     return {
       label: `unit suites, shard ${shard}`,
-      samples: mergeVerdicts(runs),
+      samples: mergeVerdicts(runs.map(({ verdicts }) => verdicts)),
       runCount: seeds.length,
+      runs,
     };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+function incomplete({ unfinished, errors, measurementError }) {
+  return unfinished.length > 0 || errors.length > 0 || measurementError !== undefined;
+}
+
+function formatVitestRun(run, excerptLimit) {
+  const { seed, unfinished, errors, failures, measurementError, stderr } = run;
+  const red = incomplete(run) || [...run.verdicts.values()].includes("failed");
+  const heading = `#### Vitest seed ${String(seed)} · ${red ? "red" : "green"}`;
+  const files =
+    unfinished.length === 0
+      ? []
+      : ["", "Started without a file result", "", ...unfinished.map((path) => "- " + path)];
+  const diagnostics = [...errors, stderr, measurementError, ...failures]
+    .filter(Boolean)
+    .join("\n\n");
+  const excerpt = diagnostics
+    .slice(0, excerptLimit)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  const details = excerpt.length === 0 ? [] : ["", `<pre>${excerpt}</pre>`];
+  if (diagnostics.length > excerptLimit) details.push("", "Full error text is in the job log.");
+  return [heading, ...files, ...details, ""].join("\n");
 }
 
 function measurePlaywright(argv) {
@@ -233,28 +348,42 @@ const MEASURES = Object.freeze({ vitest: measureVitest, playwright: measurePlayw
 /**
  * Measures one mode and publishes the report; 0 is a stable suite, 1 an unstable or failing one.
  * `env`, `log` and `spawn` are seams for the in-process tests; the command line uses the process
- * environment, the console and `spawnSync`.
+ * environment, the console and an output-streaming child process.
  */
-export function main(argv, deps = {}) {
-  const { env, log, spawn } = { env: process.env, log: console.log, spawn: spawnSync, ...deps };
+export async function main(argv, deps = {}) {
+  const { env, log, spawn } = { env: process.env, log: console.log, spawn: spawnVitest, ...deps };
   const [mode, ...rest] = argv;
   if (!Object.hasOwn(MEASURES, mode)) throw new TypeError("mode must be vitest or playwright");
-  const { label, samples, runCount } = MEASURES[mode](rest, { spawn });
+  const { label, samples, runCount, runs = [] } = await MEASURES[mode](rest, { log, spawn });
+  if (runs.some(incomplete)) {
+    publishReport(
+      "### Unstable tests: " + label + "\n\nCould not measure every repetition.\n",
+      runs,
+      log,
+      env,
+    );
+    return 2;
+  }
   if (samples.size === 0) throw new Error("no test verdict was reported");
   // A report in which every test was skipped proves nothing about stability.
   if (executedTestCount(samples) === 0)
     throw new Error("no test executed: every verdict was skipped or file-level");
   const result = classify(samples, runCount);
   const report = formatReport(label, samples.size, runCount, result);
-  log(report);
-  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, report);
+  publishReport(report, runs, log, env);
   return result.unstable.length === 0 && result.failing.length === 0 ? 0 : 1;
 }
 
+function publishReport(report, runs, log, env) {
+  const formatRuns = (limit) => runs.map((run) => formatVitestRun(run, limit)).join("\n");
+  log(report + formatRuns(Infinity));
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, report + formatRuns(8_000));
+}
+
 /** The exit code of one command-line run; 2 is a measurement that could not be made at all. */
-export function cli(argv, { error = console.error, ...deps } = {}) {
+export async function cli(argv, { error = console.error, ...deps } = {}) {
   try {
-    return main(argv, deps);
+    return await main(argv, deps);
   } catch (error_) {
     error(`report-unstable-tests: could not measure — ${error_.message}`);
     return 2;
@@ -262,5 +391,5 @@ export function cli(argv, { error = console.error, ...deps } = {}) {
 }
 
 if (isMainModule(import.meta.url)) {
-  process.exitCode = cli(process.argv.slice(2));
+  process.exitCode = await cli(process.argv.slice(2));
 }

@@ -243,6 +243,15 @@ job-granular-with-dependents; re-running one job of a run whose other failure is
 re-execute the genuine one through its dependents. The run-level all-or-nothing rule in D2 is the
 only formulation that cannot re-execute a real defect.
 
+**Extend the observer to jobs cancelled during checkout.** Checkouts consumed the full job budget
+for `Secret scan` (161036754867) and `Coverage shard (scripts 3/3)` (161048753655) before any
+measurement started. Both checkout steps ended `cancelled`, a status also used by deliberate
+cancellation. The coverage run itself ended `cancelled`. Letting the observer re-run these jobs
+would require widening the cancellation or executed-step rules. Instead the two jobs bound each
+checkout attempt to two minutes and permit one second attempt within the same job after a failed
+first checkout. Both attempts use the original checkout inputs. The job still fails if the second
+checkout fails. Every measurement stays downstream of checkout and runs at most once per attempt.
+
 **Classify from the job log instead of the annotation.** Log text is unbounded, attacker-influenceable
 in a pull request, and would put raw bodies inside the decision evidence. The annotation set is
 GitHub-authored, bounded, and already redaction-safe as an id.

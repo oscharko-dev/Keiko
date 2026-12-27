@@ -62,7 +62,8 @@ export const REUSABLE_GATES = Object.freeze({
   "coverage-packages": { legs: shardLegs("Coverage shard (packages #/6)", 6) },
   "coverage-scripts": { legs: shardLegs("Coverage shard (scripts #/3)", 3) },
   "portable-secure-read": {
-    legs: ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"].map((target) => ({
+    // PR evidence covers the integration matrix. Intel runs in nightly full control.
+    legs: ["linux-x64", "windows-x64", "macos-arm64"].map((target) => ({
       name: `Portable secure-read smoke (${target})`,
       leg: { platform_target: target },
     })),

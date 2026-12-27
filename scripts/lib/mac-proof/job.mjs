@@ -55,8 +55,13 @@ function includedLegs(entries, wanted) {
 
 function matrixLeg(definition, wanted) {
   const matrix = definition.strategy?.matrix ?? {};
-  const found =
-    matrix.include === undefined ? axisLegs(matrix, wanted) : includedLegs(matrix.include, wanted);
+  // The VM certifies a PR leg. The nightly caller's inputs and step contexts are absent here.
+  const matrixScope = expressionScope({ github: { event_name: "pull_request" }, inputs: {} });
+  const include = interpolate(matrix.include, matrixScope);
+  if (include !== undefined && !Array.isArray(include)) {
+    throw new Error("the job has no readable matrix include");
+  }
+  const found = include === undefined ? axisLegs(matrix, wanted) : includedLegs(include, wanted);
   if (found.length !== 1) throw new Error("the job has no single leg for this check");
   return found[0];
 }

@@ -153,7 +153,11 @@ the memory and processor seconds of each Linux job.
 
 ## What it cannot check
 
-- Windows and Intel Mac jobs, and jobs whose subject is a Linux x64 binary on Apple silicon.
+- Windows jobs and jobs whose subject is a Linux x64 binary on Apple silicon.
+- Intel Mac jobs. CI's portable secure-read Intel leg exists only in nightly full control,
+  on its schedule or when started by hand. The local pull-request plan has three secure-read
+  legs. Nightly full control can surface an Intel-only failure after integration. The portable
+  release workflow keeps its Intel checks.
 - Published actions other than checkout, Node.js, cache and artifacts, among them zizmor, the OSV scanner
   and CodeQL.
 - macOS jobs that need administrator rights.

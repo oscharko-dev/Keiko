@@ -1,0 +1,67 @@
+import { spawnSync } from "node:child_process";
+import { availableParallelism, freemem } from "node:os";
+import { clearInterval, setInterval } from "node:timers";
+
+const KIB_PER_MIB = 1024;
+const SAMPLE_INTERVAL_MS = 30_000;
+
+/** Sum just this Stryker process and its descendants. No invocation text enters the sample. */
+function processTreeFootprint(output, root) {
+  const processes = output
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/u).map(Number))
+    .filter((fields) => fields.length === 3 && fields.every(Number.isFinite));
+  const descendants = new Set([root]);
+  const childrenByParent = Map.groupBy(processes, ([, parent]) => parent);
+  for (const parent of descendants) {
+    for (const [child] of childrenByParent.get(parent) ?? []) descendants.add(child);
+  }
+  const live = processes.filter(([pid]) => descendants.has(pid));
+  if (live.length === 0) return null;
+  const rss = live.reduce((sum, [, , kib]) => sum + kib, 0);
+  return { processes: live.length, rssMiB: Math.round(rss / KIB_PER_MIB) };
+}
+
+function sample(spawn) {
+  const ps = spawn("/bin/ps", ["-axo", "pid=,ppid=,rss="], {
+    encoding: "utf8",
+    timeout: 1_000,
+  });
+  return {
+    processorCount: availableParallelism(),
+    freeMiB: Math.round(freemem() / (KIB_PER_MIB * KIB_PER_MIB)),
+    processTree: ps.status === 0 ? processTreeFootprint(ps.stdout, process.pid) : null,
+  };
+}
+
+function record(stage, measurements) {
+  console.log("mutation-part-load: " + JSON.stringify({ stage, ...measurements }));
+}
+
+class SecurityMutationLoadReporter {
+  constructor(spawn = spawnSync) {
+    this.sample = () => sample(spawn);
+    record("start", this.sample());
+    this.monitor = setInterval(() => record("sample", this.sample()), SAMPLE_INTERVAL_MS).unref();
+  }
+
+  onMutationTestingPlanReady({ mutantPlans }) {
+    record("plan", {
+      mutants: mutantPlans.length,
+      staticMutants: mutantPlans.filter(({ mutant }) => mutant.static === true).length,
+      estimatedTestMs: Math.round(
+        mutantPlans.reduce((sum, { netTime }) => sum + (netTime ?? 0), 0),
+      ),
+    });
+  }
+
+  wrapUp() {
+    clearInterval(this.monitor);
+    record("finish", this.sample());
+  }
+}
+
+export const strykerPlugins = [
+  { kind: "Reporter", name: "keiko-part-load", injectableClass: SecurityMutationLoadReporter },
+];

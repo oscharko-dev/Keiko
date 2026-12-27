@@ -211,7 +211,6 @@ describe("candidateProvedEveryReusedJob", () => {
     "Portable secure-read smoke (linux-x64)",
     "Portable secure-read smoke (windows-x64)",
     "Portable secure-read smoke (macos-arm64)",
-    "Portable secure-read smoke (macos-x64)",
     "Firefox smoke (shard 1/2)",
     "Firefox smoke (shard 2/2)",
     "WebKit smoke (shard 1/2)",
@@ -223,6 +222,16 @@ describe("candidateProvedEveryReusedJob", () => {
     "Coverage shard (scripts 2/3)",
     "Coverage shard (scripts 3/3)",
   ].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
+
+  it("accepts a regular PR with three hosted portable proofs and no Intel leg", async () => {
+    stubFetch({ "/jobs": { body: { jobs: everyJob } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(true);
+    const proof = proofOf(new Map(everyJob.map(({ name, conclusion }) => [name, conclusion])));
+    const lent = provenGates(proof, true);
+    expect(lent).toContain(",portable-secure-read,");
+    expect(lent).not.toContain("portable-secure-read/macos-x64");
+    expect(proof.unproven).toEqual([]);
+  });
 
   it("accepts a candidate that executed every reused job", async () => {
     stubFetch({ "/jobs": { body: { jobs: everyJob } } });
@@ -310,7 +319,7 @@ describe("candidateProvedEveryReusedJob", () => {
     await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
   });
 
-  it.each(["linux-x64", "windows-x64", "macos-arm64", "macos-x64"])(
+  it.each(["linux-x64", "windows-x64", "macos-arm64"])(
     "refuses reuse when the portable secure-read proof for %s is absent or failed",
     async (target) => {
       const name = `Portable secure-read smoke (${target})`;
