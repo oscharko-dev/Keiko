@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withUiLifecycleGuard } from "./ui-lifecycle-guard.js";
+import { RENEW_SHORTCUT, RENEW_WINDOWS_SCRIPT_SHORTCUT } from "./launcher-location.js";
 import { nativeUiGenerationReaped } from "./native-ui-reap.js";
 // `keiko repair` — an offline, deterministic remediation pass that fixes a broken or
 // half-installed local Keiko state so a user gets a working install without a full
@@ -170,6 +171,7 @@ const REPAIR_RECORDS_OPERATION = defineActivityLogOperation({
         "unreadable",
         "modified",
         "shortcut-unreadable",
+        "renewal-required",
         "prune-planned",
         "pruned",
         "prune-failed",
@@ -178,6 +180,13 @@ const REPAIR_RECORDS_OPERATION = defineActivityLogOperation({
     missingCount: { type: "integer", dataClass: "count", required: false },
     modifiedCount: { type: "integer", dataClass: "count", required: false },
     unreadableCount: { type: "integer", dataClass: "count", required: false },
+    renewalRequiredCount: { type: "integer", dataClass: "count", required: false },
+    surface: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["launcher-status"],
+    },
     prunedCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
@@ -193,6 +202,7 @@ const RECORD_ERROR_KINDS = {
   unreadable: "read-failed",
   modified: "conflict",
   "shortcut-unreadable": "read-failed",
+  "renewal-required": "unavailable",
   "prune-planned": undefined,
   pruned: undefined,
   "prune-failed": "write-failed",
@@ -200,7 +210,7 @@ const RECORD_ERROR_KINDS = {
 
 type RepairRecordsFields = ActivityLogEventFields<typeof REPAIR_RECORDS_OPERATION>;
 
-function emitRepairRecordsVerdict(
+export function emitRepairRecordsVerdict(
   sink: SecurityLogSink | undefined,
   fields: RepairRecordsFields,
   errorKind: ActivityLogErrorKind | undefined = RECORD_ERROR_KINDS[fields.outcome],
@@ -581,20 +591,27 @@ function checkRuntimeStateArtifacts(
   return results;
 }
 
-function inspectLauncherShortcuts(shortcuts: readonly LauncherStateEntry[]): {
+function inspectLauncherShortcuts(
+  shortcuts: readonly LauncherStateEntry[],
+  io: CliIo,
+): {
   readonly missing: ReadonlySet<string>;
   readonly modifiedCount: number;
+  readonly renewalRequiredCount: number;
   readonly unreadableCount: number;
   readonly readFailureKind: InstallReadFailureKind | undefined;
 } {
   const missing = new Set<string>();
   let modifiedCount = 0;
+  let renewalRequiredCount = 0;
   const readFailureLog = createInstallReadFailureLog();
   for (const entry of shortcuts) {
     try {
       const health = classifyLauncherEntry(entry);
       if (health === "missing") missing.add(entry.path);
       else if (health === "modified") modifiedCount += 1;
+      else if (health === "legacy-windows-script") renewalRequiredCount += 1;
+      else if (health === "legacy") io.out(`${RENEW_SHORTCUT}\n`);
     } catch (error) {
       readFailureLog.record("launcher-shortcut", error, entry.path);
     }
@@ -603,6 +620,7 @@ function inspectLauncherShortcuts(shortcuts: readonly LauncherStateEntry[]): {
   return {
     missing,
     modifiedCount,
+    renewalRequiredCount,
     unreadableCount: failures.length,
     readFailureKind: failures[0]?.errorKind,
   };
@@ -611,15 +629,16 @@ function inspectLauncherShortcuts(shortcuts: readonly LauncherStateEntry[]): {
 interface LauncherPruneCounts {
   readonly missingCount: number;
   readonly modifiedCount: number;
+  readonly renewalRequiredCount: number;
   readonly unreadableCount: number;
 }
 
 function recordsOutcome(
-  unreadableCount: number,
-  modifiedCount: number,
-): "shortcut-unreadable" | "modified" | undefined {
-  if (unreadableCount > 0) return "shortcut-unreadable";
-  return modifiedCount > 0 ? "modified" : undefined;
+  counts: LauncherPruneCounts,
+): "shortcut-unreadable" | "modified" | "renewal-required" | undefined {
+  if (counts.unreadableCount > 0) return "shortcut-unreadable";
+  if (counts.modifiedCount > 0) return "modified";
+  return counts.renewalRequiredCount > 0 ? "renewal-required" : undefined;
 }
 
 function launcherPruneResult(
@@ -628,7 +647,7 @@ function launcherPruneResult(
   inspectionSink: SecurityLogSink | undefined,
   readFailureKind: InstallReadFailureKind | undefined,
 ): CheckResult {
-  const { missingCount, modifiedCount, unreadableCount } = counts;
+  const { missingCount, modifiedCount, unreadableCount, renewalRequiredCount } = counts;
   const dangling = `${String(missingCount)} dangling record(s) for deleted shortcut(s)`;
   const pruning = dryRun
     ? {
@@ -643,7 +662,7 @@ function launcherPruneResult(
         detail: `pruned ${dangling}`,
         result: fixed,
       };
-  const outcome = recordsOutcome(unreadableCount, modifiedCount) ?? pruning.outcome;
+  const outcome = recordsOutcome(counts) ?? pruning.outcome;
   emitRepairRecordsVerdict(
     inspectionSink,
     { records: "launcher-records", outcome, ...counts, prunedCount: pruning.count },
@@ -658,6 +677,7 @@ function launcherPruneResult(
     steps.push(
       `${String(unreadableCount)} shortcut(s) could not be read safely — check that each is a small regular local file with read access.`,
     );
+  if (renewalRequiredCount > 0) steps.push(RENEW_WINDOWS_SCRIPT_SHORTCUT);
   if (steps.length > 0) {
     if (missingCount > 0) steps.push(`(${pruning.detail})`);
     return action("Launcher records", steps.join(" "));
@@ -671,17 +691,13 @@ function summarizeLauncher(
   stateDir: string,
   dryRun: boolean,
   inspectionSink: SecurityLogSink | undefined,
+  io: CliIo,
 ): CheckResult {
-  const { missing, modifiedCount, unreadableCount, readFailureKind } =
-    inspectLauncherShortcuts(shortcuts);
-  if (missing.size === 0 && modifiedCount === 0 && unreadableCount === 0)
-    return ok("Launcher records", `${String(shortcuts.length)} shortcut(s) verified`);
+  const { missing, readFailureKind, ...inspectionCounts } = inspectLauncherShortcuts(shortcuts, io);
   const entries = state.entries.filter((entry) => !missing.has(entry.path));
-  const counts = {
-    missingCount: state.entries.length - entries.length,
-    modifiedCount,
-    unreadableCount,
-  };
+  const counts = { missingCount: state.entries.length - entries.length, ...inspectionCounts };
+  if (missing.size === 0 && recordsOutcome(counts) === undefined)
+    return ok("Launcher records", `${String(shortcuts.length)} shortcut(s) verified`);
   if (!dryRun && missing.size > 0) {
     try {
       saveState(stateDir, { ...state, entries });
@@ -733,7 +749,7 @@ function checkLauncherRecords(
     );
   }
   if (state.entries.length === 0) return ok("Launcher records", "no shortcuts recorded");
-  return summarizeLauncher(state, shortcuts, stateDir, dryRun, inspectionSink);
+  return summarizeLauncher(state, shortcuts, stateDir, dryRun, inspectionSink, io);
 }
 
 function checkInstallLayout(cwd: string, env: EnvSource): CheckResult {

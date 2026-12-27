@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
@@ -73,6 +81,34 @@ it("keeps the lifecycle guard behind the existing workspace denial", async () =>
     },
     root,
   );
+});
+
+it("keeps status available for state linked inside a local workspace outside the home", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-external-workspace-guard-")));
+  roots.push(root);
+  const home = join(root, "home");
+  const workspace = join(root, "workspace");
+  const state = join(workspace, "local-state");
+  const alias = join(workspace, ".keiko");
+  mkdirSync(home);
+  mkdirSync(state, { recursive: true });
+  symlinkSync(state, alias, process.platform === "win32" ? "junction" : "dir");
+  const out = vi.fn();
+  const err = vi.fn();
+  expect(
+    await runLifecycleCli(
+      "status",
+      ["--state-dir", alias],
+      { out, err },
+      {},
+      {
+        cwd: workspace,
+        homedir: () => home,
+      },
+    ),
+  ).toBe(0);
+  expect(out).toHaveBeenCalledWith(expect.stringMatching(/stopped|not running/u));
+  expect(err).not.toHaveBeenCalled();
 });
 
 it("keeps the same exclusion across complete selected-state removal", async () => {

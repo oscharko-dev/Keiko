@@ -5613,6 +5613,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.grounding.liveFiles": "Live Files context",
   "chat.grounding.liveFilesUnavailableHint":
     "Connect a Files window to this chat to ground answers in your repository.",
+  "chat.grounding.liveFilesMultipleSourcesHint": "The connected sources are already used together.",
   "chat.grounding.multiple": "Multiple sources",
   "chat.grounding.disconnectConfirm":
     "This will disconnect {count} grounding {sourceLabel}. Continue?",

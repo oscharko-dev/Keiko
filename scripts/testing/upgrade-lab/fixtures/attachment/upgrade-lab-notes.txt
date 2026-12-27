@@ -1,0 +1,3 @@
+Upgrade lab attachment.
+This synthetic note travels with the first chat turn.
+Marker: UPGRADE_LAB_ATTACHMENT_7F3A

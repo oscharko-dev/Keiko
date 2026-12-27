@@ -5741,6 +5741,12 @@ describe("local-knowledge handlers", () => {
         "INSERT INTO parser_diagnostics (id, capsule_id, document_id, severity, code, message, page_number, created_at) VALUES ('diag-1', :c, 'doc-1', 'error', 'PARSE_ERR', 'Parser failed', 1, 11)",
       )
       .run({ c: capId });
+    // The note of an unfinished read is bookkeeping, neither listed nor counted.
+    store._internal.db
+      .prepare(
+        "INSERT INTO parser_diagnostics (id, capsule_id, document_id, severity, code, message, page_number, created_at) VALUES ('doc-1#read-start', :c, 'doc-1', 'info', 'READ_STARTED', 'aa:3 1', NULL, 12)",
+      )
+      .run({ c: capId });
     store._internal.db
       .prepare(
         "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES ('job-1', :c, '[\"src-1\"]', 12, 13, 'failed', 1, 0, 1, 0, 'PARSE_ERR', 'Parser failed', NULL, 0)",
@@ -5755,6 +5761,7 @@ describe("local-knowledge handlers", () => {
 
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({
+      parserDiagnostics: [{ code: "PARSE_ERR" }],
       parserDiagnosticsTotal: 1,
       parserDiagnosticsTruncated: false,
       indexingJobsTotal: 1,

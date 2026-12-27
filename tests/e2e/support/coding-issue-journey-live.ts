@@ -1,3 +1,4 @@
+import { openOnlyWorkbench } from "./open-only-workbench.js";
 import { withWorkbenchInformation } from "./workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./workspace-storage.js";
 // #3390 — shared driver for the real-model production-composition journey
@@ -370,11 +371,11 @@ const loadedLiveDesktops = new WeakSet<Page>();
 
 export async function openLiveWorkbench(page: Page, repositoryRoot: string): Promise<void> {
   await openLiveDesktop(page);
-  // The Workbench launcher opens one more Workbench per click, so it is clicked only while none is
-  // open (it carries no pressed state, unlike the tool buttons ensureRailToolOpen drives).
-  if ((await workbenchSurface(page).count()) === 0) {
-    await primaryRail(page).getByRole("button", { name: "Coding Workbench", exact: true }).click();
-  }
+  // The launcher carries no pressed state, unlike the tool buttons ensureRailToolOpen drives.
+  await openOnlyWorkbench(
+    page,
+    primaryRail(page).getByRole("button", { name: "Coding Workbench", exact: true }),
+  );
   await expect(workbenchSurface(page)).toBeVisible();
   await raiseWorkbench(page);
   await selectWorkbenchRepository(page, repositoryRoot);

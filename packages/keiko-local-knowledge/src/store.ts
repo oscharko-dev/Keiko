@@ -556,6 +556,24 @@ function logStoreQuarantine(
   );
 }
 
+/** An isolated SQLite staging store with the same schema and cipher as the live store. */
+export function openStagingStore(store: KnowledgeStore): KnowledgeStore {
+  const db = new DatabaseSync("");
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    runMigrations(db);
+  } catch (cause) {
+    db.close();
+    throw cause;
+  }
+  return {
+    close: (): void => {
+      db.close();
+    },
+    _internal: { ...store._internal, db },
+  };
+}
+
 export function openKnowledgeStore(opts: OpenKnowledgeStoreOptions): KnowledgeStore {
   if (opts.dbPath !== ":memory:")
     assertSqliteStatePath(opts.dbPath, { store: "local-knowledge", sink: opts.logSink });

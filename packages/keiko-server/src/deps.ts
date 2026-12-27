@@ -4191,11 +4191,13 @@ function buildLocalKnowledgeRemediation(options: {
   readonly runtimeStateDir: string;
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly keyProvider: KnowledgeStoreKeyProvider;
+  readonly env: EnvSource;
 }): LocalKnowledgeRemediationPort {
   return createLocalKnowledgeRemediationPort({
     runtimeStateDir: options.runtimeStateDir,
     currentConfig: () => options.runtimeConfig.current(),
     keyProvider: options.keyProvider,
+    env: options.env,
   });
 }
 
@@ -4207,12 +4209,14 @@ function buildUpdateRemediation(options: {
   readonly localKnowledgeKeyProvider: KnowledgeStoreKeyProvider;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly redactString: (value: string) => string;
+  readonly env: EnvSource;
 }): UpdateRemediationManager {
   if (options.injected !== undefined) return options.injected;
   const localKnowledge = buildLocalKnowledgeRemediation({
     runtimeStateDir: options.runtimeStateDir,
     runtimeConfig: options.runtimeConfig,
     keyProvider: options.localKnowledgeKeyProvider,
+    env: options.env,
   });
   return createUpdateRemediationManager({
     localState: options.updateLocalState,
@@ -4760,6 +4764,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
     localKnowledgeKeyProvider: args.localKnowledgeKeyProvider,
     diagnostics: args.options.diagnostics,
     redactString: args.redactString,
+    env: args.options.env,
   });
   let memoryReadiness: MemoryReadinessSnapshot = { readiness: "ready", reason: "none" };
   const memoryVault = buildMemoryVault(

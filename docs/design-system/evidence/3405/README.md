@@ -1493,9 +1493,19 @@ The records were produced again on the sources merged with `dev`'s typed chat te
 outcomes. All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced
 are the committed ones.
 
-The records were produced again after the Git window's translations (#4967) changed the two optional
-message catalogs. All nine Chromium cases passed on Linux x64 with Node 26. Only the source digests
-and `generatedAt` changed. The run also wrote all 14 captures anew, and each was compared by eye with
-its committed one: same texts, controls and states. They differ in the container's font with the line
-breaks and offsets it causes, and captures 11 and 13 caught the moving progress bar at another place.
-The committed captures stay.
+## Live Files with several connected sources — 2026-12-27 (#4987)
+
+The optional message catalogs carry one new reason in the chat's grounding picker for a chat with several
+connected folders or files and no Knowledge Pod. No updater text or layout changed. All nine Chromium
+cases passed on Linux x64 with Node 26.13.1, and the three records bind the new sources. The captures were
+not kept; the committed captures stay.
+
+## Git window translations — 2026-12-27 (#4967)
+
+The Git window's translations changed the two optional message catalogs. The records were produced for
+that change and again on the sources merged with #4987. All nine Chromium cases passed on Linux x64 with
+Node 26 each time, and only the source digests and `generatedAt` changed. The 14 captures of the run
+before the merge were compared by eye with the committed ones: same texts, controls and states. They
+differ in the container's font with the line breaks and offsets it causes, and captures 11 and 13 caught
+the moving progress bar at another place. Of three runs on the merged sources, one took capture 07 and
+one took capture 10 in a lower window, which shows less at its edges. The committed captures stay.

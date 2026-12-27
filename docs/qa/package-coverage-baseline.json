@@ -18,7 +18,7 @@
       }
     },
     "keiko-cli": {
-      "files": 99,
+      "files": 101,
       "uncoveredFiles": 0,
       "uncoveredLines": 621,
       "totalLines": 8089,
@@ -138,7 +138,7 @@
       }
     },
     "keiko-local-knowledge": {
-      "files": 175,
+      "files": 176,
       "uncoveredFiles": 0,
       "uncoveredLines": 692,
       "totalLines": 13095,

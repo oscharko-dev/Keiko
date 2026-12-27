@@ -319,7 +319,9 @@ the result notice remains a separate part of the turn.
 A pod indexes the text of Word (`.docx`), Excel (`.xlsx`), CSV, PowerPoint (`.pptx`) and PDF
 files, with the source location a citation points at: the paragraph or sheet row, the slide
 (`Slide N: <title>`, including table rows, chart and SmartArt text, and speaker notes) or the page.
-Images and other embedded objects are not read, and scanned documents are not recognized (no OCR).
+Images and other embedded objects are not read. Picture files are recognized only when a local
+Tesseract is configured (`KEIKO_LOCAL_KNOWLEDGE_OCR_ENGINE=tesseract`). Tesseract reads no PDF
+files, so scanned PDF pages are not recognized.
 
 A PDF stores glyph runs, not paragraphs, so its pages are rebuilt from the layout: reading order
 of rows, columns and table cells, the paragraph a wrapped line belongs to, also across a page
@@ -345,15 +347,16 @@ The stored text is what a parser made of a file, so a refresh reads an unchanged
 its parser has changed since and records `PARSER_VERSION_CHANGED`. A repaired parser therefore
 reaches existing pods without touching the files.
 
-A file that cannot be indexed is named by a closed reason and never contributes partial text:
+A file the parser cannot accept is named by a closed reason. A recognition attempt can also report
+which pages it could read and keep that partial coverage.
 
-| Condition                                                                              | Diagnostic code      |
-| -------------------------------------------------------------------------------------- | -------------------- |
-| Protected Word, Excel or PowerPoint file, or an old Office format under a current name | `ENCRYPTED_DOCUMENT` |
-| PDF protected by a password, a certificate or an unknown method                        | `ENCRYPTED_PDF`      |
-| Corrupt, truncated or empty file; unsupported structure                                | `MALFORMED_INPUT`    |
-| File larger than the parser byte limit                                                 | `OVERSIZED_FILE`     |
-| PDF without a text layer (scan)                                                        | `UNSUPPORTED_FORMAT` |
+| Condition                                                                              | Diagnostic code                                                                       |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Protected Word, Excel or PowerPoint file, or an old Office format under a current name | `ENCRYPTED_DOCUMENT`                                                                  |
+| PDF protected by a password, a certificate or an unknown method                        | `ENCRYPTED_PDF`                                                                       |
+| Corrupt, truncated or empty file; unsupported structure                                | `MALFORMED_INPUT`                                                                     |
+| File larger than the parser byte limit                                                 | `OVERSIZED_FILE`                                                                      |
+| Recognition not configured, input refused, engine failed, or recognition timed out     | `OCR_CAPABILITY_UNAVAILABLE`, `OCR_INPUT_REFUSED`, `OCR_ENGINE_FAILED`, `OCR_TIMEOUT` |
 
 A password-protected Office file is not a ZIP package: Office wraps it in an OLE2 compound file
 (signature `D0 CF 11 E0 A1 B1 1A E1`), which the shared OOXML reader recognizes before it opens
@@ -565,8 +568,8 @@ until every passage of the new version has its vector; then one transaction puts
 its place. The run itself reports whether every document has a complete index, and the pod's summary
 and its page carry `answersWhileIndexing` while that holds. The pod waits, as on its first run, when
 
-- a large document that is processed in page windows changed: it is rebuilt in place, because holding
-  a second version of it is not bounded,
+- a large document that is processed in page windows has published new text and is embedding its
+  passages,
 - the old index had to be dropped, or
 - the run was interrupted: nothing vouches for the index until the run that continues it has ended.
 
@@ -576,11 +579,27 @@ A pod on another model stays refused by the index guard until its replacement in
 
 Such a document fails alone. The run records it, continues with the next document
 and settles; only a failure of the whole source ends the run. The same internal error in five documents
-in a row is not about the documents, and ends the run as well. A changed file that can no longer be
-read as a document (half-saved, damaged, too large) is marked failed and keeps its previous version,
-except a large document that is read in page windows, which has no previous version to return to;
-a file that is protected now or in an old Office format, that the workspace policy withholds, that leads out of the
-source, or whose format is not accepted, loses it. A file the system does not let Keiko open keeps its
+in a row ends the run as well. A changed document that recognition refuses before reading any text
+keeps its previous text and vectors. A large PDF keeps its previous reading while the new pages are
+read in a staging store. Apart from a protected file (below), a cancelled
+or failed read does not publish those pages; a read that stops at
+a resource bound can publish the pages it read, with partial coverage. The staging store is not
+durable: after a pause or a crash such a replacement starts again at the first page. A large PDF whose
+reading ends the process repeatedly is given up after the retry limit, for a new document and for a
+replacement alike. Keiko does not read it again until the file or Keiko's reader changes.
+
+A partial read of different bytes may replace an earlier partial reading. A temporary engine problem
+keeps an earlier complete reading until the changed file can be read. For identical bytes, a retry
+keeps every page it could read before. A refused page stays eligible for the next update. A successful
+reading of a changed file can establish that it has no text. On a first read, an engine failure or
+deadline fails the document. An engine that is absent or cannot accept the input records that cause
+without publishing any text. Earlier unsupported or partially recognized files are checked on the
+next update.
+
+Tesseract recognizes raster images. Keiko does not rasterize PDF pages for Tesseract. A PDF's text
+layer can still be extracted, and a refused replacement keeps the previous reading.
+A file that is protected now or in an old Office format, that the workspace policy withholds, or that leads out of the
+source loses its previous reading. A file the system does not let Keiko open keeps its
 text, because a lock or a missing network drive looks the same. A file that was deleted leaves the pod
 with the next run that sees the whole source, whether or not other documents fail in it. The Activity
 Log names the store's own result for an internal error (`SQLITE_<result>`).

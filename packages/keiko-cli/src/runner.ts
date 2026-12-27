@@ -13,6 +13,7 @@ import { runLifecycleCli } from "./lifecycle.js";
 import { runTaskWorkspaceCli } from "./task-workspace.js";
 import { runUiCli } from "./ui.js";
 import { runLauncherCli } from "./launcher.js";
+import type { ShortcutInvocation } from "./launcher-location.js";
 import { runPortableCli } from "./portable.js";
 import { runUninstallCli } from "./uninstall.js";
 import { runRepairCli } from "./repair.js";
@@ -319,12 +320,14 @@ function runLifecycleCommand(
   rest: readonly string[],
   io: CliIo,
   env: EnvSource,
+  shortcut?: ShortcutInvocation,
 ): number | Promise<number> {
   // The file sink is loaded only when a lifecycle command writes evidence.
   return runWithDeferredSecurityLog(
     (securityLogSinkFactory, flush) =>
       runLifecycleCli(command, rest, io, env, {
         securityLogSinkFactory,
+        ...(shortcut === undefined ? {} : { cwd: shortcut.cwd, shortcutArgs: shortcut.startArgs }),
         ...(command === "status" ? { settleStatusEvidence: flush } : {}),
       }),
     installLayoutOverrideEvidence(env)?.correlationId,
@@ -463,12 +466,17 @@ function dispatchCommand(
   io: CliIo,
   env: EnvSource,
   onServing: (() => void) | undefined,
+  shortcut: ShortcutInvocation | undefined,
 ): number | Promise<number> | undefined {
   try {
-    const result =
+    const handler =
       name === "ui"
-        ? runUiCommand(rest, io, env, onServing)
-        : COMMAND_HANDLERS.get(name)?.(rest, io, env);
+        ? (): Promise<number> => runUiCommand(rest, io, env, onServing)
+        : COMMAND_HANDLERS.get(name);
+    const result =
+      name === "start" && shortcut !== undefined
+        ? runLifecycleCommand("start", rest, io, env, shortcut)
+        : handler?.(rest, io, env);
     return result instanceof Promise
       ? result.catch((error: unknown) => reportSafeArtifactFailure(error, io))
       : result;
@@ -509,6 +517,7 @@ export function runCli(
   io: CliIo,
   env: EnvSource = {},
   onServing?: () => void,
+  shortcut?: ShortcutInvocation,
 ): number | Promise<number> {
   const first = args[0];
   const meta = handleMetaCommand(first, io);
@@ -520,7 +529,7 @@ export function runCli(
   if (first === "start" || first === "ui") {
     emitDoctorWarning(io);
   }
-  const result = dispatchCommand(first, args.slice(1), io, env, onServing);
+  const result = dispatchCommand(first, args.slice(1), io, env, onServing, shortcut);
   if (result !== undefined) {
     return result;
   }

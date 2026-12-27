@@ -26,10 +26,22 @@ import {
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
-import { launcherFor } from "./launcher-platforms.js";
+import { LauncherError, launcherFor, SHORTCUT_LOCATION_FLAG } from "./launcher-platforms.js";
+import {
+  assertShortcutLocation,
+  decodeShortcutLocation,
+  shortcutLocationForInstall,
+  shortcutUiDataDir,
+  type ShortcutDataFolders,
+  type ShortcutInvocation,
+} from "./launcher-location.js";
 import { NOTHING_LAUNCHED_EXIT_CODE, PACKAGE_ACTIVATION_ENV } from "./prepared-update.js";
 import { cliCommandNames, runCli, runWithDeferredSecurityLog, type CliIo } from "./runner.js";
-import { createCliSecurityLogSink } from "./security-log.js";
+import {
+  createCliSecurityLogSink,
+  createShortcutControlLogSink,
+  emitStatePathRefusal,
+} from "./security-log.js";
 import {
   DEFAULT_STATE_DIR_NAME,
   isForeignMark,
@@ -178,6 +190,7 @@ export interface StateFolderTrustDeps {
     env: NodeJS.ProcessEnv,
     /** Called by a server right before it accepts its first request. */
     onServing: () => void,
+    shortcut?: ShortcutInvocation,
   ) => number | Promise<number>;
 }
 
@@ -193,6 +206,8 @@ interface Invocation {
   /** Whether this is the server of a `start` or `restart` whose folder was named. */
   readonly namedForServer: boolean;
   readonly asksHelp: boolean;
+  readonly makesLauncherFolder: boolean;
+  readonly shortcut: ShortcutInvocation | undefined;
   readonly io: CliIo;
   readonly env: NodeJS.ProcessEnv;
   readonly deps: StateFolderTrustDeps;
@@ -500,8 +515,15 @@ function isFolder(path: string): boolean {
 
 // Whether the command gets a folder made for it: only the start folder's own, only where there is
 // none, and not on the top folder of a drive, where Keiko keeps no data.
-function makesFolder({ command, folder, deps }: Invocation): boolean {
+function makesFolder({
+  command,
+  folder,
+  deps,
+  makesLauncherFolder,
+  shortcut,
+}: Invocation): boolean {
   if (folder.source !== "default" || READING_COMMANDS.has(command)) return false;
+  if (shortcut !== undefined || (command === "launcher" && !makesLauncherFolder)) return false;
   const startFolder = resolve(deps.cwd);
   if (dirname(startFolder) === startFolder || inOwnPlace(folder.path, deps)) return false;
   return lstatSync(folder.path, { throwIfNoEntry: false }) === undefined;
@@ -650,9 +672,11 @@ async function runAndRemember(
 // the environment back.
 function pointAtProfile(env: NodeJS.ProcessEnv, home: string): () => void {
   if (env.KEIKO_STATE_DIR !== undefined || !isAbsolute(home)) return (): void => undefined;
+  const shadowed = Object.hasOwn(env, "KEIKO_STATE_DIR");
   env.KEIKO_STATE_DIR = join(home, DEFAULT_STATE_DIR_NAME);
   return (): void => {
-    delete env.KEIKO_STATE_DIR;
+    if (shadowed) env.KEIKO_STATE_DIR = undefined;
+    else delete env.KEIKO_STATE_DIR;
   };
 }
 
@@ -679,6 +703,123 @@ export async function runInTrustedStateFolder(
   // An empty value names no folder, yet commands would take it for the start folder itself.
   if (env.KEIKO_STATE_DIR === "") delete env.KEIKO_STATE_DIR;
   const rest = args.filter((arg) => arg !== TRUST_FLAG);
+  if (rest[0] === "start" && rest.includes(SHORTCUT_LOCATION_FLAG)) {
+    return runInstalledShortcut(rest, io, env, deps);
+  }
+  if (rest[0] === "launcher" && rest[1] === "install") {
+    const refusal = await preflightLauncherInstall(io, env, deps);
+    if (refusal !== undefined) return refusal;
+  }
+  return invokeTrustedStateFolder(rest, io, env, deps, rest.length !== args.length);
+}
+
+async function preflightLauncherInstall(
+  io: CliIo,
+  env: NodeJS.ProcessEnv,
+  deps: StateFolderTrustDeps,
+): Promise<number | undefined> {
+  const stateDir = resolveStateDir(deps.cwd, env);
+  try {
+    shortcutLocationForInstall(deps.cwd, stateDir, env, deps.home);
+  } catch (error) {
+    const data = { stateDir, uiDataDir: shortcutUiDataDir(env) };
+    return reportShortcutFolderRefusal(error, io, env, deps.home, data);
+  }
+  return undefined;
+}
+
+function reportShortcutFolderRefusal(
+  error: unknown,
+  io: CliIo,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  data: ShortcutDataFolders | undefined,
+): Promise<number> {
+  io.err(
+    error instanceof LauncherError
+      ? `${error.message}\n`
+      : "keiko launcher: the shortcut's folders could not be checked. Check access to them and try again.\n",
+  );
+  return runWithDeferredSecurityLog((factory) => {
+    emitStatePathRefusal(
+      createShortcutControlLogSink(data, home, factory),
+      "runtime-artifact",
+      1,
+      "unavailable",
+    );
+    return refusedCode(env);
+  });
+}
+
+function shortcutStartArguments(args: readonly string[], at: number): readonly string[] {
+  const command = [...args.slice(0, at), ...args.slice(at + 2)];
+  if (
+    command[1] === "--open" &&
+    (command.length === 2 ||
+      (command.length === 4 && command[2] === "--port" && /^\d{1,5}$/u.test(command[3] ?? "")))
+  )
+    return command;
+  throw new LauncherError(
+    "SHORTCUT_ARGUMENTS_INVALID",
+    "keiko start: the shortcut's arguments are invalid. Renew the shortcut from your project folder.",
+  );
+}
+
+async function dispatchInstalledShortcut(
+  args: readonly string[],
+  io: CliIo,
+  env: NodeJS.ProcessEnv,
+  deps: StateFolderTrustDeps,
+): Promise<number> {
+  const at = args.indexOf(SHORTCUT_LOCATION_FLAG);
+  let selected: ReturnType<typeof decodeShortcutLocation> | undefined;
+  let command: readonly string[];
+  try {
+    command = shortcutStartArguments(args, at);
+    selected = decodeShortcutLocation(args[at + 1]);
+    assertShortcutLocation(selected, deps.home, true);
+  } catch (error) {
+    return reportShortcutFolderRefusal(error, io, env, deps.home, selected);
+  }
+  const shortcutEnv = {
+    ...env,
+    KEIKO_STATE_DIR: undefined,
+    KEIKO_UI_DATA_DIR: selected.uiDataDir ?? undefined,
+  };
+  const start = selected.usesDefaultState
+    ? command
+    : [...command, "--state-dir", selected.stateDir];
+  return invokeTrustedStateFolder(
+    start,
+    io,
+    shortcutEnv,
+    { ...deps, cwd: selected.cwd, interactive: false },
+    false,
+    { cwd: selected.cwd, startArgs: args.slice(1) },
+  );
+}
+
+async function runInstalledShortcut(
+  args: readonly string[],
+  io: CliIo,
+  env: NodeJS.ProcessEnv,
+  deps: StateFolderTrustDeps,
+): Promise<number> {
+  const code = await dispatchInstalledShortcut(args, io, env, deps);
+  if (code !== 0 && deps.interactive) {
+    await answerOf(deps, "Press Enter to close this window. ");
+  }
+  return code;
+}
+
+async function invokeTrustedStateFolder(
+  rest: readonly string[],
+  io: CliIo,
+  env: NodeJS.ProcessEnv,
+  deps: StateFolderTrustDeps,
+  accepted: boolean,
+  shortcut?: ShortcutInvocation,
+): Promise<number> {
   if (usesNoStateFolder(rest)) {
     const restore = pointAtProfile(env, deps.home);
     try {
@@ -694,9 +835,12 @@ export async function runInTrustedStateFolder(
   const invocation: Invocation = {
     command,
     folder: selectStateFolder(command, rest, env, deps.cwd),
-    accepted: rest.length !== args.length,
+    accepted,
     namedForServer,
     asksHelp: rest.includes("--help") || rest.includes("-h"),
+    makesLauncherFolder:
+      rest[1] === "install" && !rest.includes("--dry-run") && !rest.includes("--explain"),
+    shortcut,
     io,
     env,
     deps,
@@ -706,7 +850,11 @@ export async function runInTrustedStateFolder(
   if (!(await admitted(invocation))) return refusedCode(env);
   restore();
   return runAndRemember(invocation, () =>
-    runServing(invocation, (onServing) => deps.run(rest, io, env, onServing)),
+    runServing(invocation, (onServing) =>
+      shortcut === undefined
+        ? deps.run(rest, io, env, onServing)
+        : deps.run(rest, io, env, onServing, shortcut),
+    ),
   );
 }
 

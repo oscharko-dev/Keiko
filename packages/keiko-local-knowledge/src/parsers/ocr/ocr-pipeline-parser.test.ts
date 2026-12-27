@@ -93,9 +93,9 @@ describe("createOcrPipelineParser — capability metadata", () => {
     expect(parser.capability.parserId).toBe("ocr-pipeline");
   });
 
-  it("reports parserVersion 2", () => {
+  it("reports parserVersion 3", () => {
     const parser = createOcrPipelineParser(nullOcrAdapter);
-    expect(parser.capability.parserVersion).toBe("2");
+    expect(parser.capability.parserVersion).toBe("3");
   });
 });
 
@@ -156,8 +156,11 @@ describe("createOcrPipelineParser — parseAsync (NullOcrAdapter)", () => {
     expect(result.units).toHaveLength(1);
     const unit = result.units[0];
     expect(unit?.kind).toBe("unsupported-media");
-    expect(result.diagnostics[0]?.code).toBe("UNSUPPORTED_FORMAT");
-    expect(result.diagnostics[0]?.severity).toBe("info");
+    expect(result.diagnostics[0]).toMatchObject({
+      code: "OCR_CAPABILITY_UNAVAILABLE",
+      severity: "info",
+      pageNumber: 1,
+    });
   });
 
   it("uses pdf-not-implemented reason for PDF input", async () => {
@@ -223,7 +226,7 @@ describe("createOcrPipelineParser — parseAsync (NullOcrAdapter)", () => {
         timeoutMs: 1,
       }),
     );
-    expect(result.diagnostics[0]?.code).toBe("PARSER_TIMEOUT");
+    expect(result.diagnostics[0]).toMatchObject({ code: "OCR_TIMEOUT", severity: "error" });
   });
 });
 
