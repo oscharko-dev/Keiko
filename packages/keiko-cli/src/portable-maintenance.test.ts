@@ -282,6 +282,12 @@ function recordingCliSink(stateDir: string): {
   return { sink, events };
 }
 
+// The real path: on macOS tmpdir() lies below a link, so the reader would refuse the ancestor
+// before it ever reaches the case a test is about.
+function realTempFolder(prefix: string): string {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
+
 describe("portable native registration policy", () => {
   it("scans only the selected Windows generation and refuses retained generations", () => {
     const root = mkdtempSync(join(homedir(), ".keiko-generation-maintenance-"));
@@ -802,7 +808,7 @@ describe("portable native registration policy", () => {
   });
 
   it("refuses shortcut registrations outside the size bounds", () => {
-    const root = mkdtempSync(join(tmpdir(), "keiko-shortcut-bounds-"));
+    const root = realTempFolder("keiko-shortcut-bounds-");
     try {
       const empty = join(root, "Keiko.lnk");
       writeFileSync(empty, "");
@@ -823,12 +829,12 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
     const options = {
       onAttestationError: (error: unknown): void => void failures.push(error),
     };
-    const unreadable = join(tmpdir(), "k".repeat(300));
+    const unreadable = join(realpathSync(tmpdir()), "k".repeat(300));
     expect(parseWindowsStartMenuRegistration(unreadable, {}, options)).toBeUndefined();
-    const missing = join(tmpdir(), "keiko-no-such-folder", "Keiko.lnk");
+    const missing = join(realpathSync(tmpdir()), "keiko-no-such-folder", "Keiko.lnk");
     expect(parseWindowsStartMenuRegistration(missing, {}, options)).toBeUndefined();
     // A path below a regular file (ENOTDIR) or through a link to itself (ELOOP) names nothing.
-    const root = mkdtempSync(join(tmpdir(), "keiko-shortcut-absent-"));
+    const root = realTempFolder("keiko-shortcut-absent-");
     try {
       writeFileSync(join(root, "file"), "");
       const belowFile = join(root, "file", "Keiko.lnk");
@@ -845,8 +851,7 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
   });
 
   it("does not report a shortcut that disappears while it is being read", () => {
-    // The real path: on macOS tmpdir() lies below a link, which would stop the read before the race.
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-shortcut-vanishes-")));
+    const root = realTempFolder("keiko-shortcut-vanishes-");
     const failures: unknown[] = [];
     const options = {
       onAttestationError: (error: unknown): void => void failures.push(error),
