@@ -393,9 +393,16 @@ describe("workspace-persistence", () => {
           getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
         });
       const held = JSON.stringify(heldAgainst(previous));
+      const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
       expect(kept(held)).toBe(held);
+      expect(report).not.toHaveBeenCalled();
+      report.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("retains a held worktree whose random id reads like a card number (N153)", () => {
@@ -415,13 +422,16 @@ describe("workspace-persistence", () => {
       { ...held.request, baseBranch: "-main" },
       { ...held.request, taskId: "a b" },
     ]) {
-      expect(kept(JSON.stringify({ ...held, request }))).toBe(
-        JSON.stringify({ previous: held.previous, correlationId: held.correlationId }),
-      );
+      const correlationId = newClientCorrelationId();
+      const entry = JSON.stringify({ ...held, request, correlationId });
+      report.mockClear();
+      for (let save = 0; save < 3; save += 1) {
+        expect(kept(entry)).toBe(JSON.stringify({ previous: held.previous, correlationId }));
+      }
+      expect(report.mock.calls).toEqual([
+        ["[keiko] coding task held workspace saved without retry", { correlationId }],
+      ]);
     }
-    expect(report.mock.calls.map(([note]) => note)).toContain(
-      "[keiko] coding task held workspace saved without retry",
-    );
     report.mockRestore();
   });
 
@@ -439,13 +449,14 @@ describe("workspace-persistence", () => {
       JSON.stringify({ ...held, previous: "" }),
       JSON.stringify({ ...held, previous: "ws a" }),
       JSON.stringify({ ...held, correlationId: "a b" }),
+      JSON.stringify({ ...held, correlationId: "a_b" }),
       JSON.stringify({ ...held, request: { root: "/repos/a", baseBranch: "main" } }),
     ]) {
       const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
       expect(kept(damaged)).toBeUndefined();
-      expect(report.mock.calls.map(([note]) => note)).toContain(
+      expect(report.mock.calls.map(([note]) => note)).toEqual([
         "[keiko] coding task held workspace entry unreadable",
-      );
+      ]);
       report.mockRestore();
     }
   });

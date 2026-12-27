@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   FOLDER_WORKSPACE_ID_PREFIX,
   isInPlaceWorkspaceId,
+  isWorkspaceId,
+  TASK_WORKSPACE_ID_DIGEST_LENGTH,
+  TASK_WORKSPACE_ID_PREFIX,
   isWorkspaceFailureClass,
   LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
   WORKSPACE_FAILURE_CLASSES,
@@ -45,5 +48,24 @@ describe("task-workspace primitives", () => {
       LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
     );
     expect(taskWorkspace.FOLDER_WORKSPACE_ID_PREFIX).toBe(FOLDER_WORKSPACE_ID_PREFIX);
+  });
+});
+
+describe("isWorkspaceId", () => {
+  const digest = "a1".repeat(32);
+  const worktree = `${TASK_WORKSPACE_ID_PREFIX}${digest.slice(0, TASK_WORKSPACE_ID_DIGEST_LENGTH)}`;
+
+  it("accepts a task worktree, a local checkout and a folder", () => {
+    for (const id of [
+      worktree,
+      `${LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX}${digest}`,
+      `${FOLDER_WORKSPACE_ID_PREFIX}${digest}`,
+    ])
+      expect(isWorkspaceId(id)).toBe(true);
+  });
+
+  it("refuses every other shape", () => {
+    for (const id of ["", "ws_", `${worktree}0`, `x${worktree}`, `${worktree} `, "ws-a", digest])
+      expect(isWorkspaceId(id)).toBe(false);
   });
 });

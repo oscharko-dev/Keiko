@@ -124,7 +124,8 @@ function answers(
   };
 }
 
-// Another repository or the person's own folder is not where the held Start would run.
+// The person's own folder is not where the held Start would run, nor is another repository. An entry
+// without its request names none, so it holds in every repository until the person answers.
 function concerns(input: NewTaskPlaceInput, held: PendingTaskPlace): boolean {
   if (input.location === "local") return false;
   return input.root === undefined || (held.request?.root ?? input.root) === input.root;

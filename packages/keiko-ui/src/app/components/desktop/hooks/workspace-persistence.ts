@@ -1,6 +1,6 @@
 "use client";
 
-import { isWorkspaceId } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { isWorkspaceId } from "@oscharko-dev/keiko-contracts/runtime/task-workspace-primitives";
 import {
   pendingTaskPlaceOf,
   reportUnreadableTaskPlace,
@@ -294,30 +294,45 @@ function sanitizeOpaqueReferenceValue(value: unknown): AppWindow["cfg"][string] 
 // random ids as card numbers.
 const HELD_PLACE_ID = /^[A-Za-z0-9-]{1,128}$/u;
 
+// The layout is saved again and again while a hold lasts, so its missing retry is said once per hold.
+const SAID_WITHOUT_RETRY = new Set<string>();
+
+function sayWithoutRetry(correlationId: string): void {
+  if (SAID_WITHOUT_RETRY.has(correlationId)) return;
+  if (SAID_WITHOUT_RETRY.size >= 100) SAID_WITHOUT_RETRY.clear();
+  SAID_WITHOUT_RETRY.add(correlationId);
+  reportClientDiagnostic("[keiko] coding task held workspace saved without retry", {
+    correlationId,
+  });
+}
+
 // The retry request follows the layout's own rules for a repository and a branch. What they refuse is
 // not saved; the hold is, without its retry.
-function savedRequest(request: PendingTaskPlace["request"]): PendingTaskPlace["request"] {
+function savedRequest(place: PendingTaskPlace): PendingTaskPlace["request"] {
+  const { request } = place;
   if (request === undefined) return undefined;
   const safe =
     sanitizeCodingRoot(request.root) === request.root &&
     sanitizeCodingBranch(request.baseBranch) === request.baseBranch &&
     HELD_PLACE_ID.test(request.taskId);
-  if (!safe) reportClientDiagnostic("[keiko] coding task held workspace saved without retry");
+  if (!safe) sayWithoutRetry(place.correlationId);
   return safe ? request : undefined;
 }
 
 function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
   if (value === undefined) return undefined;
-  const place = typeof value === "string" ? pendingTaskPlaceOf(value) : undefined;
-  if (place === undefined || !isWorkspaceId(place.previous)) {
+  if (typeof value !== "string") {
     reportUnreadableTaskPlace();
     return undefined;
   }
-  if (!HELD_PLACE_ID.test(place.correlationId)) {
+  // An entry the parser refuses is already said there.
+  const place = pendingTaskPlaceOf(value);
+  if (place === undefined) return undefined;
+  if (!isWorkspaceId(place.previous) || !HELD_PLACE_ID.test(place.correlationId)) {
     reportUnreadableTaskPlace();
     return undefined;
   }
-  const request = savedRequest(place.request);
+  const request = savedRequest(place);
   return JSON.stringify({
     ...(request === undefined ? {} : { request }),
     previous: place.previous,

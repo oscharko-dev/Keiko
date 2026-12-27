@@ -9,6 +9,7 @@ import type {
   WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
 import * as codingHistoryApi from "@/lib/coding-history-api";
+import { sanitizePersistedWindows } from "../../hooks/workspace-persistence";
 import * as diagnostics from "@/lib/client-diagnostics";
 import * as api from "@/lib/task-workspace-api";
 import { ApiError } from "@/lib/api-shared-primitives";
@@ -78,7 +79,7 @@ beforeEach(() => {
     async (): Promise<WorkspaceReconciliationReport> => ({
       schemaVersion: "1",
       generatedAt: AT,
-      entries: ["ws-a", "ws-b", "ws-c"].map((workspaceId) => ({
+      entries: [server.active, "ws-b", "ws-c"].map((workspaceId) => ({
         schemaVersion: "1" as const,
         workspaceId,
         taskId: `task-${workspaceId}`,
@@ -168,6 +169,34 @@ describe("a new task whose worktree is not bound (N153)", () => {
     const calls = vi.mocked(api.provisionTaskWorkspace).mock.calls;
     expect(calls).toHaveLength(2);
     expect(calls[1]?.[0].taskId).toBe(calls[0]?.[0].taskId);
+  });
+
+  it("asks in a form the window layout saves whole", async () => {
+    server.active = `ws_${"a".repeat(24)}`;
+    const hook = renderSession();
+    await ready(hook);
+    server.next = "locked";
+    expect(hook.result.current.workspace.activeInstance?.workspaceId).toBe(server.active);
+    await act(() => hook.result.current.session.newTask());
+    expect(hook.result.current.session.newPlace).toBeDefined();
+
+    const [saved] = sanitizePersistedWindows([
+      {
+        id: "coding-1",
+        type: "coding",
+        x: 0,
+        y: 0,
+        w: 400,
+        h: 300,
+        z: 1,
+        max: false,
+        zoom: 1,
+        cfg: { pendingTaskPlace: windowCfg.newPlace ?? "" },
+      },
+    ]);
+
+    expect(windowCfg.newPlace).toContain(server.active);
+    expect(saved?.cfg.pendingTaskPlace).toBe(windowCfg.newPlace);
   });
 
   it("frees the start once the person keeps the previous worktree", async () => {
