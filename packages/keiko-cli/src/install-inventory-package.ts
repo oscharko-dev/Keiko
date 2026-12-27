@@ -5,7 +5,8 @@
 // finding with a reason code, never an exception. The manifest's name is read only to compare it
 // with Keiko's own package name; it is never shown or logged.
 
-import { readFileSync, realpathSync, statSync, type Stats } from "node:fs";
+import { realpathSync, statSync, type Stats } from "node:fs";
+import { readBoundedRegularFile } from "./small-state-file.js";
 import { posix, win32 } from "node:path";
 import { isProductVersion } from "@oscharko-dev/keiko-contracts/runtime/version";
 import { hasBuiltKeikoLayout } from "./install-layout.js";
@@ -79,7 +80,8 @@ export function readPackageManifest(
     const stat = statSync(file, { throwIfNoEntry: false });
     if (stat === undefined) return { kind: "absent" };
     if (!stat.isFile() || stat.size > MAX_PACKAGE_MANIFEST_BYTES) return { kind: "damaged" };
-    return parseManifest(readFileSync(file, "utf8"));
+    const text = readBoundedRegularFile(file, MAX_PACKAGE_MANIFEST_BYTES);
+    return text === undefined ? { kind: "damaged" } : parseManifest(text);
   } catch (error) {
     readFailureLog.record("package-manifest", error, file);
     return { kind: error instanceof SyntaxError ? "damaged" : "unreadable" };

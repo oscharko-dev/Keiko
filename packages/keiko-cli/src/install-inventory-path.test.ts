@@ -389,6 +389,26 @@ describe("packageForShimFolder", () => {
   });
 
   it.skipIf(process.platform === "win32")(
+    "follows a project's command link that leads to another installation",
+    () => {
+      const project = makeRoot();
+      const bin = mkdirAll(join(project, "node_modules", ".bin"));
+      const own = join(project, "node_modules", "@oscharko-dev", "keiko");
+      mkdirSync(join(own, "dist", "cli"), { recursive: true });
+      writeFileSync(join(own, "dist", "cli", "index.js"), "");
+      symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(bin, "keiko"));
+      expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(own);
+
+      const prefix = realpathSync(makeRoot());
+      writeGlobalInstall(prefix, "1.0.0");
+      const other = join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
+      rmSync(join(bin, "keiko"));
+      symlinkSync(join(other, "dist", "cli", "index.js"), join(bin, "keiko"));
+      expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(other);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "follows npm's POSIX command link, also a dangling one, and nothing else in bin",
     () => {
       const prefix = makeRoot();

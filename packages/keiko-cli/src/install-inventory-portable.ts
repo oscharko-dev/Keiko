@@ -5,7 +5,8 @@
 // registered portable install is attested by `keiko repair`'s own check instead (see
 // `install-inventory-sources.ts`); this reader is for a folder nobody registered.
 
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
+import { readBoundedRegularFile } from "./small-state-file.js";
 import type {
   InstallCandidate,
   InstallFindingReason,
@@ -76,7 +77,8 @@ function portableLayoutFromManifest(
   try {
     const stat = statSync(file);
     if (!stat.isFile() || stat.size > MAX_SETUP_MANIFEST_BYTES) return undefined;
-    return setupManifestLayout(JSON.parse(readFileSync(file, "utf8")), target, layout);
+    const text = readBoundedRegularFile(file, MAX_SETUP_MANIFEST_BYTES);
+    return text === undefined ? undefined : setupManifestLayout(JSON.parse(text), target, layout);
   } catch (error) {
     scope.readFailureLog.record("portable-setup-manifest", error, file);
     return undefined;

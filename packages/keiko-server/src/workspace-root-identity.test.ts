@@ -68,6 +68,27 @@ describe("findAmbientLaunchProject", () => {
   });
 });
 
+describe("findAmbientLaunchProject with a manifest row", () => {
+  it.each(["unreadable", "forbidden"])("counts a manifest's %s folder and goes on", (name) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-launch-"));
+    try {
+      const projectPath = join(root, name);
+      const index = {
+        listProjects: () => [{ path: projectPath, lastOpenedAt: 1 }],
+        findWorkspaceManifestRecordByRoot: (rootRef: string) => ({
+          rootProjects: [{ rootRef, projectPath }],
+        }),
+      } as unknown as Parameters<typeof findAmbientLaunchProject>[0];
+      const onUnreadable = vi.fn();
+
+      expect(findAmbientLaunchProject(index, root, onUnreadable)).toBeUndefined();
+      expect(onUnreadable).toHaveBeenCalledOnce();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 type LaunchIndex = Parameters<typeof findAmbientLaunchProject>[0];
 
 interface StoredRow {

@@ -186,7 +186,9 @@ export function findAmbientLaunchProject(
   const membership = index.findWorkspaceManifestRecordByRoot(rootRef);
   if (membership !== undefined) {
     const stored = manifestProjectPath(membership, rootRef);
-    if (stored === undefined || currentProjectRootReference(stored) !== rootRef) return undefined;
+    if (stored === undefined || currentProjectRootReference(stored, onUnreadable) !== rootRef) {
+      return undefined;
+    }
     return projects.find((project) => project.path === stored);
   }
   return latestLegacyProjectForRoot(index, projects, rootRef, onUnreadable);

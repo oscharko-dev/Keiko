@@ -164,7 +164,9 @@ describe("install inventory reads only the named places", () => {
     );
     // The recording sees the reads it guards: a vacuous recorder would pass the checks below.
     const readsOf = (root: string): boolean =>
-      recorded.calls.some((call) => call.fn === "readFileSync" && isWithin(call.path, root));
+      recorded.calls.some(
+        ({ fn, path }) => (fn === "openSync" || fn === "readFileSync") && isWithin(path, root),
+      );
     expect(readsOf(older.packageRoot)).toBe(true);
     expect(
       recorded.calls.filter(

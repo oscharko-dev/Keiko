@@ -214,10 +214,8 @@ export function packageForShimFolder(
     readFailureLog.record("real-path", error, folder);
     return undefined;
   }
-  if (isNodeModulesBin(folder, platform)) {
-    const root = api.join(api.dirname(folder), "@oscharko-dev", "keiko");
-    return { root, installType: packageInstallType(root, platform, readFailureLog) };
-  }
+  if (isNodeModulesBin(folder, platform))
+    return projectShimPackage(folder, platform, readFailureLog);
   if (platform === "win32") {
     const root = api.join(folder, "node_modules", "@oscharko-dev", "keiko");
     return { root, installType: packageInstallType(root, platform, readFailureLog) };
@@ -232,11 +230,50 @@ export function packageForShimFolder(
     return { root, installType: "global" };
   }
   // Any other link counts only when it leads into an npm package, installed however npm did it.
-  const linked = packageRootOfCliEntry(
-    realPathOrSelf(api.join(folder, "keiko"), readFailureLog),
-    platform,
-  );
+  const linked = linkedPackageRoot(folder, platform, readFailureLog);
   return linked === undefined ? undefined : npmPackage(linked, platform, readFailureLog);
+}
+
+/** The package behind a project's `node_modules/.bin`. */
+function projectShimPackage(
+  folder: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): ShimPackage | undefined {
+  const api = pathApiFor(platform);
+  const root = api.join(api.dirname(folder), "@oscharko-dev", "keiko");
+  const elsewhere = commandLinkElsewhere(folder, root, platform, readFailureLog);
+  if (elsewhere !== undefined) return npmPackage(elsewhere, platform, readFailureLog);
+  return { root, installType: packageInstallType(root, platform, readFailureLog) };
+}
+
+/** The npm package the `keiko` in `folder` leads into, if it leads into one. */
+function linkedPackageRoot(
+  folder: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): string | undefined {
+  const command = pathApiFor(platform).join(folder, "keiko");
+  return packageRootOfCliEntry(realPathOrSelf(command, readFailureLog), platform);
+}
+
+/**
+ * A POSIX command link in a project's `.bin` that was pointed at another package than the project's
+ * own: the shell starts that one. A Windows shim is a script, so there is no link to follow.
+ */
+function commandLinkElsewhere(
+  folder: string,
+  projectRoot: string,
+  platform: NodeJS.Platform,
+  readFailureLog: InstallReadFailureLog,
+): string | undefined {
+  if (platform === "win32") return undefined;
+  const linked = linkedPackageRoot(folder, platform, readFailureLog);
+  if (linked === undefined) return undefined;
+  // A linked checkout or an alias above the project names the same package in another spelling.
+  return realPathOrSelf(linked, readFailureLog) === realPathOrSelf(projectRoot, readFailureLog)
+    ? undefined
+    : linked;
 }
 
 /** The package at `root` when npm put it in some `node_modules/@oscharko-dev`, with its install type. */

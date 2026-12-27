@@ -24,6 +24,25 @@ export function readExactFileBytes(
   return bytes;
 }
 
+/**
+ * Reads a regular file of at most `maxBytes`, following links; `undefined` for anything else. The
+ * limit holds on the opened file, and a pipe put in the file's place cannot hold the command.
+ */
+export function readBoundedRegularFile(path: string, maxBytes: number): string | undefined {
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(descriptor);
+    if (!opened.isFile() || opened.size > maxBytes) return undefined;
+    return readExactFileBytes(
+      descriptor,
+      opened.size,
+      "file size changed during the read",
+    ).toString("utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 class StateFileReplaced extends Error {}
 
 // A writer replaces these files by rename; a read that meets the rename starts over.

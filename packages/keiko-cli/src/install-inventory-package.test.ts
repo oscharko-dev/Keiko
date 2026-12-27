@@ -135,6 +135,21 @@ describe("shared package readers", () => {
     }
   });
 
+  // The size is checked on the opened file too: it may have grown since the look before it.
+  it("calls a package.json that outgrew its earlier size damaged", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-manifest-grown-"));
+    try {
+      const file = join(root, "package.json");
+      writeFileSync(file, JSON.stringify({ name: "x", pad: "y".repeat(1 << 20) }), "utf8");
+      windowsFiles.add(file);
+      const log = createInstallReadFailureLog();
+      expect(readPackageManifest(root, process.platform, log)).toEqual({ kind: "damaged" });
+      expect(log.failures()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a refused project package distinct from an absent install", () => {
     const cwd = resolve("fixtures", "private-project");
     refusal.path = resolve(cwd, "node_modules", "@oscharko-dev", "keiko");
