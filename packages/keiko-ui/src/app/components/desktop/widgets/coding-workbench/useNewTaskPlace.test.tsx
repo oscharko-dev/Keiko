@@ -161,6 +161,11 @@ describe("a new task whose worktree is not bound (N153)", () => {
     // One notice for one failure: the generic task sentence stays away.
     expect(hook.result.current.session.error).toBe(false);
 
+    // A refused bind is not a bound one.
+    expect(report.mock.calls.map(([note]) => note)).not.toContain(
+      "[keiko] coding task held workspace bound",
+    );
+
     Object.assign(server, { next: "healthy", refusal: undefined });
     await act(async () => hook.result.current.session.newPlace?.retry?.());
 
@@ -407,10 +412,15 @@ describe("the hold on a new task's place (N153)", () => {
     act(() => void hook.result.current.session.newTask());
     await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(3)));
 
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
     await act(async () => release?.());
 
     expect(hook.result.current.session.newPlace?.busy).toBe("first");
     expect(windowCfg.newPlace).toBeDefined();
+    // The superseded request answers nothing.
+    expect(report.mock.calls.map(([note]) => note)).not.toContain(
+      "[keiko] coding task held workspace bound",
+    );
     await act(() => newer.fail());
   });
 
