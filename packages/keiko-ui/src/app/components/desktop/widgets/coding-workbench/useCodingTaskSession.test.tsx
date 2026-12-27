@@ -1798,8 +1798,15 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
       rerender({ current: at(undefined) });
       await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(1));
     }
-    await waitFor(() => expect(result.current.conversationId).toBe("chat-one"));
-    expect(result.current).toMatchObject({ preview: undefined, error: false, pending: false });
+    // A second read keeps the loaded task on screen, so wait until that read has ended too.
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        conversationId: "chat-one",
+        preview: undefined,
+        error: false,
+        pending: false,
+      }),
+    );
     onDraftReset.mockClear();
     onDraftHeld.mockClear();
     // The answer settles the question by itself, also when the background refresh fails.
