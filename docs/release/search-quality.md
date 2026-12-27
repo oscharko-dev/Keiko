@@ -87,7 +87,7 @@ digest's inventory, so that its `commit` and `digest` differ from the candidate'
 broken build: at least one quality track, each with the metrics and question counts of the candidate,
 and `indexing-time` only if it was timed, then with a `baseline` block identical to the candidate's.
 At least one quality track must measure worse. A metric's mean difference must lie inside its
-interval. The gate computes all verdicts.
+interval. The gate computes all verdicts. The control's `commit` and `digest` are attested: the gate checks their form and that they differ, and does not resolve them, because the broken build is never merged.
 
 ## Emergency waiver
 

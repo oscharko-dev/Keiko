@@ -469,11 +469,24 @@ function declaringFile(checker, taken, base) {
   const symbol = taken.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(taken) : taken;
   const isValue = symbol.flags & (ts.SymbolFlags.Value | ts.SymbolFlags.ValueModule);
   const file = isValue && relative(base, symbol.declarations[0].getSourceFile().fileName);
+  return file ? partialSource(file) : undefined;
+}
+
+// `relative` answers with the separators of the host, so the path is normalised before it is judged.
+function partialSource(file) {
+  const path = file.replaceAll("\\", "/");
   const partial = new RegExp(`^packages/keiko-(?:${PARTIAL.join("|")})/src/`, "u");
-  return file && partial.test(file) ? file.replaceAll("\\", "/") : undefined;
+  return partial.test(path) ? path : undefined;
 }
 
 describe("search inventory closure", () => {
+  it("judges a source path written with Windows separators like any other", () => {
+    expect(partialSource("packages\\keiko-server\\src\\b.ts")).toBe(
+      "packages/keiko-server/src/b.ts",
+    );
+    expect(partialSource("node_modules\\left\\index.js")).toBeUndefined();
+  });
+
   it("takes a module imported for its effects, whatever it exports", () => {
     const dir = mkdtempSync(join(tmpdir(), "keiko-search-closure-"));
     try {
