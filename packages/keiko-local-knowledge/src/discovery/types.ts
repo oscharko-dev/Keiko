@@ -98,10 +98,19 @@ export type ExtractionOutcome =
   // returned `document.status` is either "extracted" or "unsupported" depending on the
   // parser result. `skipped` is reserved for the incremental fast-path.
   | { readonly kind: "persisted"; readonly document: DocumentRecord }
-  // Content hash matched an existing extracted document — no re-parse.
-  | { readonly kind: "skipped"; readonly document: DocumentRecord; readonly reason: "unchanged" }
-  // Hard failure — the document row carries status "failed" and a diagnostic was logged.
-  | { readonly kind: "failed"; readonly document: DocumentRecord; readonly error: DiscoveryError };
+  // The stored reading is still current, or re-reading identical bytes yielded less coverage.
+  | {
+      readonly kind: "skipped";
+      readonly document: DocumentRecord;
+      readonly reason: "unchanged" | "recognition-retained";
+    }
+  // A refused replacement can report failure while the previous reading remains in place.
+  | {
+      readonly kind: "failed";
+      readonly document: DocumentRecord;
+      readonly error: DiscoveryError;
+      readonly retainedPrevious?: true;
+    };
 
 export interface ExtractionResult {
   readonly capsuleId: KnowledgeCapsuleId;

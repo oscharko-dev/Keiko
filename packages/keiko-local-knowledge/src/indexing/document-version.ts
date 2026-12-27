@@ -27,7 +27,7 @@ export type RawTableRow = Readonly<Record<string, SqlCellValue>>;
 // (#4885 FU-1219-11), so they are captured and put back with everything else. The text windows and the
 // checkpoint belong to a large document: a file that grew into one and is then restored would
 // otherwise answer with the old passages' offsets in the new windows.
-const EXTRACTION_TABLES = [
+export const EXTRACTION_TABLES = [
   "document_texts",
   "document_text_windows",
   "extraction_checkpoints",
@@ -149,16 +149,30 @@ function writeDocumentRow(
   });
 }
 
-function insertRawRows(db: DatabaseSync, table: string, rows: readonly RawTableRow[]): void {
-  const [first] = rows;
-  if (first === undefined) return;
-  const columns = Object.keys(first);
-  const insert = db.prepare(
-    `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns
-      .map((column) => `:${column}`)
-      .join(", ")})`,
-  );
-  for (const row of rows) insert.run(row as Record<string, SqlCellValue>);
+function insertRawRows(db: DatabaseSync, table: string, rows: Iterable<RawTableRow>): void {
+  let insert: ReturnType<DatabaseSync["prepare"]> | undefined;
+  for (const row of rows) {
+    if (insert === undefined) {
+      const columns = Object.keys(row);
+      insert = db.prepare(
+        `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns
+          .map((column) => `:${column}`)
+          .join(", ")})`,
+      );
+    }
+    insert.run(row);
+  }
+}
+
+/** Copies one raw row at a time between stores using the same schema and content cipher. */
+export function copyRows(
+  from: DatabaseSync,
+  to: DatabaseSync,
+  table: string,
+  where: string,
+  params: Readonly<Record<string, SqlCellValue>>,
+): void {
+  insertRawRows(to, table, from.prepare(`SELECT * FROM ${table} ${where}`).iterate(params));
 }
 
 /**

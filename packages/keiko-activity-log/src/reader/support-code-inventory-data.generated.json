@@ -1179,6 +1179,7 @@
     "keiko-local-knowledge/discovery/index",
     "keiko-local-knowledge/discovery/media-type",
     "keiko-local-knowledge/discovery/persist",
+    "keiko-local-knowledge/discovery/recognition-reading",
     "keiko-local-knowledge/discovery/source-breadth",
     "keiko-local-knowledge/discovery/test-support",
     "keiko-local-knowledge/discovery/types",

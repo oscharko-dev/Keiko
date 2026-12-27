@@ -40,6 +40,7 @@ import {
   type PageLayout,
 } from "../pdf-layout.js";
 import type { OcrPageResult } from "../ocr/types.js";
+import { refusalDiagnostic } from "../ocr/ocr-pipeline-parser.js";
 import type { ParserOptions, ParserSelectionInput } from "../types.js";
 
 import { largeDocumentDiagnostic } from "./diagnostics.js";
@@ -53,7 +54,7 @@ import type {
 import { WindowTextBuilder } from "./window-builder.js";
 
 const PARSER_ID = "progressive-pdf";
-const PARSER_VERSION = "2";
+const PARSER_VERSION = "3";
 const DEPENDENCY_VERSIONS: readonly ParserDependencyVersion[] = Object.freeze([
   Object.freeze({ packageName: "pdfjs-dist", version: "6.0.227" }),
 ]);
@@ -61,6 +62,7 @@ const DEPENDENCY_VERSIONS: readonly ParserDependencyVersion[] = Object.freeze([
 export type OcrPageFn = (input: {
   readonly pageNumber: number;
   readonly bytes: Uint8Array;
+  readonly signal?: AbortSignal;
 }) => Promise<OcrPageResult>;
 
 export interface ProgressivePdfExtractorDeps {
@@ -93,28 +95,45 @@ function parserOptionsFromPolicy(options: ProgressiveExtractionOptions): ParserO
   );
 }
 
+function unavailableReason(
+  status: ExtractionCapabilityStatus | undefined,
+): "engine-error" | "timeout" | "ocr-not-configured" {
+  if (status === "failing") return "engine-error";
+  if (status === "degraded") return "timeout";
+  return "ocr-not-configured";
+}
+
 async function ocrTextForPage(
   deps: ProgressivePdfExtractorDeps,
   documentId: DocumentId,
   pageNumber: number,
+  signal: AbortSignal | undefined,
 ): Promise<{ readonly text?: string; readonly diagnostic: ParserDiagnostic }> {
-  if (deps.ocr?.status !== "available") {
+  const ocr = deps.ocr;
+  if (ocr?.status !== "available") {
+    const reason = unavailableReason(ocr?.status);
     return {
-      diagnostic: largeDocumentDiagnostic(
-        LARGE_DOCUMENT_DIAGNOSTIC_CODES.OCR_CAPABILITY_UNAVAILABLE,
-        "page has no extractable text layer and no OCR capability is configured; indexed with partial coverage",
-        documentId,
-        "warning",
-        pageNumber,
-      ),
+      diagnostic: { ...refusalDiagnostic(reason, documentId, pageNumber), severity: "warning" },
     };
   }
   // A no-text-layer page needs a rasterized image for OCR. Keiko does not bundle a rasterizer, so
   // production OCR remains an injected capability; the injected adapter receives the page number
   // and returns text in tests. The empty byte view is the documented placeholder for the page
   // image the rasterizer would supply.
-  const result = await deps.ocr.ocrPage({ pageNumber, bytes: new Uint8Array(0) });
-  if (result.ok && result.text.trim().length > 0) {
+  const result = await ocr.ocrPage({
+    pageNumber,
+    bytes: new Uint8Array(0),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  if (!result.ok) {
+    return {
+      diagnostic: {
+        ...refusalDiagnostic(result.reason, documentId, pageNumber),
+        severity: "warning",
+      },
+    };
+  }
+  if (result.text.trim().length > 0) {
     return { text: result.text, diagnostic: ocrIndexedDiagnostic(documentId, pageNumber) };
   }
   return {
@@ -209,7 +228,7 @@ async function readOrOcrPage(
   if (hasPageContent(read.layout)) {
     return { layout: read.layout, scannedObjects: read.scannedObjects, diagnostics };
   }
-  const ocr = await ocrTextForPage(ctx, ctx.documentId, pageNumber);
+  const ocr = await ocrTextForPage(ctx, ctx.documentId, pageNumber, parserOptions.signal);
   diagnostics.push(ocr.diagnostic);
   return ocr.text === undefined
     ? { scannedObjects: read.scannedObjects, diagnostics }
@@ -334,6 +353,7 @@ async function extractPdfWindow(
   state.pendingDiagnostics = [];
   const outcomes: PageReadOutcome[] = [];
   for (let pageNumber = firstPage; pageNumber <= lastPage; pageNumber += 1) {
+    if (parserOptions.signal?.aborted === true) break;
     const outcome = await readOrOcrPage(
       doc,
       pageNumber,
@@ -513,7 +533,7 @@ async function* pdfExtractWindows(
     const lastPage = Math.min(firstPage + windowPages - 1, doc.numPages);
     // Each window gets its own parser deadline: the bound catches a stalled window, never the
     // total length of a healthy document (owner decision 2026-11-24, work-ending limits).
-    yield extractPdfWindow(doc, {
+    const window = await extractPdfWindow(doc, {
       firstPage,
       lastPage,
       state,
@@ -522,6 +542,8 @@ async function* pdfExtractWindows(
       startedAt: options.now(),
       pageLabels,
     });
+    if (parserOptions.signal?.aborted === true) return;
+    yield window;
   }
 }
 

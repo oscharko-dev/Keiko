@@ -1632,6 +1632,12 @@ the start is refused, or the running change stops before the next pod. A status 
 completes it, and writes `embedding-migration.cut-over` under the correlation of the request that
 read it, a start request included.
 
+`indexing.document.extraction-failed` records a recognition refusal with the document correlation
+and closed cause. `indexing.document.restored` with `kept-in-place` counts the vectors still present
+after a refused replacement. `indexing.document.skipped` with `recognition-retained` means a retry of
+the same file left its coverage unchanged. It can carry the recognition refusal even though no
+replacement was written.
+
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
 request fails and a document is sent again on its own, its line carries `isolationRetry: true`. That line still gives the counts of the failed shared

@@ -17,7 +17,6 @@ import {
   type ContextualRetrievalOptions,
   createDefaultParserRegistry,
   createCapsule,
-  createOcrAdapterFromEnv,
   createProgressivePdfExtractor,
   deleteCapsule,
   deleteCapsuleSet,
@@ -94,7 +93,7 @@ import {
   openKnowledgeStoreForDeps,
   type IndexingRecoveryCandidate,
 } from "./local-knowledge-store-open.js";
-import { runLocalTesseractCommand } from "./local-knowledge-ocr-runtime.js";
+import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
 import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { correlationIdOrUnknown, newCorrelationId } from "./correlation.js";
@@ -1262,12 +1261,7 @@ function buildLargeDocumentHealth(
 }
 
 function localKnowledgeOcrAdapter(deps: UiHandlerDeps): OcrAdapter {
-  return (
-    deps.localKnowledgeOcrAdapter ??
-    createOcrAdapterFromEnv(deps.env, {
-      runner: runLocalTesseractCommand,
-    })
-  );
+  return deps.localKnowledgeOcrAdapter ?? localOcrAdapterFromEnv(deps.env);
 }
 
 async function localKnowledgeExtractionCapabilitiesFor(

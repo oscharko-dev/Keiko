@@ -6,6 +6,7 @@ import {
   type ActivityLogEventEnvelope,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
+import type { RecognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
 import {
   emitKnowledgeLogEvent,
   knowledgeLogCorrelationId,
@@ -118,7 +119,7 @@ const DOCUMENT_SKIPPED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["unchanged", "transient-read-failure", "unsupported"],
+      values: ["unchanged", "transient-read-failure", "unsupported", "recognition-retained"],
     },
     preservedChunkCount: { type: "integer", dataClass: "count", required: false },
     skippedDocuments: { type: "integer", dataClass: "count", required: true },
@@ -129,6 +130,12 @@ const DOCUMENT_SKIPPED_OPERATION = defineActivityLogOperation({
       values: ["pending", "extracted", "extracted-image", "skipped", "failed", "unsupported"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
+    recognitionRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["ocr-not-configured", "timeout", "unsupported-input", "engine-error"],
+    },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -158,13 +165,13 @@ const DOCUMENT_RESTORED_OPERATION = defineActivityLogOperation({
       values: ["failed", "cancelled", "stopped"],
     },
     restoredVectorCount: { type: "integer", dataClass: "count", required: true },
-    // "skipped-model-moved": the pod moved to another search model during the run, so the
-    // pre-run rows belong to the old model and are not written back. Absent on older lines.
+    // "kept-in-place": recognition refused before writing the candidate. "skipped-model-moved":
+    // a different search model now owns the rows. Absent on older lines.
     outcome: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["restored", "skipped-model-moved"],
+      values: ["restored", "skipped-model-moved", "kept-in-place"],
     },
     documentStatus: {
       type: "string",
@@ -220,6 +227,12 @@ const DOCUMENT_EXTRACTION_FAILED_OPERATION = defineActivityLogOperation({
     ...DOCUMENT_DIGEST_FIELDS,
     failedDocuments: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    recognitionRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["ocr-not-configured", "timeout", "unsupported-input", "engine-error"],
+    },
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -240,6 +253,12 @@ const DOCUMENT_EXTRACTED_OPERATION = defineActivityLogOperation({
     ...DOCUMENT_DIGEST_FIELDS,
     // The real page count of a progressive document, as its checkpoint stores it. A count.
     totalPages: { type: "integer", dataClass: "count", required: false },
+    recognitionRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["ocr-not-configured", "timeout", "unsupported-input", "engine-error"],
+    },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -596,19 +615,21 @@ export type IndexingActivity =
   | {
       readonly op: "indexing.document.skipped";
       readonly context: DocumentContext;
-      readonly reason: "unchanged" | "transient-read-failure" | "unsupported";
+      readonly reason:
+        "unchanged" | "transient-read-failure" | "unsupported" | "recognition-retained";
       readonly skippedDocuments: number;
       readonly preservedChunkCount?: number;
       readonly documentStatus?:
         "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
       readonly failureKind?: string;
+      readonly recognitionRefusal?: RecognitionRefusal;
     }
   | {
       readonly op: "indexing.document.restored";
       readonly context: DocumentContext;
       readonly reason: "failed" | "cancelled" | "stopped";
       readonly restoredVectorCount: number;
-      readonly outcome: "restored" | "skipped-model-moved";
+      readonly outcome: "restored" | "skipped-model-moved" | "kept-in-place";
       readonly documentStatus?:
         "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
     }
@@ -617,11 +638,13 @@ export type IndexingActivity =
       readonly context: DocumentContext;
       readonly failedDocuments: number;
       readonly failureKind: string;
+      readonly recognitionRefusal?: RecognitionRefusal;
     }
   | {
       readonly op: "indexing.document.extracted";
       readonly context: DocumentContext;
       readonly totalPages?: number;
+      readonly recognitionRefusal?: RecognitionRefusal;
     }
   | {
       readonly op: "indexing.document.chunked";
@@ -829,6 +852,9 @@ function emitDocumentState(sink: KnowledgeLogSink | undefined, event: IndexingAc
       activityLogEvent(DOCUMENT_EXTRACTED_OPERATION, envelope(event.context, "info"), {
         ...documentFields(event.context),
         ...(event.totalPages === undefined ? {} : { totalPages: event.totalPages }),
+        ...(event.recognitionRefusal === undefined
+          ? {}
+          : { recognitionRefusal: event.recognitionRefusal }),
       }),
     );
     return true;
@@ -879,6 +905,9 @@ function emitDocumentFailure(sink: KnowledgeLogSink | undefined, event: Indexing
           ...documentFields(event.context),
           failedDocuments: event.failedDocuments,
           failureKind: event.failureKind,
+          ...(event.recognitionRefusal === undefined
+            ? {}
+            : { recognitionRefusal: event.recognitionRefusal }),
         },
       ),
     );
@@ -957,6 +986,9 @@ function emitDocumentSkipped(sink: KnowledgeLogSink | undefined, event: Indexing
           : { preservedChunkCount: event.preservedChunkCount }),
         ...(event.documentStatus === undefined ? {} : { documentStatus: event.documentStatus }),
         ...(event.failureKind === undefined ? {} : { failureKind: event.failureKind }),
+        ...(event.recognitionRefusal === undefined
+          ? {}
+          : { recognitionRefusal: event.recognitionRefusal }),
       },
     ),
   );

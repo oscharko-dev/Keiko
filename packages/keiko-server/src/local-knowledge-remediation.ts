@@ -29,6 +29,7 @@ import {
   type OpenAIEmbeddingBatchRequest,
   type OpenAIEmbeddingOutcome,
   type OpenAIEmbeddingRequest,
+  type EnvSource,
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
@@ -38,6 +39,7 @@ import {
   searchModelChangeOwnsPod,
   searchModelReader,
 } from "./local-knowledge-handlers.js";
+import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   inspectRemediationStore,
@@ -69,6 +71,8 @@ export interface CreateLocalKnowledgeRemediationPortOptions {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly runtimeStateDir?: string | undefined;
   readonly currentConfig: () => GatewayConfig | undefined;
+  /** Names the text recognition. Required: without it the repair could not read a changed scan. */
+  readonly env: EnvSource;
   readonly keyProvider?: KnowledgeStoreKeyProvider | undefined;
   readonly embeddingRequest?:
     ((request: OpenAIEmbeddingRequest) => Promise<OpenAIEmbeddingOutcome>) | undefined;
@@ -195,6 +199,11 @@ function assertSourcesAllowed(store: KnowledgeStore, capsule: KnowledgeCapsule):
   }
 }
 
+// The repair reads a changed scan with the same text recognition as every other indexing run.
+function remediationParsers(env: EnvSource): ReturnType<typeof createDefaultParserRegistry> {
+  return createDefaultParserRegistry({ ocrAdapter: localOcrAdapterFromEnv(env) });
+}
+
 async function reindexCapsule(
   options: CreateLocalKnowledgeRemediationPortOptions,
   store: KnowledgeStore,
@@ -212,7 +221,7 @@ async function reindexCapsule(
   try {
     for await (const event of runIndexingJob({
       capsuleId: capsule.id,
-      parserRegistry: createDefaultParserRegistry(),
+      parserRegistry: remediationParsers(options.env),
       workspaceFs: nodeWorkspaceFs,
       embeddingAdapter: createEmbeddingAdapter(options, resolved.provider),
       auditSink: createSqliteAuditSink(store),
