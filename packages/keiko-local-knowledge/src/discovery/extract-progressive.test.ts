@@ -143,9 +143,13 @@ function readPdfInWindows(
   );
 }
 
-// A killed process leaves only what was durable: the read is abandoned after its first window.
-async function readUntilProcessEnds(content: Uint8Array): Promise<string> {
-  const base = createProgressivePdfExtractor();
+// A killed process leaves only what was durable: the read is abandoned after its first window,
+// or before it delivers one.
+async function readUntilProcessEnds(
+  content: Uint8Array,
+  ending: "after a window" | "before a window" = "after a window",
+  base: ProgressiveExtractor = createProgressivePdfExtractor(),
+): Promise<string> {
   let ended: () => void = () => undefined;
   const processEnd = new Promise<string>((resolve) => {
     ended = (): void => {
@@ -156,7 +160,7 @@ async function readUntilProcessEnds(content: Uint8Array): Promise<string> {
     ...base,
     async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
       for await (const window of base.extractWindows(input, options)) {
-        yield window;
+        if (ending === "after a window") yield window;
         ended();
         await new Promise<never>(() => undefined);
       }
@@ -166,6 +170,17 @@ async function readUntilProcessEnds(content: Uint8Array): Promise<string> {
     result.outcome.kind === "failed" ? result.outcome.error.message : result.outcome.kind,
   );
   return Promise.race([read, processEnd]);
+}
+
+function throwingExtractor(): ProgressiveExtractor {
+  return {
+    ...createProgressivePdfExtractor(),
+    // eslint-disable-next-line require-yield -- the reader fails before its first window
+    async *extractWindows(): AsyncIterable<ProgressiveExtractionWindow> {
+      await Promise.resolve();
+      throw new Error("synthetic reader failure");
+    },
+  };
 }
 
 function abortingExtractor(controller: AbortController): ProgressiveExtractor {
@@ -218,17 +233,89 @@ describe("extractDocument — progressive large-document path", () => {
     expect(readDocumentTextSpan(db, contentCipher, capsuleId, id, 0, 7)).toBe("old one");
   });
 
-  it("keeps the ended processes counted across a paused replacement", async () => {
-    await readPdfInWindows(buildTextPdf(["old one", "old two"]));
-    const next = buildTextPdf(Array.from({ length: 12 }, (_, page) => `new ${String(page)}`));
-    await readUntilProcessEnds(next);
-    await readUntilProcessEnds(next);
-    const controller = new AbortController();
-    await readPdfInWindows(next, abortingExtractor(controller), controller.signal);
-    await readUntilProcessEnds(next);
-    await readUntilProcessEnds(next);
+  // One rule for every large PDF: a process that ends during a read is counted against what was
+  // read (bytes and reader). Above the limit those are not read again; anything else is.
+  describe("the limit on reads that ended the process", () => {
+    const LIMIT = DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxRetryCount;
+    const REFUSED = "large-document retry count exceeded the configured resource policy";
+    const crashing = buildTextPdf(Array.from({ length: 12 }, (_, page) => `new ${String(page)}`));
+    const other = buildTextPdf(["a different file"]);
+    const published = (): Promise<ExtractionResult> =>
+      readPdfInWindows(buildTextPdf(["old one", "old two"]));
+    async function reachLimit(): Promise<void> {
+      for (let run = 0; run <= LIMIT; run += 1) {
+        expect(await readUntilProcessEnds(crashing)).toBe("process ended");
+      }
+      expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+    }
 
-    expect(await readUntilProcessEnds(next)).toContain("retry count exceeded");
+    it.each(["a new document", "a replacement"])(
+      "keeps refusing %s once the limit is reached",
+      async (kind) => {
+        if (kind === "a replacement") await published();
+        await reachLimit();
+
+        expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+        expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+      },
+    );
+
+    it.each(["a new document", "a replacement"])(
+      "reads %s again once the file changed",
+      async (kind) => {
+        if (kind === "a replacement") await published();
+        await reachLimit();
+
+        expect((await readPdfInWindows(other)).outcome.kind).toBe("persisted");
+      },
+    );
+
+    it.each(["a new document", "a replacement"])(
+      "reads %s again with a newer reader",
+      async (kind) => {
+        if (kind === "a replacement") await published();
+        await reachLimit();
+        const newer = { ...createProgressivePdfExtractor(), parserVersion: "next" };
+
+        expect((await readPdfInWindows(crashing, newer)).outcome.kind).toBe("persisted");
+      },
+    );
+
+    it("counts a new document that ends the process before its first window", async () => {
+      const readings: string[] = [];
+      for (let run = 0; run <= LIMIT + 1; run += 1) {
+        readings.push(await readUntilProcessEnds(crashing, "before a window"));
+      }
+
+      expect(readings).toEqual([...Array<string>(LIMIT + 1).fill("process ended"), REFUSED]);
+    });
+
+    it.each(["a new document", "a replacement"])(
+      "keeps the count of %s across a pause",
+      async (kind) => {
+        if (kind === "a replacement") await published();
+        await readUntilProcessEnds(crashing);
+        await readUntilProcessEnds(crashing);
+        const controller = new AbortController();
+        await readPdfInWindows(crashing, abortingExtractor(controller), controller.signal);
+        await readUntilProcessEnds(crashing);
+        await readUntilProcessEnds(crashing);
+
+        expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+      },
+    );
+
+    it.each(["a new document", "a replacement"])(
+      "starts over once %s ended by itself",
+      async (kind) => {
+        if (kind === "a replacement") await published();
+        await readUntilProcessEnds(crashing);
+        await readUntilProcessEnds(crashing);
+        await readPdfInWindows(crashing, throwingExtractor());
+
+        await reachLimit();
+      },
+    );
   });
 
   it("does not count a paused replacement as one that ended the process", async () => {

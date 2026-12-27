@@ -418,3 +418,4 @@ export {
   type RepositoryFileFingerprint,
   type RepositoryFingerprintKind,
 } from "./indexing/repository-fingerprints.js";
+export { READ_STARTED_CODE } from "./discovery/persist.js";

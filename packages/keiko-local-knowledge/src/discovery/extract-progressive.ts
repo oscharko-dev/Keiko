@@ -55,6 +55,7 @@ import { recognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
 import { openStagingStore, type KnowledgeStore } from "../store.js";
 import { basenameOf, extensionOf, mediaTypeFor } from "./media-type.js";
 import {
+  READ_STARTED_CODE,
   deleteDependentRows,
   insertDiagnosticRow,
   insertDocumentRow,
@@ -1184,7 +1185,6 @@ async function runPlannedProgressiveExtraction(
   run: PlannedProgressiveRun,
 ): Promise<ExtractionResult> {
   const { log, source, contentHash, extractor, plan } = run;
-  persistProgressiveStartup(sinkDeps, params, extractor, contentHash, plan);
   const outcome = await tryRunProgressiveExtraction(
     extractor,
     source,
@@ -1271,70 +1271,92 @@ function publishProgressiveReading(
   }
 }
 
-// A replacement reads into a store that ends with the process. The live store therefore notes each
-// start. A pause keeps the starts counted so far, and a read that ends by itself drops the note.
-function replacementNoteId(sinkDeps: SinkDeps): string {
-  return `${String(sinkDeps.documentId)}#replacement-start`;
+// The one limit on reads that end the process, for a new document and for a replacement. The live
+// store notes each start against the bytes and the reader. A read that ends by itself drops the
+// note, a pause keeps what was counted before, and above the limit nothing is read and the note stays.
+function readNoteId(sinkDeps: SinkDeps): string {
+  return `${String(sinkDeps.documentId)}#read-start`;
 }
 
-function clearReplacementNote(sinkDeps: SinkDeps): void {
+function clearReadNote(sinkDeps: SinkDeps): void {
   sinkDeps.store._internal.db
     .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
-    .run({ c: sinkDeps.capsuleId, id: replacementNoteId(sinkDeps) });
+    .run({ c: sinkDeps.capsuleId, id: readNoteId(sinkDeps) });
 }
 
-function unfinishedReplacements(sinkDeps: SinkDeps, contentHash: string): number {
+function unfinishedReads(sinkDeps: SinkDeps, reading: string): number {
   const row = sinkDeps.store._internal.db
     .prepare("SELECT message FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
-    .get({ c: sinkDeps.capsuleId, id: replacementNoteId(sinkDeps) }) as
+    .get({ c: sinkDeps.capsuleId, id: readNoteId(sinkDeps) }) as
     { readonly message: string } | undefined;
-  const [notedHash, count] = row?.message.split(" ") ?? [];
-  return notedHash === contentHash ? Number(count) : 0;
+  const [noted, count] = row?.message.split(" ") ?? [];
+  return noted === reading ? Number(count) : 0;
 }
 
-function noteReplacementStart(sinkDeps: SinkDeps, contentHash: string, starts: number): void {
-  clearReplacementNote(sinkDeps);
+function noteReadStart(sinkDeps: SinkDeps, reading: string, starts: number): void {
+  clearReadNote(sinkDeps);
   persistStandaloneDiagnostic(
     sinkDeps,
     parserDiagnostic(
-      "REPLACEMENT_READ_STARTED",
-      `${contentHash} ${String(starts)}`,
+      READ_STARTED_CODE,
+      `${reading} ${String(starts)}`,
       sinkDeps.documentId,
       "info",
     ),
-    "replacement-start",
+    "read-start",
   );
 }
 
-async function runCountedReplacement(
+interface CountedRead {
+  readonly run: PlannedProgressiveRun;
+  readonly read: () => Promise<ExtractionResult>;
+  readonly refuse: (failure: ProgressiveFailure) => ExtractionResult;
+}
+
+async function runCountedRead(
+  sinkDeps: SinkDeps,
+  params: ExtractDocumentParams,
+  context: ProgressiveExtractContext,
+  { run, read, refuse }: CountedRead,
+): Promise<ExtractionResult> {
+  const reading = `${run.contentHash}:${run.extractor.parserVersion}`;
+  const earlier = unfinishedReads(sinkDeps, reading);
+  if (earlier > context.policy.maxRetryCount) {
+    return refuse(parserFailure(retryLimitDiagnostic(sinkDeps.documentId)));
+  }
+  noteReadStart(sinkDeps, reading, earlier + 1);
+  try {
+    return await read();
+  } finally {
+    if (params.parserOptions?.signal?.aborted === true && earlier > 0) {
+      noteReadStart(sinkDeps, reading, earlier);
+    } else {
+      clearReadNote(sinkDeps);
+    }
+  }
+}
+
+// A large document read straight into the live store: its row exists before the read starts.
+async function runDirectExtraction(
   sinkDeps: SinkDeps,
   params: ExtractDocumentParams,
   context: ProgressiveExtractContext,
   run: PlannedProgressiveRun,
-  checkReading: CheckReplacementReading,
 ): Promise<ExtractionResult> {
-  const earlier = unfinishedReplacements(sinkDeps, run.contentHash);
-  if (earlier > context.policy.maxRetryCount) {
-    clearReplacementNote(sinkDeps);
-    const refused = progressiveFailureResult(
-      sinkDeps,
-      params,
-      run.extractor,
-      run.contentHash,
-      parserFailure(retryLimitDiagnostic(sinkDeps.documentId)),
-    );
-    return checkReading(refused, sinkDeps.store) ?? refused;
-  }
-  noteReplacementStart(sinkDeps, run.contentHash, earlier + 1);
-  try {
-    return await runProgressiveReplacement(sinkDeps, params, context, run, checkReading);
-  } finally {
-    if (params.parserOptions?.signal?.aborted === true && earlier > 0) {
-      noteReplacementStart(sinkDeps, run.contentHash, earlier);
-    } else {
-      clearReplacementNote(sinkDeps);
-    }
-  }
+  persistProgressiveStartup(sinkDeps, params, run.extractor, run.contentHash, run.plan);
+  return runCountedRead(sinkDeps, params, context, {
+    run,
+    read: () => runPlannedProgressiveExtraction(sinkDeps, params, context, run),
+    refuse: (failure) =>
+      persistProgressiveFailure(
+        sinkDeps,
+        params,
+        run.extractor,
+        run.contentHash,
+        run.plan.state,
+        failure,
+      ),
+  });
 }
 
 async function runProgressiveReplacement(
@@ -1347,12 +1369,9 @@ async function runProgressiveReplacement(
   const staged = openStagingStore(sinkDeps.store);
   try {
     prepareReadingStore(sinkDeps.store, staged, params);
-    const replacement = await runPlannedProgressiveExtraction(
-      { ...sinkDeps, store: staged },
-      params,
-      context,
-      run,
-    );
+    const stagedDeps = { ...sinkDeps, store: staged };
+    persistProgressiveStartup(stagedDeps, params, run.extractor, run.contentHash, run.plan);
+    const replacement = await runPlannedProgressiveExtraction(stagedDeps, params, context, run);
     const retained = checkReading(replacement, staged);
     if (retained !== undefined) return retained;
     publishProgressiveReading(sinkDeps.store, staged, replacement.outcome.document);
@@ -1389,7 +1408,21 @@ export async function extractDocumentProgressive(
     !start.plan.resume &&
     hasRetainedText(deps.store._internal.db, params.capsuleId, sinkDeps.documentId)
   ) {
-    return runCountedReplacement(sinkDeps, params, context, run, checkReading);
+    return runCountedRead(sinkDeps, params, context, {
+      run,
+      read: () => runProgressiveReplacement(sinkDeps, params, context, run, checkReading),
+      // The kept reading stays as it is: the refusal is only judged, never written over it.
+      refuse: (failure) => {
+        const refused = progressiveFailureResult(
+          sinkDeps,
+          params,
+          run.extractor,
+          run.contentHash,
+          failure,
+        );
+        return checkReading(refused, sinkDeps.store) ?? refused;
+      },
+    });
   }
-  return runPlannedProgressiveExtraction(sinkDeps, params, context, run);
+  return runDirectExtraction(sinkDeps, params, context, run);
 }

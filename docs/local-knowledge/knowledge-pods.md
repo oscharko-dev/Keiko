@@ -584,8 +584,9 @@ keeps its previous text and vectors. A large PDF keeps its previous reading whil
 read in a staging store. Apart from a protected file (below), a cancelled
 or failed read does not publish those pages; a read that stops at
 a resource bound can publish the pages it read, with partial coverage. The staging store is not
-durable: after a pause or a crash such a replacement starts again at the first page. A file that ends
-the process repeatedly is given up after the retry limit.
+durable: after a pause or a crash such a replacement starts again at the first page. A large PDF whose
+reading ends the process repeatedly is given up after the retry limit, for a new document and for a
+replacement alike. Keiko does not read it again until the file or Keiko's reader changes.
 
 A partial read of different bytes may replace an earlier partial reading. A temporary engine problem
 keeps an earlier complete reading until the changed file can be read. For identical bytes, a retry

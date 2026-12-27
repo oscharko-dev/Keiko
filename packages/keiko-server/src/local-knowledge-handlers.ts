@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import {
+  READ_STARTED_CODE,
   assessSourceBreadth,
   addSourceToCapsule,
   checkpointToProgress,
@@ -972,18 +973,21 @@ function loadParserDiagnostics(
       [
         "SELECT severity, code, message, document_id, page_number",
         "FROM parser_diagnostics",
-        "WHERE capsule_id = :c",
+        "WHERE capsule_id = :c AND code <> :readNote",
         "ORDER BY created_at DESC, id DESC",
         "LIMIT :limit",
       ].join(" "),
     )
     .all({
       c: capsuleId,
+      readNote: READ_STARTED_CODE,
       limit: MAX_DIAGNOSTICS_PER_RESPONSE,
     }) as unknown as readonly ParserDiagnosticRow[];
   const totalRow = store._internal.db
-    .prepare("SELECT COUNT(*) AS n FROM parser_diagnostics WHERE capsule_id = :c")
-    .get({ c: capsuleId }) as { readonly n: number };
+    .prepare(
+      "SELECT COUNT(*) AS n FROM parser_diagnostics WHERE capsule_id = :c AND code <> :readNote",
+    )
+    .get({ c: capsuleId, readNote: READ_STARTED_CODE }) as { readonly n: number };
   const items = rows.map((row) => ({
     severity: row.severity as ParserDiagnostic["severity"],
     code: row.code,
