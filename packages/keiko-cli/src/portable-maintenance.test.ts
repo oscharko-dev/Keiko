@@ -3,6 +3,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -844,7 +845,8 @@ describe("parseWindowsStartMenuRegistration read failures", () => {
   });
 
   it("does not report a shortcut that disappears while it is being read", () => {
-    const root = mkdtempSync(join(tmpdir(), "keiko-shortcut-vanishes-"));
+    // The real path: on macOS tmpdir() lies below a link, which would stop the read before the race.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-shortcut-vanishes-")));
     const failures: unknown[] = [];
     const options = {
       onAttestationError: (error: unknown): void => void failures.push(error),
