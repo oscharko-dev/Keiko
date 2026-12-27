@@ -2029,9 +2029,17 @@ describe("CodingWorkbenchWindow", () => {
     const start = screen.getByRole("button", { name: "Start coding run" });
     await user.click(start);
     expect(liveActions.start).not.toHaveBeenCalled();
+    expect(screen.getAllByText("The new worktree is not ready yet").length).toBeGreaterThan(1);
 
+    let answer: (bound: boolean) => void = () => undefined;
+    vi.mocked(workspace.provision).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answer = resolve)),
+    );
     await user.click(within(notice).getByRole("button", { name: "Retry" }));
     expect(workspace.provision).toHaveBeenCalledTimes(2);
+    expect(within(notice).getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(within(notice).getByRole("button", { name: "Use the previous one" })).toBeDisabled();
+    await act(async () => answer(false));
     await user.click(within(notice).getByRole("button", { name: "Use the previous one" }));
     await user.click(start);
     expect(liveActions.start).toHaveBeenCalledOnce();

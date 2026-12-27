@@ -1562,7 +1562,7 @@ function useNewTaskWithPlace(
   scopeTasks: ScopeTasks,
   forgetDraftOwner: () => void,
 ): Pick<CodingTaskSession, "newTask" | "newPlace"> {
-  const place = useNewTaskPlace(latest.current, controller.detail !== null);
+  const place = useNewTaskPlace(latest.current);
   const newTask = useNewTask(
     latest,
     ignoredRun,

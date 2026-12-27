@@ -831,7 +831,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Git is not installed, so there is no worktree. Local is your own folder.",
   "codingWorkbench.repository.newPlaceTitle": "The new worktree is not ready yet",
   "codingWorkbench.repository.newPlaceBody":
-    "Keiko could not switch to the new worktree, so nothing starts yet. This window still uses the previous worktree.",
+    "Keiko has not switched to the new worktree yet, so nothing starts. This window still uses the previous worktree.",
   "codingWorkbench.repository.newPlaceKeepPrevious": "Use the previous one",
   "codingWorkbench.repository.worktreeLostNew": "New worktree",
   "codingWorkbench.repository.worktreeLostLocal": "Work in Local",

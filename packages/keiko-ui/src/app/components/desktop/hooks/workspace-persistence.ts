@@ -1,6 +1,6 @@
 "use client";
 
-import { pendingTaskPlaceOf } from "./pendingTaskPlace";
+import { pendingTaskPlaceOf, reportUnreadableTaskPlace } from "./pendingTaskPlace";
 import {
   isLiveConnectorKind,
   isLocalKnowledgeConnectorKind,
@@ -290,11 +290,12 @@ function sanitizePendingTaskPlace(value: unknown): AppWindow["cfg"][string] {
   const root = sanitizeCodingRoot(place.request.root);
   const branch = sanitizeCodingBranch(place.request.baseBranch);
   const identifiers = [place.request.taskId, place.previous, place.correlationId];
-  return root === place.request.root &&
+  const safe =
+    root === place.request.root &&
     branch === place.request.baseBranch &&
-    identifiers.every(isSafeOpaqueReference)
-    ? JSON.stringify(place)
-    : undefined;
+    identifiers.every(isSafeOpaqueReference);
+  if (!safe) reportUnreadableTaskPlace();
+  return safe ? JSON.stringify(place) : undefined;
 }
 
 function sanitizeSha256Digest(value: unknown): AppWindow["cfg"][string] {

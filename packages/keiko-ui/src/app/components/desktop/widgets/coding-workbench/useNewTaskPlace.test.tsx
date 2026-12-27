@@ -8,6 +8,7 @@ import type {
   WorkspaceReconciliationReport,
   WorkspaceReconciliationStatus,
 } from "@oscharko-dev/keiko-contracts";
+import * as codingHistoryApi from "@/lib/coding-history-api";
 import * as diagnostics from "@/lib/client-diagnostics";
 import * as api from "@/lib/task-workspace-api";
 import { ApiError } from "@/lib/api-shared-primitives";
@@ -104,7 +105,11 @@ afterEach(() => vi.restoreAllMocks());
 // The window's own configuration, which outlives a reload.
 const windowCfg = { newPlace: undefined as string | undefined };
 
-function renderSession(location: "local" | "worktree" = "worktree"): RenderHookResult<
+function renderSession(
+  location: "local" | "worktree" = "worktree",
+  root = "/repo",
+  selection?: string,
+): RenderHookResult<
   {
     readonly workspace: ActiveWorkspaceApi;
     readonly session: CodingTaskSession;
@@ -117,9 +122,9 @@ function renderSession(location: "local" | "worktree" = "worktree"): RenderHookR
       snapshot: null,
       active: false,
       workspace,
-      root: "/repo",
+      root,
       location,
-      selection: undefined,
+      selection,
       savedNewPlace: windowCfg.newPlace,
       onSaveNewPlace: (value): void => {
         windowCfg.newPlace = value;
@@ -290,6 +295,57 @@ describe("the hold on a new task's place (N153)", () => {
     expect(windowCfg.newPlace).toBeUndefined();
   });
 
+  it("stays with the newer request when an older retry fails late", async () => {
+    const hook = await refusedNewTask();
+    const older = holdProvision();
+    act(() => hook.result.current.session.newPlace?.retry());
+    await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
+    const newer = holdProvision();
+    act(() => void hook.result.current.session.newTask());
+    await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(3)));
+
+    await act(() => older.fail());
+
+    expect(hook.result.current.session.newPlace?.busy).toBe("first");
+    await act(() => newer.fail());
+  });
+
+  it("does not hold another repository", async () => {
+    (await refusedNewTask()).unmount();
+
+    const other = renderSession("worktree", "/other");
+    await ready(other);
+
+    expect(other.result.current.session.newPlace).toBeUndefined();
+  });
+
+  it("stays while a task is on screen", async () => {
+    (await refusedNewTask()).unmount();
+    vi.spyOn(codingHistoryApi, "fetchCodingTask").mockResolvedValue({
+      task: {
+        id: "chat-one",
+        title: "Previous task",
+        projectPath: "/repo",
+        modelId: "coding",
+        branch: "main",
+        workspaceId: "ws-a",
+        taskId: "task-ws-a",
+        status: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        latestRunId: "run-one",
+      },
+      messages: [],
+      truncated: false,
+    });
+
+    const hook = renderSession("worktree", "/repo", "chat-one");
+    await ready(hook);
+    await waitFor(() => expect(hook.result.current.session.detail).not.toBeNull());
+
+    expect(hook.result.current.session.newPlace).toBeDefined();
+  });
+
   it("does not hold a run in the person's own folder", async () => {
     (await refusedNewTask()).unmount();
 
@@ -301,7 +357,7 @@ describe("the hold on a new task's place (N153)", () => {
 
   it("holds nothing for a damaged entry, and says so in the log", async () => {
     const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
-    windowCfg.newPlace = "{";
+    windowCfg.newPlace = '{"previous":"ws-a"}';
     const hook = renderSession();
     await ready(hook);
 

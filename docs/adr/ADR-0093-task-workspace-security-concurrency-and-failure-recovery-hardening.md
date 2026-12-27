@@ -133,13 +133,14 @@ per-instance critical section — re-read, fact-gathering, classification, and
 write — joined the shared `ws:<workspaceId>` keyspace under KEIKO-0996, #3339 —
 see ADR-0091's "Concurrency guarantee").
 
-**Three lock scopes, one keyspace.** Mutating flows contend on three logical
+**Four lock scopes, one keyspace.** Mutating flows contend on four logical
 resources; each maps to a string key:
 
 | Scope | Key | Guards |
 |---|---|---|
 | Individual workspace instance | `ws:<workspaceId>` | provision (first and resume), activate, pause, handoff, repair, request/complete-cleanup of a known instance, live reconcile's whole per-instance critical section — re-read + fact-gathering + write (#447) |
-| Shared managed root for a `(repo, task)` not yet provisioned | `prov:<repositoryId>:<taskId>` | first-time `provision()` — the workspaceId does not exist yet, so the instance key cannot be used; the `(repo,task)` pair is the contended resource (the racy `git worktree add` target) |
+| The repository | `repo:<repositoryId>` | `provision()`, around the worktrees it adds to one repository |
+| The `(repo, task)` pair | `prov:<repositoryId>:<taskId>` | `provision()` — the pair names the `git worktree add` target |
 | Activation / active-pointer retargeting | `active:<repositoryId>` | `setActive` / resume — serializes pointer flips so the singleton active pointer for a repository cannot interleave with a concurrent switch |
 
 `prov:<repositoryId>:<taskId>` and `ws:<workspaceId>` are deterministically
@@ -156,7 +157,7 @@ checkout and the drift mark on an active read write their rows without it.
 
 **Canonical lock-acquisition order (deadlock avoidance).** When a flow needs more
 than one key (activation/retargeting and provisioning do), keys are acquired in the single canonical order
-**`active:*` before `ws:*` before `prov:*`**, and within a tier lexicographically.
+**`active:*` before `ws:*` before `repo:*` before `prov:*`**, and within a tier lexicographically.
 `runExclusive` enforces this by sorting its `keys` argument with this comparator
 before chaining, so a caller cannot accidentally request keys out of order. A provision
 acquires `ws:` first and then, in a second call, its `repo:` and `prov:` keys, and

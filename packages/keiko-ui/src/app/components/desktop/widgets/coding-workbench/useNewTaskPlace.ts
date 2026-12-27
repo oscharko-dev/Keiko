@@ -92,7 +92,9 @@ function useHeldPlace(input: NewTaskPlaceInput): HeldPlace {
     [keep],
   );
 
-  const forget = useCallback((): void => void keep(undefined), [keep]);
+  const forget = useCallback((): void => {
+    keep(undefined);
+  }, [keep]);
   return { held, busy, forget, bind };
 }
 
@@ -125,14 +127,14 @@ function concerns(input: NewTaskPlaceInput, held: PendingTaskPlace): boolean {
 /**
  * A new task works in a worktree of its own. When making or binding it fails, the window still
  * stands in the previous task's worktree, with that task's changes: nothing starts there unless the
- * person says so. Another workspace, or another task on screen, ends the question.
+ * person says so. Their answer, another New task, or another active workspace ends the question.
  */
-export function useNewTaskPlace(input: NewTaskPlaceInput, taskShown: boolean): NewTaskPlace {
+export function useNewTaskPlace(input: NewTaskPlaceInput): NewTaskPlace {
   const place = useHeldPlace(input);
   const { held, bind, forget } = place;
   const active = input.workspace?.activeInstance?.workspaceId;
-  const settled =
-    held !== undefined && (taskShown || (active !== undefined && active !== held.previous));
+  // A task on screen does not end it: a reload may show the previous task again by itself.
+  const settled = held !== undefined && active !== undefined && active !== held.previous;
   useEffect(() => {
     if (settled) forget();
   }, [settled, forget]);

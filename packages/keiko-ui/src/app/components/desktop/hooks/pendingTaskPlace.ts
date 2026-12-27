@@ -28,14 +28,18 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** A saved entry that holds nothing is said in the log: Start is free where the window stands. */
+export function reportUnreadableTaskPlace(): void {
+  reportClientDiagnostic("[keiko] coding task held workspace entry unreadable", {
+    correlationId: newClientCorrelationId(),
+  });
+}
+
 function parsed(saved: string): unknown {
   try {
     return JSON.parse(saved);
   } catch {
-    // A damaged entry holds nothing; the persisted-layout sanitizer drops it too.
-    reportClientDiagnostic("[keiko] coding task held workspace entry unreadable", {
-      correlationId: newClientCorrelationId(),
-    });
+    reportUnreadableTaskPlace();
     return undefined;
   }
 }
@@ -51,11 +55,15 @@ function requestOf(value: unknown): PendingTaskPlace["request"] | undefined {
 
 /** The saved entry, or undefined when there is none or it is not one. */
 export function pendingTaskPlaceOf(saved: string | undefined): PendingTaskPlace | undefined {
-  const source = saved === undefined ? undefined : record(parsed(saved));
+  const entry = saved === undefined ? undefined : parsed(saved);
+  if (entry === undefined) return undefined;
+  const source = record(entry);
   const request = requestOf(source?.request);
   const previous = text(source?.previous);
   const correlationId = text(source?.correlationId);
-  if (request === undefined || previous === undefined || correlationId === undefined)
+  if (request === undefined || previous === undefined || correlationId === undefined) {
+    reportUnreadableTaskPlace();
     return undefined;
+  }
   return { request, previous, correlationId };
 }

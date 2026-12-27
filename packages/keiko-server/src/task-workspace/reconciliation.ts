@@ -840,8 +840,6 @@ async function reconcileOneOrCarryForward(
   instance: WorkspaceInstance,
   correlationId: string | undefined,
 ): Promise<WorkspaceInstance | undefined> {
-  const inFlight = provisioningInFlight(ctx, instance.workspaceId);
-  if (inFlight !== undefined) return reportProvisioningRow(ctx, inFlight);
   return runWithWorkspaceLifecycleFailureLogging(
     ctx.deps,
     {
@@ -850,8 +848,10 @@ async function reconcileOneOrCarryForward(
       correlationId,
       parentCorrelationId: ctx.parentCorrelationId,
     },
-    () =>
-      ctx.deps.mutex.runExclusive(
+    async () => {
+      const inFlight = provisioningInFlight(ctx, instance.workspaceId);
+      if (inFlight !== undefined) return reportProvisioningRow(ctx, inFlight);
+      return ctx.deps.mutex.runExclusive(
         [workspaceKey(instance.workspaceId)],
         async (): Promise<WorkspaceInstance | undefined> => {
           const fresh = ctx.deps.store.getById(instance.workspaceId);
@@ -873,7 +873,8 @@ async function reconcileOneOrCarryForward(
           if (hold !== undefined) return runHeldRow(ctx, fresh, gathered, nowMs, hold);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
-      ),
+      );
+    },
   );
 }
 

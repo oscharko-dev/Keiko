@@ -7,6 +7,7 @@
 // same-resource mutations: exactly one worktree/row results, disjoint resources still run in parallel,
 // and concurrent activate/pause/cleanup never leave a torn or duplicated state.
 
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -213,7 +214,8 @@ describe("a reconciliation pass during a provision", () => {
         },
       };
     };
-    const deps = servicesDeps(createAdapter);
+    const activityLog = createBufferedServerLogSink();
+    const deps = { ...servicesDeps(createAdapter), activityLog };
     const provisioned = createWorkspaceProvisioningService(deps).provision(provisionRequest("new"));
     await added.opened;
     const before = store.listAll();
@@ -222,6 +224,11 @@ describe("a reconciliation pass during a provision", () => {
 
     expect(report.entries).toMatchObject([{ status: "locked" }]);
     expect(store.listAll()).toEqual(before);
+    expect(activityLog.events.map((line) => [line.op, line.extra?.outcome])).toContainEqual([
+      "task-workspace.lifecycle",
+      "blocked",
+    ]);
+    expect(activityLog.events.map((line) => line.extra?.failureKind)).toContain("LOCK_CONTENTION");
     finishAdd.open();
     await expect(provisioned).resolves.toMatchObject({ created: true });
   });
