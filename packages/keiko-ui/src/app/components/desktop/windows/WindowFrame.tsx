@@ -1004,6 +1004,34 @@ function resizeHandlesAllowed(maximized: boolean, layoutLocked: boolean): boolea
   return !maximized && !layoutLocked;
 }
 
+interface WindowBodyViewport {
+  readonly width: number;
+  readonly height: number;
+  readonly zoom: number;
+  readonly overflow: "hidden" | "auto" | undefined;
+}
+
+function windowBodyViewport(
+  win: AppWindow,
+  mode: BodySelection["mode"],
+  width: number,
+  height: number,
+  zoom: number,
+): WindowBodyViewport {
+  if (mode === "tiny") {
+    // Keep the recovery panel and its chrome reachable at the frame's unscaled size.
+    return {
+      width: win.w - WINDOW_FRAME_BORDER_PX,
+      height: win.h - WINDOW_FRAME_BORDER_PX,
+      zoom: 1,
+      overflow: "auto",
+    };
+  }
+  // Dense working surfaces own the scroll for the chat log and the Git file list, diff and history.
+  const ownsScroll = mode === "full" && (win.type === "chat" || win.type === "governedGit");
+  return { width, height, zoom, overflow: ownsScroll ? "hidden" : undefined };
+}
+
 function windowBodyStyle(
   enableContentVisibility: boolean,
   width: number,
@@ -1526,12 +1554,12 @@ function WindowFrameImpl({
   // content-visibility is limited to full-mode windows (mini/tiny are already
   // cheap) and skipped for the editor so an off-screen Monaco never mis-measures.
   const enableContentVisibility = bodyMode === "full" && win.type !== "editor";
-  // Dense working surfaces own their internal scroll regions (chat log, Git file list, diff, and
-  // history). Letting the generic window body scroll would create a second, unbounded canvas below
-  // the visible Git workspace when a repository has many changed files.
-  const surfaceOwnsScroll =
-    bodyMode === "full" && (win.type === "chat" || win.type === "governedGit");
-  const bodyOverflow = bodyMode === "tiny" ? "auto" : surfaceOwnsScroll ? "hidden" : undefined;
+  const {
+    overflow: bodyOverflow,
+    width: viewWidth,
+    height: viewHeight,
+    zoom: viewZoom,
+  } = windowBodyViewport(win, bodyMode, ew, eh, zoom);
   const bodyStyle = useMemo<CSSProperties>(
     () => windowBodyStyle(enableContentVisibility, ew, eh, bodyOverflow),
     [bodyOverflow, enableContentVisibility, ew, eh],
@@ -1548,10 +1576,6 @@ function WindowFrameImpl({
     }),
     [win.x, win.y, win.w, win.h, win.z, win.minimized],
   );
-  // Keep the recovery panel and its chrome reachable at the frame's unscaled size.
-  const viewZoom = bodyMode === "tiny" ? 1 : zoom;
-  const viewWidth = bodyMode === "tiny" ? win.w - WINDOW_FRAME_BORDER_PX : ew;
-  const viewHeight = bodyMode === "tiny" ? win.h - WINDOW_FRAME_BORDER_PX : eh;
   const contentZoomStyle = useMemo<CSSProperties>(
     () => ({
       width: viewWidth,
