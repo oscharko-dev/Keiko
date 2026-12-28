@@ -4034,12 +4034,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/gitDelivery/mergeExecution.ts",
-      "owner": "readMergeProviderReadiness",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/gitDelivery/mergeRoutes.ts",
       "owner": "dispatchGovernedMerge",
       "kind": "unregistered-catch",
