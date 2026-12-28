@@ -34,14 +34,14 @@ import { isScenarioSelected } from "./coding-issue-journey-scenarios.js";
 it("waits for the readiness panel after the Preview response", async () => {
   let mounted = false;
   const notice = {
-    isVisible: async (): Promise<boolean> => mounted,
+    isVisible: (): Promise<boolean> => Promise.resolve(mounted),
   };
   const readiness = {
     waitFor: async (): Promise<void> => {
       await Promise.resolve();
       mounted = true;
     },
-    getByText: () => ({ or: () => notice }),
+    getByText: (): { or: () => typeof notice } => ({ or: (): typeof notice => notice }),
   } as unknown as Locator;
 
   await expect(renderedMergeIsReady(readiness)).resolves.toBe(true);
