@@ -29,6 +29,10 @@ import type {
   AtlassianConnectorPendingApproval,
   AtlassianSyncJobState,
   JiraLiveSearchResult,
+  StartAtlassianSyncInput,
+  StartConfluenceSyncInput,
+  StartJiraSyncInput,
+  ResyncConnectorPodInput,
 } from "@oscharko-dev/keiko-contracts";
 
 // ---------------------------------------------------------------------------
@@ -71,24 +75,12 @@ export interface VerifyAtlassianConnectorResult {
 
 // A human-triggered sync start (ADR-0128 D5): a Confluence space scope or a Jira project scope with
 // optional JQL. No authority envelope — a direct human trigger is human-approved by construction.
-export interface StartConfluenceSyncInput {
-  readonly spaceKeys: readonly string[];
-  readonly displayName?: string;
-}
-
-export interface StartJiraSyncInput {
-  readonly projectKeys: readonly string[];
-  readonly jql?: string;
-  readonly displayName?: string;
-}
-
-// A new sync of a pod that exists. The server takes the scope from the pod, never from the request.
-export interface ResyncConnectorPodInput {
-  readonly capsuleId: string;
-}
-
-export type StartAtlassianSyncInput =
-  StartConfluenceSyncInput | StartJiraSyncInput | ResyncConnectorPodInput;
+export type {
+  ResyncConnectorPodInput,
+  StartAtlassianSyncInput,
+  StartConfluenceSyncInput,
+  StartJiraSyncInput,
+};
 
 export interface AtlassianSyncJobResult {
   readonly job: AtlassianSyncJobState;

@@ -680,6 +680,26 @@ export interface JiraSyncScope {
 
 export type AtlassianSyncScope = ConfluenceSyncScope | JiraSyncScope;
 
+// ─── Sync start requests ──────────────────────────────────────────────────────
+export interface StartConfluenceSyncInput {
+  readonly spaceKeys: readonly string[];
+  readonly displayName?: string;
+}
+
+export interface StartJiraSyncInput {
+  readonly projectKeys: readonly string[];
+  readonly jql?: string;
+  readonly displayName?: string;
+}
+
+// A new sync of a pod that exists. The server takes the scope from the pod, never from the request.
+export interface ResyncConnectorPodInput {
+  readonly capsuleId: string;
+}
+
+export type StartAtlassianSyncInput =
+  StartConfluenceSyncInput | StartJiraSyncInput | ResyncConnectorPodInput;
+
 // ─── Sync job lifecycle (ADR-0128 D5) ─────────────────────────────────────────
 export type AtlassianSyncJobStatus =
   "pending" | "running" | "partial" | "succeeded" | "failed" | "cancelled";

@@ -54,6 +54,16 @@ describe("useInComposer", () => {
     expect(place()).toBe("outside");
   });
 
+  it("takes a press on a composer control for entering, also when it takes no focus", () => {
+    render(<Page />);
+    expect(place()).toBe("outside");
+    // Safari gives a pressed button no focus, so only the press says where the person is.
+    act(() => {
+      screen.getByText("unfocusable").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(place()).toBe("inside");
+  });
+
   it("leaves with a press beside the composer that takes the focus nowhere", async () => {
     const user = userEvent.setup();
     render(<Page />);

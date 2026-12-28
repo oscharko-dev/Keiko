@@ -24,7 +24,8 @@ export function useInComposer(
     };
     const pressed = (event: PointerEvent): void => {
       pressedInside = within(event.target);
-      leaveUnlessFocused();
+      if (pressedInside) setInside(true);
+      else leaveUnlessFocused();
     };
     document.addEventListener("focusin", focused);
     document.addEventListener("focusout", blurred);

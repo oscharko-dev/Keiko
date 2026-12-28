@@ -69,6 +69,35 @@ describe("startPodSync", () => {
     resetPodSyncs();
   });
 
+  it("reports each outage of a followed job once", async () => {
+    const api = client({ status: "running" });
+    api.getSyncJob
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(job({ status: "running" }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(job({ status: "succeeded" }));
+
+    act(() => void startPodSync("cap-1", AUTH_REF, api));
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(diagnostics).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(4_500));
+    expect(diagnostics).toHaveBeenCalledTimes(2);
+    expect(api.getSyncJob).toHaveBeenCalledTimes(5);
+  });
+
+  it("tells a failure and reloads when the job ends while it is confirmed", async () => {
+    const ended = vi.fn();
+    const { result } = renderHook(() => usePodSyncs(ended));
+    const api = client({ status: "running" });
+    api.getSyncJob.mockResolvedValue(job({ status: "failed", failureReason: "network" }));
+
+    await act(() => observePodSync("cap-1", "job-1", api));
+
+    expect(result.current.problems.get("cap-1")?.kind).toBe("failed");
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the pod alone, follows the job to its end and tells its surfaces once", async () => {
     const ended = vi.fn();
     const { result } = renderHook(() => usePodSyncs(ended));
@@ -170,7 +199,8 @@ describe("startPodSync", () => {
     expect(result.current.running.size).toBe(0);
     expect(result.current.problems.get("cap-1")).toEqual({ kind: "status-unavailable" });
     expect(api.startSync).toHaveBeenCalledTimes(1);
-    expect(diagnostics).toHaveBeenCalledTimes(1);
+    // The dropped answer and the unknown job are each told.
+    expect(diagnostics).toHaveBeenCalledTimes(2);
     expect(diagnostics.mock.calls[0]?.[0]).toContain("Knowledge Pod sync status is unavailable.");
   });
 

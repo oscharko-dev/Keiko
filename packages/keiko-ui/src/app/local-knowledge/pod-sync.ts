@@ -118,11 +118,16 @@ function syncJobActive(job: AtlassianSyncJobState): boolean {
 async function readJob(
   client: StatusClient,
   job: AtlassianSyncJobState,
+  outage: { reported: boolean },
 ): Promise<AtlassianSyncJobState> {
   try {
-    return (await client.getSyncJob(job.jobId)).job;
+    const answer = await client.getSyncJob(job.jobId);
+    outage.reported = false;
+    return answer.job;
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    if (!outage.reported) reportSyncProblem(error, true);
+    outage.reported = true;
     return job;
   }
 }
@@ -135,6 +140,7 @@ function followActiveJob(
 ): Promise<PodSyncProblem | undefined> {
   return new Promise((resolve, reject) => {
     const stillFollowing = (): boolean => syncs.running.get(capsuleId) === initial.jobId;
+    const outage = { reported: false };
     const schedule = (current: AtlassianSyncJobState): void => {
       if (!stillFollowing()) {
         resolve(undefined);
@@ -146,7 +152,7 @@ function followActiveJob(
         return;
       }
       setTimeout(() => {
-        if (stillFollowing()) void readJob(client, current).then(schedule).catch(reject);
+        if (stillFollowing()) void readJob(client, current, outage).then(schedule).catch(reject);
         else resolve(undefined);
       }, POLL_INTERVAL_MS);
     };
@@ -271,6 +277,7 @@ async function followObservedSync(
     return;
   if (!syncJobActive(job)) {
     terminalJobIds.set(capsuleId, jobId);
+    finishPodSync(capsuleId, configGeneration, problemOfJob(job, capsuleId));
     return;
   }
   publish({
