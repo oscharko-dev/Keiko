@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { correctionEntries } from "../resolve-verified-tree-evidence.mjs";
+import { correctionEntries, MAC_PROOF_JOB, MAC_SMOKE_JOB } from "../resolve-verified-tree-evidence.mjs";
 import { greenBase } from "../lib/ci-version-evidence.mjs";
 import { inspectCut, releasePlan } from "../resolve-ci-version-cut.mjs";
 import { versionCut, releaseText } from "../lib/ci-version-cut.mjs";
@@ -44,6 +44,15 @@ function api(candidate = run, jobs = measurements()) {
 }
 
 describe("the base measurement for #5029", () => {
+  it("does not claim a deferred Mac reporter as a measurement", async () => {
+    const jobs = measurements().filter(({name})=>![MAC_SMOKE_JOB,MAC_PROOF_JOB].includes(name));
+    expect(await greenBase(repo,base,api(run,jobs))).toBe(true);
+    for(const name of [MAC_PROOF_JOB,MAC_SMOKE_JOB]) {
+      jobs.push({...evidence(name),steps:[{name:"Mac measurement deferred",conclusion:"success"}]});
+    }
+    expect(await greenBase(repo,base,api(run,jobs))).toBe(true);
+  });
+
   it("rejects a green aggregate without any measurements", async () => {
     expect(await greenBase(repo, base, api(run, [evidence("ci")]))).toBe(false);
   });

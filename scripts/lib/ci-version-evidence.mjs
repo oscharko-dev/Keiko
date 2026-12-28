@@ -1,4 +1,4 @@
-import { acceptMergedPullCandidate, correctionEntries } from "../resolve-verified-tree-evidence.mjs";
+import { acceptMergedPullCandidate, correctionEntries, MAC_PROOF_JOB, MAC_SMOKE_JOB } from "../resolve-verified-tree-evidence.mjs";
 import { samePull } from "../resolve-ci-correction.mjs";
 
 async function measurements(root, run, read) {
@@ -57,7 +57,10 @@ async function mergedMeasurements(root, repo, base, read) {
 }
 
 function missingChecks(results) {
-  return correctionEntries().filter(({name}) => results.get(name) !== "success");
+  // These two hosted contexts can only report a deferred measurement. Their
+  // real native checks belong to the separate Mac receipt and nightly control.
+  return correctionEntries().filter(({name}) => name !== MAC_PROOF_JOB && name !== MAC_SMOKE_JOB &&
+    results.get(name) !== "success");
 }
 
 // The green dev push is mandatory. Some jobs on it only report measurements

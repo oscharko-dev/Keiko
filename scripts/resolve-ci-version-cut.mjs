@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Run from the base checkout in Change scope. Read the proposed merge as Git
 // objects only. A missing proof or failed reproduction always costs the full plan.
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { greenBase } from "./lib/ci-version-evidence.mjs";
@@ -19,7 +22,22 @@ function git(cwd, ...args) {
 }
 
 function readBlob(cwd, ref, path) {
-  const blob = git(cwd, "show", `${ref}:${path}`);
+  // Registry snapshots are larger than the child's stdout buffer. Let Git
+  // write the blob directly, preserving every byte without changing a limit.
+  const temp = mkdtempSync(join(tmpdir(), "keiko-admission-"));
+  const file = join(temp,"object");
+  try {
+    const fd = openSync(file, "wx");
+    try {
+      execFileSync(resolveHostExecutable("git"), ["cat-file", "blob", `${ref}:${path}`], {
+        cwd, stdio: ["ignore", fd, "pipe"],
+      });
+    } finally { closeSync(fd); }
+    return decode(readFileSync(file, "utf8"),path);
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+}
+
+function decode(blob,path) {
   if (blob.includes("\uFFFD") || blob.includes("\0")) throw new Error(path);
   return blob;
 }
