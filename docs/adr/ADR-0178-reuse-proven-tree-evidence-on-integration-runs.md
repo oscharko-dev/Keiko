@@ -266,7 +266,8 @@ release-advance and the publish job share (`evaluateRequiredChecks` and `resolve
 in `scripts/verify-release-required-checks.mjs`). A check that is `skipped`, still running, or not
 yet reported on that commit counts as green when the one pull-request head that carries the
 identical tree passed it, produced by the same app; a check not yet reported is matched only to a
-GitHub Actions job. The evidence comes only from the pull request merged as that commit (`merged_at` set,
+GitHub Actions job. A pull-request run that had a base plan (D9) counts for none of its jobs, so the
+release waits for the `dev` run. The evidence comes only from the pull request merged as that commit (`merged_at` set,
 `merge_commit_sha` equal to it), only from the jobs of a `pull_request` run on its head (a
 `workflow_dispatch` run there checks some jobs out at another ref), and only the newest run of each
 check name and app on its head counts, ordered by start, so an older success never outvotes a newer

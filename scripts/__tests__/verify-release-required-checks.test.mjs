@@ -324,6 +324,17 @@ describe("resolveWithTreeEvidence", () => {
     expect(resolveWithTreeEvidence(waiting(), [proof, otherApp, analyze]).ok).toBe(true);
   });
 
+  // A planned run reduces steps and matrix legs inside jobs that still conclude `success`.
+  it("admits no job of a pull_request run that had a base plan", () => {
+    const head = "b".repeat(40);
+    const { workflow_runs: runs } = pullRequestRuns(head);
+    const sbom = actionsSuccess("Build, scan, SBOM, smoke");
+    const plan = actionsSuccess("Checks selected by the base plan");
+    expect(pullRequestEventCheckRuns([sbom, plan], runs, head)).toEqual([]);
+    const skipped = { ...plan, conclusion: "skipped" };
+    expect(pullRequestEventCheckRuns([sbom, skipped], runs, head)).toContain(sbom);
+  });
+
   it("admits only the jobs of a pull_request run on the merged head", () => {
     const head = "b".repeat(40);
     const prRun = actionsSuccess("ci");

@@ -30,6 +30,7 @@
 // Correction inputs are resolved separately (D11). A correction cannot set
 // tree-verified. A title edit still starts no run (D6).
 
+import { PLAN_CHECKS_JOB_NAME, ranBasePlan } from "./lib/base-plan.mjs";
 import { inheritMeasurements, recordsOf } from "./lib/ci-correction.mjs";
 import { appendFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -359,13 +360,7 @@ export async function resolveGreenPullRequestRun(
   return null;
 }
 
-// A base plan (docs/qa/test-concept.md) leaves steps and matrix legs out of jobs that still conclude
-// `success`, so no job of such a run proves what a later tree would skip.
-export const PLAN_CHECKS_JOB_NAME = "Checks selected by the base plan";
-
-function ranBasePlan(conclusion) {
-  return conclusion !== undefined && conclusion !== "skipped";
-}
+export { PLAN_CHECKS_JOB_NAME };
 
 // A readable job list of a run without a base plan.
 function mayLend(jobs) {
