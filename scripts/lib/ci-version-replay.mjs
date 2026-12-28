@@ -49,16 +49,20 @@ function host(command, args, cwd) {
   });
 }
 
-export function reproduceCut(base, next, cwd, execute = host) {
-  const root = mkdtempSync(join(tmpdir(), "keiko-version-cut-"));
-  try {
-    // A replay of an old PR must not see the future tag of that release.
-    // The tags of the trusted base are the only history the generators measured.
+function cloneHistory(base,cwd,root,execute) {
+    // Historical replay must never see a newer release tag as an input.
+    // Fetch only tags already reachable on the trusted base.
     const tags = execute("git", ["tag", "--list", "v[0-9]*", "--merged", base], cwd);
     if (!tags.trim()) throw new Error("release tags unavailable");
     execute("git", ["clone", "--shared", "--no-tags", "--no-checkout", "--quiet", cwd, root], cwd);
     const refs = tags.trim().split("\n").map((tag) => `refs/tags/${tag}:refs/tags/${tag}`);
     execute("git", ["fetch", "--quiet", "--no-tags", "origin", ...refs], root);
+}
+
+export function reproduceCut(base, next, cwd, execute = host) {
+  const root = mkdtempSync(join(tmpdir(), "keiko-version-cut-"));
+  try {
+    cloneHistory(base,cwd,root,execute);
     execute("git", ["checkout", "--detach", "--quiet", base], root);
     return reproduce(root, next, execute);
   } finally {
