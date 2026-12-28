@@ -360,6 +360,15 @@ export async function probeCandidate(
   }
 }
 
+// A held file must not replace the journey's own verdict.
+function removeWorkDir(workDir) {
+  try {
+    rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    process.stderr.write("Windows candidate journey could not reclaim its package folder\n");
+  }
+}
+
 async function qualify() {
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("Windows candidate journey requires the Windows x64 host");
@@ -375,7 +384,7 @@ async function qualify() {
       await twin.close();
     }
   } finally {
-    rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
+    removeWorkDir(workDir);
   }
 }
 
