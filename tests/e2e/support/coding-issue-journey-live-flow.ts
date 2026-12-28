@@ -543,6 +543,14 @@ async function controlledBaseIsBehind(page: Page, sync: Locator): Promise<boolea
   return classifySyncVerdict(text) === "behind";
 }
 
+export async function renderedMergeIsReady(readiness: Locator): Promise<boolean> {
+  await readiness.waitFor({ state: "visible" });
+  const readyNotice = readiness
+    .getByText("The pull request is ready to merge.", { exact: true })
+    .or(readiness.getByText("Confirm the merge below to continue.", { exact: true }));
+  return readyNotice.isVisible();
+}
+
 /**
  * Previews until the provider has actually decided mergeability.
  *
@@ -552,9 +560,6 @@ async function controlledBaseIsBehind(page: Page, sync: Locator): Promise<boolea
  */
 async function previewUntilMergeable(page: Page, card: Locator): Promise<void> {
   const readiness = card.getByTestId("gm-readiness");
-  const readyNotice = readiness
-    .getByText("The pull request is ready to merge.", { exact: true })
-    .or(readiness.getByText("Confirm the merge below to continue.", { exact: true }));
   // One preview per observation, fifteen seconds apart: the cadence an operator re-previews at,
   // and the one that keeps this lane clear of GitHub's secondary rate limit.
   const mergeable = await pollUntilObserved(
@@ -570,7 +575,7 @@ async function previewUntilMergeable(page: Page, card: Locator): Promise<void> {
       expect(response.ok(), `merge preview failed with HTTP ${String(response.status())}`).toBe(
         true,
       );
-      return readyNotice.isVisible();
+      return renderedMergeIsReady(readiness);
     },
     { timeoutMs: 10 * 60_000, intervalMs: 15_000 },
   );
