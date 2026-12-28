@@ -473,8 +473,7 @@ describe("the standard-account job (#4520)", () => {
     expect(check.run).toContain("--account keikoqa");
   });
 
-  // The deferral keys on the event name, which a called workflow inherits from its caller; the
-  // publication is the one caller and must never be a pull request.
+  // Only the manual publisher invokes this workflow for publication.
   it("is called for publication only from a manual dispatch", () => {
     const publish = parse(read(".github/workflows/npm-folder-publish.yml"));
     expect(Object.keys(publish.on)).toEqual(["workflow_dispatch"]);
@@ -484,11 +483,14 @@ describe("the standard-account job (#4520)", () => {
     expect(callers).toHaveLength(1);
   });
 
-  it("qualifies the exact merge candidate of a pull request", () => {
-    const candidate = step("Verify pull-request merge candidate consistency");
-    expect(candidate.if).toBe("${{ github.event_name == 'pull_request' }}");
-    expect(candidate.run).toBe("node scripts/check-ci-merge-candidate.mjs");
+  it("binds every nightly or requested qualification to the triggering commit", () => {
     expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
+    expect(job.steps[0].with["persist-credentials"]).toBe(false);
+    const exact=step("Verify checked-out commit");
+    expect(exact.if).toBeUndefined();
+    expect(exact.run).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+    expect(job.steps.indexOf(exact)).toBe(1);
+    expect(job.steps.filter(entry=>entry.if?.includes("pull_request"))).toEqual([]);
   });
 
   it("keeps its evidence apart from the npm folder ZIPs the publication collects", () => {

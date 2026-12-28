@@ -263,10 +263,10 @@ the working directory, the home folder or the temporary folder, after links are 
 Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
 refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
 downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
-an earlier run is still running, and none for a `dependabot/` head. To have the pull request's run
-green at once, push the commit to a branch of its own first, prove it, and then push it to the pull
-request's branch. A proof made later counts too, as long as `dev` has not moved since the run started:
-re-run the failed job. Once it has, update the branch, which starts a new run.
+an earlier run is still running, and none for a `dependabot/` head. To attach the measurement to a pull request's current head, publish its proof
+before the verifier decides. If it arrives later, use “Re-run all jobs” so both
+decision jobs and both summaries see it. Once `dev` has moved, update the branch
+and sign its current candidate.
 
 For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
 its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still

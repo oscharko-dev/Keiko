@@ -600,11 +600,11 @@ posix("a check that a release runs on a hosted Mac", () => {
     expect(covered(pr)).toEqual([OTHER]);
   });
 
-  it("is not signed for a release", async () => {
+  it("reserves release smoke for nightly control and the release gate", async () => {
     const pr = release();
     const { code, text } = await prove(pr, machine(), ["--key", key.path, "--check", OTHER]);
     expect(code).toBe(2);
-    expect(text).toContain("a release is checked on GitHub only");
+    expect(text).toContain("nightly control or the release gate measures the release on GitHub");
     expect(proofRefs()).toBe("");
   });
 });

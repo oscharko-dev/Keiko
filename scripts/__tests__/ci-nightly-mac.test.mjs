@@ -67,3 +67,13 @@ describe("Mac scheduling", () => {
     expect(required.run).toContain("--require");
   });
 });
+it("keeps local proof decisions, expiry and switches independent from runner selection",()=>{
+ for(const id of ["mac-proof","mac-smoke-proof"]){
+ const job=ci.jobs[id];
+ expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+ expect(job.if).toContain("!startsWith(github.head_ref, 'dependabot/')");
+ expect(job.if).toContain("vars.KEIKO_MAC_PROOF != 'off'");
+ expect(job.outputs.ours).toContain("steps.decide.outputs.covered");
+ expect(job.outputs.ours).not.toContain("outputs.open");
+ }
+});
