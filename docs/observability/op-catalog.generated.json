@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2b3f75170372484f816acecbf333c2afc8d6588a1390ab8bdfc48706869505fa",
+    "catalogDigest": "222cd075d49c9b3110c6d2e22886d481d79cd2a9be9ef01c206c2bdd146df49a",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13602,7 +13602,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:91",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:723"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:718"
         ]
       },
       {
@@ -13656,7 +13656,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:176",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:747"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:742"
         ]
       },
       {
@@ -23189,7 +23189,7 @@
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:144",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:573"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:568"
         ]
       },
       {
@@ -57173,7 +57173,7 @@
         "proofIds": ["runtime.process-guard.notice-closed.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/protection-notice.ts:26",
-        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:95"]
+        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:149"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57309,10 +57309,10 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
-        "op": "runtime.windows-run-choice.changed",
-        "category": "security",
+        "op": "runtime.windows-commands.notice",
+        "category": "process",
         "owner": "keiko-server",
-        "emitter": "windows-run-choice.handlePutWindowsRunChoice",
+        "emitter": "protection-notice.windowsWorkbenchNotice",
         "fields": {
           "completeness": {
             "type": "string",
@@ -57324,19 +57324,13 @@
             "dataClass": "loss-state",
             "required": true
           },
-          "repositoryId": {
+          "programStart": {
             "type": "string",
             "dataClass": "opaque-id",
             "required": true,
-            "maxLength": 256
+            "maxLength": 36
           },
-          "choice": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["sandbox", "standalone"]
-          },
-          "revision": {
+          "notices": {
             "type": "integer",
             "dataClass": "count",
             "required": true
@@ -57346,10 +57340,10 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "failureClasses": ["runtime-confinement-unavailable"],
-        "proofIds": ["runtime.windows-run-choice.changed.line"],
+        "proofIds": ["runtime.windows-commands.notice.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/windows-run-choice.ts:48",
-        "emitterSites": ["packages/keiko-server/src/windows-run-choice.ts:284"]
+        "registrationSite": "packages/keiko-server/src/protection-notice.ts:51",
+        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:90"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -64000,8 +63994,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:180",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1245"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:174",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1232"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -80439,7 +80433,7 @@
             "runtime.process-guard.notice-closed",
             "runtime.process-guard.unavailable",
             "runtime.process-guard.unguarded-reap",
-            "runtime.windows-run-choice.changed",
+            "runtime.windows-commands.notice",
             "runtime.windows-start-check.completed"
           ],
           "end": [],
@@ -80459,7 +80453,7 @@
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap",
-          "runtime.windows-run-choice.changed",
+          "runtime.windows-commands.notice",
           "runtime.windows-start-check.completed"
         ],
         "requiredLossOperations": [],
@@ -80476,7 +80470,7 @@
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap",
-          "runtime.windows-run-choice.changed",
+          "runtime.windows-commands.notice",
           "runtime.windows-start-check.completed"
         ],
         "requiredReplayProofIds": [],
@@ -80493,7 +80487,7 @@
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap",
-          "runtime.windows-run-choice.changed",
+          "runtime.windows-commands.notice",
           "runtime.windows-start-check.completed"
         ],
         "requiredEvidenceClasses": [
@@ -140477,7 +140471,7 @@
               "runtime.process-guard.notice-closed",
               "runtime.process-guard.unavailable",
               "runtime.process-guard.unguarded-reap",
-              "runtime.windows-run-choice.changed",
+              "runtime.windows-commands.notice",
               "runtime.windows-start-check.completed"
             ],
             "end": [],
@@ -140534,7 +140528,7 @@
               "mode": "correlation"
             },
             {
-              "op": "runtime.windows-run-choice.changed",
+              "op": "runtime.windows-commands.notice",
               "mode": "correlation"
             },
             {
@@ -140556,7 +140550,7 @@
             "runtime.process-guard.notice-closed",
             "runtime.process-guard.unavailable",
             "runtime.process-guard.unguarded-reap",
-            "runtime.windows-run-choice.changed",
+            "runtime.windows-commands.notice",
             "runtime.windows-start-check.completed"
           ],
           "replayReferences": [],
@@ -141053,44 +141047,32 @@
               "missingObligations": []
             },
             {
-              "op": "runtime.windows-run-choice.changed",
+              "op": "runtime.windows-commands.notice",
               "owner": "keiko-server",
-              "category": "security",
+              "category": "process",
               "lifecycle": "state",
               "causal": "correlation",
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
-                  "name": "choice",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": true
-                },
-                {
-                  "name": "repositoryId",
-                  "type": "string",
-                  "dataClass": "opaque-id",
-                  "required": true
-                },
-                {
-                  "name": "revision",
+                  "name": "notices",
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
+                },
+                {
+                  "name": "programStart",
+                  "type": "string",
+                  "dataClass": "opaque-id",
+                  "required": true
                 }
               ],
-              "evidenceClasses": [
-                "closed-enum",
-                "completeness-state",
-                "count",
-                "loss-state",
-                "opaque-id"
-              ],
+              "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
               "frameCauseEvidence": {
                 "frames": false,
                 "causeChain": false
               },
-              "proofIds": ["runtime.windows-run-choice.changed.line"],
+              "proofIds": ["runtime.windows-commands.notice.line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -151366,7 +151348,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 136,
+    "dynamicCount": 135,
     "unknownCategoryCount": 142,
     "authoritative": false
   },
@@ -154356,12 +154338,6 @@
     },
     {
       "op": "<dynamic>",
-      "category": "security",
-      "site": "packages/keiko-server/src/windows-run-choice.ts:292",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/workspace-manifest-routes.ts:152",
       "sourceKind": "diagnostic-operation",
@@ -155641,7 +155617,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8439",
+      "site": "packages/keiko-server/src/deps.ts:8430",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -155944,7 +155920,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7130",
+      "site": "packages/keiko-server/src/deps.ts:7126",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -156716,7 +156692,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:583",
+      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:571",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -157475,7 +157451,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2157",
+      "site": "packages/keiko-server/src/deps.ts:2153",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -157488,7 +157464,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:9096",
+      "site": "packages/keiko-server/src/deps.ts:9076",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -157520,7 +157496,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1956",
+      "site": "packages/keiko-server/src/deps.ts:1952",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -157615,7 +157591,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2053",
+      "site": "packages/keiko-server/src/deps.ts:2049",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -158518,7 +158494,7 @@
     {
       "op": "health.model-speed.thresholds-invalid",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/routes.ts:596",
+      "site": "packages/keiko-server/src/routes.ts:595",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -158931,7 +158907,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3177",
+      "site": "packages/keiko-server/src/deps.ts:3173",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159503,16 +159479,9 @@
       "package": "keiko-server"
     },
     {
-      "op": "runtime.windows-run-choice.changed",
-      "category": "security",
-      "site": "packages/keiko-server/src/windows-run-choice.ts:51",
-      "package": "keiko-server"
-    },
-    {
-      "op": "runtime.windows-run-choice.read",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/windows-run-choice.ts:122",
-      "sourceKind": "diagnostic-operation",
+      "op": "runtime.windows-commands.notice",
+      "category": "process",
+      "site": "packages/keiko-server/src/protection-notice.ts:54",
       "package": "keiko-server"
     },
     {
@@ -159681,7 +159650,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5628",
+      "site": "packages/keiko-server/src/deps.ts:5624",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159808,7 +159777,7 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:183",
+      "site": "packages/keiko-server/src/store/db.ts:177",
       "package": "keiko-server"
     },
     {
@@ -159899,7 +159868,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:4079",
+      "site": "packages/keiko-server/src/deps.ts:4075",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161406,8 +161375,7 @@
     "runtime.process-guard.seatbelt-fallback",
     "runtime.process-guard.unavailable",
     "runtime.process-guard.unguarded-reap",
-    "runtime.windows-run-choice.changed",
-    "runtime.windows-run-choice.read",
+    "runtime.windows-commands.notice",
     "runtime.windows-start-check.completed",
     "search.answer.assessed",
     "search.central-embedding-refused",

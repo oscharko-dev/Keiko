@@ -119,9 +119,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
-- Pending (#3897): The UI store upgrades to schema 116 on first start. The authenticated route
-  `/api/coding-workbench/windows-run-choice` returns `offered: false` while the per-project
-  Windows run choice is off.
+- Pending (#4931) removes the Windows per-project run preference endpoint. The authenticated
+  `PUT /api/coding-workbench/protection-notice` also accepts `{ "shown": true }` and returns
+  `{ "show": true }` for the first native Windows notice in this installation. The existing
+  session close operation keeps its own lifetime. The installation database needs no migration.
 - 1.8.1: CLI entrypoints and root exports are unchanged. `@oscharko-dev/keiko-contracts` adds
   `verificationOverallStatus`, and a verified-commit result adds the reason `earlier-check-failed`
   with the field `failedChecks`. A verification report with a skipped step, and no failed or cancelled

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2b3f75170372484f816acecbf333c2afc8d6588a1390ab8bdfc48706869505fa"
+    "catalogDigest": "222cd075d49c9b3110c6d2e22886d481d79cd2a9be9ef01c206c2bdd146df49a"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -642,7 +642,7 @@
         "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
-        "runtime.windows-run-choice.changed",
+        "runtime.windows-commands.notice",
         "runtime.windows-start-check.completed",
         "task-workspace.binding-observer.failed",
         "task-workspace.identity.creation-time-probe",
@@ -3780,9 +3780,7 @@
     "runtime.process-guard.unguarded-reap.emitted-line": [
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
-    "runtime.windows-run-choice.changed.line": [
-      "packages/keiko-server/src/windows-run-choice.test.ts"
-    ],
+    "runtime.windows-commands.notice.line": ["packages/keiko-server/src/protection-notice.test.ts"],
     "runtime.windows-start-check.completed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],

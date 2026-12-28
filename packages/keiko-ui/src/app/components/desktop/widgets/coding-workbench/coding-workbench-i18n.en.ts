@@ -1821,9 +1821,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.body":
     "It has your account’s file and network access, and the mode you chose still applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow it.",
   "codingWorkbench.protection.windows.detail": String.raw`Keiko’s sandbox helper, keiko-runtime-supervisor.exe, wasn’t available for this run, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything. If your organization blocks the helper, your IT team can allow it by the hash of the file, which can change with an update. The file is in the runtime\native folder of the Keiko installation. Keiko starts a checked copy of it from a temporary folder, so a rule for the path isn’t enough.`,
-  "codingWorkbench.protection.chosen.body":
-    "You chose this for the project. Commands have your account’s file and network access, and the mode you chose still applies.",
-  "codingWorkbench.protection.chosen.change": "Change protection",
+  "codingWorkbench.protection.commands.title": "Commands run without a sandbox on Windows",
+  "codingWorkbench.protection.commands.body":
+    "The model runs commands with your Windows account’s permissions. The mode you choose still decides when Keiko asks for approval.",
   "codingWorkbench.protection.unanswered.body":
     "The check before starting the sandbox helper got no answer within a minute. The run has your account’s file and network access, and the mode you chose still applies.",
   "codingWorkbench.protection.unanswered.detail": String.raw`Keiko’s check before starting its sandbox helper got no answer within a minute, so the run has the file and network access of your account. Your mode, approvals and the audit trail still apply. You don’t need to do anything: once the helper answers the check correctly, the next run uses the sandbox again. If this stays, ask your IT team whether application control holds back keiko-runtime-supervisor.exe in the runtime\native folder of the Keiko installation, or Windows PowerShell.`,
@@ -1833,33 +1833,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.link": "How Keiko protects runs",
   "codingWorkbench.protection.newTab": "(opens in a new tab)",
   "codingWorkbench.protection.close": "Close notice",
-  "codingWorkbench.windowsRunChoice.title": "Protection on Windows",
-  "codingWorkbench.windowsRunChoice.scope": "For this project, from the next run.",
-  "codingWorkbench.windowsRunChoice.sandbox.title": "In Keiko’s sandbox",
-  "codingWorkbench.windowsRunChoice.sandbox.body":
-    "Windows limits which files and which network a run reaches. Keiko can’t use the shell.",
-  "codingWorkbench.windowsRunChoice.sandbox.blocked":
-    "Keiko’s sandbox helper wasn’t available for this run. While that’s so, runs work without the sandbox and without the shell. If your organization blocks the helper, your IT team can allow it.",
-  "codingWorkbench.windowsRunChoice.standalone.title": "Like OpenCode alone, with the shell",
-  "codingWorkbench.windowsRunChoice.standalone.body":
-    "Windows sets no limit. A command can read and change everything your account can, including the credentials Keiko stores on this computer. With Full access, Keiko doesn’t ask first.",
-  "codingWorkbench.windowsRunChoice.apply": "Apply to this project",
-  "codingWorkbench.windowsRunChoice.applied": "Applied. It counts from the next run.",
-  "codingWorkbench.windowsRunChoice.notSaved.title": "Your choice wasn’t saved",
-  "codingWorkbench.windowsRunChoice.notSaved.body":
-    "The project keeps what applied before. Apply it again.",
-  "codingWorkbench.windowsRunChoice.unconfirmed.title":
-    "Keiko couldn’t confirm that your choice was saved",
-  "codingWorkbench.windowsRunChoice.unconfirmed.body":
-    "Mark what should apply, and apply it again.",
-  "codingWorkbench.windowsRunChoice.changed.title": "The choice was changed in another window",
-  "codingWorkbench.windowsRunChoice.changed.body":
-    "What applies now is marked. If you want something else, choose again.",
-  "codingWorkbench.windowsRunChoice.unproven.title": "Keiko couldn’t verify the project folder",
-  "codingWorkbench.windowsRunChoice.unproven.body": "This choice wasn’t applied.",
-  "codingWorkbench.windowsRunChoice.unread.title":
-    "Keiko couldn’t read how this project runs on Windows",
-  "codingWorkbench.windowsRunChoice.unread.retry": "Try again",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "The model answered without using any tools. No files were changed and no commands were run.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":

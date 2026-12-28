@@ -2017,21 +2017,11 @@ the request correlation. Its closed `outcome` is `closed`, or `already-closed` w
 closed before, in another window or tab or by a repeated request. The close holds until Keiko is
 started again; no file keeps it.
 
-`runtime.windows-run-choice.changed` records that a person applied how the runs of one project work on
-Windows, also when the same option applied before, under the request correlation: the repository's id, the closed `choice` (`sandbox` or
-`standalone`) and the new revision, never the path. A choice that ends with the removal of its
-project is part of that removal and writes no line of its own. Returning an unavailable project to
-the sandbox uses its existing registration and records the same operation. If the log sink throws
-after the choice commits, the request returns the saved choice. The independent log-loss notice
-carries the request correlation and counts further losses during its throttle window. The diagnostic
-`runtime.windows-run-choice.read` reports why a stored way without the sandbox does not count. Its
-source `windows-run-choice.countingChoice`, under the run's id or the panel's request correlation,
-means that the folder there now is not provably the one the choice was made for. Its source
-`windows-run-choice.storedWindowsRunIsolation`, under the run's id, means that the run starts in the
-sandbox because its project's choice could not be read, its workspace was made under another name of
-the folder, or a project opened below the repository's folder shows the sandbox. Its source
-`windows-run-choice.handlePutWindowsRunChoice` means that the folder could not be inspected while a
-person applied a choice; only the sandbox is stored then.
+`runtime.windows-commands.notice` records the opaque program start and the number of new
+notices claimed by this request (zero or one) with the request correlation. It carries no path,
+project identifier, script, command or account name. The installation preferences remember the first display of
+the commands notice separately. Displaying it neither grants permission nor closes a process-guard
+notice. The runtime keeps the existing standalone marker on each run for historical readers.
 
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
 were tracked and how many successfully signalled descendants disappeared from the final table.

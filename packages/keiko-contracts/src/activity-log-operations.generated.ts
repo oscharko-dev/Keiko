@@ -55199,10 +55199,10 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
-    op: "runtime.windows-run-choice.changed",
-    category: "security",
+    op: "runtime.windows-commands.notice",
+    category: "process",
     owner: "keiko-server",
-    emitter: "windows-run-choice.handlePutWindowsRunChoice",
+    emitter: "protection-notice.windowsWorkbenchNotice",
     fields: {
       completeness: {
         type: "string",
@@ -55214,19 +55214,13 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
-      repositoryId: {
+      programStart: {
         type: "string",
         dataClass: "opaque-id",
         required: true,
-        maxLength: 256,
+        maxLength: 36,
       },
-      choice: {
-        type: "string",
-        dataClass: "closed-enum",
-        required: true,
-        values: ["sandbox", "standalone"],
-      },
-      revision: {
+      notices: {
         type: "integer",
         dataClass: "count",
         required: true,
@@ -55236,7 +55230,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     lifecycle: "state",
     analyzerProjection: "timeline",
     failureClasses: ["runtime-confinement-unavailable"],
-    proofIds: ["runtime.windows-run-choice.changed.line"],
+    proofIds: ["runtime.windows-commands.notice.line"],
     releaseImpact: "patch",
   },
   {

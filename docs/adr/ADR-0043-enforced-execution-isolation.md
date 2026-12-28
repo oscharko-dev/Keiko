@@ -256,6 +256,15 @@ same way. The check of an interrupted run at startup covers the processes observ
 available to a sandboxed native run through Keiko's relay, although its process runs outside the
 run's sandbox ("Local MCP servers" in D21).
 
+1.26 — D21 amendment (2026-12-28, owner decision, #4931). For native Windows Workbench
+tasks this replaces both 1.25 decisions. Admission and launch always select standalone execution.
+The model's commands have the signed-in user's Windows rights. The same modes, tools and approval
+rules as on macOS apply. The run does not consult the project choice or probe the supervisor.
+Old preferences and chat history are readable by older stores and have no effect on new runs.
+One information message per installation explains the rights and approvals. Run details retain
+the explanation. The installation's user preferences hold the display marker. Windows project
+checks outside the Workbench keep their own protection rules.
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a

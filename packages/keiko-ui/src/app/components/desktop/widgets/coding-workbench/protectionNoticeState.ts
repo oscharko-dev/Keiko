@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { closeProtectionNotice, fetchProtectionNotice } from "@/lib/protection-notice-api";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  claimWindowsCommandsNotice,
+  closeProtectionNotice,
+  fetchProtectionNotice,
+} from "@/lib/protection-notice-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
@@ -131,4 +135,35 @@ export function resetProtectionNoticeForTests(): void {
   lost = false;
   affected = 0;
   listeners.clear();
+}
+
+/** An installation fact needs no answer. Only the Workbench that won the store write shows it. */
+export function useWindowsCommandsNotice(active: boolean): {
+  readonly open: boolean;
+  readonly close: () => void;
+} {
+  const pending = useRef<Promise<boolean> | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    // Keep the same request if React attaches the effect again before its answer.
+    pending.current ??= claimWindowsCommandsNotice().catch((error: unknown) => {
+      reportClientDiagnostic("[keiko] coding workbench command notice unavailable", {
+        kind: "other",
+        errorKind: "unavailable",
+        errorEvidence: clientErrorEvidence(error),
+      });
+      return false;
+    });
+    let present = true;
+    void pending.current.then((show) => {
+      if (!present || !show) return;
+      pending.current = Promise.resolve(false);
+      setOpen(true);
+    });
+    return () => {
+      present = false;
+    };
+  }, [active]);
+  return { open: active && open, close: () => setOpen(false) };
 }
