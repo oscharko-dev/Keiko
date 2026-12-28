@@ -601,9 +601,9 @@ describe("merge preview (read-only)", () => {
         providerError: false,
         mergeAuthority: "unavailable",
         mergeAuthorityReadFailed: true,
-        causeChain: expect.any(Array),
       },
     });
+    expect(Array.isArray(observed?.extra?.causeChain)).toBe(true);
     expect(JSON.stringify(activity)).not.toContain("private authority store detail");
     expect(adapter.merges()).toBe(0);
   });
@@ -713,13 +713,10 @@ describe("merge preview (read-only)", () => {
       eligibleStrategies: [],
       readiness: { blockers: [expect.objectContaining({ code: "strategy-unavailable" })] },
     });
-    expect(activity).toContainEqual(
-      expect.objectContaining({
-        op: "git.delivery.readiness.observed",
-        correlationId: "merge-strategies-empty",
-        extra: expect.objectContaining({ state: "observed", strategyCount: 0 }),
-      }),
-    );
+    expect(activity.find(({ op }) => op === "git.delivery.readiness.observed")).toMatchObject({
+      correlationId: "merge-strategies-empty",
+      extra: { state: "observed", strategyCount: 0 },
+    });
   });
 
   it("reports unreadable strategy eligibility separately from a verified policy refusal", async () => {
@@ -755,13 +752,10 @@ describe("merge preview (read-only)", () => {
     const readiness = activity.filter(({ op }) => op === "git.delivery.readiness.observed");
     expect(readiness).toHaveLength(1);
     expect(readiness[0]?.extra).not.toHaveProperty("strategyCount");
-    expect(activity).toContainEqual(
-      expect.objectContaining({
-        op: "git.delivery.readiness.observed",
-        correlationId: "merge-strategies-unavailable",
-        extra: expect.objectContaining({ state: "unknown", providerError: true }),
-      }),
-    );
+    expect(readiness[0]).toMatchObject({
+      correlationId: "merge-strategies-unavailable",
+      extra: { state: "unknown", providerError: true },
+    });
   });
 
   it("marks a provider-incapable strategy as not eligible (AC2)", async () => {
@@ -1566,7 +1560,7 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
     mergeRemoteReadCalls.length = 0;
   });
 
-  it("records unknown readiness and structured throws without provider bodies", async () => {
+  it.each([false, true])("records a structured provider throw (preview: %s)", async (preview) => {
     const events: ServerLogEvent[] = [];
     const result = await readMergeProviderReadiness(
       WIRING_COMMAND,
@@ -1582,10 +1576,12 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
             Promise.reject(new Error("private provider body")),
           mergePullRequest: (): Promise<never> => Promise.reject(new Error("must not merge")),
         }),
+        ...(preview ? { inspectAuthority: () => "unavailable" as const } : {}),
       },
       "readiness-correlation",
     );
     expect(result.providerError).toBe(true);
+    expect(result.mergeAuthority).toBe(preview ? "unavailable" : undefined);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       op: "git.delivery.readiness.observed",
@@ -1593,6 +1589,9 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
       errorKind: "internal",
       extra: { state: "unknown", providerError: true },
     });
+    if (preview) {
+      expect(events[0]).toMatchObject({ status: 200, extra: { mergeAuthority: "unavailable" } });
+    }
     expect(JSON.stringify(events)).not.toContain("private provider body");
     const persisted = expectActivityLogProof(
       "git.delivery.readiness.observed.emitted-line",

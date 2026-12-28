@@ -31,6 +31,7 @@ import { GIT_DELIVERY_RISK_CLASS_SEVERITY } from "@oscharko-dev/keiko-contracts/
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogEventEnvelope,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   evaluateGitMergeEffectivePolicy,
@@ -209,7 +210,6 @@ export async function readMergeProviderReadiness(
   deps?: GitHubDeliveryTransportDeps,
 ): Promise<ObservedMergeReadiness> {
   let result: GitMergeProviderReadiness;
-  let failure: ReadinessObservationFailure | undefined;
   try {
     const adapter = mergeAdapterFor(workspace, seams, correlationId, deps);
     result = await adapter.readMergeReadiness({
@@ -218,8 +218,13 @@ export async function readMergeProviderReadiness(
       baseBranchName: command.baseBranchName,
     });
   } catch (error) {
-    failure = { source: "provider", error };
-    result = { providerCapableStrategies: [], providerError: true };
+    const unavailable: ObservedMergeReadiness = {
+      providerCapableStrategies: [],
+      providerError: true,
+      mergeAuthority: seams.inspectAuthority === undefined ? undefined : "unavailable",
+    };
+    logReadinessObservation(seams, unavailable, correlationId, { source: "provider", error });
+    return unavailable;
   }
   if (
     result.pullRequest !== undefined &&
@@ -232,39 +237,52 @@ export async function readMergeProviderReadiness(
   try {
     mergeAuthority = seams.inspectAuthority?.(provider);
   } catch (error) {
-    failure = { source: "authority", error };
-    mergeAuthority = "unavailable";
+    const unavailable: ObservedMergeReadiness = { ...provider, mergeAuthority: "unavailable" };
+    logReadinessObservation(seams, unavailable, correlationId, { source: "authority", error });
+    return unavailable;
   }
   const observed = { ...provider, mergeAuthority };
-  logReadinessObservation(seams, observed, correlationId, failure);
+  logReadinessObservation(seams, observed, correlationId);
   return observed;
+}
+
+function readinessWarning(
+  providerFailed: boolean,
+  failure: ReadinessObservationFailure | undefined,
+): {
+  readonly envelope: Pick<ActivityLogEventEnvelope, "errorKind" | "level">;
+  readonly fields: Record<string, unknown>;
+} {
+  if (failure !== undefined) {
+    return {
+      envelope: { level: "warn", errorKind: "internal" },
+      fields: readinessFailureFields(failure.error),
+    };
+  }
+  if (providerFailed) {
+    return {
+      envelope: { level: "warn", errorKind: "unavailable" },
+      fields: { errorClass: "ProviderReadinessError", code: "provider-error" },
+    };
+  }
+  return { envelope: {}, fields: {} };
 }
 
 function logReadinessObservation(
   seams: GitDeliveryMergeSeams,
   result: ObservedMergeReadiness,
   correlationId: string | undefined,
-  failure: ReadinessObservationFailure | undefined,
+  failure?: ReadinessObservationFailure,
 ): void {
   const providerFailed = result.providerError === true;
-  let failureFields: Record<string, unknown> = {};
-  if (failure !== undefined) {
-    failureFields = readinessFailureFields(failure.error);
-  } else if (providerFailed) {
-    failureFields = { errorClass: "ProviderReadinessError", code: "provider-error" };
-  }
+  const warning = readinessWarning(providerFailed, failure);
   (seams.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       READINESS_OBSERVED_OPERATION,
       {
         correlationId: correlationIdOrUnknown(correlationId),
         ...(result.mergeAuthority === undefined ? {} : { status: 200 }),
-        ...(providerFailed || failure !== undefined
-          ? {
-              level: "warn",
-              errorKind: failure === undefined ? ("unavailable" as const) : ("internal" as const),
-            }
-          : {}),
+        ...warning.envelope,
       },
       {
         state: providerFailed ? "unknown" : "observed",
@@ -273,7 +291,7 @@ function logReadinessObservation(
         ...(failure?.source === "authority" ? { mergeAuthorityReadFailed: true } : {}),
         ...(!providerFailed ? { strategyCount: result.providerCapableStrategies.length } : {}),
         count: result.checks?.total ?? 0,
-        ...failureFields,
+        ...warning.fields,
       },
     ),
   );
