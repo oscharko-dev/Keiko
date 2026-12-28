@@ -133,12 +133,18 @@ describe("GovernedMergeCard", () => {
     expect(select.value).toBe("");
   });
 
-  it("uses the Keiko fields, select and checkbox controls for a governed merge", async () => {
+  it("uses shared form controls for a governed merge", async () => {
     const mergePreview = vi.fn(async () => makePreview({ requiresApproval: true }));
     render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
 
     for (const field of screen.getAllByRole("textbox")) expect(field).toHaveClass("dlg-input");
     expect(screen.getByRole("combobox", { name: "Merge strategy" })).toHaveClass("dlg-input");
+    const preview = screen.getByRole("button", { name: "Preview" });
+    const merge = screen.getByTestId("gm-submit");
+    expect(preview).toHaveAttribute("data-variant", "default");
+    expect(merge).toHaveAttribute("data-variant", "primary");
+    expect(preview).toHaveAttribute("data-size", "md");
+    expect(merge).toHaveAttribute("data-size", "md");
     const deleteBranch = screen.getByRole("checkbox", { name: "Delete head branch after merge" });
     expect(deleteBranch.closest("label")).toHaveClass("c-check");
     expect(deleteBranch).not.toBeChecked();

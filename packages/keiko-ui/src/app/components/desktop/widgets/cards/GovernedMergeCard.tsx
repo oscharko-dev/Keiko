@@ -29,6 +29,7 @@ import {
   type GitDeliveryMergeStrategy,
 } from "@/lib/api";
 import { Icons } from "../../Icons";
+import { Button } from "../shared/Button";
 import {
   GovernedEmpty,
   GovernedField,
@@ -729,23 +730,17 @@ function GovernedMergeBody({
         />
       ) : null}
       <div className={styles.cmpActionRow}>
-        <button
-          type="button"
-          className="dlg-btn"
-          disabled={async.busy || !canPreview}
-          onClick={onPreview}
-        >
+        <Button disabled={async.busy || !canPreview} onClick={onPreview}>
           {tUi("governedDelivery.ui.preview")}
-        </button>
-        <button
-          type="button"
-          className="dlg-btn dlg-primary"
+        </Button>
+        <Button
+          variant="primary"
           disabled={async.busy || !canExecute}
           onClick={onExecute}
           data-testid="gm-submit"
         >
           {t("governedDelivery.ui.mergePr")}
-        </button>
+        </Button>
       </div>
       <div aria-live="polite">
         <MergeOutcomeFeedback
