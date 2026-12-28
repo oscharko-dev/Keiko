@@ -1241,6 +1241,13 @@ export interface CodingWorkbenchRuntimeRevertState {
    * nothing is unsettled.
    */
   readonly unsettled?: boolean | undefined;
+  /**
+   * The run's newest settled turn changed files, and this run offers no Undo for them:
+   * `windows` for a native run confined in Keiko's sandbox on Windows. The server decides it
+   * and still says it after the run completed; absent while a turn runs, after a turn that changed
+   * nothing and on every other run.
+   */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 /**
@@ -1345,6 +1352,7 @@ function validateRevertState(value: unknown, errors: string[]): void {
         "indexPathCount",
         "indexIncomplete",
         "unsettled",
+        "unavailable",
       ],
       "revertChannelPayload",
     ),
@@ -1404,6 +1412,11 @@ export function isCodingWorkbenchTurnFilePath(value: unknown): value is string {
 }
 
 function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {
+  if (
+    value.unavailable !== undefined &&
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)
+  )
+    errors.push("revertChannelPayload.unavailable is invalid");
   for (const key of ["indexIncomplete", "unsettled"] as const) {
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       errors.push(`revertChannelPayload.${key} is invalid`);
@@ -1778,6 +1791,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   /** Present only for the Windows process-tree fallback. */
   readonly windowsProcessTracking?: true | undefined;
+  /** The guard is missing because the person chose that for the project, not because it can't start. */
+  readonly windowsSandboxDeclined?: true | undefined;
   /** The guard is missing because its start check gave no answer, not because a start was refused. */
   readonly processGuardUnanswered?: true | undefined;
   /** The run's project checks wait for the person: they could only run without the sandbox. */
@@ -2591,6 +2606,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "processGuardUnavailable",
   "rollbackIncomplete",
   "windowsProcessTracking",
+  "windowsSandboxDeclined",
   "processGuardUnanswered",
   "unprotectedCheck",
   "freshSessionReason",
@@ -2629,7 +2645,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
 /** A statement about a missing guard needs the run's missing guard marker. */
 function validateGuardMarker(
   value: Record<string, unknown>,
-  field: "windowsProcessTracking" | "processGuardUnanswered",
+  field: "windowsProcessTracking" | "windowsSandboxDeclined" | "processGuardUnanswered",
   errors: string[],
 ): void {
   if (
@@ -2645,7 +2661,8 @@ function validateGuardStatus(value: Record<string, unknown>, errors: string[]): 
     (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
   )
     errors.push("processGuardUnavailable must be true and bound to a run");
-  validateGuardMarker(value, "windowsProcessTracking", errors);
+  for (const marker of ["windowsProcessTracking", "windowsSandboxDeclined"] as const)
+    validateGuardMarker(value, marker, errors);
   validateGuardMarker(value, "processGuardUnanswered", errors);
   validateOptionalEnum(
     value.unprotectedCheck,

@@ -7,6 +7,7 @@
 // with the product's own pairing port, and the HTTP session against a stubbed fetch). Nothing here
 // talks to a dev server: its two checkout routes are modelled by `devServer` below.
 
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -56,6 +57,23 @@ import {
 } from "../testing/coding-workbench-lab/wb-ui.mjs";
 
 const TEMP_PATHS = [];
+
+it.each([
+  [[], 2, "Usage:"],
+  [["--help"], 0, "Usage:"],
+  [[REPO_ROOT, REPO_ROOT], 1, "expected the new checkout to pin a newer OpenCode version"],
+])("reports the upgrade driver's exit status for %j", (args, status, message) => {
+  const command = join(
+    REPO_ROOT,
+    "scripts",
+    "testing",
+    "coding-workbench-lab",
+    "wb-upgrade-followup.mjs",
+  );
+  const result = spawnSync(process.execPath, [command, ...args], { encoding: "utf8" });
+  expect(result.status).toBe(status);
+  expect(result.stdout + result.stderr).toContain(message);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

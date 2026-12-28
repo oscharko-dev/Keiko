@@ -42,13 +42,13 @@ not defaults:
 
 ## Environment
 
-| Variable                                   | Meaning                                                                                                                                         |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET` | Required by `pair` and every `wb-*` script: the secret the dev server was started with (at least 32 characters). Read from the environment only |
-| `KEIKO_LAB_REPO`                           | The lab repository checkout; the default of `--repo`, and one of the two is required                                                            |
-| `KEIKO_LAB_BASE_URL`                       | The dev server origin; loopback `http` only, default `http://127.0.0.1:1983`                                                                    |
-| `KEIKO_LAB_LOG_DIR`                        | Activity Log directory for `run-summary`, `turn-profile` and `rawtl`; default `$KEIKO_STATE_DIR/logs`, else `./.keiko/dev/logs`                 |
-| `KEIKO_CONFIG_FILE`                        | The gateway configuration the dev server reads; set it when starting the server                                                                 |
+| Variable                                   | Meaning                                                                                                                                   |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET` | Required by `pair` and the `wb-*` drivers that connect to an existing server. Use the server's launcher secret of at least 32 characters. |
+| `KEIKO_LAB_REPO`                           | The lab repository checkout; the default of `--repo`, and one of the two is required                                                      |
+| `KEIKO_LAB_BASE_URL`                       | The dev server origin; loopback `http` only, default `http://127.0.0.1:1983`                                                              |
+| `KEIKO_LAB_LOG_DIR`                        | Activity Log directory for `run-summary`, `turn-profile` and `rawtl`; default `$KEIKO_STATE_DIR/logs`, else `./.keiko/dev/logs`           |
+| `KEIKO_CONFIG_FILE`                        | The gateway configuration the dev server reads; set it when starting the server                                                           |
 
 ## Command sequence
 
@@ -185,6 +185,21 @@ one `PASS`/`FAIL` line per task; it exits 0 only when every task passed. Do not 
 packages (`npm run build:packages`, or a gate that builds them) while the set runs: the dev
 server restarts on a changed `dist` and ends the running task.
 
+## Upgrade follow-up
+
+Use this check on macOS arm64 or x64, or Windows x64, with an older and a newer checkout in that
+order. Build both checkouts and stage each checkout's approved runtime with
+`npm run dev:coding-runtime:stage`. Leave loopback port 4983 free. The driver sets up its own
+synthetic Git repository, simulated model gateway and launcher secret. It starts the two servers
+in sequence, sharing only its isolated fixture state.
+
+```bash
+node scripts/testing/coding-workbench-lab/wb-upgrade-followup.mjs "<old checkout>" "<new checkout>"
+```
+
+A pass verifies both OpenCode versions in the Activity Log and checks that the follow-up carries
+the first task's context and reports that the runtime changed.
+
 ## Scripts
 
 The Chat continuity commands use their own private BFF and synthetic project. Their configuration,
@@ -208,6 +223,7 @@ source admission and baseline/candidate procedure are documented in
 | `tasks.json`                | The task catalog: ids T1 to T41, C1, J1 and J2 (the Jira Pod tasks, run with `--jira-pod`), their exact texts, modes and baselines   |
 | `wb-ui.mjs`                 | Runs one task through the real Workbench UI in headless Chromium (`--headed` to watch); the driver for every editing task            |
 | `wb-run.mjs`                | Runs one task over the HTTP API; read-only tasks only, because edits need the live editor bridge (finding F4)                        |
+| `wb-upgrade-followup.mjs`   | Checks task continuity across two built checkouts with successively newer OpenCode pins. See Upgrade follow-up.                      |
 | `wb-stop.mjs`               | Stops a run                                                                                                                          |
 | `wb-trust.mjs`              | Grants or revokes package-script trust for a lab repository (`grant` or `revoke`, no default); registers the copy first              |
 | `pair.mjs`                  | Prints a one-time pairing URL (or the attestation JSON); valid about 30 seconds, usable once                                         |

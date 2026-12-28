@@ -1408,7 +1408,8 @@ async function bootWindowsCandidate(
     pinned: OPENCODE_PINNED_VERSION,
     origin: "npm-runtime-package",
   });
-  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("direct");
+  // Windows ships the native tool set; a journey on any other one qualifies nothing.
+  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("native");
   return { base: mount(deps, fixture.root), deps };
 }
 
@@ -2191,7 +2192,7 @@ async function runRejectedQuestionScenario(
   const question = await waitForQuestion(control, run.runId, "reject-question");
   const rejected = await rejectQuestion(control, run.runId, question.id);
   expect(rejected).toBe(true);
-  await waitForChildTurns(scripted, 2);
+  await waitForScriptedTaskToFinish(scripted);
   expect(readFile(fixture.target)).toBe(NEW);
   await stopRun(pipeline.baseUrl, run.runId);
 }
@@ -2291,7 +2292,7 @@ async function runOutOfScopeScenario(
   );
   expect(started.status).toBe(200);
   const run = (await started.json()) as { runId: string };
-  await waitForChildTurns(scripted, 2);
+  await waitForScriptedTaskToFinish(scripted);
   expect(readFile(fixture.outside)).toBe(OUTSIDE);
   expect(
     pipeline.verification.events.filter((event) => event.kind === "run-completed"),
@@ -2557,12 +2558,14 @@ async function rejectQuestion(
   return result.ok;
 }
 
-async function waitForChildTurns(scripted: ScriptedOpenCodeHarness, turns: number): Promise<void> {
+async function waitForScriptedTaskToFinish(scripted: ScriptedOpenCodeHarness): Promise<void> {
   await vi.waitFor(
     () => {
       const child = scripted.children.at(-1);
       expect(child).toBeDefined();
-      expect(child?.completedTurns()).toBeGreaterThanOrEqual(turns);
+      // The gateway probe is a separate prompt without a working-session turn.
+      expect(promptRequestCount(child)).toBe(2);
+      expect(child?.completedTurns()).toBe(1);
     },
     { timeout: 30_000, interval: 50 },
   );

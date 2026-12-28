@@ -205,6 +205,7 @@ export {
   readWindowsProcessCommandLine,
 } from "./windows-process-identity.js";
 export type { WindowsProcessIdentityOptions } from "./windows-process-identity.js";
+export { readAppContainerDirectories } from "./windows-appcontainer-directory-read.js";
 export {
   resolveWindowsUrlOpener,
   WINDOWS_URL_OPENER_SUCCESS_STATUS,

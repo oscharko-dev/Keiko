@@ -43,7 +43,7 @@ export interface CodingWorkbenchRevertBarProps {
   readonly onRevert: (action: CodingWorkbenchRuntimeRevertAction) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
   readonly sendRefused?: boolean;
-  /** The newest turn changed files and the system offers no Undo for them. */
+  /** LEGACY-WINDOWS-TOOLS: the route-wide reason for a changed turn on the direct profile. */
   readonly unavailable?: boolean;
 }
 
@@ -255,7 +255,9 @@ export function CodingWorkbenchRevertBar({
   unavailable,
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
-  if (row.revert === null && unavailable === true) return <UndoUnavailableNotice />;
+  // One fact, one notice: the run's own state says it, or the system offers no Undo for any run.
+  if (row.revert?.unavailable === "windows" || (row.revert === null && unavailable === true))
+    return <UndoUnavailableNotice />;
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />

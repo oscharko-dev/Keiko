@@ -42,17 +42,17 @@ import { processServerLogSink } from "../process-log-sink.js";
  * pointer, which an operator may move mid-run. The helper delivers whole files up to its own
  * pinned 1 MiB content ceiling (`SECURE_WORKSPACE_TEXT_READ_MAX_BYTES`, fixed in its wire
  * protocol and the digest-pinned native binary). Larger files are refused as `too-large`; this
- * loader cannot widen it. The text reaches the model as context, not as authority: it cannot
- * change the governed tool rules, the Authority Envelope or the autonomy mode, and it never enters
- * durable state or the log.
+ * loader cannot widen it. The text provides untrusted model context. It cannot change the governed
+ * tool rules, the Authority Envelope or the autonomy mode. The Activity Log records body-free
+ * evidence about the projection.
  *
  * Two deliveries exist, and each carries the file the way its producer does.
  *
  * A native run (`native-instructions`, the production profile) takes the whole credential-masked
- * file as a labelled copy its own instruction plugin loads, as a standalone run loads AGENTS.md
- * (`materializeForRun`, #3900 AC3). The copy lives only in that run's private configuration and is
- * refreshed before every turn, and the first message carries no block, so the instructions reach
- * the model once. Nothing cuts the file short of the helper's ceiling unless the caller names the
+ * file as a labelled copy in its private configuration (`materializeForRun`, #3900 AC3). Keiko
+ * refreshes the copy before each Workbench turn. Its prompt hook loads the copy into OpenCode's
+ * session instructions before the model request. The runtime keeps those entries in its private
+ * session database. Nothing cuts the file short of the helper's ceiling unless the caller names the
  * run's prompt budget (`contentByteBudget`, `repositoryInstructionsCopyBudget`): the production
  * backend does, from the model's input window, so a file the window could not hold arrives cut at
  * a line boundary with an explicit marker instead of failing every turn. With a `discovery`, the
@@ -259,7 +259,7 @@ export interface CodingRuntimeRepositoryInstructionsRequest {
 export interface CodingRuntimeRepositoryInstructionsCopyRequest {
   readonly runId: string;
   readonly isRunWorkspace: () => boolean;
-  /** The copy's path: the producer's global instruction file in the run's private configuration. */
+  /** The copy read by OpenCode's prompt hook from the run's private configuration. */
   readonly targetPath: string;
   /**
    * Bytes of the credential-masked AGENTS.md the run's turns can carry in their system prompt
@@ -274,10 +274,8 @@ export interface CodingRuntimeRepositoryInstructionsPort {
   readonly loadForRun: (
     request: CodingRuntimeRepositoryInstructionsRequest,
   ) => Promise<string | undefined>;
-  /**
-   * A native run's delivery (#3900 AC3): writes the same bounded read as a copy the producer's own
-   * instruction plugin loads, or removes the copy when nothing is admitted. True when the copy
-   * changed, so the caller can let the producer's file watcher refresh before the next turn.
+  /** A native run's delivery writes the verified copy used by OpenCode's prompt hook, or removes
+   * it when nothing is admitted. Returns whether the copy changed.
    */
   readonly materializeForRun: (
     request: CodingRuntimeRepositoryInstructionsCopyRequest,
@@ -287,8 +285,8 @@ export interface CodingRuntimeRepositoryInstructionsPort {
 export interface CodingRuntimeRepositoryInstructionsInput {
   readonly enabled: boolean;
   /**
-   * `native-instructions`: the native runtime's own instruction plugin loads Keiko's copy
-   * (`materializeForRun`), so the initial turn attaches no block. Absent is `initial-context`.
+   * `native-instructions` delivers Keiko's copy through the native prompt hook (`materializeForRun`).
+   * The default is `initial-context`.
    */
   readonly delivery?: "initial-context" | "native-instructions" | undefined;
   /** The runtime host's secure workspace read port; absent on an unqualified host. */
@@ -443,7 +441,7 @@ function replaceCopy(targetPath: string, next: string | undefined): boolean {
     return true;
   }
   mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 });
-  // Renamed into place, so the producer's watcher never reads a half-written copy.
+  // Rename the complete file into place so the prompt hook sees a whole projection.
   const staged = `${targetPath}.${randomBytes(6).toString("hex")}.tmp`;
   writeFileSync(staged, next, { encoding: "utf8", mode: 0o600, flag: "wx" });
   renameSync(staged, targetPath);

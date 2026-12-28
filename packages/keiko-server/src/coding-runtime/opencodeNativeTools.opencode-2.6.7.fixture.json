@@ -1,0 +1,138 @@
+{
+  "producer": {
+    "upstream": "anomalyco/opencode",
+    "version": "2.6.7",
+    "commit": "e78283a2217c8c7501c5b45a4687ab1781f8e8c2",
+    "capturedBy": "Carried forward from the 2.5.1 capture: the built-in tool plugin 2.6.x adds (cross-session) is withheld (OPENCODE_WITHHELD_BUILT_IN_PLUGINS, #4940), so the registry a run sees keeps these ids. opencodeNativeQualification.real.test.ts pins every id against the live registry of the staged 2.6.7 `opencode serve`; the automation_* tools are governed through OPENCODE_SCHEDULE_TOOLS, not this inventory.",
+    "permissionActionsSource": "Permission.Request.action values observed through the permission.evaluate hook and the Tool.Info.options.permission field"
+  },
+  "tools": [
+    {
+      "id": "read",
+      "action": "read",
+      "codemode": false
+    },
+    {
+      "id": "glob",
+      "action": "glob",
+      "codemode": false
+    },
+    {
+      "id": "grep",
+      "action": "grep",
+      "codemode": false
+    },
+    {
+      "id": "edit",
+      "action": "edit",
+      "codemode": false
+    },
+    {
+      "id": "write",
+      "action": "edit",
+      "codemode": false
+    },
+    {
+      "id": "patch",
+      "action": "edit",
+      "codemode": false
+    },
+    {
+      "id": "shell",
+      "action": "shell",
+      "codemode": false
+    },
+    {
+      "id": "webfetch",
+      "action": "webfetch",
+      "codemode": false
+    },
+    {
+      "id": "websearch",
+      "action": "websearch",
+      "codemode": false
+    },
+    {
+      "id": "skill",
+      "action": "skill",
+      "codemode": false
+    },
+    {
+      "id": "subagent",
+      "action": "subagent",
+      "codemode": false
+    },
+    {
+      "id": "question",
+      "action": "question",
+      "codemode": false
+    },
+    {
+      "id": "todowrite",
+      "action": "todowrite",
+      "codemode": false
+    },
+    {
+      "id": "execute",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_session_rename",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_session_move",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_worktree_create",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_worktree_list",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_worktree_remove",
+      "action": "edit",
+      "codemode": true
+    },
+    {
+      "id": "opencode_models",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_list_mcp_resources",
+      "action": "execute",
+      "codemode": true
+    },
+    {
+      "id": "opencode_read_mcp_resource",
+      "action": "execute",
+      "codemode": true
+    }
+  ],
+  "permissionActions": [
+    "read",
+    "glob",
+    "grep",
+    "list",
+    "edit",
+    "shell",
+    "webfetch",
+    "websearch",
+    "skill",
+    "subagent",
+    "question",
+    "todowrite",
+    "execute",
+    "external_directory",
+    "doom_loop"
+  ]
+}

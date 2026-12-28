@@ -151,10 +151,11 @@ repository-authored and untrusted: it grants no authority (ADR-0137 D1). The map
 it to the first 3,200 lines and 65,536 bytes, with one explicit truncation line when cut; a native run
 carries the whole masked file, up to the helper's 1 MiB ceiling and half the model's input window.
 
-- **Native profile.** The copy is written to the run's private configuration as the pinned
-  producer's global instruction file, which its own instruction plugin loads and watches.
-  Keiko refreshes the copy before every turn, so an edit, a file `init` creates and a removal reach
-  the next model call. The producer's `read` still loads nested `AGENTS.md` files.
+- **Native profile.** Keiko refreshes a copy in the run's private configuration before every
+  Workbench turn. The generated OpenCode prompt hook reads the copy and awaits the update to the
+  session's instruction entries before OpenCode builds the model request. This carries a hand edit,
+  a file `init` creates, or a removal into the next model call with or without file watching. The
+  producer's `read` still loads nested `AGENTS.md` files.
 - **Mapped profiles.** The bounded text rides in the first message, nonce-framed so it cannot close
   its frame early or be forged by an issue body or memory.
 
@@ -243,7 +244,7 @@ appear, read its `refusalReasons`: `invalid-name`, `reserved-name`, `duplicate-n
 `restriction-unrepresentable`, `items-unsupported`, `config-malformed` or
 `config-unsupported-format`.
 
-On the mapped profile (Windows and Linux) a run admits none of these items. It reads only which
+On the mapped profile (Linux) a run admits none of these items. It reads only which
 ones the project defines, counts them as refused (`items-unsupported`), and names up to 32 of each kind once in the Workbench. The switch above turns that off as well.
 
 ## Remote skill sources

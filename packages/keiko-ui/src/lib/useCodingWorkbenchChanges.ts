@@ -56,8 +56,9 @@ const DEFAULT_CLIENT: CodingWorkbenchChangesClient = {
   getDiff: (root, path, options) => fetchGitDiff({ root, path, scope: "all" }, options),
 };
 
+/** "no-repository" is a folder without Git: the list comes from Git, so there is none to show. */
 export type CodingWorkbenchChangesStatus =
-  "idle" | "loading" | "ready" | "binding-lost" | "unavailable" | "error";
+  "idle" | "loading" | "ready" | "binding-lost" | "no-repository" | "unavailable" | "error";
 
 export type CodingWorkbenchDiffStatus = "idle" | "loading" | "ready" | "empty" | "error";
 
@@ -121,6 +122,12 @@ const EMPTY_STATE: CodingWorkbenchChangesState = {
 
 function unavailable(status: CodingWorkbenchChangesStatus): CodingWorkbenchChangesState {
   return { ...EMPTY_STATE, status };
+}
+
+function unreadableStatus(
+  reason: GitRepositoryStatusResponse["reason"],
+): CodingWorkbenchChangesStatus {
+  return reason === "not-a-repository" ? "no-repository" : "unavailable";
 }
 
 // A spent deadline is its own explanation, not the general refusal or transport failure.
@@ -252,7 +259,7 @@ function readSnapshot(input: {
         return;
       }
       settleGitReadRetry(retried, status);
-      if (!status.available) setState(failedSnapshot(status, "unavailable"));
+      if (!status.available) setState(failedSnapshot(status, unreadableStatus(status.reason)));
       else setState((current) => readyState(current, status, history));
     },
     (error: unknown) => {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { decodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
 import { createLauncherSessionPairingPort } from "./launcherSessionPairingPort.js";
+import { createPairingHold } from "./pairingHold.js";
 import {
   createLauncherBrowser,
   nativeBrowserCommand,
@@ -18,7 +19,13 @@ function fixture(): {
     .fn<(target: LauncherBrowserTarget, url: string) => Promise<void>>()
     .mockResolvedValue(undefined);
   let time = 0;
-  const browser = createLauncherBrowser({ secret, port: 1983, open, now: () => time });
+  const browser = createLauncherBrowser({
+    secret,
+    port: 1983,
+    pairingHold: createPairingHold(),
+    open,
+    now: () => time,
+  });
   return {
     browser,
     open,

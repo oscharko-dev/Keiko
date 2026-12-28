@@ -230,6 +230,32 @@ that, never the answer, so its task stands where the run before it left it, also
 macOS is unchanged: its Seatbelt confinement stays in place without the process
 guard.
 
+1.25 — #4931 amends D21 (2026-12-23, owner decision): on Windows a person can decide per project
+whether its runs work inside the supervisor's sandbox, the default, or like OpenCode alone, without
+it and with the shell. The choice belongs to the repository, so every branch and every worktree
+Keiko manages for it follows. For an available folder, the panel and a run read the choice under the
+id the operating system gives that folder's current name. A workspace made under another name
+keeps the sandbox setting. Each choice carries the folder identity. A run uses the standalone
+setting only while it can prove that identity at the current location. When the folder is
+unavailable, the panel can display the saved preference under its exact project registration so
+the person can withdraw it. Applying standalone still requires live folder identity and a current
+revision. The choice names the registered project it was made for and ends with that project's
+removal. A worktree does not name a project opened below its repository's folder, so while such a
+project is in the sandbox every managed worktree of the repository is. The choice is stored with a
+revision, read when a run starts and never changes a run that is working. A run started by choice
+records the reason `chosen-standalone` beside the same unavailable-guard marker, so no surface shows
+it as confined. The choice is offered only once the shell of such a run is released
+(`WINDOWS_RUN_CHOICE_RELEASED`); until then a stored one has no effect.
+
+1.26 — #3897 amends D21 (2026-12-24): when Keiko ends a live run without the supervisor, the end
+counts as proven only while the final process list shows no process that may be the run's and that no
+list linked to it. Otherwise the result is the existing root-only one, which releases the run in the
+same way. The check of an interrupted run at startup covers the processes observed for that run.
+
+1.27 — #3897 amends D21 (2026-12-25): on Windows a local MCP server configured in Settings stays
+available to a sandboxed native run through Keiko's relay, although its process runs outside the
+run's sandbox ("Local MCP servers" in D21).
+
 ## Context
 
 The Keiko Editor epic's wave-2 surface (Issue #1202) generates unit tests and, before surfacing a
@@ -1244,6 +1270,13 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   runtime's `PATH`. A managed task worktree is read the same way. Each capability is
   `keiko.workspace.<32 hex>`, derived from the directory's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
+  The native profile's tools write files themselves (2026-12-23, #3897): its tree gets modify on the
+  workspace in place of that capability, revoked with the tree's other grants, and a linked
+  worktree's common Git directory becomes readable through a capability of its own. The relay still
+  reaches the gateway only, so a native run is admitted there with loopback-only egress in every
+  mode. These grants only add access, so they do not carry the write protection inside the workspace
+  that macOS and Linux have. The Windows native candidate requires installed-product qualification
+  under a standard desktop account before release.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
   reaches every file there.
@@ -1535,6 +1568,11 @@ temporary home. The person's file permissions and network policy apply. The repo
 inherited network access without OS enforcement. Keiko records the decision in
 `editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
 
+A native Windows run (#3897) can also start without the supervisor when the composition reports, for
+that project, that the person chose the conditions of OpenCode alone. The run reads that answer at
+its start and records it as `chosen-standalone`. Until a composition supplies the choice, and
+whenever it reports none, the run uses the supervisor.
+
 A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
 Workbench host, every mode including Full access requires a current human grant for package
 scripts. The grant can cover the root, an unchanged managed worktree through its repository,
@@ -1637,6 +1675,19 @@ standard user without administrator rights, in the npm, npm-folder and standalon
 confinement stays. The D18/D19 broker could not meet that order: its installation, its repair after
 every helper change and its loopback exemption each need an administrator.
 
+**Local MCP servers (decision of 2026-12-25, #3897).** On Windows Keiko starts a local MCP server
+from Settings itself, with the person's rights and in the lifetime scope ADR-0181 describes, not in
+a run's AppContainer. A native run in the sandbox reaches such a server only through Keiko's
+run-bound MCP relay, as the mapped profile already does, with the same approvals and grants:
+the person chooses the servers for each task, a Plan turn only reads, and server resources stay closed.
+Reason: the person chose the program in Settings, a run cannot configure another one, and each tool
+call passes the run's policy; leaving these servers out would take tools away that Windows runs have
+today. The sandbox therefore does not bound what such a program does. Settings
+says so in one line above the server list, and `coding-runtime.native-mcp-local.outside-sandbox`
+records the count at the start of the run. A local server without a bound relay stays out of every
+Windows run, and a sandboxed run on any other platform leaves every local server out. macOS runs have
+no such isolation mode, so nothing changes there.
+
 **Runtime selection (#4931).** The following relay guarantees apply to the guarded path.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
@@ -1658,6 +1709,14 @@ tree. A failed handshake or an interrupted start retains the notice on the recov
 A Start refused before launch adds no notice.
 Proof of tree cleanup requires the spawned root's exit, a readable final table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
+The stop of a live run also checks for processes created no earlier than the root whose parent is
+gone or whose parent's PID belongs to a younger process. Two complete process tables can rule out
+such a process while its PID and creation time still match. Both tables must show the exact identities
+in a chain to a process that predates the root or was already established as foreign. Every parent must
+predate its child, and no known or possible run descendant can become a foreign anchor. This evidence
+lasts only while the same process identity remains visible. An unlinked process of unknown ancestry is
+never signalled. Keiko issues the `root-exited` receipt and records `unlinked-process` in the Activity
+Log, so the person can continue working or pairing a browser without a complete cleanup receipt.
 A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
 root through the original child handle and sweep independently identified descendants.
 Force shares a pending root observation or samples once more before the handle stop while
@@ -1738,7 +1797,8 @@ Stream drain, disposal and authority revocation must still complete before relea
 never proves descendant absence. Unobserved children may survive. A missing root exit or a known
 descendant excludes these paths. The graceful and forced shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
-observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
+observed. Without the supervisor, a stop therefore does not reach a process whose parent ended
+between two lists, while the runtime's own background jobs end with it. The cleanup receipt describes the observed process tree. D20 governs checks separately.
 
 **After an interrupted plain run (#4931).** The private run ledger records the child PID at
 spawn and binds its creation time on the first direct-child observation, with boot time when
@@ -1747,7 +1807,8 @@ process beside later work (#4966). An absent root or a changed boot time complet
 time match on an unambiguous tree permits an immediate `taskkill /T /F`. A fresh list checks
 the observed family afterwards. A missing identity, refused query, mismatch or uncertain
 stop leaves a note at that run that files may still change. The note offers a new worktree and
-holds nothing. Every later start checks again until the end is proven.
+holds nothing. New browser pairings alone wait for this check, for at most 60 seconds (ADR-0141 D2).
+Every later start checks again until the end is proven.
 
 Keiko saves a pending check before querying Windows. If saving the result fails, the
 bootstrap actor retries the same result once and retains it for later status reads in
@@ -1792,6 +1853,13 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   directory, an inheritable one for its content and no deny entry for that group, writes nothing:
   a runtime an administrator installed under `Program Files` cannot take a user's entry and does
   not need one. Write grants always take the tree's own entry.
+- **Program search path.** Before encoding a relayed launch, Keiko keeps absolute, resolved
+  `PATH` entries covered by the launch's filesystem grants or an existing `ALL APPLICATION
+  PACKAGES` read-and-execute ACL for the directory and its contents. The inbox PowerShell probe
+  reads this ACL in either language mode. Windows still decides file access and executable
+  admission when a child opens or starts a program. This prevents a per-user installation outside
+  those grants from raising an access error during OpenCode's executable search. The launch
+  records the omitted entry count through `runtime.confinement.spawned`.
 - **Evidence.** The supervisor pin, its size and its source-tree digest are built by the
   `relay-confinement` job of `windows-gateway-confinement.yml` (MSVC, `/Brepro`) and shared by the
   npm runtime package and the portable payload. That job also runs the relay rules

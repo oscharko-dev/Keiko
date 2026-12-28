@@ -1,3 +1,4 @@
+import type { OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { runUnnamedWrite, turnsAtWorkIn, type TurnAtWork } from "./nativeWriteGate.js";
 import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
@@ -595,7 +596,10 @@ export interface ProductionManagedWorktreeToolInput {
   /** Server-captured catalog projection; legacy compositions retain direct tools. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   /** The backend's server-owned shell capability, independent of the verification command backend. */
+  /** LEGACY-WINDOWS-TOOLS: the mapped Windows shell supplied by the backend. */
   readonly windowsMappedShell?: boolean | undefined;
+  /** The run's isolation on Windows (`opencodeToolIsolation.ts`). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
   readonly ciObservationService?: CiObservationService;
   readonly draftDeliveryService?: DraftDeliveryService;
@@ -849,6 +853,7 @@ export function createProductionManagedWorktreeToolFacade(
     {
       toolProfile: input.toolProfile,
       windowsMappedShell: input.windowsMappedShell,
+      toolIsolation: input.toolIsolation,
       nativeTextRead: readEdit.nativeTextRead,
       nativeFileIO: readEdit.nativeFileIO,
       invocationRegistry: input.invocationRegistry,
@@ -2538,6 +2543,43 @@ async function settleWorkspaceScriptTrust(
   return outcome === "granted";
 }
 
+/** The person's script trust for the run's project, for a shell line that runs its checks. */
+export interface ProjectScriptTrustPort {
+  readonly trusted: () => boolean;
+  /** Asks once and waits; a question nobody answered is not asked again in the same run. */
+  readonly ask: (signal?: AbortSignal) => Promise<boolean>;
+}
+
+/**
+ * The same trust, question and wait Keiko's own check uses before it runs a project's scripts on the
+ * host, for the runtime's own shell where nothing confines it (Windows).
+ */
+export function createProjectScriptTrustPort(
+  input: ProductionManagedWorktreeToolInput,
+): ProjectScriptTrustPort {
+  const trusted = (): boolean =>
+    input.verificationRunner.scriptTrustFor?.(input.workspaceRoot, effectiveModeOf(input), "host")
+      ?.trusted === true;
+  let unanswered = false;
+  let open: Promise<boolean> | undefined;
+  const settle = async (signal: AbortSignal | undefined): Promise<boolean> => {
+    const granted = await settleWorkspaceScriptTrust(input, signal, Date.now(), "host");
+    unanswered = !granted && signal?.aborted !== true;
+    return granted;
+  };
+  return {
+    trusted,
+    ask: (signal): Promise<boolean> => {
+      if (trusted()) return Promise.resolve(true);
+      if (unanswered) return Promise.resolve(false);
+      open ??= settle(signal).finally(() => {
+        open = undefined;
+      });
+      return open;
+    },
+  };
+}
+
 function recordOperatorDecisionWait(
   input: ProductionManagedWorktreeToolInput,
   decision: CodingWorkbenchEventDecision,
@@ -2799,7 +2841,10 @@ function isolationUnavailable(
   return status === "denied" && report.results.some(isIsolationUnavailableDenial);
 }
 
-type RunShell = Pick<ProductionManagedWorktreeToolInput, "toolProfile" | "windowsMappedShell">;
+type RunShell = Pick<
+  ProductionManagedWorktreeToolInput,
+  "toolProfile" | "windowsMappedShell" | "toolIsolation"
+>;
 
 // The host cannot isolate the governed verifier. A run whose model has no shell has no way left to
 // verify, so the run itself is blocked and the model is told to stop looking for one. A run with a

@@ -2388,7 +2388,7 @@
           <table class="sev-table map-table wr-table">
             <thead>
               <tr>
-                <th>Where the runtime offers less, today on Windows and Linux…</th>
+                <th>Where a runtime offers fewer actions…</th>
                 <th>The window…</th>
               </tr>
             </thead>
@@ -2453,10 +2453,10 @@
                 <td>never asks for one; its answer says what is left to do.</td>
               </tr>
               <tr>
-                <td>Jira and GitHub cannot be reached, on Linux no Pod at all</td>
+                <td>the runtime offers no Knowledge Pods, as on Linux</td>
                 <td>
-                  does not offer them at the composer, and the menu there says that this needs
-                  macOS.
+                  leaves Pods out of the composer. On macOS and Windows the composer offers the
+                  admitted Pods, including Jira and GitHub.
                 </td>
               </tr>
               <tr>
@@ -2466,15 +2466,22 @@
               <tr>
                 <td>the folder is not a Git repository, on macOS too</td>
                 <td>
-                  has no "Prepare commit" and no Undo. Changes made by a command are not seen, and
-                  the card says so: "Changes made by commands are not listed here" (<span lang="de"
-                    >Änderungen durch Befehle stehen hier nicht</span
-                  >).
+                  has no "Prepare commit" and no Undo. The result card shows the informational
+                  message "No list of changed files" and "This folder is not a Git repository."
+                  (<span lang="de">Keine Liste der geänderten Dateien</span>,
+                  <span lang="de">Dieser Ordner ist kein Git-Repository.</span>).
                 </td>
               </tr>
               <tr>
                 <td>a change cannot be undone</td>
                 <td>has no Undo in the result card. "Review changes" and the Git window stay.</td>
+              </tr>
+              <tr>
+                <td>a Windows turn has settled with file changes</td>
+                <td>
+                  shows the informational notice “Undo isn’t available on Windows.” once in the
+                  result card (<span lang="de">Unter Windows gibt es kein Rückgängig.</span>).
+                </td>
               </tr>
               <tr>
                 <td>a message cannot reach a working run</td>

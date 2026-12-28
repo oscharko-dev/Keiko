@@ -70,7 +70,7 @@ import {
 } from "../coding-app-session/appSessionReadAuthority.js";
 import { holdAppSessionForCodingRun } from "../coding-app-session/codingRunSessionLease.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
-import type { UiHandlerDeps } from "../deps.js";
+import { productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   errorBody,
@@ -1189,7 +1189,8 @@ export const handleCodingRuntimeRevertState = runChannelProjection(
   async ({ operations, runId }, _ctx, deps) => ({
     revert: await operations.revertState(runId),
     git: await settledTurnGit(operations, deps, runId),
-    unavailable: codingUndoUnavailable(),
+    // LEGACY-WINDOWS-TOOLS: only the direct profile supplies a route-wide Undo reason.
+    unavailable: codingUndoUnavailable(process.platform, productionOpenCodeToolProfile()),
   }),
 );
 

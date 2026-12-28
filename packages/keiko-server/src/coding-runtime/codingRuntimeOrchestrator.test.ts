@@ -1,3 +1,4 @@
+import { createPairingHold, type PairingHold } from "../coding-app-session/pairingHold.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
 import { windowsStartChecks } from "../test-support/qualified-windows-runtime.js";
@@ -186,6 +187,7 @@ type OptionalOrchestratorDeps = Pick<
   | "runEffort"
   | "runtimeVersion"
   | "taskHasShellTool"
+  | "runShellWithheld"
   | "toolBudgetExhausted"
 >;
 type ProjectMemoryRequest = Parameters<CodingRuntimeProjectMemoryPort["getContextForRun"]>[0];
@@ -270,6 +272,7 @@ function optionalOrchestratorDeps(input: {
   readonly runEffort?: ((runId: string) => CodingRuntimeHostRunEffort | undefined) | undefined;
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   readonly retireRunControl?: ((runId: string) => void) | undefined;
@@ -293,6 +296,7 @@ function optionalOrchestratorDeps(input: {
 // The run facts a test sets explicitly: unset reads as unknown, which is not the same as false.
 function runFactDeps(input: {
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly confirmRunProtection?: ConfirmRunProtection | undefined;
   readonly retireRunControl?: ((runId: string) => void) | undefined;
@@ -309,6 +313,7 @@ function runFactDeps(input: {
       ? {}
       : { claimContinuingTask: input.claimContinuingTask }),
     ...(input.taskHasShellTool === undefined ? {} : { taskHasShellTool: input.taskHasShellTool }),
+    ...(input.runShellWithheld === undefined ? {} : { runShellWithheld: input.runShellWithheld }),
     ...(input.toolBudgetExhausted === undefined
       ? {}
       : { toolBudgetExhausted: input.toolBudgetExhausted }),
@@ -406,6 +411,7 @@ interface FixtureOptions {
   readonly reconcileWindowsRoot?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reconcileWindowsRoot"];
+  readonly pairingHold?: PairingHold | undefined;
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly runSettled?: ((runId: string) => void) | undefined;
   readonly history?: CodingRuntimeHistory | undefined;
@@ -424,6 +430,7 @@ interface FixtureOptions {
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   // Whether the composed tool profile hands the model a shell tool; unset reads as unknown.
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   // Whether the run's tool-call or patch budget is used up (#4491); unset reads as not.
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   readonly confirmRunProtection?: ConfirmRunProtection | undefined;
@@ -616,6 +623,7 @@ function fixtureFrom({
   newRunId,
   snapshotStore,
   reconcileWindowsRoot,
+  pairingHold,
   projectMemory,
   runSettled,
   history,
@@ -630,6 +638,7 @@ function fixtureFrom({
   workspaceInventory,
   runtimeVersion,
   taskHasShellTool,
+  runShellWithheld,
   toolBudgetExhausted,
   noActiveWorkspace,
   workspaceBranch,
@@ -820,6 +829,7 @@ function fixtureFrom({
       eventHub: eventHub as never,
       snapshots: store,
       reconcileWindowsRoot,
+      pairingHold,
       settledFacts,
       evidence,
       workspaceLifecycle: {
@@ -863,6 +873,7 @@ function fixtureFrom({
         runEffort,
         runtimeVersion,
         taskHasShellTool,
+        runShellWithheld,
         toolBudgetExhausted,
       }),
       ...(history === undefined ? {} : { history }),
@@ -1511,6 +1522,39 @@ describe("CodingRuntimeOrchestrator", () => {
     const reopened = createCodingRuntimeSnapshotStore(db);
     expect(reopened.get("run-1")?.windowsProcessTracking).toBe(true);
     expect(f.orchestrator.snapshot().windowsProcessTracking).toBe(true);
+    // Nobody chose this, so the run does not say so.
+    expect(f.orchestrator.snapshot()).not.toHaveProperty("windowsSandboxDeclined");
+  });
+
+  it("keeps that the person chose a run without the sandbox, from its launch to its last read", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    const launch = f.launchResolver.resolve(start as never);
+    f.launchResolver.resolve.mockReturnValueOnce({ ...launch, windowsSandboxDeclined: true });
+    f.manager.start.mockImplementationOnce((request) => {
+      request.onProcessGuardUnavailable?.(true);
+      return { ok: true, runId: request.runId, status: "ready" };
+    });
+    const chosen = { processGuardUnavailable: true, windowsSandboxDeclined: true };
+    expect(successfulSnapshot(await f.orchestrator.start(start))).toMatchObject(chosen);
+    expect(createCodingRuntimeSnapshotStore(db).get("run-1")).toMatchObject(chosen);
+  });
+
+  it("keeps that choice when Keiko ends between the first process and the finished start", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const f = fixtureFrom({ snapshotStore: createCodingRuntimeSnapshotStore(db) });
+    const launch = f.launchResolver.resolve(start as never);
+    f.launchResolver.resolve.mockReturnValueOnce({ ...launch, windowsSandboxDeclined: true });
+    let stored: unknown;
+    f.manager.start.mockImplementationOnce((request) => {
+      request.onWindowsRoot?.({ pid: 78132 });
+      stored = createCodingRuntimeSnapshotStore(db).get("run-1");
+      return { ok: true, runId: request.runId, status: "ready" };
+    });
+    await f.orchestrator.start(start);
+    expect(stored).toMatchObject({ processGuardUnavailable: true, windowsSandboxDeclined: true });
   });
 
   it.each([
@@ -1580,6 +1624,163 @@ describe("CodingRuntimeOrchestrator", () => {
     launch?.onWindowsRoot?.(root);
     return root;
   }
+
+  type WindowsAnswer = Awaited<ReturnType<typeof reconcileInterruptedWindowsRoot>>;
+
+  async function restartedAfterInterruption(
+    db: DatabaseSync,
+    reconcileWindowsRoot: () => Promise<WindowsAnswer>,
+    furtherRunIds: readonly string[] = [],
+  ): Promise<{
+    readonly actor: CodingRuntimeOrchestrator;
+    readonly pairingHold: PairingHold;
+    readonly releases: () => readonly unknown[];
+  }> {
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeSnapshotStore(db);
+    await seedInterruptedWindowsRun(snapshotStore);
+    const seeded = snapshotStore.get("run-1");
+    if (seeded === undefined) throw new Error("expected the seeded run");
+    // One run is active per Workbench window, so each further one gets its own.
+    furtherRunIds.forEach((runId, index) => {
+      const otherWindow = createCodingRuntimeRunStore(db).forWorkbench(index + 1);
+      otherWindow.create({ ...seeded, runId });
+      otherWindow.recordWindowsRoot?.(runId, {
+        pid: process.pid + 2 + index,
+        createdAt: "116444736000000033",
+      });
+    });
+    const captured = captureActivityLog();
+    const pairingHold = createPairingHold();
+    const { orchestrator: actor } = fixtureFrom({
+      snapshotStore,
+      reconcileWindowsRoot,
+      pairingHold,
+      activityLog: captured.activityLog,
+    });
+    const releases = (): readonly unknown[] =>
+      captured.records
+        .filter(({ op }) => op === "coding-app-session.pairing-hold.released")
+        .map(({ correlationId, extra }) => ({ correlationId, ...extra }));
+    return { actor, pairingHold, releases };
+  }
+
+  // ADR-0141 D2: no browser may pair between the bootstrap and the check, and none waits for longer
+  // than the bound.
+  it.each([
+    ["stopped", "proven-ended"],
+    ["absent", "proven-ended"],
+    ["rebooted", "proven-ended"],
+    ["table-unavailable", "not-proven"],
+    ["identity-missing", "not-proven"],
+  ] as const)(
+    "holds pairing from the bootstrap until the check answers (%s)",
+    async (answered, reason) => {
+      using db = new DatabaseSync(":memory:");
+      const answer = deferred<WindowsAnswer>();
+      const restarted = await restartedAfterInterruption(db, () => answer.promise);
+      restarted.actor.startupReconcileNow();
+      expect(restarted.pairingHold.held()).toBe(true);
+      expect(restarted.releases()).toEqual([]);
+      answer.resolve(answered);
+      await vi.waitFor(() => {
+        expect(restarted.pairingHold.held()).toBe(false);
+      });
+      expect(restarted.releases()).toEqual([
+        expect.objectContaining({ correlationId: UNKNOWN_CORRELATION_ID, runId: "run-1", reason }),
+      ]);
+    },
+  );
+
+  it("releases pairing when the check fails", async () => {
+    using db = new DatabaseSync(":memory:");
+    const restarted = await restartedAfterInterruption(db, () =>
+      Promise.reject(new RangeError(PRIVATE_FAILURE_TEXT)),
+    );
+    await restarted.actor.startupReconcile();
+    expect(restarted.pairingHold.held()).toBe(false);
+    expect(restarted.releases()).toEqual([expect.objectContaining({ reason: "not-proven" })]);
+  });
+
+  it("releases pairing after a minute when the check never answers", async () => {
+    using db = new DatabaseSync(":memory:");
+    const answer = deferred<WindowsAnswer>();
+    const restarted = await restartedAfterInterruption(db, () => answer.promise);
+    vi.useFakeTimers();
+    try {
+      restarted.actor.startupReconcileNow();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(restarted.pairingHold.held()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(restarted.pairingHold.held()).toBe(false);
+      answer.resolve("stopped");
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(restarted.releases()).toEqual([
+      expect.objectContaining({ runId: "run-1", reason: "bound-passed", heldMs: 60_000 }),
+    ]);
+  });
+
+  // Every run is held from startup, so a queued check gets no minute of its own.
+  it("holds pairing for one minute in total for several interrupted runs", async () => {
+    using db = new DatabaseSync(":memory:");
+    const restarted = await restartedAfterInterruption(
+      db,
+      () => deferred<WindowsAnswer>().promise,
+      ["run-2"],
+    );
+    vi.useFakeTimers();
+    try {
+      // The composition hands startup the ledger of every Workbench window.
+      restarted.actor.startupReconcileNow(createCodingRuntimeRunStore(db));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(restarted.pairingHold.held()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(restarted.releases()).toEqual([
+      expect.objectContaining({ runId: "run-1", reason: "bound-passed" }),
+      expect.objectContaining({ runId: "run-2", reason: "bound-passed" }),
+    ]);
+  });
+
+  it("leaves no pairing timer behind when Keiko stops during the check", async () => {
+    using db = new DatabaseSync(":memory:");
+    const answer = deferred<WindowsAnswer>();
+    const restarted = await restartedAfterInterruption(db, () => answer.promise);
+    vi.useFakeTimers();
+    try {
+      restarted.actor.startupReconcileNow();
+      const shutdown = restarted.actor.shutdown();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await shutdown;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(restarted.pairingHold.held()).toBe(false);
+    expect(restarted.releases()).toEqual([expect.objectContaining({ reason: "shutdown" })]);
+  });
+
+  it("holds no pairing for an interrupted run that needs no check, or without any", async () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshotStore = createCodingRuntimeSnapshotStore(db);
+    const pairingHold = createPairingHold();
+    const held = vi.spyOn(pairingHold, "hold");
+    const reconcileWindowsRoot = vi.fn(() => Promise.resolve("absent" as const));
+    const restart = (): CodingRuntimeOrchestrator =>
+      fixtureFrom({ snapshotStore, pairingHold, reconcileWindowsRoot }).orchestrator;
+    restart().startupReconcileNow();
+    await fixtureFrom({ snapshotStore }).orchestrator.start(start);
+    const restarted = restart();
+    restarted.startupReconcileNow();
+    expect(restarted.snapshot().state).toBe("recovery-required");
+    expect(held).not.toHaveBeenCalled();
+    expect(reconcileWindowsRoot).not.toHaveBeenCalled();
+  });
 
   it("shuts down while a Windows check never answers, and the next start checks again", async () => {
     using db = new DatabaseSync(":memory:");
@@ -7099,6 +7300,16 @@ describe("CodingRuntimeOrchestrator", () => {
     expect((await f.orchestrator.ingest(event)).ok).toBe(false);
     expect(f.manager.releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-1"]]);
     expect(f.orchestrator.status().state).toBe("paused");
+  });
+
+  it("gives the room of a change back when a run that is ending can't wait for a decision", async () => {
+    const f = fixture(undefined, () => new Date(FIXTURE_NOW_MS));
+    await f.orchestrator.start(start);
+    f.rows.set("run-1", { ...rowFor(f.rows, "run-1"), state: "stopping" });
+    expect((await f.orchestrator.ingest(verificationPermission("permission-1"))).ok).toBe(false);
+    expect(f.manager.releaseApprovalReview.mock.calls).toEqual([["run-1", "permission-1"]]);
+    expect(f.orchestrator.status()).toMatchObject({ state: "stopping" });
+    expect(f.orchestrator.status().pendingPermission).toBeUndefined();
   });
 
   it("returns the run to running when every queued challenge has expired", async () => {
@@ -13203,6 +13414,7 @@ describe("verification truth at task settlement", () => {
   async function runningTask(
     taskHasShellTool?: boolean,
     toolBudgetExhausted?: (runId: string) => boolean,
+    runShellWithheld?: (runId: string) => boolean,
   ) {
     const log = captureActivityLog();
     const f = fixtureFrom({
@@ -13211,6 +13423,7 @@ describe("verification truth at task settlement", () => {
       activityLog: log.activityLog,
       taskHasShellTool,
       toolBudgetExhausted,
+      runShellWithheld,
     });
     let finish: ((outcome: CodingRuntimeTaskOutcome) => void) | undefined;
     const completion = new Promise<CodingRuntimeTaskOutcome>((resolve) => {
@@ -13765,8 +13978,11 @@ describe("verification truth at task settlement", () => {
   });
 
   describe("the continuation a run's tool profile can follow", () => {
-    async function continuedIntent(taskHasShellTool: boolean | undefined): Promise<string> {
-      const { f, finish } = await runningTask(taskHasShellTool);
+    async function continuedIntent(
+      taskHasShellTool: boolean | undefined,
+      runShellWithheld?: (runId: string) => boolean,
+    ): Promise<string> {
+      const { f, finish } = await runningTask(taskHasShellTool, undefined, runShellWithheld);
       f.orchestrator.observeEditOutcome("run-1", { kind: "applied" });
       await provenFailure(f);
       finish();
@@ -13784,6 +14000,12 @@ describe("verification truth at task settlement", () => {
       );
       expect(intent.toLowerCase()).not.toContain("shell");
       expect(intent).toContain("governed verification tool");
+    });
+
+    it("sends a sandboxed run back to the governed checks, though its profile has a shell", async () => {
+      const intent = await continuedIntent(true, (runId) => runId === "run-1");
+      expect(intent).toContain("governed verification tool");
+      expect(intent.toLowerCase()).not.toContain("shell");
     });
 
     it.each([true, undefined])(
@@ -16050,6 +16272,32 @@ describe("post-completion undo window", () => {
       .filter((event) => event.op === "coding-runtime.undo-window")
       .map((event) => event.extra);
   }
+
+  it.each(["succeeded", "failed"] as const)(
+    "settles a %s run that offers no Undo like any other and keeps saying so",
+    async (outcome) => {
+      const run = heldRun(0);
+      const withheld = {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "windows",
+      } as const;
+      Object.assign(run.f.taskDispatcher, {
+        revertState: vi.fn(() => Promise.resolve(withheld)),
+      });
+      await run.f.orchestrator.start(start);
+      run.finish(outcome);
+      await settled(run, outcome);
+
+      expect(run.hold).not.toHaveBeenCalled();
+      expect(run.f.manager.stop).toHaveBeenCalledExactlyOnceWith("run-1", outcome);
+      expect(windowLines(run)).toEqual([]);
+      expect(run.f.orchestrator.workspaceSelectionBlock()).toBeUndefined();
+      await expect(run.f.orchestrator.revertState("run-1")).resolves.toEqual(withheld);
+    },
+  );
 
   it("stops a pending Undo hold on the first incomplete rollback", async () => {
     const run = heldRun();

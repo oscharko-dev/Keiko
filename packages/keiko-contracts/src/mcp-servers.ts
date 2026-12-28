@@ -695,6 +695,11 @@ export interface McpServerConnectionView {
    */
   readonly refusedTools?: readonly ExternalMcpRefusedTool[];
   readonly refusedToolCount?: number;
+  /**
+   * A usable local server on Windows: its program runs with the person's rights, outside the sandbox
+   * Coding tasks work in (ADR-0043 D21). Absent on every other server and system.
+   */
+  readonly outsideSandbox?: true;
 }
 
 /** Shared Settings projection. Secret values are write-only and never part of this document. */

@@ -16,6 +16,18 @@ export interface UnguardedProcessEntry {
   readonly createdAt: string;
 }
 
+export function childrenByParent(
+  rows: readonly UnguardedProcessEntry[],
+): ReadonlyMap<number, readonly UnguardedProcessEntry[]> {
+  const children = new Map<number, UnguardedProcessEntry[]>();
+  for (const row of rows) {
+    const siblings = children.get(row.parentPid);
+    if (siblings) siblings.push(row);
+    else children.set(row.parentPid, [row]);
+  }
+  return children;
+}
+
 type Snapshot = readonly UnguardedProcessEntry[] | undefined;
 const MAX_BYTES = 16 * 1024 * 1024;
 const QUERY_MS = 30_000;

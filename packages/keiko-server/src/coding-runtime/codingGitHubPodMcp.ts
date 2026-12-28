@@ -303,11 +303,11 @@ class CodingGitHubPodService implements CodingGitHubPods {
           return AbortSignal.abort();
         return runEntry().lifetime.signal;
       },
-      serve: (name, request, context): Promise<Response> => {
+      serve: (name, request, context, checkCatalog): Promise<Response> => {
         if (name === CODING_GITHUB_SERVER_NAME)
           return this.#serve(binding, authority, runEntry, request, context);
         if (base === undefined) return Promise.reject(denied());
-        return base.serve(name, request, context);
+        return base.serve(name, request, context, checkCatalog);
       },
     });
   }

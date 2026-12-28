@@ -1,4 +1,9 @@
 import {
+  createInterruptedRunPairingHold,
+  type InterruptedRunLookResult,
+  type InterruptedRunPairingHold,
+} from "../coding-app-session/interruptedRunPairingHold.js";
+import {
   approvalRequestIsLive,
   approvalRequestSignal,
   carryApprovalRequest,
@@ -60,17 +65,17 @@ import {
 import { isUnshownCodingWorkbenchNativeEdit } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { repositoryRootsAreSameFolder } from "./repositoryRootIdentity.js";
-import {
-  CODING_WORKBENCH_RUNTIME_ORIGINS,
-  DEFAULT_CODING_WORKBENCH_AGENT,
-  isCodingWorkbenchBuiltInAgent,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import {
   isDeliveredDraftDeliveryPhase,
   isIssueBoundDraftDeliveryRecord,
 } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import {
+  CODING_WORKBENCH_RUNTIME_ORIGINS,
+  DEFAULT_CODING_WORKBENCH_AGENT,
+  isCodingWorkbenchBuiltInAgent,
+  CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
+  type CodingWorkbenchRuntimeRevertUnavailable,
   parseCodingWorkbenchRuntimeResumeRequest,
   parseCodingWorkbenchRuntimeApprovalDecisionRequest,
   parseCodingWorkbenchRuntimeResearchRevokeRequest,
@@ -118,6 +123,7 @@ import {
   type CodingRuntimeHoldResult,
   type CodingRuntimeManager,
   type CodingRuntimeStartupObservation,
+  RUN_END_WAIT_MS,
 } from "./codingRuntimeManager.js";
 import {
   codingRunExecutes,
@@ -1968,6 +1974,14 @@ function slotRefusal(slotHold: CodingWorkbenchSlotHold): SlotRefusal {
 /** `keiko stop` waits 10 s for the whole server, so one check may use only a part of that. */
 const WINDOWS_CHECK_SHUTDOWN_MS = 5_000;
 
+function interruptedRunPairingOf(deps: CodingRuntimeOrchestratorDeps): InterruptedRunPairingHold {
+  return createInterruptedRunPairingHold({
+    pairingHold: deps.pairingHold,
+    activityLog: deps.activityLog,
+    boundMs: RUN_END_WAIT_MS,
+  });
+}
+
 function windowsCleanupOutcome(reason: WindowsRootReconciliation): "done" | "unconfirmed" {
   return reason === "absent" || reason === "rebooted" || reason === "stopped"
     ? "done"
@@ -2709,6 +2723,8 @@ export class CodingRuntimeOrchestrator {
   readonly recordRollbackIncomplete: (runId: string) => void;
   /** Last accepted mode retained only for same-process post-terminal description work. */
   private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
+  // Read while a run settles, moved into its settled facts when it is released.
+  private readonly undoUnavailable = new Map<string, CodingWorkbenchRuntimeRevertUnavailable>();
   private readonly approvals = new Map<string, ApprovalChallenge>();
   private readonly queuedApprovals = new Map<string, ApprovalChallenge[]>();
   private readonly approvalExpiryTimers = new Map<string, () => void>();
@@ -2733,6 +2749,7 @@ export class CodingRuntimeOrchestrator {
     this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
     this.newRunId = deps.newRunId ?? defaultRunId;
     this.recordRollbackIncomplete = rollbackRecorder(deps);
+    this.interruptedRunPairing = interruptedRunPairingOf(deps);
     this.projection = new CodingRuntimeOrchestratorState({
       eventHub: deps.eventHub,
       now: this.now,
@@ -2858,6 +2875,9 @@ export class CodingRuntimeOrchestrator {
         deps.manager.hold !== undefined && deps.taskDispatcher.commitRevert !== undefined,
       revertState: async (runId): Promise<CodingRuntimeRevertState | undefined> =>
         deps.taskDispatcher.revertState?.(runId),
+      noteUndoUnavailable: (runId, reason): void => {
+        this.undoUnavailable.set(runId, reason);
+      },
       hold: async (runId, outcome): Promise<CodingRuntimeHoldResult> =>
         (await deps.manager.hold?.(runId, outcome)) ?? deps.manager.stop(runId, outcome),
       commitStagedRevert: async (runId): Promise<CodingRuntimeStagedRevertOutcome> =>
@@ -2876,6 +2896,15 @@ export class CodingRuntimeOrchestrator {
       windowMs: deps.undoWindowMs,
       activityLog: deps.activityLog,
     });
+  }
+
+  /** What a settled run that offers no Undo still says; its runtime has stopped like any other. */
+  private settledUndoUnavailable(runId: string): CodingRuntimeRevertState | undefined {
+    const unavailable = this.settledFacts.get(runId)?.undoUnavailable;
+    const state = this.deps.snapshots.get(runId)?.state;
+    if (unavailable === undefined || state === undefined) return undefined;
+    if (!CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES.includes(state)) return undefined;
+    return { staged: false, fileCount: 0, additions: 0, deletions: 0, unavailable };
   }
 
   /** The settled run whose runtime is held for undo, while its window is open (#3904 AC3). */
@@ -3346,7 +3375,8 @@ export class CodingRuntimeOrchestrator {
   }
 
   revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    return this.operations.revertState(runId);
+    const settled = this.settledUndoUnavailable(runId);
+    return settled === undefined ? this.operations.revertState(runId) : Promise.resolve(settled);
   }
 
   /** Withdraws or promotes a pending message; see `CodingRuntimeOperationCoordinator.submitInboxAction`. */
@@ -4928,6 +4958,10 @@ export class CodingRuntimeOrchestrator {
     return revision === undefined || target === undefined ? undefined : { revision, target };
   }
 
+  private hasShellTool(runId: string): boolean | undefined {
+    return this.deps.runShellWithheld?.(runId) === true ? false : this.deps.taskHasShellTool;
+  }
+
   // The one continuation task, naming the failed check; a refused or thrown dispatch is logged and
   // leaves the run to settle with its gap.
   private async dispatchVerificationContinuation(
@@ -4941,7 +4975,7 @@ export class CodingRuntimeOrchestrator {
         runId: live.runId,
         requestId: `verification-continuation-${String(attempt)}`,
         expectedRevision: live.revision,
-        taskIntent: verificationContinuationIntent(failure, this.deps.taskHasShellTool),
+        taskIntent: verificationContinuationIntent(failure, this.hasShellTool(live.runId)),
         origin: "verification-continuation",
       });
     } catch (error) {
@@ -5417,6 +5451,8 @@ export class CodingRuntimeOrchestrator {
   >();
   /** Runs whose check shutdown did not wait for, as the ledger held them at that moment. */
   private readonly leftWindowsChecks = new Map<string, CodingRuntimeSnapshot>();
+  /** New pairings wait for these checks, never longer than the bound (ADR-0141 D2). */
+  private readonly interruptedRunPairing: InterruptedRunPairingHold;
   /** One process query at a time: each starts its own reader, which can be slow. */
   private windowsCheckTail: Promise<unknown> | undefined;
   // The bootstrap actor reads status for every restored lane. Keep a measured result on that
@@ -5430,9 +5466,13 @@ export class CodingRuntimeOrchestrator {
     }
   >();
 
-  private recordWindowsRoot(runId: string, root: InterruptedWindowsRoot): void {
+  private recordWindowsRoot(
+    runId: string,
+    root: InterruptedWindowsRoot,
+    windowsSandboxDeclined: true | undefined,
+  ): void {
     try {
-      this.deps.snapshots.recordWindowsRoot?.(runId, root);
+      this.deps.snapshots.recordWindowsRoot?.(runId, root, windowsSandboxDeclined);
     } catch (error) {
       // The child is already running. A storage error must not detach its supervisor.
       recordRuntimeLifecycleFailure(
@@ -5512,12 +5552,16 @@ export class CodingRuntimeOrchestrator {
     // The record says "not proven" until the check answers. The next run does not wait for it: the
     // check stops only the earlier process that matches number, creation time and boot time.
     if (snapshot.processEnd === undefined) store.recordProcessEnd(runId, "unconfirmed");
+    // Held before startup lets the first request in, for every run that has to wait its turn too.
+    this.interruptedRunPairing.begin(runId, runtimeDiagnosticCorrelationId(runId));
+    let look: InterruptedRunLookResult = "not-proven";
     const verify = (): Promise<WindowsRootReconciliation> => this.verifyWindowsRoot(store, runId);
     const answer =
       this.windowsCheckTail === undefined ? verify() : this.windowsCheckTail.then(verify);
     this.windowsCheckTail = answer;
     const check = answer
       .then((reason) => {
+        if (windowsCleanupOutcome(reason) === "done") look = "proven-ended";
         const left = this.leftWindowsChecks.get(runId);
         if (left !== undefined) {
           // The store may be closed already, so a late answer is evidence only.
@@ -5536,6 +5580,7 @@ export class CodingRuntimeOrchestrator {
       })
       .finally(() => {
         this.pendingWindowsChecks.delete(runId);
+        this.interruptedRunPairing.end(runId, look);
       });
     this.pendingWindowsChecks.set(runId, { store, origin, done: check });
   }
@@ -5553,6 +5598,7 @@ export class CodingRuntimeOrchestrator {
     });
     await Promise.race([Promise.all(checks), expired]);
     clearTimeout(limit);
+    this.interruptedRunPairing.close();
     for (const [runId, { store, origin }] of this.pendingWindowsChecks) {
       const saved = store.get(runId);
       if (saved === undefined) continue;
@@ -7366,7 +7412,11 @@ export class CodingRuntimeOrchestrator {
     let guardRecorded = false;
     const onProcessGuardUnavailable = (windowsProcessTracking?: true): void => {
       if (guardRecorded) return;
-      this.deps.snapshots.recordProcessGuardUnavailable?.(runId, windowsProcessTracking);
+      this.deps.snapshots.recordProcessGuardUnavailable?.(
+        runId,
+        windowsProcessTracking,
+        launch.windowsSandboxDeclined,
+      );
       guardRecorded = true;
     };
     try {
@@ -7376,7 +7426,7 @@ export class CodingRuntimeOrchestrator {
         holdFinishingWorkspace: () =>
           this.deps.holdFinishingWorkspace?.(runId, { ...active.instance }) ?? NOTHING_HELD,
         onWindowsRoot: (root) => {
-          this.recordWindowsRoot(runId, root);
+          this.recordWindowsRoot(runId, root, launch.windowsSandboxDeclined);
         },
         runId,
         workspaceRoot: active.binding.activeRoot,
@@ -8472,7 +8522,9 @@ export class CodingRuntimeOrchestrator {
         acceptedMode: this.activeEffectiveMode,
         identity: publicRunIdentity(this.runIdentity, next.runId),
         ...checks,
+        undoUnavailable: this.undoUnavailable.get(next.runId),
       });
+      this.undoUnavailable.delete(next.runId);
       this.activeRunId = undefined;
       this.settledRunId = next.runId;
       this.activeEffectiveMode = undefined;

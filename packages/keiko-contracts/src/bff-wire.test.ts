@@ -38,6 +38,7 @@ import {
   MAX_LOCAL_KNOWLEDGE_SOURCES,
   normalizeAttachmentMime,
   parseUpdateGitHubIssueReaderAuthorizationWire,
+  parseUpdateWindowsRunChoiceWire,
   parseUpdateMemoryAutonomyPolicyWire,
   resolveGroundingLimits,
   UNKNOWN_REPOSITORY_ERROR_CODE,
@@ -268,6 +269,45 @@ describe("parseUpdateMemoryAutonomyPolicyWire", () => {
     { requestedMode: "governed-assist", expectedRevision: Number.MAX_SAFE_INTEGER + 1 },
   ])("rejects malformed policy update payload %#", (value) => {
     expect(parseUpdateMemoryAutonomyPolicyWire(value)).toBeUndefined();
+  });
+});
+
+describe("parseUpdateWindowsRunChoiceWire", () => {
+  const update = { repositoryPath: "/workspace/keiko", choice: "standalone", expectedRevision: 0 };
+
+  it("accepts both ways and nothing beside them", () => {
+    for (const choice of ["sandbox", "standalone"])
+      expect(parseUpdateWindowsRunChoiceWire({ ...update, choice })).toEqual({ ...update, choice });
+    const shown = { ...update, folder: "identity" };
+    expect(parseUpdateWindowsRunChoiceWire(shown)).toEqual(shown);
+    for (const invalid of [
+      { ...update, choice: "none" },
+      { ...update, choice: undefined },
+      { ...update, repositoryPath: "" },
+      { ...update, repositoryPath: "/a\0/b" },
+      { ...update, repositoryPath: "/".padEnd(4097, "a") },
+      { ...update, expectedRevision: -1 },
+      { ...update, expectedRevision: 1.5 },
+      { ...update, expectedRevision: Number.MAX_SAFE_INTEGER + 1 },
+      { ...update, expectedRevision: "0" },
+      { ...update, folder: "" },
+      { ...update, folder: "x".repeat(129) },
+      { ...update, folder: 1 },
+      { ...update, offered: true },
+      [update],
+      null,
+      "standalone",
+    ])
+      expect(parseUpdateWindowsRunChoiceWire(invalid)).toBeUndefined();
+  });
+
+  it("accepts the largest path and revision", () => {
+    const boundary = {
+      repositoryPath: "/".padEnd(4096, "a"),
+      choice: "sandbox",
+      expectedRevision: Number.MAX_SAFE_INTEGER,
+    };
+    expect(parseUpdateWindowsRunChoiceWire(boundary)).toEqual(boundary);
   });
 });
 

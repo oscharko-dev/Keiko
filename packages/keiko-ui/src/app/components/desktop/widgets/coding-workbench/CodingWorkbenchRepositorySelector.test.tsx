@@ -141,26 +141,40 @@ it("keeps the empty repository menu operable during a catalog refresh", async ()
   await act(async () => refresh.resolve([]));
 });
 
-it.each(["Choose coding branch", "Work in"])(
-  "dismisses the %s menu and preserves focus during a binding change",
+it.each(["Choose coding repository", "Choose coding branch", "Work in"])(
+  "holds the %s menu and its focus during a binding change",
   async (name) => {
     const user = userEvent.setup();
+    const choose = vi.fn();
+    const choices = { onSelect: choose, onSelectBranch: choose, onSelectLocation: choose };
     selectableRepositories.mockResolvedValue([project("/repos/plain-folder")]);
     listBranches.mockResolvedValue(branchList(["main", "dev"]));
-    const view = renderSelector();
+    const view = renderSelector(choices);
     const trigger = screen.getByRole("combobox", { name });
     await waitFor(() => expect(trigger).toBeEnabled());
     await user.click(trigger);
-    expect(screen.getByRole("listbox")).toBeVisible();
+    const list = screen.getByRole("listbox");
+    expect(list).toBeVisible();
+    const focused = document.activeElement;
+    const [option] = screen.getAllByRole("option");
+    if (option === undefined) throw new Error("Missing test option.");
 
-    view.rerender(selector({ busy: true }));
+    view.rerender(selector({ ...choices, busy: true }));
     expect(trigger).toHaveAttribute("aria-busy", "true");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(list).toBeVisible();
+    expect(document.activeElement).toBe(focused);
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    await user.click(option);
+    await user.keyboard("{Enter}");
+    expect(choose).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(trigger).toHaveFocus();
   },
 );
 
-it("closes a branch menu and retains focus while reloading the same repository", async () => {
+it("holds an open branch menu while reloading the same repository", async () => {
   const user = userEvent.setup();
   const refresh = deferred<unknown>();
   const root = "/repos/plain-folder";
@@ -173,13 +187,16 @@ it("closes a branch menu and retains focus while reloading the same repository",
   await waitFor(() => expect(trigger).toBeEnabled());
   await user.click(trigger);
   expect(screen.getByRole("listbox")).toBeVisible();
+  const focused = document.activeElement;
 
   act(() => notifyGitRepositoryStateInvalidated(root));
   expect(trigger).toHaveAttribute("aria-busy", "true");
-  expect(screen.queryByRole("listbox")).toBeNull();
-  expect(trigger).toHaveFocus();
+  expect(screen.getByRole("listbox")).toBeVisible();
+  expect(screen.getByRole("option", { name: "dev" })).toHaveAttribute("aria-disabled", "true");
+  expect(document.activeElement).toBe(focused);
 
   await act(async () => refresh.resolve(branchList(["main", "dev"])));
+  expect(screen.getByRole("option", { name: "dev" })).not.toHaveAttribute("aria-disabled");
 });
 
 describe("branchOptions (#I)", () => {

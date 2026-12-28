@@ -70,8 +70,7 @@ function protectLaunchSecretsSource(): readonly string[] {
  *
  * The plugin reads the same kernel answer back and fails if a value is still there. A failed plugin
  * fails the run's readiness, so a runtime where this stops working (another JavaScript engine, a
- * changed stack layout) is refused rather than left exposed. It is native-only and macOS-only, the
- * one place the native profile is qualified.
+ * changed stack layout) is refused rather than left exposed. This overwrite is specific to macOS.
  *
  * The runtime also starts children itself, a formatter or a local MCP server, by spreading
  * `process.env`, and the shell hook sees none of them. A formatter is the repository's own code at

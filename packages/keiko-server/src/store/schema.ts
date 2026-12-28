@@ -31,7 +31,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 115;
+export const SCHEMA_VERSION = 116;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4065,6 +4065,24 @@ export const MIGRATIONS: readonly Migration[] = [
     // FU-1221-08.1: a Build run that succeeded without one tool call says so in its stored result.
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN no_tools_used INTEGER
       CHECK (no_tools_used IS NULL OR no_tools_used = 1);`,
+  },
+  {
+    // Keyed by the content-free repository id. No row means Keiko's sandbox, so nothing is seeded.
+    // `project_path` names the registered project the choice was made for and ends with;
+    // `folder_identity` is the digest of the folder itself, the only one the choice counts for.
+    version: 116,
+    sql: `CREATE TABLE windows_run_choice (
+      repository_id TEXT PRIMARY KEY NOT NULL
+        CHECK (length(repository_id) > 0 AND length(repository_id) <= 128),
+      project_path TEXT NOT NULL CHECK (length(project_path) > 0),
+      folder_identity TEXT CHECK (length(folder_identity) = 64),
+      standalone INTEGER NOT NULL DEFAULT 0
+        CHECK (standalone = 0 OR (standalone = 1 AND folder_identity IS NOT NULL)),
+      revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+      updated_at TEXT NOT NULL
+    ) STRICT;
+    ALTER TABLE coding_runtime_snapshots ADD COLUMN windows_sandbox_declined INTEGER NOT NULL DEFAULT 0
+      CHECK (windows_sandbox_declined = 0 OR (windows_sandbox_declined = 1 AND process_guard_unavailable = 1));`,
   },
 ];
 

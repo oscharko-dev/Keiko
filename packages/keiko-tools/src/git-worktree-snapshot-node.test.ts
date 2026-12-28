@@ -515,6 +515,18 @@ describe("readGitWorktreeSnapshot", () => {
     expect(snap.currentBranchName).toBeUndefined();
   });
 
+  it("keeps why a read did not run, so a cancelled caller is told from a broken Git", async () => {
+    const signal = AbortSignal.abort();
+    const failure = await readGitWorktreeSnapshot({ ...deps(), signal }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(GitWorktreeReadError);
+    expect(failure).toMatchObject({
+      reason: "spawn-failed",
+      cause: { name: "CommandCancelledError" },
+    });
+  });
+
   it("throws a content-free GitWorktreeReadError outside a git repository", async () => {
     const bare = realpathSync(mkdtempSync(join(tmpdir(), "keiko-not-git-")));
     try {

@@ -1,8 +1,11 @@
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
+  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1017,6 +1020,87 @@ describe("opencode-runtime-approval", () => {
   });
 });
 
+function registerEntry(opencodeVersion, pack = {}) {
+  return {
+    name: WINDOWS_PACKAGE,
+    opencodeVersion,
+    provenance: "compiled",
+    compiledPinSha256: "a".repeat(64),
+    tarball: "oscharko-dev-keiko-coding-runtime-win32-x64-9.9.9.tgz",
+    sizeBytes: 1,
+    sha256: "b".repeat(64),
+    integrity: `sha512-${"A".repeat(86)}==`,
+    ...pack,
+  };
+}
+function writeRegister(checkout, versions) {
+  const releases = Object.fromEntries(
+    Object.entries(versions).map(([version, entry]) => [
+      version,
+      {
+        "windows-x64": {
+          ...entry,
+          tarball: `oscharko-dev-keiko-coding-runtime-win32-x64-${version}.tgz`,
+        },
+      },
+    ]),
+  );
+  write(
+    join(checkout, "docs", "release", "coding-runtime-npm-packages.json"),
+    JSON.stringify({ schemaVersion: 1, releases }),
+  );
+}
+// A published package as npm packs it, with the facts the register records about its bytes.
+function publishedRuntimePackage(version) {
+  const root = runtimePackage(WINDOWS_PACKAGE);
+  write(join(root, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE, version }));
+  const holder = realpathSync(mkdtempSync(join(tmpdir(), "keiko-published-")));
+  roots.push(holder);
+  cpSync(root, join(holder, "package"), { recursive: true });
+  const tarball = `oscharko-dev-keiko-coding-runtime-win32-x64-${version}.tgz`;
+  expect(spawnSync("tar", ["-czf", tarball, "package"], { cwd: holder }).status).toBe(0);
+  const bytes = readFileSync(join(holder, tarball));
+  return {
+    path: join(holder, tarball),
+    facts: {
+      tarball,
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
+    },
+  };
+}
+// The installed package carries the previous OpenCode; the reviewed successor is served by `curl`.
+function outdatedInstallFixture({ served = true, facts = {}, bytes } = {}) {
+  const fixture = compiledPackageFixture();
+  const published = publishedRuntimePackage("1.1.12");
+  writeRegister(fixture.checkout, {
+    "1.1.11": registerEntry("0.0.1"),
+    "1.1.12": registerEntry(OPENCODE_PINNED_VERSION, { ...published.facts, ...facts }),
+  });
+  const workDir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-candidate-work-")));
+  roots.push(workDir);
+  const requested = [];
+  const download = (_command, args, options) => {
+    requested.push(args.find((arg) => arg.startsWith("https://")));
+    if (!served) return { status: 22, stderr: "404" };
+    const destination = join(
+      options.cwd,
+      args.find((arg) => arg.startsWith("./")),
+    );
+    if (bytes === undefined) copyFileSync(published.path, destination);
+    else writeFileSync(destination, bytes);
+    return { status: 0 };
+  };
+  const source = () =>
+    readWindowsCandidateSource(["--compiled-package", fixture.packageDir], {
+      checkout: fixture.checkout,
+      workDir,
+      download,
+      report: () => undefined,
+    });
+  return { ...fixture, requested, source };
+}
 function compiledPackageFixture(installedName = WINDOWS_PACKAGE, installedVersion = "1.1.11") {
   const packageDir = runtimePackage(installedName);
   const checkout = join(packageDir, "shipping");
@@ -1024,6 +1108,7 @@ function compiledPackageFixture(installedName = WINDOWS_PACKAGE, installedVersio
     join(checkout, "package.json"),
     JSON.stringify({ optionalDependencies: { [WINDOWS_PACKAGE]: "1.1.11" } }),
   );
+  writeRegister(checkout, { "1.1.11": registerEntry(OPENCODE_PINNED_VERSION) });
   write(
     join(packageDir, "package.json"),
     JSON.stringify({
@@ -1112,7 +1197,9 @@ if (outcome === "worker-deadline") {
       success: status === "passed",
       testResults: [{
         name: process.argv[3], status,
-        assertionResults: [{ title, status, failureMessages: [${JSON.stringify(PRIVATE_OUTPUT)}] }],
+        assertionResults: [{ title, status, failureMessages: [${JSON.stringify(
+          `${PRIVATE_OUTPUT}\n    at ${PRIVATE_OUTPUT}/productionOpenCodeBackend.functional.test.ts:1431:63`,
+        )}] }],
       }],
     }));
   }
@@ -1427,6 +1514,7 @@ describe("Windows candidate journey failure evidence", () => {
         status: "failed",
         stage: "run-observation",
         workerOutcome: "journey-failed",
+        failedAtLine: 1431,
         runState: "failed",
         failureCode: "runtime-failed",
         activityLog: "read",
@@ -1602,6 +1690,64 @@ describe("Windows candidate journey inputs", () => {
     expect(() =>
       readWindowsCandidateSource(["--compiled-package", packageDir], { checkout }),
     ).toThrow("Windows candidate journey requires the Windows runtime selected by this checkout");
+  });
+
+  it("checks the reviewed package of the approved OpenCode when the installed one carries another", () => {
+    const fixture = outdatedInstallFixture();
+
+    const source = fixture.source();
+
+    expect(source.kind).toBe("compiled-pin");
+    expect(source.packageDir).not.toBe(fixture.packageDir);
+    expect(JSON.parse(readFileSync(join(source.packageDir, "package.json"), "utf8"))).toMatchObject(
+      {
+        name: WINDOWS_PACKAGE,
+        version: "1.1.12",
+      },
+    );
+    expect(fixture.requested).toEqual([
+      "https://github.com/oscharko-dev/Keiko/releases/download/coding-runtime-1.1.12/oscharko-dev-keiko-coding-runtime-win32-x64-1.1.12.tgz",
+    ]);
+  });
+
+  it.each([
+    ["the prerelease is missing", { served: false }],
+    ["the size differs", { facts: { sizeBytes: 7 } }],
+    ["the SHA-256 differs", { facts: { sha256: "c".repeat(64) } }],
+    ["the integrity differs", { facts: { integrity: `sha512-${"B".repeat(86)}==` } }],
+  ])("fails, never falls back to the outdated package, when %s", (_label, fixtureOptions) => {
+    const fixture = outdatedInstallFixture(fixtureOptions);
+
+    expect(fixture.source).toThrow("Windows candidate journey");
+  });
+
+  it("names the missing prerelease when the reviewed package cannot be downloaded", () => {
+    const fixture = outdatedInstallFixture({ served: false });
+
+    expect(fixture.source).toThrow("from the prerelease coding-runtime-1.1.12");
+  });
+
+  it("fails when verified bytes are no package archive", () => {
+    const bytes = Buffer.from("not an archive");
+    const fixture = outdatedInstallFixture({
+      bytes,
+      facts: {
+        sizeBytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
+      },
+    });
+
+    expect(fixture.source).toThrow("it could not be unpacked");
+  });
+
+  it("fails when no reviewed package carries the approved OpenCode", () => {
+    const { checkout, packageDir } = compiledPackageFixture();
+    writeRegister(checkout, { "1.1.11": registerEntry("0.0.1") });
+
+    expect(() =>
+      readWindowsCandidateSource(["--compiled-package", packageDir], { checkout }),
+    ).toThrow("Windows candidate journey found no reviewed package");
   });
 
   it("keeps stdin input in the official signed-candidate proof path", () => {

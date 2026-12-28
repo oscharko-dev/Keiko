@@ -1451,6 +1451,14 @@
     "en": "Local MCP is unavailable on this installation. Use a remote MCP server.",
     "de": "Lokales MCP ist auf dieser Installation nicht verfügbar. Verwende einen entfernten MCP-Server."
   },
+  "settings.mcp.outsideSandbox": {
+    "en": "Local servers run outside the sandbox.",
+    "de": "Lokale Server laufen außerhalb der Sandbox."
+  },
+  "settings.mcp.outsideSandboxHelp": {
+    "en": "On Windows, Keiko starts the programs of local MCP servers with your user rights, not in the sandbox for coding tasks. The same approvals and limits apply to their tools.",
+    "de": "Unter Windows startet Keiko die Programme lokaler MCP-Server mit deinen Benutzerrechten, nicht in der Sandbox für Coding-Aufgaben. Für ihre Tools gelten dieselben Freigaben und Grenzen."
+  },
   "settings.mcp.savedConnectionFailed": {
     "en": "Server saved. Connection failed.",
     "de": "Server gespeichert. Verbindung fehlgeschlagen."

@@ -79,6 +79,15 @@ Keep secrets out of project files and prompts. Filters for known credentials can
 sensitive value. On macOS, treat startup environment variables as accessible to other processes
 under the same account.
 
+### Protection on Windows
+
+Keiko starts Windows runs through the runtime supervisor, which limits the files and network the
+run can reach. OpenCode reads and edits files directly within that boundary. The Workbench uses
+Keiko's search and project verification tools, and offers no general shell in the Windows sandbox.
+When Windows cannot start the supervisor, Keiko asks before running under the
+signed-in account. See [Without the Windows sandbox](#without-the-windows-sandbox) for the action
+and the notice shown on the run.
+
 ### Without the Windows sandbox
 
 When Windows does not start the supervisor, the Coding Workbench asks before the first run: “Run

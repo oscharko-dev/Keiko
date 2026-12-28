@@ -1778,6 +1778,8 @@ const UNKNOWN_STATE_CHECKS: Readonly<Record<string, RetentionAuditCheck>> = {
   job: "job-rows",
   blob: "blob-rows",
   blob_ref: "blob-rows",
+  blob_ref_v2: "blob-rows",
+  session_asset: "blob-rows",
   space: "space-rows",
 };
 
@@ -1791,6 +1793,7 @@ interface SessionRow {
   readonly revert?: unknown;
   readonly time_archived?: unknown;
   readonly time_suspended?: unknown;
+  readonly doorbell?: unknown;
 }
 
 /** The audit could not read what it must: the schema is not the one it knows. */
@@ -1844,7 +1847,7 @@ function auditOpenDatabase(database: DatabaseSync, expected: AuditExpectation): 
   }
   const sessions = database
     .prepare(
-      "SELECT id, directory, version, parent_id, workspace_id, permission, revert, time_archived, time_suspended FROM session_v2",
+      "SELECT id, directory, version, parent_id, workspace_id, permission, revert, time_archived, time_suspended, doorbell FROM session_v2",
     )
     .all() as SessionRow[];
   const sessionProblem = sessionTreeRefusal(sessions, expected);
@@ -2013,9 +2016,14 @@ function sessionRefusal(
   ) {
     return "session-mismatch";
   }
-  if (session.time_suspended !== null) return "pending-input";
+  if (owesWork(session)) return "pending-input";
   if (session.revert !== null) return "revert-staged";
   return emptyRuleset(session.permission) ? undefined : "grant-present";
+}
+
+// OpenCode 2.6.x records an idle doorbell as integer zero. Treat every other value as pending.
+function owesWork(session: SessionRow): boolean {
+  return session.time_suspended !== null || session.doorbell !== 0;
 }
 
 function emptyRuleset(value: unknown): boolean {

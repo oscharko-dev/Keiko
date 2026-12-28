@@ -59,6 +59,8 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - [CodingWorkbenchWindow.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css)
 - [CodingWorkbenchWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx)
 - [CodingWorkbenchWindowHost.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowHost.tsx)
+- [WindowsRunChoicePanel.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/WindowsRunChoicePanel.module.css)
+- [WindowsRunChoicePanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/WindowsRunChoicePanel.tsx)
 - [_JourneyDetails.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_JourneyDetails.tsx)
 - [codingWorkbenchMath.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchMath.ts)
 - [codingWorkbenchPairingHold.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/codingWorkbenchPairingHold.tsx)

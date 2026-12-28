@@ -50,7 +50,11 @@ import {
   type OpenCodeNativeEditChange,
 } from "./opencodeNativeEditReview.js";
 import { visibleFormatChars } from "./opencodeNativeEditText.js";
-import { physicalWorkspacePath, workspaceRelative } from "./opencodeNativePaths.js";
+import {
+  physicalWorkspacePath,
+  windowsAliasingSpelling,
+  workspaceRelative,
+} from "./opencodeNativePaths.js";
 import {
   ASSIGNMENT_WORD,
   commandTokens,
@@ -70,6 +74,7 @@ import {
   type ShellCommand,
   type ShellWord,
 } from "./opencodeNativeShellPolicy.js";
+import { isVettedWindowsCall } from "./opencodeNativeWindowsVetting.js";
 import { OPENCODE_NATIVE_PERMISSION_ACTIONS } from "./opencodeNativeTools.js";
 import type { NativeWorktreeDisposition } from "./opencodeNativeWorktree.js";
 import { projectOpenCodePermissionRequestId } from "./opencodeProtocol.js";
@@ -104,6 +109,12 @@ export interface OpenCodeNativePolicyRequest {
    * ask names only the directory's pattern. The concrete target the person approves.
    */
   readonly externalTarget?: string | undefined;
+  /**
+   * Windows only: the command lines and working directories of the shell call this question belongs
+   * to, as the policy plugin saw them before it ran. The producer's resources are parts of them.
+   */
+  readonly shellLines?: readonly string[] | undefined;
+  readonly shellDirectories?: readonly string[] | undefined;
   /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
    * metadata), measured by the plugin. The run's patch budget is charged with it before the effect (#3897 review). Absent when the producer attached no diff,
@@ -864,7 +875,7 @@ export function parseOpenCodeNativePolicyRequest(
     ...parseNativeMcpAction(
       identity.permission,
       record.mcpInput ??
-        (MCP_RESOURCE_ACTIONS.has(identity.permission) ? { resources: bounded } : undefined),
+        (MCP_RESOURCE_PERMISSIONS.has(identity.permission) ? { resources: bounded } : undefined),
     ),
     ...(target === undefined ? {} : { targetSessionID: target }),
   };
@@ -890,20 +901,51 @@ function parseOptionalFields(
       | "changes"
       | "base"
       | "externalTarget"
+      | "shellLines"
+      | "shellDirectories"
     >
   | undefined {
   const agent = parseAgent(record.agent);
   const source = parseSource(record.source);
   const paths = parseMetadataPaths(record);
   const edit = parseEditFields(record);
+  const shell = parseShellCall(record);
   if (agent === null || source === null || paths === undefined || edit === undefined)
     return undefined;
+  if (shell === undefined) return undefined;
   return {
+    ...shell,
     ...(agent === undefined ? {} : { agent }),
     ...(source === undefined ? {} : { source }),
     ...paths,
     ...edit,
   };
+}
+
+const SHELL_CALL_ENTRIES_MAX = 8;
+
+/** `undefined` when a present list is malformed. */
+function parseShellCall(
+  record: Readonly<Record<string, unknown>>,
+): Pick<OpenCodeNativePolicyRequest, "shellLines" | "shellDirectories"> | undefined {
+  const shellLines = parseShellList(record.shellLines);
+  const shellDirectories = parseShellList(record.shellDirectories);
+  if (shellLines === null || shellDirectories === null) return undefined;
+  return {
+    ...(shellLines === undefined ? {} : { shellLines }),
+    ...(shellDirectories === undefined ? {} : { shellDirectories }),
+  };
+}
+
+function parseShellList(value: unknown): readonly string[] | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > SHELL_CALL_ENTRIES_MAX) return null;
+  const entries: readonly unknown[] = value;
+  const bounded = entries.every(
+    (entry): entry is string =>
+      typeof entry === "string" && entry.length <= OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
+  );
+  return bounded ? entries : null;
 }
 
 /** What the plugin forwards about a proposed edit; `undefined` when a present part is malformed. */
@@ -1027,6 +1069,15 @@ export interface OpenCodeNativePolicyInput {
    * outside the workspace and the plan directory is admitted.
    */
   readonly externalRoots?: readonly string[] | undefined;
+  /** The run has no shell: Windows while the sandbox helper runs. Every shell line is refused. */
+  readonly shellWithheld?: boolean | undefined;
+  /** The run searches with Keiko's tools (Windows): OpenCode's grep and glob are refused. */
+  readonly keikoSearch?: boolean | undefined;
+  /**
+   * The person trusts the project's scripts. Windows confines nothing behind a shell line, so a
+   * project check runs there without a question only then.
+   */
+  readonly projectScriptsTrusted?: boolean | undefined;
   readonly request: OpenCodeNativePolicyRequest;
   readonly nowMs: number;
   /**
@@ -1132,7 +1183,7 @@ function reviewableAsk(
     return {
       effect: "deny",
       reason: "nothing-to-review",
-      message: NOTHING_TO_REVIEW_MESSAGE,
+      message: nothingToReviewMessage(input.shellWithheld === true),
       classification,
     };
   const unshown = unshownEdit(input);
@@ -1190,8 +1241,9 @@ const UNSHOWN_EDIT_MESSAGES = {
 export type OpenCodeNativeEditRefusal =
   keyof typeof UNSHOWN_EDIT_MESSAGES | OpenCodeNativeEditMismatch;
 
-const NOTHING_TO_REVIEW_MESSAGE =
-  "Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in `code`), or use the shell, read or edit tool.";
+function nothingToReviewMessage(shellWithheld: boolean): string {
+  return `Keiko refused this action: it names no command, path, program or address, so nobody can review it. Repeat it with its complete input (a Code Mode program goes in \`code\`), or use the ${shellWithheld ? "read" : "shell, read"} or edit tool.`;
+}
 
 /**
  * The classification, or the closed `path-unresolvable` refusal when the filesystem cannot answer
@@ -1210,6 +1262,16 @@ function classifiedOrUnresolvable(input: OpenCodeNativePolicyInput): Classified 
   }
 }
 
+/** Whether a `read` of this path would be refused for the run, whoever returned the path. */
+export function openCodeNativeReadRefused(
+  input: Omit<OpenCodeNativePolicyInput, "request">,
+  path: string,
+  sessionID: string,
+): boolean {
+  const request = { runId: "", sessionID, permission: "read", resources: [path] };
+  return "reason" in classifiedOrUnresolvable({ ...input, request });
+}
+
 /**
  * A read tool of a managed server the human chose for this run, or the resource listing and reading
  * of such servers (#4359); a write never qualifies.
@@ -1225,7 +1287,7 @@ function runGrantedRead(
   // Listing and reading resources is a read of each named server, so it needs the same grant as
   // that server's read tools; a registered or managed server nobody granted gets no free read.
   return (
-    MCP_RESOURCE_ACTIONS.has(request.permission) &&
+    MCP_RESOURCE_PERMISSIONS.has(request.permission) &&
     request.resources.length > 0 &&
     request.resources.every((resource) => {
       const server = mcp?.servers.get(resource.split(":")[0] ?? "");
@@ -1244,7 +1306,8 @@ function managedMcpRequest(
   mcp: OpenCodeNativeMcpGrants | undefined,
 ): boolean {
   if (mcp?.actions.get(request.permission)?.managed === true) return true;
-  if (!MCP_RESOURCE_ACTIONS.has(request.permission) || request.resources.length === 0) return false;
+  if (!MCP_RESOURCE_PERMISSIONS.has(request.permission) || request.resources.length === 0)
+    return false;
   return request.resources.every(
     (resource) => mcp?.servers.get(resource.split(":")[0] ?? "")?.managed === true,
   );
@@ -1258,6 +1321,9 @@ function admittedRootsOf(input: OpenCodeNativePolicyInput): AdmittedRoots {
     externalRoots: input.externalRoots ?? [],
     webSearch: input.webSearch === true,
     codeModeNestedEffectsDecided: input.codeModeNestedEffectsDecided === true,
+    shellWithheld: input.shellWithheld === true,
+    keikoSearch: input.keikoSearch === true,
+    projectScriptsTrusted: input.projectScriptsTrusted === true,
   };
 }
 
@@ -1287,6 +1353,9 @@ interface AdmittedRoots {
   /** The operator admitted a web search integration. */
   readonly webSearch?: boolean | undefined;
   readonly codeModeNestedEffectsDecided?: boolean | undefined;
+  readonly shellWithheld?: boolean | undefined;
+  readonly keikoSearch?: boolean | undefined;
+  readonly projectScriptsTrusted?: boolean | undefined;
 }
 
 function classifyCodeModeProgram(roots: AdmittedRoots): Classified {
@@ -1314,14 +1383,21 @@ function classifyCodeModeAction(
   }
 }
 
+const SEARCH_WITHHELD = {
+  reason: "unsupported-action",
+  message:
+    "Keiko refused this action: this session has no grep or glob tool on this computer. Search file contents with keiko_repository_search and file paths with keiko_workspace_discover.",
+} as const;
+
 function classifyNativeAction(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified {
-  const { permission, resources } = request;
+  const { permission } = request;
   const codeMode = classifyCodeModeAction(request, roots);
   if (codeMode !== undefined) return codeMode;
   if (permission === "websearch") return roots.webSearch === true ? EGRESS : WEBSEARCH_UNCONFIGURED;
+  if (roots.keikoSearch === true && SEARCH_ACTIONS.has(permission)) return SEARCH_WITHHELD;
   if (!KNOWN_ACTIONS.has(permission))
     return {
       reason: "unsupported-action",
@@ -1330,12 +1406,21 @@ function classifyNativeAction(
   const pathAction = classifyPathAction(request, roots);
   if (pathAction !== undefined) return pathAction;
   if (EGRESS_ACTIONS.has(permission)) return EGRESS;
-  if (permission === "shell")
-    return (
-      savedOutputWrite(resources, roots.toolOutputRoot) ??
-      classifyShell(resources, roots.workspaceRoot)
-    );
-  return EXECUTE;
+  return permission === "shell" ? classifyShellRequest(request, roots) : EXECUTE;
+}
+
+const SHELL_WITHHELD = {
+  reason: "unsupported-action",
+  message:
+    "Keiko refused this action: this session has no shell on this computer. Run the project's checks with keiko_verification.",
+} as const;
+
+function classifyShellRequest(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified {
+  if (roots.shellWithheld === true) return SHELL_WITHHELD;
+  return savedOutputWrite(request.resources, roots.toolOutputRoot) ?? classifyShell(request, roots);
 }
 
 /**
@@ -1513,7 +1598,10 @@ function physicalPathIfPresent(path: string): string | undefined {
   }
 }
 
-const MCP_RESOURCE_ACTIONS = new Set(["opencode_list_mcp_resources", "opencode_read_mcp_resource"]);
+export const MCP_RESOURCE_PERMISSIONS: ReadonlySet<string> = new Set([
+  "opencode_list_mcp_resources",
+  "opencode_read_mcp_resource",
+]);
 // A local MCP server is a process Keiko starts in the run's sandbox: its read tools are a vetted
 // command, its write tools a risky one. A remote server is internet use, whatever the tool says.
 const MCP_LOCAL_READ: OpenCodeNativeActionClassification = Object.freeze({
@@ -1550,7 +1638,7 @@ function classifyMcpAction(
     if (grant.remote) return MCP_REMOTE;
     return grant.risk === "write" ? MCP_LOCAL_WRITE : MCP_LOCAL_READ;
   }
-  if (!MCP_RESOURCE_ACTIONS.has(request.permission) || request.resources.length === 0)
+  if (!MCP_RESOURCE_PERMISSIONS.has(request.permission) || request.resources.length === 0)
     return undefined;
   const servers = request.resources.map((resource) =>
     mcp.servers.get(resource.split(":")[0] ?? ""),
@@ -1647,6 +1735,11 @@ interface PathRefusal {
   readonly message: string;
 }
 
+const PATH_ALIASED: PathRefusal = Object.freeze({
+  reason: "path-unresolvable",
+  message:
+    "Keiko refused this action: Windows can read this spelling as another name. Use the file's plain path inside the task workspace, without a trailing dot or space, a colon after the file name or a device name.",
+});
 const PATH_ESCAPE: PathRefusal = Object.freeze({
   reason: "workspace-escape",
   message: "Keiko refused this action: the path is outside the task workspace.",
@@ -1753,7 +1846,37 @@ function multiplyLinked(stat: Stats | undefined): boolean {
 }
 
 /** The path-bearing actions; `undefined` for every other action. */
+/** The paths a path action names; `undefined` for every other action. */
+function namedPaths(request: OpenCodeNativePolicyRequest): readonly string[] | undefined {
+  const { permission, resources, searchPath } = request;
+  if (permission === "external_directory") return externalDirectoryPaths(resources);
+  if (SEARCH_ACTIONS.has(permission)) return searchPath === undefined ? [] : [searchPath];
+  return READ_ACTIONS.has(permission) || EDIT_ACTIONS.has(permission) ? resources : undefined;
+}
+
+/** `skill://…` and the like name a resource of the runtime, not a file Windows could respell. */
+const RUNTIME_RESOURCE = /^(?!file:)[a-z][a-z\d+.-]+:\/\//iu;
+/** Read-class actions whose resources are names (a skill, an agent, a question), not files. */
+const NAME_ACTIONS = new Set(["skill", "subagent", "question", "todowrite", "doom_loop"]);
+
+function aliasedOnWindows(request: OpenCodeNativePolicyRequest): boolean {
+  if (process.platform !== "win32" || NAME_ACTIONS.has(request.permission)) return false;
+  const target = request.externalTarget === undefined ? [] : [request.externalTarget];
+  const named = namedPaths(request);
+  if (named === undefined) return false;
+  return [...named, ...target].some(
+    (path) => !RUNTIME_RESOURCE.test(path) && windowsAliasingSpelling(path),
+  );
+}
+
 function classifyPathAction(
+  request: OpenCodeNativePolicyRequest,
+  roots: AdmittedRoots,
+): Classified | undefined {
+  return aliasedOnWindows(request) ? PATH_ALIASED : classifyNamedPaths(request, roots);
+}
+
+function classifyNamedPaths(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified | undefined {
@@ -3009,19 +3132,41 @@ function savedOutputWrite(
  * whole line, and the line is vetted only when every command in it is (#3897 audit). `root` is the
  * workspace the path-valued options (`mvn -f`, `npm --prefix`) and `cd` targets must stay inside.
  */
-function classifyShell(resources: readonly string[], root: string): Classified {
-  const commands = resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
+function classifyShell(request: OpenCodeNativePolicyRequest, roots: AdmittedRoots): Classified {
+  const commands = request.resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
   if (commands.length === 0) return SHELL_UNVETTED;
   if (commands.some(reservedShellCommand))
     return {
       reason: "delivery-reserved",
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
     };
-  return commands.every((command) =>
-    shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
-  )
-    ? SHELL_VETTED
-    : SHELL_UNVETTED;
+  return runsUnasked(request, commands, roots) ? SHELL_VETTED : SHELL_UNVETTED;
+}
+
+/**
+ * Whether a vetted command runs without a question. Windows confines nothing behind it, so there the
+ * call's one line and working directory are judged; a call that was not seen, or two, asks.
+ */
+function runsUnasked(
+  request: OpenCodeNativePolicyRequest,
+  commands: readonly string[],
+  { workspaceRoot: root, projectScriptsTrusted }: AdmittedRoots,
+): boolean {
+  if (process.platform !== "win32")
+    return commands.every((command) =>
+      shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
+    );
+  const [line, ...otherLines] = request.shellLines ?? [];
+  const [directory, ...otherDirectories] = request.shellDirectories ?? [];
+  if (line === undefined || otherLines.length > 0 || otherDirectories.length > 0) return false;
+  return isVettedWindowsCall(
+    line,
+    directory,
+    root,
+    (segment) =>
+      projectScriptsTrusted === true &&
+      openCodeNativeVerificationKind([segment], true) !== undefined,
+  );
 }
 
 function isReservedCommand(command: string): boolean {

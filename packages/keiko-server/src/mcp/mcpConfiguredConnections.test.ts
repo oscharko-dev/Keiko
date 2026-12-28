@@ -661,6 +661,53 @@ describe("admitting a configured local stdio owner", () => {
   });
 });
 
+// ADR-0043 D21: Settings says on Windows, and only there, that a local server runs outside the sandbox.
+describe("local servers outside the sandbox", () => {
+  const LOCAL = { kind: "local", command: [process.execPath], environment: {} } as const;
+  const REMOTE = { kind: "remote", url: "https://synthetic.example.test/mcp" } as const;
+  it.each([
+    { platform: "win32", transport: LOCAL, enabled: true, unsupported: false, outside: true },
+    { platform: "win32", transport: LOCAL, enabled: false, unsupported: false, outside: undefined },
+    { platform: "win32", transport: LOCAL, enabled: true, unsupported: true, outside: undefined },
+    { platform: "win32", transport: REMOTE, enabled: true, unsupported: false, outside: undefined },
+    { platform: "darwin", transport: LOCAL, enabled: true, unsupported: false, outside: undefined },
+    { platform: "linux", transport: LOCAL, enabled: true, unsupported: false, outside: undefined },
+  ] as const)(
+    "reports it on $platform for $transport.kind, enabled $enabled, unsupported $unsupported",
+    ({ platform, transport, enabled, unsupported, outside }) => {
+      const f = fixture(transport);
+      if (!enabled)
+        f.store.update(
+          {
+            expectedRevision: f.store.read("test").revision,
+            servers: [{ ...f.server, enabled: false }],
+            secrets: {},
+          },
+          "test",
+        );
+      const host = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      let manager: ConfiguredMcpConnections;
+      try {
+        manager = createConfiguredMcpConnections({
+          settings: f.store,
+          stateDir: f.root,
+          log: { write: () => undefined },
+          egress: () => undefined,
+          nativeOwner: {
+            resolve: () => Promise.resolve(undefined),
+            unsupported: () => unsupported,
+            close: () => Promise.resolve(),
+          },
+        });
+      } finally {
+        host.mockRestore();
+      }
+      managers.push(manager);
+      expect(manager.inspect("test")[0]?.outsideSandbox).toBe(outside);
+    },
+  );
+});
+
 describe("configured MCP connections", () => {
   it("closes a connection that arrives after its Settings generation is replaced", async () => {
     const f = fixture();

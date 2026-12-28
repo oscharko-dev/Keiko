@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
+
+import { compileC } from "./compile-c.mjs";
 
 const native = fileURLToPath(new URL("../../../native/runtime-supervisor/macos/", import.meta.url));
 const fixture = fileURLToPath(
@@ -44,24 +45,18 @@ export function compileMacOwnedWaitFixture(directory, source) {
     [timeout, declaration(source, "error_code")].join("\n"),
   );
   const executable = join(directory, "fixture");
-  const result = spawnSync(
-    process.platform === "darwin" ? "/usr/bin/clang" : "cc",
-    [
-      "-std=c17",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
-      "-I",
-      native,
-      "-I",
-      directory,
-      fixture,
-      "-o",
-      executable,
-    ],
-    { encoding: "utf8", timeout: 30_000 },
-  );
-  if (result.error !== undefined || result.status !== 0)
-    throw new Error(`Actual supervisor fixture compilation failed: ${result.stderr}`);
+  compileC([
+    "-std=c17",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-I",
+    native,
+    "-I",
+    directory,
+    fixture,
+    "-o",
+    executable,
+  ]);
   return executable;
 }
