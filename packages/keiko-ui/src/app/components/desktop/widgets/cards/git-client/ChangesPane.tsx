@@ -535,7 +535,11 @@ function ChangeRow({
           onClick={onSelect}
           className={styles.cmpFileButton}
         >
-          <span className={styles.cmpFileName}>{name}</span>
+          <span className={styles.cmpFileName}>
+            {name}
+            {/* Text nodes are read joined: without this space the two lines become one word. */}
+            {dir !== "" ? " " : null}
+          </span>
           {dir !== "" ? <span className={styles.cmpFileFolder}>{dir}</span> : null}
         </button>
         <span aria-hidden="true" className={styles.cmpStatus} data-status={statusLetter}>
