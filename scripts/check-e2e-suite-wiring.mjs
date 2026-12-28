@@ -206,6 +206,8 @@ function conditionExpression(condition, event, pullRequestState) {
     })
     .replace(/\balways\(\)|\bsuccess\(\)|!cancelled\(\)/gu, "true")
     .replace(TREE_REUSE_GUARD, (_match, negation) => String(negation === "!"))
+    .replace(PLANNED_EXCLUSION, (_match, negation) => String(negation === "!"))
+    .replace(PR_INPUT_EXCLUSION, (_match, negation) => String(negation === "!"))
     .replace(BROWSER_ENGINE_SCOPE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(HOTFIX_LANE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(UNKNOWN_REFERENCE, (value) => {
@@ -230,6 +232,12 @@ function conditionExpression(condition, event, pullRequestState) {
 // The guard written the other way round (without `!`) is genuinely restrictive and stays false.
 const TREE_REUSE_GUARD =
   /(!?)contains\(needs\.verified-tree\.outputs\.proven-gates, ',[a-z][a-z-]*,'\)/gu;
+// Unscoped events supply no omissions. Admit only the exact, negated
+// trusted-plan guard. Keep a positive or malformed expression restrictive.
+const PLANNED_EXCLUSION =
+  /(!?)contains\(needs\.verified-tree\.outputs\.ci-out, ',[a-z][a-z-]*,'\)/gu;
+const PR_INPUT_EXCLUSION =
+  /(!?)contains\(needs\.input-plan\.outputs\.omitted, ',[a-z][a-z-]*,'\)/gu;
 
 // #4810's Firefox/WebKit scope guard. It reads
 // `needs.change-scope.outputs.browser-engines-relevant != 'false'`. The classifier

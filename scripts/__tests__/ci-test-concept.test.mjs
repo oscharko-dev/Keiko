@@ -10,12 +10,69 @@ import {
   renderDecisions,
 } from "../lib/ci-test-concept.mjs";
 
+function smokeLegs(axes) {
+  expect(Object.keys(axes).sort()).toEqual(["leg", "os"]);
+  expect(axes.os).toContain("needs.change-scope.outputs.cross-platform-os");
+  const source = readFileSync(".github/workflows/ci.yml", "utf8");
+  const hosts = JSON.parse(source.match(/cross-platform-os=(\[[^\n]+?\])/u)[1]);
+  return hosts.flatMap((os) =>
+    axes.leg
+      .filter((leg) => !os.startsWith("macos-") || leg === "full")
+      .map((leg) => os + "-" + leg),
+  );
+}
+
+function declaredAxes(key, axes) {
+  if (key === "ci/cross-platform-smoke") return smokeLegs(axes);
+  expect(Object.keys(axes), key).toHaveLength(1);
+  if (key === "e2e-extended/extended-e2e") {
+    expect(axes.suite.every((name) => name.startsWith("test:e2e:"))).toBe(true);
+    return axes.suite.map((name) => name.slice("test:e2e:".length));
+  }
+  return Object.values(axes)[0].map(String);
+}
+
+function inputTargets(key, runner) {
+  if (typeof runner !== "string" || !runner.includes("[inputs.target]")) return [""];
+  const options = JSON.parse(runner.split("fromJSON('")[1].split("')")[0]);
+  const flow = parse(readFileSync(`.github/workflows/${key.split("/")[0]}.yml`, "utf8"));
+  expect(Object.keys(options).sort()).toEqual(
+    flow.on.workflow_dispatch.inputs.target.options.sort(),
+  );
+  return Object.keys(options);
+}
+
+function actualLegs(key, job) {
+  const shape = job.strategy?.matrix;
+  if (!shape) return inputTargets(key, job["runs-on"]);
+  const { include, exclude, ...axes } = shape;
+  if (typeof exclude === "string") expect(exclude, key).toContain("needs.");
+  else expect(exclude, key).toBeUndefined();
+  if (Array.isArray(include)) {
+    expect(Object.keys(axes)).toHaveLength(0);
+    return include.map((entry) => entry.platform_target ?? entry.target);
+  }
+  if (key === "ci/portable-secure-read") {
+    expect(include).toContain("needs.verified-tree.outputs.secure-rows");
+    return [...include.matchAll(/"platform_target":"([^"]+)"/gu)].map((match) => match[1]);
+  }
+  expect(include, key).toBeUndefined();
+  return declaredAxes(key, axes);
+}
+
 describe("the test contract (#5026)", () => {
   it("owns every job, including jobs outside CI and reusable callers", () => {
     const actual = [];
     for (const file of readdirSync(".github/workflows")) {
       const flow = parse(readFileSync(`.github/workflows/${file}`, "utf8"));
-      for (const job of Object.keys(flow.jobs)) actual.push(`${file.slice(0, -4)}/${job}`);
+      for (const [key, job] of Object.entries(flow.jobs)) {
+        const id = `${file.slice(0, -4)}/${key}`;
+        actual.push(id);
+        const legs = actualLegs(id, job);
+        const owned = jobGroups[id];
+        const rows = typeof owned === "string" ? [""] : Object.keys(owned ?? {});
+        expect(legs.sort(), id).toEqual(rows.sort());
+      }
     }
     expect(Object.keys(jobGroups).sort()).toEqual(actual.sort());
   });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { measuredPaths } from "../resolve-ci-version-cut.mjs";
 import { describe, expect, it } from "vitest";
 import { changeKind, forcedMatrix, eventPlan } from "../lib/ci-test-concept.mjs";
-import { checksFor } from "../run-ci-scope.mjs";
+import { checksFor, runScope } from "../run-ci-scope.mjs";
 import { sourcePlan, measuredPlan, omissions } from "../resolve-ci-plan.mjs";
 
 const examples = [
@@ -142,11 +142,12 @@ describe("top-level non-product admission", () => {
 
   it("instruments a changed check once and enforces the changed line gates", () => {
     const steps = checksFor([examples[2][2]], "Check scripts", "base").flat(2);
-    expect(steps).toContain("test:coverage:scripts");
+    expect(steps).toContain("test:coverage:scripts:merge");
+    expect(steps).not.toContain("test:coverage:scripts");
     expect(steps).toContain("--base=base");
     expect(steps).toContain("check:sonar-rules");
     expect(steps).not.toContain("scripts/__tests__/");
-    expect(omissions("Check scripts")).toContain(",coverage-scripts,");
+    expect(omissions("Check scripts")).not.toContain(",coverage-scripts,");
     expect(omissions("Tests only", "workbench-journeys")).toContain(",publish,");
     expect(omissions("Version cut", "portable-assets")).toContain(",release-files,");
   });
@@ -154,13 +155,40 @@ describe("top-level non-product admission", () => {
     const path = examples[3][2];
     const checks = checksFor([path], "Workflow files").flat(2);
     expect(checks).toContain("check:release-required-workflows");
-    expect(checks).toContain("scripts/__tests__/");
+    expect(checks).toContain("test:coverage:scripts:merge");
     expect(checks).not.toContain("test:coverage:packages");
     expect(checksFor(["README.md"], "Documents only").flat(2)).not.toContain("build:packages");
   });
 });
 
 describe("real changed test runners", () => {
+  it("builds the registered CLI before measuring its changed lifecycle", () => {
+    const file = "tests/scripts/keiko-cli.test.ts";
+    const tasks = checksFor([file], "Tests only").flat(2);
+    expect(tasks).toContain("provision:usearch");
+    expect(tasks).toContain("build");
+    expect(tasks.indexOf("build")).toBeLessThan(tasks.lastIndexOf(file));
+    expect(tasks).not.toContain("test:coverage:packages");
+    expect(
+      sourcePlan([
+        "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts",
+      ]).product,
+    ).toBe(true);
+  });
+  it("keeps all three bounded checks on a workflow or script diff", () => {
+    for (const kind of ["Check scripts", "Workflow files"]) {
+      expect(omissions(kind)).not.toContain(",coverage-scripts,");
+      expect(omissions(kind)).toContain(",coverage-ui,");
+    }
+    expect(omissions("Documents only")).toContain(",coverage-scripts,");
+  });
+  it("retains the platform owner of the runtime case from #5028", () => {
+    const path =
+      "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts";
+    expect(changeKind([path])).not.toBe("Tests only");
+    expect(() => checksFor([path], "Tests only")).toThrow("plan");
+  });
+
   it("uses the UI configuration even beside a server test", () => {
     const ui = examples[0][2];
     const server = "packages/keiko-server/src/server.test.ts";
@@ -196,6 +224,11 @@ describe("real changed test runners", () => {
     );
     expect(tasks).toContain("README.md");
   });
+  it("executes only the admitted diff after re-reading Git", () => {
+    const event = { BASE_REV: "bad", MERGE_REV: "not-a-sha", PLAN: "Tests only" };
+    expect(() => runScope(event, ".")).toThrow("invalid candidate");
+  });
+
   it("measures an added file and a deletion on a real candidate", () => {
     const cwd = mkdtempSync(join(tmpdir(), "plan-test-"));
     const git = (...args) =>
@@ -231,6 +264,19 @@ describe("real changed test runners", () => {
         KEIKO_CHANGE_HEAD_SHA: head,
         KEIKO_CANDIDATE_SHA: candidate,
       };
+      const calls = [];
+      runScope(
+        { BASE_REV: base, MERGE_REV: candidate, PLAN: "Documents only" },
+        cwd,
+        (exe, args, options) => calls.push({ exe, args, options }),
+      );
+      expect(calls.every(({ options }) => options.cwd === cwd)).toBe(true);
+      const formatted = calls.find(({ args }) => args.includes("--check")).args;
+      expect(formatted).toContain("CONTRIBUTING.md");
+      expect(formatted).not.toContain("README.md");
+      expect(() =>
+        runScope({ BASE_REV: base, MERGE_REV: candidate, PLAN: "Tests only" }, cwd),
+      ).toThrow("plan");
       expect(measuredPaths(event, cwd)).toEqual(["CONTRIBUTING.md", "README.md"]);
       expect(() => measuredPaths({ ...event, KEIKO_CANDIDATE_SHA: head }, cwd)).toThrow();
     } finally {

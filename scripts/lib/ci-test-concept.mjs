@@ -20,6 +20,8 @@ const labels = [
 // sources, fixtures with consumers and selectors stay full until classified.
 const BOOK =
   /^(?:README|CONTRIBUTING|CHANGELOG)\.md$|^docs\/(?!release\/|qa\/test-concept\.md$)[A-Za-z0-9._/-]+\.md$/u;
+const INTEGRATION_FIXTURE =
+  /(?:\.real\.test\.|\.native\.test\.|\.e2e\.test\.|\.windows-lab\.test\.|\.sandbox\.test\.|\/fixtures\/|\/opencodeNative|\/coding-runtime\/.*Qualification)/u;
 const SPEC =
   /^(?:packages\/keiko-(?!ui\/)[a-z0-9-]+\/src\/[A-Za-z0-9_./-]+\.test\.ts|packages\/keiko-editor\/src\/[A-Za-z0-9_./-]+\.test\.tsx|scripts\/__tests__\/[A-Za-z0-9_./-]+\.test\.mjs|tests\/(?!fixtures\/|e2e\/|support\/)[A-Za-z0-9_./-]+\.test\.ts)$/u;
 const UI_SPEC =
@@ -30,7 +32,7 @@ export function uiTest(path) {
 }
 
 function ownedTest(path) {
-  return SPEC.test(path) || uiTest(path);
+  return !INTEGRATION_FIXTURE.test(path) && (SPEC.test(path) || uiTest(path));
 }
 
 const CHECK =
@@ -72,7 +74,13 @@ function productKind(active) {
 }
 
 export function changeKind(paths) {
-  if (!paths?.length || paths.some((path) => SELECTOR.test(path))) return "Full";
+  if (
+    !paths?.length ||
+    paths.some(
+      (path) => SELECTOR.test(path) || (path.includes(".test.") && INTEGRATION_FIXTURE.test(path)),
+    )
+  )
+    return "Full";
   if (paths.every((path) => BOOK.test(path))) return "Documents only";
   const active = paths.filter((path) => !BOOK.test(path));
   if (active.every((path) => ownedTest(path))) return "Tests only";
@@ -453,7 +461,7 @@ export function isolatedPlan(kind) {
 function decision(kind, group) {
   // Independent contexts keep their event and path predicates.
   if (kind === "Version cut" && group === "W") return "out";
-  if (isolatedPlan(kind) && group === "S") return "out";
+  if (group === "S" && ["Documents only", "Tests only"].includes(kind)) return "out";
   const column = { H: "A", I: "W" }[group] ?? group;
   const index = columns.indexOf(column);
   const cell = decisions[kind]?.[index] ?? "Run";

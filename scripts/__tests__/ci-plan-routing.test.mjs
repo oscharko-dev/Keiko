@@ -65,11 +65,28 @@ describe("pull request #5029", () => {
 });
 
 describe("exact planned verdict", () => {
+  it("runs the bounded scripts shards once and checks their complete upload before merging", () => {
+    const check = jobs["plan-checks"];
+    expect(check.needs).toContain("coverage-scripts");
+    expect(check.if).toContain("!cancelled()");
+    expect(check.steps.some(({ run }) => run?.includes('test "$RESULT" = success'))).toBe(true);
+    expect(check.steps.some(({ run }) => run?.includes("expected=3"))).toBe(true);
+    expect(
+      check.steps.some(({ with: input }) => input?.pattern === "coverage-blob-scripts-*"),
+    ).toBe(true);
+    expect(jobs.ci.needs).toContain("coverage-scripts");
+    expect(
+      check.steps.some(({ run }) => run?.includes("actual=$(find .vitest-reports-scripts")),
+    ).toBe(true);
+    expect(jobs.ci.steps.at(-1).run).toContain('test "$SCRIPTS_RESULT" = "$SUCCESS"');
+  });
   it("reports all outcomes, including the binding package and the branch checks", () => {
     const gate = jobs.ci.steps.at(-1);
     expect(gate.env.CI_STATES).toContain("toJSON(needs)");
-    expect(gate.run).toContain('.value.result == "success"');
-    expect(gate.run).toContain('.value.result == "skipped"');
+    expect(gate.run).toContain(".value.result == $passed");
+    expect(gate.run).toContain('--arg passed "$SUCCESS"');
+    expect(gate.run).toContain(".value.result == $unused");
+    expect(gate.run).toContain('--arg unused "$SKIPPED"');
     expect(jobs.ci.needs).toContain("verified-tree");
     expect(jobs.ci.needs).toContain("secret-scan");
   });

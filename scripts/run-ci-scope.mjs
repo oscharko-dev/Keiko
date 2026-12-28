@@ -10,19 +10,19 @@ import { changedEntries } from "./select-ci-tests.mjs";
 
 const TOOL = "node_modules/vitest/vitest.mjs";
 
-function scriptChecks(suites, kind, base) {
+function scriptChecks(kind, base) {
   const commands = [];
   if (kind === "Workflow files")
     commands.push(["npm", ["run", "check:release-required-workflows"]]);
-  if (kind === "Check scripts") {
-    commands.push(["npm", ["run", "test:coverage:scripts"]]);
+  if (kind === "Check scripts" || kind === "Workflow files") {
+    commands.push(["npm", ["run", "test:coverage:scripts:merge"]]);
     commands.push(["npm", ["run", "check:coverage:new-code", "--", `--base=${base}`]]);
-  } else if (suites) commands.push(["node", [TOOL, "run", "scripts/__tests__/"]]);
+  }
   return commands;
 }
 
 function testChecks(files) {
-  const tests = files.filter((path) => path.includes(".test.") && !path.startsWith("scripts/"));
+  const tests = files.filter((path) => path.includes(".test."));
   const root = tests.filter((path) => !uiTest(path));
   const ui = tests.filter(uiTest).map((path) => path.slice("packages/keiko-ui/".length));
   const calls = [];
@@ -51,29 +51,21 @@ export function checksFor(paths, kind, base, deleted = new Set()) {
   const checks = [];
   const active = paths.filter((path) => !deleted.has(path));
   const files = active.filter((path) => /\.(?:mjs|ts|tsx)$/u.test(path));
-  const scripts = files.some((path) => path.startsWith("scripts/"));
+  const sharded = kind === "Check scripts" || kind === "Workflow files";
   if (kind !== "Documents only") checks.push(["npm", ["run", "provision:usearch"]]);
-  if (kind !== "Check scripts") checks.push(["npm", ["run", "build"]]);
+  checks.push(["npm", ["run", "build"]]);
   if (files.length)
     checks.push([
       "node",
       ["node_modules/eslint/bin/eslint.js", "--max-warnings=0", "--", ...files],
     ]);
   checks.push(["npm", ["run", "check:sonar-rules", "--", "--scope=changed"]]);
-  checks.push(
-    ...scriptChecks(
-      scripts ||
-        kind === "Workflow files" ||
-        paths.some((path) => deleted.has(path) && path.startsWith("scripts/")),
-      kind,
-      base,
-    ),
-  );
+  checks.push(...scriptChecks(kind, base));
   checks.push(["npm", ["run", "verify:generated"]]);
   checks.push(
-    ...documentationChecks(active).filter(([, args]) => !scripts || !args.includes(TOOL)),
+    ...documentationChecks(active).filter(([, args]) => !sharded || !args.includes(TOOL)),
   );
-  checks.push(...testChecks(files));
+  checks.push(...testChecks(files.filter((path) => !sharded || !path.startsWith("scripts/"))));
   return checks;
 }
 

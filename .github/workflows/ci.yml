@@ -2112,8 +2112,8 @@ jobs:
 
   plan-checks:
     name: Checks selected by the base plan
-    needs: change-scope
-    if: ${{ needs.change-scope.outputs.ci-plan != '' }}
+    needs: [change-scope, coverage-scripts]
+    if: ${{ !cancelled() && needs.change-scope.outputs.ci-plan != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -2135,6 +2135,35 @@ jobs:
         run: node scripts/check-ci-merge-candidate.mjs
       - run: node scripts/check-runtime-toolchain.mjs --exact
       - run: npm ci --ignore-scripts
+      - name: Require each applicable scripts shard
+        if: needs.change-scope.outputs.ci-plan == 'Check scripts' || needs.change-scope.outputs.ci-plan == 'Workflow files'
+        env:
+          RESULT: ${{ needs.coverage-scripts.result }}
+        run: test "$RESULT" = success
+      - name: Download script coverage shard evidence
+        if: needs.coverage-scripts.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # A SEPARATE directory from the package blobs: `test:coverage:packages:merge` reads
+          # `.vitest-reports` wholesale, so script blobs landing there would be merged under the
+          # packages configuration. `test:coverage:scripts:merge` reads exactly this directory.
+          path: .vitest-reports-scripts
+          pattern: coverage-blob-scripts-*
+          merge-multiple: true
+      - name: Verify every script coverage shard delivered its evidence
+        if: needs.coverage-scripts.result == 'success'
+        # Same fail-open `pattern:` primitive as the package shards: the count binds the hardcoded
+        # `/3` in the shard command to the matrix, so a partial set is never judged as complete.
+        run: |
+          set -euo pipefail
+          expected=3
+          actual=$(find .vitest-reports-scripts -maxdepth 1 -name 'blob-*.json' -type f | wc -l | tr -d ' ')
+          if [ "$actual" -ne "$expected" ]; then
+            echo "Expected $expected script coverage shard blobs, found $actual."
+            echo "A merge over a partial shard set would under-report every per-file floor."
+            exit 1
+          fi
+          echo "All $expected script coverage shard blobs are present."
       - name: Validate the isolated documentation and process inputs
         if: needs.change-scope.outputs.ci-plan != 'Version cut'
         env:
@@ -2162,6 +2191,7 @@ jobs:
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     needs:
       - plan-checks
+      - coverage-scripts
       - change-scope
       - protected-branch-gate
       - verified-tree
@@ -2186,10 +2216,11 @@ jobs:
     steps:
       - name: Aggregate required CI results fail closed
         env:
+          SCRIPTS_RESULT: ${{ needs.coverage-scripts.result }}
           PLAN_CHECKS_RESULT: ${{ needs.plan-checks.result }}
           CI_PLAN: ${{ needs.change-scope.outputs.ci-plan }}
           CI_OUT: ${{ needs.change-scope.outputs.ci-out }}
-          CI_STATES: ${{ toJSON(needs) }}
+          CI_STATES: ${{ needs.change-scope.outputs.ci-plan != '' && toJSON(needs) || '{}' }}
           BUILD_SCAN_SBOM_SMOKE_RESULT: ${{ needs.build-scan-sbom-smoke.result }}
           CHANGE_SCOPE_RESULT: ${{ needs.change-scope.result }}
           CORE_QUALITY_RESULT: ${{ needs.core-quality.result }}
@@ -2225,19 +2256,28 @@ jobs:
           # The plan is effective only on this PR. No later tree borrows a skip.
           if [ -n "${CI_PLAN:-}" ]; then
             test "$CI_EVENT_NAME" = pull_request || exit 1
+            test "$PLAN_CHECKS_RESULT" = "$SUCCESS" || exit 1
+            test "$VERIFIED_TREE_RESULT" = "$SUCCESS" || exit 1
+            test "$CHANGE_SCOPE_RESULT" = "$SUCCESS" || exit 1
             test -n "$CI_OUT" || exit 1
-            jq -e --arg out "$CI_OUT" '
-              to_entries | all(
+            case "$CI_PLAN" in
+              'Workflow files'|'Check scripts') test "$SCRIPTS_RESULT" = "$SUCCESS" || exit 1 ;;
+              'Version cut'|'Documents only'|'Tests only') test "$SCRIPTS_RESULT" = "$SKIPPED" || exit 1 ;;
+              *) exit 1 ;;
+            esac
+            jq -e --arg out "$CI_OUT" --arg passed "$SUCCESS" --arg unused "$SKIPPED" '
+              has("plan-checks") and has("protected-branch-gate") and has("verified-tree") and
+              (to_entries | all(
                 .key as $gate |
                 if ($out | contains("," + $gate + ",")) or
                    ($gate == "hotfix-lane" or $gate == "sbom-provenance") then
-                  .value.result == "skipped"
-                else .value.result == "success" end
-              )' <<< "$CI_STATES" || exit 1
+                  .value.result == $unused
+                else .value.result == $passed end
+              ))' <<< "$CI_STATES" || exit 1
             echo "Required checks passed for $CI_PLAN."
             exit 0
           fi
-          if [ "${PLAN_CHECKS_RESULT:-skipped}" != "$SKIPPED" ]; then exit 1; fi
+          if [ "${CI_EVENT_NAME:-}" = pull_request ] && [ -n "${PLAN_CHECKS_RESULT:-}" ] && [ "$PLAN_CHECKS_RESULT" != "$SKIPPED" ]; then exit 1; fi
           # Only named correction gates may be skipped. All other states, including
           # a failed resolver or an unexpected browser skip, keep their original verdict.
           if [ "${CI_EVENT_NAME:-}" = "pull_request" ] && [ -n "${CORRECTION_SUMMARY:-}" ]; then
@@ -2271,6 +2311,7 @@ jobs:
             # that proof, failure, cancelled, an empty result, an unknown state, fails closed.
             for named in "change-scope:${CHANGE_SCOPE_RESULT:-}" "protected-branch-gate:${PROTECTED_BRANCH_RESULT:-}" \
                          "secret-scan:${SECRET_SCAN_RESULT:-}" \
+                         "coverage-scripts:${SCRIPTS_RESULT:-}" \
                          "core-quality:${CORE_QUALITY_RESULT:-}" "coverage-sonar:${COVERAGE_SONAR_RESULT:-}" \
                          "repository-lint:${REPOSITORY_LINT_RESULT:-}" \
                          "semantic-duplication:${SEMANTIC_DUPLICATION_RESULT:-}" \
