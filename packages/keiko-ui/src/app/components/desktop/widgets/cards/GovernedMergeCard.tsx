@@ -235,6 +235,15 @@ function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
   return { ...state, runPreview, runExecute };
 }
 
+function outcomeAfterPreview(outcome: MergeAsyncState["outcome"]): MergeAsyncState["outcome"] {
+  // A new preview replaces the previous strategy advice. The separate per-PR map still
+  // guards an unresolved execution until we have authoritative confirmation.
+  if (outcome === null || outcome.mergeConfirmation !== undefined) return null;
+  if (outcome.mergeRejectionReason === "strategy-unavailable") return null;
+  if (outcome.readinessBlockers?.some(({ code }) => code === "strategy-unavailable")) return null;
+  return outcome;
+}
+
 function withMergePreview(
   state: MergeAsyncState,
   input: GitDeliveryMergeInput,
@@ -247,7 +256,7 @@ function withMergePreview(
     busy: false,
     preview,
     pendingConfirmation,
-    outcome: state.outcome?.mergeConfirmation === undefined ? state.outcome : null,
+    outcome: outcomeAfterPreview(state.outcome),
   };
 }
 
