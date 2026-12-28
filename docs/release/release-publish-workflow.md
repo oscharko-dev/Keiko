@@ -525,8 +525,8 @@ independently requires the same native matrix on the exact release checkout befo
 can access release credentials.
 
 For OpenCode 2.6.7, the manifest selects runtime package 1.1.12 for all three targets. Repeat native
-qualification on the exact release candidate ref, so the receipts name these packages and the
-integrity the registry records for them.
+qualification on the exact release candidate ref with `-f npm_runtime_candidate=1.1.12`, so the
+receipts name these packages and the integrity the registry records for them.
 
 ### Reproducing the Windows runtime helpers
 

@@ -57,8 +57,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: On macOS and Linux, `keiko doctor` flags a project command on PATH that points to a different program. #5023
 - Updates and installation: On Windows, `keiko doctor` shows the portable installation on PATH also when an old npm package is still beside it. #5023
 - Updates and installation: When the version on disk differs from the running one, `keiko doctor` shows both and recommends a restart if the installed one is newer. #5023
-- Project checks: On a damaged installation on Windows, `keiko verify` reports “Not checked” instead of a loader error. #5021
 - Updates and installation: When `keiko uninstall` cannot remove a Memory database, it keeps the Memory key, so the database stays readable. #5023
+- Project checks: On a damaged installation on Windows, `keiko verify` reports “Not checked” instead of a loader error. #5021
 
 ### Known limits
 
