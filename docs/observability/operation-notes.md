@@ -3044,6 +3044,9 @@ was reopened. Failures before delegation remain in the clicked invocation's fail
 installed launcher records its own diagnostics after delegation. The clicked Windows launcher
 can display the relayed closed reason after its progress window closes. `feedback-unavailable`
 records a refused relay while the installed launcher keeps its own presentation.
+When the installed launcher ends non-zero, the clicked invocation also records
+`portable.launch.failed` with reason `launch-error`, even if the installed side recorded its own,
+because the installed CLI may never have run.
 
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,
 and `smartAppControl` (`on`, `evaluation`, `off`, `unknown`, `not-windows`). The policy is inspected
