@@ -35,18 +35,20 @@ describe("Mac scheduling", () => {
     ["cross-platform-smoke", "mac-smoke-proof", { os: "macos-latest", leg: "full" }],
   ])("avoids a hosted Mac in %s even with the decision disabled", (key, decision, matrix) => {
     const job = ci.jobs[key];
-    const runner = (event_name, ours) =>
+    const runner = (event_name, ours, run_id) =>
       interpolate(
         job["runs-on"],
         expressionScope({
           matrix,
-          github: { event_name, base_ref: "dev", ref: "refs/heads/dev" },
+          github: { event_name, run_id, base_ref: "dev", ref: "refs/heads/dev" },
           needs: { [decision]: { outputs: { ours } }, "verified-tree": { outputs: {} } },
         }),
       );
     for (const state of [undefined, "true", "false"]) {
       expect(runner("pull_request", state)).toBe("ubuntu-latest");
       expect(runner("push", state)).toBe("ubuntu-latest");
+      expect(runner("pull_request", state, "5028")).toBe("ubuntu-latest");
+      expect(runner("push", state, "5028")).toBe("ubuntu-latest");
     }
     expect(runner("schedule")).toMatch(/^macos-/u);
     expect(runner("workflow_dispatch")).toMatch(/^macos-/u);

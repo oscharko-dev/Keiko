@@ -314,7 +314,6 @@ describe("the register of local answers", () => {
     }
     expect([...onlyOnGitHub].toSorted()).toEqual([
       "actions/dependency-review-action",
-      "actions/setup-dotnet",
       "github/codeql-action/analyze",
       "github/codeql-action/init",
       "google/osv-scanner-action/osv-scanner-action",
