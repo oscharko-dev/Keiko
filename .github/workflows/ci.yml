@@ -3106,7 +3106,7 @@ jobs:
       # Owner decision 2026-12-18 (#4808 follow-up): every check that otherwise first runs in the
       # release path (`prepack`) is judged on the release-cut pull request, the one that changes the
       # root package version, and fails there on the same checks the release runs. Other pull requests run
-      # the same deterministic checks for a warning only, so evidence is renewed before the cut.
+      # the same checks. OpenCode and runtime pin changes require fresh coding evidence here.
       - name: Release-only checks (blocking on the release-cut pull request)
         if: ${{ github.event_name == 'pull_request' }}
         env:
