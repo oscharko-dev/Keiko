@@ -15,7 +15,7 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { isGitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
@@ -609,10 +609,13 @@ function GovernedMergeBody({
   // Status and remotes arrive independently. Keep the first known value per field, including
   // an explicit edit to the empty string. A background refresh must never retarget a preview.
   const [draft, setForm] = useState<Partial<MergeForm>>({});
-  const form = {
-    ...initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
-    ...draft,
-  };
+  const form = useMemo(
+    () => ({
+      ...initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
+      ...draft,
+    }),
+    [baseBranchName, draft, headBranchName, ownerAndRepo, prExternalId],
+  );
   const seeded = rememberTargetDefaults(draft, form);
   if (seeded !== draft) setForm(seeded);
   const [confirmed, setConfirmed] = useState(false);

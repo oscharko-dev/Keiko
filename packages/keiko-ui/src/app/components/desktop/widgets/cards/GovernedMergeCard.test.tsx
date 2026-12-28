@@ -6,6 +6,7 @@
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { GovernedMergeCard, type GovernedMergeClient } from "./GovernedMergeCard";
 import {
@@ -156,7 +157,7 @@ describe("GovernedMergeCard", () => {
 
   it("accepts late checkout defaults once and preserves every edit through refresh", () => {
     const client = makeClient();
-    const form = (ownerAndRepo?: string, headBranchName?: string) => (
+    const form = (ownerAndRepo?: string, headBranchName?: string): ReactElement => (
       <GovernedMergeCard
         projectId={PROJECT}
         client={client}
