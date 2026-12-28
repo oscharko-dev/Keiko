@@ -109,7 +109,11 @@ function projectChatDraft(db: DatabaseSync, chatId: string): DraftProjection {
   `,
     )
     .all(chatId, draft.revision, row.retained_chars ?? null, chatId, row.composer_write_id ?? null);
-  const matched = turn.find((item) => item.client_turn_state !== "pending") ?? turn[0];
+  const settled = turn.find((item) => item.client_turn_state !== "pending") ?? turn[0];
+  // A send can name both the saved revision and the write. Both reads then find the same message,
+  // and only the write says how much older text the composer still holds.
+  const matched =
+    turn.find((item) => item.id === settled?.id && Number(item.retained) > 0) ?? settled;
   if (
     typeof matched?.retained !== "number" ||
     typeof matched.id !== "string" ||

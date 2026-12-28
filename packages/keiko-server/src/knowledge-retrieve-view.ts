@@ -395,7 +395,9 @@ function remainingSearches(
   fresh: number,
   listingChanged: boolean,
 ): number {
-  if (turn.longTask && fresh > 0) return KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX;
+  // This search's own place comes back with the budget; the places of searches still out do not.
+  if (turn.longTask && fresh > 0)
+    return KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - Math.max(0, turn.inFlight - 1);
   const spent = spentSearches(turn) - (turn.longTask && listingChanged ? 1 : 0);
   return Math.max(0, KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - spent);
 }

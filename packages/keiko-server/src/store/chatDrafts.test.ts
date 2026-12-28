@@ -139,6 +139,53 @@ describe("private chat drafts", () => {
     },
   );
 
+  it.each(["pending", "completed"] as const)(
+    "keeps the held text when the send names both the saved revision and the write (%s)",
+    (state) => {
+      const { store, first } = fixture();
+      const older = "Previously held text";
+      const typed = "Send only this";
+      const writeId = "88809b7e-3c90-4ce8-9d8b-5ba58fbf78a1";
+      store.updateChatDraft(first, { text: older, expectedRevision: 0 });
+      store.updateChatDraft(first, {
+        text: `${older}\n\n${typed}`,
+        expectedRevision: 1,
+        composerWrite: { id: writeId, retainedChars: older.length },
+      });
+      const admitted = store.admitChatTurn(
+        "turn",
+        {
+          chatId: first,
+          role: "user",
+          content: typed,
+          timestamp: 100,
+          runId: undefined,
+          workflowId: undefined,
+          workflowStatus: undefined,
+          shortResult: undefined,
+          taskType: undefined,
+        },
+        { identityContent: typed, draftSubmission: { revision: 2, writeId } },
+      );
+      if (admitted.kind !== "admitted") throw new Error("Fixture turn not admitted");
+      if (state === "completed") {
+        const answer = store.createTurnAssistant(admitted.userMessage.id, {
+          chatId: first,
+          role: "assistant",
+          content: "Answer",
+          timestamp: 101,
+          runId: undefined,
+          workflowId: undefined,
+          workflowStatus: undefined,
+          shortResult: undefined,
+          taskType: undefined,
+        });
+        expect(store.completeChatTurn(first, "turn", typed, answer.id).kind).toBe("completed");
+      }
+      expect(store.readChatDraft(first).text).toBe(older);
+    },
+  );
+
   it.each(["send-prefix", "edit-prefix"] as const)(
     "preserves the pending submitted suffix when another browser can %s",
     (action) => {

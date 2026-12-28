@@ -2071,6 +2071,21 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(turn.inFlight).toBe(0);
   });
 
+  // A long task gets its whole budget back for a new passage, less the places others still hold.
+  it("keeps a second search's place out of the budget a long task reports", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn();
+    turn.longTask = true;
+
+    const results = await Promise.all([
+      retrieve(f, "Schadenmeldungen telefonisch erfasst", turn),
+      retrieve(f, "Bearbeitung innerhalb von Minuten abgeschlossen", turn),
+    ]);
+
+    const reported = results.map((result) => Number(result.remainingSearches));
+    expect(Math.min(...reported)).toBe(KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - 1);
+  });
+
   // Once the search has settled but is not counted yet, its place must still be taken: a search
   // that starts in between would otherwise go over the budget.
   it("holds a search's place until the search is counted", async () => {
