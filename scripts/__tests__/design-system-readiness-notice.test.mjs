@@ -42,14 +42,15 @@ it("keeps the retired folder choice out of readiness and explains Windows comman
     const notice = document.querySelector('[data-copy="info.own.tt"]')?.closest(".c-msg--info");
     if (!notice) throw new Error("Windows information notice missing");
     const status = notice.querySelector("output");
-    expect(status?.textContent).toContain("Commands run without a sandbox on Windows");
-    expect(status?.textContent).toContain(
+    const text = () => status?.textContent.replaceAll(/\s+/gu, " ");
+    expect(text()).toContain("Commands run without a sandbox on Windows");
+    expect(text()).toContain(
       "The model runs commands with your Windows account’s permissions. The mode you choose still decides when Keiko asks for approval.",
     );
     expect(notice.querySelector("button")?.getAttribute("aria-label")).toBe("Close notice");
     document.querySelector('[data-lang-set="de"]').click();
-    expect(status?.textContent).toContain("Unter Windows laufen Befehle ohne Sandbox");
-    expect(status?.textContent).toContain(
+    expect(text()).toContain("Unter Windows laufen Befehle ohne Sandbox");
+    expect(text()).toContain(
       "Das Modell führt Befehle mit den Rechten deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe fragt.",
     );
     expect(notice.querySelector("button")?.getAttribute("aria-label")).toBe("Hinweis schließen");

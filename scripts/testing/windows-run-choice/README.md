@@ -35,7 +35,7 @@ The terminal reports the shell major version, MachinePolicy, the Process scope a
 
 ### AppLocker
 
-Use separate enforced executable-rule snapshots, one that blocks the runtime helper and one that blocks rg.exe. The rule has to cover the file the candidate installs, wherever the kit extracts it, so a publisher or hash rule serves. The kit installs the candidate, compares the installed helper and the installed rg.exe with their reviewed digests, requires an effective deny for the account, starts the blocked installed file once and then requires AppLocker event 8004 for exactly that path. It records the program and both SHA-256 values. A missing event, or a log the account cannot read, leaves the case failed. Other tools and the product must still be usable. The test does not write any rules.
+Use separate enforced executable-rule snapshots, one that blocks the runtime helper and one that blocks rg.exe. The rule has to cover the file the candidate installs, wherever the kit extracts it, so a publisher or hash rule serves. The kit installs the candidate, checks that the installed helper is unchanged since the verified install and that the installed rg.exe is the reviewed one, requires an effective deny for the account, starts the blocked installed file once and then requires AppLocker event 8004 for exactly that path. It records the program and both SHA-256 values. A missing event, or a log the account cannot read, leaves the case failed. Other tools and the product must still be usable. The test does not write any rules.
 
 ```bat
 scripts\testing\windows-run-choice\run.cmd Undefined helper "%TEMP%\cw38-helper.json" --allow-unelevated-admin

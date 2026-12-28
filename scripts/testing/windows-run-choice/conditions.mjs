@@ -17,7 +17,12 @@ export function classifyRules(lane, conditions) {
 function ps(command, variables = {}) {
   return execFileSync(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command],
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command,
+    ],
     { encoding: "utf8", env: { ...process.env, ...variables } },
   ).trim();
 }
