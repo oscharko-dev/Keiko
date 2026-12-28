@@ -58,6 +58,8 @@ describe("Mac scheduling", () => {
     const route = "env.OURS == 'true' && needs." + decision + ".outputs.ours";
     expect(deferred.if).toBe(secure + route + " != 'true'");
     expect(deferred.run).toContain("Nightly full control");
+    // A green job that measured nothing says so on the run's summary page, not only in its own log.
+    expect(deferred.run).toContain("::warning title=macOS not measured on this head::");
     const installs = job.steps.filter((step) => step.run?.includes("npm ci"));
     expect(installs.length).toBeGreaterThan(0);
     for (const step of installs) expect(step.if).toContain("env.OURS != 'true'");

@@ -2039,6 +2039,7 @@ jobs:
         if: env.PROVEN != 'true' && env.OURS == 'true' && needs.mac-proof.outputs.ours != 'true'
         run: |
           echo "macOS was not measured on this head. Nightly full control measures it on dev." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=macOS not measured on this head::This green job did not run on macOS. Merge only after the local Mac run."
       - name: Require the signed proof of our Mac
         if: env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'
         env:
@@ -2786,6 +2787,7 @@ jobs:
         if: env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours != 'true'
         run: |
           echo "macOS was not measured on this head. Nightly full control measures it on dev." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=macOS not measured on this head::This green job did not run on macOS. Merge only after the local Mac run."
       - name: Require the signed proof of our Mac
         if: env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours == 'true'
         env:
