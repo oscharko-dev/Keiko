@@ -563,7 +563,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       const client = makeClient();
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
       expect(
-        await screen.findByRole("button", { name: /src\/foo\.ts, staged modified/i }),
+        await screen.findByRole("button", { name: /foo\.ts src\/, staged modified/i }),
       ).toBeInTheDocument();
     });
 
@@ -576,7 +576,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(screen.getAllByRole("region", { name: "Commit draft" })).toHaveLength(1);
 
       const changedFile = await screen.findByRole("button", {
-        name: /src\/foo\.ts, staged modified/i,
+        name: /foo\.ts src\/, staged modified/i,
       });
       await user.click(changedFile);
       const diffRegion = await screen.findByRole("region", { name: "Diff" });
@@ -692,7 +692,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(await screen.findByRole("combobox", { name: "Repository" })).toBeInTheDocument();
       expect(await screen.findByRole("button", { name: "Branch: main" })).toBeInTheDocument();
       expect(screen.getByRole("region", { name: "Commit draft" })).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: /src\/foo\.ts, staged modified/i }));
+      await user.click(screen.getByRole("button", { name: /foo\.ts src\/, staged modified/i }));
       expect(await screen.findByRole("region", { name: "Diff" })).toBeInTheDocument();
     });
 

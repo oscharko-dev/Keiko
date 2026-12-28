@@ -605,9 +605,11 @@ async function assertChangedFileList(gitWindow: Locator): Promise<Locator> {
   // #2485: the shipped rows carry the status word in the row button's accessible name
   // ("path, status") plus an sr-only word next to the visible glyph — assert the accessible
   // name instead of the pre-ship visible badge copy.
-  await expect(nav.getByRole("button", { name: "src/new-feature.ts, staged added" })).toBeVisible();
+  await expect(
+    nav.getByRole("button", { name: "new-feature.ts src/, staged added" }),
+  ).toBeVisible();
   await expect(nav.getByRole("button", { name: "notes.txt, untracked" })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "src/shared.ts, conflicted" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "shared.ts src/, conflicted" })).toBeVisible();
   return nav;
 }
 
@@ -623,7 +625,7 @@ async function assertDiffAndCommitComposer(
   // Select the MODIFIED file → scope toggle + a rendered hunk ("+export const version = 2;").
   // #2485: the row's visible text is "status name dir" — the full path lives in the accessible
   // name ("path, status"), so target that instead of a hasText innerText filter.
-  await nav.getByRole("button", { name: "src/app.ts, modified" }).click();
+  await nav.getByRole("button", { name: "app.ts src/, modified" }).click();
   const scopeGroup = gitWindow.getByRole("group", { name: "Diff scope" });
   await expect(scopeGroup).toBeVisible();
   await expect(scopeGroup.getByRole("button", { name: "Worktree", exact: true })).toBeVisible();
@@ -640,7 +642,7 @@ async function assertDiffAndCommitComposer(
   await expect(revealedEditor).toHaveCount(0);
 
   // Select the RENAMED file (no text diff) → the no-diff empty state.
-  await nav.getByRole("button", { name: "docs/OVERVIEW.md, staged renamed" }).click();
+  await nav.getByRole("button", { name: "OVERVIEW.md docs/, staged renamed" }).click();
   await expect(gitWindow.getByText("No diff content for this change.")).toBeVisible();
 
   // Commit composer remains visible during a conflict and correctly blocks commit.
@@ -766,7 +768,7 @@ test("Issue #1575 — Switching diff scope from Worktree to Staged changes aria-
 
   // Select the modified file so the diff pane activates.
   const nav = gitWindow.locator('nav[aria-label="Changed files"]');
-  await nav.getByRole("button", { name: "src/app.ts, modified" }).click();
+  await nav.getByRole("button", { name: "app.ts src/, modified" }).click();
 
   const scopeGroup = gitWindow.getByRole("group", { name: "Diff scope" });
   const worktreeBtn = scopeGroup.getByRole("button", { name: "Worktree", exact: true });
