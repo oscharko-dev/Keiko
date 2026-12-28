@@ -179,7 +179,9 @@ async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadli
 
   const report = readPrivateJson(reportPath, MAX_REPORT_BYTES);
   if (outcome === "exited") {
-    return { outcome: completedJourney(report, "failed") ? "journey-failed" : "worker-failed" };
+    return completedJourney(report, "failed")
+      ? { outcome: "journey-failed", failedAtLine: failedSuiteLine(report) }
+      : { outcome: "worker-failed" };
   }
   return { outcome, report };
 }
@@ -246,6 +248,18 @@ function completedJourney(report, status) {
   if (!isJourneyFile(file) || file.status !== status) return false;
   const executed = file.assertionResults.filter((assertion) => assertion?.status === status);
   return executed.length === 1 && executed[0]?.title === JOURNEY;
+}
+
+// Which expectation failed, as a line number of the journey suite. The failure message itself can
+// hold a body or a private path, so nothing else of it leaves the worker's report.
+function failedSuiteLine(report) {
+  const messages = report.testResults[0].assertionResults.flatMap(
+    (assertion) => assertion?.failureMessages ?? [],
+  );
+  const line = new RegExp(`${basename(SUITE).replaceAll(".", "\\.")}:(\\d+):\\d+`, "u").exec(
+    messages.join("\n"),
+  )?.[1];
+  return line === undefined ? undefined : Number(line);
 }
 
 function shutdownWasVerified(stateDir) {
@@ -342,6 +356,7 @@ export async function probeCandidate(
         Object.assign(progress, readJourneyProgress(progressPath));
         if (journey.outcome !== "passed") {
           progress.workerOutcome = journey.outcome;
+          progress.failedAtLine = journey.failedAtLine;
           throw new Error("Windows candidate test did not pass");
         }
 

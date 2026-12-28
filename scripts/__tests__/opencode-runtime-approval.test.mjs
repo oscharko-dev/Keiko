@@ -1197,7 +1197,9 @@ if (outcome === "worker-deadline") {
       success: status === "passed",
       testResults: [{
         name: process.argv[3], status,
-        assertionResults: [{ title, status, failureMessages: [${JSON.stringify(PRIVATE_OUTPUT)}] }],
+        assertionResults: [{ title, status, failureMessages: [${JSON.stringify(
+          `${PRIVATE_OUTPUT}\n    at ${PRIVATE_OUTPUT}/productionOpenCodeBackend.functional.test.ts:1431:63`,
+        )}] }],
       }],
     }));
   }
@@ -1512,6 +1514,7 @@ describe("Windows candidate journey failure evidence", () => {
         status: "failed",
         stage: "run-observation",
         workerOutcome: "journey-failed",
+        failedAtLine: 1431,
         runState: "failed",
         failureCode: "runtime-failed",
         activityLog: "read",
