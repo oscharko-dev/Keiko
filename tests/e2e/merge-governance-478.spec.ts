@@ -377,7 +377,7 @@ test("Issue #478 — browser merge path cannot bypass governed readiness/approva
   // The workspace toolbar includes the absolute checkout path. Capture the complete Merge region.
   const panel = page.getByRole("region", { name: "Merge", exact: true });
   const contents = await panel.evaluate((node) =>
-    [node.innerText, ...Array.from(node.querySelectorAll("input"), (input) => input.value)].join(
+    [node.textContent, ...Array.from(node.querySelectorAll("input"), (input) => input.value)].join(
       "\n",
     ),
   );
