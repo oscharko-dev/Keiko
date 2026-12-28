@@ -142,6 +142,8 @@ For a concrete contrast, the [Windows job](https://github.com/oscharko-dev/Keiko
 
 ### Job ledger
 
+The timings refer to the original definitions. The ledger below tracks the integrated job names. In the baseline, `macos-native-boundary / required-mac-jobs` waited for the hosted machines (M, PR, median 148 s, 61 observations, zero failures, real defects not known). Codex 39 removed the waiter and added the customer-shape PR status. Native checks moved to the schedule and release callers. The status reports an unavailable measurement. It contributes no proof.
+
 | Workflow | Entrypoints | Distinguishing check and input | Job / leg | Group | Median | Sample | Red | Real defects |
 |---|---|---|---|---|---|---|---|---|
 | ci-health | N manual | Measure the pull-request gates | report | N | 40 s | 2 | 1 | not known |
@@ -193,13 +195,14 @@ For a concrete contrast, the [Windows job](https://github.com/oscharko-dev/Keiko
 | codeql | PR D N queue | Analyze | Analyze / javascript-typescript | H | 1644 s | 56 | 3 | not known |
 | coding-runtime-publish | R | Verify the reviewed coding-runtime packages | verify | T | 135 s | 1 | 0 | not known |
 | coding-runtime-publish | R | Publish the reviewed coding-runtime packages | publish | T | 1189 s | 2 | 0 | not known |
-| coding-workbench-customer-shape | PR call manual | Published package on windows-2025 | published-install / windows-2025 | T | 215 s | 2 | 1 | not known |
-| coding-workbench-customer-shape | PR call manual | Published package on macos-15-intel | published-install / macos-15-intel | T | 189 s | 2 | 1 | not known |
-| coding-workbench-customer-shape | PR call manual | Qualify staged Coding Workbench on macOS 26 | qualify | M | 565 s | 62 | 8 | not known |
-| coding-workbench-customer-shape | PR call manual | Coding acceptance with a password-protected repository on macOS 26 | repository-relay | M | 758 s | 50 | 0 | not known |
-| coding-workbench-customer-shape | PR call manual | Qualify fresh npm runtime admission on macos-arm64 | qualify-npm-runtime / macos-arm64 | T | 144 s | 1 | 0 | not known |
-| coding-workbench-customer-shape | PR call manual | Qualify fresh npm runtime admission on macos-x64 | qualify-npm-runtime / macos-x64 | T | 362 s | 1 | 0 | not known |
-| coding-workbench-customer-shape | PR call manual | Qualify fresh npm runtime admission on windows-x64 | qualify-npm-runtime / windows-x64 | T | 414 s | 1 | 0 | not known |
+| coding-workbench-customer-shape | PR N call manual | Customer-shape measurement unavailable before publication | pr-status | A | not known | 0 | 0 | not known |
+| coding-workbench-customer-shape | PR N call manual | Published package on windows-2025 | published-install / windows-2025 | T | 215 s | 2 | 1 | not known |
+| coding-workbench-customer-shape | PR N call manual | Published package on macos-15-intel | published-install / macos-15-intel | T | 189 s | 2 | 1 | not known |
+| coding-workbench-customer-shape | PR N call manual | Qualify staged Coding Workbench on macOS 26 | qualify | M | 565 s | 62 | 8 | not known |
+| coding-workbench-customer-shape | PR N call manual | Coding acceptance with a password-protected repository on macOS 26 | repository-relay | M | 758 s | 50 | 0 | not known |
+| coding-workbench-customer-shape | PR N call manual | Qualify fresh npm runtime admission on macos-arm64 | qualify-npm-runtime / macos-arm64 | T | 144 s | 1 | 0 | not known |
+| coding-workbench-customer-shape | PR N call manual | Qualify fresh npm runtime admission on macos-x64 | qualify-npm-runtime / macos-x64 | T | 362 s | 1 | 0 | not known |
+| coding-workbench-customer-shape | PR N call manual | Qualify fresh npm runtime admission on windows-x64 | qualify-npm-runtime / windows-x64 | T | 414 s | 1 | 0 | not known |
 | dependency-review | PR queue | Review dependency diff | dependency-review | H | 19 s | 58 | 2 | not known |
 | e2e-extended | N manual | Browser regression in editor-baseline-1377 | extended-e2e / editor-baseline-1377 | N | 230 s | 6 | 0 | not known |
 | e2e-extended | N manual | Browser regression in editor-layout-1375 | extended-e2e / editor-layout-1375 | N | 180 s | 6 | 0 | not known |
@@ -237,9 +240,8 @@ For a concrete contrast, the [Windows job](https://github.com/oscharko-dev/Keiko
 | e2e-extended | N manual | code-task e2e | code-task-e2e | N | 579 s | 6 | 2 | not known |
 | e2e-extended | N manual | Invoke code-task-real-binary.yml | code-task-real-binary | N | called rows | 0 | 0 | not known |
 | infra-failure-retry | N F manual | Classify infrastructure-signature failure | observe | N | 26 s | 5 | 1 | not known |
-| macos-native-boundary | PR N call manual | Is there anything new to measure | nightly-need | N | 25 s | 1 | 0 | not known |
-| macos-native-boundary | PR N call manual | Required macOS jobs first | required-mac-jobs | M | 148 s | 61 | 0 | not known |
-| macos-native-boundary | PR N call manual | macOS native boundary from the model's shell | native-boundary | M | 1054 s | 36 | 2 | not known |
+| macos-native-boundary | N call manual | Is there anything new to measure | nightly-need | N | 25 s | 1 | 0 | not known |
+| macos-native-boundary | N call manual | macOS native boundary from the model's shell | native-boundary | M | 1054 s | 36 | 2 | not known |
 | main-promotion | PR | Only dev may merge to main | only-dev-may-merge-to-main | A | not known | 0 | 0 | not known |
 | mutation-security | N manual | Surviving mutant in gateway-1 | mutation / gateway-1 | N | 2445 s | 1 | 0 | not known |
 | mutation-security | N manual | Surviving mutant in gateway-2 | mutation / gateway-2 | N | 2485 s | 1 | 0 | not known |
@@ -256,11 +258,11 @@ For a concrete contrast, the [Windows job](https://github.com/oscharko-dev/Keiko
 | npm-folder-publish | R | Invoke npm-folder-qualify.yml | qualify | T | called rows | 0 | 0 | not known |
 | npm-folder-publish | R | Reserve the prerelease tag at the release commit | reserve-tag | T | 24 s | 2 | 0 | not known |
 | npm-folder-publish | R | Publish the tested packages as a prerelease | publish | T | 30 s | 3 | 1 | not known |
-| npm-folder-qualify | PR call manual | Resolve the version to qualify | resolve | B | 16 s | 11 | 0 | not known |
-| npm-folder-qualify | PR call manual | Qualify macos-arm64 on macos-26 | qualify / macos-arm64 | M | 190 s | 4 | 0 | not known |
-| npm-folder-qualify | PR call manual | Qualify macos-x64 on macos-15-intel | qualify / macos-x64 | M | 336 s | 11 | 0 | not known |
-| npm-folder-qualify | PR call manual | Qualify windows-x64 on windows-2025 | qualify / windows-x64 | B | 368 s | 11 | 0 | not known |
-| npm-folder-qualify | PR call manual | macOS delivery forms as a standard account | standard-account-forms | M | 508 s | 8 | 1 | not known |
+| npm-folder-qualify | N call manual | Resolve the version to qualify | resolve | B | 16 s | 11 | 0 | not known |
+| npm-folder-qualify | N call manual | Qualify macos-arm64 on macos-26 | qualify / macos-arm64 | M | 190 s | 4 | 0 | not known |
+| npm-folder-qualify | N call manual | Qualify macos-x64 on macos-15-intel | qualify / macos-x64 | M | 336 s | 11 | 0 | not known |
+| npm-folder-qualify | N call manual | Qualify windows-x64 on windows-2025 | qualify / windows-x64 | B | 368 s | 11 | 0 | not known |
+| npm-folder-qualify | N call manual | macOS delivery forms as a standard account | standard-account-forms | M | 508 s | 8 | 1 | not known |
 | opencode-release-watch | N manual | Classify the release watch ref | classify | N | 2 s | 1 | 0 | not known |
 | opencode-release-watch | N manual | Report a newer upstream OpenCode release | report | N | 58 s | 1 | 0 | not known |
 | opencode-release-watch | N manual | File, update or close the upgrade issue | publish | N | 26 s | 1 | 0 | not known |
