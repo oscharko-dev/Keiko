@@ -268,10 +268,12 @@ export function packageFolders(
   workspace: WorkspaceInfo,
   fs: WorkspaceFs,
   limits: PackageDiscoveryLimits,
+  reportFailure?: (error: unknown) => void,
 ): { readonly folders: readonly string[]; readonly complete: boolean } {
   let readable = true;
-  const onFailure = (): void => {
+  const onFailure = (error: unknown): void => {
     readable = false;
+    reportFailure?.(error);
   };
   const found = discoverPackages({ workspace, fs, onFailure }, limits, true);
   return { folders: found.candidates, complete: found.complete && readable };

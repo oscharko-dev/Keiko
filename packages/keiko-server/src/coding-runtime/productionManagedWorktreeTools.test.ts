@@ -7145,7 +7145,10 @@ describe("native verification publication through the production facade", () => 
       try {
         const { events, verificationLines } = admitCheck(root, 0);
         expect(events.map((event) => event.verificationSummary?.verifierId)).toEqual(["test"]);
-        expect(verificationLines).toHaveLength(1);
+        // Without a root package.json nothing is known about the script either, and that is said.
+        expect(verificationLines.slice(1).map((entry) => entry.extra?.state)).toEqual(
+          manifest === undefined ? ["script-unknown"] : [],
+        );
         const line = expectActivityLogProof(
           "coding-runtime.verification.emitted-line",
           formatActivityLogProofLine(verificationLines[0] ?? {}),

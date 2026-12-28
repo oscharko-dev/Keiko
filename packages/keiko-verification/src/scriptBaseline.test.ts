@@ -446,3 +446,105 @@ describe("whether the scripts of a check changed", () => {
     expect(before.changeOf([unknown, { folder: "", script: "test" }])).toBe("changed");
   });
 });
+
+// Each of these runs a script, or may: none of them says that nothing ran.
+describe("a call the reader cannot resolve", () => {
+  const run = [{ folder: "", script: "check" }];
+  const changedUnder = (check: string): unknown => {
+    const table = { check, test: "node --test", lint: "eslint ." };
+    scripts(table);
+    const before = baseline();
+    scripts({ ...table, test: "true", lint: "true" });
+    return before.changeOf(run);
+  };
+
+  it.each([
+    "$npm_execpath run lint",
+    "${npm_execpath} run lint",
+    "node $npm_execpath run lint",
+    "%npm_execpath% run lint",
+    "$PM run lint",
+    '"$PM" run lint',
+    'echo "$(npm run lint)"',
+    "echo `npm run lint`",
+    'printf "%s" "`npm run lint`"',
+    'npm "$TASK"',
+    "npm test>log.txt",
+    "pnpm $TASK",
+  ])("claims nothing for %s", (check) => {
+    expect(changedUnder(check)).toBe("unknown");
+  });
+
+  it.each([
+    "npm it",
+    "npm cit",
+    "npm sit",
+    "npm install-test",
+    "npm install-ci-test",
+    "npm clean-install-test",
+    "pnpm install-test",
+  ])("counts the test script that %s runs", (check) => {
+    expect(changedUnder(check)).toBe("changed");
+  });
+
+  it.each(['echo "npm run lint"', "npm ci", "npm install"])("runs no script in %s", (check) => {
+    expect(changedUnder(check)).toBe("unchanged");
+  });
+
+  it.each(["false && \nnpm run lint", "false || \t\n\n npm run lint"])(
+    "keeps a call behind a broken line conditional in %j",
+    (check) => {
+      expect(changedUnder(check)).toBe("unknown");
+    },
+  );
+
+  it("claims nothing for npm restart in a package without a restart script", () => {
+    const table = { check: "npm restart", start: "node a.js" };
+    scripts(table);
+    const before = baseline();
+    scripts({ ...table, start: "node b.js" });
+    expect(before.changeOf(run)).toBe("unknown");
+  });
+
+  it("still sees a restart script that was removed", () => {
+    scripts({ check: "npm restart", restart: "node a.js" });
+    const before = baseline();
+    scripts({ check: "npm restart" });
+    expect(before.changeOf(run)).toBe("changed");
+  });
+});
+
+describe("a workspace without a root package.json", () => {
+  const run = [{ folder: "", script: "test" }];
+
+  it("claims nothing, as the manager searches above the workspace", () => {
+    expect(baseline().changeOf(run)).toBe("unknown");
+  });
+
+  it("still sees a root package.json that was added or removed", () => {
+    const before = baseline();
+    scripts({ test: "true" });
+    expect(before.changeOf(run)).toBe("changed");
+    const withRoot = baseline();
+    rmSync(join(root, "package.json"));
+    expect(withRoot.changeOf(run)).toBe("changed");
+  });
+});
+
+it("reports a manifest it cannot read while it takes the baseline", () => {
+  scripts({ test: "true" });
+  const failure = new Error("denied");
+  const fail = (): never => {
+    throw failure;
+  };
+  const fs: WorkspaceFs = {
+    ...nodeWorkspaceFs,
+    readFileUtf8SameDescriptor: fail,
+    readFileBytes: fail,
+  };
+  const reported: unknown[] = [];
+  takePackageScriptBaseline(workspace(), fs, PACKAGE_DISCOVERY_LIMITS, (error) => {
+    reported.push(error);
+  });
+  expect(reported).not.toEqual([]);
+});

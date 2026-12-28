@@ -850,6 +850,9 @@ export function createProductionManagedWorktreeToolFacade(
   const checkTargets = new ProjectCheckTargets(
     input.workspaceRoot,
     input.windowsMappedShell === true,
+    (error) => {
+      recordScriptProbeFailure(input, undefined, error);
+    },
   );
   const order = new CheckResultOrder();
   const facade = createRuntimeCodingToolFacade(
@@ -3446,7 +3449,7 @@ function recordScriptChange(
 
 function recordScriptProbeFailure(
   input: ProductionManagedWorktreeToolInput,
-  verifierId: VerificationKind,
+  verifierId: VerificationKind | undefined,
   error: unknown,
 ): void {
   (input.activityLog ?? processServerLogSink()).write(
@@ -3459,7 +3462,7 @@ function recordScriptProbeFailure(
       },
       {
         state: "script-probe-failed",
-        verifierId,
+        ...(verifierId === undefined ? {} : { verifierId }),
         frames: keikoStackFrames(error),
         causeChain: causeChain(error),
       },

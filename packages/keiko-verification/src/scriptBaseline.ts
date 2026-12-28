@@ -48,12 +48,19 @@ export function takePackageScriptBaseline(
   workspace: WorkspaceInfo,
   fs: WorkspaceFs,
   limits: PackageDiscoveryLimits = BASELINE_LIMITS,
+  reportBaselineFailure?: (error: unknown) => void,
 ): PackageScriptBaseline {
-  const { folders, complete } = packageFolders(workspace, fs, limits);
+  // What is not there is an ordinary unknown; only what cannot be read is a failure.
+  const onFailure = (error: unknown): void => {
+    if (!isMissingPackageEntry(error)) reportBaselineFailure?.(error);
+  };
+  const { folders, complete } = packageFolders(workspace, fs, limits, onFailure);
+  const atStartProbe = { workspace, fs, onFailure };
+  const rootAtStart = probePackageManifest(atStartProbe, "");
   const before = new Map(
     ["", ...folders].map((folder) => [
       folder,
-      tableOf({ workspace, fs, onFailure: undefined }, folder),
+      tableOf(atStartProbe, folder),
     ]),
   );
   // A package a complete search did not find is new, and so are its scripts.
@@ -66,7 +73,12 @@ export function takePackageScriptBaseline(
       const tables = once((home: string) =>
         tablesOf(atStart(home), tableOf(probe, home, manifestIn(home))),
       );
-      const homeOf = once((folder: string | undefined) => packageOf(probe, folder, manifestIn));
+      // Without a root package.json, then and now, the manager takes one above the workspace.
+      const homeOf = once((folder: string | undefined) => {
+        const home = packageOf(probe, folder, manifestIn);
+        const above = home === "" && rootAtStart === "absent" && manifestIn("") === "absent";
+        return above ? undefined : home;
+      });
       return changeOfRuns(runs, workspace.root, tables, homeOf);
     },
   };
@@ -163,7 +175,8 @@ function compareScriptParts(
   // The definition was read after the check. A missing optional script may have disappeared
   // during the run, and npm can also give start an implicit command.
   if (run.ifPresent === true && bodyOf(tables.last, run.script) === undefined) return "unknown";
-  let unknown = false;
+  // Without a restart script `npm restart` runs stop and start, which the call does not name.
+  let unknown = run.script === "restart" && !hasRestart(tables);
   for (const { name, conditional } of partsOf(run, tables)) {
     const key = `${home}\0${name}\0${conditional ? "possible" : "known"}`;
     if (seen.has(key)) continue;
@@ -217,6 +230,10 @@ function realFolder(
     if (root === undefined || !isMissingPackageEntry(error)) reportProbeFailure?.(error);
     return undefined;
   }
+}
+
+function hasRestart({ names }: Tables): boolean {
+  return names.includes("restart");
 }
 
 // A script may be named like a member every object inherits.
