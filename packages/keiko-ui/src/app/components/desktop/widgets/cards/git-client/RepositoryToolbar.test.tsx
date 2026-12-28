@@ -72,6 +72,13 @@ function baseProps(): Omit<
   };
 }
 
+it("uses the density-aware shared button size for sync", () => {
+  render(<RepositoryToolbar {...baseProps()} />);
+  const sync = screen.getByRole("button", { name: /^Run sync:/u });
+  expect(sync).toHaveAttribute("data-variant", "primary");
+  expect(sync).toHaveAttribute("data-size", "md");
+});
+
 describe("RepositoryToolbar — Connect to Chat", () => {
   it("renders no Connect to Chat button when the callback is not supplied", () => {
     render(<RepositoryToolbar {...baseProps()} />);
@@ -176,10 +183,6 @@ describe("RepositoryToolbar — Connect to Chat", () => {
   });
 });
 
-// U-35 (#4491): at a window width of about 530 px the Sync label overlapped the repository path and
-// the sync status crowded the repository block. Each cell is bounded by the toolbar, its text
-// columns may shrink, and the sync status wraps inside its own cell. jsdom has no layout, so the
-// pin is the inline style that produces it.
 describe("RepositoryToolbar — an unfinished Git operation", () => {
   it.each(["merge", "rebase", "cherry-pick", "revert"] as const)(
     "disables New branch and branch switching while a %s is in progress",
@@ -212,36 +215,24 @@ describe("RepositoryToolbar — an unfinished Git operation", () => {
   });
 });
 
+// U-35 (#4491): at a window width of about 530 px the Sync label overlapped the repository path and
+// the sync status crowded the repository block. Each cell is bounded by the toolbar, its text
+// columns may shrink, and the sync status wraps inside its own cell. jsdom has no layout:
+// GitClient.module.css.test.ts pins those rules, and here the elements that need them carry them.
 describe("RepositoryToolbar — narrow window layout (U-35)", () => {
-  it("uses the density-aware button size for sync", () => {
+  it("gives every toolbar cell the class that bounds it by the toolbar", () => {
     render(<RepositoryToolbar {...baseProps()} />);
-    const sync = screen.getByRole("button", { name: /^Run sync:/u });
-    expect(sync.style.height).toBe("var(--control-height)");
-    expect(sync.style.padding).toBe("0 var(--control-pad-x)");
-  });
-
-  it("bounds every toolbar cell by the toolbar and lets its text shrink", () => {
-    render(<RepositoryToolbar {...baseProps()} />);
-    const toolbar = screen.getByRole("banner");
-    const cells = Array.from(toolbar.children).filter(
-      (child): child is HTMLElement =>
-        child instanceof HTMLElement && child.style.maxWidth === "100%",
+    const cells = Array.from(screen.getByRole("banner").children).filter((child) =>
+      /cmpCell/u.test(child.className),
     );
     expect(cells.length).toBeGreaterThanOrEqual(3);
-    for (const cell of cells) {
-      expect(cell.style.minWidth).toMatch(/^min\(\d+px, 100%\)$/);
-      expect(cell.style.boxSizing).toBe("border-box");
-      // The branch menu opens inside its cell, so a cell must never clip.
-      expect(cell.style.overflow).toBe("");
-    }
+    for (const cell of cells) expect(cell.className).toMatch(/cmpCell(?![A-Z])/u);
   });
 
-  it("wraps the sync status inside its own cell and shortens it to the cell width", () => {
+  it("puts the sync status in the row that wraps inside its own cell", () => {
     render(<RepositoryToolbar {...baseProps()} />);
     const status = screen.getByRole("status");
-    expect(status.style.maxWidth).toBe("min(172px, 100%)");
-    const row = status.parentElement;
-    expect(row?.style.flexWrap).toBe("wrap");
-    expect(row?.style.maxWidth).toBe("100%");
+    expect(status.className).toMatch(/cmpSyncStatus/u);
+    expect(status.parentElement?.className).toMatch(/cmpSync(?![A-Z])/u);
   });
 });

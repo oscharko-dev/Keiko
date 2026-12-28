@@ -14,7 +14,8 @@ import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatGitError, type GitClientSeam } from "./git-client-seam";
-import { COMPACT_BTN, SUBTLE_TEXT_STYLE } from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import { SUBTLE_TEXT_STYLE } from "./git-client-styles";
 
 interface InitializeRepositoryActionProps {
   readonly client: Pick<GitClientSeam, "initializeRepository">;
@@ -120,9 +121,9 @@ export function InitializeRepositoryAction(props: InitializeRepositoryActionProp
   const actionRef = useFocusHandover(wasAnswered);
   return (
     <>
-      <button ref={actionRef} type="button" style={COMPACT_BTN} onClick={ask}>
+      <Button ref={actionRef} onClick={ask}>
         {t("gitClientWindow.initialize.action")}
-      </button>
+      </Button>
       {open ? (
         <ConfirmDialog
           title={t("gitClientWindow.initialize.title")}

@@ -1,22 +1,24 @@
 "use client";
 
-import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
 import type { GitRepositoryStatusResponse } from "@/lib/types";
 
 // Shared presentational primitives for the Git client staging + commit surface (Issue #1575,
 // Epic #1571). Carried forward in behaviour from the removed GovernedGitFlowCard (contract §2
 // "replace"): the status pill, the uppercase field label, the typed-code list, and the
 // mutation-outcome banner. Every primitive conveys state through text + icon, never colour alone
-// (WCAG 1.4.1), and styles compose existing globals.css tokens via inline styles (ADR-0051). The
-// "Git Window" redesign migrated the palette to the design-system tokens (--ok/--warn/--danger/
-// --info, --fg*, --inset, --line). See ADR-0098 for the git-client window conventions.
+// (WCAG 1.4.1); GitClient.module.css draws it on the design-system tokens (#4967). See
+// ADR-0098 for the git-client window conventions.
 
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Icons } from "../../../Icons";
 import { InlineMessage } from "../../shared/InlineMessage";
-import { STATUS_LABEL, violationLabel } from "./git-client-seam";
 import type { GitMutationOutcome } from "./git-client-seam";
-import { PREVIEW_STYLE, SECONDARY_BTN, SUBTLE_TEXT_STYLE } from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const InfoIcon = Icons.info;
@@ -33,23 +35,6 @@ export function hasRepositoryConflicts(status: GitRepositoryStatusResponse | nul
   );
 }
 
-function toneColor(tone: PillTone): string {
-  switch (tone) {
-    case "success":
-      return "var(--ok)";
-    case "warning":
-      return "var(--warn)";
-    case "danger":
-      return "var(--danger)";
-    case "info":
-      return "var(--info)";
-    case "accent":
-      return "var(--accent-text)";
-    case "neutral":
-      return "var(--fg-muted)";
-  }
-}
-
 export interface BranchReadFailure {
   readonly message: string;
   readonly timedOut: boolean;
@@ -61,10 +46,8 @@ export interface BranchReadFailure {
 export type GitReadName =
   "gitStatus" | "gitBranches" | "gitSummary" | "gitRemotes" | "gitHistory" | "gitDiff";
 
-function retryStyle(className: string | undefined, busy: boolean): CSSProperties | undefined {
-  const base = className === undefined ? SECONDARY_BTN : undefined;
-  return busy ? { ...base, opacity: 0.6, cursor: "default" } : base;
-}
+// What a busy Retry looks like on a surface that brings its own button; the shared Button has it.
+const BUSY_RETRY_STYLE = { opacity: 0.6, cursor: "default" } as const;
 
 /**
  * Retry of one failed read. It stays in place while the read runs, so the keyboard keeps its
@@ -79,7 +62,7 @@ export function GitReadRetry({
   readonly read: GitReadName;
   readonly busy: boolean;
   readonly onRetry: () => void;
-  /** A surface with its own button style passes it; the busy look then comes from that style. */
+  /** Files and the Editor pass their own button style; the Git window uses the shared Button. */
   readonly className?: string | undefined;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
@@ -100,24 +83,26 @@ export function GitRetryButton({
   busy,
   onRetry,
   className,
-  style,
 }: {
   readonly label: string;
   readonly name?: string | undefined;
   readonly busy: boolean;
   readonly onRetry: () => void;
   readonly className?: string | undefined;
-  readonly style?: CSSProperties | undefined;
 }): ReactNode {
+  const retry = {
+    "aria-label": name,
+    "aria-disabled": busy || undefined,
+    "aria-busy": busy || undefined,
+    onClick: busy ? undefined : onRetry,
+  };
+  if (className === undefined) return <Button {...retry}>{label}</Button>;
   return (
     <button
       type="button"
       className={className}
-      style={{ ...retryStyle(className, busy), ...style }}
-      aria-label={name}
-      aria-disabled={busy || undefined}
-      aria-busy={busy || undefined}
-      onClick={busy ? undefined : onRetry}
+      style={busy ? BUSY_RETRY_STYLE : undefined}
+      {...retry}
     >
       {label}
     </button>
@@ -178,28 +163,9 @@ export function StatusPill({
   readonly children: ReactNode;
   readonly tone?: PillTone;
 }): ReactNode {
-  const color = toneColor(tone);
   return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        width: "fit-content",
-        padding: "3px 10px",
-        borderRadius: 999,
-        border: `1px solid color-mix(in oklch, ${color} 42%, transparent)`,
-        background:
-          tone === "neutral" ? "var(--inset)" : `color-mix(in oklch, ${color} 12%, transparent)`,
-        color,
-        font: "600 11px var(--font-ui)",
-        whiteSpace: "nowrap",
-      }}
-    >
-      <span
-        aria-hidden="true"
-        style={{ width: 6, height: 6, borderRadius: "50%", background: "currentColor" }}
-      />
+    <span className={styles.cmpPill} data-tone={tone}>
+      <span aria-hidden="true" className={styles.cmpPillDot} />
       {children}
     </span>
   );
@@ -219,20 +185,10 @@ export function CodeList({
   if (items.length === 0) return null;
   return (
     <div data-testid={testid}>
-      <p
-        style={{
-          margin: "0 0 6px",
-          font: "600 11px var(--font-ui)",
-          color: "var(--fg-faint)",
-          textTransform: "uppercase",
-          letterSpacing: "0.03em",
-        }}
-      >
-        {label}
-      </p>
-      <ul style={{ margin: 0, paddingLeft: 18, font: "400 12px var(--font-ui)" }}>
+      <p className={styles.cmpFieldLabel}>{label}</p>
+      <ul className={styles.cmpCodes}>
         {items.map((item) => (
-          <li key={item.key} style={{ color: "var(--fg)", lineHeight: 1.5 }}>
+          <li key={item.key}>
             <InfoIcon size={11} /> {item.text}
           </li>
         ))}
@@ -248,33 +204,21 @@ function outcomeTone(status: GitMutationOutcome["status"]): PillTone {
   return "neutral";
 }
 
-export function outcomeRingColor(tone: PillTone): string {
-  let color: string;
-  switch (tone) {
-    case "success":
-      color = "color-mix(in oklch, var(--ok) 42%, var(--line))";
-      break;
-    case "warning":
-      color = "color-mix(in oklch, var(--warn) 42%, var(--line))";
-      break;
-    case "danger":
-      color = "color-mix(in oklch, var(--danger) 42%, var(--line))";
-      break;
-    default:
-      color = "var(--line)";
-  }
-  return color;
-}
-
 // The local index and branch actions a concurrent Git operation on the same repository can refuse.
 // A delivery or merge `conflict` is a different cause with its own recovery, so it never reads busy.
-const LOCAL_REPOSITORY_ACTIONS: ReadonlySet<string> = new Set([
+const LOCAL_REPOSITORY_ACTIONS = [
   "stage",
   "unstage",
   "commit",
   "branch-create",
   "branch-switch",
-]);
+] as const;
+
+function localRepositoryAction(
+  kind: GitMutationOutcome["actionKind"],
+): (typeof LOCAL_REPOSITORY_ACTIONS)[number] | undefined {
+  return LOCAL_REPOSITORY_ACTIONS.find((action) => action === kind);
+}
 
 // #4444: the existing closed failure code identifies the recovery; never infer it from stderr. A
 // local `conflict` is another Git operation on this repository (a held lock, a moved head or index),
@@ -285,8 +229,32 @@ function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | null
   if (outcome.status !== "recovery-required" && outcome.status !== "failed") return null;
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
     return "signing";
-  const local = LOCAL_REPOSITORY_ACTIONS.has(outcome.actionKind);
+  const local = localRepositoryAction(outcome.actionKind) !== undefined;
   return local && outcome.executionErrorCode === "conflict" ? "busy" : null;
+}
+
+/** Every typed reason, finding, approver and violation behind an outcome, each as one line. */
+function outcomeCodes(
+  outcome: GitMutationOutcome,
+  recovery: ReturnType<typeof failureRecovery>,
+  t: OptionalWidgetTranslate,
+): readonly string[] {
+  const { blockReason, executionErrorCode } = outcome;
+  return [
+    ...(blockReason !== undefined && recovery !== "busy"
+      ? [t("gitClientWindow.outcome.code.reason", { code: blockReason })]
+      : []),
+    ...(outcome.preflightFindingCodes ?? []).map((code) =>
+      t("gitClientWindow.outcome.code.preflight", { code }),
+    ),
+    ...(outcome.requiredApprovers ?? []).map((code) =>
+      t("gitClientWindow.outcome.code.approver", { code }),
+    ),
+    ...(executionErrorCode !== undefined && recovery !== "signing"
+      ? [t("gitClientWindow.outcome.code.error", { code: executionErrorCode })]
+      : []),
+    ...(outcome.messageViolations ?? []).map((code) => t(`commitComposer.violation.${code}`)),
+  ];
 }
 
 // Renders the result of a stage / unstage / commit mutation (or a transport error). Shows the
@@ -303,70 +271,50 @@ export function MutationOutcome({
   const tUi = useOptionalWidgetTranslate();
   if (error !== null) {
     return (
-      <div
-        data-testid={testid}
-        role="alert"
-        style={{
-          ...PREVIEW_STYLE,
-          boxShadow: "inset 0 0 0 1px color-mix(in oklch, var(--danger) 48%, var(--line))",
-          background: "color-mix(in oklch, var(--danger) 10%, var(--inset))",
-        }}
-      >
+      <div data-testid={testid} role="alert" className={styles.cmpCard} data-tone="danger">
         <StatusPill tone="danger">
           <InfoIcon size={11} /> {tUi("gitClientWindow.ui.error")}
         </StatusPill>
-        <p style={{ ...SUBTLE_TEXT_STYLE, color: "var(--fg)" }}>{error}</p>
+        <p className={`${styles.cmpText} ${styles.cmpTextStrong}`}>{error}</p>
       </div>
     );
   }
   if (outcome === null) return null;
   const tone = outcomeTone(outcome.status);
   const recovery = failureRecovery(outcome);
-  const signingFailure = recovery === "signing";
-  const codes: readonly string[] = [
-    ...(outcome.blockReason !== undefined && recovery !== "busy"
-      ? [`reason: ${outcome.blockReason}`]
-      : []),
-    ...(outcome.preflightFindingCodes ?? []).map((c) => `preflight: ${c}`),
-    ...(outcome.requiredApprovers ?? []).map((a) => `approver: ${a}`),
-    ...(outcome.executionErrorCode !== undefined && !signingFailure
-      ? [`error: ${outcome.executionErrorCode}`]
-      : []),
-    ...(outcome.messageViolations ?? []).map((v) => violationLabel(v)),
-  ];
-  const ringColor = outcomeRingColor(tone);
+  const codes = outcomeCodes(outcome, recovery, tUi);
+  const status = tUi(`gitClientWindow.outcome.status.${outcome.status}`);
+  const action = localRepositoryAction(outcome.actionKind);
   return (
     // The banner is block-level structure (a pill, a headline, a code list), which <output> —
     // phrasing content — may not contain, so the container stays a plain <div>; a bare <div>
     // carries no role, so S6819 has nothing to rewrite. The live region is the concise headline
     // instead of the whole subtree: that <output> owns role="status" natively, and a danger
     // outcome still overrides the role to "alert" so it keeps its assertive announcement.
-    // PREVIEW_STYLE declares display:flex, so the headline stays a blockified flex item.
-    <div
-      data-testid={testid}
-      style={{ ...PREVIEW_STYLE, boxShadow: `inset 0 0 0 1px ${ringColor}` }}
-    >
+    // cmpCard declares display:flex, so the headline stays a blockified flex item.
+    <div data-testid={testid} className={styles.cmpCard} data-outcome={tone}>
       <StatusPill tone={tone}>
-        <CheckIcon size={11} /> {STATUS_LABEL[outcome.status]}
+        <CheckIcon size={11} /> {status}
       </StatusPill>
       <output
         data-testid={`${testid}-headline`}
         role={tone === "danger" ? "alert" : undefined}
-        style={{ margin: 0, font: "600 13px var(--font-ui)", color: "var(--fg)" }}
+        className={styles.cmpOutcomeHeadline}
       >
-        {outcome.actionKind}: {STATUS_LABEL[outcome.status]}
-        {signingFailure ? ` ${tUi("gitClientWindow.ui.commitSigningRecovery")}` : null}
+        {action === undefined
+          ? outcome.actionKind
+          : tUi(`gitClientWindow.outcome.action.${action}`)}
+        : {status}
+        {recovery === "signing" ? ` ${tUi("gitClientWindow.ui.commitSigningRecovery")}` : null}
         {recovery === "busy" ? ` ${tUi("gitClientWindow.ui.repositoryBusy")}` : null}
         {outcome.executionNote === "recorded-despite-late-error"
           ? ` ${tUi("gitClientWindow.ui.commitLateError")}`
           : null}
       </output>
       {codes.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: 18, font: "400 11px var(--font-ui)" }}>
+        <ul className={styles.cmpCodes}>
           {codes.map((code) => (
-            <li key={code} style={{ color: "var(--fg-muted)", lineHeight: 1.5 }}>
-              {code}
-            </li>
+            <li key={code}>{code}</li>
           ))}
         </ul>
       ) : null}

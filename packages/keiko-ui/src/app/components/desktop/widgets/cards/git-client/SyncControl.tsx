@@ -9,8 +9,9 @@ import {
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { GitRepositorySummary, GitRepositorySummaryRemote } from "@/lib/types";
 import { Icons } from "../../../Icons";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 import { GitReadRetry } from "./git-client-ui";
-import { PRIMARY_BTN, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
 import type { SyncOutcomeView } from "./sync-outcome";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -142,25 +143,6 @@ function divergedView(
   };
 }
 
-function missingTrackingView(
-  ref: string,
-  branch: string,
-  remoteAlias: string,
-  remoteBranchName: string,
-  t: OptionalWidgetTranslate,
-): GitSyncView {
-  return {
-    action: "push",
-    label: t("gitClientWindow.sync.push"),
-    description: t("gitClientWindow.sync.upstreamGone", { ref }),
-    disabled: false,
-    remoteAlias,
-    remoteBranchName,
-    sourceBranchName: branch,
-    setUpstreamTracking: false,
-  };
-}
-
 function trackedSyncView(
   summary: GitRepositorySummary,
   upstream: NonNullable<GitRepositorySummary["upstream"]>,
@@ -170,8 +152,6 @@ function trackedSyncView(
 ): GitSyncView {
   const remoteAlias = upstream.remote ?? remote.name;
   const remoteBranchName = upstream.branch ?? branch;
-  if (upstream.gone === true)
-    return missingTrackingView(upstream.ref, branch, remoteAlias, remoteBranchName, t);
   if (summary.ahead > 0 && summary.behind > 0) return divergedView(summary, remoteAlias, t);
   if (summary.behind > 0) {
     return {
@@ -242,39 +222,25 @@ export function SyncControl({
   const failed = error !== null || outcome?.failed === true;
   const message = error ?? outcome?.message ?? view.description;
   return (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: "6px 9px",
-        minWidth: 0,
-        maxWidth: "100%",
-      }}
-    >
-      <button
-        type="button"
+    <div className={styles.cmpSync}>
+      <Button
         disabled={disabled}
-        style={{
-          ...PRIMARY_BTN,
-          minWidth: 88,
-          ...disabledStyle(disabled),
-        }}
+        variant="primary"
         aria-label={t("gitClientWindow.sync.run", {
           state: busy ? t("gitClientWindow.sync.syncing") : view.label,
         })}
         aria-describedby={descriptionId}
         onClick={onRun}
       >
-        <ResetIcon size={12} /> {busy ? "Syncing" : view.label}
-      </button>
+        <ResetIcon size={12} /> {busy ? t("gitClientWindow.sync.syncingButton") : view.label}
+      </Button>
       {/* GEN-UI-A11Y-017: role=status derives no accessible name from its own text, and a
           static aria-label duplicating the announced content is the fragile pattern the finding
           flags. Instead the accessible name is composed from REAL rendered content — an sr-only
-          "Sync:" context label plus this region's own live text — so name and announcement can
+          sync context label plus this region's own live text — so name and announcement can
           never diverge. */}
       <span id={syncLabelId} className="rv-sr-only">
-        Sync:
+        {`${t("gitClientWindow.toolbar.sync")}:`}
       </span>
       <span
         id={descriptionId}
@@ -282,15 +248,8 @@ export function SyncControl({
         aria-live="polite"
         aria-atomic="true"
         aria-labelledby={`${syncLabelId} ${descriptionId}`}
-        style={{
-          display: "block",
-          minWidth: 0,
-          // The reason a sync is not offered is read whole, on as many lines as it needs.
-          maxWidth: "min(172px, 100%)",
-          overflowWrap: "anywhere",
-          font: "500 11.5px var(--font-ui)",
-          color: failed ? "var(--danger)" : "var(--fg-muted)",
-        }}
+        // The reason a sync is not offered is read whole, on as many lines as it needs.
+        className={styles.cmpSyncStatus}
         title={message}
       >
         {message}
@@ -300,7 +259,7 @@ export function SyncControl({
         <GitReadRetry read="gitSummary" busy={summaryBusy} onRetry={onRetrySummary} />
       ) : null}
       {view.diverged === true ? (
-        <span style={{ ...SUBTLE_TEXT_STYLE, maxWidth: 320 }}>
+        <span className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
           {t("gitClientWindow.sync.mergeHint")}
         </span>
       ) : null}

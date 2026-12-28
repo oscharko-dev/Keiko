@@ -21,11 +21,10 @@ describe("ConfirmDialog actions", () => {
 
       const cancel = screen.getByRole("button", { name: "Cancel" });
       const confirmButton = screen.getByRole("button", { name: "Confirm" });
-      expect(confirmButton.style.height).toBe(cancel.style.height);
-      expect(confirmButton.style.padding).toBe(cancel.style.padding);
-      expect(confirmButton.style.borderStyle).toBe("solid");
-      expect(confirmButton.style.borderWidth).toBe(cancel.style.borderWidth);
-      if (tone === "primary") expect(confirmButton.style.borderColor).toBe("transparent");
+      expect(cancel).toHaveAttribute("data-variant", "default");
+      expect(confirmButton).toHaveAttribute("data-variant", tone);
+      expect(cancel).toHaveAttribute("data-size", "md");
+      expect(confirmButton).toHaveAttribute("data-size", "md");
     },
   );
 });

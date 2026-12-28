@@ -2,16 +2,12 @@
 
 // Git client dependency seam (Issue #1574, Epic #1571). Carries forward verbatim the reusable
 // internals of the removed GovernedGitFlowCard form surface (contract §2 "replace"): the injectable
-// client interface, the default BFF wiring, the typed-code label maps, the error formatter, and the
+// client interface, the default BFF wiring, the error formatter, and the
 // mutation-state hook with its seqRef stale-guard. The shell (#1574) consumes only the read methods;
 // the carry-forward mutation refs (branchCreate/branchSwitch/stage/unstage/commit*/push*) are the
 // documented reuse home for #1575 (changes/diff/commit) and #1576/#1577 (branch/history/sync/PR/merge).
 
 import { useCallback, useRef, useState } from "react";
-import type {
-  GitCommitMessageViolationCode,
-  GitCommitQualityWarningCode,
-} from "@oscharko-dev/keiko-contracts";
 import {
   ApiError,
   cloneRepository as fetchCloneRepository,
@@ -175,42 +171,6 @@ export const DEFAULT_GIT_CLIENT: GitClientSeam = {
   mergeApprove: fetchGitDeliveryMergeApprove,
   mergeExecute: fetchGitDeliveryMergeExecute,
 };
-
-// ─── Label maps (typed codes → human text; never colour-alone) ──────────────────────────────────
-
-const WARNING_LABEL: Readonly<Record<GitCommitQualityWarningCode, string>> = {
-  "mixed-scope": "Mixed scope — changes span several areas",
-  "wip-marker": "Work-in-progress marker in the subject",
-  "large-change": "Large change — many files staged",
-  "empty-body": "No commit body",
-  "non-conventional-subject": "Subject is not a conventional-commit type",
-};
-
-const VIOLATION_LABEL: Readonly<Record<GitCommitMessageViolationCode, string>> = {
-  "empty-subject": "The subject line is empty",
-  "missing-conventional-prefix": "Missing a conventional-commit type prefix",
-  "disallowed-type": "The commit type is not allowed",
-  "subject-too-long": "The subject line is too long",
-  "missing-issue-key": "Missing the required issue key",
-  "missing-signoff": "Missing the Signed-off-by trailer",
-  "message-too-large": "The commit message is too large (more than 64 KiB)",
-};
-
-export const STATUS_LABEL: Readonly<Record<GitDeliveryMutationResponse["status"], string>> = {
-  succeeded: "Succeeded",
-  blocked: "Blocked",
-  "approval-required": "Approval required",
-  failed: "Failed",
-  "recovery-required": "Recovery required",
-};
-
-export function warningLabel(code: GitCommitQualityWarningCode): string {
-  return WARNING_LABEL[code];
-}
-
-export function violationLabel(code: GitCommitMessageViolationCode): string {
-  return VIOLATION_LABEL[code];
-}
 
 export function formatGitError(err: unknown): string {
   if (err instanceof ApiError) return codedMessage(err.message, err.code);

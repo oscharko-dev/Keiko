@@ -15,22 +15,8 @@ import {
 import type { ProjectWithAvailability } from "@/lib/types";
 import { unreadableLocation } from "../../../windows/listedRegistration";
 import { Icons } from "../../../Icons";
-import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
-import {
-  AGENT_HINT_STYLE,
-  CONNECT_COLUMN_STYLE,
-  CONNECT_MEDALLION_STYLE,
-  CONNECT_SUBTITLE_STYLE,
-  CONNECT_TITLE_STYLE,
-  CONNECT_WRAP_STYLE,
-  MONO_PATH_STYLE,
-  PRIMARY_BTN,
-  RECENT_LABEL_STYLE,
-  RECENT_MEDALLION_STYLE,
-  recentRowStyle,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 import { GitRetryButton } from "./git-client-ui";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -78,24 +64,14 @@ export function RepositoryErrorNotice({
 }: RepositoryErrorNoticeProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
-      <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, margin: 0 }}>
+    <div className={styles.cmpStack}>
+      <p role="alert" className={`${styles.cmpText} ${styles.cmpTextStrong}`}>
         {error}
       </p>
       <GitRetryButton label={t("gitDelivery.action.retry")} busy={busy} onRetry={onRetry} />
     </div>
   );
 }
-
-const UNAVAILABLE_BADGE_STYLE = {
-  flex: "none",
-  fontSize: 11,
-  fontWeight: 600,
-  color: "var(--fg-muted)",
-  border: "1px solid var(--line-soft)",
-  borderRadius: 999,
-  padding: "1px 8px",
-} as const;
 
 /**
  * A repository whose location Keiko cannot read right now. It cannot be opened, so it reads as
@@ -110,22 +86,20 @@ function UnavailableRepositoryRow({ repo }: { readonly repo: ProjectWithAvailabi
       type="button"
       aria-disabled="true"
       aria-describedby={noteId}
-      style={{ ...recentRowStyle(false), cursor: "default" }}
+      className={styles.cmpRepository}
       title={repo.path}
     >
-      <span aria-hidden="true" style={{ ...RECENT_MEDALLION_STYLE, opacity: 0.6 }}>
+      <span aria-hidden="true" className={styles.cmpRepositoryIcon}>
         <FolderIcon size={16} />
       </span>
-      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
-        <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--fg-muted)" }}>
-          {repo.name}
-        </span>
-        <span style={MONO_PATH_STYLE}>{repo.path}</span>
-        <span id={noteId} style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12 }}>
+      <span className={styles.cmpRepositoryText}>
+        <span className={styles.cmpRepositoryName}>{repo.name}</span>
+        <span className={styles.cmpRepositoryPath}>{repo.path}</span>
+        <span id={noteId} className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
           {t("gitClientWindow.ui.repositoryUnreadableNote")}
         </span>
       </span>
-      <span style={UNAVAILABLE_BADGE_STYLE}>{t("gitClientWindow.ui.repositoryUnavailable")}</span>
+      <span className={styles.cmpUnavailable}>{t("gitClientWindow.ui.repositoryUnavailable")}</span>
     </button>
   );
 }
@@ -140,39 +114,28 @@ function AvailableRepositoryRow({
   return (
     <button
       type="button"
-      style={recentRowStyle(false)}
+      className={styles.cmpRepository}
       title={repo.path}
       onClick={() => onSelect(repo.path)}
     >
-      <span aria-hidden="true" style={RECENT_MEDALLION_STYLE}>
+      <span aria-hidden="true" className={styles.cmpRepositoryIcon}>
         <FolderIcon size={16} />
       </span>
-      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
-        <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--fg)" }}>{repo.name}</span>
-        <span style={MONO_PATH_STYLE}>{repo.path}</span>
+      <span className={styles.cmpRepositoryText}>
+        <span className={styles.cmpRepositoryName}>{repo.name}</span>
+        <span className={styles.cmpRepositoryPath}>{repo.path}</span>
       </span>
-      <span aria-hidden="true" style={{ color: "var(--fg-faint)" }}>
-        <ChevronRIcon size={15} />
-      </span>
+      <ChevronRIcon size={15} />
     </button>
   );
 }
-
-const REPOSITORY_LIST_STYLE = {
-  listStyle: "none",
-  margin: 0,
-  padding: 0,
-  display: "flex",
-  flexDirection: "column",
-  gap: 8,
-} as const;
 
 function RepositoryList({
   repositories,
   onSelect,
 }: Pick<RecentRepositoriesProps, "repositories" | "onSelect">): ReactNode {
   return (
-    <ul style={REPOSITORY_LIST_STYLE}>
+    <ul className={`${styles.cmpList} ${styles.cmpRepositories}`}>
       {repositories.map((repo) => (
         <li key={repo.path}>
           {unreadableLocation(repo) ? (
@@ -198,7 +161,7 @@ function RecentRepositories({
     // #4103: a refused or failed repository leaves the loaded list usable, so it stays below the
     // notice and the person can choose another repository; a failed list load leaves no list.
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className={styles.cmpStackWide}>
         <RepositoryErrorNotice error={error} busy={loading} onRetry={onRetry} />
         {repositories.length > 0 ? (
           <RepositoryList repositories={repositories} onSelect={onSelect} />
@@ -207,16 +170,10 @@ function RecentRepositories({
     );
   }
   if (loading && repositories.length === 0) {
-    return (
-      <output style={{ ...NATIVE_BLOCK_STYLE, ...SUBTLE_TEXT_STYLE, fontSize: 12 }}>
-        {t("gitClientWindow.ui.loadingRepos")}
-      </output>
-    );
+    return <output className={styles.cmpText}>{t("gitClientWindow.ui.loadingRepos")}</output>;
   }
   if (repositories.length === 0) {
-    return (
-      <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12 }}>{t("gitClientWindow.ui.noReposYet")}</p>
-    );
+    return <p className={styles.cmpText}>{t("gitClientWindow.ui.noReposYet")}</p>;
   }
   return <RepositoryList repositories={repositories} onSelect={onSelect} />;
 }
@@ -233,25 +190,25 @@ export function ConnectPanel({
   const tUi = useTranslate();
   const t = useTranslate();
   return (
-    <div style={CONNECT_WRAP_STYLE}>
-      <div style={CONNECT_COLUMN_STYLE}>
-        <div aria-hidden="true" style={CONNECT_MEDALLION_STYLE}>
+    <div className={styles.cmpConnect}>
+      <div className={styles.cmpConnectColumn}>
+        <div aria-hidden="true" className={styles.cmpMedallion}>
           <BranchIcon size={28} />
         </div>
-        <h2 style={CONNECT_TITLE_STYLE}>{t("gitClientWindow.ui.noRepoConnected")}</h2>
-        <p style={CONNECT_SUBTITLE_STYLE}>{t("gitClientWindow.ui.connectHint")}</p>
+        <h2 className={styles.cmpConnectTitle}>{t("gitClientWindow.ui.noRepoConnected")}</h2>
+        <p className={styles.cmpConnectHint}>{t("gitClientWindow.ui.connectHint")}</p>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 22 }}>
-          <button type="button" style={PRIMARY_BTN} onClick={onConnect}>
+        <div className={styles.cmpConnectActions}>
+          <Button variant="primary" onClick={onConnect}>
             <FolderIcon size={16} /> {t("gitClientWindow.ui.connectRepo")}
-          </button>
-          <button type="button" style={SECONDARY_BTN} onClick={onClone}>
+          </Button>
+          <Button onClick={onClone}>
             <LinkIcon size={15} /> {t("gitClientWindow.ui.cloneFromUrl")}
-          </button>
+          </Button>
         </div>
 
-        <div style={{ width: "100%", marginTop: 34, textAlign: "left" }}>
-          <div style={RECENT_LABEL_STYLE}>{tUi("gitClientWindow.ui.recent")}</div>
+        <div className={styles.cmpRecent}>
+          <div className={styles.cmpFieldLabel}>{tUi("gitClientWindow.ui.recent")}</div>
           <RecentRepositories
             repositories={repositories}
             loading={loading}
@@ -261,16 +218,9 @@ export function ConnectPanel({
           />
         </div>
 
-        <div style={AGENT_HINT_STYLE}>
-          <span
-            aria-hidden="true"
-            style={{ display: "inline-flex", color: "var(--accent-text)", marginTop: 1 }}
-          >
-            <SparkIcon size={14} />
-          </span>
-          <span style={{ fontSize: 12, color: "var(--fg-muted)", lineHeight: 1.55 }}>
-            {t("gitClientWindow.connect.stagedDraftHint")}
-          </span>
+        <div className={styles.cmpAgentHint}>
+          <SparkIcon size={14} />
+          <span>{t("gitClientWindow.connect.stagedDraftHint")}</span>
         </div>
       </div>
     </div>

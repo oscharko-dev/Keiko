@@ -638,9 +638,15 @@ the extension grants no new authority and requires no schema-version bump.
 ## Presentation convention
 
 The git-client surfaces that consume these routes compose existing `globals.css` design-system
-tokens through inline styles and introduce no `globals.css` changes. They therefore respect the
+tokens and introduce no `globals.css` changes. What stands inside the window is styled by one CSS
+Module, `GitClient.module.css`, because container queries and hover states cannot be inline styles.
+The shell, whose two columns become rows in a narrow window, keeps its inline styles in
+`git-client-styles.ts`; the dialogs keep inline styles of their own and share a few from that file.
+Every action button of the window and its dialogs is the shared `Button`; the pull request and merge
+views keep their own buttons, and tabs, rows, menu options and the diff scope switch are native
+controls (#4967). The surfaces respect the
 [ADR-0051](ADR-0051-design-system-visual-regression-and-acceptance-gate.md) visual-regression and
-acceptance gate by construction: no new token, theme override, or stylesheet rule is added, so the
+acceptance gate by construction: no new token, theme override, or global rule is added, so the
 `#1300` `globals.css.test.ts` proof remains untouched.
 
 ## Related

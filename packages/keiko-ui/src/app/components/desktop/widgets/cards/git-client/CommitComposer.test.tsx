@@ -18,6 +18,7 @@ import {
 } from "./CommitComposer";
 import type { ReactNode } from "react";
 import { formatCommitDraftRevision } from "./commitDraftRevision";
+import styles from "./GitClient.module.css";
 
 type CommitComposerFixtureProps = Omit<
   Parameters<typeof RepositoryCommitComposer>[0],
@@ -99,11 +100,9 @@ describe("CommitComposer — commit gate", () => {
     renderComposer();
 
     const button = screen.getByRole("button", { name: /^Commit/ });
-    expect(button.style.height).toBe("auto");
-    expect(button.style.minHeight).toBe("var(--control-height)");
-    expect(button.style.whiteSpace).toBe("normal");
-    expect(button.style.borderStyle).toBe("solid");
-    expect(button.style.borderColor).toBe("transparent");
+    expect(button).toHaveAttribute("data-variant", "primary");
+    expect(button).toHaveAttribute("data-size", "md");
+    expect(button).toHaveClass(styles.cmpWide);
   });
 
   it("disables Commit until a summary is entered", async () => {

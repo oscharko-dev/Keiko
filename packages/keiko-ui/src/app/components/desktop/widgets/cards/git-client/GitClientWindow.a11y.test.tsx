@@ -25,7 +25,7 @@ import type {
   ProjectWithAvailability,
 } from "@/lib/types";
 import type { GitClientSeam } from "./git-client-seam";
-import { SIDEBAR_STYLE, TOOLBAR_STYLE, WORKSPACE_STYLE } from "./git-client-styles";
+import { SIDEBAR_STYLE, WORKSPACE_STYLE } from "./git-client-styles";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
 import { GitClientWindow } from "./GitClientWindow";
 
@@ -632,19 +632,18 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(box!.getAttribute("data-focus-visible")).toBeNull();
       fireEvent.focus(checkbox);
       expect(box!.getAttribute("data-focus-visible")).toBe("true");
-      // The ring is rendered on the visible box, not the invisible input.
-      expect(box!.style.boxShadow).toContain("var(--focus-ring)");
+      // The ring is rendered on the visible box, not the invisible input; GitClient.module.css.test.ts
+      // pins the focus token of the rule this class and attribute select.
+      expect(box!.className).toMatch(/cmpStageBox/u);
 
       fireEvent.blur(checkbox);
       expect(box!.getAttribute("data-focus-visible")).toBeNull();
     });
 
     it("narrow layout lets the toolbar wrap and keeps a diff-pane floor (GEN-UI-LAYOUT-003)", async () => {
-      // jsdom has no layout, so assert the style contract that keeps controls reachable and the
-      // diff pane usable when the window is narrowed: controls wrap instead of forcing horizontal
-      // scrolling, and the sidebar cannot squeeze the diff pane to zero.
-      expect(TOOLBAR_STYLE.flexWrap).toBe("wrap");
-      expect(TOOLBAR_STYLE.overflowX).not.toBe("auto");
+      // jsdom has no layout, so assert the style contract that keeps the diff pane usable when the
+      // window is narrowed: the sidebar cannot squeeze it to zero. GitClient.module.css.test.ts pins
+      // the toolbar, whose controls take more rows instead of forcing horizontal scrolling.
       expect(String(SIDEBAR_STYLE.width)).toMatch(/min\(/);
       expect(WORKSPACE_STYLE.height).toBe("100%");
       expect(WORKSPACE_STYLE.overflow).toBe("hidden");

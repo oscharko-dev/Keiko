@@ -13,17 +13,8 @@ import {
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { GitHistoryEntry, GitHistoryResponse } from "@/lib/types";
 import { Icons } from "../../../Icons";
-import { NATIVE_LIST_KEEP_PADDING_STYLE } from "../../../native-element-styles";
-import {
-  avatarStyle,
-  commitRowStyle,
-  EMPTY_STATE_STYLE,
-  HEAD_PILL_STYLE,
-  HISTORY_LIST_STYLE,
-  LOADING_STATE_STYLE,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ActivityIcon = Icons.activity;
@@ -64,7 +55,6 @@ function loadMoreLabel(
 }
 
 const InfoIcon = Icons.info;
-const BUSY_BTN = { opacity: 0.6, cursor: "default" } as const;
 
 /** A history answer that says the read itself failed, so it can be asked for again. */
 export function isFailedHistory(history: GitHistoryResponse | null): boolean {
@@ -80,7 +70,7 @@ function historyPageNotice(
   if (error === null) return null;
   if (error === "timeout") return <output>{t("chat.git.reason.timedOut")}</output>;
   return (
-    <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, color: "var(--danger)", margin: 0 }}>
+    <p role="alert" className={`${styles.cmpText} ${styles.cmpTextDanger}`}>
       {t("gitClientWindow.history.loadMoreFailed")}
     </p>
   );
@@ -107,7 +97,7 @@ function historyReadFailure(read: HistoryRead, t: OptionalWidgetTranslate): Reac
   const problem = historyReadProblem(read, t);
   if (problem === null) return null;
   return (
-    <div style={{ padding: 14 }}>
+    <div className={styles.cmpState}>
       <GitReadNotice read="gitHistory" {...problem} busy={read.loading} onRetry={read.onRetry} />
     </div>
   );
@@ -115,9 +105,9 @@ function historyReadFailure(read: HistoryRead, t: OptionalWidgetTranslate): Reac
 
 function emptyHistory(text: string): ReactNode {
   return (
-    <div style={EMPTY_STATE_STYLE} role="status" aria-live="polite">
+    <div className={styles.cmpEmpty} role="status" aria-live="polite">
       <ActivityIcon size={20} />
-      <p style={SUBTLE_TEXT_STYLE}>{text}</p>
+      <p className={styles.cmpText}>{text}</p>
     </div>
   );
 }
@@ -129,7 +119,7 @@ function historyPlaceholder(read: HistoryRead, t: OptionalWidgetTranslate): Reac
   if (failure !== null) return failure;
   if (history === null) {
     return loading ? (
-      <output className="rv-empty" style={LOADING_STATE_STYLE}>
+      <output className={`${styles.cmpText} ${styles.cmpEmpty}`}>
         {t("gitClientWindow.ui.loadingHistory")}
       </output>
     ) : (
@@ -190,68 +180,44 @@ export function HistoryPane({
           whole history — the same truncation the Changes and Diff panes already label. */}
       {history.truncated ? (
         <output
-          className="rv-truncated"
-          style={{ ...SUBTLE_TEXT_STYLE, display: "block", padding: "8px 14px 0", fontSize: 12 }}
+          className={`rv-truncated ${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpHistoryNote}`}
         >
           {t("gitClientWindow.history.truncated", { count: entries.length })}
         </output>
       ) : null}
       <ul
         aria-label={t("gitClientWindow.ui.commitHistory")}
-        style={{ ...NATIVE_LIST_KEEP_PADDING_STYLE, ...HISTORY_LIST_STYLE }}
+        className={`${styles.cmpList} ${styles.cmpHistory}`}
       >
         {entries.map((entry, index) => {
           const selected = entry.sha === selectedSha;
           const head = isHeadCommit(entry);
           return (
-            <li key={entry.sha} style={{ display: "contents" }}>
+            <li key={entry.sha}>
               <button
                 ref={(node) => {
                   refs.current[index] = node;
                 }}
                 type="button"
                 aria-current={selected ? "true" : undefined}
-                style={commitRowStyle(selected)}
+                className={styles.cmpCommitRow}
                 onClick={() => onSelect(entry)}
                 onKeyDown={(event) => onKeyDown(event, index)}
               >
-                <span aria-hidden="true" style={{ ...avatarStyle(28), fontSize: 10.5 }}>
+                <span aria-hidden="true" className={styles.cmpAvatar}>
                   {authorInitials(entry.author)}
                 </span>
-                <span
-                  style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0, flex: 1 }}
-                >
-                  <span
-                    title={entry.subject}
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 500,
-                      color: "var(--fg)",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      lineHeight: 1.3,
-                    }}
-                  >
+                <span className={styles.cmpCommitText}>
+                  <span className={styles.cmpCommitSubject} title={entry.subject}>
                     {entry.subject}
                   </span>
-                  <span
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 7,
-                      fontSize: 11,
-                      color: "var(--fg-faint)",
-                    }}
-                  >
-                    <span className="mono" style={{ color: "var(--fg-muted)" }}>
-                      {entry.shortSha}
-                    </span>
+                  <span className={styles.cmpMeta}>
+                    <span className="mono">{entry.shortSha}</span>
                     <span aria-hidden="true">·</span>
                     <span>{entry.author}</span>
                     <span aria-hidden="true">·</span>
                     <span>{formatMediumDateTime(entry.date, locale)}</span>
-                    {head ? <span style={HEAD_PILL_STYLE}>HEAD</span> : null}
+                    {head ? <span className={styles.cmpHead}>HEAD</span> : null}
                   </span>
                 </span>
               </button>
@@ -259,34 +225,24 @@ export function HistoryPane({
           );
         })}
       </ul>
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 8,
-          padding: "10px 14px 14px",
-        }}
-      >
+      <div className={styles.cmpHistoryEnd}>
         {history.truncated && !limitReached ? (
           <>
             {historyPageNotice(loadMoreError, t)}
-            <button
-              type="button"
-              style={{ ...SECONDARY_BTN, minWidth: 150, ...(loadingMore ? BUSY_BTN : {}) }}
+            <Button
               aria-disabled={loadingMore || undefined}
               aria-busy={loadingMore || undefined}
               onClick={loadingMore ? undefined : onLoadMore}
             >
               {loadMoreLabel(loadingMore, loadMoreError, t)}
-            </button>
+            </Button>
           </>
         ) : (
           <p
             role="status"
             aria-live="polite"
             aria-label={t("gitClientWindow.history.paginationStatusAria")}
-            style={{ ...SUBTLE_TEXT_STYLE, margin: 0 }}
+            className={styles.cmpText}
           >
             {limitReached
               ? t("gitClientWindow.history.limitReached")
@@ -303,34 +259,21 @@ export function HistoryPane({
 export function CommitDetailMeta({ entry }: { readonly entry: GitHistoryEntry }): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
-    <section className="rv-empty" aria-label={t("gitClientWindow.history.commitDetailsAria")}>
-      <dl
-        style={{
-          display: "grid",
-          gridTemplateColumns: "max-content minmax(0, 1fr)",
-          gap: "6px 16px",
-          width: "min(560px, 100%)",
-          textAlign: "left",
-          font: "400 13px var(--font-ui)",
-          color: "var(--fg-muted)",
-        }}
-      >
+    <section
+      className={styles.cmpState}
+      aria-label={t("gitClientWindow.history.commitDetailsAria")}
+    >
+      <dl className={styles.cmpFacts}>
         <dt>{t("gitClientWindow.ui.commit")}</dt>
-        <dd className="mono" style={{ margin: 0, color: "var(--fg)", overflowWrap: "anywhere" }}>
-          {entry.sha}
-        </dd>
+        <dd className="mono">{entry.sha}</dd>
         <dt>{t("gitClientWindow.ui.shortSha")}</dt>
-        <dd className="mono" style={{ margin: 0, color: "var(--fg)" }}>
-          {entry.shortSha}
-        </dd>
+        <dd className="mono">{entry.shortSha}</dd>
         <dt>{t("gitClientWindow.ui.parents")}</dt>
-        <dd style={{ margin: 0, color: "var(--fg)" }}>{entry.parentCount}</dd>
+        <dd>{entry.parentCount}</dd>
         <dt>{t("gitClientWindow.ui.changedFilesCount")}</dt>
-        <dd style={{ margin: 0, color: "var(--fg)" }}>{entry.changedFileCount}</dd>
+        <dd>{entry.changedFileCount}</dd>
         <dt>{t("gitClientWindow.ui.refs")}</dt>
-        <dd style={{ margin: 0, color: "var(--fg)", overflowWrap: "anywhere" }}>
-          {entry.refs.length === 0 ? t("gitClientWindow.ui.none") : entry.refs.join(", ")}
-        </dd>
+        <dd>{entry.refs.length === 0 ? t("gitClientWindow.ui.none") : entry.refs.join(", ")}</dd>
       </dl>
     </section>
   );

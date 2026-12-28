@@ -1,0 +1,1196 @@
+/* What stands inside the Git window (#4967). Its two columns, and the rows they become below 56rem,
+   are the shell in git-client-styles.ts (design-system/git-window.html#narrow). The window is the
+   container, so the toolbar answers to the size a person gives it, never to the browser viewport. */
+
+.cmpWindow {
+  container: git-window / size;
+}
+
+.cmpColumn {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cmpColumn[hidden] {
+  display: none;
+}
+.cmpChangesPanel {
+  overflow-y: auto;
+}
+/* The column of a list with changes is never lower than its own content's minimum. */
+.cmpChanges {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmpNotice {
+  flex: none;
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.cmpCreatedBranch {
+  display: block;
+  margin: 0 0 var(--space-4);
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--text-body-sm) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+/* ─── Placement of the shared Button (widgets/shared/Button.tsx) ────────────────────────────── */
+
+.cmpToolbar button svg,
+.cmpColumn button svg,
+.cmpComposer button svg,
+.cmpConnect button svg {
+  flex: none;
+}
+.cmpWide {
+  width: 100%;
+}
+.cmpBackIcon {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+
+/* ─── Toolbar ───────────────────────────────────────────────────────────────────────────────── */
+
+.cmpToolbar {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 66px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+.cmpToolbarEmpty {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-3) var(--space-6);
+}
+.cmpToolbarHint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+.cmpToolbarHint svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+.cmpToolbarEnd {
+  margin-inline-start: auto;
+}
+
+/* A cell never clips: the branch menu opens inside it. Its text shortens instead. */
+.cmpCell {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-3) var(--space-6);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+.cmpCellRepository {
+  flex: 1 1 190px;
+  max-width: 300px;
+}
+.cmpCellBranch {
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+.cmpCellSync {
+  flex: 1 1 210px;
+  border-inline-end: 0;
+}
+.cmpCellLabel {
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-caption) / 1.1 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.cmpCellRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height);
+}
+.cmpCellRow > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+.cmpActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-inline-start: auto;
+  padding: var(--space-3) var(--space-5);
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.cmpBranch {
+  position: relative;
+}
+.cmpBranch > .cmpBranchTrigger {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.cmpBranch > .cmpBranchNew {
+  flex: none;
+}
+.cmpBranchTrigger svg,
+.cmpBranchNew svg {
+  color: var(--text-accent);
+}
+.cmpEllipsis {
+  min-width: 0;
+  /* The shared Button sets line-height 1; the clipped box would cut off g, p and y. */
+  line-height: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmpBranchMenu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--space-3));
+  left: 0;
+  box-sizing: border-box;
+  width: 320px;
+  max-width: calc(100cqi - 2 * var(--space-6));
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--popover-surface);
+  box-shadow: var(--shadow-pop);
+}
+.cmpBranchList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: min(260px, 45cqb);
+  overflow: auto;
+}
+.cmpOption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  width: 100%;
+  flex: none;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-body-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.cmpOption > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmpOption:hover:not(:disabled, [aria-checked="true"]) {
+  background: var(--surface-secondary);
+}
+.cmpOption[aria-checked="true"] {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.cmpOption:disabled {
+  opacity: var(--opacity-disabled, 0.6);
+  cursor: not-allowed;
+}
+.cmpOptionNote {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.cmpBranchSearch {
+  margin-bottom: var(--space-4);
+}
+.cmpFieldLabel {
+  display: block;
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-caption) var(--font-ui);
+}
+
+.cmpSync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+.cmpSyncStatus {
+  flex: 1 1 90px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
+}
+.cmpSyncStatus[role="alert"] {
+  color: var(--feedback-danger);
+}
+
+/* ─── Text and states ───────────────────────────────────────────────────────────────────────── */
+
+.cmpText {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--text-body-sm) / 1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.cmpTextStrong {
+  color: var(--text-primary);
+}
+.cmpTextSmall {
+  font-size: var(--text-label);
+}
+.cmpTextDanger {
+  color: var(--feedback-danger);
+}
+.cmpCode {
+  color: var(--text-accent);
+  font: var(--weight-regular) var(--text-caption) var(--font-mono);
+}
+.cmpStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.cmpStackWide,
+.cmpDraft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cmpRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.cmpState {
+  padding: var(--space-6);
+}
+.cmpPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid color-mix(in oklch, currentColor 42%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-caption) / 1.4 var(--font-ui);
+}
+.cmpPill svg {
+  flex: none;
+}
+.cmpPill[data-tone="success"] {
+  background: var(--feedback-success-surface);
+  color: var(--feedback-success);
+}
+.cmpPill[data-tone="warning"] {
+  background: var(--feedback-warning-surface);
+  color: var(--feedback-warning);
+}
+.cmpPill[data-tone="danger"] {
+  background: var(--feedback-danger-surface);
+  color: var(--feedback-danger);
+}
+.cmpPill[data-tone="info"] {
+  background: var(--feedback-info-surface);
+  color: var(--feedback-info);
+}
+.cmpPill[data-tone="accent"] {
+  background: var(--accent-dim);
+  color: var(--accent-on-tint);
+}
+.cmpPillDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.cmpCodes {
+  margin: 0;
+  padding-inline-start: var(--space-7);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cmpEmpty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-8);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* ─── Tabs (design-system/git-window.html .gw-tabs) ─────────────────────────────────────────── */
+
+.cmpTabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.cmpTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-5);
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-body-sm) var(--font-ui);
+  cursor: pointer;
+}
+.cmpTab:hover,
+.cmpTab[aria-selected="true"] {
+  color: var(--text-primary);
+}
+.cmpTab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto var(--space-4) -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.cmpBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font: var(--weight-semibold) var(--text-caption) var(--font-mono);
+}
+.cmpTab[aria-selected="true"] .cmpBadge {
+  background: var(--accent-dim);
+  color: var(--accent-on-tint);
+}
+
+/* ─── Changes ───────────────────────────────────────────────────────────────────────────────── */
+
+.cmpBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--feedback-warning-surface);
+  color: var(--feedback-warning);
+  font-size: var(--text-body-sm);
+  overflow-wrap: anywhere;
+}
+.cmpBanner[data-tone="danger"] {
+  background: var(--feedback-danger-surface);
+  color: var(--feedback-danger);
+}
+.cmpBanner svg {
+  flex: none;
+  margin-top: var(--space-1);
+}
+.cmpSummary {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+.cmpCount {
+  color: var(--text-primary);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+.cmpStagedCount {
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--text-caption) var(--font-mono);
+  white-space: nowrap;
+}
+/* Both bulk actions share one row and split it evenly, whatever the column's width. */
+.cmpBulk {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.cmpBulk > button {
+  flex: 1 1 110px;
+}
+.cmpHint {
+  flex: none;
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.cmpInset {
+  padding: var(--space-4) var(--space-5);
+}
+.cmpFiles {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-4) var(--space-4);
+}
+/* Two rows stay in sight. `contain: size` keeps the rows out of the column's own minimum. */
+.cmpChangedFiles {
+  min-height: 96px;
+  contain: size;
+}
+.cmpList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cmpFile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control);
+}
+.cmpFile:hover {
+  background: var(--surface-secondary);
+}
+.cmpFile[data-selected="true"] {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.cmpStage {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  cursor: pointer;
+}
+.cmpStage input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.cmpStage:has(input:disabled) {
+  opacity: var(--opacity-disabled, 0.6);
+  cursor: not-allowed;
+}
+.cmpStageBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  color: var(--accent-solid-ink);
+}
+.cmpStage input:checked + .cmpStageBox {
+  background: var(--accent-solid);
+  box-shadow: none;
+}
+/* The real checkbox is transparent, so its visual box carries the focus ring (GEN-UI-FOCUS-007). */
+.cmpStageBox[data-focus-visible="true"] {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+/* The name comes first and keeps its room; the folder beneath it shortens. */
+.cmpFileButton {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.cmpFileName {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-body-sm);
+  font-weight: var(--weight-medium);
+}
+.cmpFileFolder {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--text-caption) var(--font-mono);
+}
+.cmpStatus {
+  --cmp-git-status: var(--feedback-info);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: color-mix(in oklch, var(--cmp-git-status, currentColor) 16%, transparent);
+  color: var(--cmp-git-status, currentColor);
+  font: 700 var(--text-caption) var(--font-mono);
+}
+.cmpStatus[data-status="A"],
+.cmpStatus[data-status="?"] {
+  --cmp-git-status: var(--feedback-success);
+}
+.cmpStatus[data-status="D"],
+.cmpStatus[data-status="U"] {
+  --cmp-git-status: var(--feedback-danger);
+}
+.cmpStatus[data-status="R"],
+.cmpStatus[data-status="T"] {
+  --cmp-git-status: var(--feedback-warning);
+}
+
+/* ─── History ───────────────────────────────────────────────────────────────────────────────── */
+
+.cmpHistory {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+}
+.cmpCommitRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.cmpCommitRow:hover {
+  background: var(--surface-secondary);
+}
+.cmpCommitRow[aria-current="true"] {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.cmpCommitText {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.cmpCommitSubject {
+  font-size: var(--text-body-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmpMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.cmpMetaStrong {
+  color: var(--text-primary);
+}
+.cmpAvatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px var(--border-accent);
+  color: var(--text-accent);
+  font: 700 var(--text-caption) var(--font-mono);
+}
+.cmpAvatarSmall {
+  width: 22px;
+  height: 22px;
+}
+.cmpHead,
+.cmpHash {
+  display: inline-flex;
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-pill);
+  font: var(--weight-medium) var(--text-caption) var(--font-mono);
+}
+.cmpHead {
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px var(--border-accent);
+  color: var(--accent-on-tint);
+}
+.cmpHash {
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+}
+.cmpHistoryNote {
+  display: block;
+  padding: var(--space-4) var(--space-6) 0;
+}
+.cmpHistoryEnd {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-4);
+  text-align: center;
+}
+
+/* ─── Diff and commit detail ────────────────────────────────────────────────────────────────── */
+
+.cmpDiffHeader {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  min-height: 44px;
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+/* The name leads and the folder shortens, as in the list; the diff below spells the path out. */
+.cmpDiffPath {
+  flex: 1 1 160px;
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--text-label) / 1.4 var(--font-mono);
+}
+.cmpDiffPath > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmpDiffPath > span:last-child {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+/* A long path breaks and its line counts follow it, so the counts never leave the pane. */
+.cmpDiffRegion h3 {
+  flex-wrap: wrap;
+}
+.cmpDiffRegion h3 > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cmpDiffRegion {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.cmpDiffRegion:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.cmpTruncated {
+  display: block;
+  padding: var(--space-5) var(--space-6);
+}
+.cmpScope {
+  flex: none;
+  display: inline-flex;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+.cmpScopeButton {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-5);
+  border: 0;
+  border-radius: calc(var(--radius-control) - var(--space-1));
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--weight-medium) var(--text-label) var(--font-ui);
+  cursor: pointer;
+}
+.cmpScopeButton:hover {
+  color: var(--text-primary);
+}
+.cmpScopeButton[aria-pressed="true"] {
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.cmpDetail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+.cmpDetailTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.cmpFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+  width: min(560px, 100%);
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+  text-align: start;
+}
+.cmpFacts dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+/* ─── Commit composer ───────────────────────────────────────────────────────────────────────── */
+
+/* Beside the file list the composer gives way first: it shrinks and scrolls, so the list keeps rows
+   to choose from. Its rows never shrink, or the Commit button would be squeezed (FU-1222-02.25,
+   FU-1223-01.1). */
+.cmpComposer {
+  flex: 0 1 auto;
+  max-height: min(520px, 64%);
+  min-height: 96px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+.cmpComposerWorkspace {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  gap: var(--space-5);
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+}
+.cmpComposerWorkspace > * {
+  flex-shrink: 0;
+}
+.cmpWorkspacePane {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-7) var(--space-8);
+  background: var(--ed-bg);
+}
+.cmpComposerTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--text-body-sm) var(--font-ui);
+}
+.cmpField {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-height-lg);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--input-surface);
+  color: var(--input-text);
+  font: var(--weight-regular) var(--text-body-sm) var(--font-ui);
+}
+.cmpField::placeholder {
+  color: var(--input-placeholder);
+}
+.cmpDescription {
+  min-height: 64px;
+  padding-block: var(--space-4);
+  line-height: 1.5;
+  resize: vertical;
+}
+.cmpComposerWorkspace .cmpDescription {
+  flex: 1 0 auto;
+  min-height: 220px;
+}
+.cmpFlow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.cmpFlow > button {
+  flex: 1 1 140px;
+}
+/* The connect dialog's two comparisons: side by side in its width, a row each in a narrow browser. */
+.cmpModes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.cmpModes > button {
+  flex: 1 1 240px;
+}
+/* A long label in a narrow column takes a second line instead of leaving its button. */
+.cmpComposer button,
+.cmpConnectActions button,
+.cmpBulk button,
+.cmpModes button {
+  height: auto;
+  min-height: var(--control-height);
+  padding-block: var(--space-2);
+  line-height: 1.3;
+  white-space: normal;
+}
+.cmpCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+}
+.cmpOutcomeHeadline {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-semibold) var(--text-body-sm) / 1.5 var(--font-ui);
+}
+.cmpCard[data-outcome="success"] {
+  border-color: color-mix(in oklch, var(--feedback-success) 42%, var(--border-default));
+}
+.cmpCard[data-outcome="warning"] {
+  border-color: color-mix(in oklch, var(--feedback-warning) 42%, var(--border-default));
+}
+.cmpCard[data-outcome="danger"] {
+  border-color: color-mix(in oklch, var(--feedback-danger) 42%, var(--border-default));
+}
+.cmpCard[data-tone="warning"] {
+  flex-direction: row;
+  align-items: flex-start;
+  border-color: color-mix(in oklch, var(--feedback-warning) 36%, var(--border-default));
+  background: color-mix(in oklch, var(--feedback-warning) 11%, var(--surface-inset));
+}
+.cmpCard[data-tone="warning"] > svg {
+  flex: none;
+  margin-top: var(--space-1);
+  color: var(--feedback-warning);
+}
+.cmpCard[data-tone="accent"] {
+  border-color: var(--border-accent);
+  background: var(--accent-dim);
+}
+.cmpCard[data-tone="danger"] {
+  border-color: color-mix(in oklch, var(--feedback-danger) 48%, var(--border-default));
+  background: color-mix(in oklch, var(--feedback-danger) 10%, var(--surface-inset));
+}
+/* A card's own button keeps its size instead of filling the column. */
+.cmpCard > button {
+  align-self: flex-start;
+}
+.cmpCardRow {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.cmpDraftBody {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+/* ─── Connect panel ─────────────────────────────────────────────────────────────────────────── */
+
+.cmpConnect {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(var(--space-5), 4cqi, var(--space-9));
+}
+.cmpConnectColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 520px);
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.cmpMedallion {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-surface);
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-tertiary);
+}
+.cmpConnectTitle {
+  margin: var(--space-7) 0 0;
+  color: var(--text-primary);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+}
+.cmpConnectHint {
+  max-width: 400px;
+  margin: var(--space-4) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+  line-height: 1.6;
+}
+.cmpConnectActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-4);
+  width: 100%;
+  margin-top: var(--space-7);
+}
+.cmpRecent {
+  width: 100%;
+  margin-top: var(--space-9);
+  text-align: start;
+}
+.cmpRepositories {
+  gap: var(--space-4);
+}
+.cmpRepository {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.cmpRepository:hover:not([aria-disabled="true"]) {
+  border-color: var(--border-default);
+  background: var(--surface-secondary);
+}
+.cmpRepository[aria-disabled="true"] {
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  cursor: default;
+}
+.cmpRepository[aria-disabled="true"] .cmpRepositoryIcon {
+  opacity: 0.6;
+}
+.cmpRepository > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+.cmpRepositoryIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+}
+.cmpRepositoryText {
+  flex: 1 1 140px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.cmpRepositoryName {
+  font-size: var(--text-body-sm);
+  font-weight: var(--weight-semibold);
+}
+.cmpRepositoryPath {
+  color: var(--text-secondary);
+  font: var(--weight-regular) var(--text-caption) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.cmpUnavailable {
+  flex: none;
+  padding: 1px var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+.cmpAgentHint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-top: var(--space-7);
+  padding: var(--space-5);
+  border-radius: var(--radius-control);
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px var(--border-accent);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: 1.55;
+  text-align: start;
+}
+.cmpAgentHint > svg {
+  flex: none;
+  margin-top: var(--space-1);
+  color: var(--text-accent);
+}
+
+/* ─── Toolbar rows of a narrow window (design-system/git-window.html#narrow) ───────────────── */
+
+@container git-window (max-width: 56rem) {
+  /* Repository and the window's three actions, then branch and sync. */
+  .cmpToolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    min-height: 0;
+  }
+  .cmpToolbarEmpty {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .cmpToolbar > .cmpCell {
+    max-width: none;
+    padding: var(--space-3) var(--space-5);
+    border-inline-end: 0;
+  }
+  .cmpCellRepository {
+    grid-area: 1 / 1;
+  }
+  .cmpActions {
+    grid-area: 1 / 2;
+    align-self: end;
+    justify-self: end;
+    border-inline-start: 0;
+  }
+}
+
+/* Branch and sync take a row each. */
+@container git-window (max-width: 44rem) {
+  .cmpToolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cmpCellBranch,
+  .cmpCellSync {
+    grid-column: 1 / -1;
+  }
+}
+
+@container git-window (max-width: 31rem) {
+  .cmpConnectActions {
+    flex-direction: column;
+  }
+  .cmpToolbarDivider,
+  .cmpToolbarEmpty .cmpToolbarEnd {
+    display: none;
+  }
+}
+
+.cmpToolbarDivider {
+  width: 1px;
+  height: 26px;
+  background: var(--border-subtle);
+}
+
+@media (forced-colors: active) {
+  .cmpFile[data-selected="true"],
+  .cmpCommitRow[aria-current="true"] {
+    border-inline-start: 4px solid ButtonText;
+  }
+  .cmpStageBox {
+    border: 1px solid ButtonText;
+  }
+}

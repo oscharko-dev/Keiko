@@ -11,13 +11,8 @@ import { useDialogTabTrap } from "../../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock";
 import type { GitMutationOutcome } from "./git-client-seam";
 import { MutationOutcome } from "./git-client-ui";
-import {
-  INPUT_STYLE,
-  PRIMARY_BTN,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import { INPUT_STYLE, SUBTLE_TEXT_STYLE } from "./git-client-styles";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const BranchIcon = Icons.branch;
@@ -208,17 +203,18 @@ export function NewBranchDialog({
         {error !== null || (outcome !== null && outcome.status !== "succeeded") ? (
           <MutationOutcome outcome={outcome} error={error} testid="git-branch-outcome" />
         ) : null}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-3)" }}>
-          <button type="button" style={SECONDARY_BTN} onClick={onClose}>
-            {t("common.cancel")}
-          </button>
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            style={{ ...PRIMARY_BTN, ...disabledStyle(!canSubmit) }}
-          >
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
+            gap: "var(--space-3)",
+          }}
+        >
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
+          <Button type="submit" disabled={!canSubmit} variant="primary">
             {t("gitClientWindow.ui.createBranch")}
-          </button>
+          </Button>
         </div>
       </form>
     </dialog>

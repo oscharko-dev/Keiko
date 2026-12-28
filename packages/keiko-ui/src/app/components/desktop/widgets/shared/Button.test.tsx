@@ -62,6 +62,28 @@ describe("Button", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  // #4667: near-black ink on a solid danger fill read 2.85:1 in the light theme.
+  it("writes the destructive action in the danger color and never fills it solid", () => {
+    const seen: Record<string, string>[] = [];
+    parse(readFileSync(join(import.meta.dirname, "Button.module.css"), "utf8")).walkRules(
+      /^\.cmpButton_danger/,
+      (rule) => {
+        const declared: Record<string, string> = {};
+        rule.walkDecls((declaration) => {
+          declared[declaration.prop] = declaration.value;
+        });
+        seen.push(declared);
+      },
+    );
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toMatchObject({ background: "transparent", color: "var(--feedback-danger)" });
+    // Under the pointer it takes a tint, and the ink stays.
+    expect(seen[1]?.background).toMatch(/^color-mix\(.*--feedback-danger\) 14%, transparent\)$/);
+    expect(seen[1]).not.toHaveProperty("color");
+    render(<Button variant="danger">Remove</Button>);
+    expect(screen.getByRole("button", { name: "Remove" }).className).toMatch(/cmpButton_danger/);
+  });
+
   // Red says that something failed or is about to be lost; a delete at rest or switched off is neither.
   it("shows the quiet delete in red only under the pointer or with keyboard focus", () => {
     const red: string[] = [];
