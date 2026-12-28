@@ -4380,7 +4380,9 @@ describe("ripgrep on the OpenCode launch", () => {
       try {
         const processEnv = {
           ...CONTENT_ENV,
-          ...(ambient === undefined ? {} : { psexecutionpolicypreference: ambient }),
+          ...(ambient === undefined
+            ? {}
+            : { PSExecutionPolicyPreference: ambient, psexecutionpolicypreference: ambient }),
         };
         const before = { ...processEnv };
         const host = process.env.PSExecutionPolicyPreference;
@@ -4388,9 +4390,9 @@ describe("ripgrep on the OpenCode launch", () => {
         const result = launch(root, runtime, { native: true, processEnv, key: "win32-x64" });
         const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
         expect(child.PSExecutionPolicyPreference).toBe("RemoteSigned");
-        expect(Object.keys(child).filter((key) => /^PSExecutionPolicyPreference$/iu.test(key))).toEqual([
-          "PSExecutionPolicyPreference",
-        ]);
+        expect(
+          Object.keys(child).filter((key) => /^PSExecutionPolicyPreference$/iu.test(key)),
+        ).toEqual(["PSExecutionPolicyPreference"]);
         expect(processEnv).toEqual(before);
         expect(process.env.PSExecutionPolicyPreference).toBe(host);
         expect(JSON.stringify(result.events)).not.toContain("PSExecutionPolicyPreference");

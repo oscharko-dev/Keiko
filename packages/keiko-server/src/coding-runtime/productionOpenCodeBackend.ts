@@ -1,7 +1,4 @@
-import {
-  searchesWithKeiko,
-  type OpenCodeToolIsolation,
-} from "./opencodeToolIsolation.js";
+import { searchesWithKeiko, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import {
   unavailableHelperPreparation,
   unavailableWindowsSupervisor,
@@ -2480,9 +2477,10 @@ function correlationBytes(callId: string, value: unknown): number {
   return Buffer.byteLength(callId, "utf8") + Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-/** Without these a Windows shell finds neither its interpreter nor `npm.cmd` on the `PATH`. */
-const WINDOWS_SYSTEM_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
+/** Both launch profiles need the Windows system tools. Only native runs set script policy. */
+const WINDOWS_LOOKUP_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
 const WINDOWS_SCRIPT_POLICY = "PSExecutionPolicyPreference";
+const WINDOWS_SYSTEM_ENV_NAMES = [...WINDOWS_LOOKUP_ENV_NAMES, WINDOWS_SCRIPT_POLICY] as const;
 
 /** A native Windows runtime and a legacy mapped shell both need Windows process lookup. */
 function windowsShellRuns(
@@ -2505,7 +2503,7 @@ function windowsShellEnvironment(source: NodeJS.ProcessEnv, native: boolean): No
     ?.split(delimiter)
     .filter((entry) => isAbsolute(entry))
     .join(delimiter);
-  for (const name of ["PATH", ...WINDOWS_SYSTEM_ENV_NAMES, WINDOWS_SCRIPT_POLICY]) {
+  for (const name of ["PATH", ...WINDOWS_SYSTEM_ENV_NAMES]) {
     for (const alias of environmentVariableNames(source, name, "win32"))
       Reflect.deleteProperty(resolved, alias);
   }
@@ -2537,7 +2535,7 @@ function windowsShellInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly str
   const homes = new Set(["JAVA_HOME", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME"]);
   return [
     "PATH",
-    ...WINDOWS_SYSTEM_ENV_NAMES,
+    ...WINDOWS_LOOKUP_ENV_NAMES,
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
@@ -2581,9 +2579,7 @@ function launchEnvAllowlist(
 ): readonly string[] {
   if (toolProfile === "native") {
     const names = nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
-    return windowsShellRuns(input, toolProfile)
-      ? [...names, ...WINDOWS_SYSTEM_ENV_NAMES, WINDOWS_SCRIPT_POLICY]
-      : names;
+    return windowsShellRuns(input, toolProfile) ? [...names, ...WINDOWS_SYSTEM_ENV_NAMES] : names;
   }
   if (input.windowsMappedShell) return windowsShellInheritedEnvAllowlist(input.processEnv ?? {});
   return ripgrepMappedInheritedEnvNames(input.ripgrep);
