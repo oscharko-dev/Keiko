@@ -17,7 +17,7 @@ const EN = {
   alreadyMerged: "GitHub already merged this pull request.",
   draft:
     "This pull request is a draft. Mark it ready for review on GitHub before trying to merge it.",
-  strategy: "Choose an offered merge strategy and run Preview again.",
+  strategy: "Run Preview again to see which merge strategies are still available.",
   unknownReadiness:
     "Keiko could not tell whether this pull request is ready to merge. Check it on GitHub, then run Preview again.",
   providerError:
@@ -90,7 +90,7 @@ const DE: Readonly<Record<MergeMessageKey, string>> = {
   alreadyMerged: "GitHub hat diesen Pull Request bereits zusammengeführt.",
   draft:
     "Dieser Pull Request ist ein Entwurf. Markiere ihn vor dem Merge auf GitHub als bereit zur Prüfung.",
-  strategy: "Wähle eine angebotene Merge-Strategie und öffne die Vorschau erneut.",
+  strategy: "Öffne die Vorschau erneut, um die noch verfügbaren Merge-Strategien zu sehen.",
   unknownReadiness:
     "Keiko konnte nicht feststellen, ob der Pull Request für den Merge bereit ist. Prüfe ihn auf GitHub und öffne dann die Vorschau erneut.",
   providerError:
