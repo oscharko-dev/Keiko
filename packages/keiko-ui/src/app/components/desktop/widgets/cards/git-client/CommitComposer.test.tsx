@@ -95,6 +95,17 @@ describe("CommitComposer — commit gate", () => {
     expect(screen.getByRole("heading", { name: "Commit" })).toBeInTheDocument();
   });
 
+  it("lets a long Commit action wrap without losing the standard control height or frame", () => {
+    renderComposer();
+
+    const button = screen.getByRole("button", { name: /^Commit/ });
+    expect(button.style.height).toBe("auto");
+    expect(button.style.minHeight).toBe("var(--control-height)");
+    expect(button.style.whiteSpace).toBe("normal");
+    expect(button.style.borderStyle).toBe("solid");
+    expect(button.style.borderColor).toBe("transparent");
+  });
+
   it("disables Commit until a summary is entered", async () => {
     const user = userEvent.setup();
     renderComposer({ preview: makePreview(), previewDraft: "feat: do the thing" });

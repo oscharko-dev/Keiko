@@ -165,9 +165,13 @@ const BUTTON_BASE: CSSProperties = {
   justifyContent: "center",
   gap: 7,
   height: "var(--control-height)",
-  padding: "0 13px",
-  borderRadius: 9,
-  font: "500 12.5px var(--font-ui)",
+  padding: "0 var(--control-pad-x)",
+  borderRadius: "var(--radius-control)",
+  // The design-system button keeps its border even when forced colours replace the fill.
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: "transparent",
+  font: "var(--weight-medium) 13px var(--font-ui)",
   cursor: "pointer",
   whiteSpace: "nowrap",
 };
@@ -184,9 +188,9 @@ const WRAPPING_BTN: CSSProperties = {
 // Bordered secondary action (Open in Editor, Open Files, Create pull request, Merge…, Clone).
 export const SECONDARY_BTN: CSSProperties = {
   ...BUTTON_BASE,
-  border: "1px solid var(--line)",
-  background: "var(--card)",
-  color: "var(--fg)",
+  borderColor: "var(--button-secondary-border)",
+  background: "var(--button-secondary-surface)",
+  color: "var(--button-secondary-text)",
 };
 
 // Compact, labelled-by-tooltip utility control for the toolbar. The accessible name stays on the
@@ -208,19 +212,15 @@ export const TOOLBAR_ICON_BTN: CSSProperties = {
 // Primary accent action (Commit, Connect repository).
 export const PRIMARY_BTN: CSSProperties = {
   ...BUTTON_BASE,
-  height: 40,
-  padding: "0 18px",
-  border: 0,
-  background: "var(--accent)",
-  color: "var(--ink-inverse)",
-  font: "650 13px var(--font-ui)",
+  background: "var(--button-primary-surface)",
+  color: "var(--button-primary-text)",
+  fontWeight: "var(--weight-semibold)",
 };
 
 // The primary action keeps its height when its label wraps.
 export const WRAPPING_PRIMARY_BTN: CSSProperties = {
   ...PRIMARY_BTN,
   ...WRAPPING_BTN,
-  minHeight: PRIMARY_BTN.height,
 };
 
 export function disabledStyle(disabled: boolean): CSSProperties {

@@ -44,7 +44,7 @@ const PANEL_STYLE: CSSProperties = {
 // theme, below WCAG AA (#4667); danger-colored text on the card surface passes in both themes.
 const DANGER_BTN: CSSProperties = {
   ...PRIMARY_BTN,
-  border: "1px solid color-mix(in oklch, var(--feedback-danger) 45%, transparent)",
+  borderColor: "color-mix(in oklch, var(--feedback-danger) 45%, transparent)",
   background: "var(--card)",
   color: "var(--feedback-danger)",
 };
