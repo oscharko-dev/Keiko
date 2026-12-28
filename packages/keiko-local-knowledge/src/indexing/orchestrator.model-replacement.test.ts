@@ -347,6 +347,31 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
     },
   );
 
+  // Without its stored text a file has to go through its parser again: the bytes on disk are not the
+  // text of a PDF, a workbook or a page of markup.
+  it.each(["extracted", "extracted-image"])(
+    "never embeds the bytes of an unchanged file for its text (status %s)",
+    async (status) => {
+      const files = [
+        { relativePath: "a.html", content: "<html><body><p>Alpha.</p></body></html>" },
+      ];
+      const store = await indexedPod(files);
+      // A picture is read by recognition and keeps a status of its own.
+      store._internal.db.prepare("UPDATE documents SET status = :s").run({ s: status });
+      forgetStoredText(store);
+      const seen: string[] = [];
+      await drain(store, {
+        workspaceFs: memoryFs(ROOT, files),
+        force: true,
+        replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: true },
+        embeddingAdapter: adapterFor(NEXT, seen),
+      });
+
+      expect(seen).not.toEqual([]);
+      expect(seen.join("\n")).not.toContain("<p>");
+    },
+  );
+
   // One stored text the new model refuses used to stop the move for good: every run failed at the same
   // place, and the pod stayed out of service.
   it.each([true, false])(

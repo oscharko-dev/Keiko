@@ -71,8 +71,14 @@ export class ProjectCheckTargets {
   constructor(
     private readonly workspaceRoot: string,
     private readonly windowsShell = false,
+    reportBaselineFailure?: (error: unknown) => void,
   ) {
-    this.scriptsAtStart = takePackageScriptBaseline(this.workspace(), nodeWorkspaceFs);
+    this.scriptsAtStart = takePackageScriptBaseline(
+      this.workspace(),
+      nodeWorkspaceFs,
+      undefined,
+      reportBaselineFailure,
+    );
   }
 
   /** The check a call means: the one it last ran as, or, before it has run, the one it names. */

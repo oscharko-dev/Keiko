@@ -7137,6 +7137,20 @@ describe("native verification publication through the production facade", () => 
       }
     });
 
+    it("logs a package.json it cannot read when the run starts, once and without a check", () => {
+      const root = labWorkspace(`{"scripts":{"test":"${"x".repeat(2_000_000)}"}}`);
+      try {
+        const { verificationLines } = admitCheck(root, 0);
+        const atStart = verificationLines.filter(
+          (entry) => entry.extra?.state === "script-probe-failed" && !("verifierId" in entry.extra),
+        );
+        expect(atStart).toHaveLength(1);
+        expect(JSON.stringify(verificationLines)).not.toContain(root);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it.each([
       ["no package.json", undefined],
       ["a malformed package.json", "{ not json"],
@@ -7145,7 +7159,10 @@ describe("native verification publication through the production facade", () => 
       try {
         const { events, verificationLines } = admitCheck(root, 0);
         expect(events.map((event) => event.verificationSummary?.verifierId)).toEqual(["test"]);
-        expect(verificationLines).toHaveLength(1);
+        // Without a root package.json nothing is known about the script either, and that is said.
+        expect(verificationLines.slice(1).map((entry) => entry.extra?.state)).toEqual(
+          manifest === undefined ? ["script-unknown"] : [],
+        );
         const line = expectActivityLogProof(
           "coding-runtime.verification.emitted-line",
           formatActivityLogProofLine(verificationLines[0] ?? {}),

@@ -887,7 +887,7 @@ export function dropPodIndexForModel(
   inTransaction(db, () => {
     db.prepare("DELETE FROM vectors WHERE capsule_id = :c").run({ c: String(capsuleId) });
     db.prepare(
-      "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status = 'extracted'",
+      "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status IN ('extracted', 'extracted-image')",
     ).run({ c: String(capsuleId) });
     writeCapsuleEmbeddingIdentity(db, capsuleId, identity, store._internal.now());
   });

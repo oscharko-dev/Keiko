@@ -97,6 +97,8 @@ function shellCommands(text: string): readonly ShellCommand[] | undefined {
     cursor = SHELL_DELIMITER.lastIndex;
     const operator = delimiter[1];
     if (operator === undefined) continue;
+    // A line may end behind `&&` or `||`: the branch goes on in the next one.
+    if (words.length === 0 && operator.trim() === "") continue;
     if (unsupportedShellCommand(words, operator)) return undefined;
     commands.push({ words, operator });
     words = [];
@@ -231,11 +233,35 @@ function commandCalls(
   root: string,
   start: Folder,
 ): readonly PackageScriptRun[] {
-  if (words.length === 0 || PRINTERS.has(words[0] ?? "")) return [];
+  if (words.length === 0) return [];
+  if (hidesCalls(words)) return [UNKNOWN_RUN];
+  if (PRINTERS.has(words[0] ?? "")) return [];
   if (words.length * words.filter(readsOthers).length > MAX_COMMAND_READS) return [UNKNOWN_RUN];
   const end = handedOnFrom(words);
   const handedOn = commandCalls(words.slice(end + 1), text, root, start);
   return [...ownCalls(words.slice(0, end), text, root, start), ...unsure(handedOn)];
+}
+
+/** A word that is one variable and nothing else; behind a folder it still names its program. */
+const VARIABLE_WORD = /^(?:\$\{[^}]*\}|\$\w+|%\w+%)$/u;
+/** Commands that run a program named further on in their words. */
+const COMMAND_WRAPPERS: ReadonlySet<string> = new Set(
+  "! command cross-env env exec nice nohup npx sudo time timeout xargs".split(" "),
+);
+
+/** Whether a variable stands where the program does. */
+function variableProgram(words: readonly string[]): boolean {
+  const command = words[commandStart(words)] ?? "";
+  const candidates = COMMAND_WRAPPERS.has(command) ? words : [command];
+  return candidates.some((word) => VARIABLE_WORD.test(word));
+}
+
+/** Whether these words may run a script that this reader cannot name. */
+function hidesCalls(words: readonly string[]): boolean {
+  // A substitution runs before its command does, also before one that only prints.
+  if (words.some((word) => word.includes("`"))) return true;
+  if (PRINTERS.has(words[0] ?? "")) return words.some((word) => word.includes("$("));
+  return variableProgram(words) || words.some((word) => word.includes("npm_execpath"));
 }
 
 function readsOthers(word: string): boolean {
@@ -478,7 +504,8 @@ function managerScripts(program: string, args: readonly string[]): readonly stri
     program,
     words.filter((_, index) => index !== doubtful),
   );
-  if (other !== undefined && other !== named) return [""];
+  // Without the doubtful word the rest may be no command at all, which names no script either.
+  if (other !== undefined && other !== "" && other !== named) return [""];
   // Where a package is chosen by name, the name can stand where the script would.
   const script = named ?? (folders === undefined ? "" : undefined);
   return script === undefined ? [] : [script];
@@ -599,7 +626,24 @@ function managerFolder(
   return undefined;
 }
 
+const RUN_COMMANDS: ReadonlySet<string> = new Set(["run", "run-script", "rum", "urn"]);
+/**
+ * npm commands that run no script a check names. npm also takes any unambiguous abbreviation of a
+ * command, so a word outside this list may stand for one that does.
+ */
+const NPM_OTHER_COMMANDS: ReadonlySet<string> = new Set(
+  (
+    "add audit bin cache ci config dedupe doctor exec explain explore find-dupes fund get help i " +
+    "info init install link list ll ln login logout ls org outdated owner ping pkg prefix profile " +
+    "prune query r remove rm root sbom search set show token un uninstall up update view whoami why x"
+  ).split(" "),
+);
 const NPM_SCRIPT_COMMANDS: ReadonlySet<string> = new Set(["test", "start", "stop", "restart"]);
+/** Commands that install and then run the `test` script, by the manager that has them. */
+const INSTALL_TEST_COMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  npm: new Set(["it", "cit", "sit", "install-test", "install-ci-test", "clean-install-test"]),
+  pnpm: new Set(["it", "install-test"]),
+};
 const PACKAGE_EXECUTION_COMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
   pnpm: new Set(["exec", "dlx"]),
   yarn: new Set(["exec", "dlx"]),
@@ -608,10 +652,18 @@ const PACKAGE_EXECUTION_COMMANDS: Readonly<Record<string, ReadonlySet<string>>> 
 
 function calledScript(program: string, words: readonly string[]): string | undefined {
   const [command, script] = words;
-  if (command === "run" || command === "run-script") return script;
+  if (RUN_COMMANDS.has(command ?? "")) return script;
   if (command === "t" || command === "tst") return "test";
-  if (program === "npm") return NPM_SCRIPT_COMMANDS.has(command ?? "") ? command : undefined;
+  if (INSTALL_TEST_COMMANDS[program]?.has(command ?? "") === true) return "test";
+  if (program === "npm") return npmScript(command);
   return bareManagerScript(program, command);
+}
+
+function npmScript(command: string | undefined): string | undefined {
+  if (command === undefined) return undefined;
+  if (NPM_SCRIPT_COMMANDS.has(command)) return command;
+  // Anything else, a variable or a redirection too, may stand for any script.
+  return NPM_OTHER_COMMANDS.has(command) ? undefined : "";
 }
 
 function bareManagerScript(program: string, command: string | undefined): string | undefined {

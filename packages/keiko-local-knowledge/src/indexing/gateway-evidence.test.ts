@@ -17,6 +17,8 @@ const LOST: IndexingJobError = {
 const REFUSED: IndexingJobError = { code: "EMBEDDING_ADAPTER_FAILED", message: "invalid" };
 const STOPPED: IndexingJobError = { code: "CANCELLED", message: "stopped" };
 
+const TOO_LONG: IndexingJobError = { code: "CHUNKING_FAILED", message: "tokenizer failed" };
+
 const answered = { answered: true, unanswered: false };
 const unanswered = { answered: false, unanswered: true };
 
@@ -31,6 +33,20 @@ describe("gatewayEvidenceOf", () => {
     { name: "a refusal", chunks: 4, vectors: 0, errors: [LOST, REFUSED], expected: answered },
     { name: "a stop", chunks: 4, vectors: 0, errors: [STOPPED], expected: NO_GATEWAY_EVIDENCE },
     { name: "loss and stop", chunks: 4, vectors: 0, errors: [LOST, STOPPED], expected: unanswered },
+    {
+      name: "a text never sent",
+      chunks: 4,
+      vectors: 0,
+      errors: [TOO_LONG],
+      expected: NO_GATEWAY_EVIDENCE,
+    },
+    {
+      name: "loss and a text never sent",
+      chunks: 4,
+      vectors: 0,
+      errors: [LOST, TOO_LONG],
+      expected: unanswered,
+    },
   ])("judges $name", ({ chunks, vectors, errors, expected }) => {
     expect(gatewayEvidenceOf(chunks, vectors, errors)).toEqual(expected);
   });
