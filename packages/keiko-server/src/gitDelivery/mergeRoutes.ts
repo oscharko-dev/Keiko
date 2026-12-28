@@ -4,7 +4,7 @@
 //       facts and builds the pre-merge context: the readiness summary (mergeable + severity-ranked
 //       blockers), the eligible merge strategies (policy ∩ provider capability — never a hard-coded UI
 //       default), the recommendation, the effective policy decision, and whether final approval is
-//       required. Never mutates, never records evidence.
+//       required. Records the observed availability without issuing a claim or mutating the repository.
 //   * POST /api/git-delivery/merge/approve  — Mints the server-issued approval claim the default
 //       approval-gated merge policy pack (KEIKO_DEFAULT_MERGE_POLICY_PACK) requires before execute may
 //       proceed. Before this route existed, no HTTP path anywhere could produce a
@@ -31,7 +31,7 @@ import type {
   GitDeliveryApprovalRequirement,
 } from "@oscharko-dev/keiko-contracts";
 import { isGitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
-import type { GitMergeCommand } from "@oscharko-dev/keiko-tools";
+import type { GitMergeCommand, GitMergeProviderReadiness } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -51,6 +51,7 @@ import {
   KEIKO_DEFAULT_MERGE_POLICY_PACK,
   readMergeProviderReadiness,
   type GitDeliveryMergeSeams,
+  type MergeAvailability,
 } from "./mergeExecution.js";
 import { isPlainObject, isOwnerAndRepo, isPrNumberString, isSafeGitRef } from "./requestGuards.js";
 import {
@@ -59,13 +60,12 @@ import {
   createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
+  inspectGitDeliveryAuthority,
   logGitDeliveryRepositoryMismatch,
   prepareGitHubDeliveryRequest,
   type GitDeliveryAuthorityAuditSeams,
   type GitDeliveryAuthorityContinuityDenialCapture,
-  type GitDeliveryAuthorityGate,
   type GitDeliveryAuthorityIdentity,
-  type GitDeliveryAuthorityPhase,
   type GitDeliveryWorktreeErrorCode,
   type GitDeliveryValidation,
 } from "./requestPreparation.js";
@@ -213,25 +213,20 @@ export const createHandleMergePreview = (
     const provider = await readMergeProviderReadiness(
       command,
       workspace,
-      { ...seams, repositoryDigest },
+      {
+        ...seams,
+        repositoryDigest,
+        inspectAuthority: (observed) =>
+          previewAuthority(deps, prepared.value, workspace, origin, observed),
+      },
       correlationId,
       deps,
-    );
-    const currentCommand = { ...command, expectedHeadRefHash: provider.headRefHash };
-    const authority = gitDeliveryAuthorityGate(
-      ctx,
-      deps,
-      projectId,
-      workspace,
-      "merge",
-      mergeAuthorityTarget(currentCommand, origin),
-      mergeAuthorityAudit(deps, currentCommand, origin, seams.activityLog, "preview"),
     );
     return {
       status: 200,
       body: deps.redactor({
         ...buildGitDeliveryMergePreview(command, provider, packs, strategyPolicy),
-        mergeAuthority: previewAuthority(authority, provider.headRefHash),
+        mergeAuthority: provider.mergeAuthority,
         repositoryDigest,
         server: origin.webUrl,
       }),
@@ -275,11 +270,9 @@ function mergeAuthorityAudit(
   command: GitMergeCommand,
   origin: GitHubRepositoryOrigin,
   logSink: GitDeliveryMergeSeams["activityLog"],
-  phase: GitDeliveryAuthorityPhase = "admission",
 ): GitDeliveryAuthorityAuditSeams {
   return {
     logSink,
-    phase,
     // Approve and execute enforce the merge's mode-independent final approval on this command.
     deliveryApprovalDeferred: true,
     deliveredPullRequest: deliveredPullRequestAdmission(deps, command, origin),
@@ -287,10 +280,28 @@ function mergeAuthorityAudit(
 }
 
 function previewAuthority(
-  authority: GitDeliveryAuthorityGate,
-  head: string | undefined,
-): "available" | "no-code-task" | "unavailable" {
-  if (authority.allowed) return head === undefined ? "unavailable" : "available";
+  deps: UiHandlerDeps,
+  { command, projectId }: ValidatedRequest,
+  workspace: WorkspaceInfo,
+  origin: GitHubRepositoryOrigin,
+  provider: GitMergeProviderReadiness,
+): MergeAvailability {
+  if (
+    provider.providerError === true ||
+    provider.pullRequest === undefined ||
+    provider.headRefHash === undefined
+  )
+    return "unavailable";
+  const observed = { ...command, expectedHeadRefHash: provider.headRefHash };
+  const authority = inspectGitDeliveryAuthority(
+    deps,
+    projectId,
+    workspace,
+    "merge",
+    mergeAuthorityTarget(observed, origin),
+    mergeAuthorityAudit(deps, observed, origin, undefined),
+  );
+  if (authority.allowed) return "available";
   return authority.reason === "accepted-run-unavailable" ? "no-code-task" : "unavailable";
 }
 

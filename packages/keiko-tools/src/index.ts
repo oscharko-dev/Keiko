@@ -336,6 +336,7 @@ export {
   evaluateGitMergeEffectivePolicy,
   gitMergeRejectionToErrorCode,
   mapRawMergeReadiness,
+  providerPullRequestMatchesCommand,
   runGitMerge,
   type GitMergeAdapter,
   type GitMergeCommand,

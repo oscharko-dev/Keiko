@@ -248,7 +248,8 @@ function withMergeOutcome(
   outcome: GitDeliveryMergeExecuteResponse,
 ): MergeAsyncState {
   const settled = { ...state, busy: false, outcome };
-  if (outcome.mergeConfirmation === undefined) return settled;
+  if (outcome.mergeConfirmation === undefined)
+    return outcome.merged === true ? { ...settled, preview: null } : settled;
   const pendingConfirmation = new Map(state.pendingConfirmation);
   pendingConfirmation.set(pullKeyOf(input), outcome.mergeConfirmation);
   return {

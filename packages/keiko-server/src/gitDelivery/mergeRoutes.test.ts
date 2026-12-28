@@ -543,13 +543,20 @@ describe("merge preview (read-only)", () => {
       server: "https://github.com",
       readiness: { mergeable: true },
     });
-    expect(activity).toContainEqual(
-      expect.objectContaining({
-        op: "git.delivery.authority.denied",
-        correlationId: "merge-preview-no-task",
-        extra: expect.objectContaining({ phase: "preview", reason: "accepted-run-unavailable" }),
-      }),
-    );
+    const observation = activity.find(({ op }) => op === "git.delivery.readiness.observed");
+    expect(observation).toMatchObject({
+      correlationId: "merge-preview-no-task",
+      status: 200,
+      extra: { state: "observed", mergeAuthority: "no-code-task" },
+    });
+    expect(observation?.errorKind).toBeUndefined();
+    expect(activity.some(({ op }) => op === "git.delivery.authority.denied")).toBe(false);
+    expect(
+      expectActivityLogProof(
+        "git.delivery.readiness.observed.emitted-line",
+        formatActivityLogProofLine(observation ?? {}),
+      ),
+    ).toMatchObject({ mergeAuthority: "no-code-task" });
     expect(issue).not.toHaveBeenCalled();
     expect(adapter.merges()).toBe(0);
   });
@@ -585,6 +592,28 @@ describe("merge preview (read-only)", () => {
       expect(adapter.merges()).toBe(0);
     },
   );
+
+  it.each([
+    { pullRequest: prState({ externalId: "43" }) },
+    { pullRequest: prState({ baseBranchName: "another-base" }) },
+    { pullRequest: prState({ headBranchName: "other/branch" }) },
+    { headRefHash: "1111111" },
+    { headRefHash: undefined },
+    { providerError: true },
+  ])("keeps an unverified merge target unavailable (%j)", async (unverified) => {
+    const adapter = recordingMergeAdapter({
+      ...READY_PROVIDER,
+      headRefHash: "1".repeat(40),
+      ...unverified,
+    });
+    const result = await createHandleMergePreview({
+      execution: seams({ mergeAdapterFactory: () => adapter.adapter }),
+    })(ctxFor(PREVIEW, mergeBody()), deps());
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ mergeAuthority: "unavailable" });
+    expect(adapter.merges()).toBe(0);
+  });
 
   it("reports the precise readiness blockers for a not-mergeable PR (AC3)", async () => {
     const blocked = recordingMergeAdapter({

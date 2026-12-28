@@ -36,6 +36,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   evaluateGitMergeEffectivePolicy,
+  providerPullRequestMatchesCommand,
   runGitMerge,
   type GitMergeAdapter,
   type GitMergeCommand,
@@ -65,6 +66,12 @@ const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
       values: ["observed", "unknown"],
     },
     providerError: { type: "boolean", dataClass: "closed-enum", required: true },
+    mergeAuthority: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["available", "no-code-task", "unavailable"],
+    },
     count: { type: "integer", dataClass: "count", required: true },
     strategyCount: { type: "integer", dataClass: "count", required: false },
     errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
@@ -104,7 +111,7 @@ import {
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
-import { createGitHubMergeProvider } from "./githubMergeProvider.js";
+import { createGitHubMergeProvider, nativeGitHubCommit } from "./githubMergeProvider.js";
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 
 // Default trusted merge policy: merge is APPROVAL-GATED — the explicit final, high-risk confirmation a
@@ -175,15 +182,25 @@ function mergeAdapterFor(
   });
 }
 
-// Reads the provider's content-free merge-readiness facts. Never throws: a thrown read becomes a
-// provider-error readiness so callers fail closed.
+export type MergeAvailability =
+  (typeof READINESS_OBSERVED_OPERATION.fields.mergeAuthority.values)[number];
+
+interface ObservedMergeReadiness extends GitMergeProviderReadiness {
+  readonly mergeAuthority?: MergeAvailability | undefined;
+}
+
+interface MergeReadinessSeams extends GitDeliveryMergeSeams {
+  readonly inspectAuthority?: (provider: GitMergeProviderReadiness) => MergeAvailability;
+}
+
+// Reads the provider's content-free merge-readiness facts. A thrown provider read fails closed.
 export async function readMergeProviderReadiness(
   command: GitMergeCommand,
   workspace: WorkspaceInfo,
-  seams: GitDeliveryMergeSeams,
+  seams: MergeReadinessSeams,
   correlationId?: string,
   deps?: GitHubDeliveryTransportDeps,
-): Promise<GitMergeProviderReadiness> {
+): Promise<ObservedMergeReadiness> {
   let result: GitMergeProviderReadiness;
   let failure: { readonly error: unknown } | undefined;
   try {
@@ -197,13 +214,21 @@ export async function readMergeProviderReadiness(
     failure = { error };
     result = { providerCapableStrategies: [], providerError: true };
   }
-  logReadinessObservation(seams, result, correlationId, failure);
-  return result;
+  if (
+    result.pullRequest !== undefined &&
+    !providerPullRequestMatchesCommand(command, result.pullRequest)
+  ) {
+    result = { providerCapableStrategies: [], providerError: true };
+  }
+  const provider = { ...result, headRefHash: nativeGitHubCommit(result.headRefHash) };
+  const observed = { ...provider, mergeAuthority: seams.inspectAuthority?.(provider) };
+  logReadinessObservation(seams, observed, correlationId, failure);
+  return observed;
 }
 
 function logReadinessObservation(
   seams: GitDeliveryMergeSeams,
-  result: GitMergeProviderReadiness,
+  result: ObservedMergeReadiness,
   correlationId: string | undefined,
   failure: { readonly error: unknown } | undefined,
 ): void {
@@ -219,6 +244,7 @@ function logReadinessObservation(
       READINESS_OBSERVED_OPERATION,
       {
         correlationId: correlationIdOrUnknown(correlationId),
+        ...(result.mergeAuthority === undefined ? {} : { status: 200 }),
         ...(providerFailed
           ? {
               level: "warn",
@@ -229,6 +255,7 @@ function logReadinessObservation(
       {
         state: providerFailed ? "unknown" : "observed",
         providerError: providerFailed,
+        ...(result.mergeAuthority === undefined ? {} : { mergeAuthority: result.mergeAuthority }),
         ...(!providerFailed ? { strategyCount: result.providerCapableStrategies.length } : {}),
         count: result.checks?.total ?? 0,
         ...failureFields,

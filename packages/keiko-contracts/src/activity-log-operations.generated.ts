@@ -34401,7 +34401,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["admission", "continuity", "preview"],
+        values: ["admission", "continuity"],
       },
       runId: {
         type: "string",
@@ -34465,7 +34465,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["admission", "continuity", "preview"],
+        values: ["admission", "continuity"],
       },
       reason: {
         type: "string",
@@ -35758,6 +35758,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "boolean",
         dataClass: "closed-enum",
         required: true,
+      },
+      mergeAuthority: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["available", "no-code-task", "unavailable"],
       },
       count: {
         type: "integer",

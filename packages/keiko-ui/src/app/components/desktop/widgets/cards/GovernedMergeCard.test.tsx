@@ -313,6 +313,8 @@ describe("GovernedMergeCard", () => {
       }),
     );
     expect(screen.getByText("GitHub merged the pull request.")).toBeVisible();
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+    expect(screen.queryByTestId("gm-readiness")).not.toBeInTheDocument();
     expect(screen.getByText("Keiko deleted the head branch on GitHub.")).toBeVisible();
     expect(screen.getByText("merged: true").closest("details")).not.toHaveAttribute("open");
     expect(screen.getByText("merged: true")).not.toBeVisible();

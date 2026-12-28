@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "47962972fb610ca544e931c6629b57d34fa4ad34d60e1871bbef67fb444ca1e9",
+    "catalogDigest": "0b20d6eaabc877547be40810448b7a09ba0cd965887da0322dba42a19bcb24e3",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -35814,7 +35814,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["admission", "continuity", "preview"]
+            "values": ["admission", "continuity"]
           },
           "runId": {
             "type": "string",
@@ -35835,8 +35835,8 @@
         "failureClasses": ["git-delivery-authority-gap"],
         "proofIds": ["git.delivery.authority.admitted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:134",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:592"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:135",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:593"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -35880,7 +35880,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["admission", "continuity", "preview"]
+            "values": ["admission", "continuity"]
           },
           "reason": {
             "type": "string",
@@ -35907,8 +35907,8 @@
         "failureClasses": ["git-delivery-authority"],
         "proofIds": ["git.delivery.authority.denied.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:97",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:572"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:98",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:573"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37216,6 +37216,12 @@
             "dataClass": "closed-enum",
             "required": true
           },
+          "mergeAuthority": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["available", "no-code-task", "unavailable"]
+          },
           "count": {
             "type": "integer",
             "dataClass": "count",
@@ -37275,8 +37281,8 @@
         "failureClasses": ["git-delivery-readiness-provider"],
         "proofIds": ["git.delivery.readiness.observed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:53",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:218"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:54",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:243"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37323,8 +37329,8 @@
         "failureClasses": ["git-delivery-repository-binding"],
         "proofIds": ["git.delivery.repository.mismatch.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:160",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:824"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:161",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:840"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -123828,6 +123834,12 @@
                   "required": false
                 },
                 {
+                  "name": "mergeAuthority",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "providerError",
                   "type": "boolean",
                   "dataClass": "closed-enum",
@@ -157234,13 +157246,13 @@
     {
       "op": "git.delivery.authority.admitted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:137",
+      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:138",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.authority.denied",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:100",
+      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:101",
       "package": "keiko-server"
     },
     {
@@ -157408,13 +157420,13 @@
     {
       "op": "git.delivery.readiness.observed",
       "category": "process",
-      "site": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:56",
+      "site": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:57",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.repository.mismatch",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:163",
+      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:164",
       "package": "keiko-server"
     },
     {

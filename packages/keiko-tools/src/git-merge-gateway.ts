@@ -542,7 +542,7 @@ async function runMergeAdapter(
   }
 }
 
-function providerPullRequestMatchesCommand(
+export function providerPullRequestMatchesCommand(
   command: GitMergeCommand,
   pullRequest: GitDeliveryPullRequestState | undefined,
 ): boolean {

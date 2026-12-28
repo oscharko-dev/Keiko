@@ -40931,6 +40931,12 @@
               "required": false
             },
             {
+              "name": "mergeAuthority",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "providerError",
               "type": "boolean",
               "dataClass": "closed-enum",

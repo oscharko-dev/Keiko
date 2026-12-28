@@ -48,6 +48,7 @@ import { readVerifiedGitHubOrigin } from "./verifiedRepositoryIdentity.js";
 import {
   authorizeGitDelivery,
   type GitDeliveryApprovalRedemption,
+  type GitDeliveryAuthorityDecision,
   type GitDeliveryAuthorityDenial,
   type GitDeliveryDescriptionAuthorityAdmission,
   type GitDeliveryDeliveredPullRequestAdmission,
@@ -91,7 +92,7 @@ const GIT_DELIVERY_PHASE_FIELD = {
   type: "string",
   dataClass: "closed-enum",
   required: true,
-  values: ["admission", "continuity", "preview"],
+  values: ["admission", "continuity"],
 } as const;
 
 const AUTHORITY_DENIED_OPERATION = defineActivityLogOperation({
@@ -673,11 +674,26 @@ function gitDeliveryApprovalRedemption(
     });
 }
 
-/**
- * Applies the sole delivery-write admission decision after a project workspace has been resolved.
- * This intentionally consumes only the live server-owned runtime authority; headers, browser state,
- * and deployment defaults cannot grant access here.
- */
+/** Evaluates live server-owned authority without recording an admission or issuing a claim. */
+export function inspectGitDeliveryAuthority(
+  deps: Pick<UiHandlerDeps, "gitDeliveryAuthority">,
+  projectId: string,
+  workspace: WorkspaceInfo,
+  operation: GitRepositoryAgentOperationKind,
+  target: GitDeliveryAuthorityTarget,
+  audit: GitDeliveryAuthorityAuditSeams,
+): GitDeliveryAuthorityDecision {
+  return authorizeGitDelivery(
+    deps.gitDeliveryAuthority,
+    { projectId, workspaceRoot: workspace.root, operation, ...target },
+    audit.nowIso ?? new Date().toISOString(),
+    gitDeliveryApprovalRedemption(projectId, audit),
+    audit.descriptionAuthority,
+    audit.deliveredPullRequest,
+  );
+}
+
+/** Applies and records the delivery-write admission decision for a resolved workspace. */
 export function gitDeliveryAuthorityGate(
   ctx: RouteContext,
   deps: Pick<UiHandlerDeps, "gitDeliveryAuthority">,
@@ -687,13 +703,13 @@ export function gitDeliveryAuthorityGate(
   target: GitDeliveryAuthorityTarget = {},
   audit: GitDeliveryAuthorityAuditSeams = {},
 ): GitDeliveryAuthorityGate {
-  const decision = authorizeGitDelivery(
-    deps.gitDeliveryAuthority,
-    { projectId, workspaceRoot: workspace.root, operation, ...target },
-    audit.nowIso ?? new Date().toISOString(),
-    gitDeliveryApprovalRedemption(projectId, audit),
-    audit.descriptionAuthority,
-    audit.deliveredPullRequest,
+  const decision = inspectGitDeliveryAuthority(
+    deps,
+    projectId,
+    workspace,
+    operation,
+    target,
+    audit,
   );
   const logSink = audit.logSink ?? processServerLogSink();
   const phase = authorityPhaseFor(audit);
