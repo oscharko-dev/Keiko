@@ -3,6 +3,7 @@ import { plan, reply } from "../testing/windows-run-choice/model.mjs";
 import { classifyRules } from "../testing/windows-run-choice/conditions.mjs";
 import { accountType, validateHost } from "../testing/windows-run-choice/host.mjs";
 import { receipt, cases } from "../testing/windows-run-choice/proof.mjs";
+import { verifyPrompts } from "../testing/windows-run-choice/run.mjs";
 
 const desktop = {
   account: "filtered-admin",
@@ -124,7 +125,6 @@ it.each(["governed-assist", "autonomous-delivery"])(
       prompts: 0,
       trustBefore: 0,
     }));
-    const { verifyPrompts } = await import("../testing/windows-run-choice/run.mjs");
     verifyPrompts(turns, [], guarded.check, mode);
     expect(guarded.results.trust.actual).toBe("passed");
     expect(() =>
@@ -146,7 +146,6 @@ it("requires a single supervised project trust prompt with a matching first chec
     prompts: Number(i === 0),
     trustBefore: Number(i === 0),
   }));
-  const { verifyPrompts } = await import("../testing/windows-run-choice/run.mjs");
   const signals = [
     {
       op: "coding-runtime.run.operator-decision",

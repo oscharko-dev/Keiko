@@ -173,7 +173,7 @@ async function repairTask(ctx, { check, measure }) {
   check("edit", evidence(repo).after[0]);
   check("repair", checks(repo) === "RG");
   check("passingTest", turn.completed === turn.calls.length && checks(repo) === "RG");
-  if (process.platform === "darwin") {
+  if (process.platform !== "win32") {
     check("terminal", [
       turn.shell.length > 0 && turn.shell.every(Boolean),
       first.status.processGuardUnavailable !== true,
