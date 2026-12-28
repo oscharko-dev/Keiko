@@ -130,8 +130,11 @@ interface TooSmallProps {
 
 function fitTinyContent(win: AppWindow, clip: HTMLElement | null): number {
   const size = WIN_TYPES[win.type].tiny;
-  const width = clip?.clientWidth || win.w - WINDOW_FRAME_BORDER_PX;
-  const height = clip?.clientHeight || win.h - WINDOW_FRAME_BORDER_PX;
+  // The window's own size selects the recovery and can be fractional, while client sizes are rounded.
+  // The client size only caps it, for a frame the viewport cuts short.
+  const own = { w: win.w - WINDOW_FRAME_BORDER_PX, h: win.h - WINDOW_FRAME_BORDER_PX };
+  const width = Math.min(clip?.clientWidth || own.w, own.w);
+  const height = Math.min(clip?.clientHeight || own.h, own.h);
   const fits = Math.min(width / size.w, height / size.h);
   return clampContentZoom(Math.floor(fits * 10) / 10);
 }
@@ -192,7 +195,6 @@ function TooSmall(props: TooSmallProps): ReactNode {
   const recover = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     const clip = event.currentTarget.closest<HTMLElement>(".win-frame-clip");
     clip?.closest<HTMLElement>(".window")?.focus({ preventScroll: true });
-    reportClientDiagnostic("Workspace window size recovery requested.", { kind: "other" });
     action?.run(clip);
   };
   return (

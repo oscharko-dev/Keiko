@@ -1,4 +1,5 @@
 import { createRef, useCallback, useState, type ReactNode, type RefObject } from "react";
+import * as diagnostics from "@/lib/client-diagnostics";
 import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1992,6 +1993,32 @@ describe("WindowFrame content zoom controls", () => {
     }
     expect(update).toHaveBeenCalledWith(win.id, { zoom: next });
     expect(fit.closest(".window")).toHaveFocus();
+  });
+
+  // A window resized under a scaled workspace has a fractional width, while clientWidth is rounded.
+  it("fits a tiny window of fractional width below the width that selected the recovery", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(720);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(638);
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 721.6667, h: 640, zoom: 2 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fit content" }));
+
+    expect(update).toHaveBeenCalledWith("git-1", { zoom: 1.9 });
+    // A person's own recovery click is no failure and files no client report.
+    expect(report).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 
   it("offers a full-screen recovery at the existing minimum zoom when the layout allows it", async () => {
