@@ -7061,6 +7061,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "no-changes-to-stage",
   "no-check-run",
   "no-checkout",
+  "no-code-task",
   "no-compatible-model",
   "no-connected-folder",
   "no-credential",
