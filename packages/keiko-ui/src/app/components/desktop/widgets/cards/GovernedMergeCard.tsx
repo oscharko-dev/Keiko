@@ -454,8 +454,10 @@ function StrategySelector({
 
 function MergeReadinessPanel({
   preview,
+  pending,
 }: {
   readonly preview: GitDeliveryMergePreviewResponse;
+  readonly pending: boolean;
 }): ReactNode {
   const tUi = useOptionalWidgetTranslate();
   return (
@@ -468,7 +470,7 @@ function MergeReadinessPanel({
       <h3 className={styles.cmpHeading}>
         <InfoIcon size={12} /> {tUi("governedDelivery.ui.readiness")}
       </h3>
-      <MergeReadinessFeedback preview={preview} />
+      <MergeReadinessFeedback preview={preview} pending={pending} />
     </section>
   );
 }
@@ -657,8 +659,10 @@ function GovernedMergeBody({
       </p>
       <MergeTargetFields form={form} busy={async.busy} onChange={onChange} />
       <StrategySelector form={form} preview={preview} busy={async.busy} onChange={onChange} />
-      {preview !== null ? <MergeReadinessPanel preview={preview} /> : null}
-      {requiresApproval ? (
+      {preview !== null ? (
+        <MergeReadinessPanel preview={preview} pending={confirmation !== undefined} />
+      ) : null}
+      {requiresApproval && confirmation === undefined ? (
         <MergeApprovalGate
           confirmed={confirmed}
           busy={async.busy}

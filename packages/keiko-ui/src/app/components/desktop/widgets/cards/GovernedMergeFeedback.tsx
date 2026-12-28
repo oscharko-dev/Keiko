@@ -211,12 +211,14 @@ function MergeNoticeList({ notices }: { readonly notices: readonly Notice[] }): 
 
 export function MergeReadinessFeedback({
   preview,
+  pending,
 }: {
   readonly preview: GitDeliveryMergePreviewResponse;
+  readonly pending: boolean;
 }): ReactNode {
   return (
     <>
-      <MergeNoticeList notices={previewNotices(preview)} />
+      {pending ? null : <MergeNoticeList notices={previewNotices(preview)} />}
       <TechnicalDetails codes={previewCodes(preview)} />
     </>
   );

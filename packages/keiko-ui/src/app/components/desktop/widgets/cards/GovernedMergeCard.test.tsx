@@ -4,7 +4,7 @@
 // execute gated on mergeable + high-risk confirmation, the readable outcome banner (merged / blocked /
 // normalized provider rejection), and readable API errors.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { GovernedMergeCard, type GovernedMergeClient } from "./GovernedMergeCard";
@@ -244,7 +244,7 @@ describe("GovernedMergeCard", () => {
 
       fireEvent.click(await screen.findByRole("button", { name: "Vorschau" }));
       const explanation = await screen.findByText(
-        "Keiko konnte den Pull Request auf GitHub nicht prüfen. Öffne die Vorschau erneut, sobald GitHub erreichbar ist.",
+        "Keiko konnte den Pull Request auf GitHub nicht prüfen. Prüfe die Angaben und die GitHub-Verbindung und öffne dann die Vorschau erneut.",
       );
       expect(explanation).toBeVisible();
       expect(explanation.closest("[data-tone]")).toHaveAttribute("data-tone", "danger");
@@ -469,7 +469,13 @@ describe("GovernedMergeCard", () => {
       const mergePreview = vi.fn<GovernedMergeClient["mergePreview"]>();
       mergePreview
         .mockResolvedValueOnce(makePreview())
-        .mockResolvedValueOnce(makePreview())
+        .mockResolvedValueOnce(
+          makePreview({
+            recommendation: "needs-approval",
+            policyOutcome: "approval-gated",
+            requiresApproval: true,
+          }),
+        )
         .mockResolvedValueOnce(
           makePreview({
             recommendation: "already-merged",
@@ -499,7 +505,10 @@ describe("GovernedMergeCard", () => {
       expect(await screen.findByTestId("gm-outcome")).toHaveTextContent(message);
       expect(submit).toBeDisabled();
       fireEvent.click(preview);
-      expect(await screen.findByText("The pull request is ready to merge.")).toBeVisible();
+      const readiness = within(await screen.findByTestId("gm-readiness"));
+      expect(await readiness.findByText("recommendation: needs-approval")).not.toBeVisible();
+      expect(readiness.queryByText("Confirm the merge below to continue.")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("gm-approval")).not.toBeInTheDocument();
       expect(screen.getByTestId("gm-outcome")).toHaveTextContent(message);
       expect(submit).toBeDisabled();
       fireEvent.click(preview);

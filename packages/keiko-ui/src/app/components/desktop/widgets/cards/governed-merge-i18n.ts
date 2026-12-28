@@ -21,7 +21,7 @@ const EN = {
   unknownReadiness:
     "Keiko could not tell whether this pull request is ready to merge. Check it on GitHub, then run Preview again.",
   providerError:
-    "Keiko could not check the pull request on GitHub. Run Preview again when GitHub is reachable.",
+    "Keiko could not check the pull request on GitHub. Check the pull request details and your GitHub connection, then run Preview again.",
   ready: "The pull request is ready to merge.",
   approval: "Confirm the merge below to continue.",
   policy: "Keiko’s Git policy blocks this merge. Ask your administrator about the rule.",
@@ -84,7 +84,7 @@ const DE: Readonly<Record<MergeMessageKey, string>> = {
   unknownReadiness:
     "Keiko konnte nicht feststellen, ob der Pull Request für den Merge bereit ist. Prüfe ihn auf GitHub und öffne dann die Vorschau erneut.",
   providerError:
-    "Keiko konnte den Pull Request auf GitHub nicht prüfen. Öffne die Vorschau erneut, sobald GitHub erreichbar ist.",
+    "Keiko konnte den Pull Request auf GitHub nicht prüfen. Prüfe die Angaben und die GitHub-Verbindung und öffne dann die Vorschau erneut.",
   ready: "Der Pull Request ist bereit für den Merge.",
   approval: "Bestätige unten den Merge, um fortzufahren.",
   policy: "Keikos Git-Regeln blockieren diesen Merge. Frage deine Administration nach der Regel.",
