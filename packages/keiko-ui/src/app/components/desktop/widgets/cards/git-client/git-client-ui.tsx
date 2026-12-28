@@ -205,6 +205,11 @@ function outcomeTone(status: GitMutationOutcome["status"]): PillTone {
   return "neutral";
 }
 
+// Spoken urgency follows the outcome, independently of the card's visual tone.
+function outcomeAnnouncementRole(status: GitMutationOutcome["status"]): "alert" | undefined {
+  return status === "blocked" || status === "failed" ? "alert" : undefined;
+}
+
 // The local index and branch actions a concurrent Git operation on the same repository can refuse.
 // A delivery or merge `conflict` is a different cause with its own recovery, so it never reads busy.
 const LOCAL_REPOSITORY_ACTIONS = [
@@ -299,7 +304,7 @@ export function MutationOutcome({
       </StatusPill>
       <output
         data-testid={`${testid}-headline`}
-        role={outcome.status === "blocked" || outcome.status === "failed" ? "alert" : undefined}
+        role={outcomeAnnouncementRole(outcome.status)}
         className={styles.cmpOutcomeHeadline}
       >
         {action === undefined
