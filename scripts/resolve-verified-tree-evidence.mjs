@@ -647,9 +647,7 @@ export async function restoreCorrections(
   jobs,
   conclusions,
   token,
-  parent = process.env.KEIKO_PARENT,
-  read = api,
-  list = newestJobs,
+  { parent = process.env.KEIKO_PARENT, read = api, list = newestJobs } = {},
 ) {
   const steps = recordsOf(jobs);
   const claims = recordedProducers(steps);
@@ -657,13 +655,15 @@ export async function restoreCorrections(
   const entries = correctionEntries();
   requireClaimedMeasurements(claims, entries, conclusions);
   if (!SHA.test(parent) || !steps.includes("CI base " + parent)) return;
-  for (const [id, ...indices] of claims) {
+  // Keep the recorded order and stop at the first unreadable producer.
+  async function restore([id, ...indices]) {
     const run = await read(`/repos/${repo}/actions/runs/${id}`, token);
-    if (!producerOf(run, repo, pull, id)) continue;
+    if (!producerOf(run, repo, pull, id)) return;
     const previous = await list(repo, id, token);
-    if (!recordsOf(previous).includes("CI base " + parent)) continue;
+    if (!recordsOf(previous).includes("CI base " + parent)) return;
     inheritMeasurements(entries, conclusions, conclusionsOf(previous), indices);
   }
+  return claims.reduce((previous, claim) => previous.then(() => restore(claim)), Promise.resolve());
 }
 
 function producerOf(run, repo, pull, id) {

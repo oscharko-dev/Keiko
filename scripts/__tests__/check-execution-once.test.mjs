@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { decisions } from "../lib/ci-test-concept.mjs";
 import {
+  applicableInPlan,
   checksOfRun,
   executionsByCheck,
   pullRequestExecutions,
@@ -23,13 +25,36 @@ const RUNNER_PRECONDITIONS = new Set([
 ]);
 
 describe("each check runs once per tree on a pull request", () => {
-  it("finds no second execution of a check on the same platform", () => {
-    const duplicates = [...executionsByCheck(pullRequestExecutions("."))]
-      .filter(
-        ([key, places]) => places.length > 1 && !RUNNER_PRECONDITIONS.has(key.split(" @ ")[0]),
-      )
-      .map(([key, places]) => `${key}: ${places.join(" | ")}`);
-    expect(duplicates).toEqual([]);
+  it.each(["Full", ...Object.keys(decisions)])(
+    "finds no second execution of a check on the same platform for %s",
+    (plan) => {
+      const duplicates = [...executionsByCheck(pullRequestExecutions(".", plan))]
+        .filter(
+          ([key, places]) => places.length > 1 && !RUNNER_PRECONDITIONS.has(key.split(" @ ")[0]),
+        )
+        .map(([key, places]) => `${key}: ${places.join(" | ")}`);
+      expect(duplicates).toEqual([]);
+    },
+  );
+
+  it("reinstates an overlap when either side loses the trusted condition", () => {
+    const check = { if: "needs.change-scope.outputs.ci-plan == 'Version cut'" };
+    const owner = { if: "${{ !cancelled() && needs.change-scope.outputs.ci-plan != '' }}" };
+    expect(applicableInPlan("plan-checks", owner, check, "Full")).toBe(false);
+    expect(applicableInPlan("plan-checks", owner, check, "Version cut")).toBe(true);
+    expect(applicableInPlan("plan-checks", {}, check, "Full")).toBe(true);
+    expect(applicableInPlan("plan-checks", owner, {}, "Full")).toBe(true);
+    const guard = "!contains(needs.verified-tree.outputs.ci-out, ',ui,') && !cancelled()";
+    const live =
+      "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open')";
+    const job = { if: "${{ " + guard + " && " + live + " }}" };
+    expect(applicableInPlan("ui", job, {}, "Version cut")).toBe(false);
+    expect(applicableInPlan("ui", job, {}, "Full")).toBe(true);
+    const unknown = { if: job.if.replace(live, "(github.event_name == 'push' || true)") };
+    expect(applicableInPlan("ui", unknown, {}, "Version cut")).toBe(true);
+    expect(
+      applicableInPlan("ui", { if: job.if.replace(" }}", " || true }}") }, {}, "Version cut"),
+    ).toBe(true);
   });
 
   it("follows package scripts, workspace spellings and shell conditions to the checks they run", () => {

@@ -1998,7 +1998,7 @@ describe("the registered coverage jobs", () => {
       expect(step["timeout-minutes"]).toBeLessThan(job["timeout-minutes"]);
     }
     expect(job.if).toBe(
-      "${{ github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && vars.KEIKO_MAC_COVERAGE == 'on' && needs.change-scope.outputs.hotfix-lane != 'true' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/') && needs.verified-tree.outputs.measurements-only != 'true' }}",
+      "${{ !contains(needs.verified-tree.outputs.ci-out, ',mac-coverage,') && github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && vars.KEIKO_MAC_COVERAGE == 'on' && needs.change-scope.outputs.hotfix-lane != 'true' && !startsWith(github.head_ref, 'release/') && !startsWith(github.head_ref, 'hotfix/') && !startsWith(github.head_ref, 'dependabot/') && needs.verified-tree.outputs.measurements-only != 'true' }}",
     );
     expect(job.steps.at(-1).env).toEqual({
       BASE_SHA: "${{ github.event.pull_request.base.sha }}",

@@ -1335,7 +1335,7 @@ function qualifyingNpmReceiptArtifact({
 }
 
 /**
- * #4804: a qualification the release skipped because the pull request proved it on the same tree.
+ * #4804: a qualification the release skipped because the nightly run proved it on the publication commit.
  * `treeProvenJobs` is the publisher's own fresh derivation (scripts/lib/release-tree-proof.mjs),
  * never the release workflow's output. GitHub lists a skipped reusable-workflow call under the
  * caller's name alone, so a missing job counts as skipped.
@@ -1345,7 +1345,7 @@ function skippedJob(job) {
 }
 
 /**
- * A release qualification the pull request proved on the same tree may be skipped, never failed.
+ * A release qualification the nightly run proved on the publication commit may be skipped, never failed.
  * A job that calls a reusable workflow lists its skip under the caller's name only, so an absent
  * inner job is accepted only when its caller is itself listed as skipped.
  */
@@ -1368,7 +1368,7 @@ function treeProvenSkip(input, name) {
 
 /**
  * The release dispatch's own part: its current attempt was authorized for this tag, and the
- * customer-shape journey and the macOS native boundary passed there or were proven on this tree.
+ * customer-shape journey and the macOS native boundary passed there or were proven on this commit.
  */
 function assertReleaseRunQualifications(input) {
   const { releaseRun, releaseJobs } = input;

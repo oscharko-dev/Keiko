@@ -233,8 +233,12 @@ describe("the plan for ci.yml", () => {
       "measurement-records",
       "mac-coverage",
       "hotfix-lane",
+      "plan-checks",
       "sbom-provenance",
     ]);
+    expect(workflow("ci.yml").definition.jobs["plan-checks"].if).toContain(
+      "needs.change-scope.outputs.ci-plan != ''",
+    );
   });
 
   it("plans the reader and mandatory controls alone for measurement records", () => {

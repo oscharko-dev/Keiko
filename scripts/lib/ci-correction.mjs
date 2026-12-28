@@ -32,6 +32,7 @@ const browser = ["browser"];
 const native = ["windows-qualification", "server-test"];
 export const policy = Object.freeze({
   // Branch, admission, scan and aggregation bind the current event or complete history.
+  "plan-checks": null,
   "protected-branch-gate": null,
   "change-scope": null,
   "measurement-records": null,
@@ -68,6 +69,10 @@ export const policy = Object.freeze({
   "portable-secure-read": [],
   "cross-platform-smoke": native,
 });
+
+export function knownCorrectionInputs(paths) {
+  return paths.length > 0 && paths.every((path) => inputs.has(path));
+}
 
 export function affected(job, paths, table = policy) {
   const reads = table[job];

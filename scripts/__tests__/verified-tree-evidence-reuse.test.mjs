@@ -71,6 +71,7 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   PROTECTED_BRANCH_RESULT: "success",
   CORE_QUALITY_RESULT: "success",
   REPOSITORY_LINT_RESULT: "success",
+  SCRIPTS_RESULT: "success",
   COVERAGE_SONAR_RESULT: "success",
   SECRET_SCAN_RESULT: "success",
   SEMANTIC_DUPLICATION_RESULT: "success",
@@ -104,6 +105,7 @@ const REUSING = Object.freeze({
   TREE_EVIDENCE_TREE_SHA: "a2847b68a9c436c015dd07e6e542169c1eb56470",
   CORE_QUALITY_RESULT: "skipped",
   REPOSITORY_LINT_RESULT: "skipped",
+  SCRIPTS_RESULT: "skipped",
   COVERAGE_SONAR_RESULT: "skipped",
   SEMANTIC_DUPLICATION_RESULT: "skipped",
   SONAR_RULES_ENGINE_RESULT: "skipped",
@@ -243,11 +245,10 @@ function runResolver(env) {
 
 describe("every expensive job is gated on proven-tree evidence", () => {
   it.each(GATED_JOBS)("%s carries EXACTLY the approved condition", (name) => {
+    const plan = `!contains(needs.verified-tree.outputs.ci-out, ',${name},')`;
+    const expected = EXPECTED_CONDITIONS[name].replace("!cancelled()", `${plan} && !cancelled()`);
     expect(String(jobs[name].if)).toBe(
-      EXPECTED_CONDITIONS[name].replace(
-        " }}",
-        " && needs.verified-tree.outputs.measurements-only != 'true' }}",
-      ),
+      expected.replace(" }}", " && needs.verified-tree.outputs.measurements-only != 'true' }}"),
     );
   });
 
@@ -993,15 +994,17 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
   });
 });
 
+const MEASUREMENT_ONLY_RUN = {
+  ...REUSING,
+  TREE_VERIFIED: "false",
+  PROVEN_GATES: "",
+  MEASUREMENTS_ONLY: "true",
+  MEASUREMENTS_RESULT: "success",
+};
+
 describe("measurement record admission", () => {
   it("requires the readers, scope, branch, resolver and scan on both events", () => {
-    const results = {
-      ...REUSING,
-      TREE_VERIFIED: "false",
-      PROVEN_GATES: "",
-      MEASUREMENTS_ONLY: "true",
-      MEASUREMENTS_RESULT: "success",
-    };
+    const results = MEASUREMENT_ONLY_RUN;
     for (const CI_EVENT_NAME of ["push", "pull_request"]) {
       const lane = { ...results, CI_EVENT_NAME };
       expect(runAggregator(lane)).toBe(0);
@@ -1017,6 +1020,18 @@ describe("measurement record admission", () => {
       expect(runAggregator({ ...lane, MEASUREMENTS_ONLY: "false" })).not.toBe(0);
     }
   });
+  it("never lets two reasons to skip turn one run green", () => {
+    const planStep = jobs["change-scope"].steps.find((step) => step.id === "plan");
+    expect(planStep.if).toContain("steps.select.outputs.measurements-only != 'true'");
+    const lane = { ...MEASUREMENT_ONLY_RUN, CI_EVENT_NAME: "pull_request" };
+    expect(
+      runAggregator({ ...lane, PLAN_CHECKS_RESULT: "skipped", SCRIPTS_RESULT: "skipped" }),
+    ).toBe(0);
+    expect(runAggregator({ ...lane, CI_PLAN: "Documents only" })).not.toBe(0);
+    for (const key of ["PLAN_CHECKS_RESULT", "SCRIPTS_RESULT"])
+      for (const state of ["success", "failure", "cancelled"])
+        expect(runAggregator({ ...lane, [key]: state }), `${key} ${state}`).not.toBe(0);
+  });
   it("routes the product jobs through the selector and verifies records on both events", () => {
     for (const [id, job] of Object.entries(jobs)) {
       if (
@@ -1027,6 +1042,8 @@ describe("measurement record admission", () => {
           "secret-scan",
           "ci",
           "measurement-records",
+          // Gated on a base plan, which is never selected for measurement records.
+          "plan-checks",
           "hotfix-lane",
           "sbom-provenance",
         ].includes(id)

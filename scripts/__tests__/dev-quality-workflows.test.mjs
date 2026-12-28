@@ -116,7 +116,13 @@ describe("dev quality workflows", () => {
       { maxAliasCount: 0 },
     );
     expect(workflow.permissions).toEqual({});
-    expect(Object.keys(workflow.jobs)).toEqual(["verify"]);
+    expect(Object.keys(workflow.jobs)).toEqual(["input-plan", "verify"]);
+    expect(workflow.jobs["input-plan"].permissions).toEqual({
+      contents: "read",
+      actions: "read",
+      "pull-requests": "read",
+    });
+    expect(workflow.jobs.verify.needs).toBe("input-plan");
     const job = workflow.jobs.verify;
     expect(job).toMatchObject({
       "runs-on": "windows-2025",
@@ -1062,7 +1068,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' && needs.verified-tree.outputs.measurements-only != 'true' }}",
+      "if: ${{ !contains(needs.verified-tree.outputs.ci-out, ',coverage-sonar,') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' && needs.verified-tree.outputs.measurements-only != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");
@@ -1364,7 +1370,7 @@ describe("dev quality workflows", () => {
       expect(at(gate), gate).toBeLessThan(ordinaryAt);
     }
     for (const index of [ordinaryAt, optionalAt]) {
-      expect(job.steps[index].if).toBeUndefined();
+      expect(job.steps[index].if).toBe("needs.verified-tree.outputs.ci-plan != 'Version cut'");
       expect(job.steps[index]["continue-on-error"]).toBeUndefined();
     }
   });
@@ -1429,7 +1435,9 @@ describe("dev quality workflows", () => {
   it("omits the Windows matrix leg only for positively scoped non-Windows changes", () => {
     const osExpression = String(ciWorkflow.jobs["cross-platform-smoke"].strategy.matrix.os);
 
-    expect(osExpression).toBe("${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}");
+    expect(osExpression).toBe(
+      "${{ fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os) }}",
+    );
     expect(ciWorkflow.jobs["change-scope"].outputs["cross-platform-os"]).toBe(
       "${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}",
     );
@@ -1532,7 +1540,9 @@ describe("dev quality workflows", () => {
       / {2}cross-platform-smoke:\n[\s\S]*?(?=\n {2}firefox-smoke:\n)/u,
     )?.[0];
     expect(crossPlatform).toBeDefined();
-    expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    expect(crossPlatform).toContain(
+      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
+    );
     expect(crossPlatform).toContain("npm run check:native:macos");
     // #3350: the command-spawn wrapper smoke needs no MSVC, so it runs before the compiler config.
     const cmdSpawnSmoke = ciWorkflow.jobs["cross-platform-smoke"].steps.find(

@@ -81,16 +81,14 @@ function missingAtPublication(root, run, published) {
     "lost qualification",
   );
   const base = "repos/" + repository;
-  const pulls = before.read(base + "/commits/" + sha + "/pulls?per_page=100").body;
-  const head = single(pulls, "release pull").head.sha;
-  const checks = base + "/commits/" + head + "/check-runs?filter=latest&per_page=100&page=1";
+  const checks = base + "/commits/" + sha + "/check-runs?filter=latest&per_page=100&page=1";
   const prior = single(
-    before.read(checks).body.check_runs.filter((entry) => entry.name === lost.pullRequestCheck),
+    before.read(checks).body.check_runs.filter((entry) => entry.name === lost.nightlyCheck),
     "original check",
   );
   const current = after.read(checks);
   requireProof(current.status === 200, "fresh check listing");
-  const latest = current.body.check_runs.find((entry) => entry.name === lost.pullRequestCheck);
+  const latest = current.body.check_runs.find((entry) => entry.name === lost.nightlyCheck);
   if (!latest || latest.id !== prior.id || latest.conclusion !== "success") return;
   const jobId = /\/job\/(\d+)$/u.exec(prior.details_url)?.[1];
   const job = base + "/actions/jobs/" + jobId;
@@ -128,10 +126,29 @@ async function reuse(root, lost) {
   return release.proof;
 }
 
-function treeDiffers(root, run, phase) {
+function commitDiffers(root, run, phase) {
   const { repository, sha } = coordinates(run);
   const { read } = records(directory(root, phase));
   const base = "repos/" + repository + "/commits/";
+  const query = "/check-runs?filter=latest&per_page=100&page=1";
+  const listing = read(base + sha + query).body;
+  requireProof(
+    Array.isArray(listing.check_runs) &&
+      listing.total_count === listing.check_runs.length &&
+      listing.check_runs.length < 100,
+    "complete publication inventory",
+  );
+  for (const entry of TREE_PROVEN_RELEASE_JOBS) {
+    requireProof(
+      !listing.check_runs.some(
+        (check) =>
+          check.name === entry.nightlyCheck &&
+          check.head_sha === sha &&
+          check.conclusion === "success",
+      ),
+      "changed publication commit",
+    );
+  }
   const original = read(base + sha).body.commit.tree.sha;
   const pulls = read(base + sha + "/pulls?per_page=100").body;
   requireProof(pulls.length > 0 && /^[a-f0-9]{40}$/u.test(original), "reference tree");
@@ -147,7 +164,7 @@ export async function releaseTree(root) {
   const changed = directory(root, "changed");
   const run = json(changed, "run.json");
   for (const phase of ["authorize", "publisher"]) {
-    treeDiffers(changed, run, phase);
+    commitDiffers(changed, run, phase);
     requireProof(stage(changed, phase, run).size === 0, "tree reuse");
   }
   const { input, proof } = await artifacts(changed, new Set());

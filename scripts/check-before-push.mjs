@@ -53,6 +53,22 @@ const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
  * `job/step`, by what happens to them. A step that is not listed turns the check red.
  */
 export const OTHER_STEPS = Object.freeze({
+  "GitHub only: publish the measured base and exact candidate in the successful attempt's job record":
+    [
+      "change-scope/Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}",
+    ],
+  "GitHub only: read the merge object without running it so the trusted base can classify the diff":
+    [
+      "input-plan/Read portable-assets merge revision as data",
+      "input-plan/Read windows-governed-checks merge revision as data",
+      "input-plan/Read windows-native-toolchain merge revision as data",
+      "input-plan/Read workbench-journeys merge revision as data",
+    ],
+  "GitHub only: check all three hosted script blobs before accepting the scoped merge": [
+    "plan-checks/Require each applicable scripts shard",
+    "plan-checks/Verify every script coverage shard delivered its evidence",
+  ],
+
   "run here: the pull request's secret scan": [
     "secret-scan/Install the checksum-pinned Gitleaks OSS binary",
     "secret-scan/Reject secrets introduced anywhere in the pull-request history",

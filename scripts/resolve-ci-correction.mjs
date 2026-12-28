@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { measuredPullRequest } from "./check-pull-request-base.mjs";
 import { selectCorrections, receipt, recordsOf } from "./lib/ci-correction.mjs";
 import { acceptCoverageArtifacts } from "./resolve-reusable-coverage.mjs";
@@ -40,7 +41,10 @@ export function samePull(run, pull) {
 }
 
 function git(...args) {
-  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync(resolveHostExecutable("git"), args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 // Every intervening commit matters, including both sides of renames and reverts.
@@ -187,6 +191,8 @@ export async function resolveCorrection(pull) {
 }
 
 async function main() {
+  const full = process.env.KEIKO_CI_FULL_TESTS;
+  if (full && full !== "false") return;
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
   const { number, base, head } = event.pull_request;
   const repo = process.env.GITHUB_REPOSITORY;
