@@ -15,7 +15,6 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
-import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { fetchCodingTask, updateCodingTask } from "@/lib/coding-history-api";
 import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -25,7 +24,12 @@ import { secureRandomId } from "@/lib/secure-random";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import type { ClientDiagnosticCodingHistoryScope } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-import { useNewTaskPlace, type NewTaskPlace, type UnreadyTaskPlace } from "./useNewTaskPlace";
+import {
+  useNewTaskPlace,
+  type NewTaskPlace,
+  type NewTaskPlaceInput,
+  type UnreadyTaskPlace,
+} from "./useNewTaskPlace";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 
 /** The task the person chose to fork, and where: just before a user message, or as it ended. */
@@ -66,6 +70,10 @@ export interface CodingTaskSession {
   /** Whether a handed-over draft may reach this window's composer now (see `CodingTaskHandoff`). */
   readonly handoff: CodingTaskHandoff;
   readonly newTask: () => Promise<void>;
+  /** One New task request is waiting for checks or opening its workspace. */
+  readonly newTaskPending?: boolean;
+  /** A request to leave the current task is waiting for its draft or workspace. */
+  readonly newTaskWaiting?: boolean;
   /** Present while a new task's worktree is not bound: nothing starts there until that question ends. */
   readonly newPlace?: UnreadyTaskPlace;
   readonly finish: () => Promise<void>;
@@ -94,16 +102,11 @@ export interface CodingTaskSession {
  */
 export type CodingTaskHandoff = "pending" | "unread" | "task" | "fresh";
 
-interface SessionInput {
+interface SessionInput extends NewTaskPlaceInput {
   readonly snapshot: CodingWorkbenchRuntimeSnapshot | null;
   readonly active: boolean;
-  readonly workspace: ActiveWorkspaceApi | null;
-  readonly root: string | undefined;
-  readonly location?: WorkbenchExecutionLocation;
-  /** The window still asks where to work: a new task writes no workspace before the answer. */
-  readonly placeOpen?: boolean;
   /** A picked task works in the person's own folder at this root, which they have not chosen here. */
-  readonly onOwnFolderRefused?: ((root: string) => void) | undefined;
+  readonly onPlaceRefused?: ((root: string, place: WorkbenchExecutionLocation) => void) | undefined;
   readonly selection: string | undefined;
   readonly heldDraftTaskId?: string | undefined;
   readonly waitingForDraft?: boolean | undefined;
@@ -122,9 +125,6 @@ interface SessionInput {
   /** The run the person left with New task in this window; a reload does not follow it again. */
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: ((runId: string | undefined) => void) | undefined;
-  /** A new task's worktree this window does not work in yet, as the window saved it. */
-  readonly savedNewPlace?: string | undefined;
-  readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
 }
 
 /**
@@ -186,6 +186,7 @@ interface TaskLoader {
   readonly error: boolean;
   readonly setError: (value: boolean) => void;
   readonly sequence: { current: number };
+  readonly navigation: TaskNavigation;
   readonly load: LoadTask;
   /** What `retry` repeats: the last foreground operation that failed. */
   readonly retryOperation: { current: (() => void) | undefined };
@@ -234,7 +235,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
     scopeTasks,
     taskSwitch.forgetDraftOwner,
   );
-  const steps = { load, switchTo, newTask: taskStart.newTask };
+  const steps = { load, switchTo, ...taskStart, navigation: controller.navigation };
   const resolvedRun = useSessionSelection(input, steps, ignoredRun, awaitingRun, scopeTasks);
   useScopeRestore(latest, scopeTasks, switchTo, syncScope);
   const { finish, retry } = useFinishAndRetry(
@@ -248,7 +249,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const view = sessionView(input, scoped, controller, ignoredRun.current, resolvedRun);
   slotTask.current = slotDraftOwner(input.snapshot, ignoredRun.current, view.handoff);
   return {
-    ...heldSessionView(input, controller, view, taskSwitch.draftHeld),
+    ...heldSessionView(input, controller, view, taskSwitch.draftHeld, taskStart.newTaskPending),
     preview: taskPreview(controller, ignoredRun, awaitingRun),
     ...taskStart,
     finish,
@@ -278,10 +279,11 @@ function heldSessionView(
   controller: TaskLoader,
   view: ReturnType<typeof sessionView>,
   draftHeld: boolean,
+  newTaskPending: boolean,
 ): ReturnType<typeof sessionView> & Pick<CodingTaskSession, "draftHeld"> {
   return {
     ...view,
-    pending: controller.pending || input.waitingForDraft === true,
+    pending: controller.pending || input.waitingForDraft === true || newTaskPending,
     draftHeld,
     ...(draftHeld ? { handoff: "task" as const } : {}),
   };
@@ -350,6 +352,8 @@ function taskHandoff(
   return state.error ? "unread" : "fresh";
 }
 
+type NewTaskAction = (after?: "completion") => Promise<void>;
+
 /** What a failed completion's Retry is bound to: the task and history scope it was offered for. */
 interface FinishRetryBinding {
   readonly taskId: string;
@@ -367,29 +371,30 @@ function useFinishAndRetry(
   active: boolean,
   scopeKey: string,
   controller: TaskLoader,
-  newTask: () => Promise<void>,
+  newTask: NewTaskAction,
 ): Pick<CodingTaskSession, "finish" | "retry"> {
-  const { detail, setPending, setError, retryOperation } = controller;
+  const { detail, setPending, setError, retryOperation, navigation } = controller;
   const binding = useRef<FinishRetryBinding | undefined>(undefined);
   const live = useLiveTask(scopeKey, detail);
   const finishRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const finish = async (): Promise<void> => {
     if (active || detail === null) return;
     const taskId = detail.task.id;
-    const startedIn = scopeKey;
+    const revision = navigation.current.revision;
+    const ownsCompletion = (): boolean =>
+      navigation.current.revision === revision && live.current.scopeKey === scopeKey;
     setPending(true);
     try {
       await updateCodingTask(taskId, { status: "completed" });
-      // Another repository was selected while the completion ran: it must not provision there.
-      if (live.current.scopeKey === startedIn) await newTask();
+      if (ownsCompletion()) await newTask("completion");
     } catch (cause) {
       reportFailure(cause);
-      if (live.current.scopeKey === startedIn) {
-        offerFinishRetry(binding, retryOperation, finishRef, { taskId, scopeKey: startedIn }, live);
+      if (ownsCompletion()) {
+        offerFinishRetry(binding, retryOperation, finishRef, { taskId, scopeKey }, live);
         setError(true);
       }
     } finally {
-      setPending(false);
+      if (navigation.current.revision === revision) setPending(false);
     }
   };
   finishRef.current = finish;
@@ -538,6 +543,26 @@ function useTaskFork(
   return { fork: pending?.source ?? null, beginFork, cancelFork, continueIn };
 }
 
+function switchToChosenWorkspace(
+  workspace: NonNullable<SessionInput["workspace"]>,
+  automaticBinding: SessionInput["automaticBinding"],
+  workspaceId: string,
+  onPlaceOpen?: () => void,
+): Promise<boolean> {
+  const candidate = automaticBinding?.current;
+  if (automaticBinding !== undefined && candidate !== undefined) {
+    const target = workspace.instances.find((instance) => instance.workspaceId === workspaceId);
+    if (
+      candidate.workspaceId === workspaceId ||
+      (target !== undefined && candidate.matches(target))
+    )
+      automaticBinding.current = undefined;
+  }
+  return onPlaceOpen === undefined
+    ? workspace.switchTo(workspaceId)
+    : workspace.switchTo(workspaceId, onPlaceOpen);
+}
+
 /** Requests the fork in the target workspace and switches there; a refused switch drops it. */
 function useContinueIn(
   input: SessionInput,
@@ -546,6 +571,7 @@ function useContinueIn(
   setForkTarget: (workspaceId: string | undefined) => void,
 ): CodingTaskSession["continueIn"] {
   const runId = input.snapshot?.runId;
+  const { automaticBinding } = input;
   return useCallback(
     async (target: CodingTaskForkTarget): Promise<void> => {
       if (input.active || detail === null || input.workspace === null) return;
@@ -554,11 +580,12 @@ function useContinueIn(
         source: { taskId: detail.task.id, title: detail.task.title, targetWorkspace: target },
       });
       setForkTarget(target.workspaceId);
-      if (await input.workspace.switchTo(target.workspaceId)) return;
+      if (await switchToChosenWorkspace(input.workspace, automaticBinding, target.workspaceId))
+        return;
       setPending(null);
       setForkTarget(undefined);
     },
-    [detail, input.active, input.workspace, runId, setPending, setForkTarget],
+    [automaticBinding, detail, input.active, input.workspace, runId, setPending, setForkTarget],
   );
 }
 
@@ -662,7 +689,8 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
     reading,
     state.setError,
   );
-  const controls = { ...state, ...preview, sequence, retryOperation, reading };
+  const navigation = useTaskNavigation(latest.current.selection);
+  const controls = { ...state, ...preview, sequence, navigation, retryOperation, reading };
   const reader = { ...controls, latest, scopeRevision };
   const current = useRef(reader);
   current.current = reader;
@@ -929,14 +957,19 @@ async function activateHistoryTask(
     return false;
   }
   if (!activate) return true;
-  const workspace = latest.current.workspace;
+  const { workspace, automaticBinding } = latest.current;
   if (workspace === null) throw new Error("Workspace unavailable");
   let placeOpen = false;
-  const switched = await workspace.switchTo(result.task.workspaceId, () => {
-    placeOpen = true;
-    // The task stays on display while the window asks; it goes on once the person chose its place.
-    latest.current.onOwnFolderRefused?.(result.task.projectPath);
-  });
+  const switched = await switchToChosenWorkspace(
+    workspace,
+    automaticBinding,
+    result.task.workspaceId,
+    () => {
+      placeOpen = true;
+      // The task stays on display while the window asks; it goes on once the person chose its place.
+      latest.current.onPlaceRefused?.(result.task.projectPath, "local");
+    },
+  );
   if (placeOpen) return "place-open";
   return switched ? true : "preview";
 }
@@ -1475,11 +1508,11 @@ function useTaskSwitch(
 }
 
 // What leaving the displayed task records: a discarded draft and a recovery left behind.
-function reportTaskLeft(current: SessionInput): void {
+function reportTaskLeft(current: SessionInput, correlationId = newClientCorrelationId()): void {
   if (current.onDraftReset !== undefined) {
     current.onDraftReset();
     reportClientDiagnostic("[keiko] coding task draft reset", {
-      correlationId: newClientCorrelationId(),
+      correlationId,
       composerActivity: "coding-task-reset",
     });
   }
@@ -1505,8 +1538,22 @@ async function placeNewTask(
   }
 }
 
-function newTaskLocked(input: SessionInput): boolean {
-  return input.active || input.waitingForDraft === true;
+function newTaskLocked(
+  input: SessionInput,
+  pendingPlaceCorrelationId: string | undefined,
+  after?: "completion",
+): boolean {
+  const { workspace } = input;
+  if (input.active || input.waitingForDraft === true) return true;
+  if (after === "completion" || workspace === null) return false;
+  // A second New task can replace its own in-flight bind while the previous place is known.
+  if (
+    input.placeOpen !== true &&
+    pendingPlaceCorrelationId !== undefined &&
+    workspace.canReplaceProvision?.(pendingPlaceCorrelationId) === true
+  )
+    return false;
+  return bindingPending(workspace);
 }
 
 function useNewTask(
@@ -1516,41 +1563,162 @@ function useNewTask(
   controller: TaskLoader,
   scopeTasks: ScopeTasks,
   forgetDraftOwner: () => void,
-  openPlace: NewTaskPlace["open"],
-): () => Promise<void> {
-  const { sequence, setDetail, setError, setPending, retryOperation, setPreview } = controller;
-  const newTask = useCallback(async (): Promise<void> => {
-    const current = latest.current;
-    if (newTaskLocked(current)) return;
-    forgetDraftOwner();
-    reportTaskLeft(current);
-    ignoredRun.current = current.snapshot?.runId;
-    current.onTaskPicked?.(undefined);
-    current.onLeftRun?.(ignoredRun.current);
-    if (current.root !== undefined) scopeTasks.current.delete(current.root);
-    awaitingRun.current = current.snapshot === null ? {} : undefined;
-    sequence.current += 1;
-    retryOperation.current = undefined;
-    setPreview(undefined);
-    setDetail(null);
-    setError(false);
-    setPending(true);
-    await placeNewTask(() => openPlace(current), { setError, setPending });
-  }, [
-    latest,
-    forgetDraftOwner,
-    ignoredRun,
-    awaitingRun,
-    sequence,
-    setDetail,
-    setPreview,
-    setError,
-    setPending,
-    retryOperation,
-    scopeTasks,
-    openPlace,
-  ]);
-  return newTask;
+  place: NewTaskPlace,
+): (correlationId: string) => Promise<void> {
+  const { sequence, navigation, setDetail, setError, setPending, retryOperation, setPreview } =
+    controller;
+  const { open } = place;
+  return useCallback(
+    async (correlationId: string): Promise<void> => {
+      const current = latest.current;
+      consumeSelectionForNewTask(current, navigation);
+      forgetDraftOwner();
+      reportTaskLeft(current, correlationId);
+      ignoredRun.current = current.snapshot?.runId;
+      current.onTaskPicked?.(undefined);
+      current.onLeftRun?.(ignoredRun.current);
+      if (current.root !== undefined) scopeTasks.current.delete(current.root);
+      awaitingRun.current = current.snapshot === null ? {} : undefined;
+      sequence.current += 1;
+      retryOperation.current = undefined;
+      setPreview(undefined);
+      setDetail(null);
+      setError(false);
+      setPending(true);
+      await placeNewTask(() => open(current), { setError, setPending });
+    },
+    [
+      latest,
+      forgetDraftOwner,
+      ignoredRun,
+      awaitingRun,
+      sequence,
+      navigation,
+      setDetail,
+      setPreview,
+      setError,
+      setPending,
+      retryOperation,
+      scopeTasks,
+      open,
+    ],
+  );
+}
+
+interface NewTaskRequest {
+  readonly promise: Promise<void>;
+  readonly resolve: (result?: Promise<void>) => void;
+  readonly correlationId: string;
+  readonly repository: string | undefined;
+  readonly after: Parameters<NewTaskAction>[0];
+  readonly selection: string | undefined;
+  opening: boolean;
+}
+
+function newTaskRepository(input: SessionInput): string | undefined {
+  return input.registeredRepository ?? input.root;
+}
+
+function deferredNewTask(
+  input: SessionInput,
+  correlationId: string,
+  after: Parameters<NewTaskAction>[0],
+): NewTaskRequest {
+  let resolve!: NewTaskRequest["resolve"];
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return {
+    promise,
+    resolve,
+    correlationId,
+    repository: newTaskRepository(input),
+    selection: input.selection,
+    after,
+    opening: false,
+  };
+}
+
+/** Leave only after the workspace read settles. A later explicit History pick owns the window. */
+function settleDeferredNewTask(
+  queued: NewTaskRequest,
+  input: SessionInput,
+  pendingPlace: string | undefined,
+  clear: () => void,
+  begin: (queued: NewTaskRequest) => void,
+): void {
+  const repository = newTaskRepository(input);
+  const changedRepository =
+    queued.repository !== undefined && repository !== undefined && queued.repository !== repository;
+  const pickedTask =
+    input.selection !== queued.selection &&
+    input.selection !== undefined &&
+    !input.selection.startsWith("new:");
+  if (changedRepository || pickedTask) {
+    clear();
+    reportClientDiagnostic("[keiko] coding task reset superseded", {
+      correlationId: queued.correlationId,
+      composerActivity: "coding-task-reset-superseded",
+    });
+    queued.resolve();
+  } else if (!newTaskLocked(input, pendingPlace, queued.after)) {
+    begin(queued);
+  }
+}
+
+type NewTaskStatus = "idle" | "waiting" | "opening";
+
+interface NewTaskControls {
+  readonly newTask: NewTaskAction;
+  readonly newTaskWaiting: boolean;
+  readonly newTaskPending: boolean;
+}
+
+function useNewTaskRequest(
+  latest: { current: SessionInput },
+  navigation: TaskNavigation,
+  pendingPlace: string | undefined,
+  open: (correlationId: string) => Promise<void>,
+): NewTaskControls {
+  const request = useRef<NewTaskRequest | undefined>(undefined);
+  const [status, setStatus] = useState<NewTaskStatus>("idle");
+  const clear = useCallback((): void => {
+    request.current = undefined;
+    setStatus("idle");
+  }, []);
+  const begin = useCallback(
+    (queued: NewTaskRequest): void => {
+      queued.opening = true;
+      setStatus("opening");
+      queued.resolve(open(queued.correlationId).finally(clear));
+    },
+    [clear, open],
+  );
+  useEffect(() => {
+    const queued = request.current;
+    if (queued === undefined || queued.opening) return;
+    settleDeferredNewTask(queued, latest.current, pendingPlace, clear, begin);
+  });
+  const newTask = useCallback<NewTaskAction>(
+    (after) => {
+      const input = latest.current;
+      if (request.current !== undefined) return request.current.promise;
+      if (input.active) return Promise.resolve();
+      const queued = deferredNewTask(input, newClientCorrelationId(), after);
+      request.current = queued;
+      navigation.current.revision += 1;
+      if (newTaskLocked(input, pendingPlace, after)) {
+        setStatus("waiting");
+        reportClientDiagnostic("[keiko] coding task reset deferred", {
+          correlationId: queued.correlationId,
+          composerActivity: "coding-task-reset-deferred",
+        });
+      } else begin(queued);
+      return queued.promise;
+    },
+    [latest, navigation, pendingPlace, begin],
+  );
+  return { newTask, newTaskWaiting: status === "waiting", newTaskPending: status !== "idle" };
 }
 
 /** New task, and the place it is still waiting for when its worktree was not bound. */
@@ -1561,24 +1729,31 @@ function useNewTaskWithPlace(
   controller: TaskLoader,
   scopeTasks: ScopeTasks,
   forgetDraftOwner: () => void,
-): Pick<CodingTaskSession, "newTask" | "newPlace"> {
+): Pick<CodingTaskSession, "newPlace"> & NewTaskControls & { readonly newTaskOpening: boolean } {
   const place = useNewTaskPlace(latest.current);
-  const newTask = useNewTask(
+  const open = useNewTask(
     latest,
     ignoredRun,
     awaitingRun,
     controller,
     scopeTasks,
     forgetDraftOwner,
-    place.open,
+    place,
   );
-  return { newTask, ...(place.unready === undefined ? {} : { newPlace: place.unready }) };
+  const task = useNewTaskRequest(latest, controller.navigation, place.pendingCorrelationId, open);
+  return {
+    ...task,
+    newTaskOpening: task.newTaskPending && !task.newTaskWaiting,
+    ...(place.unready === undefined ? {} : { newPlace: place.unready }),
+  };
 }
 
 interface SelectionSteps {
   readonly load: LoadTask;
   readonly switchTo: LoadTask;
   readonly newTask: () => Promise<void>;
+  readonly newTaskOpening: boolean;
+  readonly navigation: TaskNavigation;
 }
 
 /** The slot's run a pick leaves behind; opening the task on screen again keeps that task's own run. */
@@ -1612,7 +1787,7 @@ function returnToRun(
 
 function useSessionSelection(
   input: SessionInput,
-  { load, switchTo, newTask }: SelectionSteps,
+  { load, switchTo, newTask, newTaskOpening, navigation }: SelectionSteps,
   ignoredRun: { current: string | undefined },
   awaitingRun: { current: AwaitedRun },
   scopeTasks: ScopeTasks,
@@ -1623,20 +1798,20 @@ function useSessionSelection(
   const leftRun = runLeftBy(selection, snapshot);
   const host = useRef(input);
   host.current = input;
-  const lastSelection = useRemountedSelection();
   useEffect(() => {
     // #3631: the host consumes a selection by clearing it, so picking the same task again is a new
     // pick: a failed activation can be retried from Coding History.
     if (selection === undefined) {
-      lastSelection.current = undefined;
+      navigation.current.handled = undefined;
       return;
     }
-    if (lastSelection.current === selection || active) return;
-    if (waitingForDraft === true || waitingForBinding) return;
-    lastSelection.current = selection;
-    host.current.onSelectionHandled?.();
-    if (selection.startsWith("new:")) void newTask();
+    if (navigation.current.handled === selection || active) return;
+    const fresh = selection.startsWith("new:");
+    if (fresh ? newTaskOpening : waitingForDraft === true || waitingForBinding) return;
+    navigation.current.handled = selection;
+    if (fresh) void newTask();
     else {
+      host.current.onSelectionHandled?.();
       host.current.onTaskPicked?.(selection);
       returnToRun(ignoredRun, awaitingRun, { taskId: selection, leftRun }, host);
       void switchTo(selection, true);
@@ -1649,9 +1824,10 @@ function useSessionSelection(
     leftRun,
     switchTo,
     newTask,
+    newTaskOpening,
     ignoredRun,
     awaitingRun,
-    lastSelection,
+    navigation,
   ]);
   useFollowedRun(input, load, ignoredRun, awaitingRun, scopeTasks, setResolvedRun);
   return resolvedRun;
@@ -1795,15 +1971,36 @@ function useCoalescedRefresh(
  * read anew instead of leaving the window on "Loading task…" (#4271). A New task pick is not
  * repeated: it provisions a workspace.
  */
-function useRemountedSelection(): { current: string | undefined } {
-  const lastSelection = useRef<string | undefined>(undefined);
+type TaskNavigation = {
+  current: { selection: string | undefined; handled: string | undefined; revision: number };
+};
+
+function useTaskNavigation(selection: string | undefined): TaskNavigation {
+  const navigation = useRef<TaskNavigation["current"]>({
+    selection,
+    handled: undefined,
+    revision: 0,
+  });
+  if (selection !== navigation.current.selection) {
+    navigation.current.selection = selection;
+    if (selection !== undefined) navigation.current.revision += 1;
+  }
   useEffect(
     () => (): void => {
-      if (lastSelection.current?.startsWith("new:") !== true) lastSelection.current = undefined;
+      if (navigation.current.handled?.startsWith("new:") !== true)
+        navigation.current.handled = undefined;
     },
     [],
   );
-  return lastSelection;
+  return navigation;
+}
+
+function consumeSelectionForNewTask(input: SessionInput, navigation: TaskNavigation): void {
+  const { selection } = input;
+  if (selection === undefined) return;
+  if (navigation.current.handled === selection && !selection.startsWith("new:")) return;
+  navigation.current.handled = selection;
+  input.onSelectionHandled?.();
 }
 
 /**

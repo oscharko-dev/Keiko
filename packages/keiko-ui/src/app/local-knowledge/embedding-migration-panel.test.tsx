@@ -1197,6 +1197,14 @@ describe("EmbeddingMigrationPanel", () => {
       "MIGRATION_CHOICES_INCOMPLETE",
       "The choices no longer fit the pods. Check them and start again.",
     ],
+    [
+      "MIGRATION_POD_UNKNOWN",
+      "A chosen Knowledge Pod no longer exists. Check your choices and start again.",
+    ],
+    [
+      "MIGRATION_POD_NOT_LEFT_BEHIND",
+      "A chosen Knowledge Pod no longer needs this repair. Check your choices and start again.",
+    ],
     ["MIGRATION_CANCELLED", "The change was stopped before it started."],
     [
       "LOCAL_KNOWLEDGE_CONFLICT",

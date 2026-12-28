@@ -46,20 +46,20 @@ large-document path hooks in.
 `LargeDocumentResourcePolicy` (`keiko-contracts`) separates every bounded
 dimension instead of collapsing them into the single parser `maxBytes` constant:
 
-| Dimension                                                         | Field                            | Default    |
-| ----------------------------------------------------------------- | -------------------------------- | ---------- |
-| Raw file bytes                                                    | `maxRawFileBytes`                | 1 GiB      |
-| Extracted text bytes                                              | `maxExtractedTextBytes`          | 256 MiB    |
-| Parser pages / units                                              | `maxParserUnits`                 | 200,000    |
-| Parser objects                                                    | `maxParserObjects`               | 25,000,000 |
-| Chunk count                                                       | `maxChunkCount`                  | 2,000,000  |
-| Embedding batch count                                             | `maxEmbeddingBatchCount`         | 100,000    |
-| Stall bound per unit of work                                      | `maxWallClockMs`                 | 60 min     |
-| Cancellation deadline                                             | `cancellationDeadlineMs`         | 15 s       |
-| Retry count (crashes only; a pause or clean shutdown spends none) | `maxRetryCount`                  | 3          |
-| Persisted storage growth                                          | `maxPersistedStorageGrowthBytes` | 512 MiB    |
-| Large-file preflight threshold                                    | `largeFileThresholdBytes`        | 64 MiB     |
-| Page window size                                                  | `extractionWindowPages`          | 16         |
+| Dimension                                                        | Field                            | Default    |
+| ---------------------------------------------------------------- | -------------------------------- | ---------- |
+| Raw file bytes                                                   | `maxRawFileBytes`                | 1 GiB      |
+| Extracted text bytes                                             | `maxExtractedTextBytes`          | 256 MiB    |
+| Parser pages / units                                             | `maxParserUnits`                 | 200,000    |
+| Parser objects                                                   | `maxParserObjects`               | 25,000,000 |
+| Chunk count                                                      | `maxChunkCount`                  | 2,000,000  |
+| Embedding batches per document in one run                        | `maxEmbeddingBatchCount`         | 100,000    |
+| Stall bound per unit of work                                     | `maxWallClockMs`                 | 60 min     |
+| Cancellation deadline                                            | `cancellationDeadlineMs`         | 15 s       |
+| Retry count (an unfinished process start spends one; more in §5) | `maxRetryCount`                  | 3          |
+| Persisted storage growth                                         | `maxPersistedStorageGrowthBytes` | 512 MiB    |
+| Large-file preflight threshold                                   | `largeFileThresholdBytes`        | 64 MiB     |
+| Page window size                                                 | `extractionWindowPages`          | 16         |
 
 `maxWallClockMs` bounds one unit of work: a whole standard-path document, or one page window of
 a progressive document. A large document that keeps finishing windows runs as long as it needs;
@@ -114,6 +114,9 @@ embedding identity).
 A PDF run learns which repeated lines are page furniture across its windows. A
 resumed run restores that set instead of reading it back from the last window, so
 a header that skips a few pages is removed exactly as a continuous run removes it.
+Only the pass that reads pages writes that set. Cutting and embedding passages leaves it as it is, so a
+document that was read in part, because one window took too long, and then stopped while it was embedded
+goes on with what its windows had learned.
 The checkpoint stores at most 256 truncated SHA-256 digests of those lines, never
 the lines themselves. Hashes of short repeated lines are not encryption: they sit
 beside the other hashes of the row and could be matched against a guessed line.
@@ -128,6 +131,77 @@ furniture digests cannot be read) and the job restarts cleanly with a
 unwinding so the cancelled state is durable and resumable. A resumed run replaces
 what the stopped run reported at its end, so "cancelled" does not outlive the run
 that finished the document.
+
+A window stores what it reported about its pages in the same transaction as the pages themselves. A
+resumed run does not read those pages again, so a process that is killed keeps the page warnings, and
+the partial coverage they mean, just like a run that was stopped. `indexing.document.extracted`
+records how many page warnings a large document is stored with (`pageWarningCount`).
+
+Before reading pages or processing passages, Keiko writes one count in the live store in a
+transaction. A process that ends before the read returns leaves its start counted. When the read
+returns on its own, its count is cleared. A failed count write ends that read with the SQLite error.
+Pause, Cancel and an intentional close immediately restore the earlier count even if the process
+exits while the reader is still unwinding.
+
+A successful write of a new page or passage earns credit only when the next compatible run
+continues beyond it. A run that repeatedly reaches the same place is refused after `maxRetryCount`
+retries beyond its initial start. Changed bytes or a newer reader start a new count. An incomplete
+replacement lives in temporary SQLite. Its mirrored checkpoint can show activity in the UI, but
+its pages and passages disappear with the process, so the next attempt starts again and the prior
+attempt stays counted. A refused replacement leaves the published text and vectors in service.
+
+`indexing.document.extraction-started` records the pages, retry count and learned furniture count
+that the checkpoint held before the run. `indexing.document.resume-decided` records the decision
+before reading another page or processing passages. It includes the saved debt after applying
+any verified progress, the bound, the reason and whether the reader actually resumed. A
+checkpoint's `retryCount` reflects the live decision. The live read note owns the count across
+process exits and replacements. A completed document has nothing left to resume.
+
+A failure of the search or context model says nothing about the document. Its pages, its passages and
+the vectors it has stay, its checkpoint ends at `failed` with its passages counted, and the next run
+goes on from the first passage without a vector. It extracts no page again. A PDF is still opened
+again, and the text layer of up to one page window before the resume point is read once more, only to
+learn how the last page ended; nothing of it is stored a second time. Such a run came to its end, so it
+spends none of the bounded retries, however long an outage lasts.
+
+The same holds when a run reaches `maxEmbeddingBatchCount` (`RESOURCE_POLICY_EXCEEDED`) or finds that
+vectors keep disappearing from the store (`PERSISTENCE_FAILED`). The batch cap therefore bounds the
+work of one run, not of the document: each further run embeds up to the cap again until the document
+is complete. It holds as well when the outage breaker stops the run before the document's turn: pages
+without passages are cut into passages first, because a checkpoint that failed without any starts
+over. If the run ended while embedding passages from a complete stored extraction, ordinary
+processing continues without spending an extraction retry. A full rebuild that needs to read the
+pages again spends one.
+
+`indexing.document.failed` records how many vectors are kept (`keptVectorCount`, 0 when the document
+has none yet). Only a search model that answers as another one than the pod's removes the vectors. A
+document that failed on its pages or on cutting them starts over, and so does one whose checkpoint no
+longer matches, for example after a changed resource policy.
+
+Partial progress is kept only while a document has no complete index yet. An update of a document
+with a complete compatible index uses a private temporary store with the same schema and encryption.
+The previous version stays in service through extraction, chunking and embedding. One transaction
+publishes the new version and its PDF preview, if present, after every passage has its vector.
+For a table, the server prepares stored rows in connection-local temporary tables
+over bounded turns, then copies the index relations with set-based SQLite statements in the live
+transaction. Other staged document versions stream their rows into the transaction. A file that
+cannot be read as a document leaves the previous version in service when the source policy still
+permits its text.
+
+A bounded page or table update mirrors its checkpoint so the pod can show progress. Buffered files
+that wait together for an embedding request each keep their live checkpoint with the indexed version.
+The temporary store ends with the process. A crash leaves the last published version available and
+the next run reads the changed file again. Interrupted attempts stay counted for the bounded retry
+policy. `indexing.document.embedded` names the vectors that were replaced (`replacedVectorCount`).
+
+Tables use their usual row offsets and passage limit. Cutting a table gives other requests turns
+before it writes the passage rows. The lexical index and the vectors are prepared in batches and
+published together. A failed publication rolls back to the last complete version. The source policy
+can withdraw text, including a file now protected by its format or path. The withdrawal stays in
+force after publication. `indexing.document.restored` records the reason when a prior version is kept.
+
+A full rebuild takes none of that as read: it starts at the first page, also of a completed document
+or of one that an earlier run left half read. The bounded retries stay counted.
 
 A page that cannot be read leaves `indexing.document.page-read-failed` on the
 Activity Log (`stage` `window` or `resume`, the page number and the closed failure

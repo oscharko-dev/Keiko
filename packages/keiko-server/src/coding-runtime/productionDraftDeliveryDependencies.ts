@@ -240,6 +240,16 @@ function livePullRequestAdapter(
   return factory.live(context) ? factory.pullRequestAdapter(context) : undefined;
 }
 
+/** The server-owned facts the pull request body names beside the authored text. */
+function bodyFactResolvers(
+  factory: DraftDeliveryFactory,
+): Pick<DraftDeliveryDependencies, "resolveRelatedIssues" | "resolveJiraIssueKeys"> {
+  return {
+    resolveRelatedIssues: (context) => factory.resolveRelatedIssues(context),
+    resolveJiraIssueKeys: (context) => factory.resolveJiraIssueKeys(context),
+  };
+}
+
 /** Reuses the accepted run, managed workspace, checkout grant and existing Git delivery adapters. */
 export function createProductionDraftDeliveryDependencies(
   deps: DraftDeliveryCompositionDeps,
@@ -259,7 +269,7 @@ export function createProductionDraftDeliveryDependencies(
     ...(verified.execution === undefined ? {} : { execution: verified.execution }),
     resolveTarget: (context) => factory.resolveTarget(context),
     resolveBranchTarget: (context) => factory.resolveBranchTarget(context),
-    resolveRelatedIssues: (context) => factory.resolveRelatedIssues(context),
+    ...bodyFactResolvers(factory),
     ciReader: (context) => factory.ciReader(context),
     journeyReader: (context) => factory.journeyReader(context),
     inspectionAdapter: pullRequestAdapter,
@@ -653,6 +663,10 @@ class DraftDeliveryFactory {
       snapshot.authorityDigest === context.runtimeAuthorityDigest &&
       issueFactsMatch(snapshot, context)
     );
+  }
+
+  public resolveJiraIssueKeys(context: DraftDeliveryRunContext): readonly string[] {
+    return this.deps.store.codingHistory?.jiraIssuesNamedAndRead(context.runId) ?? [];
   }
 
   // The epic's children for the pull request's related-issue line, read through the same authorized

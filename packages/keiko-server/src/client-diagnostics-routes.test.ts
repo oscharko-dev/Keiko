@@ -323,6 +323,8 @@ describe("POST /api/diagnostics/client", () => {
     "scope-refusal-skipped-owner",
     "scope-refusal-skipped-draft",
     "scope-refusal-skipped-unproven",
+    "summary-draft-retained",
+    "summary-draft-recovery-shown",
     "context-details-expanded",
     "context-details-collapsed",
     "dictation-inserted",
@@ -340,6 +342,8 @@ describe("POST /api/diagnostics/client", () => {
     "chat-navigation-superseded",
     "chat-catalog-reconciled",
     "project-removal-received",
+    "coding-task-reset-deferred",
+    "coding-task-reset-superseded",
   ])("records %s as correlated body-free composer evidence", async (composerActivity) => {
     const sink = captureServerLog();
     await handleClientDiagnosticIngest(
@@ -1726,6 +1730,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "progress-state", progressState: "working" },
     { interaction: "agent-selected", agent: "custom" },
     { interaction: "pending-decision-focused" },
+    { interaction: "question-focus-kept" },
+    { interaction: "question-enter-ignored" },
     {
       interaction: "repository-trust-bound",
       repositoryId: "repo_trust-1",
@@ -1816,6 +1822,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "repository-resolved", repositorySource: "window" },
     { interaction: "repository-resolved", repositorySource: "shell" },
     { interaction: "repository-resolved", repositorySource: "none" },
+    { interaction: "repository-alias-verified" },
+    { interaction: "repository-alias-unavailable" },
     // U-3: where the repository of an automatic workspace activation came from.
     { interaction: "workspace-activation-requested", activationTrigger: "window-selection" },
     { interaction: "workspace-activation-requested", activationTrigger: "shell-seed" },
@@ -1864,6 +1872,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "progress-state", progressState: "working", agent: "build" },
     { interaction: "agent-selected", agent: "my-private-agent" },
     { interaction: "pending-decision-focused", fileCount: 1 },
+    { interaction: "question-focus-kept", questionId: "que_1" },
+    { interaction: "question-enter-ignored", draftLength: 8 },
     { interaction: "history-repository-switched", taskId: "task-one" },
     { interaction: "tool-check-requested", modelId: "private-model-name" },
     { interaction: "event-stream-reconnecting", readyState: 2 },

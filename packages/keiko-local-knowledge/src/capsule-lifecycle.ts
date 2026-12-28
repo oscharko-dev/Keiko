@@ -34,7 +34,9 @@ import { validateKnowledgePodModelUsePolicy } from "@oscharko-dev/keiko-contract
 
 import { assertSafeDisplayField, assertSafeOptionalDisplayField } from "./display-validation.js";
 import { enrolPodInRunningMigration } from "./embedding-migration-record.js";
-import { KnowledgeNotFoundError, KnowledgeStoreError } from "./errors.js";
+import { deleteRunningIndexRecord } from "./indexing/running-index-record.js";
+import { KnowledgeNotFoundError, KnowledgeStoreError, refusedInsertError } from "./errors.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 import type { AuditEventSink } from "./privacy/types.js";
 import type { KnowledgeStore } from "./store.js";
 
@@ -399,12 +401,11 @@ export function createCapsule(
     enrolPodInRunningMigration(db, input.id, now);
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
-    const msg = error instanceof Error ? error.message : String(error);
-    if (/UNIQUE|PRIMARY KEY/i.test(msg)) {
-      throw new KnowledgeStoreError("capsule already exists", { cause: error });
-    }
-    throw new KnowledgeStoreError("failed to create capsule", { cause: error });
+    rollBackFailedTransaction(db);
+    throw refusedInsertError(error, {
+      exists: "capsule already exists",
+      failed: "failed to create capsule",
+    });
   }
   const capsule = getCapsule(store, input.id);
   if (capsule === undefined) {
@@ -438,6 +439,19 @@ export function listCapsules(store: KnowledgeStore): readonly KnowledgeCapsule[]
   });
 }
 
+/** Writes the lifecycle state inside the caller's transaction. */
+export function writeCapsuleState(
+  db: KnowledgeStore["_internal"]["db"],
+  id: KnowledgeCapsuleId,
+  state: CapsuleLifecycleState,
+  now: number,
+): void {
+  const result = db.prepare(UPDATE_STATE_SQL).run({ state, now, id });
+  if (Number(result.changes) === 0) {
+    throw new KnowledgeNotFoundError(`Capsule not found: ${String(id)}`);
+  }
+}
+
 export function updateCapsuleState(
   store: KnowledgeStore,
   id: KnowledgeCapsuleId,
@@ -447,16 +461,10 @@ export function updateCapsuleState(
   const now = store._internal.now();
   db.exec("BEGIN");
   try {
-    const result = db.prepare(UPDATE_STATE_SQL).run({ state, now, id });
-    if (Number(result.changes) === 0) {
-      db.exec("ROLLBACK");
-      throw new KnowledgeNotFoundError(`Capsule not found: ${String(id)}`);
-    }
+    writeCapsuleState(db, id, state, now);
     db.exec("COMMIT");
   } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
+    rollBackFailedTransaction(db);
     throw error;
   }
   const capsule = getCapsule(store, id);
@@ -501,14 +509,11 @@ export function updateCapsuleEmbeddingModelIdentity(
   try {
     const changes = writeCapsuleEmbeddingIdentity(db, id, identity, now);
     if (changes === 0) {
-      db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(`Capsule not found: ${String(id)}`);
     }
     db.exec("COMMIT");
   } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
+    rollBackFailedTransaction(db);
     throw error;
   }
   const capsule = getCapsule(store, id);
@@ -651,14 +656,11 @@ export function updateCapsuleDetails(
   try {
     const result = db.prepare(sql).run(params);
     if (Number(result.changes) === 0) {
-      db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(`Capsule not found: ${String(id)}`);
     }
     db.exec("COMMIT");
   } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
+    rollBackFailedTransaction(db);
     throw error;
   }
   const capsule = getCapsule(store, id);
@@ -683,15 +685,13 @@ export function deleteCapsule(
   try {
     const result = db.prepare(DELETE_CAPSULE_SQL).run({ capsule_id: id });
     if (Number(result.changes) === 0) {
-      db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(`Capsule not found: ${String(id)}`);
     }
+    deleteRunningIndexRecord(db, id);
     verifyDeleteCleanup(db, id);
     db.exec("COMMIT");
   } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
+    rollBackFailedTransaction(db);
     throw error;
   }
   auditSink?.emit({ kind: "capsule-deleted", capsuleId: id, occurredAt });

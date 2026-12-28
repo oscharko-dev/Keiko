@@ -5,8 +5,9 @@ import { join } from "node:path";
 import type { EmbeddingModelIdentity, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_EMBEDDING, freshStore } from "../_support.js";
+import { DEFAULT_EMBEDDING, freshStore, secondConnection } from "../_support.js";
 import { getCapsule } from "../capsule-lifecycle.js";
+import { deleteVectorsForCapsule } from "../indexing/vector-persist.js";
 import { openKnowledgeStore, type KnowledgeStore } from "../store.js";
 
 import { clearUsearchAnnCacheForTests } from "./usearch-ann-index.js";
@@ -196,6 +197,117 @@ describe("vector index service", () => {
       expect(result.candidates.length).toBeGreaterThan(0);
     } finally {
       fixture.cleanup();
+    }
+  });
+
+  it.each(["on the same connection", "on a second connection"])(
+    "cannot mark a search of the old vectors ready after a refresh %s",
+    async (location) => {
+      const { store, cleanup } = freshStore();
+      const writer = location === "on a second connection" ? secondConnection(store) : store;
+      try {
+        const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-refresh-race" });
+        const request = requestFor(store, String(seeded.capsuleId));
+        const readState = (): unknown =>
+          store._internal.db
+            .prepare("SELECT status, vector_count FROM vector_index_state WHERE capsule_id = ?")
+            .get(seeded.capsuleId);
+        expect(await searchVectorIndex(request, undefined)).toMatchObject({ ok: true });
+        const held = searchVectorIndex(request, undefined);
+
+        // The exact index already holds the vectors. A completed vector withdrawal precedes its
+        // async continuation, without a clock, a mocked work queue or a provider request.
+        deleteVectorsForCapsule(writer._internal.db, seeded.capsuleId);
+        expect(readState()).toMatchObject({ status: "dirty" });
+        const result = await held;
+
+        expect(readState()).toMatchObject({ status: "dirty" });
+        expect(result).toMatchObject({
+          ok: false,
+          diagnostics: { reason: "vector-index-changed-during-search" },
+        });
+        const current = await searchVectorIndex(request, undefined);
+        expect(current).toMatchObject({ ok: true, candidates: [] });
+        expect(readState()).toMatchObject({ status: "ready", vector_count: 0 });
+      } finally {
+        if (writer !== store) writer.close();
+        cleanup();
+      }
+    },
+  );
+
+  it("serves parallel warm searches without invalidating either reader", async () => {
+    const { store, cleanup } = freshStore();
+    try {
+      const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-warm-parallel" });
+      const request = requestFor(store, String(seeded.capsuleId));
+      const control = await searchVectorIndex(request, undefined);
+      expect(control.ok).toBe(true);
+      const results = await Promise.all([
+        searchVectorIndex(request, undefined),
+        searchVectorIndex(request, undefined),
+      ]);
+      expect(results).toEqual([control, control]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("serves parallel cold searches of separate partitions", async () => {
+    const { store, cleanup } = freshStore();
+    try {
+      const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-cold-parallel" });
+      const request = requestFor(store, String(seeded.capsuleId));
+      const [first, second] = seeded.chunkIds;
+      if (first === undefined || second === undefined)
+        throw new Error("Expected distinct vectors.");
+      const results = await Promise.all(
+        [first, second].map((chunkId) =>
+          searchVectorIndex({ ...request, chunkFilter: [String(chunkId)] }, { now: () => 10 }),
+        ),
+      );
+      expect(
+        results.map(({ ok, candidates }) => ({
+          ok,
+          ids: candidates.map(({ chunkId }) => chunkId),
+        })),
+      ).toEqual([
+        { ok: true, ids: [first] },
+        { ok: true, ids: [second] },
+      ]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("reopens a warm cache after a newer materialization with the same vector stamp", async () => {
+    const { store, cleanup } = freshStore();
+    const writer = secondConnection(store);
+    try {
+      const seeded = await seedCapsuleWithVectors(store, { capsuleId: "cap-new-materialization" });
+      const request = requestFor(store, String(seeded.capsuleId));
+      const initial = await searchVectorIndex(request, undefined);
+      const first = initial.candidates[0];
+      if (first === undefined) throw new Error("Expected an initial vector.");
+      const embedding = new Float32Array(DEFAULT_EMBEDDING.vectorDimensions).fill(-1);
+      const db = writer._internal.db;
+      db.prepare("UPDATE vectors SET embedding = ? WHERE chunk_id = ?").run(
+        new Uint8Array(embedding.buffer),
+        first.chunkId,
+      );
+      // A different worker process has rebuilt from the same set of vector ids and timestamps.
+      db.prepare(
+        "UPDATE vector_index_state SET status = 'ready', updated_at = updated_at + 1",
+      ).run();
+
+      const latest = await searchVectorIndex(request, undefined);
+      expect(latest.ok).toBe(true);
+      expect(
+        latest.candidates.find(({ chunkId }) => chunkId === first.chunkId)?.score ?? -1,
+      ).toBeLessThan(first.score);
+    } finally {
+      writer.close();
+      cleanup();
     }
   });
 

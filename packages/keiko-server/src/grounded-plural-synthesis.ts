@@ -191,21 +191,34 @@ export async function callPluralGroundedSynthesis(
 
 /** Add only this turn's published observations before charging the complete repair prompt. */
 function pluralSynthesisRequest(input: PluralSynthesisCall): GatewayCallRequest {
-  const turn = input.deps?.chatToolTurn;
-  if (input.purpose !== "citation-repair" || turn === undefined) return input.request;
-  return turn.readOnlySynthesisRequest({
-    ...input.request,
-    toolCatalog: undefined,
-    messages: [
-      ...input.request.messages,
-      {
-        role: "system",
-        content:
-          groundedToolEvidenceGuidance(turn) +
-          " This is a citation-only repair. Preserve the original answer and its observed tool facts; add supported document markers only. No tools are offered and no operation may be repeated.",
-      },
-    ],
-  });
+  return input.purpose === "citation-repair"
+    ? projectGroundedCitationRepairRequest(input.request, input.deps?.chatToolTurn)
+    : input.request;
+}
+
+/** The same tool-free request is used to size, admit and dispatch a citation repair. */
+export function projectGroundedCitationRepairRequest(
+  request: GatewayCallRequest,
+  turn: ChatToolTurnPort | undefined,
+  publishElision = true,
+): GatewayCallRequest {
+  if (turn === undefined) return request;
+  return turn.readOnlySynthesisRequest(
+    {
+      ...request,
+      toolCatalog: undefined,
+      messages: [
+        ...request.messages,
+        {
+          role: "system",
+          content:
+            groundedToolEvidenceGuidance(turn) +
+            " This is a citation-only repair. Preserve the original answer and its observed tool facts; add supported document markers only. No tools are offered and no operation may be repeated.",
+        },
+      ],
+    },
+    publishElision,
+  );
 }
 
 /**

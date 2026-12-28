@@ -35,6 +35,7 @@ import {
 } from "./knowledge-log.js";
 import { sectionPathHashFromJson } from "./section-path-hash.js";
 import type { StoreContentCipher } from "./store-content-cipher.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 // Sentinel `fromScope` reported on a store that had never been encrypted before this migration —
 // there is no prior `content_encryption_scope` value to report, and this reads clearly next to
@@ -519,7 +520,7 @@ function migrateToEncrypted(
     writeSchemaMeta(db, ENCRYPTION_PROBE_KEY, cipher.sealText(ENCRYPTION_PROBE_PLAINTEXT));
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw new KnowledgeStoreError(
       "failed to migrate Local Knowledge store content to encrypted storage",
       { cause },
@@ -556,7 +557,7 @@ function upgradeEncryptedScope(
     assertBlobColumnSealed(db, cipher);
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw new KnowledgeStoreError("failed to upgrade Local Knowledge encrypted-content coverage", {
       cause,
     });

@@ -55,6 +55,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { outputExcerpt } from "./excerpt.js";
 import { hostShellRefusal } from "./hostShellDependencies.js";
+import { builtForAnotherSystem } from "./installedPlatform.js";
 import { keepInstalledRecord } from "./installedRecord.js";
 import {
   proxiedPlainForwarder,
@@ -244,6 +245,7 @@ const INSTALL_LOCATION = /(?:^|\/)node_modules\//u;
 const INTEGRITY_HASH = /^sha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2}$/u;
 
 // The plan's own refusals; the contract's closed vocabulary adds the egress and installed-tree ones.
+// `installed-platform-foreign` is both: of a tree found in the folder and of one an install left.
 export type DependencyBootstrapRefusal = Exclude<
   VerificationDependencyRefusalReason,
   "egress-destination-refused" | "installed-lockfile-unreadable" | "installed-unapproved-source"
@@ -584,19 +586,36 @@ function sourceRefusal(
 }
 
 // npm's hidden lockfile describes exactly the tree an install left; an install that left none cannot
-// be shown to have used approved sources.
+// be shown to have used approved sources. npm may also exit 0 and leave the packages an earlier
+// install for another operating system put there.
 function installedTreeRefusal(
   root: string,
   fs: WorkspaceFs,
   approvedOrigins: ApprovedOrigins,
+  target: DependencyInstallTarget | undefined,
 ): keyof typeof INSTALLED_TREE_REFUSALS | undefined {
   const verdict =
     lockfileVerdict(join(root, INSTALLED_TREE_MARKER), fs, approvedOrigins) ??
     "lockfile-unreadable";
-  if (verdict === "approved") return undefined;
+  if (verdict === "approved") {
+    return installedPlatformForeign(root, fs, target) ? "installed-platform-foreign" : undefined;
+  }
   return verdict === "lockfile-unreadable"
     ? "installed-lockfile-unreadable"
     : "installed-unapproved-source";
+}
+
+// The one platform check of an installed tree, for the system its checks run on: the measured target,
+// or this host. An unreadable record proves nothing here.
+function installedPlatformForeign(
+  root: string,
+  fs: WorkspaceFs,
+  target: DependencyInstallTarget | undefined,
+): boolean {
+  return builtForAnotherSystem(
+    parsedJsonObject(join(root, INSTALLED_TREE_MARKER), fs, LOCKFILE_MAX_BYTES),
+    target?.os ?? process.platform,
+  );
 }
 
 function lockfileState(root: string, fs: WorkspaceFs): VerificationLockfileState {
@@ -1009,7 +1028,9 @@ export function installedTreePresent(root: string, fs: WorkspaceFs): boolean {
 // so this process's install stays current while npm's hidden lockfile is the one it left. A tree
 // older than its inputs, an install of this process that has not completed, and an empty or
 // partial folder without the hidden lockfile go to the ordinary plan and are installed into, as
-// does a tree this process installed for another target.
+// does a tree this process installed for another target. A finished tree that was built for another
+// operating system (an install inside a Linux container over this folder) serves no check here: it is
+// refused by name, and still left alone, because that container may be using it (FU-1219-52.3).
 function hostShellTreePlan(
   root: string,
   fs: WorkspaceFs,
@@ -1020,17 +1041,30 @@ function hostShellTreePlan(
   try {
     if (pendingInstalls.has(root) || !treeNewerThanInputs(root, fs)) return undefined;
     const receipt = completedInstalls.get(root);
-    if (receipt === undefined) return { kind: "foreign-tree", lockfile, receipt: "missing" };
-    const target = effectiveTargetIdentity(snapshotInstallTarget(dependencyInstallTarget));
-    if (receipt.targetIdentity !== target) return undefined;
+    const target = snapshotInstallTarget(dependencyInstallTarget);
+    if (receipt === undefined) return unownedTreePlan(root, fs, target, "missing");
+    if (receipt.targetIdentity !== effectiveTargetIdentity(target)) return undefined;
     const marker = markerIdentity(root, fs);
     return marker !== undefined && marker === receipt.marker
       ? { kind: "current", lockfile }
-      : { kind: "foreign-tree", lockfile, receipt: "changed" };
+      : unownedTreePlan(root, fs, target, "changed");
   } catch (error) {
     reportDependencyBootstrapFailure({ onFailure }, "inspection", error);
     return inspectionRefusal(error, lockfile);
   }
+}
+
+// A finished tree this process did not install, or that npm rewrote since.
+function unownedTreePlan(
+  root: string,
+  fs: WorkspaceFs,
+  target: DependencyInstallTarget | undefined,
+  receipt: "missing" | "changed",
+): DependencyBootstrapPlan {
+  const lockfile = lockfileState(root, fs);
+  return installedPlatformForeign(root, fs, target)
+    ? { kind: "refused", reason: "installed-platform-foreign", lockfile }
+    : { kind: "foreign-tree", lockfile, receipt };
 }
 
 // npm installs from `npm-shrinkwrap.json` when both lockfiles are present. Its readability was
@@ -1130,10 +1164,13 @@ function projectNpmConfigApproved(
   }
 }
 
+const INSTALLED_PLATFORM_FOREIGN_DETAIL =
+  "node_modules holds packages installed for another operating system than the one the checks run on, for example by an install inside a container, so no check was run with them. Remove node_modules and install the project's dependencies again on this computer";
 const REFUSAL_DETAIL: Readonly<Record<DependencyBootstrapRefusal, string>> = {
   "install-target-invalid": "dependency execution target unavailable; verification refused",
   "install-target-foreign":
     "verification runs on another platform than the native runtime sharing this workspace; installing would replace its native dependencies, so it is refused. Run the project's own checks in the native shell instead.",
+  "installed-platform-foreign": INSTALLED_PLATFORM_FOREIGN_DETAIL,
   "install-inspection-unavailable":
     "installed dependency identity unavailable; verification refused",
   "project-npm-config": "project npm config present; dependency installation refused",
@@ -1187,6 +1224,7 @@ const INSTALLED_TREE_REFUSALS = {
     "the install left no readable lockfile of its tree; verification refused",
   "installed-unapproved-source":
     "the installed tree names a source other than the approved HTTPS registry; verification refused",
+  "installed-platform-foreign": INSTALLED_PLATFORM_FOREIGN_DETAIL,
 } as const;
 
 function checkedInstall(
@@ -1198,6 +1236,7 @@ function checkedInstall(
     deps.workspace.root,
     deps.fs,
     registryOrigins(deps.registry, deps.workspace.root, deps.fs),
+    deps.dependencyInstallTarget,
   );
   if (refusal === undefined) return outcome;
   return {

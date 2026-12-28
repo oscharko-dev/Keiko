@@ -2454,6 +2454,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Check that the requested Jira issue or project exists and is visible to this account.",
   "chat.jira.outcome.failure.rateLimited":
     "Jira limited requests. Wait before making another request.",
+  "chat.jira.outcome.identityConflict":
+    "Check Jira for a possible match before you continue with this change.",
+  "chat.jira.outcome.identityConflictKeys":
+    "Check {issues} in Jira for a possible match before you continue with this change.",
+  "chat.jira.outcome.identityConflictMoreOne":
+    "Check {issues} and one more possible match in Jira before you continue with this change.",
+  "chat.jira.outcome.identityConflictMore":
+    "Check {issues} and {count} more possible matches in Jira before you continue with this change.",
   "chat.jira.outcome.failure.conflict":
     "The Jira state changed. Read the current issue before requesting another change.",
   "chat.jira.outcome.failure.transition":
@@ -2667,7 +2675,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub Pods",
   "chat.connectors.githubModelUnavailable":
-    "GitHub tools are unavailable until this model passes the tool-calling check in Settings.",
+    "With a GitHub Pod selected, questions are not answered until this model passes the tool-calling check in Settings > Models, you choose a model that has passed it, or you switch the GitHub Pod off.",
   "chat.connectors.githubUnavailable": "GitHub Pod unavailable",
   "chat.connectors.githubVerify": "Update the GitHub Pod's connection",
   "chat.connectors.knowledge": "Knowledge Pods",
@@ -3518,6 +3526,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko could not connect this browser. Try again or reopen Keiko from its launcher.",
   "browserApproval.launchOpenedElsewhere":
     "Keiko opened the connection in a new browser window or tab. If it opened in another browser or profile, continue there.",
+  "browserApproval.short.notConnected": "Not connected",
+  "browserApproval.short.restarted": "Keiko was restarted",
+  "browserApproval.short.failed": "Connection not verified",
+  "browserApproval.short.launchFailed": "Connection failed",
+  "browserApproval.short.launchOpenedElsewhere": "Opened elsewhere",
   "browserApproval.heldByRun":
     "Keiko connects no new browser while a run with a shell or a project check without a sandbox is going on. Continue in the browser that is already connected or try again once it has finished. A run with a shell also counts for a while after it ends. If no browser is connected any more or Keiko keeps refusing, restart Keiko. Your files stay. After restarting, wait up to a minute and try again. Programs the run started may still be working. Check Task Manager or restart Windows.",
   "browserApproval.heldByRunCompact": "New browsers can't connect yet.",
@@ -3631,8 +3644,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.draft.title.conflict": "Choose which draft to keep",
   "chat.grounding.sourceUpdatePendingTitle": "Updating connected sources",
   "chat.grounding.sourceUpdateFailedTitle": "Sources not updated",
+  "chat.draft.tooLarge": "This draft exceeds the save limit. Shorten it to save your changes.",
   "chat.draft.conflict":
-    "Another window changed the saved draft. Keep this draft to replace it, or use the saved draft to replace this text.",
+    "Two versions of this draft are available. Keep your edit or use the saved draft.",
   "chat.draft.retry": "Retry draft save",
   "chat.draft.retryLoad": "Retry loading draft",
   "chat.draft.keepLocal": "Keep this draft",
@@ -5509,6 +5523,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.activity.reason.answer-grounding-rejected": "grounding rejected",
   "grounded.activity.reason.no-evidence-stated": "no evidence stated",
   "grounded.activity.reason.no-evidence": "no evidence",
+  "grounded.activity.reason.passages-shortened": "passages shortened",
   "grounded.activity.reason.empty-query": "empty query",
   "grounded.activity.reason.empty-answer": "empty answer",
   "grounded.activity.reason.embedding-failed": "embedding failed",
@@ -5565,6 +5580,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Citation support could not be verified for part of this answer.",
   "grounded.detail.incomplete": "The answer was cut off before completion and may be partial.",
   "grounded.detail.noEvidence": "No matching evidence is available for this part of the answer.",
+  "grounded.detail.passagesShortened":
+    "Some passages were shortened. Open the document to read the full text.",
   "grounded.detail.staleEvidence":
     "Some evidence may be outdated. Check these statements against the current source.",
   "grounded.detail.scopeIncomplete":
@@ -5582,6 +5599,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.uncertainty.original": "Technical original details",
   "grounded.uncertainty.summary": "Uncertainty ({count} markers — {kinds})",
   "grounded.uncertainty.kind.noEvidence": "no evidence",
+  "grounded.uncertainty.kind.passagesShortened": "shortened passages",
   "grounded.uncertainty.kind.staleEvidence": "stale evidence",
   "grounded.uncertainty.kind.scopeIncomplete": "scope incomplete",
   "grounded.uncertainty.kind.budgetClipped": "budget clipped",
@@ -6667,6 +6685,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Some items returned unexpected data and were skipped.",
   "atlassianConnectors.sync.reason.indexing-failed":
     "Some content could not be indexed. Sync again. If it stays, check the search model in Settings.",
+  "atlassianConnectors.sync.reason.search-model-change-open":
+    "Start the sync again once the search model change has ended.",
   "atlassianConnectors.approvals.title": "Write-action approvals",
   "atlassianConnectors.approvals.empty": "No write actions are waiting for review.",
   "atlassianConnectors.approvals.target": "Target",
@@ -7702,10 +7722,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.level.slow": "Slow",
   "modelSpeed.details": "Model speed: {level}, about {rate} tokens per second.",
   "modelSpeed.detailsWithFirst":
-    "Model speed: {level}, about {rate} tokens per second. First output after {firstToken}.",
+    "Model speed: {level}, about {rate} tokens per second. First output of the measured step after {firstToken}.",
   "modelSpeed.gauge.title": "Model speed",
   "modelSpeed.gauge.rate": "{rate} tokens/s",
-  "modelSpeed.gauge.firstText": "First output after {time}",
+  "modelSpeed.gauge.firstText": "First output of the measured step after {time}",
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
   "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",

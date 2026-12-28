@@ -44,6 +44,7 @@ import {
 } from "@oscharko-dev/keiko-security/sqlite-corruption";
 
 import { KnowledgeStoreError } from "./errors.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 import {
   emitKnowledgeLogEvent,
   knowledgeErrorKind,
@@ -54,6 +55,7 @@ import {
   PLAINTEXT_CONTENT_CIPHER,
   type StoreContentCipher,
 } from "./store-content-cipher.js";
+import { repairSearchModelRecords } from "./embedding-migration-repair.js";
 import { applyStoreContentEncryption } from "./store-content-encryption.js";
 import type { VectorIndexOptions } from "./retrieval/vector-index.js";
 
@@ -267,7 +269,7 @@ function applyStandardMigrationGroup(
     applyMigrationStatements(db, migrations);
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
 }
@@ -313,7 +315,7 @@ function applySuspendedForeignKeyMigrationGroup(
       assertNoForeignKeyViolations(db);
       db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollBackFailedTransaction(db);
       throw error;
     }
   } finally {
@@ -556,7 +558,12 @@ function logStoreQuarantine(
   );
 }
 
-/** An isolated SQLite staging store with the same schema and cipher as the live store. */
+/**
+ * An empty store of its own beside an open one, for rows that are not part of it yet. Its schema and
+ * its content cipher are the same, so rows move between the two as they are stored and sealed columns
+ * stay sealed. SQLite keeps it in a private temporary file, which is gone once the store is closed or
+ * the process ends.
+ */
 export function openStagingStore(store: KnowledgeStore): KnowledgeStore {
   const db = new DatabaseSync("");
   try {
@@ -620,6 +627,7 @@ export function openKnowledgeStore(opts: OpenKnowledgeStoreOptions): KnowledgeSt
   }
   restrictStoreFilePermissions(opts.dbPath);
   const now = opts.clock ?? defaultClock;
+  repairSearchModelRecords(db, now, opts.logSink);
   const handle = db;
   return {
     close: (): void => {

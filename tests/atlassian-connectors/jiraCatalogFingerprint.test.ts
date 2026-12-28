@@ -7,7 +7,10 @@ import {
   createJiraCatalogDiscoveryProvider,
 } from "../../packages/keiko-server/src/atlassian/jiraDiscoveryComposition.js";
 import { JIRA_DEFAULT_CATALOG_TOOLS } from "../../packages/keiko-server/src/atlassian/jiraChatCatalogRuntime.js";
-import { jiraOperationForTool } from "@oscharko-dev/keiko-connectors/jira-provider";
+import {
+  isCurrentJiraOperationBinding,
+  jiraOperationForTool,
+} from "@oscharko-dev/keiko-connectors/jira-provider";
 import { jiraOperationDefinitions } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { JIRA_OPERATION_SUMMARIES } from "../../packages/keiko-connectors/src/jira-provider/jiraOperationSummaries.generated.js";
 import { JIRA_TOOL_GUIDANCE } from "@oscharko-dev/keiko-connectors/jira-tool-guidance";
@@ -58,5 +61,13 @@ it("preserves the complete Jira catalog and shared tool guidance", () => {
       guidance: JIRA_TOOL_GUIDANCE,
     }),
   );
-  expect(fingerprint).toBe("10297621ce2a3edd93b3dfcc15e99e3df4e04d0476379fbf7692c81c5e6a4a41");
+  expect(fingerprint).toBe("26474754453aeb56aa645bec2aaef07cb51edc647f4488e40101fbb40e97f278");
+});
+
+it("still accepts a saved edit binding after adding create identity conflicts", () => {
+  const savedEdit = {
+    identity: "PUT /rest/api/2/issue/{issueIdOrKey}",
+    contractDigest: "66c35212d8bb3c2e084b920d08b9193f91a7a8fe1f2bc9b736b57fcce2f72bfb",
+  };
+  expect(isCurrentJiraOperationBinding("jira.edit", savedEdit)).toBe(true);
 });

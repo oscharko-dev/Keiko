@@ -383,9 +383,12 @@ describe("OpenCode launch profile", () => {
         expect(record(JSON.parse(launched.config)).policies, toolProfile).toEqual(expected);
         expect(launched.env.OPENCODE_DISABLE_FREE_MODELS, toolProfile).toBe("1");
         expect(launched.env.OPENCODE_DISABLE_MODELS_FETCH, toolProfile).toBe("1");
-        // Only a Windows run has an isolation; macOS keeps following an AGENTS.md of the run.
+        // A macOS run needs no Windows data directory. Its workspace instructions travel with the
+        // session, so no profile needs a second native FSEvents owner at shutdown.
         expect(launched.env.XDG_DATA_HOME, toolProfile).toBeUndefined();
-        expect(launched.env.OPENCODE_DISABLE_FILEWATCHER, toolProfile).toBeUndefined();
+        expect(launched.env.OPENCODE_DISABLE_FILEWATCHER, toolProfile).toBe(
+          process.platform === "darwin" ? "true" : undefined,
+        );
         // A command line is readable by any program of the account, so the password is never on it.
         expect(launched.env.OPENCODE_SERVER_PASSWORD, toolProfile).toHaveLength(43);
         expect(launched.args.join(" "), toolProfile).not.toContain(

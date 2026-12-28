@@ -9,6 +9,9 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCapsuleDetail } from "./capsule-detail-state";
+import { defaultAtlassianConnectorsClient } from "@/lib/atlassian-connectors-api";
+import { ApiError } from "@/lib/api";
+import { resetPodSyncs } from "../pod-sync";
 import {
   resetClientDiagnosticWriter,
   setClientDiagnosticWriter,
@@ -338,6 +341,63 @@ describe("useCapsuleDetail scope ownership", () => {
       await first;
     });
     expect(result.current.data).toBe(secondDetail);
+  });
+});
+
+describe("recovering the current connector job on the Pod page", () => {
+  afterEach(() => {
+    cleanup();
+    resetPodSyncs();
+    vi.restoreAllMocks();
+  });
+
+  it("catches up after an in-flight detail read when focus returns more than once", async () => {
+    const initial = readyDetail();
+    const held = deferredDetail();
+    const recent = { ...initial, connectorAuthRef: "atlassian-cred:wiki" };
+    const fetchImpl = vi
+      .fn<typeof fetchCapsuleDetail>()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(recent);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.loadStatus).toBe("ready"));
+
+    act(() => {
+      result.current.refresh();
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await act(() => held.resolve(initial));
+
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(result.current.data).toBe(recent);
+  });
+
+  it("confirms the job from an accepted mutation snapshot without starting a Sync", async () => {
+    const getSyncJob = vi
+      .spyOn(defaultAtlassianConnectorsClient, "getSyncJob")
+      .mockRejectedValue(new ApiError("SYNC_JOB_NOT_FOUND", "Fixture job already ended.", 404));
+    const startSync = vi.spyOn(defaultAtlassianConnectorsClient, "startSync");
+    const initial = readyDetail();
+    const fetchImpl = vi.fn<typeof fetchCapsuleDetail>().mockResolvedValue(initial);
+    const { result } = renderHook(() => useCapsuleDetail(capsuleId(), fetchImpl));
+    await waitFor(() => expect(result.current.loadStatus).toBe("ready"));
+
+    await act(async () => {
+      const finish = result.current.beginReplacement();
+      expect(
+        finish({
+          ...initial,
+          connectorAuthRef: "atlassian-cred:wiki",
+          activeSyncJobId: "job-current",
+        }),
+      ).toBe(true);
+    });
+
+    expect(getSyncJob).toHaveBeenCalledExactlyOnceWith("job-current");
+    expect(startSync).not.toHaveBeenCalled();
   });
 });
 

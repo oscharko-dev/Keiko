@@ -31,9 +31,15 @@ import {
 } from "./connector-source-metadata.js";
 import { buildKnowledgePodSummary } from "./knowledge-pods.js";
 import { capsuleCanAnswer } from "./capsule-answerability.js";
-import { getCapsule, updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
+import {
+  getCapsule,
+  updateCapsuleEmbeddingModelIdentity,
+  updateCapsuleState,
+} from "./capsule-lifecycle.js";
 import type { KnowledgeLogEvent } from "./knowledge-log.js";
-import { listCapsuleSources } from "./source-lifecycle.js";
+import { holdPodForIndexing, waitUntilPodIsIdle } from "./indexing/active-runs.js";
+import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
+import { listCapsuleSources, removeSourceFromCapsule } from "./source-lifecycle.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
 import { runLocalKnowledgeRetrieval } from "./retrieval/_support.js";
 import { scriptedAdapter } from "./testing.js";
@@ -283,6 +289,170 @@ describe("applyConnectorSyncRun — two syncs at once", () => {
   }
 });
 
+describe("applyConnectorSyncRun — removals and the pod hold (FU-1223-04.9)", () => {
+  const first = pageItem(1, "First text");
+  const second = pageItem(2, "Second text");
+
+  function storedPaths(): readonly unknown[] {
+    return store._internal.db
+      .prepare("SELECT document_path FROM documents WHERE capsule_id = :c ORDER BY document_path")
+      .all({ c: CAPSULE_ID })
+      .map((row) => row.document_path);
+  }
+
+  // A sync that keeps the second page and says that the first one is gone.
+  function removingFirst(items: readonly ConnectorSyncContentItem[] = []): ConnectorSyncRunInput {
+    return {
+      runId: "removing-sync",
+      items,
+      carriedItemKeys: [second.itemKey],
+      enumeratedItemKeys: [second.itemKey, ...keysOf(items)],
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    };
+  }
+
+  async function syncedPod(): Promise<ConnectorPodIndexingDeps> {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await applyConnectorSyncRun(deps, {
+      items: [first, second],
+      enumeratedItemKeys: [first.itemKey, second.itemKey],
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    });
+    return deps;
+  }
+
+  // Starts a removing sync while another run writes the pod; resolves once it waits or has ended.
+  async function syncUnderAnotherRun(
+    deps: ConnectorPodIndexingDeps,
+    lines: KnowledgeLogEvent[],
+  ): Promise<{ readonly sync: ReturnType<typeof applyConnectorSyncRun> }> {
+    let report = (): void => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      report = resolve;
+    });
+    const logSink = {
+      write: (event: KnowledgeLogEvent): void => {
+        if (event.op !== "indexing.source.refresh-turn") return;
+        lines.push(event);
+        report();
+      },
+    };
+    const sync = applyConnectorSyncRun({ ...deps, logSink }, removingFirst());
+    await Promise.race([sync, waiting]);
+    return { sync };
+  }
+
+  it("removes no document while another run writes the pod, and does so once that run ended", async () => {
+    const deps = await syncedPod();
+    const lines: KnowledgeLogEvent[] = [];
+    const release = holdPodForIndexing(CAPSULE_ID);
+    try {
+      const { sync } = await syncUnderAnotherRun(deps, lines);
+      expect(storedPaths()).toStrictEqual(["pages/1.html", "pages/2.html"]);
+      release();
+      expect((await sync).changeSummary).toMatchObject({
+        outcome: "succeeded",
+        counts: { removedItems: 1 },
+      });
+    } finally {
+      release();
+    }
+
+    expect(storedPaths()).toStrictEqual(["pages/2.html"]);
+    expect(lines.map((line) => [line.correlationId, line.extra?.phase])).toStrictEqual([
+      ["removing-sync", "queued"],
+      ["removing-sync", "started"],
+    ]);
+  });
+
+  it("removes nothing when it is cancelled while another run writes the pod", async () => {
+    const deps = await syncedPod();
+    const controller = new AbortController();
+    const release = holdPodForIndexing(CAPSULE_ID);
+    try {
+      const { sync } = await syncUnderAnotherRun({ ...deps, signal: controller.signal }, []);
+      controller.abort();
+      expect((await sync).changeSummary.outcome).toBe("cancelled");
+    } finally {
+      release();
+    }
+
+    expect(storedPaths()).toStrictEqual(["pages/1.html", "pages/2.html"]);
+  });
+
+  it("does not log that its wait ended when it is cancelled under the other run", async () => {
+    const deps = await syncedPod();
+    const lines: KnowledgeLogEvent[] = [];
+    const controller = new AbortController();
+    const release = holdPodForIndexing(CAPSULE_ID);
+    try {
+      const { sync } = await syncUnderAnotherRun({ ...deps, signal: controller.signal }, lines);
+      controller.abort();
+      await sync;
+    } finally {
+      release();
+    }
+
+    expect(lines.map((line) => line.extra?.phase)).toStrictEqual(["queued"]);
+  });
+
+  it("logs the end of its wait for an earlier refresh also when it was cancelled meanwhile", async () => {
+    const deps = await syncedPod();
+    const lines: KnowledgeLogEvent[] = [];
+    const controller = new AbortController();
+    let end = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const earlier = inPodRefreshTurn({ capsuleId: CAPSULE_ID }, () => held);
+    const { sync } = await syncUnderAnotherRun({ ...deps, signal: controller.signal }, lines);
+    controller.abort();
+    expect(lines.map((line) => line.extra?.phase)).toStrictEqual(["queued"]);
+    end();
+    await earlier;
+
+    expect((await sync).changeSummary.outcome).toBe("cancelled");
+    expect(lines.map((line) => line.extra?.phase)).toStrictEqual(["queued", "started"]);
+  });
+
+  it("leaves a pod in draft whose source was disconnected while the sync waited", async () => {
+    const deps = await syncedPod();
+    const release = holdPodForIndexing(CAPSULE_ID);
+    try {
+      const { sync } = await syncUnderAnotherRun(deps, []);
+      removeSourceFromCapsule(store, CAPSULE_ID, SOURCE_ID);
+      release();
+      await expect(sync).rejects.toThrow("no approved connector source to sync");
+    } finally {
+      release();
+    }
+
+    expect(getCapsule(store, CAPSULE_ID)?.lifecycleState).toBe("draft");
+    expect(readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).size).toBe(0);
+  });
+
+  it("has removed the documents of its own indexing run before the next writer gets the pod", async () => {
+    const deps = await syncedPod();
+    let seen: Promise<readonly unknown[]> | undefined;
+
+    await applyConnectorSyncRun(
+      {
+        ...deps,
+        onIndexEvent: (event): void => {
+          if (event.kind !== "job-started") return;
+          seen ??= waitUntilPodIsIdle(CAPSULE_ID, undefined).then(storedPaths);
+        },
+      },
+      removingFirst([pageItem(3, "Third text")]),
+    );
+
+    expect(await seen).toStrictEqual(["pages/2.html", "pages/3.html"]);
+  });
+});
+
 describe("applyConnectorSyncRun — citation titles of an update that was not kept", () => {
   const titles = (): readonly unknown[] =>
     store._internal.db
@@ -452,6 +622,55 @@ describe("applyConnectorSyncRun — initial sync", () => {
 });
 
 describe("applyConnectorSyncRun — explicit re-sync", () => {
+  it.each([false, true])(
+    "keeps a temporarily unavailable page searchable (carried sync: %s)",
+    async (carried) => {
+      createShell();
+      const adapter = countingAdapter();
+      const deps = indexingDeps(adapter);
+      const items = await initialSync(adapter);
+      const keys = keysOf(items);
+      const [unavailable, ...otherKeys] = keys;
+      if (unavailable === undefined) throw new Error("Missing previously indexed page");
+      const prior = readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).get(unavailable);
+      expect(prior).toBeDefined();
+      const result = await applyConnectorSyncRun(deps, {
+        items: carried ? [] : items.slice(1),
+        enumeratedItemKeys: keys,
+        deniedItemKeys: [],
+        failedItemKeys: [unavailable],
+        providerWatermark: "2026-07-14T12:00:00.000Z",
+        ...(carried ? { carriedItemKeys: otherKeys } : {}),
+      });
+      expect(result.changeSummary.outcome).toBe("partial");
+      expect(result.changeSummary.counts).toMatchObject({ removedItems: 0, failedItems: 1 });
+      expect(readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).get(unavailable)).toEqual(
+        prior,
+      );
+      expect(
+        readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.providerWatermark,
+      ).toBeUndefined();
+      recordUnappliedConnectorSyncRun(deps, { outcome: "cancelled" });
+      expect(
+        readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.providerWatermark,
+      ).toBeUndefined();
+      const answer = await runLocalKnowledgeRetrieval(
+        { store, embeddingAdapter: adapter.adapter },
+        { text: "Original content one", capsuleId: CAPSULE_ID, topK: 4 },
+      );
+      expect(answer.references.map((ref) => ref.citation.safeDisplayName)).toContain("Page 1");
+
+      const restored = await applyConnectorSyncRun(deps, {
+        items: [pageItem(1, "Replacement content"), ...items.slice(1)],
+        enumeratedItemKeys: keys,
+        deniedItemKeys: [],
+        failedItemKeys: [],
+      });
+      expect(restored.changeSummary.counts).toMatchObject({ addedItems: 0, changedItems: 1 });
+      expect(readIndexedConnectorItemKeys(store, CAPSULE_ID, SOURCE_ID)).toContain(unavailable);
+    },
+  );
+
   async function initialSync(
     adapter: CountingAdapter,
   ): Promise<readonly ConnectorSyncContentItem[]> {
@@ -467,6 +686,7 @@ describe("applyConnectorSyncRun — explicit re-sync", () => {
       enumeratedItemKeys: keysOf(items),
       deniedItemKeys: [],
       failedItemKeys: [],
+      providerWatermark: "2026-07-14T11:00:00.000Z",
     });
     return items;
   }
@@ -625,6 +845,45 @@ describe("applyConnectorSyncRun — explicit re-sync", () => {
     expect(paths).toEqual(["pages/1.html", "pages/2.html", "pages/3.html"]);
   });
 
+  it.each(["denied", "omitted", "omitted without a fingerprint"] as const)(
+    "withdraws a page that is %s when a temporary fetch failure and a failed replacement coexist",
+    async (withdrawal) => {
+      createShell();
+      const items = await initialSync(countingAdapter());
+      const [withdrawn, changing, unavailable] = items;
+      if (withdrawn === undefined || changing === undefined || unavailable === undefined)
+        throw new Error("Missing indexed page fixtures");
+      // Earlier runs can retain a readable document after giving up its outdated fingerprint.
+      if (withdrawal !== "omitted") {
+        store._internal.db
+          .prepare("DELETE FROM connector_item_fingerprints WHERE capsule_id = ? AND item_key = ?")
+          .run(CAPSULE_ID, withdrawn.itemKey);
+      }
+      const adapter = scriptedAdapter({
+        identity: DEFAULT_EMBEDDING,
+        responder: (request): OpenAIEmbeddingOutcome =>
+          request.input.includes("REFUSED")
+            ? { ok: false, kind: "unsupported-model" }
+            : { ok: true, value: { vector: CONSTANT_VECTOR, modelId: DEFAULT_EMBEDDING.modelId } },
+      });
+      const result = await applyConnectorSyncRun(indexingDeps({ adapter, calls: () => 0 }), {
+        items: [pageItem(2, "REFUSED replacement")],
+        enumeratedItemKeys: keysOf(withdrawal === "denied" ? items : items.slice(1)),
+        deniedItemKeys: withdrawal === "denied" ? [withdrawn.itemKey] : [],
+        failedItemKeys: [unavailable.itemKey],
+      });
+      expect(result.changeSummary.outcome).toBe("failed");
+      const paths = store._internal.db
+        .prepare("SELECT document_path FROM documents WHERE capsule_id = ? ORDER BY document_path")
+        .all(CAPSULE_ID)
+        .map((row) => row.document_path);
+      expect(paths).toEqual(["pages/2.html", "pages/3.html", "pages/4.html"]);
+      const fingerprints = readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID);
+      expect(fingerprints.has(withdrawn.itemKey)).toBe(false);
+      expect(fingerprints.has(unavailable.itemKey)).toBe(true);
+    },
+  );
+
   it("keeps indexing as the reason when one page of a run cannot be indexed", async () => {
     createShell();
     const items = await initialSync(countingAdapter());
@@ -699,6 +958,50 @@ describe("applyConnectorSyncRun — explicit re-sync", () => {
 });
 
 describe("recordUnappliedConnectorSyncRun — degradation mapping", () => {
+  it.each(["rate-limited", "timeout"] as const)(
+    "keeps answering after an unapplied %s sync and reports the failed attempt",
+    async (failureReason) => {
+      createShell();
+      const deps = indexingDeps(countingAdapter());
+      const items = [pageItem(1, "The release pipeline uses a signing step.")];
+      await applyConnectorSyncRun(deps, {
+        items,
+        enumeratedItemKeys: keysOf(items),
+        deniedItemKeys: [],
+        failedItemKeys: [],
+      });
+
+      const result = recordUnappliedConnectorSyncRun(deps, { outcome: "failed", failureReason });
+
+      expect(result.changeSummary.outcome).toBe("failed");
+      const capsule = getCapsule(store, CAPSULE_ID);
+      expect(capsule?.lifecycleState).toBe("ready");
+      expect(capsule !== undefined && capsuleCanAnswer(store, capsule)).toBe(true);
+      expect(readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).size).toBe(1);
+    },
+  );
+
+  it("needs sync after a complete enumeration removes the last searchable item", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    const items = [pageItem(1, "The release pipeline uses a signing step.")];
+    await applyConnectorSyncRun(deps, {
+      items,
+      enumeratedItemKeys: keysOf(items),
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    });
+
+    await applyConnectorSyncRun(deps, {
+      items: [],
+      enumeratedItemKeys: [],
+      deniedItemKeys: [],
+      failedItemKeys: [],
+    });
+
+    expect(getCapsule(store, CAPSULE_ID)?.lifecycleState).toBe("stale");
+    expect(readConnectorItemFingerprints(store, CAPSULE_ID, SOURCE_ID).size).toBe(0);
+  });
   it("maps auth-failed to an unavailable pod with credential remediation guidance", async () => {
     createShell();
     const adapter = countingAdapter();
@@ -1141,6 +1444,273 @@ describe("applyConnectorSyncRun — Jira incremental carry-forward (#2243)", () 
       expect(readConnectorSourceMetadata(store, CAPSULE_ID, SOURCE_ID)?.lastFailureReason).toBe(
         "indexing-failed",
       );
+    });
+
+    it("counts an unavailable item only once if its stored text was also lost", async () => {
+      createJiraShell();
+      const initial = await initialJiraSync(countingAdapter());
+      const [unavailable, ...carried] = keysOf(initial);
+      if (unavailable === undefined) throw new Error("Missing indexed issue fixtures");
+      store._internal.db.exec(
+        "DELETE FROM document_texts; UPDATE chunks SET augmented_text = NULL",
+      );
+      const result = await applyConnectorSyncRun(movingDeps(answered), {
+        items: [],
+        enumeratedItemKeys: keysOf(initial),
+        deniedItemKeys: [],
+        failedItemKeys: [unavailable],
+        carriedItemKeys: carried,
+      });
+
+      expect(result.changeSummary.outcome).toBe("partial");
+      expect(result.changeSummary.counts).toMatchObject({
+        failedItems: initial.length,
+        unchangedItems: 0,
+      });
+    });
+
+    // FU-1223-04.75: "ready" offered a pod for questions that had nothing left to answer from.
+    describe("a pod whose documents all wait to be read is not ready", () => {
+      function podState(): { readonly lifecycle: string | undefined; readonly answers: boolean } {
+        const capsule = getCapsule(store, CAPSULE_ID);
+        return {
+          lifecycle: capsule?.lifecycleState,
+          answers: capsule !== undefined && capsuleCanAnswer(store, capsule),
+        };
+      }
+
+      function storedPodSummary(): ReturnType<typeof buildKnowledgePodSummary> {
+        const capsule = getCapsule(store, CAPSULE_ID);
+        if (capsule === undefined) throw new Error("the pod is gone");
+        return buildKnowledgePodSummary(store, capsule);
+      }
+
+      function loseStoredText(): void {
+        store._internal.db.exec(
+          "DELETE FROM document_texts; UPDATE chunks SET augmented_text = NULL",
+        );
+      }
+
+      // Every item is asked for again, and the provider delivers none of them.
+      async function syncFetchingNothing(
+        deps: ConnectorPodIndexingDeps,
+        failed: readonly string[],
+      ): Promise<Awaited<ReturnType<typeof applyConnectorSyncRun>>> {
+        return applyConnectorSyncRun(deps, {
+          runId: "run-fetching-nothing",
+          items: [],
+          enumeratedItemKeys: failed,
+          deniedItemKeys: [],
+          failedItemKeys: failed,
+        });
+      }
+
+      function emptyItem(id: number): ConnectorSyncContentItem {
+        return jiraItem(id, "", {
+          bytes: new TextEncoder().encode("<!DOCTYPE html><html><body></body></html>"),
+        });
+      }
+
+      // The model answers the check before the run and refuses the items that say so.
+      function refusingDeps(): ConnectorPodIndexingDeps {
+        return {
+          ...indexingDeps(countingAdapter()),
+          embeddingAdapter: scriptedAdapter({
+            identity: DEFAULT_EMBEDDING,
+            responder: (request): OpenAIEmbeddingOutcome =>
+              request.input.includes("Never indexed")
+                ? { ok: false, kind: "wrong-header" }
+                : {
+                    ok: true,
+                    value: { vector: CONSTANT_VECTOR, modelId: DEFAULT_EMBEDDING.modelId },
+                  },
+          }),
+        };
+      }
+
+      async function syncRefusingOne(
+        items: readonly ConnectorSyncContentItem[],
+      ): Promise<Awaited<ReturnType<typeof applyConnectorSyncRun>>> {
+        return applyConnectorSyncRun(refusingDeps(), {
+          runId: "run-first",
+          items,
+          enumeratedItemKeys: keysOf(items),
+          deniedItemKeys: [],
+          failedItemKeys: [],
+        });
+      }
+
+      function documentStatuses(): readonly unknown[] {
+        return store._internal.db
+          .prepare("SELECT status FROM documents WHERE capsule_id = :c ORDER BY document_path")
+          .all({ c: String(CAPSULE_ID) })
+          .map((row) => row.status);
+      }
+
+      it("needs processing after the move, until a sync has read the items again", async () => {
+        createJiraShell();
+        const initial = await initialJiraSync(countingAdapter());
+        loseStoredText();
+        const log: KnowledgeLogEvent[] = [];
+        const logSink = { write: (event: KnowledgeLogEvent): void => void log.push(event) };
+        const deps = movingDeps(answered);
+
+        const moved = await syncNothingNew({ ...deps, logSink }, keysOf(initial));
+
+        expect(moved.summary.counts).toMatchObject({
+          documentCount: initial.length,
+          vectorCount: 0,
+        });
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+        expect(moved.summary.readiness).toBe("stale");
+        // The run itself succeeded, so its closing line has to say what became of the pod.
+        const finished = log.find((event) => event.op === "indexing.job.finished");
+        expect(finished?.correlationId).toBe(
+          log.find((event) => event.op === "indexing.pod.model-replaced")?.correlationId,
+        );
+        expect(finished?.extra).toMatchObject({ jobStatus: "succeeded", podState: "stale" });
+
+        // An earlier version stored such a pod as ready; a sync that fetches nothing corrects it.
+        updateCapsuleState(store, CAPSULE_ID, "ready");
+        const onNewModel = { ...deps, replacementIdentity: undefined };
+        await syncFetchingNothing(onNewModel, keysOf(initial));
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+
+        const filled = await applyConnectorSyncRun(onNewModel, {
+          runId: "run-filling",
+          items: initial,
+          enumeratedItemKeys: keysOf(initial),
+          deniedItemKeys: [],
+          failedItemKeys: [],
+        });
+        expect(filled.changeSummary.outcome).toBe("succeeded");
+        expect(podState()).toEqual({ lifecycle: "ready", answers: true });
+      });
+
+      it("needs processing when the only item the moving sync fetched has no text", async () => {
+        createJiraShell();
+        const initial = await initialJiraSync(countingAdapter());
+        loseStoredText();
+        const empty = emptyItem(9);
+
+        const result = await applyConnectorSyncRun(movingDeps(answered), {
+          runId: "run-with-empty-item",
+          items: [empty],
+          enumeratedItemKeys: keysOf([...initial, empty]),
+          deniedItemKeys: [],
+          failedItemKeys: [],
+          carriedItemKeys: keysOf(initial),
+        });
+
+        expect(result.indexing?.status).toBe("succeeded");
+        expect(result.summary.counts.vectorCount).toBe(0);
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+      });
+
+      it.each([
+        { name: "on its own model", moves: false },
+        { name: "that also moves the model", moves: true },
+      ])(
+        "is not made ready by a sync $name that fetched nothing after a failed first index",
+        async ({ moves }) => {
+          createJiraShell();
+          const items = [jiraItem(1, "Never indexed.")];
+          await syncRefusingOne(items);
+          expect(podState()).toEqual({ lifecycle: "error", answers: false });
+          expect(storedPodSummary().counts).toMatchObject({
+            documentCount: 1,
+            vectorCount: 0,
+          });
+
+          await syncFetchingNothing(
+            moves ? movingDeps(answered) : indexingDeps(countingAdapter()),
+            keysOf(items),
+          );
+
+          expect(podState()).toEqual({ lifecycle: "error", answers: false });
+        },
+      );
+
+      it("needs processing when its only indexed item is gone and the refused one is not delivered", async () => {
+        createJiraShell();
+        const indexed = jiraItem(1, "Login fails on refresh.");
+        const refused = jiraItem(2, "Never indexed.");
+        const first = await syncRefusingOne([indexed, refused]);
+        expect(first.changeSummary.outcome).toBe("partial");
+        expect(podState()).toEqual({ lifecycle: "ready", answers: true });
+
+        const second = await syncFetchingNothing(
+          indexingDeps(countingAdapter()),
+          keysOf([refused]),
+        );
+
+        expect(second.changeSummary).toMatchObject({
+          outcome: "partial",
+          counts: { removedItems: 1, failedItems: 1 },
+        });
+        expect(second.summary.counts.vectorCount).toBe(0);
+        expect(documentStatuses()).toEqual(["failed"]);
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+
+        // An earlier version stored such a pod as ready; a sync that fetches nothing corrects it.
+        updateCapsuleState(store, CAPSULE_ID, "ready");
+        await syncFetchingNothing(indexingDeps(countingAdapter()), keysOf([refused]));
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+      });
+
+      it("needs processing when its first sync read one item without text and lost the other", async () => {
+        createJiraShell();
+
+        const result = await syncRefusingOne([emptyItem(1), jiraItem(2, "Never indexed.")]);
+
+        expect(result.indexing?.status).toBe("succeeded");
+        expect(result.summary.counts.vectorCount).toBe(0);
+        expect(documentStatuses()).toEqual(["extracted", "failed"]);
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+        expect(result.summary.readiness).toBe("stale");
+      });
+
+      it("needs processing when a sync that fetched an item removes the last indexed one", async () => {
+        createJiraShell();
+        const carried = emptyItem(3);
+        const refused = jiraItem(2, "Never indexed.");
+        await syncRefusingOne([jiraItem(1, "Login fails on refresh."), refused, carried]);
+        expect(podState()).toEqual({ lifecycle: "ready", answers: true });
+        const added = emptyItem(4);
+        const log: KnowledgeLogEvent[] = [];
+        const logSink = { write: (event: KnowledgeLogEvent): void => void log.push(event) };
+
+        const result = await applyConnectorSyncRun(
+          { ...indexingDeps(countingAdapter()), logSink },
+          {
+            runId: "run-removing",
+            items: [added],
+            enumeratedItemKeys: keysOf([refused, added]),
+            deniedItemKeys: [],
+            failedItemKeys: [],
+            carriedItemKeys: keysOf([carried]),
+          },
+        );
+
+        expect(result.changeSummary).toMatchObject({
+          outcome: "succeeded",
+          counts: { removedItems: 1 },
+        });
+        expect(result.summary.counts.vectorCount).toBe(0);
+        expect(documentStatuses()).toEqual(["failed", "extracted", "extracted"]);
+        expect(podState()).toEqual({ lifecycle: "stale", answers: false });
+        // The verified removal changes the live state before the replacements even start.
+        expect(log.find((event) => event.op === "indexing.job.finished")?.extra).toMatchObject({
+          podState: "stale",
+        });
+        const settlements = log.filter((event) => event.op === "indexing.pod.state-settled");
+        expect(settlements).toMatchObject([
+          { correlationId: "run-removing", extra: { podState: "stale" } },
+        ]);
+        expect(log.findIndex((event) => event.op === "indexing.pod.state-settled")).toBeLessThan(
+          log.findIndex((event) => event.op === "indexing.job.received"),
+        );
+      });
     });
   });
 });

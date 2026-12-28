@@ -19,6 +19,7 @@ import type {
   CapsuleLifecycleState,
   CapsuleSetId,
   EmbeddingVectorMetric,
+  KnowledgeCapsule,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
   KnowledgeSourceScopeKind,
@@ -217,12 +218,20 @@ export interface KnowledgePodSummary {
   readonly connectorSource?: AtlassianConnectorPodSource;
 }
 
-export interface LocalKnowledgeCapsuleListEntry {
-  readonly id: KnowledgeCapsuleId;
-  readonly displayName: string;
-  readonly lifecycleState: CapsuleLifecycleState;
+export interface LocalKnowledgeCapsuleListEntry extends Pick<
+  KnowledgeCapsule,
+  "id" | "displayName" | "lifecycleState" | "updatedAt"
+> {
   readonly sourceCount: number;
-  readonly updatedAt: number;
+  /**
+   * The opaque connection handle of a pod that only a sync from Jira or Confluence fills. Such a pod
+   * has no folder a processing run could read; its next step is the sync over this connection.
+   */
+  readonly connectorAuthRef?: string;
+  /** Opaque pending or running Sync job of this Pod's current connection. */
+  readonly activeSyncJobId?: string;
+  /** Documents currently marked failed in the pod. */
+  readonly failedDocuments?: number;
   /** Absent for a pod that was never processed. */
   readonly latestRun?: LocalKnowledgeCapsuleRunSummary;
 }

@@ -100,6 +100,7 @@ import {
   RESTORED_TURN_POLL_MAX_ATTEMPTS,
   restoredTurnPollDelayMs,
 } from "./restored-turn-observation";
+import { ChatStreamAdmissionCancelled } from "@/lib/chat-session-error";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import {
   beginChatScopeTransition,
@@ -4074,6 +4075,111 @@ describe("useChatSession bootstrap", () => {
     await waitFor(() => expect(activeSignal?.aborted).toBe(true));
   });
 
+  // Stop ends the server's worker, so the buffered request can be refused before its own
+  // acknowledgement arrives. The question is in the chat either way.
+  it("releases the private draft of a stopped turn that was refused before the acknowledgement", async () => {
+    bootRestoredPendingApproval();
+    vi.mocked(fetchModels).mockResolvedValue({
+      models: [model({ id: "chat-live", streaming: false })],
+    });
+    const text = "Create the buffered backlog.";
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text, revision: 5 });
+    const observed = observeReviewOf();
+    const cancellation = deferred<{ cancelled: boolean }>();
+    vi.mocked(cancelDesktopChatTurn).mockImplementationOnce(() => cancellation.promise);
+    const refusal = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
+    vi.mocked(sendDesktopChat).mockReturnValueOnce(refusal.promise);
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.draft).toBe(text));
+    act(() => {
+      void result.current.sendMessage({ clientTurnId: "stopped" });
+    });
+    await waitFor(() => expect(sendDesktopChat).toHaveBeenCalled());
+    observed.reference = await canonicalTurnReferenceForClient("chat-boot", "stopped");
+    await waitFor(() => expect(result.current.sendStatus).toBe("awaiting-decision"), {
+      timeout: 4000,
+    });
+    const lookup = deferred<{ messages: readonly ChatMessage[] }>();
+    vi.mocked(fetchChatMessages).mockReturnValue(lookup.promise);
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalled());
+    await act(async () => {
+      refusal.reject(new ApiError("REQUEST_CANCELLED", "Request was cancelled.", 499));
+    });
+    await act(async () => {
+      cancellation.resolve({ cancelled: true });
+    });
+    const question = await canonicalMessage("stopped", {
+      chatId: "chat-boot",
+      content: text,
+      turnState: "cancelled",
+    });
+    await act(async () => {
+      lookup.resolve({ messages: [question] });
+    });
+    await act(async () => {
+      await result.current.draftPersistence?.prepareClose();
+    });
+    expect(result.current.draft).toBe("");
+    expect(writeChatDraft).toHaveBeenLastCalledWith("chat-boot", {
+      text: "",
+      expectedRevision: 5,
+    });
+    expect(result.current.messages).toEqual([question]);
+  });
+
+  // The refusal starts the lookup while Stop is still unacknowledged, so no signal is aborted yet.
+  it("releases the draft of a refused stopped turn after the person left the chat", async () => {
+    bootRestoredPendingApproval();
+    vi.mocked(fetchModels).mockResolvedValue({
+      models: [model({ id: "chat-live", streaming: false })],
+    });
+    const text = "Create the buffered backlog.";
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text, revision: 5 });
+    const observed = observeReviewOf();
+    vi.mocked(cancelDesktopChatTurn).mockReturnValueOnce(new Promise(() => undefined));
+    const refusal = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();
+    vi.mocked(sendDesktopChat).mockReturnValueOnce(refusal.promise);
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.draft).toBe(text));
+    act(() => {
+      void result.current.sendMessage({ clientTurnId: "stopped" });
+    });
+    await waitFor(() => expect(sendDesktopChat).toHaveBeenCalled());
+    observed.reference = await canonicalTurnReferenceForClient("chat-boot", "stopped");
+    await waitFor(() => expect(result.current.sendStatus).toBe("awaiting-decision"), {
+      timeout: 4000,
+    });
+    const lookup = deferred<{ messages: readonly ChatMessage[] }>();
+    vi.mocked(fetchChatMessages).mockImplementation((id) =>
+      id === "chat-boot" ? lookup.promise : Promise.resolve({ messages: [] }),
+    );
+    act(() => result.current.cancelSend());
+    await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalled());
+    vi.mocked(fetchChatMessages).mockClear();
+    await act(async () => {
+      refusal.reject(new ApiError("REQUEST_CANCELLED", "Request was cancelled.", 499));
+    });
+    await waitFor(() => expect(fetchChatMessages).toHaveBeenCalled());
+    await act(async () => result.current.openChat(chat({ id: "chat-other" })));
+    const question = await canonicalMessage("stopped", {
+      chatId: "chat-boot",
+      content: text,
+      turnState: "cancelled",
+    });
+    await act(async () => {
+      lookup.resolve({ messages: [question] });
+    });
+    await act(async () => {
+      await result.current.draftPersistence?.prepareClose();
+    });
+    expect(result.current.activeChat?.id).toBe("chat-other");
+    expect(writeChatDraft).toHaveBeenLastCalledWith("chat-boot", {
+      text: "",
+      expectedRevision: 5,
+    });
+  });
+
   it("aborts a buffered turn at once and still notifies the server", async () => {
     bootRestoredPendingApproval();
     vi.mocked(fetchModels).mockResolvedValue({
@@ -4481,16 +4587,16 @@ describe("useChatSession bootstrap", () => {
 // conversation. ADR-0114 now mounts one session per chat window; switching a session still clears
 // its own composer, while sibling windows have independent session instances.
 describe("useChatSession conversation switch — composer isolation", () => {
-  async function setupTwoChatSession(): Promise<
-    ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>
-  > {
+  async function setupTwoChatSession(
+    first: Partial<Chat> = {},
+  ): Promise<ReturnType<typeof renderHook<ReturnType<typeof useChatSession>, never>>> {
     vi.mocked(fetchModels).mockResolvedValue({
       models: [model({ id: "chat-a", supportsImageInput: true, supportsDocumentInput: true })],
     });
     vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
     vi.mocked(fetchChats).mockResolvedValue({
       chats: [
-        chat({ id: "chat-1", updatedAt: 20 }),
+        chat({ id: "chat-1", updatedAt: 20, ...first }),
         chat({ id: "chat-2", title: "Second", updatedAt: 10 }),
       ],
     });
@@ -4561,6 +4667,144 @@ describe("useChatSession conversation switch — composer isolation", () => {
       );
     },
   );
+
+  // FU-1224-06.10: for about a second after a restart the server refuses every request, the read
+  // that would prove the message missing included. It was shown as sent and the field was emptied.
+  it.each(["buffered", "streamed", "grounded"] as const)(
+    "keeps the text of a %s send that is refused while Keiko is still starting",
+    async (path) => {
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      try {
+        const { result } = await setupTwoChatSession(
+          path === "grounded"
+            ? {
+                connectedScopes: [
+                  { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+                ],
+              }
+            : {},
+        );
+        const starting = Object.assign(
+          new ApiError("STARTUP_RECOVERY_PENDING", "Startup recovery is still in progress.", 503),
+          { correlationId: "corr-starting" },
+        );
+        const send = {
+          buffered: vi.mocked(sendDesktopChat),
+          streamed: vi.mocked(sendDesktopChatStream),
+          grounded: vi.mocked(askGrounded),
+        }[path];
+        send.mockRejectedValue(starting);
+        vi.mocked(fetchChatMessages).mockRejectedValue(starting);
+        act(() => result.current.setDraft("Sent right after the restart"));
+        await act(async () => {
+          await result.current.sendMessage(path === "buffered" ? { forceBuffered: true } : {});
+        });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(result.current.draft).toBe("Sent right after the restart");
+        expect(result.current.messages.map((message) => message.content)).not.toContain(
+          "Sent right after the restart",
+        );
+        expect(result.current.error).toBeDefined();
+        expect(diagnostic).toHaveBeenCalledWith(
+          "Keiko failed composer recovery.",
+          expect.objectContaining({
+            correlationId: "corr-starting",
+            composerActivity: "send-failure-restored",
+          }),
+        );
+      } finally {
+        resetClientDiagnosticWriter();
+      }
+    },
+  );
+
+  // FU-1224-06.10: a card button (GitHubResultCard, GitHubReviewCard) sends its own text and
+  // leaves the composer alone, so the refused question has to go while the person's draft stays.
+  it.each([
+    ["buffered", "while Keiko is still starting"],
+    ["streamed", "while Keiko is still starting"],
+    ["grounded", "while Keiko is still starting"],
+    ["streamed", "for lack of a session"],
+  ] as const)(
+    "takes back the question of a %s card send that is refused %s",
+    async (path, reason) => {
+      const { result } = await setupTwoChatSession(
+        path === "grounded"
+          ? {
+              connectedScopes: [
+                { kind: "workspace-root", root: "/repo", relativePaths: [], connectedAtMs: 1 },
+              ],
+            }
+          : {},
+      );
+      const refused =
+        reason === "for lack of a session"
+          ? Object.assign(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401), {
+              preBodySessionDenied: true,
+            })
+          : new ApiError("STARTUP_RECOVERY_PENDING", "Startup recovery is still in progress.", 503);
+      const send = {
+        buffered: vi.mocked(sendDesktopChat),
+        streamed: vi.mocked(sendDesktopChatStream),
+        grounded: vi.mocked(askGrounded),
+      }[path];
+      send.mockRejectedValue(refused);
+      vi.mocked(fetchChatMessages).mockRejectedValue(refused);
+      act(() => result.current.setDraft("Still being written"));
+      let outcome: SendMessageOutcome | undefined;
+      await act(async () => {
+        outcome = await result.current.sendMessage({
+          text: "Show the next page",
+          reportOutcome: true,
+          ...(path === "buffered" ? { forceBuffered: true } : {}),
+        });
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(outcome).toEqual({ status: "failed" });
+      expect(result.current.messages.map((row) => row.content)).not.toContain("Show the next page");
+      expect(result.current.draft).toBe("Still being written");
+      expect(result.current.error).toBeDefined();
+      expect(result.current.sendStatus).toBe("failed");
+    },
+  );
+
+  it("takes back the question of a card send that is stopped before it leaves the window", async () => {
+    const { result } = await setupTwoChatSession();
+    vi.mocked(sendDesktopChatStream).mockRejectedValue(new ChatStreamAdmissionCancelled());
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    act(() => result.current.setDraft("Still being written"));
+    let outcome: SendMessageOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.sendMessage({
+        text: "Show the next page",
+        reportOutcome: true,
+      });
+    });
+    expect(outcome).toEqual({ status: "cancelled", userPersisted: false });
+    expect(result.current.messages.map((row) => row.content)).not.toContain("Show the next page");
+    expect(result.current.draft).toBe("Still being written");
+  });
+
+  // The caller's own turn identity may belong to an attempt the server already holds.
+  it("keeps the question of a refused send that repeats an earlier turn", async () => {
+    const { result } = await setupTwoChatSession();
+    const starting = new ApiError(
+      "STARTUP_RECOVERY_PENDING",
+      "Startup recovery is still in progress.",
+      503,
+    );
+    vi.mocked(sendDesktopChat).mockRejectedValue(starting);
+    vi.mocked(fetchChatMessages).mockRejectedValue(starting);
+    await act(async () => {
+      await result.current.sendMessage({
+        text: "Maybe already stored",
+        clientTurnId: "earlier-turn",
+        forceBuffered: true,
+      });
+    });
+    expect(result.current.messages.map((row) => row.content)).toContain("Maybe already stored");
+  });
 
   it("drops the draft and the staged attachments when another chat is opened", async () => {
     const { result } = await setupTwoChatSession();
@@ -8009,6 +8253,122 @@ describe("Chat transcript recovery across browser tabs", () => {
     },
   );
 
+  // The typed text is sent while the older saved draft has not joined it yet.
+  describe.each(["the draft is read first", "the send is first"] as const)(
+    "sending text typed before the saved draft was read, when %s",
+    (order) => {
+      const older = { text: "Older question", revision: 5 };
+      const both = "Older question\n\nNew question";
+      let settle: ReturnType<typeof deferred<Awaited<ReturnType<typeof sendDesktopChat>>>>;
+
+      async function sendBeforeJoin(): Promise<{
+        readonly result: Awaited<ReturnType<typeof mountChat>>["result"];
+        readonly sent: Promise<unknown>;
+      }> {
+        const read = deferred<{ text: string; revision: number; submissionSettled?: true }>();
+        vi.mocked(readChatDraft).mockReset().mockReturnValueOnce(read.promise);
+        vi.mocked(writeChatDraft).mockClear();
+        const { result } = await mountChat(false);
+        settle = deferred();
+        vi.mocked(sendDesktopChat).mockReturnValueOnce(settle.promise);
+        act(() => void result.current.setDraft("New question"));
+        const answerRead = async (): Promise<void> => {
+          vi.mocked(readChatDraft).mockResolvedValue(older);
+          await act(async () => read.resolve(older));
+        };
+        if (order === "the draft is read first") await answerRead();
+        let sent!: Promise<unknown>;
+        act(() => {
+          sent = result.current.sendMessage({
+            text: "New question",
+            clearDraftOnAdmission: true,
+            clientTurnId: "early",
+          });
+        });
+        if (order === "the send is first") await answerRead();
+        await waitFor(() => expect(sendDesktopChat).toHaveBeenCalledOnce());
+        // Both texts are safe while the send is under way.
+        await waitFor(() => expect(vi.mocked(writeChatDraft).mock.lastCall?.[1].text).toBe(both));
+        return { result, sent };
+      }
+
+      it("keeps the field empty while the send is under way", async () => {
+        const { result } = await sendBeforeJoin();
+        expect(result.current.draft).toBe("");
+      });
+
+      it("leaves only the older saved text after a success", async () => {
+        const { result, sent } = await sendBeforeJoin();
+        const messages = await pair("early", "New question", "An answer");
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+        await act(async () => {
+          settle.resolve({ chat: chat(), messages });
+          await sent;
+        });
+        await waitFor(() => expect(result.current.draft).toBe(older.text));
+        await waitFor(() =>
+          expect(vi.mocked(writeChatDraft).mock.lastCall?.[1].text).toBe(older.text),
+        );
+        expect(result.current.messages).toEqual(messages);
+        expect(result.current.draftPersistence?.phase).toBe("saved");
+      });
+
+      it("leaves only the older saved text once a lost reply is confirmed", async () => {
+        const { result, sent } = await sendBeforeJoin();
+        vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+        vi.useFakeTimers();
+        try {
+          await act(async () => {
+            settle.reject(new TypeError("disconnected"));
+            await sent;
+            await vi.advanceTimersByTimeAsync(1_000);
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(result.current.draft).toBe("");
+        const messages = await pair("early", "New question", "An answer");
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+        await act(async () => {
+          window.dispatchEvent(new Event("online"));
+        });
+        await waitFor(() => expect(result.current.draft).toBe(older.text));
+        await waitFor(() =>
+          expect(vi.mocked(writeChatDraft).mock.lastCall?.[1].text).toBe(older.text),
+        );
+      });
+
+      it.each(["failed", "cancelled"] as const)("keeps both texts after a %s send", async (end) => {
+        const { result, sent } = await sendBeforeJoin();
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+        await act(async () => {
+          if (end === "cancelled") result.current.cancelSend();
+          settle.reject(
+            end === "cancelled"
+              ? new DOMException("cancelled", "AbortError")
+              : new ApiError("BUSY", "busy", 429),
+          );
+          await sent;
+        });
+        await waitFor(() => expect(result.current.draft).toBe(both));
+        expect(vi.mocked(writeChatDraft).mock.lastCall?.[1].text).toBe(both);
+      });
+
+      it("keeps both texts of a chat the person leaves while the send is under way", async () => {
+        const { result, sent } = await sendBeforeJoin();
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+        await act(async () => {
+          const opened = result.current.openChat(chat({ id: "another" }));
+          settle.reject(new DOMException("cancelled", "AbortError"));
+          await Promise.all([opened, sent]);
+        });
+        vi.mocked(readChatDraft).mockResolvedValue({ text: both, revision: 6 });
+        await act(() => result.current.openChat(chat()));
+        await waitFor(() => expect(result.current.draft).toBe(both));
+      });
+    },
+  );
+
   it("does not hide an unconfirmed saved draft when returning to the offline chat", async () => {
     const saved = { text: "Offline note", revision: 3 };
     vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
@@ -8214,6 +8574,29 @@ describe("Chat transcript recovery across browser tabs", () => {
     },
   );
 
+  it.each([false, true])(
+    "sends the observed composer revision with the question (stream %s)",
+    async (stream) => {
+      const saved = { text: "The question in the saved composer", revision: 5 };
+      vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+      const { result } = await mountChat(stream);
+      await waitFor(() => expect(result.current.draft).toBe(saved.text));
+      const messages = await pair("done", saved.text, "Finished");
+      complete(stream, messages);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages });
+
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "done" });
+      });
+
+      const transport = stream ? sendDesktopChatStream : sendDesktopChat;
+      expect(vi.mocked(transport).mock.calls[0]?.[0]).toMatchObject({
+        content: saved.text,
+        draftSubmission: { revision: saved.revision },
+      });
+    },
+  );
+
   it("clears the original saved revision when Stop races a committed answer", async () => {
     const saved = { text: "Committed", revision: 5 };
     vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
@@ -8241,6 +8624,522 @@ describe("Chat transcript recovery across browser tabs", () => {
       "chat-1",
       expect.objectContaining({ text: "", expectedRevision: 5 }),
     );
+  });
+
+  // A stopped question the chat holds must not come back into the message field. The page can go
+  // away before the server has settled the turn, or the lookup after Stop can be late.
+  describe("a stopped question the chat holds", () => {
+    const text = "A question I stop";
+    const saved = { text, revision: 5 };
+
+    const abortedByStop: typeof sendDesktopChatStream = (_input, signal, handlers) =>
+      new Promise((resolve) =>
+        signal.addEventListener("abort", () => {
+          handlers.onCancelled();
+          resolve();
+        }),
+      );
+
+    async function stopQuestion(
+      reads: () => void,
+    ): Promise<Awaited<ReturnType<typeof mountChat>>["result"]> {
+      vi.mocked(readChatDraft).mockResolvedValueOnce(saved);
+      const { result } = await mountChat(true);
+      await waitFor(() => expect(result.current.draft).toBe(text));
+      vi.mocked(sendDesktopChatStream).mockImplementationOnce(abortedByStop);
+      act(() => {
+        void result.current.sendMessage({ clientTurnId: "stopped" });
+      });
+      await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledOnce());
+      reads();
+      await act(async () => {
+        result.current.cancelSend();
+      });
+      return result;
+    }
+
+    function savedText(): string {
+      return vi.mocked(writeChatDraft).mock.lastCall?.[1].text ?? saved.text;
+    }
+
+    async function question(turnState: "pending" | "cancelled"): Promise<ChatMessage> {
+      return canonicalMessage("stopped", { id: "stopped-user", content: text, turnState });
+    }
+
+    it("leaves the private draft when the page reloads before the turn has settled", async () => {
+      const pending = await question("pending");
+      const result = await stopQuestion(() =>
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [pending] }),
+      );
+      expect(result.current.draft).toBe("");
+      await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      await waitFor(() => expect(savedText()).toBe(""));
+      expect(vi.mocked(writeChatDraft).mock.lastCall?.[1].expectedRevision).toBe(5);
+    });
+
+    it("stays out of the field when the turn settles after the reconciliation limit", async () => {
+      const pending = await question("pending");
+      const cancelled = await question("cancelled");
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const result = await stopQuestion(() =>
+          vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [pending] }),
+        );
+        await act(() => vi.advanceTimersByTimeAsync(6000));
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [cancelled] });
+        await act(() => vi.advanceTimersByTimeAsync(3000));
+        expect(result.current.messages).toEqual([cancelled]);
+        expect(result.current.draft).toBe("");
+        expect(savedText()).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stays out of the field when only a later lookup finds the turn", async () => {
+      const cancelled = await question("cancelled");
+      const result = await stopQuestion(() =>
+        vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline")),
+      );
+      await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"));
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [cancelled] });
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(result.current.messages).toEqual([cancelled]);
+      expect(result.current.sendStatus).toBe("cancelled");
+      expect(result.current.draft).toBe("");
+      await act(async () => {
+        await result.current.draftPersistence?.prepareClose();
+      });
+      expect(savedText()).toBe("");
+    });
+
+    it("keeps what was typed after Stop", async () => {
+      const pending = await question("pending");
+      const read = deferred<{ messages: readonly ChatMessage[] }>();
+      const result = await stopQuestion(() =>
+        vi.mocked(fetchChatMessages).mockReturnValue(read.promise),
+      );
+      act(() => result.current.setDraft("Another question"));
+      await act(async () => read.resolve({ messages: [pending] }));
+      await act(async () => {
+        await result.current.draftPersistence?.prepareClose();
+      });
+      expect(result.current.draft).toBe("Another question");
+      expect(savedText()).toBe("Another question");
+    });
+
+    it("keeps the private draft while no lookup shows the question in the chat", async () => {
+      const result = await stopQuestion(() =>
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] }),
+      );
+      await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+        await result.current.draftPersistence?.prepareClose();
+      });
+      expect(savedText()).toBe(text);
+    });
+
+    // The person can be in another chat by the time the first lookup answers. The question then
+    // still leaves the draft of the chat it was asked in, and no other chat's draft is touched.
+    describe("while the first canonical lookup is delayed", () => {
+      const other = chat({ id: "chat-other", title: "Other" });
+      type Session = Awaited<ReturnType<typeof mountChat>>["result"];
+      let drafts: Map<string, { text: string; revision: number }>;
+      let lookup: ReturnType<typeof deferred<{ messages: readonly ChatMessage[] }>>;
+
+      beforeEach(() => {
+        drafts = new Map([["chat-1", saved]]);
+        lookup = deferred();
+        const stored = (id: string): { text: string; revision: number } =>
+          drafts.get(id) ?? { text: "", revision: 0 };
+        vi.mocked(readChatDraft).mockImplementation((id) => Promise.resolve(stored(id)));
+        vi.mocked(writeChatDraft).mockImplementation((id, update) => {
+          expect(update.expectedRevision).toBe(stored(id).revision);
+          drafts.set(id, { text: update.text, revision: update.expectedRevision + 1 });
+          return Promise.resolve(stored(id));
+        });
+      });
+      afterEach(() => {
+        vi.mocked(readChatDraft).mockReset().mockResolvedValue({ text: "", revision: 0 });
+        vi.mocked(writeChatDraft)
+          .mockReset()
+          .mockImplementation((_id, update) =>
+            Promise.resolve({ text: update.text, revision: update.expectedRevision + 1 }),
+          );
+      });
+
+      /** The first read of the chat after Stop is the lookup; reopening the chat reads it again. */
+      function holdLookup(row: ChatMessage): void {
+        let looked = false;
+        vi.mocked(fetchChatMessages).mockImplementation((id) => {
+          if (id !== "chat-1") return Promise.resolve({ messages: [] });
+          if (looked) return Promise.resolve({ messages: [row] });
+          looked = true;
+          return lookup.promise;
+        });
+      }
+
+      async function open(result: Session, target: Chat): Promise<void> {
+        await act(async () => result.current.openChat(target));
+        expect(result.current.activeChat?.id).toBe(target.id);
+      }
+
+      async function answer(result: Session, messages: readonly ChatMessage[]): Promise<void> {
+        await act(async () => lookup.resolve({ messages }));
+        await act(async () => {
+          await result.current.draftPersistence?.prepareClose();
+        });
+      }
+
+      it.each(["pending", "cancelled"] as const)(
+        "releases the draft of the chat that was left (%s turn)",
+        async (turnState) => {
+          const row = await question(turnState);
+          const result = await stopQuestion(() => holdLookup(row));
+          await open(result, other);
+          await answer(result, [row]);
+          expect(drafts.get("chat-1")).toEqual({ text: "", revision: 6 });
+          expect(drafts.has("chat-other")).toBe(false);
+          await open(result, chat());
+          expect(result.current.draft).toBe("");
+          expect(result.current.messages).toEqual([row]);
+        },
+      );
+
+      it("shows an older draft that was read late, once the sent question is released", async () => {
+        const row = await question("cancelled");
+        const older = { text: "Older question", revision: 5 };
+        drafts.set("chat-1", older);
+        const read = deferred<ChatDraft>();
+        vi.mocked(readChatDraft).mockImplementationOnce(() => read.promise);
+        const { result } = await mountChat(true);
+        act(() => void result.current.setDraft(text));
+        vi.mocked(sendDesktopChatStream).mockImplementationOnce(abortedByStop);
+        act(() => {
+          void result.current.sendMessage({ clientTurnId: "stopped", clearDraftOnAdmission: true });
+        });
+        await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledOnce());
+        await act(async () => read.resolve(older));
+        await waitFor(() => expect(drafts.get("chat-1")?.text).toContain(text));
+        holdLookup(row);
+        await act(async () => {
+          result.current.cancelSend();
+        });
+        await open(result, other);
+        await answer(result, [row]);
+        await open(result, chat());
+        await waitFor(() => expect(result.current.draft).toBe("Older question"));
+      });
+
+      it("releases it when a new chat was started instead", async () => {
+        const row = await question("cancelled");
+        const result = await stopQuestion(() => holdLookup(row));
+        vi.mocked(createDesktopChat).mockResolvedValueOnce({
+          chat: other,
+          project: project(),
+          projects: [project()],
+          chats: [other, chat()],
+          messages: [],
+        });
+        await act(async () => {
+          await result.current.openNewChat();
+        });
+        expect(result.current.activeChat?.id).toBe("chat-other");
+        await answer(result, [row]);
+        expect(drafts.get("chat-1")?.text).toBe("");
+      });
+
+      it("releases it when leaving the chat itself ended the turn", async () => {
+        const { result } = await mountChat(true);
+        await waitFor(() => expect(result.current.draft).toBe(text));
+        const row = await question("cancelled");
+        holdLookup(row);
+        vi.mocked(sendDesktopChatStream).mockImplementationOnce(abortedByStop);
+        act(() => {
+          void result.current.sendMessage({ clientTurnId: "stopped" });
+        });
+        await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledOnce());
+        await open(result, other);
+        await answer(result, [row]);
+        expect(drafts.get("chat-1")?.text).toBe("");
+      });
+
+      it("releases it when the person is back before the lookup answers", async () => {
+        drafts.set("chat-other", { text: "Unsent in the other chat", revision: 2 });
+        const row = await question("cancelled");
+        const result = await stopQuestion(() => holdLookup(row));
+        await open(result, other);
+        await waitFor(() => expect(result.current.draft).toBe("Unsent in the other chat"));
+        await open(result, chat());
+        const shown = result.current.draftRevision;
+        await answer(result, [row]);
+        expect(result.current.draft).toBe("");
+        // The composer takes a replaced text only with a new revision.
+        expect(result.current.draftRevision).not.toBe(shown);
+        expect(drafts.get("chat-1")?.text).toBe("");
+        expect(drafts.get("chat-other")?.text).toBe("Unsent in the other chat");
+      });
+
+      it.each([
+        { when: "before leaving", typed: ["Another question"] },
+        { when: "before leaving, the same words again", typed: [text] },
+        { when: "after coming back", typed: ["Another question"] },
+        { when: "after coming back, the same words again", typed: ["", text] },
+      ])("keeps what was typed $when", async ({ when, typed }) => {
+        const row = await question("cancelled");
+        const result = await stopQuestion(() => holdLookup(row));
+        const type = (): void => {
+          for (const value of typed) act(() => void result.current.setDraft(value));
+        };
+        if (when.startsWith("before")) type();
+        await open(result, other);
+        if (when.startsWith("after")) {
+          await open(result, chat());
+          type();
+        }
+        await answer(result, [row]);
+        expect(drafts.get("chat-1")?.text).toBe(typed.at(-1));
+      });
+
+      it.each(["Typed in another window", text])(
+        "keeps a newer independent draft another window saved (%s)",
+        async (remoteText) => {
+          const row = await question("cancelled");
+          const result = await stopQuestion(() => holdLookup(row));
+          await open(result, other);
+          drafts.set("chat-1", { text: remoteText, revision: 9 });
+          await open(result, chat());
+          await waitFor(() => {
+            expect(result.current.draftPersistence?.pending).toBe(false);
+            expect(result.current.draft).toBe(remoteText);
+          });
+          await open(result, other);
+          await answer(result, [row]);
+          expect(drafts.get("chat-1")).toEqual({ text: remoteText, revision: 9 });
+        },
+      );
+
+      it.each([false, true])(
+        "keeps an identical independent first draft (projected %s)",
+        async (projected) => {
+          drafts.clear();
+          const initialRead = deferred<ChatDraft>();
+          vi.mocked(readChatDraft).mockReturnValueOnce(initialRead.promise);
+          const { result } = await mountChat(true);
+          const row = await question("cancelled");
+          act(() => result.current.setDraft(text));
+          vi.mocked(sendDesktopChatStream).mockImplementationOnce(abortedByStop);
+          act(() => void result.current.sendMessage({ clientTurnId: "stopped" }));
+          await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledOnce());
+          holdLookup(row);
+          await act(async () => result.current.cancelSend());
+
+          const remote = {
+            text,
+            revision: 1,
+            ...(projected ? { submissionSettled: true as const } : {}),
+          };
+          drafts.set("chat-1", remote);
+          await act(async () => initialRead.resolve(remote));
+          await answer(result, [row]);
+
+          expect(drafts.get("chat-1")).toEqual(remote);
+        },
+      );
+
+      it.each(["keepLocal", "restoreSaved"] as const)(
+        "keeps independently saved identical text after %s",
+        async (choice) => {
+          drafts.set("chat-1", { text: "Older saved edit", revision: 5 });
+          const { result } = await mountChat(true);
+          await waitFor(() => expect(result.current.draft).toBe("Older saved edit"));
+          const row = await question("cancelled");
+          act(() => result.current.setDraft(text));
+          vi.mocked(sendDesktopChatStream).mockImplementationOnce(abortedByStop);
+          act(() => void result.current.sendMessage({ clientTurnId: "stopped" }));
+          await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledOnce());
+          holdLookup(row);
+          await act(async () => result.current.cancelSend());
+
+          const remote = { text, revision: 6 };
+          drafts.set("chat-1", remote);
+          vi.mocked(writeChatDraft).mockRejectedValueOnce(
+            new ApiError("CONFLICT", "The draft revision changed.", 409),
+          );
+          await act(async () => {
+            expect(await result.current.draftPersistence?.prepareClose()).toBe(false);
+          });
+          expect(result.current.draftPersistence?.phase).toBe("conflict");
+          await act(async () => result.current.draftPersistence?.[choice]());
+          await answer(result, [row]);
+
+          expect(drafts.get("chat-1")).toEqual(remote);
+        },
+      );
+
+      it("keeps the draft while the lookup does not show the question", async () => {
+        const result = await stopQuestion(() => holdLookup(message()));
+        await open(result, other);
+        await answer(result, []);
+        expect(drafts.get("chat-1")).toEqual(saved);
+      });
+
+      it("leaves a question sent in the other chat hidden", async () => {
+        const row = await question("cancelled");
+        const result = await stopQuestion(() => holdLookup(row));
+        await open(result, other);
+        act(() => void result.current.setDraft("Sent in the other chat"));
+        vi.mocked(sendDesktopChatStream).mockReturnValueOnce(new Promise(() => undefined));
+        act(() => {
+          void result.current.sendMessage({ clientTurnId: "other-turn" });
+        });
+        await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledTimes(2));
+        await answer(result, [row]);
+        expect(result.current.draft).toBe("");
+        expect(drafts.get("chat-1")?.text).toBe("");
+        expect(drafts.get("chat-other")?.text).toBe("Sent in the other chat");
+      });
+
+      /** Stops a question while an older one, sent before it, is still unconfirmed. */
+      async function stopAfterOlderQuestion(row: ChatMessage): Promise<Session> {
+        drafts.clear();
+        const { result } = await mountChat(true);
+        vi.mocked(sendDesktopChatStream).mockRejectedValueOnce(new TypeError("offline"));
+        vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+        act(() => void result.current.setDraft("Older question"));
+        await act(async () => {
+          await result.current.sendMessage({ clientTurnId: "older" });
+        });
+        act(() => void result.current.setDraft(text));
+        vi.mocked(sendDesktopChatStream).mockImplementationOnce(abortedByStop);
+        act(() => {
+          void result.current.sendMessage({ clientTurnId: "stopped" });
+        });
+        await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledTimes(2));
+        holdLookup(row);
+        await act(async () => result.current.cancelSend());
+        return result;
+      }
+
+      it("hands an older question over to its new turn after a new chat could not be started", async () => {
+        const row = await question("cancelled");
+        const result = await stopAfterOlderQuestion(row);
+        vi.mocked(createDesktopChat).mockRejectedValueOnce(new TypeError("offline"));
+        await act(async () => {
+          await result.current.openNewChat();
+        });
+        await answer(result, [row]);
+        expect(result.current.draft).toBe("Older question");
+        vi.mocked(sendDesktopChatStream).mockReturnValueOnce(new Promise(() => undefined));
+        act(() => {
+          void result.current.sendMessage({ clientTurnId: "older-again" });
+        });
+        await waitFor(() => expect(sendDesktopChatStream).toHaveBeenCalledTimes(3));
+        // The older row no longer waits for a read that would put its text into the field again.
+        const rows = result.current.messages.filter((entry) => entry.content === "Older question");
+        expect(rows.map((entry) => entry.turnState)).toEqual(["failed", undefined]);
+      });
+
+      it.each(["stays away", "comes back"] as const)(
+        "keeps an older question no lookup has confirmed when the person %s",
+        async (place) => {
+          const row = await question("cancelled");
+          const result = await stopAfterOlderQuestion(row);
+          await open(result, other);
+          if (place === "comes back") await open(result, chat());
+          await answer(result, [row]);
+          expect(drafts.get("chat-1")?.text).toBe("Older question");
+          if (place === "comes back") expect(result.current.draft).toBe("Older question");
+        },
+      );
+
+      it("keeps an older question when the lookup answers on the way back", async () => {
+        const row = await question("cancelled");
+        const result = await stopAfterOlderQuestion(row);
+        await open(result, other);
+        const reopened = deferred<{ messages: readonly ChatMessage[] }>();
+        vi.mocked(fetchChatMessages).mockReturnValueOnce(reopened.promise);
+        let opening: Promise<void> | undefined;
+        act(() => {
+          opening = result.current.openChat(chat());
+        });
+        await answer(result, [row]);
+        await act(async () => {
+          reopened.resolve({ messages: [row] });
+          await opening;
+        });
+        expect(result.current.activeChat?.id).toBe("chat-1");
+        expect(result.current.draft).toBe("Older question");
+        expect(drafts.get("chat-1")?.text).toBe("Older question");
+      });
+
+      it("uses the first Stop lookup to keep an already answered question out of the draft", async () => {
+        const pending = await question("pending");
+        const cancelled = await question("cancelled");
+        const older = await pair("older", "Older question", "Answered");
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const result = await stopAfterOlderQuestion(pending);
+          await answer(result, [...older, pending]);
+          expect(result.current.draft).toBe("");
+          expect(drafts.get("chat-1")?.text ?? "").toBe("");
+
+          vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [...older, cancelled] });
+          await act(() => vi.advanceTimersByTimeAsync(3000));
+          expect(result.current.messages).toEqual([...older, cancelled]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("still confirms an older question later when the person stayed in the chat", async () => {
+        const row = await question("cancelled");
+        const result = await stopAfterOlderQuestion(row);
+        const answered = await pair("stopped", text, "Finished before Stop");
+        const older = await pair("older", "Older question", "Answered");
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [...older, ...answered] });
+        await answer(result, answered);
+        expect(result.current.messages).toEqual([...older, ...answered]);
+        expect(result.current.draft).toBe("");
+        expect(drafts.get("chat-1")?.text ?? "").toBe("");
+      });
+
+      it("keeps the text of a turn that failed without a Stop", async () => {
+        const { result } = await mountChat(true);
+        await waitFor(() => expect(result.current.draft).toBe(text));
+        const row: ChatMessage = { ...(await question("cancelled")), turnState: "failed" };
+        holdLookup(row);
+        vi.mocked(sendDesktopChatStream).mockRejectedValueOnce(new TypeError("disconnected"));
+        await act(async () => {
+          void result.current.sendMessage({ clientTurnId: "stopped" });
+        });
+        await open(result, other);
+        await answer(result, [row]);
+        expect(drafts.get("chat-1")).toEqual(saved);
+      });
+    });
+  });
+
+  it("returns a question to the field when its lost connection cancelled the turn", async () => {
+    const { result } = await mountChat(false);
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+    vi.mocked(fetchChatMessages).mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.setDraft("Pick a flower"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "lost" });
+    });
+    const [user] = await pair("lost", "Pick a flower", "");
+    vi.mocked(fetchChatMessages).mockResolvedValue({
+      messages: [{ ...user, turnState: "cancelled" }],
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.draft).toBe("Pick a flower");
   });
 
   it("rechecks a stopped turn after the first commit lookup fails", async () => {
@@ -8825,6 +9724,45 @@ describe("useChatSession canonical Voice FIFO", () => {
           (candidate) => candidate.role === "user" && candidate.content === "first final",
         ),
       ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // FU-1224-06.10: a start is over within a second, so a spoken turn waits it out by itself.
+  it("sends a Voice turn again that was refused while Keiko was still starting", async () => {
+    const rendered = await setupVoiceQueueSession();
+    const starting = new ApiError(
+      "STARTUP_RECOVERY_PENDING",
+      "Startup recovery is still in progress.",
+      503,
+    );
+    vi.mocked(fetchChatMessages).mockRejectedValue(starting);
+    const requestIds: Array<string | undefined> = [];
+    vi.mocked(sendDesktopChat).mockImplementation((request) => {
+      requestIds.push(request.clientTurnId);
+      return requestIds.length === 1
+        ? Promise.reject(starting)
+        : Promise.resolve(completedTurn(request.content, "started-assistant"));
+    });
+    // The lazy delivery chunk loads in real time, so it is there before the clock is faked.
+    await import("./canonical-voice-queue-delivery");
+    vi.useFakeTimers();
+    try {
+      let delivery: Promise<SendMessageOutcome> | undefined;
+      act(() => {
+        delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("spoken during the start", "voice-starting"),
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      await expect(delivery).resolves.toEqual({
+        status: "completed",
+        assistantMessageId: "started-assistant",
+      });
+      expect(requestIds).toEqual(["voice-starting", "voice-starting"]);
     } finally {
       vi.useRealTimers();
     }

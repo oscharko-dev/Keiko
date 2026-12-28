@@ -6,7 +6,11 @@ import { createChatToolMutationStore } from "./chatToolMutations.js";
 import { afterCommit, withImmediateTransaction } from "./transaction.js";
 import { replayChatCreationIntent, withChatCreationIntent } from "./chatCreationIntents.js";
 import {
+  deleteOrphanedRequestDrafts,
   readChatDraft,
+  preservePendingDraft,
+  reconcileChatDraft,
+  restoreDisplacedChatDraft,
   readCodingWorkbenchDraft,
   updateChatDraft,
   updateCodingWorkbenchDraft,
@@ -578,6 +582,7 @@ function deleteProjectRecord(
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
     sqlDeleteProject(db, normalized);
+    deleteOrphanedRequestDrafts(db);
     deleteProjectAssociations(db, options, normalized, cleanup);
     db.exec("COMMIT");
   } catch (error) {
@@ -684,7 +689,7 @@ function admitChatTurnRecord(
   options: ResolvedFactoryOptions,
   clientTurnId: string,
   userMessage: NewChatMessage,
-  admissionOptions?: { readonly identityContent: string },
+  admissionOptions?: Parameters<UiStore["admitChatTurn"]>[2],
 ): ChatTurnAdmission {
   validateClientTurnId(clientTurnId);
   if (userMessage.role !== "user") throw invalidRequest("Chat turn admission requires user role.");
@@ -709,6 +714,21 @@ function admitChatTurnRecord(
       clientTurnId: storedTurnId,
       contentDigest,
     });
+    const submission = admissionOptions?.draftSubmission;
+    if (submission !== undefined) {
+      if (submission.revision !== undefined)
+        preservePendingDraft(db, userMessage.chatId, submission.revision, submission.writeId);
+      db.prepare(
+        `UPDATE chat_messages SET composer_write_id = ?, composer_revision = (
+          SELECT revision FROM chat_drafts WHERE chat_id = ? AND revision = ?
+        ) WHERE id = ?`,
+      ).run(
+        submission.writeId ?? null,
+        userMessage.chatId,
+        submission.revision ?? null,
+        admitted.id,
+      );
+    }
     sqlTouchChat(db, userMessage.chatId, options.now());
     return { kind: "admitted", userMessage: admitted };
   });
@@ -811,6 +831,12 @@ function completeChatTurnRecord(
       committed.assistantMessage === undefined
     )
       throw new UiStoreError("INTERNAL", "Canonical turn completion was not observable.", 500);
+    db.prepare("DELETE FROM chat_draft_fallbacks WHERE chat_id = ? AND message_id = ?").run(
+      chatId,
+      committed.userMessage.id,
+    );
+    reconcileChatDraft(db, chatId, "write");
+    restoreDisplacedChatDraft(db, chatId);
     return {
       kind: "completed",
       userMessage: committed.userMessage,
@@ -829,7 +855,22 @@ function failChatTurnRecord(
 ): string {
   validateClientTurnId(clientTurnId);
   const storedTurnId = storedClientTurnId(chatId, clientTurnId);
-  sqlMarkClientTurnState(db, chatId, storedTurnId, "pending", terminalState);
+  withImmediateTransaction(db, () => {
+    if (terminalState === "failed") reconcileChatDraft(db, chatId, { recover: storedTurnId });
+    const changed = sqlMarkClientTurnState(db, chatId, storedTurnId, "pending", terminalState);
+    if (!changed) return;
+    if (terminalState === "cancelled") reconcileChatDraft(db, chatId, "write");
+    db.prepare(
+      `DELETE FROM chat_draft_fallbacks WHERE chat_id = ? AND message_id IN (
+      SELECT turn.id FROM chat_messages AS turn WHERE turn.chat_id = ? AND turn.role = 'user'
+        AND turn.client_turn_id = ? AND (turn.client_turn_state = 'cancelled' OR EXISTS (
+          SELECT 1 FROM chat_drafts AS draft WHERE draft.chat_id = turn.chat_id
+            AND draft.composer_write_id = turn.composer_write_id
+        ))
+    )`,
+    ).run(chatId, chatId, storedTurnId);
+    restoreDisplacedChatDraft(db, chatId);
+  });
   return storedTurnId;
 }
 
@@ -1041,7 +1082,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     admitChatTurn: (
       clientTurnId: string,
       userMessage: NewChatMessage,
-      admissionOptions?: { readonly identityContent: string },
+      admissionOptions?: Parameters<UiStore["admitChatTurn"]>[2],
     ): ChatTurnAdmission =>
       admitChatTurnRecord(db, options, clientTurnId, userMessage, admissionOptions),
     completeChatTurn: (
@@ -1123,8 +1164,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         new Date(options.now()).toISOString(),
       ),
     readWindowsRunChoice: (repositoryId) => sqlReadWindowsRunChoice(db, repositoryId),
-    readWindowsRunChoiceForRegisteredProject: (path) =>
-      sqlReadWindowsRunChoiceForRegisteredProject(db, path),
+    readWindowsRunChoiceForRegisteredProject: (path, repositoryId) =>
+      sqlReadWindowsRunChoiceForRegisteredProject(db, path, repositoryId),
     updateWindowsRunChoice: (update) =>
       sqlUpdateWindowsRunChoice(db, update, new Date(options.now()).toISOString()),
     readWorkspaceTrustRecord: (rootRef: string): WorkspaceTrustRecordRow | undefined =>
@@ -1313,6 +1354,28 @@ export function createInMemoryUiStore(opts?: UiStoreFactoryOptions): UiStore {
 // on a path that still throws. Production wires `processServerLogSink()` in at the composition
 // root (`deps.ts`); every other caller, and every existing test, keeps working unchanged with no
 // sink at all.
+function recoverInterruptedChatDrafts(db: DatabaseSync): void {
+  withImmediateTransaction(db, () => {
+    for (const { chat_id } of db
+      .prepare(
+        `SELECT DISTINCT turn.chat_id
+        FROM chat_messages AS turn JOIN chat_drafts AS draft ON turn.chat_id = draft.chat_id
+        WHERE turn.role = 'user' AND turn.client_turn_state = 'pending'
+          AND (turn.composer_revision = draft.revision
+            OR turn.composer_write_id = draft.composer_write_id)`,
+      )
+      .all()) {
+      if (typeof chat_id === "string") reconcileChatDraft(db, chat_id, { recover: null });
+    }
+    sqlRecoverInterruptedClientTurns(db);
+    for (const { chat_id } of db
+      .prepare("SELECT DISTINCT chat_id FROM chat_draft_fallbacks")
+      .all()) {
+      if (typeof chat_id === "string") restoreDisplacedChatDraft(db, chat_id);
+    }
+  });
+}
+
 export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): DatabaseSync {
   const elapsed = startUiStoreOpenTimer();
   assertSqliteStatePath(dbPath, { store: "ui", sink });
@@ -1323,7 +1386,7 @@ export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): Databa
     db.exec("PRAGMA journal_mode = WAL");
     assertQuickCheckOk(db);
     runMigrations(db, sink);
-    sqlRecoverInterruptedClientTurns(db);
+    recoverInterruptedChatDrafts(db);
   } catch (error) {
     db.close();
     if (!isSqliteCorruptionError(error)) {
@@ -1334,7 +1397,7 @@ export function openNodeUiDatabase(dbPath: string, sink?: ServerLogSink): Databa
     db.exec("PRAGMA journal_mode = WAL");
     assertQuickCheckOk(db);
     runMigrations(db, sink);
-    sqlRecoverInterruptedClientTurns(db);
+    recoverInterruptedChatDrafts(db);
   }
   chmodIfPresent(dbPath, FILE_MODE);
   chmodIfPresent(`${dbPath}-wal`, FILE_MODE);

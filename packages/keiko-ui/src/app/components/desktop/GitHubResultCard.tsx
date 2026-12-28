@@ -799,7 +799,8 @@ function AddRepository({ target }: { readonly target: GitHubScopeAdd }): ReactNo
         type="button"
         className="lk-btn lk-btn-primary"
         onClick={add}
-        disabled={state === "pending"}
+        aria-disabled={state === "pending"}
+        aria-busy={state === "pending"}
       >
         {t("githubResults.addRepository", { repository: target.repository })}
       </button>
@@ -847,9 +848,10 @@ export function GitHubNextPage({
     <div className={styles.cmpActions}>
       <button
         type="button"
-        className="lk-btn lk-btn-ghost"
+        className={`lk-btn lk-btn-ghost ${githubStyles.cmpResultContinuation}`}
         onClick={request}
-        disabled={state === "pending"}
+        aria-disabled={state === "pending"}
+        aria-busy={state === "pending"}
       >
         {t("githubResults.showMore")}
       </button>

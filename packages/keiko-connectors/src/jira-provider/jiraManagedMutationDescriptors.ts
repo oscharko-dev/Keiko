@@ -136,6 +136,7 @@ import {
   JIRA_DRAFT_RESULT_ROWS_MAX,
   JIRA_FIELD_VALIDATION_FAILURES,
   JIRA_RESULT_GUIDANCE_MAX_CHARS,
+  JIRA_IDENTITY_CONFLICT_KEYS_MAX,
   JIRA_MUTATION_DETAIL_LIMITS,
   JIRA_MUTATION_OPERATIONS,
   JIRA_REQUIREMENT_REFERENCE_CHARS_MAX,
@@ -424,6 +425,13 @@ const KEY_RANGES = {
   maxItems: JIRA_DRAFT_RESULT_ROWS_MAX,
   items: text(KEY_RANGE_ENTRY_CHARS),
 };
+const IDENTITY_CONFLICT = object(
+  {
+    issueKeys: { type: "array", maxItems: JIRA_IDENTITY_CONFLICT_KEYS_MAX, items: text(128) },
+    moreCount: { type: "integer", minimum: 0 },
+  },
+  ["issueKeys", "moreCount"],
+);
 const DRAFT_RESULT_SCHEMA = object(
   {
     outcome: { type: "string", enum: JIRA_MUTATION_RESULT_STATES },
@@ -444,6 +452,7 @@ const DRAFT_RESULT_SCHEMA = object(
           validation: { type: "string", enum: JIRA_FIELD_VALIDATION_FAILURES },
           fieldErrors: JIRA_FAILURE_FIELD_ERRORS_SCHEMA,
           messages: JIRA_FAILURE_MESSAGES_SCHEMA,
+          identityConflict: IDENTITY_CONFLICT,
           unchanged: { type: "boolean" },
           ...LINK_RESULT,
           violations: JIRA_VIOLATIONS_SCHEMA,
@@ -512,14 +521,17 @@ const RESULT_FIELDS = {
   templateNotices: JIRA_VIOLATIONS_SCHEMA,
 };
 const RESULT_SCHEMA = object(RESULT_FIELDS, ["outcome"]);
-/** Only a create or an edit can carry requirement references, so only they declare their result. */
-const TRACED_RESULT_SCHEMA = object(
-  {
-    ...RESULT_FIELDS,
-    trace: TRACE_RESULT,
-    requirementRefusal: REQUIREMENT_REFUSAL,
-    requirementProblems: REQUIREMENT_PROBLEMS,
-  },
+/** Only a create or an edit can carry requirement references. */
+const TRACED_RESULT_FIELDS = {
+  ...RESULT_FIELDS,
+  trace: TRACE_RESULT,
+  requirementRefusal: REQUIREMENT_REFUSAL,
+  requirementProblems: REQUIREMENT_PROBLEMS,
+};
+const TRACED_RESULT_SCHEMA = object(TRACED_RESULT_FIELDS, ["outcome"]);
+// Duplicate candidates are possible during create reconciliation. Edits already name an issue key.
+const CREATE_RESULT_SCHEMA = object(
+  { ...TRACED_RESULT_FIELDS, identityConflict: IDENTITY_CONFLICT },
   ["outcome"],
 );
 type CoreMutationToolName = Exclude<
@@ -628,7 +640,7 @@ const DEFINITIONS: Readonly<
       },
       ["projectId", "issueTypeId", "fields"],
     ),
-    result: TRACED_RESULT_SCHEMA,
+    result: CREATE_RESULT_SCHEMA,
     bounds: LINKED_RESULT_BOUNDS,
   },
   "jira.edit": {

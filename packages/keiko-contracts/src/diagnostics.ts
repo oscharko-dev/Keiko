@@ -436,6 +436,12 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "workspace-sync-pull-pending",
   "literal-input-preserved",
   "draft-resynchronized",
+  // The saved draft was read behind text typed before it, and both were kept.
+  "saved-draft-joined",
+  "saved-draft-size-conflict",
+  "draft-size-refused",
+  "summary-draft-retained",
+  "summary-draft-recovery-shown",
   "context-details-expanded",
   "context-details-collapsed",
   "dictation-inserted",
@@ -466,6 +472,8 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "text-copied",
   "coding-task-submission",
   "coding-task-reset",
+  "coding-task-reset-deferred",
+  "coding-task-reset-superseded",
   "markdown-view-changed",
   "markdown-rich-unavailable",
 ] as const;
@@ -1192,6 +1200,7 @@ export const CLIENT_STAGE_IDS = [
   "modal focus restoration",
   "browser approval",
   "knowledge pod selection",
+  "knowledge pod count refresh",
   "jira human input",
   "jira starter draft",
   "chat connector selection",
@@ -2596,10 +2605,18 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   "progress-state",
   "agent-selected",
   "pending-decision-focused",
+  // A question left while the person typed its answer; the composer took over the focus, so the rest
+  // of that answer could not decide the next question (FU-1222-04.14).
+  "question-focus-kept",
+  // The person pressed Enter in that composer before clicking into it or leaving it; nothing was
+  // sent, queued, started or paused. Once for each time the composer took over (FU-1222-04.14).
+  "question-enter-ignored",
   "repository-trust-bound",
   "changeset-review-prepared",
   // The person gave up a start that had no run yet (#4271).
   "start-cancelled",
+  "start-deferred",
+  "start-deferred-ready",
   // The person pressed the one explicit action that checks an activated model's tool calling
   // (ADR-0171 D2, amended 2026-11-19).
   "tool-check-requested",
@@ -2670,6 +2687,8 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // The mounted window settled where its repository came from: its own saved selection, the
   // folder the shell held, or none. The closed source only, never the path (#4068).
   "repository-resolved",
+  "repository-alias-verified",
+  "repository-alias-unavailable",
   // The Workbench asked the server to activate a workspace on its own, after a selection or a
   // refresh and not on a click: the closed trigger names where the repository it binds came from
   // (U-3). Once per request.
@@ -2944,13 +2963,15 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "agent-selected"; readonly agent: ClientCodingWorkbenchAgentKind }
   | { readonly interaction: "pending-decision-focused" }
+  | { readonly interaction: "question-focus-kept" }
+  | { readonly interaction: "question-enter-ignored" }
   | {
       readonly interaction: "repository-trust-bound";
       readonly repositoryId: string;
       readonly workspaceId: string;
     }
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
-  | { readonly interaction: "start-cancelled" }
+  | { readonly interaction: "start-cancelled" | "start-deferred" | "start-deferred-ready" }
   | { readonly interaction: "run-read-superseded" }
   | { readonly interaction: "tool-check-requested" }
   | { readonly interaction: "history-repository-switched" }
@@ -2965,7 +2986,10 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly interaction:
         "worktree-choice-asked" | "worktree-choice-new" | "worktree-choice-local";
     }
-  | { readonly interaction: "repository-returned" }
+  | {
+      readonly interaction:
+        "repository-returned" | "repository-alias-verified" | "repository-alias-unavailable";
+    }
   | {
       readonly interaction: "repository-reconnected";
       readonly outcome: ClientCodingWorkbenchReconnectOutcome;
@@ -3085,7 +3109,11 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   },
   "agent-selected": { agent: (value) => isSetMember(value, CODING_WORKBENCH_AGENT_KIND_SET) },
   "pending-decision-focused": {},
+  "question-focus-kept": {},
+  "question-enter-ignored": {},
   "start-cancelled": {},
+  "start-deferred": {},
+  "start-deferred-ready": {},
   "run-read-superseded": {},
   "tool-check-requested": {},
   "history-repository-switched": {},
@@ -3100,6 +3128,8 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "worktree-choice-new": {},
   "worktree-choice-local": {},
   "repository-returned": {},
+  "repository-alias-verified": {},
+  "repository-alias-unavailable": {},
   "repository-reconnected": {
     outcome: (value) => isSetMember(value, CODING_WORKBENCH_RECONNECT_OUTCOME_SET),
   },

@@ -211,3 +211,24 @@ it("reports a failed refresh without its body and recovers on the next visible t
   await advance(10_000);
   expect(f.capsules).toHaveBeenCalledTimes(3);
 });
+
+it("keeps the failure while a later refresh is still reading, until one succeeds", async () => {
+  const f = mountGraph([pod("synthetic", "indexing")]);
+  await flush();
+  f.capsules.mockRejectedValueOnce(new Error("list offline"));
+  await advance();
+  expect(f.hook.result.current.loadError).toBe("list offline");
+  // Without the message its notice, and a focus on its Retry, would leave with every tick.
+  let answer: ((response: Awaited<ReturnType<typeof fetchCapsules>>) => void) | undefined;
+  f.capsules.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await advance();
+  expect(f.capsules).toHaveBeenCalledTimes(3);
+  expect(f.hook.result.current.loadError).toBe("list offline");
+  await act(async () => answer?.({ capsules: [pod("synthetic", "ready")] }));
+  expect(f.hook.result.current.loadError).toBeNull();
+  expect(f.hook.result.current.loadStatus).toBe("ready");
+});

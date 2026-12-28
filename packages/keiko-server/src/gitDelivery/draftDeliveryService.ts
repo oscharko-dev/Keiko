@@ -65,7 +65,11 @@ import {
 import { resolveDraftDeliveryTemplate } from "./draftDeliveryTemplate.js";
 import { readDraftDeliveryChecks } from "./draftDeliveryChecks.js";
 import { executeDraftDeliveryEffect } from "./draftDeliveryEffects.js";
-import { describeError } from "../diagnostics-log.js";
+import {
+  describeError,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import { gitDeliveryActivityErrorKind } from "./execution.js";
@@ -538,8 +542,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
   }
   // The server-owned body: the authored template, the closing line for the bound issue (an
   // issue-free run has none), the epic's resolved children as a non-closing related-issue line (run
-  // 19, 2026-09-10) and the checks the run's verification evidence records for the committed change
-  // (F57, run 28).
+  // 19, 2026-09-10), the Jira issues the task works on (#4974) and the checks the run's
+  // verification evidence records for the committed change (F57, run 28).
   private async composeTemplate(
     context: DraftDeliveryRunContext,
     record: DraftDeliveryRecord,
@@ -560,11 +564,30 @@ export class DraftDeliveryController implements DraftDeliveryService {
       workspace: context.workspace,
       issueBinding: context.issueBinding,
       relatedIssueNumbers,
+      jiraIssueKeys: this.jiraIssueKeys(context),
       verificationChecks,
       title,
       correlationId: context.correlationId,
       ...(activityLog === undefined ? {} : { activityLog }),
     });
+  }
+  // Best effort like the related issues: a failed history read omits the Jira line, logged.
+  private jiraIssueKeys(context: DraftDeliveryRunContext): readonly string[] {
+    try {
+      return this.options.resolveJiraIssueKeys?.(context) ?? [];
+    } catch (error) {
+      emitServerDiagnostic(
+        undefined,
+        serverDiagnosticFromError({
+          correlationId: context.correlationId,
+          operation: "git.draft-jira-issues",
+          source: "gitDelivery.draftDeliveryService",
+          error,
+          redact: () => "server-operation-failed",
+        }),
+      );
+      return [];
+    }
   }
   // Best effort by the port's contract: a resolver that rejects omits the related-issue line and
   // never refuses the delivery. Enforced here, at the one boundary every composition passes

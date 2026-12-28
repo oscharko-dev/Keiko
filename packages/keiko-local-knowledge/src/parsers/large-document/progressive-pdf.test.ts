@@ -691,6 +691,7 @@ describe("a resumed progressive extraction", () => {
 describe("a page that cannot be read", () => {
   const DIGEST = "0123456789abcdef";
   const JOB = "page-read-proof-job";
+  const FRAME = "packages/keiko-local-knowledge/dist/parsers/marker.js:1:1";
 
   function capture(): {
     readonly events: KnowledgeLogEvent[];
@@ -700,7 +701,10 @@ describe("a page that cannot be read", () => {
     return {
       events,
       log: {
-        sink: { write: (event): void => void events.push(event) },
+        sink: {
+          errorEvidence: (error) => ({ frames: [FRAME], causeChain: [(error as Error).name] }),
+          write: (event): void => void events.push(event),
+        },
         context: { jobId: JOB, capsuleIdDigest: DIGEST, documentIdDigest: DIGEST },
       },
     };
@@ -725,7 +729,13 @@ describe("a page that cannot be read", () => {
       op: "indexing.document.page-read-failed",
       level: "warn",
       correlationId: JOB,
-      extra: { stage: "window", pageNumber: 2, failureKind: "PDF_BROKEN" },
+      extra: {
+        stage: "window",
+        pageNumber: 2,
+        failureKind: "PDF_BROKEN",
+        frames: [FRAME],
+        causeChain: ["Error"],
+      },
     });
     expect(JSON.stringify(events)).not.toContain("secret");
     const reported = windows.flatMap((window) => window.diagnostics);
@@ -742,7 +752,13 @@ describe("a page that cannot be read", () => {
     expect(events[0]).toMatchObject({
       op: "indexing.document.page-read-failed",
       correlationId: JOB,
-      extra: { stage: "resume", pageNumber: 2, failureKind: "PDF_BROKEN" },
+      extra: {
+        stage: "resume",
+        pageNumber: 2,
+        failureKind: "PDF_BROKEN",
+        frames: [FRAME],
+        causeChain: ["Error"],
+      },
     });
     expect(JSON.stringify(events)).not.toContain("secret");
     const notice = next?.diagnostics.find((diagnostic) => diagnostic.pageNumber === 2);

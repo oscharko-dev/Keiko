@@ -23,9 +23,10 @@ import {
 } from "../parsers/index.js";
 import type { KnowledgeStore } from "../store.js";
 
-import { extractDocument, recordExtractionFailure } from "./extract.js";
+import { extractDocument, recordExtractionFailure, type ExtractDocumentDeps } from "./extract.js";
 import {
   DEFAULT_DISCOVERY_OPTIONS,
+  ExtractionWithdrawalWriteError,
   type DiscoveryOptions,
   type ExtractionEvent,
   type WalkChurnKind,
@@ -43,6 +44,13 @@ export interface DiscoverAndExtractDeps {
   readonly progressiveExtractors?: readonly ProgressiveExtractor[];
   readonly largeDocumentJobId?: string;
   readonly chunkingStrategyVersion?: string;
+  // A full rebuild reads every file from its beginning, also an unchanged one.
+  readonly rereadUnchanged?: boolean;
+  // Called right before the first write that replaces what is stored for the document.
+  readonly beforeReplace?: NonNullable<ExtractDocumentDeps["beforeReplace"]>;
+  readonly withdrawVersion?: NonNullable<ExtractDocumentDeps["withdrawVersion"]>;
+  readonly storeForNewVersion?: NonNullable<ExtractDocumentDeps["storeForNewVersion"]>;
+  readonly holdLargeReading?: NonNullable<ExtractDocumentDeps["holdLargeReading"]>;
 }
 
 export interface DiscoverAndExtractParams {
@@ -59,6 +67,7 @@ interface RunCounters {
   failed: number;
   vanished: number;
   directoryRetries: number;
+  readonly vanishedPaths: Set<string>;
 }
 
 function makeParserOptions(
@@ -117,6 +126,7 @@ async function extractFile(
     const result = await extractDocument(deps, { capsuleId, source, file, parserOptions });
     return { kind: "file-extracted", result };
   } catch (cause) {
+    if (cause instanceof ExtractionWithdrawalWriteError) throw cause;
     const failed = recordExtractionFailure(deps, {
       capsuleId: params.capsuleId,
       source: params.source,
@@ -176,6 +186,7 @@ function completionEvent(counters: RunCounters): ExtractionEvent {
     totalFailed: counters.failed,
     totalVanished: counters.vanished,
     totalDirectoryRetries: counters.directoryRetries,
+    ...(counters.vanishedPaths.size === 0 ? {} : { vanishedPaths: [...counters.vanishedPaths] }),
   };
 }
 
@@ -197,11 +208,15 @@ export async function* discoverAndExtract(
     failed: 0,
     vanished: 0,
     directoryRetries: 0,
+    vanishedPaths: new Set(),
   };
   const discovery = makeDiscoveryOptions(params, signal, counters);
   const parserOptions = makeParserOptions(params, signal);
   let cancelled = false;
-  for (const yld of walkSource(deps.fs, params.source.scope, discovery)) {
+  const vanished = (path: string): void => {
+    counters.vanishedPaths.add(path);
+  };
+  for (const yld of walkSource(deps.fs, params.source.scope, discovery, vanished)) {
     if (aborted(signal)) {
       yield { kind: "cancelled", reason: "AbortSignal fired between files" };
       cancelled = true;

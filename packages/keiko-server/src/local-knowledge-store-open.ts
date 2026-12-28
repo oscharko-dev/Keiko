@@ -13,13 +13,17 @@ import {
   openKnowledgeStore,
   resolveVectorIndexOptions,
   resolveKnowledgeStorePath,
-  updateCapsuleState,
+  settleInterruptedPod,
   vectorIndexPortAsKnowledgeAdapter,
 } from "@oscharko-dev/keiko-local-knowledge";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { localKnowledgeProtectionOptions } from "./localKnowledgeKeyProvider.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "./diagnostics-log.js";
 import { processServerLogSink } from "./process-log-sink.js";
 
 type ResumableIndexingJobRecord = NonNullable<ReturnType<typeof findResumableJob>>;
@@ -74,34 +78,6 @@ export function findIndexingRecoveryCandidate(
   return isValidResumableJob(job) ? { state: "resumable", job } : undefined;
 }
 
-function finalizeAbandonedJob(
-  store: KnowledgeStore,
-  row: RecoverableRunningJobRow,
-  finishedAt: number,
-): void {
-  const cancelled = row.cancellation_requested === 1;
-  store._internal.db
-    .prepare(
-      [
-        "UPDATE indexing_jobs SET",
-        "  status = :status,",
-        "  finished_at = :finished_at,",
-        "  last_error_code = :error_code,",
-        "  last_error_message = :error_message",
-        "WHERE id = :id AND status = 'running'",
-      ].join(" "),
-    )
-    .run({
-      status: cancelled ? "cancelled" : "failed",
-      finished_at: finishedAt,
-      error_code: cancelled ? "CANCELLED" : "INDEXING_INTERRUPTED",
-      error_message: cancelled
-        ? "Indexing was cancelled before the run could be finalized."
-        : "Indexing stopped unexpectedly and cannot be resumed safely.",
-      id: row.id,
-    });
-}
-
 function isActiveRunningRow(row: RecoverableRunningJobRow): boolean {
   return (
     // A connector sync or a manual refresh holds its pod without an entry in the registry.
@@ -137,33 +113,45 @@ function shouldPreserveRunningRow(
 /**
  * Preserve the latest valid resumable job per capsule; finalize active-looking rows that cannot
  * safely resume. In-process jobs are never touched. Repeated recovery is idempotent because a
- * preserved row remains the same `findResumableJob` candidate and terminal rows leave the query.
+ * preserved row remains the same `findResumableJob` candidate and terminal rows leave the query. A pod
+ * whose index the interrupted run left complete is ready again; any other one is an error.
  */
-export function recoverAbandonedIndexingJobs(store: KnowledgeStore): void {
+export function recoverAbandonedIndexingJobs(
+  store: KnowledgeStore,
+  diagnostics?: ServerDiagnosticSink,
+): void {
   const rows = store._internal.db
     .prepare(
       [
         "SELECT id, capsule_id, cancellation_requested",
         "FROM indexing_jobs",
         "WHERE status = 'running'",
-        "ORDER BY started_at ASC, id ASC",
+        "ORDER BY started_at ASC, id DESC",
       ].join(" "),
     )
     .all() as unknown as readonly RecoverableRunningJobRow[];
   if (rows.length === 0) {
     return;
   }
-  const finishedAt = store._internal.now();
   const resumableByCapsule = new Map<string, ResumableIndexingJobRecord | undefined>();
   for (const row of rows) {
     if (isActiveRunningRow(row)) continue;
     const candidate = candidateForRow(store, row, resumableByCapsule);
     if (shouldPreserveRunningRow(row, candidate)) continue;
-    finalizeAbandonedJob(store, row, finishedAt);
     try {
-      updateCapsuleState(store, row.capsule_id as KnowledgeCapsuleId, "error");
-    } catch {
-      // informational only — the recovered job row is the durable source of truth
+      settleInterruptedPod(store, row.capsule_id as KnowledgeCapsuleId, row.id);
+    } catch (error) {
+      emitServerDiagnostic(
+        diagnostics,
+        serverDiagnosticFromError({
+          correlationId: row.id,
+          operation: "local-knowledge.indexing-recovery",
+          source: "local-knowledge-store-open",
+          error,
+          redact: (message) => message,
+        }),
+      );
+      throw error;
     }
   }
 }
@@ -216,7 +204,12 @@ export function openKnowledgeStoreForDeps(
       : { dbPath, protection, vectorIndex: openOptions, logSink },
   );
   if (options.recover === true) {
-    recoverAbandonedIndexingJobs(store);
+    try {
+      recoverAbandonedIndexingJobs(store, deps.diagnostics);
+    } catch (error) {
+      store.close();
+      throw error;
+    }
   }
   // ADR-0152 D3: knowledge retrieval is served through the pillar-neutral `VectorIndexPort`.
   // The port implementation is bound to THIS store; the adapter shim wires it into the

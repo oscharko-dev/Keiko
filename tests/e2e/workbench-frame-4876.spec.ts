@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { CodingWorkbenchRuntimeReadiness } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { openChatComposer } from "./support/chat-composer.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
@@ -6,6 +7,25 @@ import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/edi
 const MODEL_CHECK_NOTICE = /^The tool-calling check found no tool calling, which coding needs\./u;
 
 test.afterEach(cleanupEditorWorkspaces);
+
+test("the frame prototype translates its state selector in German @smoke", async ({ page }) => {
+  const url = new URL("../../design-system/coding-workbench-frame.html?lang=de", import.meta.url);
+  await page.goto(url.href);
+  const labels = page.locator("#target .wf-switch button > span");
+  await expect(labels).toHaveText(["Läuft", "Braucht dich", "Fertig, zur Prüfung"]);
+  for (const label of await labels.all()) await expect(label).toHaveAttribute("lang", "de");
+  const mismatches = await page
+    .locator("main [data-de]")
+    .evaluateAll(
+      (nodes) =>
+        nodes.filter(
+          (node) =>
+            node.textContent !== node.getAttribute("data-de") ||
+            node.closest("[lang]")?.getAttribute("lang") !== "de",
+        ).length,
+    );
+  expect(mismatches).toBe(0);
+});
 
 /** One server serves every retry and repeat, so each registers a checkout under its own name. */
 async function registerCheckout(page: Page, label: string): Promise<string> {
@@ -51,6 +71,21 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   page,
 }) => {
   const checkout = await registerCheckout(page, "Workbench frame fixture");
+  await activateChatModel(page.request);
+  // The frame is measured with a functional runtime on every host. The registered checkout and
+  // its task-workspace binding still come from the real BFF.
+  const readiness: CodingWorkbenchRuntimeReadiness = {
+    schemaVersion: "1",
+    requestedMode: "governed-assist",
+    deploymentCeiling: "autonomous-delivery",
+    effectiveMode: "governed-assist",
+    runtimeAvailable: true,
+    runtimeEvidenceClass: "functional-not-platform-qualified",
+    selectableAgents: ["build"],
+  };
+  await page.route("**/api/coding-workbench/runtime/readiness*", (route) =>
+    route.fulfill({ json: readiness }),
+  );
   await page.addInitScript(() => {
     localStorage.setItem("keiko.locale", "en");
   });
@@ -86,7 +121,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await page.keyboard.press("Escape");
   await expect(review).toBeHidden();
   await expect(changes).toBeFocused();
-  // A model another journey activated on this server adds this one notice line above the transcript.
+  // The fixture model may add its tool-calling notice above the transcript.
   // The header and the dock leave three quarters of the frame to both together.
   const notice = window.getByRole("alert");
   await expect(notice.filter({ hasNotText: MODEL_CHECK_NOTICE })).toHaveCount(0);
@@ -104,7 +139,6 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(page.getByRole("searchbox", { name: "Search coding tasks" })).toBeVisible();
   const workbenchSpacing = await composerSpacing(taskInstructions);
 
-  await activateChatModel(page.request);
   await openChatComposer(page);
   expect(await composerSpacing(page.getByRole("textbox", { name: "Chat message" }))).toEqual(
     workbenchSpacing,

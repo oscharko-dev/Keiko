@@ -1,5 +1,8 @@
+/* A size container reports no width of its own, so a message as wide as its content would shrink the
+   cards to a strip. It states the width the cards read well in; the message's own limit narrows it. */
 .cmpLayout {
   container-type: inline-size;
+  contain-intrinsic-inline-size: 40rem;
   margin-block: var(--space-5);
   min-width: 0;
 }

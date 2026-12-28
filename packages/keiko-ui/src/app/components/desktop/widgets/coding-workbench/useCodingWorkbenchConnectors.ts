@@ -135,7 +135,9 @@ export type CodingWorkbenchConnectors = Pick<
   | "selectedServers"
   | "configuredMcpSelection"
   | "serverSelectionPending"
+  | "serversUnavailable"
   | "mappedCatalogStatus"
+  | "mcpCatalogChecking"
   | "pods"
   | "boundPodId"
   | "github"
@@ -164,6 +166,7 @@ interface WorkbenchConnectorSelection {
   readonly knowledgeScopes: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly connectorScopes: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly mcpServers: readonly string[] | undefined;
+  readonly mcpServerPicks: readonly string[] | undefined;
 }
 
 /**
@@ -201,7 +204,8 @@ function useConfiguredMcpPicks(
   policy: CodingWorkbenchMcpSelectionPolicy,
   admitMappedPick: ReturnType<typeof useMcpServerChoices>["admitMappedPick"],
 ): {
-  readonly servers: readonly string[] | undefined;
+  readonly mcpServers: readonly string[] | undefined;
+  readonly mcpServerPicks: readonly string[] | undefined;
   readonly update: ConnectorsMenuProps["onServersChange"];
 } {
   const [picked, setPicked] = useState<{
@@ -212,7 +216,8 @@ function useConfiguredMcpPicks(
   const current = picked.policy === policy ? picked.servers : undefined;
   if (picked.policy !== policy) setPicked({ policy, servers: undefined });
   return {
-    servers: current ?? (policy === "implicit" ? undefined : []),
+    mcpServers: current ?? (policy === "implicit" ? undefined : []),
+    mcpServerPicks: current,
     update: (servers): void => {
       if (policy === "implicit") {
         setPicked({ policy, servers: servers ?? undefined });
@@ -267,6 +272,15 @@ function configuredMcpChoices(
   ];
 }
 
+function selectionPolicyState(
+  policy: CodingWorkbenchMcpSelectionPolicy,
+): Pick<WorkbenchConnectorSelection["menu"], "configuredMcpSelection" | "serverSelectionPending"> {
+  return {
+    configuredMcpSelection: policy === "pending" ? undefined : policy,
+    serverSelectionPending: policy === "pending",
+  };
+}
+
 /**
  * The connectors the human selects for the next run (owner decision 2026-11-02): the centrally
  * configured MCP servers and at most one Jira Pod. A backend can require explicit server picks,
@@ -286,15 +300,15 @@ export function useCodingWorkbenchConnectors(
     useJiraRunSelection(list, issuePodsEnabled);
   const github = useGitHubRunSelection(issuePodsEnabled);
   const knowledge = useCodingWorkbenchKnowledgePods();
-  const mcp = useConfiguredMcpPicks(mcpSelectionPolicy, servers.admitMappedPick);
+  const { update, ...mcp } = useConfiguredMcpPicks(mcpSelectionPolicy, servers.admitMappedPick);
   const mappedCatalog = mcpSelectionPolicy === "explicit" ? servers.catalogStatus : undefined;
   return {
     menu: {
-      servers: configuredMcpChoices(servers.servers, mcp.servers, mcpSelectionPolicy),
-      selectedServers: mcp.servers,
-      configuredMcpSelection: mcpSelectionPolicy === "pending" ? undefined : mcpSelectionPolicy,
-      serverSelectionPending: mcpSelectionPolicy === "pending",
+      servers: configuredMcpChoices(servers.servers, mcp.mcpServers, mcpSelectionPolicy),
+      selectedServers: mcp.mcpServers,
+      ...selectionPolicyState(mcpSelectionPolicy),
       mappedCatalogStatus: mappedCatalog,
+      mcpCatalogChecking: servers.catalogStatus === "checking",
       pods: catalog.pods,
       boundPodId: jiraPodId,
       github: github.menu,
@@ -310,7 +324,7 @@ export function useCodingWorkbenchConnectors(
       podsLoading: catalog.loading,
       podsFailed: catalog.failed,
       onRetryPods: catalog.reload,
-      onServersChange: mcp.update,
+      onServersChange: update,
       onPodChange,
       onOpen: (): void => {
         if (mcpSelectionPolicy !== "unavailable") servers.reload();
@@ -324,6 +338,6 @@ export function useCodingWorkbenchConnectors(
     githubPodId: github.menu.boundPodId,
     knowledgeScopes: knowledge.knowledgeScopes,
     connectorScopes: jiraAdministrationEnabled ? ["issue-tracker.admin"] : undefined,
-    mcpServers: mcp.servers,
+    ...mcp,
   };
 }

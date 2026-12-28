@@ -138,8 +138,16 @@ counts; it never records source, credentials or parser diagnostics containing so
 Chat draft recovery reuses the private UiStore and authenticated chat-bound revision checks.
 The `chat.draft.operation` Activity Log records lifecycle and status without draft text;
 concurrent stale writes must preserve the local draft and require explicit conflict resolution.
+Text typed before the first successful draft read joins the saved draft when both fit the limit.
+An oversized combination keeps the saved draft and the new edit available for explicit resolution.
+A send that takes the typed text holds the two apart (`holdJoin`) from the press until it has ended,
+the issue lookup before a Workbench start included, so its success removes only that text.
 The Coding Workbench composer reuses the same store and revision checks per Workbench window
 (`surface: "coding-workbench"`); never add a second draft store for another composer.
+A request a turn summary offered has its own draft there, bound to its saved task and checkout
+(`workbenchDraft: "request"` in the log). It survives a reload until it is sent or cleared and
+is removed with its task. After a reload it waits until the window's own text is known to be blank
+and the person is outside the composer, so it never replaces typed or restored text before Enter.
 
 An unchanged privacy-elided Files connection may reuse its conversation-bound canonical
 acknowledgement only when the persisted fingerprint and visible scope both match. Restore the

@@ -1,3 +1,4 @@
+import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -9,6 +10,7 @@ import {
 import {
   EMBEDDING_LOG_REGISTRATION_DEFAULTS,
   emitKnowledgeLogEvent,
+  knowledgeFailureEvidence,
   knowledgeLogCorrelationId,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
@@ -81,6 +83,7 @@ const PREFLIGHT_FAILED_OPERATION = defineActivityLogOperation({
       values: ["result", "throw"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
@@ -153,6 +156,7 @@ export type PreflightActivity =
       readonly op: "embedding.preflight.failed";
       readonly failureKind: string;
       readonly failureSource: "result" | "throw";
+      readonly cause?: unknown;
       readonly durationMs?: number;
     } & Partial<PreflightProbeFields>)
   | ({
@@ -295,6 +299,7 @@ function emitPreflightFailure(
           ...(event.endpointDigest === undefined ? {} : { endpointDigest: event.endpointDigest }),
           failureSource: event.failureSource,
           failureKind: event.failureKind,
+          ...knowledgeFailureEvidence(sink, event.cause),
         },
       ),
     );

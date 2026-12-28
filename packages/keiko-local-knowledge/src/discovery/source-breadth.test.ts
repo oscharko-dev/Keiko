@@ -115,6 +115,18 @@ describe("assessSourceBreadth", () => {
     expect(breadth).toEqual({ broad: true, reason: "location", fileCount: 40, capped: false });
   });
 
+  it("gives an ordinary small folder directly in home the same reason as the home itself", () => {
+    for (const root of [HOME, `${HOME}/keiko-docs`]) {
+      const breadth = assessSourceBreadth(filesIn(root, 12), folderScope(root), { homeDir: HOME });
+      expect(breadth, root).toEqual({
+        broad: true,
+        reason: "location",
+        fileCount: 12,
+        capped: false,
+      });
+    }
+  });
+
   it("asks first for a deep folder with more files than the bound, and stops counting there", () => {
     const root = `${HOME}/Documents/Archiv`;
     const breadth = assessSourceBreadth(filesIn(root, 30), folderScope(root), {

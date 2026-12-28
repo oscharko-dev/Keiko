@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createRef } from "react";
+import { createRef, type ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { parse, Rule } from "postcss";
 import { describe, expect, it, vi } from "vitest";
@@ -121,5 +121,29 @@ describe("Button", () => {
     expect(screen.getByRole("button", { name: "Delete" }).className).toMatch(
       /cmpButton_quiet-destructive/,
     );
+  });
+
+  it("stays focusable while its request runs, but neither acts nor submits again", () => {
+    const onClick = vi.fn();
+    const onSubmit = vi.fn((event: SubmitEvent) => event.preventDefault());
+    const view = (working: boolean): ReactNode => (
+      <form onSubmit={(event) => onSubmit(event.nativeEvent as SubmitEvent)}>
+        <Button type="submit" working={working} onClick={onClick}>
+          Send
+        </Button>
+      </form>
+    );
+    const { rerender } = render(view(false));
+    const button = screen.getByRole("button", { name: "Send" });
+    expect(button).not.toHaveAttribute("aria-disabled");
+    button.focus();
+    rerender(view(true));
+    expect(button).toHaveFocus();
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

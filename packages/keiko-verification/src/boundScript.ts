@@ -109,6 +109,7 @@ export type BoundScript =
       readonly kind: "bound";
       readonly args: readonly string[];
       readonly env: Readonly<Record<string, string>>;
+      readonly scriptNames: readonly string[];
     }
   | { readonly kind: "changed" }
   | { readonly kind: "refused"; readonly reason: BoundScriptRefusal };
@@ -564,5 +565,6 @@ export function bindApprovedScript(input: BoundScriptInput): BoundScript {
       ...plan.phases.flat(),
     ],
     env,
+    scriptNames: plan.phases.map(([name]) => name),
   };
 }

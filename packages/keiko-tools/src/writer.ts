@@ -16,6 +16,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  rmdirSync,
   unlinkSync,
   writeSync,
   type BigIntStats,
@@ -91,7 +92,7 @@ export interface WorkspaceWriter {
     content: string,
     retention?: Retention<WorkspaceStat | undefined>,
   ) => void;
-  readonly mkdirp: (absoluteDir: string) => void;
+  readonly mkdirp: (absoluteDir: string, retain?: (remove: () => void) => void) => void;
   /** A patch supplies the inspected source to retain the original until the transaction settles. */
   readonly remove: (absolutePath: string, retention?: Retention) => void;
   readonly rename: (fromAbsolute: string, toAbsolute: string) => void;
@@ -1361,24 +1362,31 @@ export const nodeWorkspaceWriter: WorkspaceWriter = {
 
 // Creates a missing directory segment, re-validating it is a real directory (not a symlink)
 // both before and after creation to close the TOCTOU window against a concurrent replace.
-function createMissingContainedDirectorySegment(current: string, causeError: unknown): void {
+function createMissingContainedDirectorySegment(
+  current: string,
+  causeError: unknown,
+): WorkspaceStat | undefined {
+  let owned = true;
   try {
     mkdirSync(current);
   } catch (mkdirError) {
     if ((mkdirError as NodeJS.ErrnoException).code !== "EEXIST") throw mkdirError;
+    owned = false;
   }
-  const created = lstatSync(current);
-  if (created.isSymbolicLink() || !created.isDirectory()) {
+  const created = nodeWorkspaceFs.stat(current);
+  if (created.isSymbolicLink || !created.isDirectory) {
     throw new Error("workspace writer refused a non-directory path segment", {
       cause: causeError,
     });
   }
+  return owned ? created : undefined;
 }
 
 // Ensures a single path segment under `root` exists as a real, contained directory, creating it
 // if absent. Re-checked per segment because each `join` step is a fresh symlink/containment race.
-function ensureContainedDirectorySegment(root: string, current: string): void {
+function ensureContainedDirectorySegment(root: string, current: string): WorkspaceStat | undefined {
   assertContained(root, current);
+  let created: WorkspaceStat | undefined;
   try {
     const stats = lstatSync(current);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
@@ -1386,9 +1394,10 @@ function ensureContainedDirectorySegment(root: string, current: string): void {
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    createMissingContainedDirectorySegment(current, error);
+    created = createMissingContainedDirectorySegment(current, error);
   }
   assertContained(root, realpathSync(current));
+  return created;
 }
 
 function removeContained(
@@ -1409,14 +1418,47 @@ function removeContained(
   retainOriginal(path, retention, directoryCheck(dirname(path), checkRoot));
 }
 
-function ensureContainedDirectory(root: string, resolvedDir: string): void {
+type RetainDirectory = NonNullable<Parameters<WorkspaceWriter["mkdirp"]>[1]>;
+
+function removeCreatedDirectory(
+  root: string,
+  rootIdentity: WorkspaceStat,
+  path: string,
+  identity: WorkspaceStat,
+): void {
+  try {
+    assertDirectoryIdentity(root, rootIdentity);
+    assertContainedParent(root, path);
+    if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
+    assertDirectoryIdentity(path, identity);
+    rmdirSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // A vanished directory and a directory another writer populated need no further removal.
+    if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
+  }
+}
+
+function ensureContainedDirectory(
+  root: string,
+  rootIdentity: WorkspaceStat,
+  resolvedDir: string,
+  retain: RetainDirectory | undefined,
+): void {
+  assertDirectoryIdentity(root, rootIdentity);
   assertContained(root, resolvedDir);
   const rel = relative(root, resolvedDir);
   if (rel === "") return;
   let current = root;
   for (const segment of rel.split(/[\\/]+/u).filter(Boolean)) {
-    current = join(current, segment);
-    ensureContainedDirectorySegment(root, current);
+    const path = join(current, segment);
+    current = path;
+    const identity = ensureContainedDirectorySegment(root, path);
+    if (identity !== undefined && retain !== undefined) {
+      retain(() => {
+        removeCreatedDirectory(root, rootIdentity, path, identity);
+      });
+    }
   }
 }
 
@@ -1522,6 +1564,7 @@ interface ContainedWriter extends WorkspaceWriter {
     requireEffect: () => void,
     temps: DisposableStack,
     report?: PatchCleanupReporter,
+    retainDirectory?: RetainDirectory,
   ) => readonly WindowsPatchIntent[];
 }
 
@@ -1538,14 +1581,21 @@ function preparedWindowsWriter(
     return prepared;
   };
   return {
-    prepareWindows(plans, requireEffect, temps, report): readonly WindowsPatchIntent[] {
+    prepareWindows(
+      plans,
+      requireEffect,
+      temps,
+      report,
+      retainDirectory,
+    ): readonly WindowsPatchIntent[] {
       journaled = true;
       const records: WindowsPatchIntent[] = [];
       for (const plan of plans) {
         requireEffect();
         const target = resolveWorkspacePath(plan.absolute);
         assertDirectoryIdentity(root, rootIdentity);
-        if (plan.newContent !== null) ensureContainedDirectory(root, dirname(target));
+        if (plan.newContent !== null)
+          ensureContainedDirectory(root, rootIdentity, dirname(target), retainDirectory);
         requireEffect();
         assertContainedParent(root, target);
         const checkParent = directoryCheck(dirname(target), () => {
@@ -1629,10 +1679,6 @@ export function createContainedNodeWorkspaceWriter(workspaceRoot: string): Conta
     return join(root, relative(lexicalRoot, resolvedPath));
   }
 
-  function mkdirpContained(absoluteDir: string): void {
-    ensureContainedDirectory(root, resolveWorkspacePath(absoluteDir));
-  }
-
   return {
     ...preparedWindowsWriter(root, rootIdentity, resolveWorkspacePath),
     discardCommitted(absoluteDir, receipt, requireEffect): "removed" | "absent" {
@@ -1644,8 +1690,8 @@ export function createContainedNodeWorkspaceWriter(workspaceRoot: string): Conta
       });
       return discardCommittedOriginal(staged, receipt, checkParent, requireEffect);
     },
-    mkdirp: (absoluteDir: string): void => {
-      mkdirpContained(absoluteDir);
+    mkdirp: (absoluteDir, retain): void => {
+      ensureContainedDirectory(root, rootIdentity, resolveWorkspacePath(absoluteDir), retain);
     },
     rename: (fromAbsolute: string, toAbsolute: string): void => {
       const from = resolveWorkspacePath(fromAbsolute);

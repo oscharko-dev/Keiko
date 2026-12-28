@@ -190,6 +190,7 @@ describe("portable release-trust workflow", () => {
 
   it("keeps native signing optional and out of the release authority path", () => {
     expect(Object.keys(portableWorkflowDocument.jobs)).toEqual([
+      "input-plan",
       "rehearsal-readiness",
       "release-files",
       "attest-release-files",
@@ -630,8 +631,10 @@ describe("stable release rehearsal on dev", () => {
       // The two jobs a release pull request shares build its head; on a push that is the event
       // commit itself (KEIKO_BUILD_SHA falls back to github.sha).
       const built = ["stage", "stage-npm-root", "attest-release-files"].includes(jobName);
+      const ref = built ? "${{ env.KEIKO_BUILD_SHA }}" : undefined;
+      const base = "${{ github.event.pull_request.base.sha }}";
       expect(checkout.with?.ref, `${jobName} checkout ref`).toBe(
-        built ? "${{ env.KEIKO_BUILD_SHA }}" : undefined,
+        jobName === "input-plan" ? base : ref,
       );
     }
     expect(portableWorkflowDocument.env).toEqual({

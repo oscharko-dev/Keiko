@@ -53,6 +53,22 @@ const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
  * `job/step`, by what happens to them. A step that is not listed turns the check red.
  */
 export const OTHER_STEPS = Object.freeze({
+  "GitHub only: publish the measured base and exact candidate in the successful attempt's job record":
+    [
+      "change-scope/Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}",
+    ],
+  "GitHub only: read the merge object without running it so the trusted base can classify the diff":
+    [
+      "input-plan/Read portable-assets merge revision as data",
+      "input-plan/Read windows-governed-checks merge revision as data",
+      "input-plan/Read windows-native-toolchain merge revision as data",
+      "input-plan/Read workbench-journeys merge revision as data",
+    ],
+  "GitHub only: check all three hosted script blobs before accepting the scoped merge": [
+    "plan-checks/Require each applicable scripts shard",
+    "plan-checks/Verify every script coverage shard delivered its evidence",
+  ],
+
   "run here: the pull request's secret scan": [
     "secret-scan/Install the checksum-pinned Gitleaks OSS binary",
     "secret-scan/Reject secrets introduced anywhere in the pull-request history",
@@ -61,6 +77,8 @@ export const OTHER_STEPS = Object.freeze({
   "prepares the runner or fetches its tools; it judges nothing": [
     "change-scope/Read the exact Node pin from the checked-out toolchain gate",
     "change-scope/Fetch the pull-request candidate as data for the base selector",
+    "verified-tree/CI base ${{ github.event.pull_request.base.sha }}",
+    "verified-tree/CI producers ${{ steps.correction.outputs.sources }}",
     "coverage-first/true",
     "coverage-packages/Fetch the history after a failed restore",
     "coverage-ui/Fetch the history after a failed restore",
@@ -77,9 +95,6 @@ export const OTHER_STEPS = Object.freeze({
     "qualify/Verify checked-out commit",
     "repository-relay/Show the Maven and Java the builds use",
     "qualify-npm-runtime/Restore the stock container access of the hosted Windows image",
-    "standard-account-forms/Verify checked-out commit",
-    "standard-account-forms/Mark the moment before the standard account acts",
-    "standard-account-forms/Collect the evidence",
     "attest-release-files/Verify checked-out commit",
     "stage/Verify checked-out commit",
     "stage/Install the pinned Windows runtime toolchain",
@@ -109,6 +124,11 @@ export const OTHER_STEPS = Object.freeze({
     "only-dev-may-merge-to-main/Confirm promotion source",
     "rehearsal-readiness/Fail a re-run that no longer owns a build",
   ],
+  "GitHub only: it reports a deferred measurement in the pull-request summary": [
+    "pr-status/Explain the published runtime dependency",
+    "portable-secure-read/Mac measurement deferred",
+    "cross-platform-smoke/Mac measurement deferred",
+  ],
   "not run here: it only fails on what an earlier step of its own job found": [
     "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
   ],
@@ -127,7 +147,6 @@ export const OTHER_STEPS = Object.freeze({
   "GitHub only: it needs the hosted macOS or Windows runner": [
     "cross-platform-smoke/Verify the same Windows checks as a standard user",
     "published-install/Execute the pinned published CLI with npx",
-    "standard-account-forms/Check that nothing outside the account's own folders was created or changed",
     "verify/Run Windows runtime toolchain installer fixtures",
   ],
 });

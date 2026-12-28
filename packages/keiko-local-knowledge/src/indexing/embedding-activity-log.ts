@@ -1,3 +1,4 @@
+import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -9,6 +10,7 @@ import {
 import {
   EMBEDDING_LOG_REGISTRATION_DEFAULTS,
   emitKnowledgeLogEvent,
+  knowledgeFailureEvidence,
   knowledgeLogCorrelationId,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
@@ -188,6 +190,7 @@ const BUDGETING_FAILED_OPERATION = defineActivityLogOperation({
     ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     uniqueChunkCount: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   failureClasses: ["embedding-budgeting"],
   proofIds: ["embedding.batch.budgeting-failed.count"],
@@ -231,7 +234,7 @@ const TRANSPORT_SELECTED_OPERATION = defineActivityLogOperation({
 const PERSIST_FAILED_OPERATION = defineActivityLogOperation({
   ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.persist-failed",
-  fields: CLOSING_FAILURE_FIELD_CONTRACTS,
+  fields: { ...CLOSING_FAILURE_FIELD_CONTRACTS, ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS },
   failureClasses: ["embedding-persistence"],
   proofIds: ["embedding.batch.persist-failed.counts"],
 });
@@ -305,7 +308,8 @@ export type EmbeddingActivity =
   | ({
       readonly op: "embedding.batch.budgeting-failed";
       readonly uniqueChunkCount: number;
-    } & FailureEnvelope)
+    } & FailureEnvelope &
+      ThrownFailure)
   | {
       readonly op: "embedding.batch.grouped";
       readonly uniqueChunkCount: number;
@@ -322,15 +326,22 @@ export type EmbeddingActivity =
       readonly concurrency: number;
       readonly endpointDigest?: string;
     }
+  | ({ readonly op: "embedding.batch.persist-failed" } & ClosingFields &
+      FailureEnvelope &
+      ThrownFailure)
   | ({
-      readonly op:
-        "embedding.batch.persist-failed" | "embedding.batch.rejected" | "embedding.batch.cancelled";
+      readonly op: "embedding.batch.rejected" | "embedding.batch.cancelled";
     } & ClosingFields &
       FailureEnvelope)
   | ({ readonly op: "embedding.batch.completed" } & ClosingFields & {
         readonly level: "info" | "warn";
         readonly durationMs: number;
       });
+
+/** What was thrown behind the failure; only its body-free evidence is written. */
+interface ThrownFailure {
+  readonly cause?: unknown;
+}
 
 interface FailureEnvelope {
   readonly failureKind: string;
@@ -539,6 +550,7 @@ function emitBatchBudgetingFailed(
         ...contextFields(context),
         uniqueChunkCount: event.uniqueChunkCount,
         failureKind: event.failureKind,
+        ...knowledgeFailureEvidence(sink, event.cause),
       },
     ),
   );
@@ -631,7 +643,7 @@ function emitBatchDecisionActivity(
 
 type ClosingFailureActivity = ClosingFields & FailureEnvelope;
 type ClosingFailureFields = Omit<
-  ActivityLogFields<typeof PERSIST_FAILED_OPERATION>,
+  ActivityLogFields<typeof BATCH_REJECTED_OPERATION>,
   "completeness" | "loss"
 >;
 
@@ -680,7 +692,10 @@ function emitClosingActivity(
         activityLogEvent(
           PERSIST_FAILED_OPERATION,
           correlatedEnvelope(context, { ...failureEnvelope(event), level: "error" }),
-          closingFailureFields(context, event),
+          {
+            ...closingFailureFields(context, event),
+            ...knowledgeFailureEvidence(sink, event.cause),
+          },
         ),
       );
       return true;

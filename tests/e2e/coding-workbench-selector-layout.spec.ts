@@ -1,8 +1,13 @@
 import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import type { CodingSafeActivityTool } from "@oscharko-dev/keiko-contracts";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
-import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
+import {
+  activeWorkspace,
+  FIXTURE_RUN_ID,
+} from "./support/coding-workbench-live-runtime-fixtures.js";
+import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expectComposerControlsToFit } from "./support/chat-composer.js";
 import {
   RUN_CHANNEL_READS,
@@ -157,6 +162,80 @@ test("active Workbench composer actions fit beside its context controls @smoke",
   fixture.assertValidRequests();
 });
 
+test("a restored linked repository shows its registration and the verified checkout branch", async ({
+  page,
+}) => {
+  const instance = activeWorkspace().instance;
+  const alias = "/e2e/linked-repository";
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await page.route("**/api/projects", (route) =>
+    route.fulfill({
+      json: {
+        projects: [
+          {
+            path: alias,
+            workspaceRoot: instance.repositoryRoot,
+            name: "Linked fixture",
+            favorite: false,
+            createdAt: 1,
+            lastOpenedAt: 1,
+            available: true,
+            workspaceAvailable: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.addInitScript(
+    ({ argument: { path, branch }, storageKeys }) => {
+      localStorage.setItem(
+        storageKeys.workspace,
+        JSON.stringify([
+          {
+            id: "coding-linked-repository",
+            type: "coding",
+            x: 64,
+            y: 40,
+            w: 940,
+            h: 680,
+            z: 10,
+            max: false,
+            cfg: {
+              repositoryPath: path,
+              targetBranch: branch,
+              targetBranchRoot: path,
+              executionLocation: "worktree",
+              executionLocationRoot: path,
+            },
+          },
+        ]),
+      );
+    },
+    await workspaceStorageArgs(page, { path: alias, branch: instance.baseBranch }),
+  );
+  const branches = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/git/branches" &&
+      url.searchParams.get("root") === instance.repositoryRoot &&
+      response.ok()
+    );
+  });
+  await page.goto("/");
+  const restored = page.locator('[data-window-id="coding-linked-repository"]');
+  await expect(
+    restored.getByRole("heading", { name: "Coding Workbench", exact: true }),
+  ).toBeVisible();
+  await branches;
+  await expect(restored.getByRole("combobox", { name: "Choose coding repository" })).toContainText(
+    "Linked fixture",
+  );
+  await expect(restored.getByRole("combobox", { name: "Choose coding branch" })).toContainText(
+    instance.taskBranch,
+  );
+  fixture.assertValidRequests();
+});
+
 test("the task menu stays inside a window whose header wraps @smoke", async ({ page }) => {
   await page.setViewportSize({ width: 340, height: 860 });
   const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
@@ -171,7 +250,11 @@ test("the task menu stays inside a window whose header wraps @smoke", async ({ p
 });
 
 // The run holds the person's request, which then stands in its own line above the transcript.
-async function sendRequestToRun(page: Page, text: string): Promise<void> {
+async function sendRequestToRun(
+  page: Page,
+  text: string,
+  tools: readonly CodingSafeActivityTool[] = [],
+): Promise<void> {
   const occurredAt = new Date().toISOString();
   const message = {
     messageId: "message-1",
@@ -185,13 +268,76 @@ async function sendRequestToRun(page: Page, text: string): Promise<void> {
     availability: "available",
     runId: FIXTURE_RUN_ID,
     updatedAt: occurredAt,
-    turns: [{ turnId: "turn-1", messages: [message], tools: [], truncated: false }],
+    turns: [{ turnId: "turn-1", messages: [message], tools, truncated: false }],
     truncated: false,
     droppedEventCount: 0,
   };
   await page.route("**/api/coding-workbench/app-session/channel", (route) =>
     route.fulfill({ json: { schemaVersion: "1", content: { kind: "safe-activity", feed } } }),
   );
+}
+
+async function toolLabelsFit(row: Locator): Promise<boolean> {
+  return row.evaluate((summary) => {
+    const title = summary.querySelector("p");
+    const outcome = summary.querySelector("span[data-state]");
+    if (title === null || outcome === null) return false;
+    const bounds = summary.getBoundingClientRect();
+    if (bounds.left < -1 || bounds.right > window.innerWidth + 1) return false;
+    const textRects = (label: Element): DOMRect[] => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return [...range.getClientRects()];
+    };
+    const titles = textRects(title);
+    const outcomes = textRects(outcome);
+    if (titles.length === 0 || outcomes.length === 0) return false;
+    const outcomeLeft = Math.min(...outcomes.map((rect) => rect.left));
+    const titleRight = title.getBoundingClientRect().right;
+    return (
+      titles.every(
+        (rect) =>
+          rect.left >= bounds.left - 1 && rect.right <= Math.min(outcomeLeft, titleRight + 1),
+      ) && outcomes.every((rect) => rect.right <= bounds.right + 1)
+    );
+  });
+}
+
+for (const { locale } of MODES) {
+  test(`check outcome and action both fit in a narrow Workbench ${locale} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 650 });
+    await page.addInitScript((language) => {
+      localStorage.setItem("keiko.locale", language);
+    }, locale);
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await sendRequestToRun(page, "Run the checks.", [
+      {
+        callId: "check-unavailable",
+        tool: "keiko_verification",
+        state: "failed",
+        occurredAt: new Date().toISOString(),
+        presentation: { verificationOutcome: "runner-unavailable" },
+      },
+    ]);
+    await fixture.open();
+    const card = fixture.workbench.locator('details[data-tool-state="runner-unavailable"]');
+    const summary = card.locator("summary");
+    await expect(summary).toContainText(
+      locale === "de" ? "Prüfprogramm nicht verfügbar" : "Check runner unavailable",
+    );
+    await expect(summary).toContainText(locale === "de" ? "Prüfung ausführen" : "Run check");
+    await expect.poll(() => toolLabelsFit(summary)).toBe(true);
+    await page.setViewportSize({ width: 360, height: 650 });
+    await expect(summary).toBeVisible();
+    await expect.poll(() => toolLabelsFit(summary)).toBe(true);
+    const initiallyOpen = (await card.getAttribute("open")) !== null;
+    await summary.press("Enter");
+    if (initiallyOpen) await expect(card).not.toHaveAttribute("open", "");
+    else await expect(card).toHaveAttribute("open", "");
+    fixture.assertValidRequests();
+  });
 }
 
 // A failed read stands below the header. In a short window it gives way: it used to take the header's
@@ -265,9 +411,6 @@ for (const { locale } of MODES) {
       localStorage.setItem("keiko.locale", language);
     }, locale);
     const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
-    await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`, (route) =>
-      route.fulfill({ json: { session: "active", questions: [] } }),
-    );
     await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/mcp`, (route) =>
       route.fulfill({ json: { session: "active" } }),
     );

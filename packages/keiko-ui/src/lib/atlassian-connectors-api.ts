@@ -82,7 +82,13 @@ export interface StartJiraSyncInput {
   readonly displayName?: string;
 }
 
-export type StartAtlassianSyncInput = StartConfluenceSyncInput | StartJiraSyncInput;
+// A new sync of a pod that exists. The server takes the scope from the pod, never from the request.
+export interface ResyncConnectorPodInput {
+  readonly capsuleId: string;
+}
+
+export type StartAtlassianSyncInput =
+  StartConfluenceSyncInput | StartJiraSyncInput | ResyncConnectorPodInput;
 
 export interface AtlassianSyncJobResult {
   readonly job: AtlassianSyncJobState;

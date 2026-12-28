@@ -1483,7 +1483,7 @@ async function executePreparedStep(
     if (input.signal?.aborted) return cancelledResult(step);
     return executeStep(step, host, started + step.limits.wallTimeMs);
   }
-  const settled = settleStep(step, deps, run, monitor, boundRun !== undefined);
+  const settled = settleStep(step, deps, run, monitor, boundRun);
   return explainScriptRefusal(settled, step, { ...host, deps }, run, started, network);
 }
 
@@ -1548,7 +1548,7 @@ function settleStep(
   deps: VerificationDeps,
   run: StepRun,
   monitor: ResourceMonitor,
-  bound: boolean,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
 ): VerificationResult {
   const unchanged = scriptsMatchApproval(step, deps);
   const hostStep = deps.windowsWorkbenchHost !== undefined;
@@ -1562,9 +1562,18 @@ function settleStep(
     run.error instanceof WindowsStepUnavailableError ||
     (deps.windowsStepSupervisor !== undefined && run.error instanceof CommandDeniedError);
   if (!unstarted || run.result !== undefined || !unchanged)
-    reportRanBinding(step, deps, ranBindingOutcome(unchanged, bound));
+    reportRanBinding(step, deps, ranBindingOutcome(unchanged, bound !== undefined));
   reportStepOutput(deps, step, run, result);
-  return result;
+  return withCompletedScriptNames(result, bound);
+}
+
+function withCompletedScriptNames(
+  result: VerificationResult,
+  bound: Extract<BoundScript, { readonly kind: "bound" }> | undefined,
+): VerificationResult {
+  return result.status === "passed" && bound !== undefined
+    ? { ...result, completedScriptNames: bound.scriptNames }
+    : result;
 }
 
 // How a script step that ran was bound: a changed script table overrides how it ran.

@@ -388,11 +388,10 @@ describe("docxParser", () => {
       buildParserOptions({ maxBytes: 4096 }),
     );
     // #4235: a part that inflates beyond its size ceiling is a size refusal with its own code and
-    // message, not a malformed package; a compression-ratio breach stays MALFORMED_INPUT (see the
-    // structure tests).
+    // message, not a malformed package.
     expect(result.diagnostics[0]?.code).toBe("OVERSIZED_FILE");
     expect(result.diagnostics[0]?.message).toBe(
-      "docx part exceeds the inflated size limit of the parser",
+      "docx content exceeds the inflated size limit of the parser; split the document and reindex",
     );
   });
 

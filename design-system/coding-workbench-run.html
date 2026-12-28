@@ -419,13 +419,15 @@
                   the others
                 </td>
                 <td>
-                  The question before Undo lists the files. One that changed while Keiko worked and
-                  that it did not edit itself could be the person's: those are named first,
-                  "send.ts: not changed by Keiko itself, but by a command, another run or you"
-                  (<span lang="de"
-                    >send.ts: nicht von Keiko selbst geändert, sondern von einem Befehl, einem
-                    anderen Lauf oder dir</span
-                  >)
+                  The Undo question counts files that could hold the person's work and lists up to
+                  100 names it can display. These are files that changed outside Keiko's own edits,
+                  or before or between them. "Look at these files first. Keiko cannot tell whether
+                  only its own edits are in them: a command, an agent, another run or you may have
+                  changed them too" (<span lang="de"
+                    >Sieh dir zuerst diese Dateien an. Keiko weiß nicht, ob nur seine eigenen
+                    Änderungen darin stehen: Auch ein Befehl, ein Agent, ein anderer Lauf oder du
+                    können sie geändert haben</span
+                  >). The other files stand in the result card
                 </td>
                 <td>Keiko cannot tell them apart, and nobody should lose their own work</td>
               </tr>
@@ -1284,7 +1286,11 @@
                   changes can be restored. The note in the composer then says that going on ends
                   that
                 </td>
-                <td>None: Restore changes stands in the result card</td>
+                <td>
+                  Restore changes stands in the result card when Keiko has the file evidence for it.
+                  Otherwise the card says the undo is staged, explains why Restore is unavailable
+                  and points to Stop while the run is open.
+                </td>
               </tr>
               <tr>
                 <td>Stopping</td>
@@ -2477,7 +2483,7 @@
                 <td>has no Undo in the result card. "Review changes" and the Git window stay.</td>
               </tr>
               <tr>
-                <td>a Windows turn has settled with file changes</td>
+                <td>a turn in Keiko’s Windows sandbox has settled with file changes</td>
                 <td>
                   shows the informational notice “Undo isn’t available on Windows.” once in the
                   result card (<span lang="de">Unter Windows gibt es kein Rückgängig.</span>).

@@ -863,6 +863,11 @@ export interface CodingWorkbenchVerificationSummary {
   readonly skippedCount: number;
   /** Actual VerificationReport duration, in milliseconds. */
   readonly durationMs: number;
+  /**
+   * A package script definition associated with the check differed at settlement from the run's
+   * initial definition. Absent when the comparison found no change or was inconclusive.
+   */
+  readonly scriptChanged?: true;
 }
 
 /** Native OpenCode physical attempt (initial attempt is 1), never the gateway retry counter. */

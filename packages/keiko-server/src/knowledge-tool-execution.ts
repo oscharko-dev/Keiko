@@ -9,8 +9,12 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-l
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { contentRedact } from "./requirement-inventory.js";
 import {
+  knowledgeDocumentRevision,
+  knowledgeDocumentScope,
   knowledgeDocumentSnapshot,
-  knowledgeDocumentReadStillCurrent,
+  knowledgeDocumentReadsStillCurrent,
+  knowledgeDocumentsStillCurrent,
+  type KnowledgeDocument,
   type KnowledgeDocumentReadProof,
   type KnowledgeDocumentSnapshot,
 } from "./knowledge-document-source.js";
@@ -25,6 +29,9 @@ import { KnowledgeEmbeddingEpochChanged } from "./knowledge-embedding-epoch.js";
 
 export const KNOWLEDGE_TOOL_RESULT_BYTES_MAX = 32_000;
 export const KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX = KNOWLEDGE_TOOL_RESULT_BYTES_MAX - 2048;
+// A search result budgets for full passages within the 51,200-byte Coding tool output limit.
+export const KNOWLEDGE_RETRIEVE_RESULT_BYTES_MAX = 50_000;
+export const KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX = KNOWLEDGE_RETRIEVE_RESULT_BYTES_MAX - 2048;
 export interface KnowledgeToolEnvironment {
   readonly deps: UiHandlerDeps;
   readonly store: KnowledgeStore;
@@ -37,7 +44,20 @@ export interface KnowledgeToolRead {
   readonly data: CatalogJsonObject;
   readonly sourceChars?: number;
   readonly cached?: boolean;
+  /** The one document the result was made from; it alone decides whether the result stands. */
   readonly documentReadProof?: KnowledgeDocumentReadProof;
+  /** Full text revisions behind the quoted passages of a search page. */
+  readonly passageReadProofs?: readonly KnowledgeDocumentReadProof[];
+  /**
+   * What a result over many documents still claims, and counts, once the document list changed during
+   * the call. Such a result stands on the documents its items name; one that does not say what it
+   * then claims stands on the whole list and is refused.
+   */
+  readonly whenListingChanged?: Pick<
+    KnowledgeToolRead,
+    "data" | "confirmModelOperation" | "retrieveObservation"
+  >;
+  readonly listingChanged?: true;
   readonly reviewObservation?: KnowledgeReviewObservation;
   /** Follow-up search counts of a `retrieve` view (#4799); body-free. */
   readonly retrieveObservation?: KnowledgeRetrieveObservation;
@@ -89,34 +109,63 @@ function logRead(
     cached: read.cached ?? false,
     hasNextPage: typeof read.data.nextCursor === "string",
     ...(sourceRefusal === undefined ? {} : { sourceRefusal }),
+    ...(read.listingChanged === undefined ? {} : { listingChanged: read.listingChanged }),
     ...read.reviewObservation,
     ...read.retrieveObservation,
   });
 }
 
-/** Why a call may no longer use what it selected, asked before its text leaves this process. */
+/** Why a call may no longer use these documents, asked before their text leaves this process. */
 export function knowledgeAdmissionRefusal(
   environment: KnowledgeToolEnvironment,
+  documents: readonly KnowledgeDocument[],
 ): "denied" | "source-changed" | undefined {
   const { context, snapshot, deps, store } = environment;
   if (context.signal.aborted || !context.beforeEffect()) return "denied";
-  const current = knowledgeDocumentSnapshot(deps, store, context).fingerprint;
-  return current === snapshot.fingerprint ? undefined : "source-changed";
+  const named = documents.map((document) => ({
+    documentScope: knowledgeDocumentScope(document),
+    revisionDigest: knowledgeDocumentRevision(document),
+  }));
+  return knowledgeDocumentsStillCurrent(deps, store, context, snapshot, named)
+    ? undefined
+    : "source-changed";
 }
 
-function sourceStillCurrent(
+/**
+ * The result as it may be published, or undefined when what it stands on has changed. A Pod that is
+ * processed changes its document list all the time: only the documents a result was made from, and
+ * the person's selection, decide about it (FU-1223-04.3).
+ */
+function currentResult(
   environment: KnowledgeToolEnvironment,
-  operation: KnowledgeDocumentActivity["operation"],
   result: KnowledgeToolRead,
-): boolean {
+): KnowledgeToolRead | undefined {
   const { context, snapshot, deps, store } = environment;
-  if (operation === "read") {
-    const proof = result.documentReadProof;
-    return proof === undefined
-      ? result.data.outcome === "failed"
-      : knowledgeDocumentReadStillCurrent(deps, store, context, snapshot, proof);
-  }
-  return knowledgeDocumentSnapshot(deps, store, context).fingerprint === snapshot.fingerprint;
+  const proof = result.documentReadProof;
+  if (proof !== undefined)
+    return knowledgeDocumentReadsStillCurrent(deps, store, context, snapshot, [proof])
+      ? result
+      : undefined;
+  // A refusal without a document proof holds nothing of a source.
+  if (result.data.outcome === "failed") return result;
+  if (
+    !knowledgeDocumentReadsStillCurrent(
+      deps,
+      store,
+      context,
+      snapshot,
+      result.passageReadProofs ?? [],
+    )
+  )
+    return undefined;
+  if (knowledgeDocumentSnapshot(deps, store, context).fingerprint === snapshot.fingerprint)
+    return result;
+  if (result.whenListingChanged === undefined || !Array.isArray(result.data.items))
+    return undefined;
+  const items = result.data.items as readonly CatalogJsonObject[];
+  return knowledgeDocumentsStillCurrent(deps, store, context, snapshot, items)
+    ? { ...result, ...result.whenListingChanged, listingChanged: true }
+    : undefined;
 }
 
 async function admittedRead(
@@ -135,17 +184,35 @@ async function admittedRead(
   }
 }
 
+function fitsResultBound(
+  operation: KnowledgeDocumentActivity["operation"],
+  prepared: KnowledgeToolRead,
+  result: KnowledgeToolRead,
+): boolean {
+  const retrieve = operation === "retrieve";
+  const payloadMax = retrieve
+    ? KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX
+    : KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX;
+  const resultMax = retrieve
+    ? KNOWLEDGE_RETRIEVE_RESULT_BYTES_MAX
+    : KNOWLEDGE_TOOL_RESULT_BYTES_MAX;
+  // The prepared page reserves room for a changed-list notice in the outer result envelope.
+  return (
+    Buffer.byteLength(JSON.stringify(prepared.data)) <= payloadMax &&
+    (result === prepared || Buffer.byteLength(JSON.stringify(result.data)) <= resultMax)
+  );
+}
+
 function admittedResult(
   environment: KnowledgeToolEnvironment,
   operation: KnowledgeDocumentActivity["operation"],
-  result: KnowledgeToolRead,
+  prepared: KnowledgeToolRead,
 ): KnowledgeToolRead {
   const { context } = environment;
   if (context.signal.aborted || !context.beforeEffect()) return knowledgeToolFailure("denied");
-  if (!sourceStillCurrent(environment, operation, result))
-    return knowledgeToolFailure("source-changed");
-  if (Buffer.byteLength(JSON.stringify(result.data)) > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX)
-    return knowledgeToolFailure("result-bound");
+  const result = currentResult(environment, prepared);
+  if (result === undefined) return knowledgeToolFailure("source-changed");
+  if (!fitsResultBound(operation, prepared, result)) return knowledgeToolFailure("result-bound");
   result.assertEvidenceCurrent?.();
   result.confirmModelOperation?.();
   return result;

@@ -28,6 +28,7 @@
     "specimen-semantics.test.js",
     "select.js",
     "select-test-support.js",
+    "workbench-frame-localization.test.js",
     "engines.test.js",
     "test-engines.js",
     "run-tests.js",

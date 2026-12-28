@@ -2,6 +2,7 @@
 // wiring, evidence, errors and file system helpers. The closure test refuses an unclassified import.
 // Memory recall is outside the measurement, which covers the search over documents and code.
 export const NOT_SEARCH = [
+  "packages/keiko-contracts/src/activity-log-diagnostic-fields.ts",
   "packages/keiko-contracts/src/activity-log-loss.ts",
   "packages/keiko-contracts/src/atlassian-connector-url.ts",
   "packages/keiko-contracts/src/atlassian-connectors-validation.ts",

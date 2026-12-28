@@ -15,6 +15,8 @@ interface InlineMessageProps extends Omit<
   ComponentPropsWithoutRef<"section">,
   "title" | "className"
 > {
+  /** The whole message, for a caller that scrolls it into sight. */
+  readonly ref?: Ref<HTMLElement> | undefined;
   readonly title: string;
   readonly body?: ReactNode;
   readonly icon: ReactNode;

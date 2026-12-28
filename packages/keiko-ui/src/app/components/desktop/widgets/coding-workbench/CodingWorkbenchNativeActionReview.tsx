@@ -26,6 +26,18 @@ import { CodingWorkbenchNativeEditReview } from "./CodingWorkbenchNativeEditRevi
 import { changedFileCount } from "./nativeEditDiff";
 import styles from "./CodingWorkbenchWindow.module.css";
 
+/**
+ * The native permission the server gives every ask of a connected MCP server's tool, whatever the
+ * tool is called: a local server's read is a `command-execution` ask, yet never a shell command.
+ */
+const MCP_PERMISSION = "mcp";
+
+export function isMcpPermission(request: {
+  readonly nativePermission?: string | undefined;
+}): boolean {
+  return request.nativePermission === MCP_PERMISSION;
+}
+
 const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
   shell: "codingWorkbench.approval.native.permission.shell",
   edit: "codingWorkbench.approval.native.permission.edit",
@@ -37,6 +49,7 @@ const PERMISSION_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey
   opencode_worktree_create: "codingWorkbench.approval.native.permission.worktree",
   opencode_worktree_remove: "codingWorkbench.approval.native.permission.worktreeRemove",
   opencode_schedule: "codingWorkbench.approval.native.permission.schedule",
+  [MCP_PERMISSION]: "codingWorkbench.approval.native.permission.mcp",
 };
 
 // What Approve does depends on the permission: a command runs in the task workspace, web access leaves the machine (Full access only), and a Code Mode
@@ -50,6 +63,7 @@ const HELP_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
   opencode_worktree_create: "codingWorkbench.approval.native.help.worktree",
   opencode_worktree_remove: "codingWorkbench.approval.native.help.worktreeRemove",
   opencode_schedule: "codingWorkbench.approval.native.help.schedule",
+  [MCP_PERMISSION]: "codingWorkbench.approval.native.help.mcp",
 };
 
 const NATIVE_LABEL_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageKey>> = {
@@ -58,6 +72,7 @@ const NATIVE_LABEL_MESSAGE_KEYS: Readonly<Record<string, CodingWorkbenchMessageK
   "native-egress": "codingWorkbench.approval.native.label.native-egress",
   "native-execute": "codingWorkbench.approval.native.label.native-execute",
   "native-read": "codingWorkbench.approval.native.label.native-read",
+  "native-mcp": "codingWorkbench.approval.native.label.native-mcp",
   "native-schedule": "codingWorkbench.approval.native.label.native-schedule",
 };
 
@@ -82,11 +97,12 @@ export function nativePermissionLabel(permission: string, t: CodingWorkbenchTran
 
 /**
  * The card's title: a Jira write is named as a Jira change, a GitHub review, reply or thread
- * resolution as Chat names it, any other action by its permission.
+ * resolution as Chat names it, any other MCP tool as an MCP action, the rest by its permission.
  */
 export function nativeActionTitle(
   action: CodingWorkbenchNativeActionReview,
   t: CodingWorkbenchTranslate,
+  mcp = false,
 ): string {
   if (action.jira !== undefined) return t("codingWorkbench.approval.native.permission.jira");
   if (action.githubReview !== undefined)
@@ -103,7 +119,7 @@ export function nativeActionTitle(
       ? t("codingWorkbench.approval.native.edit.titleOne")
       : t("codingWorkbench.approval.native.edit.title", { count: String(count) });
   }
-  return nativePermissionLabel(action.permission, t);
+  return nativePermissionLabel(mcp ? MCP_PERMISSION : action.permission, t);
 }
 
 /** The localized name of a native policy ask's closed command label, or the label itself. */
@@ -135,9 +151,12 @@ export function nativeActionNamesResource(
  */
 export function CodingWorkbenchNativeActionReview({
   action,
+  mcp = false,
   t,
 }: {
   readonly action: CodingWorkbenchNativeActionReview;
+  /** The ask is a connected MCP server's tool (`isMcpPermission`). */
+  readonly mcp?: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   if (action.githubReview !== undefined)
@@ -147,21 +166,48 @@ export function CodingWorkbenchNativeActionReview({
     return <GitHubThreadResolution thread={action.githubThread} t={t} />;
   if (action.changes !== undefined)
     return <CodingWorkbenchNativeEditReview changes={action.changes} t={t} />;
-  const help = ownMessageKey(HELP_MESSAGE_KEYS, action.permission);
+  return <NativeResourceReview action={action} mcp={mcp} t={t} />;
+}
+
+// What the runtime asks an MCP tool with when the call names no resource of its own.
+const ANY_RESOURCE = "*";
+
+/** What the ask is about: an MCP ask names its tool first, any other only what the agent named. */
+function reviewedResources(
+  { permission, resources }: CodingWorkbenchNativeActionReview,
+  mcp: boolean,
+): readonly string[] {
+  return mcp
+    ? [permission, ...resources.filter((entry) => entry !== ANY_RESOURCE && entry !== permission)]
+    : resources;
+}
+
+function NativeResourceReview({
+  action,
+  mcp,
+  t,
+}: {
+  readonly action: CodingWorkbenchNativeActionReview;
+  readonly mcp: boolean;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const permission = mcp ? MCP_PERMISSION : action.permission;
+  const help = ownMessageKey(HELP_MESSAGE_KEYS, permission);
+  const resources = reviewedResources(action, mcp);
   return (
     <fieldset
       className={styles.approvalResearch}
       aria-label={t("codingWorkbench.approval.native.title")}
     >
-      {ownMessageKey(PERMISSION_MESSAGE_KEYS, action.permission) === undefined && (
-        <p className={styles.approvalResearchDetail}>{action.permission}</p>
+      {ownMessageKey(PERMISSION_MESSAGE_KEYS, permission) === undefined && (
+        <p className={styles.approvalResearchDetail}>{permission}</p>
       )}
-      <NativeResources resources={action.resources} t={t} />
-      {isCodingWorkbenchNativeEdit(action) ? null : (
+      <NativeResources resources={resources} mcp={mcp} t={t} />
+      {mcp || !isCodingWorkbenchNativeEdit(action) ? (
         <p className={styles.approvalResearchDetail}>
           {t(help ?? "codingWorkbench.approval.native.help")}
         </p>
-      )}
+      ) : null}
     </fieldset>
   );
 }
@@ -169,9 +215,11 @@ export function CodingWorkbenchNativeActionReview({
 /** What the action names, line by line, in one bounded block that the keyboard can scroll. */
 function NativeResources({
   resources,
+  mcp,
   t,
 }: {
   readonly resources: readonly string[];
+  readonly mcp: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   if (resources.length === 0)
@@ -183,7 +231,11 @@ function NativeResources({
   return (
     <ul
       className={cx(styles["cmp-approval-commit-message"], styles.approvalChangedFiles)}
-      aria-label={t("codingWorkbench.approval.native.resources")}
+      aria-label={t(
+        mcp
+          ? "codingWorkbench.approval.native.mcpTool"
+          : "codingWorkbench.approval.native.resources",
+      )}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- bounded model-selected text must be keyboard-scrollable
       tabIndex={0}
     >

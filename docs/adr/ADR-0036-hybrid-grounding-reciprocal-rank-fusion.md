@@ -46,12 +46,11 @@ Replace the two independent budgets with a single shared pool defined by a pair 
 
 - `hybridMaxCandidates` — maximum number of candidates (from either engine) that may enter the
   selection stage.
-- `hybridMaxExcerptBytes` — maximum total byte size of the final selected evidence set that is
-  forwarded to the prompt builder.
+- `hybridMaxExcerptBytes` (default 524,288) — maximum total UTF-8 bytes for the selected evidence.
+  The default gives a selection of 100 Knowledge Pod passages about 5,000 bytes per passage.
 
 Both limits are sourced from the `grounding` block of `keiko.config.json` (and the corresponding
-`KEIKO_GROUNDING_*` environment variables) so operators can tune them without code changes. The
-defaults reproduce the current per-engine ceilings at their combined upper bound.
+`KEIKO_GROUNDING_*` environment variables) so operators can tune them without code changes.
 
 ### 2. Fuse cross-engine candidates by Reciprocal Rank Fusion
 

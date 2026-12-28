@@ -135,10 +135,11 @@ describe("governed handoff enforcement helpers", () => {
     const source = resolveWithinWorkspace(WORKSPACE_ROOT, "src/app.ts");
     const destination = resolveWithinWorkspace(WORKSPACE_ROOT, "generated/output.ts");
     const denied = resolveWithinWorkspace(WORKSPACE_ROOT, "tmp/output.ts");
-    writer.mkdirp(parent);
+    const retainDirectory = vi.fn<(remove: () => void) => void>();
+    writer.mkdirp(parent, retainDirectory);
     writer.rename(source, destination);
     expect(() => {
-      writer.mkdirp(resolveWithinWorkspace(WORKSPACE_ROOT, "tmp"));
+      writer.mkdirp(resolveWithinWorkspace(WORKSPACE_ROOT, "tmp"), retainDirectory);
     }).toThrow(/forbids creating/u);
     expect(() => {
       writer.rename(source, denied);
@@ -146,7 +147,7 @@ describe("governed handoff enforcement helpers", () => {
     expect(() => {
       writer.rename(denied, destination);
     }).toThrow(/forbids writing/u);
-    expect(mkdirp).toHaveBeenCalledExactlyOnceWith(parent);
+    expect(mkdirp).toHaveBeenCalledExactlyOnceWith(parent, retainDirectory);
     expect(rename).toHaveBeenCalledExactlyOnceWith(source, destination);
   });
 

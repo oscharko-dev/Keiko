@@ -3070,9 +3070,17 @@ against the prior fingerprint set produces `addedItems | changedItems | removedI
 unchangedItems` counts plus `failedItems` and `deniedItems` — the same closed shape as
 `ManualRefreshChangeCounts` minus `movedPages`/`movedItems`, which does not apply: Atlassian item
 keys are stable identifiers assigned by the provider, not resolved paths, so there is no rename/move
-case to detect. A run that did not apply (cancelled, or failed before commit) reports zero for
-added/changed/removed, exactly as `computeManualRefreshChangeSummary` already does for the
-HTML-manual case, so a partial or aborted run can never be misread as "nothing changed upstream."
+case to detect. A temporary item fetch failure keeps its last indexed content, citation target and
+fingerprint. The sync reports that item as failed and clears the incremental cutoff so the next
+sync fetches it again. The provider also retries items outside the baseline on the next sync.
+A confirmed permission denial or departure from the approved enumeration
+withdraws the item. Removing the documents from a Pod keeps its approved connector scope so a
+later sync can refill it. Removing the connector source itself revokes that approval.
+A run that did not apply (cancelled, or failed before the sync baseline is published) reports zero for
+added/changed/removed in its sync summary. A complete enumeration still withdraws verified
+departures and denials before indexing. A failed replacement leaves those withdrawals in force.
+HTML manual refresh similarly withholds inferred changes from an unapplied crawl and reports
+independently confirmed and stored withdrawals.
 
 **Degradation states map onto the existing `KnowledgePodReadiness` vocabulary** rather than
 inventing a connector-local status set:
@@ -3086,12 +3094,15 @@ inventing a connector-local status set:
 | `failed` | `error` |
 | `cancelled` | unchanged (the pod keeps its pre-run readiness; a cancelled run neither advances nor downgrades it, mirroring the existing "not applied" handling in `computeManualRefreshChangeSummary`) |
 
-**Cancellation semantics:** an in-flight sync run is cancelled by aborting the underlying HTTP
-requests (the same `AbortSignal` composition `gatewayFetch` already supports for `timeoutMs`).
-Cancellation happens before the next page boundary; nothing is partially applied — the fingerprint
-replace and the Local Knowledge index update happen once, atomically, at the end of a completed
-run, so a cancelled run commits nothing and the pod's prior successful state remains fully intact
-and queryable throughout.
+**Cancellation semantics.** Pause names the admitted connector job and passes its abort signal
+through fetching and indexing. A cancelled fetch leaves the previous index usable. Once indexing
+starts, a complete replacement is published with its passages and vectors in one transaction per
+document. A document whose replacement was interrupted keeps its previous published content if
+the source still permits it. Cancellation leaves the previous sync baseline available for the
+next retry and reports the terminal job as cancelled.
+
+An open change of the central search model can prevent a sync from applying its fetched items.
+The sync reports this wait separately and keeps the previous index and the connector approval.
 
 ### D6 — Evidence and audit shape
 

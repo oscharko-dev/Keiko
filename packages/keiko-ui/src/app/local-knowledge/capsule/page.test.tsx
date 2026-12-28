@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { I18N_STORAGE_KEY } from "@/lib/i18n";
+import CapsuleDetailLayout from "./layout";
 import CapsuleDetailPage, { metadata } from "./page";
 
 // The connection flow itself is covered by its own tests; here only its presence matters.
@@ -34,6 +36,26 @@ describe("CapsuleDetailPage", () => {
     expect(metadata.title).toBe("Knowledge Pod Detail — Keiko");
     expect(await screen.findByRole("main", { name: "Knowledge Pod detail" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Knowledge Pod detail client" })).toBeInTheDocument();
+  });
+
+  // FU-1223-04.45: the page is no part of the desktop shell, so its own layout supplies the language.
+  it("shows the page in German when the workspace is set to German", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(new Response(JSON.stringify({ workspace: { storageId: "d".repeat(64) } }))),
+      ),
+    );
+    render(
+      <CapsuleDetailLayout>
+        <CapsuleDetailPage />
+      </CapsuleDetailLayout>,
+    );
+
+    expect(
+      await screen.findByRole("main", { name: "Knowledge Pod-Detailansicht" }),
+    ).toBeInTheDocument();
   });
 
   // #4673: a direct cold visit without a browser session gets the connection flow before the

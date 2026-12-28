@@ -32,8 +32,14 @@ import {
   codingWindowSlot,
   NEW_WORKBENCH_CFG_KEY,
 } from "../../hooks/codingWorkbenchSlots";
-import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import {
+  useGitRepositoryCatalog,
+  WorkbenchRepositoryCatalog,
+  type WorkbenchExecutionLocation,
+} from "./CodingWorkbenchRepositorySelector";
+import { repositoryRegistration } from "./codingWorkbenchRepositoryAvailability";
+import {
+  followedWorktree,
   workPlacesAfter,
   workPlacesOf,
   workPlacesPatch,
@@ -45,6 +51,23 @@ import {
   useWorkspaceConnectorWindows,
 } from "../../connector-windows-context";
 
+type WorkbenchCatalog = ReturnType<typeof useGitRepositoryCatalog>;
+type CatalogSelection = NonNullable<WorkbenchCatalog["selection"]>;
+type RegistrationStatus = ComponentProps<typeof CodingWorkbenchWindow>["registrationStatus"];
+
+function pinnedAliasOf(
+  cfg: WindowCfgRecord,
+  repositoryPath: string | undefined,
+): string | undefined {
+  const binding = cfg.repositoryAliasBinding;
+  return repositoryPath !== undefined &&
+    Array.isArray(binding) &&
+    binding[1] === repositoryPath &&
+    (binding[0] === cfg.repositoryPath || binding[1] === cfg.repositoryPath)
+    ? binding[0]
+    : undefined;
+}
+
 /**
  * Keeps a repository the window worked in as its own. A place to work chosen for another one ends
  * here: a choice saved without its repository would otherwise count for the new one.
@@ -53,12 +76,19 @@ function pinRepository(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
   repositoryPath: string,
+  verifiedAlias?: string,
 ): void {
   const foreignLocation =
     cfg.executionLocation !== undefined &&
     (cfg.executionLocationRoot ?? cfg.repositoryPath) !== repositoryPath;
+  const alias = verifiedAlias ?? pinnedAliasOf(cfg, repositoryPath);
   context.updateCfg({
-    repositoryPath,
+    repositoryPath: alias ?? repositoryPath,
+    ...(alias === undefined && cfg.repositoryAliasBinding === undefined
+      ? {}
+      : {
+          repositoryAliasBinding: alias === undefined ? undefined : [alias, repositoryPath],
+        }),
     repositoryPinned: true,
     ...(foreignLocation ? { executionLocation: undefined, executionLocationRoot: undefined } : {}),
   });
@@ -245,6 +275,129 @@ function ownRepositoryRoot(
   return cfg.repositoryPinned === true && movedOn ? undefined : cfgRoot;
 }
 
+interface RepositoryRegistrationRead {
+  readonly root: string | undefined;
+  readonly registrationPath: string | undefined;
+  readonly registrationStatus: RegistrationStatus;
+  readonly catalog: WorkbenchCatalog;
+}
+
+function expectedRepositoryRoot(
+  cfg: WindowCfgRecord,
+  registeredPath: string | undefined,
+): string | undefined {
+  const binding = cfg.repositoryAliasBinding;
+  return Array.isArray(binding) && binding[0] === registeredPath && typeof binding[1] === "string"
+    ? binding[1]
+    : undefined;
+}
+
+function registrationStatusOf(
+  catalog: WorkbenchCatalog,
+  registeredPath: string | undefined,
+  hasAlias: boolean,
+  available: boolean | undefined,
+  drifted: boolean,
+): RegistrationStatus {
+  if (registeredPath !== undefined && catalog.loading && (!catalog.read || hasAlias))
+    return "pending";
+  if (available === false || (catalog.error && hasAlias) || drifted) return "unavailable";
+  return undefined;
+}
+
+/** Layouts retain the chosen registration and its proven root. A new target requires a new pick. */
+function useRepositoryRegistration(
+  cfg: WindowCfgRecord,
+  context: WindowRenderContext,
+  registeredPath: string | undefined,
+): RepositoryRegistrationRead {
+  const catalog = useGitRepositoryCatalog(registeredPath);
+  const registration =
+    registeredPath === undefined
+      ? undefined
+      : repositoryRegistration(catalog.repositories, registeredPath);
+  const verified = registration?.workspaceRoot;
+  const expected = expectedRepositoryRoot(cfg, registeredPath);
+  // New and older layouts use the same live catalog. Keep a linked path associated with the root
+  // the manifest proved, even when a read later finds the link missing or changed.
+  const remember = useEffectEvent((): void => {
+    if (
+      expected !== undefined ||
+      registeredPath === undefined ||
+      verified === undefined ||
+      verified === registeredPath ||
+      cfg.repositoryPath !== registeredPath ||
+      registration?.path !== registeredPath
+    )
+      return;
+    context.updateCfg({ repositoryAliasBinding: [registeredPath, verified] });
+  });
+  useEffect(() => remember(), [expected, registeredPath, verified]);
+  const resolvedAlias = verified !== undefined && verified !== registeredPath;
+  const registrationStatus = registrationStatusOf(
+    catalog,
+    registeredPath,
+    resolvedAlias || expected !== undefined,
+    registration?.workspaceAvailable,
+    expected !== undefined && verified !== expected,
+  );
+  useEffect(() => {
+    if (registrationStatus === "unavailable" && expected !== undefined) {
+      reportCodingWorkbenchInteraction({ interaction: "repository-alias-unavailable" });
+    } else if (resolvedAlias && registrationStatus === undefined) {
+      reportCodingWorkbenchInteraction({ interaction: "repository-alias-verified" });
+    }
+  }, [expected, registeredPath, registrationStatus, resolvedAlias]);
+  return {
+    root: expected ?? verified,
+    registrationPath: registration?.path ?? registeredPath,
+    registrationStatus,
+    catalog,
+  };
+}
+
+function displayedRepositoryRoots(
+  cfg: WindowCfgRecord,
+  savedRoot: string | undefined,
+  canonical: string | undefined,
+  seed: string | null | undefined,
+  active: WorkspaceInstance | null,
+): {
+  readonly root: string | undefined;
+  readonly shownRoot: string | undefined;
+  readonly source: ReturnType<typeof repositorySourceOf>;
+} {
+  const own = ownRepositoryRoot(
+    cfg,
+    savedRoot === undefined ? undefined : (canonical ?? savedRoot),
+    active,
+  );
+  const seedRoot = active === null && savedRoot === undefined ? (canonical ?? seed) : null;
+  const root = own ?? seedRoot ?? undefined;
+  return {
+    root,
+    shownRoot: root ?? active?.repositoryRoot,
+    source: repositorySourceOf(own, seedRoot),
+  };
+}
+
+function activeRegistrationAlias(
+  registration: string | undefined,
+  root: string | undefined,
+  status: RegistrationStatus,
+): string | undefined {
+  return status === undefined && root !== registration ? registration : undefined;
+}
+
+interface WindowRepositoryRead extends Omit<RepositoryRegistrationRead, "registrationPath"> {
+  readonly registeredPath: string | undefined;
+  /** The repository on screen, including the workspace it follows. */
+  readonly shownRoot: string | undefined;
+  readonly following: boolean;
+  readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
+  readonly forgetRepository: () => void;
+}
+
 /**
  * The repository the window shows and where it came from. A window without a repository of its own
  * follows the active workspace: once a workspace is active the shell's seed never overrides it, so
@@ -255,29 +408,35 @@ function ownRepositoryRoot(
 function useWindowRepository(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
-): {
-  readonly root: string | undefined;
-  /** The repository on screen: the window's own, or the one of the workspace it follows. */
-  readonly shownRoot: string | undefined;
-  /** A workspace is active in the window's slot. */
-  readonly following: boolean;
-  readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
-  /** Ends the window's repository for good: it returns to its setup, whatever seeded it. */
-  readonly forgetRepository: () => void;
-} {
+): WindowRepositoryRead {
   const workspace = useOptionalActiveWorkspace();
   const cfgRoot = typeof cfg.repositoryPath === "string" ? cfg.repositoryPath : undefined;
   const { root: decidedSeed, forget: forgetSeed } = useShellSeedRoot(context, cfgRoot);
   const active = workspace?.activeInstance ?? null;
-  const ownRoot = ownRepositoryRoot(cfg, cfgRoot, active);
-  const seedRoot = active === null ? decidedSeed : null;
+  const registeredPath = pinnedAliasOf(cfg, cfgRoot) ?? cfgRoot ?? decidedSeed ?? undefined;
+  const {
+    root: canonical,
+    registrationPath,
+    registrationStatus,
+    catalog,
+  } = useRepositoryRegistration(cfg, context, registeredPath);
+  const { root, shownRoot, source } = displayedRepositoryRoots(
+    cfg,
+    cfgRoot,
+    canonical,
+    decidedSeed,
+    active,
+  );
   useRepositorySourceReport(repositorySourceOf(cfgRoot, decidedSeed));
-  const source = repositorySourceOf(ownRoot, seedRoot);
-  const root = ownRoot ?? seedRoot ?? undefined;
-  const followedPin = useFollowedRepositoryPin(cfg, context, active);
+  const alias = activeRegistrationAlias(registrationPath, canonical, registrationStatus);
+  const followedPin = useFollowedRepositoryPin(cfg, context, active, canonical, alias);
+  const registeredRootShown = canonical === shownRoot;
   return {
     root,
-    shownRoot: root ?? active?.repositoryRoot,
+    registeredPath: registeredRootShown ? registrationPath : undefined,
+    catalog,
+    registrationStatus: root === undefined && !registeredRootShown ? undefined : registrationStatus,
+    shownRoot,
     following: active !== null,
     activationTrigger: activationTriggerOf(source, cfg.repositoryPinned === true),
     forgetRepository: (): void => {
@@ -339,6 +498,8 @@ function useFollowedRepositoryPin(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
   active: WorkspaceInstance | null,
+  canonical: string | undefined,
+  alias: string | undefined,
 ): { readonly forget: () => void } {
   const removedFrom = useRef<string | undefined>(undefined);
   const workspaceId = active?.workspaceId;
@@ -348,15 +509,24 @@ function useFollowedRepositoryPin(
       ? active.repositoryRoot
       : undefined;
   const pin = useEffectEvent((): void => {
-    if (followed === undefined || followed === cfg.repositoryPath) return;
+    if (
+      followed === undefined ||
+      followed === cfg.repositoryPath ||
+      (followed === canonical && cfg.repositoryPath === alias && alias !== undefined)
+    )
+      return;
     if (removedFrom.current === workspaceId) return;
-    pinRepository(cfg, context, followed);
+    pinRepository(cfg, context, followed, followed === canonical ? alias : undefined);
     // Written with the pin: the window never keeps a worktree's repository without knowing it.
-    context.updateCfg(workPlacesPatch(workPlacesAfter(workPlacesOf(cfg), followed, "worktree")));
+    context.updateCfg(
+      workPlacesPatch(
+        workPlacesAfter(workPlacesOf(cfg), followed, "worktree", followedWorktree(active)),
+      ),
+    );
   });
   useEffect(() => {
     pin();
-  }, [followed, workspaceId, cfg.repositoryPath]);
+  }, [followed, workspaceId, cfg.repositoryPath, alias, canonical]);
   return {
     forget: (): void => {
       removedFrom.current = workspaceId;
@@ -364,24 +534,32 @@ function useFollowedRepositoryPin(
   };
 }
 
+type RepositoryMemoryProps = Pick<
+  ComponentProps<typeof CodingWorkbenchWindow>,
+  | "workPlaces"
+  | "onRecordWorkPlace"
+  | "onPlaceRefused"
+  | "onHistorySelectionHandled"
+  | "onPinRepository"
+  | "onSelectLocation"
+>;
+
 /** What the window keeps about the repository on screen, each stored with that repository. */
 function repositoryMemoryProps(
   cfg: WindowCfgRecord,
   context: WindowRenderContext,
   shownRoot: string | undefined,
   restoringHistory: boolean,
-): Pick<
-  ComponentProps<typeof CodingWorkbenchWindow>,
-  | "workPlaces"
-  | "onRecordWorkPlace"
-  | "onOwnFolderRefused"
-  | "onHistorySelectionHandled"
-  | "onPinRepository"
-  | "onSelectLocation"
-> {
+  verifiedAlias: string | undefined,
+): RepositoryMemoryProps {
   return {
     onPinRepository: (repositoryPath): void => {
-      pinRepository(cfg, context, repositoryPath);
+      pinRepository(
+        cfg,
+        context,
+        repositoryPath,
+        repositoryPath === shownRoot ? verifiedAlias : undefined,
+      );
     },
     onSelectLocation: (executionLocation): void => {
       const chosenLocal = executionLocation === "local" && shownRoot !== undefined;
@@ -400,11 +578,12 @@ function repositoryMemoryProps(
     onRecordWorkPlace: (record): void => {
       context.updateCfg(workPlacesPatch(record));
     },
-    // The server knows better than a choice this window saved earlier.
-    onOwnFolderRefused: (root): void => {
+    // The server knows better than a choice of Local this window saved earlier. "Worktree" stays
+    // chosen when the worktree is gone: the window asks for the next one.
+    onPlaceRefused: (root, place): void => {
       context.updateCfg({
-        ...workPlacesPatch(workPlacesRefused(workPlacesOf(cfg), root)),
-        ...(locationChosenFor(cfg) === root
+        ...workPlacesPatch(workPlacesRefused(workPlacesOf(cfg), root, place)),
+        ...(place === "local" && locationChosenFor(cfg) === root
           ? { executionLocation: undefined, executionLocationRoot: undefined }
           : {}),
       });
@@ -425,6 +604,25 @@ function windowNavigation(context: WindowRenderContext): {
   };
 }
 
+function previousPlacePatch(cfg: WindowCfgRecord, instance: WorkspaceInstance): WindowCfgRecord {
+  const { repositoryRoot: root } = instance;
+  const alias = pinnedAliasOf(cfg, root);
+  const location = instance.executionLocation === "local" ? "local" : "worktree";
+  const checkoutBranch = location === "local" ? instance.taskBranch : instance.baseBranch;
+  const branch = instance.workspaceKind === "folder" ? undefined : checkoutBranch;
+  const choices = canonicalRepositoryChoices(cfg, alias, root);
+  const places = workPlacesAfter(workPlacesOf(choices), root, location, followedWorktree(instance));
+  return {
+    ...codingRepositorySelectionPatch(alias ?? root),
+    repositoryAliasBinding: alias === undefined ? undefined : [alias, root],
+    ...workPlacesPatch(places),
+    targetBranch: branch,
+    targetBranchRoot: branch === undefined ? undefined : root,
+    executionLocation: location,
+    executionLocationRoot: root,
+  };
+}
+
 // A new task's worktree that is not bound yet, held in the window so a reload keeps Start held.
 function newPlaceMemory(
   cfg: WindowCfgRecord,
@@ -432,10 +630,143 @@ function newPlaceMemory(
 ): {
   readonly savedNewPlace: string | undefined;
   readonly onSaveNewPlace: (pendingTaskPlace: string | undefined) => void;
+  readonly onKeepPreviousPlace: (instance: WorkspaceInstance) => void;
 } {
   return {
     savedNewPlace: typeof cfg.pendingTaskPlace === "string" ? cfg.pendingTaskPlace : undefined,
     onSaveNewPlace: (pendingTaskPlace): void => context.updateCfg({ pendingTaskPlace }),
+    onKeepPreviousPlace: (instance): void => context.updateCfg(previousPlacePatch(cfg, instance)),
+  };
+}
+
+function canonicalRepositoryChoices(
+  cfg: WindowCfgRecord,
+  registeredPath: string | undefined,
+  root: string | undefined,
+): WindowCfgRecord {
+  if (root === undefined || registeredPath === undefined || registeredPath === root) return cfg;
+  const resolved = (path: WindowCfgRecord[string]): WindowCfgRecord[string] =>
+    path === registeredPath ? root : path;
+  const places = workPlacesOf(cfg);
+  const roots = (entries: readonly string[]): readonly string[] => [
+    ...new Set(entries.map((path) => (path === registeredPath ? root : path))),
+  ];
+  return {
+    ...cfg,
+    repositoryPath: resolved(cfg.repositoryPath),
+    targetBranchRoot: resolved(cfg.targetBranchRoot),
+    executionLocationRoot: resolved(cfg.executionLocationRoot),
+    ...workPlacesPatch({
+      ...places,
+      worktreeRoots: roots(places.worktreeRoots),
+      localRoots: roots(places.localRoots),
+      openRoots: roots(places.openRoots),
+      worktreeTasks: places.worktreeTasks?.map((entry) =>
+        entry.root === registeredPath ? { ...entry, root } : entry,
+      ),
+    }),
+  };
+}
+
+interface WindowRepositorySelection {
+  readonly cfg: WindowCfgRecord;
+  readonly choices: WindowCfgRecord;
+  readonly context: WindowRenderContext;
+  readonly repository: WindowRepositoryRead;
+  readonly selection: CatalogSelection | undefined;
+}
+
+function keepSelectedRegistration(
+  window: WindowRepositorySelection,
+  repositoryPath: string,
+): boolean {
+  const { cfg, context, repository, selection } = window;
+  if (selection?.root !== repositoryPath || selection.registration === repositoryPath) return false;
+  if (
+    cfg.repositoryPath !== selection.registration &&
+    repository.registrationStatus === undefined
+  ) {
+    context.updateCfg({
+      repositoryPath: selection.registration,
+      repositoryAliasBinding: [selection.registration, repositoryPath],
+    });
+  }
+  return true;
+}
+
+function selectWindowRepository(window: WindowRepositorySelection, repositoryPath: string): void {
+  const { cfg, choices, context, repository } = window;
+  if (repositoryPath === "") repository.forgetRepository();
+  // Setup and history return the physical path. The picker uses the registration.
+  if (keepSelectedRegistration(window, repositoryPath)) return;
+  const project = repositoryRegistration(repository.catalog.repositories, repositoryPath);
+  const selected = project?.path ?? repositoryPath;
+  const alias =
+    project?.workspaceRoot === repositoryPath && selected !== repositoryPath
+      ? [selected, repositoryPath]
+      : undefined;
+  context.updateCfg({
+    ...(choices === cfg ? {} : workPlacesPatch(workPlacesOf(choices))),
+    ...codingRepositorySelectionPatch(selected),
+    repositoryAliasBinding: alias,
+  });
+  repository.catalog.reload();
+}
+
+type RepositoryWindowProps = RepositoryMemoryProps &
+  Pick<
+    ComponentProps<typeof CodingWorkbenchWindow>,
+    | "activationTrigger"
+    | "selectedRoot"
+    | "registrationStatus"
+    | "registeredRepository"
+    | "selectedBranch"
+    | "selectedLocation"
+    | "onSelectRepository"
+    | "onSelectBranch"
+  >;
+
+function useWorkbenchRepositoryProps(
+  cfg: WindowCfgRecord,
+  context: WindowRenderContext,
+  historySelection: string | undefined,
+): { readonly catalog: WorkbenchCatalog; readonly props: RepositoryWindowProps } {
+  const repository = useWindowRepository(cfg, context);
+  const { root, shownRoot, following, registeredPath, registrationStatus } = repository;
+  const choices = canonicalRepositoryChoices(cfg, registeredPath, root);
+  const restoring = isHistoryRestore(historySelection);
+  const selection =
+    registeredPath !== undefined && shownRoot !== undefined
+      ? { registration: registeredPath, root: shownRoot }
+      : undefined;
+  const acceptReconnect = useAcceptRepositoryReconnect(selection, choices, context);
+  const catalog =
+    selection === undefined
+      ? repository.catalog
+      : { ...repository.catalog, selection, acceptReconnect };
+  return {
+    catalog,
+    props: {
+      activationTrigger: repository.activationTrigger,
+      selectedRoot: root,
+      registrationStatus,
+      registeredRepository: registeredPath,
+      selectedBranch: restoring ? undefined : resolvedTargetBranch(choices, root),
+      selectedLocation: selectedLocationOf(choices, shownRoot, following, restoring),
+      ...repositoryMemoryProps(
+        choices,
+        context,
+        shownRoot,
+        restoring,
+        activeRegistrationAlias(registeredPath, shownRoot, registrationStatus),
+      ),
+      onSelectRepository: (path): void => {
+        selectWindowRepository({ cfg, choices, context, repository, selection }, path);
+      },
+      onSelectBranch: (branch, displayedRoot): void => {
+        context.updateCfg(branchSelectionPatch(cfg, branch, root, displayedRoot));
+      },
+    },
   };
 }
 
@@ -446,52 +777,58 @@ function CodingWorkbenchSlotWindow({
   readonly cfg: WindowCfgRecord;
   readonly context: WindowRenderContext;
 }): ReactNode {
-  const { root, shownRoot, following, activationTrigger, forgetRepository } = useWindowRepository(
-    cfg,
-    context,
-  );
   const historySelection =
     typeof cfg.historySelection === "string" ? cfg.historySelection : undefined;
-  const restoringHistory = isHistoryRestore(historySelection);
-  const targetBranch = restoringHistory ? undefined : resolvedTargetBranch(cfg, root);
-  const selectedLocation = selectedLocationOf(cfg, shownRoot, following, restoringHistory);
+  const { catalog, props } = useWorkbenchRepositoryProps(cfg, context, historySelection);
   const connectorWindows = useWorkspaceConnectorWindows(context.openWindow);
   const taskSeed = useWindowTaskSeed(cfg, context);
   return (
-    <ConnectorWindowsProvider value={connectorWindows}>
-      <CodingWorkbenchWindow
-        draftKey={context.windowId}
-        windowFrontmost={context.windowFrontmost}
-        historySelection={historySelection}
-        heldDraftTaskId={typeof cfg.heldDraftTaskId === "string" ? cfg.heldDraftTaskId : undefined}
-        onDraftHoldChange={(heldDraftTaskId): void => context.updateCfg({ heldDraftTaskId })}
-        {...windowNavigation(context)}
-        leftRun={typeof cfg.leftRunId === "string" ? cfg.leftRunId : undefined}
-        onLeftRun={(leftRunId) => context.updateCfg({ leftRunId })}
-        {...newPlaceMemory(cfg, context)}
-        activationTrigger={activationTrigger}
-        selectedRoot={root ?? undefined}
-        selectedBranch={targetBranch}
-        selectedLocation={selectedLocation}
-        {...repositoryMemoryProps(cfg, context, shownRoot, restoringHistory)}
-        onSelectRepository={(repositoryPath) => {
-          // #A review: a selection is local window state until Start, not a failure — routine
-          // diagnostics were removed here (they showed up server-side as warn-level client
-          // failures for an ordinary pick). The run-start request already carries the bound
-          // repository and target branch for the operation that actually matters.
-          // An empty path is the removal of the window's repository: no repository at all, never a
-          // repository named "" that later runs and branch picks would carry along.
-          if (repositoryPath === "") forgetRepository();
-          context.updateCfg(codingRepositorySelectionPatch(repositoryPath));
-        }}
-        onSelectBranch={(branch, shownRoot) => {
-          context.updateCfg(branchSelectionPatch(cfg, branch, root, shownRoot));
-        }}
-        onOpenGit={(target) => openGit(context, target)}
-        onOpenEditorFile={context.openEditorFile}
-        taskSeed={taskSeed.seed}
-        onTaskSeedHandled={taskSeed.handled}
-      />
-    </ConnectorWindowsProvider>
+    <WorkbenchRepositoryCatalog.Provider value={catalog}>
+      <ConnectorWindowsProvider value={connectorWindows}>
+        <CodingWorkbenchWindow
+          {...props}
+          {...newPlaceMemory(cfg, context)}
+          draftKey={context.windowId}
+          windowFrontmost={context.windowFrontmost}
+          historySelection={historySelection}
+          heldDraftTaskId={
+            typeof cfg.heldDraftTaskId === "string" ? cfg.heldDraftTaskId : undefined
+          }
+          onDraftHoldChange={(heldDraftTaskId): void => context.updateCfg({ heldDraftTaskId })}
+          {...windowNavigation(context)}
+          leftRun={typeof cfg.leftRunId === "string" ? cfg.leftRunId : undefined}
+          onLeftRun={(leftRunId) => context.updateCfg({ leftRunId })}
+          onOpenGit={(target) => openGit(context, target)}
+          onOpenEditorFile={context.openEditorFile}
+          taskSeed={taskSeed.seed}
+          onTaskSeedHandled={taskSeed.handled}
+        />
+      </ConnectorWindowsProvider>
+    </WorkbenchRepositoryCatalog.Provider>
   );
+}
+
+function useAcceptRepositoryReconnect(
+  selection: CatalogSelection | undefined,
+  choices: WindowCfgRecord,
+  context: WindowRenderContext,
+): (registration: string, previousRoot: string, workspaceRoot: string) => boolean {
+  const current = useRef({ selection, choices, updateCfg: context.updateCfg });
+  current.current = { selection, choices, updateCfg: context.updateCfg };
+  return (registration, previousRoot, workspaceRoot): boolean => {
+    const latest = current.current;
+    if (
+      latest.selection?.registration !== registration ||
+      latest.selection.root !== previousRoot ||
+      workspaceRoot === previousRoot
+    )
+      return false;
+    latest.updateCfg({
+      ...workPlacesPatch(workPlacesOf(latest.choices)),
+      ...codingRepositorySelectionPatch(registration),
+      repositoryAliasBinding:
+        workspaceRoot === registration ? undefined : [registration, workspaceRoot],
+    });
+    return true;
+  };
 }

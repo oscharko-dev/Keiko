@@ -17,6 +17,7 @@ import {
   taskWorkspaceFetch,
   type ActiveWorkspaceView,
   type TaskWorkspaceProvisionInput,
+  type TaskWorkspaceProvisionSource,
   type WorkbenchSlotScope,
 } from "./task-workspace-api";
 import type {
@@ -24,10 +25,12 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   WorkspaceFailureClass,
   WorkspaceInstance,
+  WorkspaceReconciliationStatus,
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
 import {
   FOLDER_SELECTION_ATTEMPT_UNAVAILABLE,
+  PLACE_CHOICE_REQUIRED,
   isAutomaticWorkspaceRepairStrategy,
   isWorkspaceFailureClass,
   validateWorkspaceBinding,
@@ -39,6 +42,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { ApiError, isRecordValue } from "./api-shared-primitives";
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
+import { clientErrorEvidence } from "./client-error-evidence";
+import { bffRequestErrorKind } from "./http";
 import { runtimeIssueFailure } from "./coding-workbench-issue-errors";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
@@ -82,7 +87,10 @@ interface BindingOwner {
 }
 
 export type VerifiedTaskWorkspaceBindInput = TaskWorkspaceProvisionInput &
-  BindingOwner & { readonly onProvisioned?: () => void };
+  BindingOwner & {
+    readonly onProvisioned?: () => void;
+    readonly onActivating?: ((workspaceId: string) => (() => void) | undefined) | undefined;
+  };
 
 function retiredBinding(
   input: BindingOwner & { readonly correlationId?: string | undefined },
@@ -164,6 +172,8 @@ async function repairOfferFor(
 // Reconcile, then activate only a workspace the pass reports healthy. Shared by the first bind and
 // the post-repair bind so the two cannot drift into different trust postures.
 interface ActivationTarget extends WorkbenchSlotScope, BindingOwner {
+  readonly onActivating?: VerifiedTaskWorkspaceBindInput["onActivating"];
+  readonly resumeOnly?: true | undefined;
   readonly root: string;
   readonly workspaceId: string;
   readonly requestedBy: string;
@@ -183,10 +193,24 @@ function bindingRequestScope({
   };
 }
 
+function workspaceVerificationFailure(
+  status: WorkspaceReconciliationStatus | undefined,
+  target: ActivationTarget,
+): VerifiedTaskWorkspaceBindResult | undefined {
+  if (status === "healthy") return undefined;
+  reportClientDiagnostic(
+    `[keiko] task workspace bind verify failed: status=${status ?? "missing-report-entry"}`,
+    { correlationId: target.correlationId, errorKind: "validation-failed" },
+  );
+  if (target.resumeOnly === true && status === "missing")
+    return { ok: false, stage: "verify", code: PLACE_CHOICE_REQUIRED };
+  return { ok: false, stage: "verify" };
+}
+
 async function verifyAndActivate(
   target: ActivationTarget,
 ): Promise<VerifiedTaskWorkspaceBindResult> {
-  const { root, workspaceId, requestedBy, correlationId } = target;
+  const { root, workspaceId } = target;
   // Verification and activation share the trace and the Workbench the binding is for.
   const scope = bindingRequestScope(target);
   const retiredBeforeVerify = retiredBinding(target, "verify");
@@ -196,30 +220,46 @@ async function verifyAndActivate(
     const retiredBeforeActivate = retiredBinding(target, "activate");
     if (retiredBeforeActivate !== undefined) return retiredBeforeActivate;
     const entry = report.entries.find((item) => item.workspaceId === workspaceId);
-    if (entry?.status !== "healthy") {
-      // The same closed, content-free verdict the restore path names. Without it a repair that
-      // APPLIED and was then refused by the post-repair pass left the console with nothing saying
-      // which status refused it — `drifted` and a missing report entry surfaced identically behind
-      // the one generic verify sentence (#3381 review).
-      reportClientDiagnostic(
-        `[keiko] task workspace bind verify failed: status=${entry?.status ?? "missing-report-entry"}`,
-        { correlationId, errorKind: "validation-failed" },
-      );
-      return { ok: false, stage: "verify" };
-    }
+    const failed = workspaceVerificationFailure(entry?.status, target);
+    if (failed !== undefined) return failed;
   } catch (error) {
     const retiredDuringVerify = retiredBinding(target, "verify");
     if (retiredDuringVerify !== undefined) return retiredDuringVerify;
     warnBindStage("verify", error);
     return boundedBindFailure("verify", error);
   }
+  return applyVerifiedActivation(target, scope);
+}
+
+async function applyVerifiedActivation(
+  target: ActivationTarget,
+  scope: ReturnType<typeof bindingRequestScope>,
+): Promise<VerifiedTaskWorkspaceBindResult> {
+  const { workspaceId, requestedBy } = target;
+  let withdraw: (() => void) | undefined;
   try {
+    withdraw = target.onActivating?.(workspaceId);
     await setActiveTaskWorkspace({ workspaceId, requestedBy, ...scope });
     return { ok: true };
   } catch (error) {
-    warnBindStage("activate", error);
+    if (confirmedWorkspaceSelectionRefusal(error)) withdraw?.();
+    reportClientDiagnostic(
+      `[keiko] task workspace bind activate failed: ${clientErrorSummary(error)}`,
+      {
+        kind: "other",
+        errorKind: bffRequestErrorKind(error),
+        errorEvidence: clientErrorEvidence(error),
+        correlationId: correlationIdOf(error) ?? target.correlationId,
+      },
+    );
     return boundedBindFailure("activate", error);
   }
+}
+
+function provisionSourceOf(input: VerifiedTaskWorkspaceBindInput): TaskWorkspaceProvisionSource {
+  if (input.source !== undefined) return { source: input.source };
+  const { baseBranch, resumeOnly } = input;
+  return resumeOnly === undefined ? { baseBranch } : { baseBranch, resumeOnly };
 }
 
 export async function bindVerifiedTaskWorkspace(
@@ -232,7 +272,7 @@ export async function bindVerifiedTaskWorkspace(
     const provisioned = await provisionTaskWorkspace({
       root: input.root,
       taskId: input.taskId,
-      ...(input.source === undefined ? { baseBranch: input.baseBranch } : { source: input.source }),
+      ...provisionSourceOf(input),
       requestedBy: input.requestedBy,
       ...bindingRequestScope(input),
     });
@@ -251,12 +291,14 @@ export async function bindVerifiedTaskWorkspace(
     warnBindStage("provision-callback", error);
   }
   return verifyAndActivate({
+    resumeOnly: input.resumeOnly,
     root: input.root,
     workspaceId,
     requestedBy: input.requestedBy,
     correlationId: input.correlationId,
     workbenchSlot: input.workbenchSlot,
     isCurrent: input.isCurrent,
+    onActivating: input.onActivating,
   });
 }
 
@@ -323,13 +365,14 @@ type FolderSelectionInput = WorkbenchSlotScope &
 
 interface FolderSelectionControl {
   readonly isCurrent: () => boolean;
+  readonly onDispatch?: (() => void) | undefined;
   readonly onUnsettled: (settle: () => Promise<void>) => void;
 }
 
 const FOLDER_SELECTION_SETTLEMENT_INTERVAL_MS = 500;
 const FOLDER_SELECTION_SETTLEMENT_CHECK_MS = 30_000;
 
-function folderSelectionRefused(error: unknown): boolean {
+export function confirmedWorkspaceSelectionRefusal(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     error.status >= 400 &&
@@ -431,7 +474,7 @@ function confirmedFolderSelection(
 // an uncertain response can close it or wait for all its effects before the current owner reads.
 export async function selectFolderWorkspace(
   input: FolderSelectionInput,
-  { isCurrent, onUnsettled }: FolderSelectionControl,
+  { isCurrent, onDispatch, onUnsettled }: FolderSelectionControl,
 ): Promise<ActiveWorkspaceView | null> {
   const { correlationId, workbenchSlot, ...intent } = input;
   const { attemptToken } = await taskWorkspaceFetch<FolderWorkspaceSelectionAttempt>(
@@ -452,11 +495,12 @@ export async function selectFolderWorkspace(
       workbenchSlot,
       () => {
         dispatched = true;
+        onDispatch?.();
       },
     );
     return confirmedFolderSelection(body);
   } catch (error) {
-    if (!dispatched || folderSelectionRefused(error)) throw error;
+    if (!dispatched || confirmedWorkspaceSelectionRefusal(error)) throw error;
     reportClientDiagnostic(
       `Folder selection response was inconclusive: ${clientErrorSummary(error)}`,
       { correlationId: correlationIdOf(error) ?? correlationId },

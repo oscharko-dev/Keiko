@@ -5,6 +5,7 @@
 
 import {
   JIRA_FIELD_ID_PATTERN,
+  JIRA_IDENTITY_CONFLICT_KEYS_MAX,
   JIRA_REQUIREMENT_REFERENCE_CHARS_MAX,
   isJiraDraftRef,
   projectJiraDescriptionInput,
@@ -1017,6 +1018,31 @@ export type JiraDraftReconciliation =
       readonly attempt: JiraMutationAttempt;
       readonly searchFailure?: "initial-unavailable" | "lookup-failed";
     };
+/** A refused identity is something only the person can settle. Keep the candidate keys whole. */
+function identityConflict(issues: readonly { readonly key: string }[]): JiraDraftReconciliation {
+  const keys = [...new Set(issues.map(({ key }) => key))];
+  const issueKeys = keys.slice(0, JIRA_IDENTITY_CONFLICT_KEYS_MAX);
+  return {
+    kind: "refused",
+    attempt: {
+      ok: false,
+      reason: "conflict",
+      detail: {
+        needsPerson: true,
+        identityConflict: { issueKeys, moreCount: keys.length - issueKeys.length },
+      },
+    },
+  };
+}
+
+function mayMatchUnlabelledWork(
+  fields: Candidate["fields"],
+  item: SearchItem,
+  parentKey: string | undefined,
+): boolean {
+  return sameIssueScope(fields, item, parentKey) && !readablyDifferent(fields, item);
+}
+
 function reconcileCandidates(
   candidates: readonly Candidate[],
   item: SearchItem,
@@ -1024,14 +1050,12 @@ function reconcileCandidates(
   labelled: boolean,
 ): JiraDraftReconciliation {
   const found = !labelled
-    ? candidates.filter(
-        ({ fields }) => sameIssueScope(fields, item, parentKey) && !readablyDifferent(fields, item),
-      )
+    ? candidates.filter(({ fields }) => mayMatchUnlabelledWork(fields, item, parentKey))
     : candidates;
   const issue = found[0];
   if (issue === undefined) return { kind: "absent" };
   if (found.length > 1 || !matchesStoredWork(issue, item, parentKey))
-    return { kind: "refused", attempt: { ok: false, reason: "conflict" } };
+    return identityConflict(found);
   return {
     kind: "existing",
     attempt: { ok: true, receipt: { issueKey: issue.key, issueId: issue.id } },
@@ -1362,7 +1386,6 @@ function legacySelection(
   return matches;
 }
 
-const IDENTITY_CONFLICT = { kind: "refused", attempt: { ok: false, reason: "conflict" } } as const;
 interface ReconciliationScope {
   readonly request: JiraMutationRequest;
   readonly item: SearchItem;
@@ -1413,6 +1436,39 @@ async function priorSelection(
   return legacySelection(item, eligible, direct, relations, assigned);
 }
 
+/** Answers a later read cannot change: the related issue is gone or closed to this connection. */
+const SETTLED_READ_FAILURES: ReadonlySet<AtlassianConnectorWriteFailureReason> = new Set([
+  "not-found",
+  "permission-denied",
+]);
+
+/** A relation Jira could not return is retried, never reported as a question for the person. */
+function watchReads(scope: ReconciliationScope): {
+  readonly scope: ReconciliationScope;
+  readonly refusal: () => JiraDraftReconciliation | undefined;
+} {
+  let failure: AtlassianConnectorWriteFailureReason | undefined;
+  return {
+    scope: {
+      ...scope,
+      request: async (...args): ReturnType<ReconciliationScope["request"]> => {
+        const response = await scope.request(...args);
+        if (!response.ok && !SETTLED_READ_FAILURES.has(response.reason))
+          failure ??= response.reason;
+        return response;
+      },
+    },
+    refusal: () =>
+      failure === undefined
+        ? undefined
+        : {
+            kind: "refused",
+            attempt: { ok: false, reason: failure },
+            searchFailure: "lookup-failed",
+          },
+  };
+}
+
 /** A subset can omit items that gave an earlier approval its position. Verify
  * both generations in one scope before assigning any key to a new reference. */
 async function recoverSelection(
@@ -1420,6 +1476,7 @@ async function recoverSelection(
   direct: readonly Candidate[],
 ): Promise<JiraDraftReconciliation> {
   const { request, item, parentKey, assigned } = scope;
+  const reads = watchReads(scope);
   const found = sameSourceCandidates(
     await searchCandidates(request, item, undefined, true),
     item,
@@ -1430,8 +1487,13 @@ async function recoverSelection(
   const additional = found.candidates.filter(
     (issue) => !direct.some(({ key, id }) => key === issue.key && id === issue.id),
   );
+  const plausible = additional.filter(({ fields }) =>
+    mayMatchUnlabelledWork(fields, item, parentKey),
+  );
   const candidates = [...direct, ...additional];
-  if (overlappingSource(candidates, item, parentKey)) return IDENTITY_CONFLICT;
+  const unsettled = (): JiraDraftReconciliation =>
+    reads.refusal() ?? identityConflict([...direct, ...plausible]);
+  if (overlappingSource(candidates, item, parentKey)) return unsettled();
   if (
     candidates.some(
       ({ fields }) =>
@@ -1440,14 +1502,14 @@ async function recoverSelection(
         typeof fields.description !== "string",
     )
   )
-    return IDENTITY_CONFLICT;
+    return unsettled();
   const group = siblingGroup(scope, candidates);
   const eligible = recoveryCandidates(item, group, candidates);
-  if (eligible === undefined) return IDENTITY_CONFLICT;
+  if (eligible === undefined) return unsettled();
   if (direct.length > 0 && group.positions.size === candidates.length)
     return reconcileCandidates(direct, item, parentKey, true);
-  const selected = await selectedSiblings(scope, direct, eligible);
-  if (selected === undefined) return IDENTITY_CONFLICT;
+  const selected = await selectedSiblings(reads.scope, direct, eligible);
+  if (selected === undefined) return unsettled();
   if (selected.length > 0) return reconcileCandidates(selected, item, parentKey, true);
   return absentSibling(item, group.outside, assigned);
 }
@@ -1494,14 +1556,14 @@ async function settledIssue(
 ): Promise<JiraDraftReconciliation> {
   const { item, request, parentKey, assigned } = scope;
   const { issueKey, issueId } = receipt;
-  if (!isSafeAtlassianIdentifier(issueKey) || !numericId(issueId) || assigned.has(issueKey))
-    return IDENTITY_CONFLICT;
+  if (!isSafeAtlassianIdentifier(issueKey) || !numericId(issueId)) return identityConflict([]);
+  if (assigned.has(issueKey)) return identityConflict([{ key: issueKey }]);
   const found = await searchCandidates(request, item, undefined, true, issueKey);
   if (!found.ok) return { kind: "refused", attempt: found.attempt };
   const [issue] = found.candidates;
   if (issue === undefined) return { kind: "absent" };
   if (issue.key !== issueKey || issue.id !== issueId || conflictingMarkers(issue.fields))
-    return IDENTITY_CONFLICT;
+    return identityConflict(found.candidates);
   return reconcileCandidates(found.candidates, item, parentKey, true);
 }
 
@@ -1546,7 +1608,7 @@ export async function reconcileJiraDraftItem(
       searchFailure: found.firstPageUnavailable ? "initial-unavailable" : "lookup-failed",
     };
   const matches = found.candidates.filter((issue) => !distinctWork(issue, item, parentKey));
-  if (ambiguousMatches(matches, item, parentKey, assigned)) return IDENTITY_CONFLICT;
+  if (ambiguousMatches(matches, item, parentKey, assigned)) return identityConflict(matches);
   // A read-only identity lookup without a journal cannot infer shifted positions.
   if (mode === "settled") return reconcileCandidates(matches, item, parentKey, true);
   if (
@@ -1576,6 +1638,8 @@ async function searchBySummary(
   );
   if (!found.ok) return { kind: "refused", attempt: found.attempt };
   return overlappingSource(found.candidates, item, parentKey)
-    ? IDENTITY_CONFLICT
+    ? identityConflict(
+        found.candidates.filter(({ fields }) => mayMatchUnlabelledWork(fields, item, parentKey)),
+      )
     : reconcileCandidates(found.candidates, item, parentKey, false);
 }

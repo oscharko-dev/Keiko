@@ -12,6 +12,7 @@ Provider pickers, approval and sync need a consistent distinction between saved,
 
 - [AtlassianConnectorsApp.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/AtlassianConnectorsApp.tsx)
 - [error.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/error.tsx)
+- [layout.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/layout.tsx)
 - [page.tsx](../../packages/keiko-ui/src/app/atlassian-connectors/page.tsx)
 - [AddConnectorForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/AddConnectorForm.tsx)
 - [AtlassianConnectorsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel.tsx)

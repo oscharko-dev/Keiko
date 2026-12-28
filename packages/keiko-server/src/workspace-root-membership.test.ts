@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -164,6 +172,26 @@ describe("workspace root membership", (): void => {
     );
     expect(listCount).toBe(1);
     expect(findRecord).not.toHaveBeenCalled();
+  });
+
+  it("publishes the canonical execution root of a registered directory link", async () => {
+    const physical = join(tmp, "checkout");
+    const alias = join(tmp, "registered-link");
+    mkdirSync(physical);
+    symlinkSync(physical, alias, process.platform === "win32" ? "junction" : "dir");
+    const project = store.createProject(alias);
+    expect(store.createProject(physical).path).toBe(project.path);
+    expect(await projectsWithWorkspaceAvailability(store, [project], {})).toEqual([
+      expect.objectContaining({
+        path: project.path,
+        workspaceAvailable: true,
+        workspaceRoot: realpathSync.native(physical),
+      }),
+    ]);
+    rmSync(alias);
+    expect(await projectsWithWorkspaceAvailability(store, [project], {})).toEqual([
+      expect.objectContaining({ path: project.path, workspaceAvailable: false }),
+    ]);
   });
 
   it("fails every workspace projection closed when the manifest snapshot is unavailable", async (): Promise<void> => {

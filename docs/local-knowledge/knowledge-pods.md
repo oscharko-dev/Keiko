@@ -55,6 +55,9 @@ The first release does not add a second app area or a second registry.
   **Repair failed files** action retries failures while keeping successfully indexed documents.
   A completed job with file errors is labelled accordingly using that job's own counts;
   older errors do not relabel a later successful repair. The underlying lifecycle is unchanged.
+  The window's saved layout holds the reference of the open pod page, never its content. A reload
+  returns to that page, or to the list when none was open. A `/local-knowledge` link always opens
+  the list. A pod deleted meanwhile is reported on its page, with **All pods** as the way back.
 - **Attach** — Conversation Center, the existing source picker, Quality Intelligence, and voice
   grounding surfaces refer to selected local knowledge as Knowledge Pods while keeping
   existing `capsule` and `capsule-set` wire discriminants.
@@ -238,7 +241,9 @@ pages a document inventory, literal searches and source reads across the formats
 also names files whose extraction failed. It does not substitute a ranked excerpt set for the
 document inventory. Overlapping Pod and Pod Set connections enumerate each document once. Every
 read rechecks the attached scope, lifecycle and model-use policy, and revision-bound cursors refuse
-changed sources. The inventory is bounded to 10,000 document descriptors and the existing complete
+changed sources. While a Pod is processed, a read, search, follow-up search or review keeps its
+result as long as the documents it returns and the person's selection are unchanged; a search or
+follow-up search then says that it is not complete. The inventory is bounded to 10,000 document descriptors and the existing complete
 text reader to 4,000,000 characters per document; exclusions remain explicit.
 
 ### Follow-up search inside a turn
@@ -247,10 +252,13 @@ A pod answer is not one-shot. `knowledge.documents` view `retrieve` takes the mo
 (`query`, up to 200 characters) and ranks passages of the attached Pods as the first answer does:
 Keiko's hybrid retrieval, then the configured reranker unless a Pod refuses it. One result holds as many of the best passages as a grounded
 answer is written from (at most 20), at least 8 where the reading model's window is small, and only
-as many as fit its byte limit. The same words again return the next best passages. Each passage
+as many as fit its 50,000-byte result limit. The same words again return the next best passages. Each passage
 comes with a stable `passageId`, the document name, its `documentScope` for a
-following `read`, a page or section location, up to 1,200 characters of untrusted text, and `isNew`
-when the turn has not seen it (#4799). A passage whose excerpt cannot be shown safely carries
+following `read`, a page or section location, the passage as untrusted text, and `isNew`
+when the turn has not seen it (#4799). A passage shortened to fit carries `shortened: true`.
+Passages in documents beyond the whole-document limit can still be read by citation. Keiko reads
+the indexed span with neighboring text for redaction and checks it again before returning it.
+A passage whose excerpt cannot be shown safely carries
 `sourceUnavailable: true` instead of `text` and has no `cite` number, because no excerpt of it
 reached the model. The model can search again with other words as often as it needs. A turn (or
 Coding run) has 24 searches as a runaway guard, every successful search names `remainingSearches`
@@ -258,10 +266,18 @@ Coding run) has 24 searches as a runaway guard, every successful search names `r
 and two searches in a row that add no new passage end the follow-ups with the closed refusal
 `no-new-evidence`; a spent budget refuses with `retrieval-budget-spent`. A search that finds nothing
 answers `evidence: "none-found"`, the closed signal a later central "Ask Human" tool acts on; this
-view never asks the person itself. Every search uses the central embedding model and the pod guard
+view never asks the person itself. Every successful search names its `retrievalMode`: `hybrid` when
+all searched Pods were searched by meaning and words, `keyword-only` when none was searched by
+meaning, `partly-keyword-only` when some were not. For the last two, `nextStep` says that passages
+in other words may be missing, and an empty search never tells the model that the documents do not
+contain the answer. When the attached documents changed while the search ran, it may
+have missed one: the result then carries `coverage.searchComplete: false`, never `none-found`, asks
+the model to search again, and an empty one does not count toward the two searches that end the
+follow-ups. Every search uses the central embedding model and the pod guard
 above, the same scope, policy and redaction as the other views, and keyword search alone when no
 embedding model is configured. `knowledge.documents.operation` records `operation: "retrieve"` with
-`newPassageCount` and `remainingSearchCount`, never the query or passage text.
+`newPassageCount`, `remainingSearchCount` and `retrievalMode`. When bounded citations reach the
+model, it also records their `boundedPassageCount`. It records no query or passage text.
 
 A model without a knowledge tool turn (no verified tool calling) gets the same second chance in
 plain text, as long as the chat asks Knowledge Pods only: with a folder connected beside them, an MCP
@@ -461,6 +477,27 @@ Three clarifications on the current behavior:
   keeps the first `maxPromptReferences` passages in fused order. The connector+folder hybrid path additionally applies `hybridMaxCandidates` and
   `hybridMaxExcerptBytes` to bound its pre-fusion RRF candidate pool.
 
+### A passage reaches the model whole
+
+Indexing cuts a long text into passages of at most 2,048 characters. A short unit stays one passage,
+which padded text can make longer, up to 12,288 characters with the default token estimator. The reranker, the answer
+and a follow-up search are handed the whole passage (`maxExcerptChars`, default 12,288).
+
+Passages are shortened only where they do not fit (a small model window, a configured
+`maxExcerptChars`, the size limit of a tool result), all to one length:
+
+- A grounded answer cuts its passages down to 900 characters at the least, and only then keeps fewer
+  passages. The Activity Log line `search.prompt.window-fitted` records the length
+  (`passageCharsLimit`).
+- A follow-up search counts the passages actually in the page against about a quarter of the window
+  and the result's byte limit. The regular fitting floor is 1,200 characters per passage.
+  `knowledge.documents.operation` records the number shortened as `shortenedPassageCount`.
+
+Keiko marks a shortened passage when it cuts the text and tells the model that the omitted text
+may hold the answer. Chat shows a notice when a source-backed answer uses shortened passages.
+When Chat replaces a plain refusal, it explains that the full documents may still hold the answer.
+Coding receives the shortened flag. The tool description tells the model when to read the document.
+
 ### One central embedding model
 
 Every Knowledge Pod question is embedded with ONE central embedding model (#4821). There is no
@@ -496,7 +533,8 @@ combined in one answer. Pod health names the cause:
 `configured-model-not-embedding` when it is configured but is not an embedding model. A full
 re-embed moves it onto the active model.
 Pod health also reports `gateway-config-missing` and `no-current-embedding-model` when there is no
-model to compare with. Apart from the model, it also reports, among other things, the pod's lifecycle state, whether it still
+model to compare with. The pod page says each of these causes in words, never as its code.
+Apart from the model, pod health also reports, among other things, the pod's lifecycle state, whether it still
 answers while it is processed, the failed, skipped, unsupported and partly covered documents, the
 reasons a format is unsupported, stale reasons, documents that can resume and an interrupted run that
 can be recovered. New pods, including connector
@@ -519,9 +557,10 @@ vectors keep answering. When every chosen pod is complete, one transaction moves
 new model and makes it active: a question sees either the old model everywhere or the new one
 everywhere. Pods left as they are keep their old index. After cutover, the guard refuses those
 Pods until they are processed again with the active model. The action in Chat opens the Knowledge
-Pods hub, where the person confirms the repair. A pod that changes
-during its re-embed is re-embedded again (up to three rounds, then it fails with
-`changed-during-migration`); a pod deleted meanwhile leaves the change without ending it; a pod
+Pods hub, where the person confirms the repair. A Pod whose indexed text changes during or
+after embedding rejoins the same run for up to three rounds. A provider refusal keeps its own
+reason and requires another start by the person. A Pod that keeps changing at the limit fails with
+`changed-during-migration`. A pod deleted meanwhile leaves the change without ending it; a pod
 created meanwhile joins it. Stopping the change drops the shadow work, and so does **Discard this
 change** for a run that ended. A failed or interrupted run keeps it: a new start with the same model
 and connection keeps the finished passages and sends only the rest, while another model or
@@ -538,7 +577,28 @@ pods wait for a new start. A pod whose settings do not allow sending its content
 model is never re-indexed by the change: the dialog does not offer to process it, and a run that
 meets one fails it with that reason, exactly as ordinary indexing refuses it.
 
+Opening the store repairs an unreadable active model record from the saved activation or from
+its surviving model identity. A store with pods and no verified model identity keeps the index
+unavailable until the active record can be restored. An unreadable record of an open change
+discards that change and its unused shadow index. The active index stays available and the hub
+offers the change again. These outcomes use `knowledge.store.search-model-record-repair`.
+
 #### Processing one pod
+
+A full rebuild reads every file again from its beginning, an unchanged one included, and cuts and
+embeds it anew. A full re-embed renews the vectors from the stored text and reads only files that
+changed. `indexing.job.started` tells the two apart (`rereadUnchanged`).
+
+A run that also moves the pod onto another search model has embedded every stored text before it reads
+the files. A passage that then comes out at the same place with the same text keeps that vector and is
+not sent a second time, whatever the size of the document. A passage is sent again when its text or
+its place in the document changed, also when it is cut differently or contextual retrieval gives it
+another context. So is every passage of a document in which the new model refused a text, and all
+passages when the model answers from another vector space than during the move.
+`indexing.document.embedded` counts the vectors that were kept (`reusedVectorCount`).
+When a large document is processed again on the same verified search model, a passage whose
+indexed text and position still match can keep its previous vector. A full rebuild on the same
+model generates fresh vectors.
 
 Process now, a refresh of changed files, a full re-embed and a full rebuild
 move a pod that is still on another model onto the active one. The replacement index is built beside
@@ -551,27 +611,51 @@ its document is left out, and the run records that document as failed. A rejecte
 an unreadable answer, more than five refused documents in a row or a refusal of most documents ends the run, and
 the pod keeps the index it has. The
 one exception is a pod whose stored text cannot be read any more: its old index is dropped and the run
-extracts the documents again. A change of the central model never cuts over a pod that a processing run
-is writing: it waits for that run, and the status names the waiting pod. A sync of a connected source
-and the refresh of a manual keep the model the pod is on; the change in the hub moves those pods.
+extracts the documents again. A connector sync that fetched none of them has nothing to extract: the
+pod is then `stale`, not `ready`, and needs processing until a sync has read its items again. The same holds for
+a pod whose only documents with text could not be indexed: a succeeded run does not make it `ready`. A pod whose only source is a
+Jira or Confluence connection has no folder a run could read: the interface offers it Start sync in
+place of Process now, Try again and Continue. A direct full rebuild or full re-embed of a
+connector-only Pod answers HTTP 409 with guidance to use Sync and preserves the existing index. A
+running Sync can be paused from the hub or the Pod page after a window reload or a switch to an
+already open window. Both views get the active job for the current Pod connection from the server
+and confirm the same job before showing Pause. A change of
+the central model never cuts over a pod that a processing run
+is writing: it waits for that run, and the status names the waiting pod. A Jira or Confluence sync
+moves an older pod to the current search model when it commits a replacement index. It can reuse
+the stored text of unchanged items to build the new vectors. Refreshing an HTML manual keeps the
+pod's pinned search model. Changing the search model in the Knowledge Pods hub can move a manual pod.
+
+An approved source can be moved to another root while its published index remains available.
+Processing the source reads from the new root and publishes each completed replacement.
+Removing a source clears its stored progress, including a run left behind by a stopped process.
+A live writer still has to finish or be paused before the person can remove its documents.
+For a Jira or Confluence Pod, **Remove documents** clears the indexed items and keeps the
+approved scope. Start sync can then refill the Pod.
 
 #### One run per pod
 
-Every run holds its pod from start to end. A second run on the same pod waits
-until the first has ended; `indexing.job.received` is written before the wait.
+A pod is processed by one run at a time. While a run that was started with Process now, Refresh, a
+rebuild, Continue or the repair after an update holds the pod, another one of these is refused, also
+before the first run has a job row. The routes answer 409, and `indexing.start.refused` names the
+reason. Pausing a run that has its job row interrupts exactly that run.
+
+A sync of a connected source and the refresh of a manual are not refused this way. They and the runs
+above hold the pod in turn: the later one waits until the earlier one has ended;
+`indexing.job.received` is written before the wait.
 
 #### Answers while a pod is processed
 
-A pod that is processed again keeps answering, in Chat, in the
-project search and in the tools. A document that is read again keeps its previous version in service
-until every passage of the new version has its vector; then one transaction puts the new version in
-its place. The run itself reports whether every document has a complete index, and the pod's summary
-and its page carry `answersWhileIndexing` while that holds. The pod waits, as on its first run, when
+A pod with a complete compatible index keeps answering in Chat, in project search and in the tools
+while its documents are processed again. Each document's previous version stays searchable until
+the replacement's text, passages and vectors can be published together in one transaction.
+The summary and the pod page carry `answersWhileIndexing` while that index is available.
 
-- a large document that is processed in page windows has published new text and is embedding its
-  passages,
-- the old index had to be dropped, or
-- the run was interrupted: nothing vouches for the index until the run that continues it has ended.
+After an interrupted run, the pod answers from the previous complete index when it is still usable.
+It becomes `ready` if that index is available and the interrupted run cannot continue. If a source
+check was interrupted and the result could not be verified, the pod waits for that source to be
+checked again before it answers. A pod also waits for processing if its first index is incomplete
+or its previous index was dropped.
 
 A pod on another model stays refused by the index guard until its replacement index is in service.
 
@@ -581,12 +665,11 @@ Such a document fails alone. The run records it, continues with the next documen
 and settles; only a failure of the whole source ends the run. The same internal error in five documents
 in a row ends the run as well. A changed document that recognition refuses before reading any text
 keeps its previous text and vectors. A large PDF keeps its previous reading while the new pages are
-read in a staging store. Apart from a protected file (below), a cancelled
-or failed read does not publish those pages; a read that stops at
-a resource bound can publish the pages it read, with partial coverage. The staging store is not
-durable: after a pause or a crash such a replacement starts again at the first page. A large PDF whose
-reading ends the process repeatedly is given up after the retry limit, for a new document and for a
-replacement alike. Keiko does not read it again until the file or Keiko's reader changes.
+read in a staging store. A failed or stopped read does not publish those pages.
+The read counts a process exit against the same bytes and reader. A new page or passage gives back
+those retries when the next run really resumes beyond it. Staged pages and passages disappear
+when the process exits, so they cannot return retries. Pause, Cancel and closing Keiko preserve the
+prior count. A read that finishes, changed bytes or a newer reader start a fresh count.
 
 A partial read of different bytes may replace an earlier partial reading. A temporary engine problem
 keeps an earlier complete reading until the changed file can be read. For identical bytes, a retry
@@ -600,9 +683,14 @@ Tesseract recognizes raster images. Keiko does not rasterize PDF pages for Tesse
 layer can still be extracted, and a refused replacement keeps the previous reading.
 A file that is protected now or in an old Office format, that the workspace policy withholds, or that leads out of the
 source loses its previous reading. A file the system does not let Keiko open keeps its
-text, because a lock or a missing network drive looks the same. A file that was deleted leaves the pod
-with the next run that sees the whole source, whether or not other documents fail in it. The Activity
-Log names the store's own result for an internal error (`SQLITE_<result>`).
+text, because a lock or a missing network drive looks the same. A file that disappears during
+enumeration waits for a complete later scan before it is considered deleted. In a repository pod,
+the indexing walk can preserve a file that the earlier fingerprint scan missed.
+A confirmed deletion still leaves the pod when another document in the source fails to index. A transient
+manual-page or connector-item failure keeps the last indexed reading. A confirmed withdrawal
+removes the affected reading. A progressive page write that fails leaves the last committed
+checkpoint available for Continue. The Activity Log gives the store's own result
+(`SQLITE_<result>`) when it supplies one.
 
 Changing only the reranker needs no re-index and applies to every pod at once.
 
@@ -630,8 +718,16 @@ group and is not retried per document; a cancellation of the shared call is batc
 settles nothing (each document gets its pre-run state back). A cancellation during the retries alone
 keeps the documents already stored; only the documents not yet settled get their pre-run state back.
 If the shared call fails only transiently, each document it left incomplete fails, but the failed
-call advances the outage breaker once, not once per document (the later documents carry
-`outageAlreadyCounted`); all of them are settled and reported before the breaker ends the run.
+call advances the outage breaker once, not once per document; all of them are settled and reported
+before the breaker ends the run. One rule (`gateway-evidence.ts`) says what the breaker counts, for
+shared calls, documents embedded alone and large page-windowed documents. A call answered in full,
+or refused with a deterministic error, ends the streak. A call that fails only transiently counts as
+unanswered if it returned vectors for half of its chunks or fewer; if it returned more, it neither
+ends nor lengthens the streak, so a gateway that answers most of the work is not given up on. A
+shared call is judged by the chunks of all its documents together, so a short document that got
+nothing from a mostly answered call changes nothing. A shared call that still answered one document
+in full ends the streak first.
+`consecutiveTransientEmbedFailures` on `indexing.document.failed` shows the count.
 Cancellation and every early end give waiting documents their pre-run state back.
 `indexing.document.embedding-started` records `flushDocumentCount`, `flushChunkCount` and
 `isolationRetry` for a shared flush.
@@ -688,8 +784,12 @@ packs, retrieval diagnostics, and redacted evidence manifests.
 
 Select the GitHub Pod in the Chat’s connector menu. Ask for issue or PR details, search its
 repositories for issues, pull requests or code, or inspect branches, commit history and comparisons.
-A named repository must belong to this Pod. A search without a repository can continue across
+GitHub is read through tools: while a GitHub Pod is selected, a model without current verified tool
+calling is refused with the reason, whatever else the Chat is connected to. Choose another model,
+check this one in Settings > Models, or switch the GitHub Pod off. A named repository must belong to this Pod. A search without a repository can continue across
 the set; each result page identifies the repository it came from.
+If the selected GitHub Pod could not be prepared for the turn, Keiko marks that source as unread at
+the start of the answer. The other connected sources can still be used.
 
 In **Ask for approval** and **Supervised workspace**, Chat shows the repository and proposed
 arguments before changing an issue, pull request, branch or review thread. In **Full access**, Chat

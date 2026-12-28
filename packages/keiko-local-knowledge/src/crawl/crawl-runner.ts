@@ -40,6 +40,9 @@ interface CrawlState {
   readonly seen: Set<string>;
   readonly pages: CrawledManualPage[];
   readonly denied: Map<ManualCrawlDenyReason, number>;
+  readonly withdrawnPages: string[];
+  readonly confirmedWithdrawals: string[];
+  removalCoverageIncomplete: boolean;
   discovered: number;
   fetched: number;
   bytesFetched: number;
@@ -159,6 +162,13 @@ async function processItem(
   state.fetched += 1;
   const classified = classifyFetch(item, result);
   if ("denied" in classified) {
+    if (!result.ok && result.sourceRefusal !== undefined)
+      state.confirmedWithdrawals.push(item.relativePath);
+    if (incompletePageRead(result, classified.denied)) {
+      state.removalCoverageIncomplete = true;
+    } else {
+      state.withdrawnPages.push(item.relativePath);
+    }
     tallyDeny(state, deps, classified.denied);
     return;
   }
@@ -170,6 +180,11 @@ async function processItem(
     depth: classified.accepted.depth,
   });
   enqueueLinks(state, deps, classified.accepted, source);
+}
+
+function incompletePageRead(result: ManualFetchResult, reason: ManualCrawlDenyReason): boolean {
+  if (reason === "oversized-page" || reason === "empty-page") return true;
+  return !result.ok && reason === "fetch-failed" && result.sourceRefusal === undefined;
 }
 
 // The governed bound that has been hit, or null while the loop may keep accepting new pages.
@@ -203,6 +218,9 @@ export async function crawlManual(
     seen: new Set(),
     pages: [],
     denied: new Map(),
+    withdrawnPages: [],
+    confirmedWithdrawals: [],
+    removalCoverageIncomplete: false,
     discovered: 0,
     fetched: 0,
     bytesFetched: 0,
@@ -243,6 +261,12 @@ function finalizeCrawl(
     status,
     pages: state.pages,
     denied,
+    ...(state.removalCoverageIncomplete
+      ? { removalCoverageIncomplete: true, withdrawnPages: state.withdrawnPages }
+      : {}),
+    ...(state.confirmedWithdrawals.length === 0
+      ? {}
+      : { confirmedWithdrawals: state.confirmedWithdrawals }),
     stats: {
       discovered: state.discovered,
       fetched: state.fetched,

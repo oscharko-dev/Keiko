@@ -19,6 +19,15 @@ export function lastRequestKey(feed: AvailableCodingSafeActivityFeed | null): st
     : `${feed.runId}:${String(request.startedAt)}`;
 }
 
+/** Whether the feed still holds every turn, message and call of the run. */
+export function holdsWholeRun(feed: AvailableCodingSafeActivityFeed): boolean {
+  return (
+    !feed.truncated &&
+    feed.droppedEventCount === 0 &&
+    feed.turns.every(({ truncated }) => truncated !== true)
+  );
+}
+
 /**
  * Keiko continues an accepted request in turns of its own (a missing check, a missing delivery).
  * They belong to the request, as they do for its undo: what failed before a continuation has still
@@ -32,10 +41,9 @@ export function lastRequest(feed: AvailableCodingSafeActivityFeed): LastRequest 
   const first = Math.max(asked, 0);
   const request = feed.turns[first]?.messages.find(({ role }) => role === "user");
   if (request === undefined) return undefined;
-  const complete = !feed.truncated && feed.turns.every(({ truncated }) => truncated !== true);
   return {
     tools: feed.turns.slice(first).flatMap(({ tools }) => tools),
     startedAt: Date.parse(request.occurredAt),
-    opensRun: asked === 0 && complete,
+    opensRun: asked === 0 && holdsWholeRun(feed),
   };
 }

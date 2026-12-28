@@ -62,7 +62,7 @@ function fixture(root, version, path = "packages/keiko-editor/src/range.ts") {
   git("commit", "-m", "base");
   const base = git("rev-parse", "HEAD");
   git("switch", "-c", "topic");
-  write(root, path, "export const offset = 2;");
+  for (const file of [path].flat()) write(root, file, "export const offset = 2;");
   write(root, "package.json", rootManifest(version));
   git("add", ".");
   git("commit", "-m", "candidate patch");
@@ -182,6 +182,52 @@ describe("the GitHub CI selector entry point", () => {
           packages: ["keiko-cli", "keiko-editor", "keiko-tools", "keiko-ui"],
         },
       );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+const records = [
+  "docs/qa/perf-evidence.md",
+  "docs/release/2952-coding-runtime-calibration.json",
+  "docs/release/2952-coding-runtime-perf-evidence.json",
+  "docs/release/3415-tool-catalog-calibration.json",
+  "docs/release/3415-tool-catalog-perf-evidence.json",
+  "scripts/coding-runtime-performance-budget.json",
+  "scripts/tool-catalog-performance-budget.json",
+];
+// 2480bb598ae55dd0923eba1d3e4a5531aa443495 → 967be1bd48c6a330b1bde91956c36aee78cca438
+describe("measurement records on dev", () => {
+  it.each([
+    [records, true],
+    [[records[0]], true],
+    [[...records, "packages/keiko-editor/src/range.ts"], false],
+    [["scripts/unknown.mjs"], false],
+    [["docs/release/other.json"], false],
+  ])("classifies %j", async (paths, expected) => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-records-"));
+    try {
+      const commits = fixture(root, "1.0.0", paths);
+      const marker = "measurements-only=true";
+      expect((await evaluate(root, commits, {})).includes(marker)).toBe(expected);
+      for (const overrides of [
+        { GITHUB_BASE_REF: "main" },
+        { KEIKO_CI_FULL_TESTS: "true" },
+        { GITHUB_HEAD_REF: "release/foo" },
+        { KEIKO_CHANGE_HEAD_SHA: "0".repeat(40) },
+      ])
+        expect(await evaluate(root, commits, overrides)).not.toContain(marker);
+      const push = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/dev" };
+      expect(await evaluate(root, commits, push)).not.toContain(marker);
+      execFileSync(resolveHostExecutable("git"), ["checkout", "--detach", commits.candidate], {
+        cwd: root,
+        stdio: "pipe",
+      });
+      expect((await evaluate(root, commits, push)).includes(marker)).toBe(expected);
+      expect(
+        await evaluate(root, commits, { ...push, GITHUB_REF: "refs/heads/main" }),
+      ).not.toContain(marker);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

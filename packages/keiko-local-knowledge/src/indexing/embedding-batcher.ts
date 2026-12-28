@@ -48,9 +48,11 @@ import {
 } from "./types.js";
 import { chunkDedupeKey } from "../chunking/chunker.js";
 import { knowledgeErrorKind, startKnowledgeLogTimer } from "../knowledge-log.js";
+import { withFailureCause } from "../failure-cause.js";
 import { rootErrorKind } from "../root-error-kind.js";
 import { conservativeTokenEstimatorTokenizer } from "../chunking/token-estimator.js";
 import { emitEmbeddingActivity, type EmbeddingActivity } from "./embedding-activity-log.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 // ─── Activity log ────────────────────────────────────────────────────────────
 // Every line this module writes is content-free: counts, byte-free sizes, durations, HTTP
@@ -416,10 +418,13 @@ function tokenBudgetErrorOutcomes(
   cause: unknown,
 ): readonly ChunkOutcome[] {
   const message = cause instanceof Error ? cause.message : "unknown tokenizer error";
-  const error: IndexingJobError = {
-    code: "CHUNKING_FAILED",
-    message: `tokenizer failed during embedding batch budgeting: ${message}`,
-  };
+  const error = withFailureCause<IndexingJobError>(
+    {
+      code: "CHUNKING_FAILED",
+      message: `tokenizer failed during embedding batch budgeting: ${message}`,
+    },
+    cause,
+  );
   return requests.map((request) => ({ ok: false, chunk: request.representative, error }));
 }
 
@@ -841,6 +846,7 @@ async function embedViaArrayBatches(
     logEmbedding(options, {
       op: "embedding.batch.budgeting-failed",
       failureKind: knowledgeErrorKind(cause),
+      cause,
       uniqueChunkCount: uniqueRequests.length,
     });
     return tokenBudgetErrorOutcomes(uniqueRequests, cause);
@@ -950,7 +956,7 @@ function persistOutcomes(
     if (table === "vectors") invalidateVectorIndexStateForCapsules(db, touchedCapsules);
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw new IndexingError("PERSISTENCE_FAILED", "vector persistence failed mid-batch", { cause });
   }
   return persisted;
@@ -963,6 +969,8 @@ interface BatchClosingCounts {
   readonly errorCount: number;
   readonly durationMs: number;
   readonly errorKind?: string | undefined;
+  /** What was thrown when the vectors could not be stored. */
+  readonly cause?: unknown;
 }
 
 // One shape for every way a batch can end, so an operator can grep a single op prefix and see
@@ -989,7 +997,7 @@ function logBatchClosed(
   }
   const failureKind = counts.errorKind ?? "unknown";
   if (op === "embedding.batch.persist-failed") {
-    logEmbedding(options, { op, failureKind, ...closing });
+    logEmbedding(options, { op, failureKind, cause: counts.cause, ...closing });
     return;
   }
   if (op === "embedding.batch.rejected") {
@@ -1021,6 +1029,7 @@ function persistOutcomesLogged(
       errorCount: outcomes.filter((outcome) => !outcome.ok).length,
       durationMs: elapsed(),
       errorKind: rootErrorKind(cause),
+      cause,
     });
     throw cause;
   }

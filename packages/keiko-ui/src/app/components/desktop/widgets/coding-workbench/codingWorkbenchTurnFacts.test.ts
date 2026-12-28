@@ -207,6 +207,36 @@ describe("the facts of the newest request", () => {
     ]);
   });
 
+  it.each(["waiting-for-trust", "runner-unavailable", "runner-refused"] as const)(
+    "keeps a previous unrun report separate from a later %s result",
+    (refusal) => {
+      const turn = feed.turns.at(-1);
+      if (turn === undefined) throw new Error("Missing test turn.");
+      const current: AvailableCodingSafeActivityFeed = {
+        ...feed,
+        turns: [
+          {
+            ...turn,
+            tools: [
+              {
+                callId: "refused",
+                tool: "keiko_verification",
+                state: "failed",
+                occurredAt: endedAt,
+                presentation: { verificationOutcome: refusal },
+              },
+            ],
+          },
+        ],
+      };
+      const { checks } = factsOf(baseSnapshot, [verification(latestAt, 2, false)], current);
+      expect(checks).toMatchObject([
+        { key: "check-2", verifierId: "typecheck", unchecked: 1, failed: 0 },
+        { key: "tool-refused", reason: refusal, unchecked: 1 },
+      ]);
+    },
+  );
+
   // Review of #4923: every attempt was listed, so a check that failed and then passed still showed
   // the failure at the end of the turn.
   it("shows where each check ended, not its earlier attempts", () => {
@@ -392,6 +422,151 @@ describe("the facts of the newest request", () => {
     ]);
     const { checks } = factsOf(baseSnapshot, [verification(endedAt, 2, false)], recalled);
     expect(checks.filter(({ verifierId }) => verifierId === "typecheck")).toHaveLength(1);
+  });
+
+  // FU-1223-03.2: the row said a check passed and not that the run had changed what it checks with.
+  describe("a check whose script changed during the run", () => {
+    const changed = {
+      verifierId: "typecheck",
+      status: "passed",
+      passedCount: 1,
+      failedCount: 0,
+      skippedCount: 0,
+      durationMs: 200,
+      scriptChanged: true,
+    } as const;
+    const recalled = (
+      verificationOutcome: CodingSafeActivityVerificationOutcome,
+    ): AvailableCodingSafeActivityFeed => {
+      const turn = feed.turns.at(-1);
+      if (turn === undefined) throw new Error("Missing test turn.");
+      const tool = {
+        callId: "first",
+        tool: "keiko_verification",
+        state: "succeeded",
+        occurredAt: latestAt,
+        presentation: {
+          input: { text: '{\n  "verifierId": "typecheck"\n}', truncated: false },
+          verificationOutcome,
+        },
+      } as const;
+      return { ...feed, turns: [{ ...turn, tools: [tool] }] };
+    };
+
+    it("says so from its report", () => {
+      const report = verification(latestAt, 2, true);
+      const events = [{ ...report, verificationSummary: changed } as typeof report];
+      expect(factsOf(baseSnapshot, events, feed).checks[0]?.scriptChanged).toBe(true);
+      expect(factsOf(baseSnapshot, [report], feed).checks[0]).not.toHaveProperty("scriptChanged");
+    });
+
+    it("still says so after a reload, when only the settled run holds the report", () => {
+      const settled = { ...baseSnapshot, state: "succeeded", latestChecks: [changed] } as const;
+      const { checks } = factsOf(settled, [], recalled("passed"));
+      expect(checks).toMatchObject([{ passed: 1, scriptChanged: true }]);
+      const others = { ...settled, latestChecks: [{ ...changed, verifierId: "lint" }] } as const;
+      expect(factsOf(others, [], recalled("passed")).checks[0]).not.toHaveProperty("scriptChanged");
+      expect(factsOf(settled, [], recalled("not-run")).checks[0]).not.toHaveProperty(
+        "scriptChanged",
+      );
+    });
+
+    // Review of FU-1223-03.2: the settled run holds one result per verifier, so the row of the package
+    // whose script had not changed said that it did.
+    describe("when the settled run may hold the result of another call", () => {
+      const settled = { ...baseSnapshot, state: "succeeded", latestChecks: [changed] } as const;
+      const call = (
+        callId: string,
+        input: Readonly<Record<string, unknown>> | undefined,
+        verificationOutcome: CodingSafeActivityVerificationOutcome = "passed",
+      ): CodingSafeActivityTool => ({
+        callId,
+        tool: "keiko_verification",
+        state: "succeeded",
+        occurredAt: callId === "first" ? latestAt : endedAt,
+        presentation: {
+          ...(input === undefined
+            ? {}
+            : { input: { text: JSON.stringify(input, null, 2), truncated: false } }),
+          verificationOutcome,
+        },
+      });
+      const inA = { verifierId: "typecheck", packageDir: "packages/a" };
+      const inB = { verifierId: "typecheck", packageDir: "packages/b" };
+      const last = feed.turns.at(-1);
+      if (last === undefined) throw new Error("Missing test turn.");
+      const holding = (
+        tools: readonly CodingSafeActivityTool[],
+        earlier: readonly CodingSafeActivityTool[] = [],
+      ): AvailableCodingSafeActivityFeed => ({
+        ...feed,
+        turns: [
+          { turnId: "first", messages: [], tools: earlier, truncated: false },
+          { ...last, tools },
+        ],
+      });
+      const notes = (activity: AvailableCodingSafeActivityFeed): readonly unknown[] =>
+        factsOf(settled, [], activity).checks.map(({ scriptChanged }) => scriptChanged);
+
+      it("does not borrow a settled report when the feed dropped calls", () => {
+        expect(notes({ ...holding([call("first", inA)]), droppedEventCount: 1 })).toEqual([
+          undefined,
+        ]);
+      });
+
+      it("does not attribute a possible native shell check to a governed call", () => {
+        const shell: CodingSafeActivityTool = {
+          callId: "native",
+          tool: "shell",
+          state: "succeeded",
+          occurredAt: endedAt,
+          presentation: { command: { text: "npm run typecheck", truncated: false } },
+        };
+        expect(notes(holding([call("first", inA), shell]))).toEqual([undefined]);
+      });
+
+      it("says nothing when the verifier ran in two packages", () => {
+        expect(notes(holding([call("first", inA), call("second", inB)]))).toEqual([undefined]);
+        const files = { ...changed, verifierId: "targeted-test" } as const;
+        const tests = ["a", "b"].map((name) =>
+          call(name, { verifierId: "targeted-test", paths: [`packages/${name}/x.test.ts`] }),
+        );
+        const { checks } = factsOf({ ...settled, latestChecks: [files] }, [], holding(tests));
+        expect(checks.map(({ scriptChanged }) => scriptChanged)).toEqual([undefined, undefined]);
+      });
+
+      it("says nothing when an earlier request of the run checked another package", () => {
+        expect(notes(holding([call("second", inB)], [call("first", inA)]))).toEqual([undefined]);
+      });
+
+      it("says nothing when another call does not show what it checked, or calls are missing", () => {
+        expect(notes(holding([call("second", inA)], [call("first", undefined)]))).toEqual([
+          undefined,
+        ]);
+        // Arguments cut off at the same place may name another package behind it.
+        const input = { text: '{\n  "verifierId": "typecheck",\n  "pa', truncated: true };
+        const cut = ["first", "second"].map((callId) => ({
+          ...call(callId, undefined),
+          presentation: { input, verificationOutcome: "passed" as const },
+        }));
+        expect(notes(holding(cut))).toEqual([undefined]);
+        expect(notes(holding(cut.slice(1)))).toEqual([true]);
+        const whole = holding([call("second", inA)]);
+        expect(notes({ ...whole, truncated: true })).toEqual([undefined]);
+        const turns = whole.turns.map((turn) => ({ ...turn, truncated: true }));
+        expect(notes({ ...whole, turns })).toEqual([undefined]);
+      });
+
+      it("still says so after a rerun of the same check, another verifier or a refused call", () => {
+        expect(notes(holding([call("first", inA, "failed-check"), call("second", inA)]))).toEqual([
+          true,
+        ]);
+        const lint = call("first", { verifierId: "lint" });
+        expect(notes(holding([lint, call("second", inA)]))).toEqual([undefined, true]);
+        const refused = call("first", inB, "waiting-for-trust");
+        expect(notes(holding([refused, call("second", inA)]))).toEqual([true]);
+      });
+    });
   });
 
   // Review of #4923: a check that timed out or was refused names no outcome. It was skipped, so the

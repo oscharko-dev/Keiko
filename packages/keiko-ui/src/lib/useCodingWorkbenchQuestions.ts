@@ -16,6 +16,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { ApiError } from "./api";
+import { reportClientDiagnostic } from "./client-diagnostics";
+import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import {
   codingAppSessionPairingSettled,
   useCodingAppSessionRedemptions,
@@ -378,7 +380,12 @@ async function runQuestionListing(input: ActiveListingInput): Promise<void> {
       await waitForQuestionVisibility(retryDelay, controller.signal);
     }
   } catch (error) {
-    if (!controller.signal.aborted) setState((current) => failureState(error, current));
+    if (controller.signal.aborted) return;
+    // The surface may say this calmly, so the failure itself stays diagnosable.
+    reportClientDiagnostic(`[keiko] questions channel read failed: ${clientErrorSummary(error)}`, {
+      correlationId: correlationIdOf(error),
+    });
+    setState((current) => failureState(error, current));
   }
 }
 

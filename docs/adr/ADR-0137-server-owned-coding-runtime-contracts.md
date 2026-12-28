@@ -171,6 +171,12 @@ unexpected error reading the private copy or updating the entries fails prompt a
 the new prompt's instructions cannot be established. OpenCode carries the verified changes into the
 next model step, including when a subagent receives a prompt. This is the path for both an edit by
 the person and a file created by the guided `init` command, even when file watching is disabled.
+On macOS Keiko disables OpenCode's own file watcher at launch. In the approved 2.6.7 runtime,
+stopping the macOS event stream can hold the process past the five-second shutdown deadline
+after stdin closes. The session hook still refreshes the verified copy before the next turn.
+The native qualification covers instructions and `init` with watching explicitly on and off.
+Keiko still requires process-tree exit before it reuses runtime state.
+
 The initial turn carries the text once in the native instructions. The mapped profiles keep the
 first-message block. The copy carries the whole
 credential-masked file, as a standalone run loads its AGENTS.md (2026-10-29): the 64 KiB/3,200-line cut
@@ -462,7 +468,22 @@ generic "verification is not complete" request at the end of a run. Three facts 
   run's own directory. That stays so after the script was rewritten: the edit already made every
   earlier result stale, and an identity that followed the script's content would leave a failure
   behind that no later pass could answer. Such a result is logged as
-  `coding-runtime.verification` with `state: "shared-target"`. Only a current result replaces a measured failure. Keiko keeps
+  `coding-runtime.verification` with `state: "shared-target"`. The check summary carries
+  `scriptChanged: true` when a relevant package script definition on disk at settlement differs
+  from the run's initial snapshot. The observation can cover the named script, its pre and post
+  scripts and scripts it calls, each in its resolved package folder. One reader
+  (`packageScriptCalls`) examines shell lines and script definitions. A runner receipt can identify
+  completed lifecycle phases. An implicit phase stays uncertain when its execution depends on
+  package manager settings the result does not establish. The observation describes
+  the two workspace snapshots and leaves execution-time contents and authorship unverified. It
+  changes no verdict and no verification debt. Where the package is not known (one chosen by name or with
+  `--workspaces`, a folder that does not exist, lies outside the workspace or has to be expanded by
+  the shell, a search that hit its bound), or where words may be a call or only an argument
+  (`npm test -- -t "npm run lint"`), it is never taken for the package around it: the summary claims nothing and
+  `coding-runtime.verification` records `state: "script-unknown"`; a change is `script-changed`. The
+  reading runs in the server's one thread and is bounded: a line or script above 8,192 characters, a
+  command whose programs would read its words too often, and what goes beyond 65,536 characters and
+  compared names in one comparison are not known either, unless another script proves a change. Only a current result replaces a measured failure. Keiko keeps
   that identity as a private digest through settlement, including for checks credited to the
   same command. A later edit invalidates earlier evidence, including a check still executing at the time. At settlement
   Keiko reports at most one current measured summary per verifier. A pass for a different target
@@ -1155,7 +1176,9 @@ a failed continuation preserves the existing task and messages. Dedicated relati
 conversation, task workspace, operator and run. Generic chat routes exclude these records; dedicated
 History routes authenticate the paired app session and scope access to the operator. Tool arguments,
 results, hidden context, reasoning and authority credentials are not captured. Reads page across saved messages. Model context reads the same
-pages until its existing size bound and reports truncation explicitly. The existing body-free History
+pages until its existing size bound and reports truncation explicitly. The message that crosses the
+bound keeps its end, marked `startOmitted` and measured in UTF-8 bytes, so one long message never
+leaves the context empty. The existing body-free History
 operation records capture source, counts and persistence failures; it never contains conversation text.
 After a reload the Workbench rebuilds a settled run's timeline from this History (#3876 review): it
 carries the newest messages that the safe-activity contract's bounds admit — per message, per turn,
@@ -2567,6 +2590,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   the readiness read says `references`, searching the active task workspace when it belongs to the
   selected repository and otherwise the selected repository's root; a path the run's workspace does
   not hold is refused at the dispatch like any other.
+- **A registered linked checkout resolves to its canonical execution root.** The project catalog
+  verifies that the registered path still owns the same manifest root and directory identity. The
+  Workbench keeps the registered path for selection and uses the verified root for its branch,
+  work location, task checkout and runtime binding. Older window choices naming the registered
+  path are read through that association. A saved link whose target is unavailable or changed
+  requires another repository selection. The draft stays with its Workbench window.
 - **The messages still waiting for the running turn are listed, can be cancelled, and a queued one can
   be sent now (S07).** The runtime keeps every accepted input in the session's inbox until it hands it
   to the model, and the protocol surface admits its three operations (`GET
@@ -3465,9 +3494,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
 - **A live native run's newest turn can be undone and restored by the human (B3, S04).** The
   Changes panel offers _Undo last request_ and _Restore changes_, each behind a confirmation, through
   `POST /api/coding-workbench/runtime/runs/:runId/revert` (`action` `undo` or `restore`; `GET` on
-  the same route reads counts only; on Windows, whose runs record no snapshots, its answer states
-  `unavailable: "windows"`, and the Workbench says after a turn that Git reports as changed that
-  there is no Undo). The coordinator admits it like a follow-up (app session,
+  the same route reads the revert state). A native run confined in Keiko's Windows sandbox
+  reports `unavailable: "windows"` after a settled turn whose own edits left files changed.
+  The legacy mapped Windows profile reports that reason for the whole system and the window
+  shows it after Git reports changed files. For an offered Undo, the coordinator admits it
+  like a follow-up (app session,
   observed revision, one-use request id, a running or paused run) and the dispatcher revalidates
   the live authority as an operator admission, which a paused run passes; the click is the approval
   in every mode, and only the runtime's own snapshots write files, inside the task workspace. An
@@ -3494,10 +3525,17 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   folder: another turn, a check another turn asked for, or a save through Keiko. So a turn still in flight
   cannot prove such a file and its undo is refused (`workspace-changed`) without stopping it. After
   the interrupt of a turn in flight the files are proven once more. A restore
-  (`session.revert.clear`) needs every restored file to match the image the undo left. A human
-  change made while a turn ran, to a file no edit of that turn wrote, is the one change Keiko cannot
-  tell apart from the turn's own once the turn settled; the runtime's snapshot counts it as the
-  turn's. Evidence is `coding-runtime.revert.applied`, `.refused` and `.dispatch-failed`: counts
+  (`session.revert.clear`) needs every restored file to match the image the undo left. A change
+  a program outside Keiko made while a turn ran cannot be told apart from what a command of that turn
+  wrote; the runtime's snapshot counts it as the turn's, and the undo takes it back. The revert state
+  therefore names such files (`unattributed`: a whole count and up to 100 paths), and the question
+  before the undo lists them and promises no Restore (FU-1224-09.12). They are the files no settled
+  edit of the turn wrote, and those that had changed since the turn started before its first edit, or
+  since its last edit before the next one, read when that edit was admitted. A file changed before
+  the first edit has no known start, so the undo of it settles, and a later restore is refused unless
+  the file did not exist when the turn started. What a program saves in the moment before Keiko has read
+  an edit's result counts as that edit's.
+  Evidence is `coding-runtime.revert.applied`, `.refused` and `.dispatch-failed`: counts
   and closed words, never a path, patch or message. A revert-state read that
   a stop overtook (the run disposed under it, #4119, or its session interrupted before the disposal,
   #3907: `abortTask` advances the run's `interruptSeq` around the interrupt) ends like a read of a gone

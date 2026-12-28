@@ -2170,6 +2170,36 @@ describe("GroundedAnswer", () => {
     expect(container.querySelectorAll(".grounded-citation")).toHaveLength(0);
   });
 
+  it("announces the passage limit politely on a refusal", () => {
+    const shortened = {
+      ...localKnowledgeAnswer([]),
+      content: "I found no evidence in the shortened passages.",
+      noEvidence: true,
+      noEvidenceReason: "passages-shortened",
+      uncertainty: [{ kind: "passages-shortened", claim: "…" }],
+    };
+    const { container } = render(<GroundedAnswer answer={shortened} busy={false} />);
+    expect(container.querySelector(".grounded-meta[role='status']")?.textContent).toContain(
+      "Some passages were shortened.",
+    );
+    expect(container.querySelector(".grounded-uncertainty[role='alert']")).toBeNull();
+    expect(container.textContent).not.toContain("No supporting evidence");
+    expect(container.textContent).not.toContain("passages-shortened");
+  });
+
+  it("shows a polite passage limit alongside a successfully cited answer", () => {
+    const shortened = {
+      ...localKnowledgeAnswer(),
+      content: "The product supports manual checks [1].",
+      uncertainty: [{ kind: "passages-shortened", claim: "…" }],
+    };
+    const { container } = render(<GroundedAnswer answer={shortened} busy={false} />);
+    expect(container.querySelector(".grounded-meta[role='status']")?.textContent).toContain(
+      "Some passages were shortened.",
+    );
+    expect(container.querySelector(".grounded-citation")).toHaveTextContent("alpha.md");
+  });
+
   it("RB-4 (GEN-AI-GROUNDING-007): flags unsupported (fabricated) citations at the summary level", () => {
     const a = answer({
       uncertainty: [

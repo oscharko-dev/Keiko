@@ -246,6 +246,19 @@ describe("GET /api/health", () => {
     await expect(fetchRaw("/api/config")).resolves.toMatchObject({ status: 503 });
     await expect(fetchRaw("/")).resolves.toMatchObject({ status: 503 });
 
+    // Chat keeps the text of a send refused with this code, because no handler has seen it.
+    for (const path of [
+      "/api/desktop/chat",
+      "/api/desktop/chat/stream",
+      "/api/chats/messages/grounded",
+    ]) {
+      const refused = await fetchRawWithInit(path, { method: "POST", body: "{}" });
+      expect(refused.status).toBe(503);
+      expect(JSON.parse(refused.text)).toMatchObject({
+        error: { code: "STARTUP_RECOVERY_PENDING" },
+      });
+    }
+
     ready = true;
     await expect(fetchRaw("/api/health")).resolves.toMatchObject({ status: 200 });
   });

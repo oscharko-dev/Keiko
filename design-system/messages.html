@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
     <style>
       .sev-name {
         display: inline-flex;
@@ -610,8 +611,8 @@
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  The Coding Workbench has no Undo on Windows. Shown where Undo would be, only after
-                  a turn that changed files, as one sentence: “Undo isn’t available on Windows.”
+                  After a turn in Keiko’s Windows sandbox settles with changed files, the Coding
+                  Workbench shows “Undo isn’t available on Windows.” where the action would be.
                   <span lang="de">„Unter Windows gibt es kein Rückgängig.“</span>
                 </td>
               </tr>
@@ -823,6 +824,34 @@
                 </div>
                 <div class="c-msg-act">
                   <button class="c-btn c-btn--sm c-btn--primary">Open Knowledge Pods</button>
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--info" id="connector-pod-rebuild">
+              <span class="c-msg-ico">
+                <span class="ico" data-licon="info" data-size="26"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Start sync</div>
+                <div class="c-msg-tx">
+                  Use Sync to update this Knowledge Pod from its connection.
+                </div>
+                <div class="c-msg-tx" lang="de">
+                  Verwende Sync, um diesen Knowledge Pod über seine Verbindung zu aktualisieren.
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn" id="chat-github-source-unavailable">
+              <span class="c-msg-ico"><span data-mark="github" data-size="24"></span></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Selected GitHub Pod unavailable in Chat</div>
+                <div class="c-msg-tx">
+                  Keiko could not read the selected GitHub Pod for this answer. Try again or check
+                  the connection in Knowledge Pods.
+                </div>
+                <div class="c-msg-tx" lang="de">
+                  Keiko hat den ausgewählten GitHub-Pod für diese Antwort nicht gelesen. Versuche es
+                  erneut oder prüfe die Verbindung unter Knowledge Pods.
                 </div>
               </div>
             </div>
@@ -1926,8 +1955,8 @@
                   <div class="c-msg-bd">
                     <div class="c-msg-tt" data-copy="warn.draft.tt">Choose which draft to keep</div>
                     <div class="c-msg-tx" data-copy="warn.draft.tx">
-                      Another window changed the saved draft. Keep this draft to replace it, or use
-                      the saved draft to replace this text.
+                      Two versions of this draft are available. Keep your edit or use the saved
+                      draft.
                     </div>
                     <div class="c-msg-act">
                       <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.keep">
@@ -2086,8 +2115,10 @@
             whole application, such as a browser that has to be connected again, stands in the free
             middle of the application header as one line in the header's height: it often arrives
             late, and nothing on the canvas may move under the pointer when it does. Where the
-            header has no room for the line, the banner keeps its level mark and its action; the
-            line stays for assistive technology and is the action's tooltip.
+            header has no room for the line, the banner keeps its level mark and its action, and
+            between them a <span class="cls">.c-banner-short</span> of a few words names the state:
+            a mark beside “Retry” says nothing. The line stays for assistive technology and the
+            whole message is the tooltip of the short line and the action.
           </p>
         </div>
         <div class="card demo-card">
@@ -2139,6 +2170,37 @@
                   "
                 ></div>
               </div>
+            </div>
+          </div>
+          <div
+            data-copy-language
+            lang="en"
+            style="container-type: inline-size; max-width: 300px; margin-top: 18px"
+          >
+            <div class="c-banner c-banner--danger c-banner--in-header">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="error" data-size="17"></span
+              ></span>
+              <span class="gw" role="alert" data-copy="banner.browser.error"
+                >The browser connection could not be verified. Retry without closing your unsaved
+                work.</span
+              >
+              <span
+                class="c-banner-short"
+                aria-hidden="true"
+                data-copy="banner.browser.short"
+                data-copy-title="banner.browser.error"
+                data-reference-tip="The browser connection could not be verified. Retry without closing your unsaved work."
+                >Connection not verified</span
+              >
+              <button
+                class="c-btn c-btn--sm"
+                data-copy="act.retry"
+                data-copy-title="banner.browser.error"
+                data-reference-tip="The browser connection could not be verified. Retry without closing your unsaved work."
+              >
+                Retry
+              </button>
             </div>
           </div>
           <p class="muted-cap" style="margin-top: 18px">
@@ -2457,6 +2519,9 @@
             "chat.typed": "Fasse die Release-Notizen zusammen",
             "banner.restart":
               "Keiko wurde neu gestartet. Verbinde erneut; deine Chats bleiben erhalten.",
+            "banner.browser.error":
+              "Die Browser-Verbindung konnte nicht bestätigt werden. Versuche es erneut, ohne ungespeicherte Arbeit zu schließen.",
+            "banner.browser.short": "Verbindung nicht bestätigt",
             "act.connect": "Browser verbinden",
             "warn.browser.tt": "Browser verbinden, um zu senden",
             "warn.browser.tx": "Dein Entwurf bleibt in diesem Fenster.",
@@ -2466,7 +2531,7 @@
             "act.resave": "Erneut speichern",
             "warn.draft.tt": "Wähle, welchen Entwurf du behältst",
             "warn.draft.tx":
-              "Ein anderes Fenster hat den gespeicherten Entwurf geändert. Behalte diesen Entwurf, um ihn zu ersetzen, oder ersetze diesen Text durch den gespeicherten Entwurf.",
+              "Es gibt zwei Versionen dieses Entwurfs. Behalte deine Änderungen oder verwende den gespeicherten Entwurf.",
             "act.keep": "Diesen Entwurf behalten",
             "act.useSaved": "Gespeicherten Entwurf verwenden",
             "info.sources.tt": "Verbundene Quellen werden aktualisiert",
@@ -2477,11 +2542,17 @@
         nodes.forEach(function (n) {
           n.dataset.en = n.textContent;
         });
-        var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
+        var mocks = Array.prototype.slice.call(
+          document.querySelectorAll(".mock, [data-copy-language]"),
+        );
         var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
         var labels = Array.prototype.slice.call(document.querySelectorAll("[data-copy-label]"));
         labels.forEach(function (n) {
           n.dataset.enLabel = n.getAttribute("aria-label");
+        });
+        var titles = Array.prototype.slice.call(document.querySelectorAll("[data-copy-title]"));
+        titles.forEach(function (n) {
+          n.dataset.enTitle = n.dataset.referenceTip;
         });
         function apply(lang) {
           var table = COPY[lang];
@@ -2493,6 +2564,9 @@
           });
           nodes.forEach(function (n) {
             n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
+          });
+          titles.forEach(function (n) {
+            n.dataset.referenceTip = (table && table[n.dataset.copyTitle]) || n.dataset.enTitle;
           });
           mocks.forEach(function (m) {
             m.setAttribute("lang", table ? lang : "en");
@@ -2512,6 +2586,7 @@
         apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
       })();
     </script>
+    <script src="reference-tooltip.js"></script>
     <script src="theme-control.js"></script>
   </body>
 </html>

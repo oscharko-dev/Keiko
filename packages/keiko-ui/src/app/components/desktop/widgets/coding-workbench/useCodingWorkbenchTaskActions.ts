@@ -8,6 +8,7 @@ import type {
 
 import type { CodingWorkbenchFollowUpInputs } from "@/lib/coding-workbench-runtime-mutations";
 import type {
+  CodingWorkbenchIssueStartIntent,
   CodingWorkbenchRunContextSelection,
   CodingWorkbenchStartOptions,
 } from "@/lib/coding-workbench-runtime-actions";
@@ -17,9 +18,12 @@ import type { CodingTaskForkSource } from "./useCodingTaskSession";
 import type { useCodingWorkbenchIssueIntake } from "./useCodingWorkbenchIssueIntake";
 import type { CodingWorkbenchRunWorkspaceBinding } from "./useCodingWorkbenchRunWorkspace";
 import type { PromptDeliveryNoticeController } from "./usePromptDeliveryNotice";
+import type { HoldDraftWhile } from "./useSentDraftHold";
 
 export interface TaskActionsInput {
   readonly actions: CodingWorkbenchRuntimeActions;
+  /** Keeps an older saved draft apart from the submitted text, the issue lookup included. */
+  readonly holdDraftWhile: HoldDraftWhile;
   readonly issueIntake: ReturnType<typeof useCodingWorkbenchIssueIntake>;
   readonly runWorkspace: CodingWorkbenchRunWorkspaceBinding;
   /**
@@ -113,20 +117,19 @@ function beginStart(
   if (expectedRoot === null) return;
   const submitted = draft.trim();
   const intakeText = inputs?.command === undefined ? submitted : "";
-  void issueIntake.submit(
-    intakeText,
-    async (issue): Promise<void> => {
-      runWorkspace.captureSubmission();
-      await actions.start(submitted, {
-        ...selectedRunContext(input),
-        expectedWorkspaceRoot: expectedRoot,
-        ...shownBranch(input.expectedBranch),
-        ...startedFrom(input),
-        issue,
-        ...startPromptInputs(inputs),
-      });
-    },
-    input.githubPodId !== undefined,
+  const start = async (issue: CodingWorkbenchIssueStartIntent | undefined): Promise<void> => {
+    runWorkspace.captureSubmission();
+    await actions.start(submitted, {
+      ...selectedRunContext(input),
+      expectedWorkspaceRoot: expectedRoot,
+      ...shownBranch(input.expectedBranch),
+      ...startedFrom(input),
+      issue,
+      ...startPromptInputs(inputs),
+    });
+  };
+  void input.holdDraftWhile(() =>
+    issueIntake.submit(intakeText, start, input.githubPodId !== undefined),
   );
 }
 

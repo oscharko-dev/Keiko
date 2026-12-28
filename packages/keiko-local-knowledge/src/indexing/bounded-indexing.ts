@@ -8,6 +8,7 @@
 // document size. The chunk ids, offsets, token counts, and excerpt hashes are byte-identical to the
 // standard chunker, so the bounded path and the standard path produce the same retrievable index.
 
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type {
   ChunkId,
   DocumentId,
@@ -29,15 +30,18 @@ import {
 import type { ChunkingOptions, LocalKnowledgeTokenizer } from "../chunking/types.js";
 import { composeChunkId, rowToParsedUnit } from "../chunking/chunker-runner.js";
 import {
+  countChunksForDocument,
   deleteChunksForDocument,
   insertChunkRow,
   selectParsedUnitsForDocument,
 } from "../chunking/chunker-persist.js";
 import { readDocumentTextSpan } from "../discovery/persist.js";
+import { withFailureCause } from "../failure-cause.js";
 import type { KnowledgeStore } from "../store.js";
 import type { StoreContentCipher } from "../store-content-cipher.js";
 import { embedChunkBatch } from "./embedding-batcher.js";
 import {
+  boundedDocumentContext,
   contextualizeChunk,
   contextualRetrievalStrategyKey,
   type ContextualRetrievalOptions,
@@ -47,9 +51,18 @@ import {
   readStoredAugmentedText,
   type StoredChunkIndexedTextColumns,
 } from "./chunk-indexed-text-persist.js";
+import { followedBy, gatewayEvidenceOf, type GatewayEvidence } from "./gateway-evidence.js";
 import { upsertLexicalRows } from "./lexical-index-persist.js";
-import type { ChunkToEmbed, EmbedBatchResult, EmbedRetryOptions } from "./types.js";
+import { insertRawRows } from "./document-version.js";
+import { splitOffStoredVectors, type StoredVectorReader } from "./reused-vectors.js";
+import type {
+  ChunkToEmbed,
+  EmbedBatchOptions,
+  EmbedBatchResult,
+  EmbedRetryOptions,
+} from "./types.js";
 import { countVectorsForDocument } from "./vector-persist.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 export interface BoundedChunkParams {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -210,7 +223,7 @@ export function chunkDocumentBounded(
     db.exec("COMMIT");
     return orderIndex;
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw cause;
   }
 }
@@ -253,7 +266,22 @@ const SELECT_BOUNDED_CHUNKS_AFTER_SQL =
   " AND (c.order_index, c.id) > (:afterOrder, :afterId)" +
   ORDER_AND_LIMIT_CHUNKS_SQL;
 
-export interface BoundedEmbedDeps {
+/** First missing passage, using the same ordered lookup as the embedding loop. */
+export function boundedPassageFrontier(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+): number {
+  const { db } = store._internal;
+  const first = db
+    .prepare(SELECT_BOUNDED_CHUNKS_SQL)
+    .get({ c: String(capsuleId), d: String(documentId), limit: 1 });
+  return first === undefined
+    ? countChunksForDocument(db, capsuleId, documentId)
+    : Number(first.order_index);
+}
+
+export interface BoundedEmbedDeps extends Pick<EmbedBatchOptions, "logSink" | "logContext"> {
   readonly store: KnowledgeStore;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly documentId: DocumentId;
@@ -264,6 +292,8 @@ export interface BoundedEmbedDeps {
   readonly now: () => number;
   readonly idSource: () => string;
   readonly tokenizer?: LocalKnowledgeTokenizer;
+  /** Full-buffer table text. Its parsed row offsets use JavaScript string indices. */
+  readonly sourceText?: string;
   readonly signal?: AbortSignal;
   readonly policy?: LargeDocumentResourcePolicy;
   readonly contextualRetrieval?: ContextualRetrievalOptions;
@@ -271,17 +301,25 @@ export interface BoundedEmbedDeps {
   // IndexingOptions.embedRetry so the bounded large-document path honours the same operator
   // retry configuration as the standard flush path.
   readonly retry?: EmbedRetryOptions;
+  // The vector this run already has of a passage's text; such a passage is not sent again.
+  readonly storedVector?: StoredVectorReader;
+  /** A coarse check used only when no further embedding request is allowed. */
+  readonly hasStoredVector?: (chunkId: ChunkId) => boolean;
   // Called after each successfully embedded batch with the new embedded-chunk cursor and id, so the
   // caller can advance the durable checkpoint between model calls.
   readonly onBatch?: (cursor: number, lastChunkId: ChunkId) => void;
 }
 
 export interface BoundedEmbedResult {
+  /** The vectors the search model answered with; the reused ones are counted apart. */
   readonly vectorCount: number;
+  readonly reusedVectorCount: number;
   readonly errors: readonly IndexingJobError[];
   readonly lastChunkId: ChunkId | null;
   readonly embeddedCursor: number;
   readonly cancelled: boolean;
+  /** What the calls prove to the outage breaker; undefined when none was made. */
+  readonly evidence: GatewayEvidence | undefined;
 }
 
 function nextBatch(
@@ -345,22 +383,29 @@ async function toChunkToEmbed(deps: BoundedEmbedDeps, row: ChunkOffsetRow): Prom
       text: stored,
     };
   }
+  const start = row.char_start ?? 0;
+  const end = row.char_end ?? 0;
   const originalText =
+    deps.sourceText?.slice(start, end) ??
     readDocumentTextSpan(
       deps.store._internal.db,
       deps.store._internal.contentCipher,
       deps.capsuleId,
       deps.documentId,
-      row.char_start ?? 0,
-      row.char_end ?? 0,
-    ) ?? "";
+      start,
+      end,
+    ) ??
+    "";
   const result = await contextualizeChunk(
     {
       documentId: deps.documentId,
       chunkId: row.id as ChunkId,
       originalText,
       safeExcerptHash: row.safe_excerpt_hash,
-      documentText: originalText,
+      documentText:
+        deps.sourceText === undefined
+          ? originalText
+          : boundedDocumentContext(deps.sourceText, start, end, deps.contextualRetrieval),
       ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
     },
     deps.contextualRetrieval,
@@ -392,6 +437,8 @@ function embedOptions(deps: BoundedEmbedDeps): Parameters<typeof embedChunkBatch
     maxItemsPerRequest: deps.batchSize,
     ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
     ...(deps.retry !== undefined ? { retry: deps.retry } : {}),
+    ...(deps.logSink === undefined ? {} : { logSink: deps.logSink }),
+    ...(deps.logContext === undefined ? {} : { logContext: deps.logContext }),
     now: deps.now,
     idSource: deps.idSource,
     ...(deps.tokenizer !== undefined ? { tokenizer: deps.tokenizer } : {}),
@@ -400,10 +447,12 @@ function embedOptions(deps: BoundedEmbedDeps): Parameters<typeof embedChunkBatch
 
 interface EmbedAccumulator {
   vectorCount: number;
+  reusedVectorCount: number;
   embeddedCursor: number;
   readonly errors: IndexingJobError[];
   lastChunkId: ChunkId | null;
   cancelled: boolean;
+  evidence: GatewayEvidence | undefined;
 }
 
 // Embeds one batch, updates the accumulator, and advances the durable checkpoint. Returns false to
@@ -413,19 +462,23 @@ async function embedOneBatch(
   deps: BoundedEmbedDeps,
   rows: readonly ChunkOffsetRow[],
   acc: EmbedAccumulator,
+  loop: EmbedLoopState,
 ): Promise<boolean> {
   const batch: ChunkToEmbed[] = [];
   try {
     for (const row of rows) batch.push(await toChunkToEmbed(deps, row)); // NOSONAR typescript:S9382 -- one contextual-retrieval call at a time, in chunk order
-  } catch {
+  } catch (cause) {
     // A stop makes the open model call fail: that is no failure of the document.
     acc.errors.push(
       deps.signal?.aborted === true
         ? { code: "CANCELLED", message: "indexing aborted via AbortSignal" }
-        : {
-            code: "CONTEXTUAL_RETRIEVAL_FAILED",
-            message: "contextual retrieval generation failed",
-          },
+        : withFailureCause(
+            {
+              code: "CONTEXTUAL_RETRIEVAL_FAILED",
+              message: "contextual retrieval generation failed",
+            },
+            cause,
+          ),
     );
     return false;
   }
@@ -441,14 +494,38 @@ async function embedOneBatch(
       updatedAt: deps.now(),
     })),
   );
-  const result: EmbedBatchResult = await embedChunkBatch(batch, embedOptions(deps));
+  return await embedPreparedBatch(db, deps, batch, acc, loop);
+}
+
+// The passages have their texts. Those this run already has a vector for take it over; the search
+// model is asked for the rest.
+async function embedPreparedBatch(
+  db: DatabaseSync,
+  deps: BoundedEmbedDeps,
+  batch: readonly ChunkToEmbed[],
+  acc: EmbedAccumulator,
+  loop: EmbedLoopState,
+): Promise<boolean> {
+  const { reused, missing } = splitOffStoredVectors(batch, deps.storedVector);
+  acc.reusedVectorCount += insertRawRows(db, "vectors", reused);
+  // The policy bounds requests, and only the missing passages need one.
+  if (missing.length > 0 && batchPolicyExceeded(deps, loop.batchCount)) {
+    appendBatchPolicyError(acc);
+    return false;
+  }
+  loop.batchCount += Math.ceil(missing.length / deps.batchSize);
+  const result: EmbedBatchResult = await embedChunkBatch(missing, embedOptions(deps));
   acc.vectorCount += result.vectors.length;
-  acc.embeddedCursor += result.vectors.length;
+  acc.embeddedCursor += reused.length + result.vectors.length;
   acc.errors.push(...result.errors);
-  const lastVector = result.vectors.at(-1);
-  if (lastVector !== undefined) {
-    acc.lastChunkId = lastVector.chunkId;
-    deps.onBatch?.(acc.embeddedCursor, lastVector.chunkId);
+  acc.evidence = followedBy(
+    acc.evidence,
+    gatewayEvidenceOf(missing.length, result.vectors.length, result.errors),
+  );
+  const lastChunkId = result.vectors.at(-1)?.chunkId ?? reused.at(-1)?.chunk_id;
+  if (lastChunkId !== undefined) {
+    acc.lastChunkId = lastChunkId as ChunkId;
+    deps.onBatch?.(acc.embeddedCursor, acc.lastChunkId);
   }
   return result.errors.length === 0;
 }
@@ -474,7 +551,7 @@ function sawCancellationError(acc: EmbedAccumulator): boolean {
 
 interface EmbedLoopState {
   after: ChunkOffsetRow | undefined;
-  /** Embedding requests issued so far, which the resource policy bounds. */
+  /** Embedding batches this run issued so far, which the resource policy bounds. */
   batchCount: number;
   answered: boolean;
   repairing: boolean;
@@ -519,18 +596,26 @@ async function embedLoopStep(
   const rows = nextBatchWithRepair(db, deps, acc, loop);
   const lastRow = rows.at(-1);
   if (lastRow === undefined) return "stop";
-  if (batchPolicyExceeded(deps, loop.batchCount)) {
+  // When at least one passage needs a new vector, the exhausted budget already decides the batch.
+  // Rows that could all be reused still have to prove their actual indexed text matches.
+  const hasStoredVector = deps.hasStoredVector;
+  if (
+    batchPolicyExceeded(deps, loop.batchCount) &&
+    (deps.storedVector === undefined ||
+      (hasStoredVector !== undefined && rows.some((row) => !hasStoredVector(row.id as ChunkId))))
+  ) {
     appendBatchPolicyError(acc);
     return "stop";
   }
-  loop.batchCount += Math.ceil(rows.length / deps.batchSize);
   loop.after = lastRow;
   const embeddedBefore = acc.vectorCount;
-  const ok = await embedOneBatch(db, deps, rows, acc);
+  const ok = await embedOneBatch(db, deps, rows, acc, loop);
   if (acc.vectorCount > embeddedBefore) loop.answered = true;
-  if (ok) return "continue";
-  if (sawCancellationError(acc)) markCancelled(acc);
-  return "stop";
+  if (!ok) return "stop";
+  // A reused-only window can finish without I/O. Complete its turn so requests and Stop can run
+  // before the next window reads the store or checks for cancellation.
+  await yieldToEventLoop();
+  return "continue";
 }
 
 // Embeds a document's not-yet-embedded chunks in bounded batches, reading each chunk's text via
@@ -542,10 +627,12 @@ export async function embedDocumentChunksBounded(
   const db = deps.store._internal.db;
   const acc: EmbedAccumulator = {
     vectorCount: 0,
+    reusedVectorCount: 0,
     embeddedCursor: countVectorsForDocument(db, deps.capsuleId, deps.documentId),
     errors: [],
     lastChunkId: null,
     cancelled: false,
+    evidence: undefined,
   };
   const loop: EmbedLoopState = {
     after: undefined,
@@ -556,11 +643,14 @@ export async function embedDocumentChunksBounded(
   for (;;) {
     if ((await embedLoopStep(db, deps, acc, loop)) === "stop") break;
   }
+  if (sawCancellationError(acc)) markCancelled(acc);
   return {
     vectorCount: acc.vectorCount,
+    reusedVectorCount: acc.reusedVectorCount,
     errors: acc.errors,
     lastChunkId: acc.lastChunkId,
     embeddedCursor: countVectorsForDocument(db, deps.capsuleId, deps.documentId),
     cancelled: acc.cancelled,
+    evidence: acc.evidence,
   };
 }

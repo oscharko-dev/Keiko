@@ -238,7 +238,9 @@ id the operating system gives that folder's current name. A workspace made under
 keeps the sandbox setting. Each choice carries the folder identity. A run uses the standalone
 setting only while it can prove that identity at the current location. When the folder is
 unavailable, the panel can display the saved preference under its exact project registration so
-the person can withdraw it. Applying standalone still requires live folder identity and a current
+the person can withdraw it. A Workbench holding the last verified checkout name can use that name
+for withdrawal when both paths are unavailable and the saved choice still belongs to that
+registration and checkout. Applying standalone still requires live folder identity and a current
 revision. The choice names the registered project it was made for and ends with that project's
 removal. A worktree does not name a project opened below its repository's folder, so while such a
 project is in the sandbox every managed worktree of the repository is. The choice is stored with a
@@ -974,7 +976,8 @@ missing; Seatbelt steps share the host's tree with the shell and install it unde
   written and still held to the approved-registry rule after npm exits;
 - keeps every other rule of this decision: the source checks, the project `.npmrc` admission, the
   empty HOME, the egress proxy to the approved registry, the limits and the receipt;
-- leaves a tree npm finished alone. npm writes its hidden lockfile
+- leaves a tree npm finished alone, and refuses one built for another operating system without
+  touching it (below). npm writes its hidden lockfile
   (`node_modules/.package-lock.json`) last in a completed install, so a hidden lockfile newer than
   `package.json` and the lockfiles marks a tree npm finished for them: the person's own install, one
   the shell made through the repository credential relay (ADR-0184), which names a registry this
@@ -1001,6 +1004,19 @@ The install scripts of the project's dependencies are not refused: many packages
 work without (esbuild checks its binary there), and refusing them would refuse most projects. A
 dependency that needs its script, such as a native addon built from source, is left incomplete; the
 project's check then fails in the shell and nothing is reported as verified.
+
+A tree built for another operating system (2026-12-25, FU-1219-52.3). An install inside a Linux
+container over a folder of this computer leaves a finished tree without this host's native packages.
+Left alone, the check ran on it and failed as if the project had. npm's hidden lockfile records each
+platform package it installed with its `os` and leaves out the variants it did not install, so the
+tree itself shows it (`installedPlatform.ts`): a package names optional packages of which none
+installed runs on this system, at least one is bound to another, and one it names is missing. Such a
+tree is refused as `installed-platform-foreign` before any step runs, and it stays untouched, because
+the container may be using it; the person installs again on this computer. The same check follows
+every install, for the measured target where there is one, because npm may exit 0 and leave the other
+system's packages in place. It proves an operating system only. Another CPU is not refused, since
+Rosetta and Windows on Arm run x64 packages, and neither is another libc, a tree without platform
+packages, or a Yarn or pnpm tree, which has no such record.
 
 Keeping npm's record of the sources (2026-12-24, #4967). npm trusts its hidden lockfile only while
 no `node_modules`, package or workspace member folder is newer. A check that writes a tool cache

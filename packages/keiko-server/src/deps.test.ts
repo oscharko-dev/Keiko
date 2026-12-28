@@ -2548,6 +2548,52 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  // The person registered the folder under another spelling of its path (a symlinked parent, on
+  // Windows and macOS also another letter case); the start names it by the path it really has.
+  it("does not count a start as opening a launch directory registered under another spelling", async () => {
+    const parent = realpathSync.native(tmp("launch-alias-"));
+    const launchDir = join(parent, "repository");
+    mkdirSync(launchDir);
+    const link = join(tmp("launch-alias-link-"), "linked");
+    symlinkSync(parent, link, "junction");
+    const registeredAs = join(link, "repository");
+    const workedIn = tmp("launch-alias-worked-in-");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-alias-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-alias-") },
+      uiDbPath: join(tmp("db-launch-alias-"), "keiko-ui.db"),
+    };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      first.store.createProject(registeredAs);
+      clock.mockReturnValue(2_000);
+      first.store.createProject(workedIn);
+      await first.dispose?.();
+
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps({ ...options, initialProjectPath: launchDir });
+      const opened = new Map(second.store.listProjects().map((p) => [p.path, p.lastOpenedAt]));
+      expect(opened).toEqual(
+        new Map([
+          [registeredAs, 1_000],
+          [workedIn, 2_000],
+        ]),
+      );
+      expect(second.preferredProjectPath).toBe(registeredAs);
+      await second.dispose?.();
+      const seeded = sink.events.filter((event) => event.op === "project.launch-directory.seeded");
+      expect(seeded.map((event) => event.extra?.outcome)).toEqual(["kept"]);
+      expect(seeded[0]?.correlationId).toEqual(expect.any(String));
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
+  });
+
   // #4371 F21: the launch directory is the default project only when the read surface lets the
   // person use it. One inside a tool's own state area (here `.claude`) is refused by every Git and
   // Files read, so seeding it made the first project a refused one.

@@ -141,7 +141,6 @@ function sessionActions(
   onChanges: (() => void) | undefined,
   t: ReturnType<typeof useCodingWorkbenchTranslate>,
 ): readonly SessionAction[] {
-  const locked = active || session.pending;
   const changes = {
     label: t("codingWorkbench.changes.title"),
     caption: t("codingWorkbench.changes.title"),
@@ -161,7 +160,7 @@ function sessionActions(
     caption: t("codingWorkbench.history.new"),
     icon: Icons.plus,
     run: (): void => void session.newTask(),
-    disabled: locked,
+    disabled: active || session.newTaskPending === true,
   };
   return [changes, history, created];
 }
@@ -300,7 +299,15 @@ export function CodingTaskSessionBar(props: SessionBarProps): ReactNode {
           <RetryButton retry={marked.retry} buttonRef={retryRef} />
         </>
       ) : null}
-      {session.pending ? <output>{t("codingWorkbench.history.loading")}</output> : null}
+      {session.pending ? (
+        <output>
+          {t(
+            session.newTaskWaiting === true
+              ? "codingWorkbench.history.newWaiting"
+              : "codingWorkbench.history.loading",
+          )}
+        </output>
+      ) : null}
       {session.draftHeld === true && !session.pending ? (
         <output>{t("codingWorkbench.history.draftHeld")}</output>
       ) : null}
@@ -340,6 +347,7 @@ interface PreviewProps extends Pick<CodingTaskSession, "pending" | "error" | "re
   readonly detail: NonNullable<CodingTaskSession["detail"]>;
   readonly onHistory: () => void;
   readonly onClose: () => void;
+  readonly earlierDraftRecovery?: ReactNode;
 }
 
 function PreviewActions({
@@ -375,7 +383,7 @@ function PreviewActions({
 }
 
 export function CodingTaskPreview(props: PreviewProps): ReactNode {
-  const { detail, pending, error } = props;
+  const { detail, pending, error, earlierDraftRecovery } = props;
   const t = useCodingWorkbenchTranslate();
   const list = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -391,6 +399,7 @@ export function CodingTaskPreview(props: PreviewProps): ReactNode {
         <PreviewActions {...props} />
       </div>
       <CodingRunContextNotice text={t("codingWorkbench.history.preview")} />
+      {earlierDraftRecovery}
       {detail.task.rollbackIncomplete ? <IncompleteRestorationNotice /> : null}
       <CodingEarlierRunNotes task={detail.task} />
       {error ? <p role="alert">{t("codingWorkbench.history.error")}</p> : null}
@@ -723,10 +732,11 @@ function TranscriptMessageCard({
   const t = useCodingWorkbenchTranslate();
   if (message.role === "user" && message.taskType === "keiko-continuation")
     return <KeikoTranscriptNote message={message} showText={showText} />;
+  const canFork = message.role === "user" && message.taskType === undefined && onFork !== undefined;
   return (
-    <article className={styles.cmpMessage} data-role={message.role}>
+    <>
       {showText ? (
-        <>
+        <article className={styles.cmpMessage} data-role={message.role}>
           <strong>{t(transcriptAuthor(message))}</strong>
           <SafeMarkdownBoundary
             source={message.content}
@@ -735,24 +745,15 @@ function TranscriptMessageCard({
               readOnly || message.role === "user" ? undefined : CODING_WORKBENCH_RICH_CONTENT
             }
           />
-        </>
+          {canFork ? (
+            <button type="button" className={styles.cmpMessageFork} onClick={() => onFork(message)}>
+              <BranchIcon />
+              {t("codingWorkbench.history.forkFrom")}
+            </button>
+          ) : null}
+        </article>
       ) : null}
       <TranscriptTools message={message} readOnly={readOnly} />
-      {showText &&
-      message.role === "user" &&
-      message.taskType === undefined &&
-      onFork !== undefined ? (
-        <button
-          type="button"
-          className={styles.cmpMessageFork}
-          onClick={(): void => {
-            onFork(message);
-          }}
-        >
-          <BranchIcon />
-          {t("codingWorkbench.history.forkFrom")}
-        </button>
-      ) : null}
-    </article>
+    </>
   );
 }

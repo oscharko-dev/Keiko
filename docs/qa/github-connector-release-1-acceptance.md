@@ -57,10 +57,13 @@ servers. Record the head; a walk on a build that lacks one of them proves nothin
   held in a keyfile whose protection Keiko checks.
 - The browser you walk in is opened by Keiko itself, so the session is paired. Do not copy a pairing
   address into another browser.
-- A model that passed the tool-calling check in Settings. Without it the Chat shows "GitHub tools are
-  unavailable until this model passes the tool-calling check in Settings."
-  (`chat.connectors.githubModelUnavailable`, German: "GitHub-Werkzeuge stehen erst zur Verfügung, wenn
-  dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat."). For the binding walk use
+- A model that passed the tool-calling check in Settings. Without it a Chat with a GitHub
+  Pod shows "With a GitHub Pod selected, questions are not answered until this model passes the
+  tool-calling check in Settings > Models, you choose a model that has passed it, or you switch the
+  GitHub Pod off." (`chat.connectors.githubModelUnavailable`, German: "Mit ausgewähltem GitHub-Pod
+  werden Fragen erst beantwortet, wenn dieses Modell die Werkzeugprüfung unter Einstellungen > Modelle
+  bestanden hat, du ein Modell wählst, das sie bestanden hat, oder du den GitHub-Pod ausschaltest.").
+  For the binding walk use
   the local reference model through the gateway; an OpenAI model is a functional pre-pass only.
 - The Chat's **Sources** picker and the Chat language are set per step; the German steps need the
   interface language **Deutsch** (Settings → General → Language, as in the Jira walk).
@@ -563,7 +566,8 @@ Each one is part of what Release 1 delivers; a verdict does not hide it.
 - **Fine-grained permissions start as unverified.** "Repository permissions are not yet verified."
   until a read proves them; a check permission that GitHub restricts by credential type is unknown until
   the endpoint answers.
-- **A model without tool calling gets no GitHub tools** until it passes the check in Settings.
+- **A model without tool calling gets no GitHub tools** until it passes the check in Settings. A question
+  in a Chat with a GitHub Pod is refused with that reason instead of answered without GitHub.
 - **The standalone package is not a release asset.** No release workflow builds or uploads it; it is
   built from a source checkout with `npm run package:standalone-mcp`, so W16 to W19 need that checkout
   and the walk records the head it was built from.

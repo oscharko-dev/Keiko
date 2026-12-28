@@ -268,6 +268,25 @@ function promptStableRuntimeMessages(
   }));
 }
 
+/** Refuses a turn that needs tools when its model has no current tool-calling proof (#4321). */
+export function requireChatToolModel(
+  deps: Pick<UiHandlerDeps, "gatewayConfig">,
+  modelId: string,
+  correlationId: string,
+): void {
+  const readinessFailure = chatModelToolReadiness(deps, modelId);
+  if (readinessFailure === undefined) return;
+  const generation = deps.gatewayConfig?.generation();
+  logConversationAdmission(
+    "observation-unavailable",
+    correlationId,
+    generation,
+    generation,
+    readinessFailure,
+  );
+  throw new ConversationModelNotReadyError("tool-calling", readinessFailure);
+}
+
 /** Catalogs must be resolved before minting so a failed preparation retains no authority. */
 export function mintAndBoundChatTurn<
   Authority extends { readonly ok: true; readonly envelope: ChatToolAuthorityEnvelope },
@@ -279,18 +298,7 @@ export function mintAndBoundChatTurn<
   mint: (turn: AcceptedJiraChatTurn) => Authority | { readonly ok: false },
   signals: readonly AbortSignal[],
 ): { readonly authority: Authority; readonly signal: AbortSignal } {
-  const readinessFailure = chatModelToolReadiness(deps, modelId);
-  if (readinessFailure !== undefined) {
-    const generation = deps.gatewayConfig?.generation();
-    logConversationAdmission(
-      "observation-unavailable",
-      correlationId,
-      generation,
-      generation,
-      readinessFailure,
-    );
-    throw new ConversationModelNotReadyError("tool-calling", readinessFailure);
-  }
+  requireChatToolModel(deps, modelId, correlationId);
   requireDispatch(
     signals.every((signal) => !signal.aborted),
     "denied",
@@ -1698,7 +1706,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   }
 
   /** Settled observations survive catalog cleanup; repair never reopens a tool or effect. */
-  public readOnlySynthesisRequest(request: GatewayCallRequest): GatewayCallRequest {
+  public readOnlySynthesisRequest(
+    request: GatewayCallRequest,
+    publishElision = true,
+  ): GatewayCallRequest {
     const callIds = new Set(
       this.continuation
         .filter((message) => message.role === "tool")
@@ -1716,7 +1727,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     };
     return {
       ...readOnly,
-      messages: [...request.messages, ...this.fittedContinuation(readOnly, [], observations)],
+      messages: [
+        ...request.messages,
+        ...this.fittedContinuation(readOnly, [], observations, publishElision),
+      ],
     };
   }
 
@@ -1773,6 +1787,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     request: GatewayCallRequest,
     tools: readonly ToolDefinition[],
     continuation: readonly GatewayMessage[] = this.continuation,
+    publishElision = true,
   ): readonly GatewayMessage[] {
     const config = this.options.deps.gatewayConfig?.current();
     const capability =
@@ -1799,17 +1814,24 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const window = effectiveContextWindow(capability);
     const budget = Math.floor((window - output) * CONTINUATION_WINDOW_SHARE);
     const fitted = fitToolContinuation(continuation, this.settledExchanges, budget - fixed);
-    if (fitted.elidedCount > this.elidedResults) {
-      this.elidedResults = fitted.elidedCount;
-      recordChatToolTurnContextFitted(processServerLogSink(), {
-        correlationId: this.options.correlationId,
-        messageId: this.options.message.id,
-        elidedResultCount: fitted.elidedCount,
-        continuationMessageCount: continuation.length,
-      });
-      this.storeContextElision(fitted.elidedCount);
-    }
+    this.recordContinuationElision(publishElision, fitted.elidedCount, continuation.length);
     return fitted.messages;
+  }
+
+  private recordContinuationElision(
+    publish: boolean,
+    elidedResultCount: number,
+    continuationMessageCount: number,
+  ): void {
+    if (!publish || elidedResultCount <= this.elidedResults) return;
+    this.elidedResults = elidedResultCount;
+    recordChatToolTurnContextFitted(processServerLogSink(), {
+      correlationId: this.options.correlationId,
+      messageId: this.options.message.id,
+      elidedResultCount,
+      continuationMessageCount,
+    });
+    this.storeContextElision(elidedResultCount);
   }
 
   /**

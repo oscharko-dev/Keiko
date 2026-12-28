@@ -110,7 +110,7 @@ function pageToResult(page: InMemoryManualPage, maxBytes: number): ManualFetchRe
 }
 
 // Deterministic in-memory fetcher keyed by canonical target identity (http url or local relative
-// path). Unknown targets resolve to a `fetch-failed` denial, exactly as a real 404 would.
+// path). Unknown targets model a generic unavailable read unless the test supplies a receipt.
 export function createInMemoryManualFetcher(
   pages: ReadonlyMap<string, InMemoryManualPage>,
 ): ManualCrawlFetcher {

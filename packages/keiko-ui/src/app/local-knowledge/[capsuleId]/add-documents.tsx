@@ -7,7 +7,7 @@
 // opened from the server it did not take the keyboard focus, files could not be picked and Open
 // returned the folder on screen. Path entry is offered only where no system dialog exists. No drag
 // and drop: a browser hands over file contents without their location, and a pod reads documents
-// where they are. A whole user or drive folder, or one with very many files, asks once with its
+// where they are. A whole top-level folder, or one with very many files, asks once with its
 // file count before it is added.
 //
 // Each picked folder becomes a folder source (a repository source in repository mode); picked files
@@ -15,9 +15,9 @@
 // another through the existing connect API; the caller then starts processing.
 
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
 import {
   useId,
-  useRef,
   useState,
   type ChangeEvent,
   type Dispatch,
@@ -453,6 +453,7 @@ function SeparateAddMenu({
     <ActionsMenu
       label={t("localKnowledge.add.menu")}
       disabled={disabled}
+      working={state.busy}
       triggerVariant={primary ? "primary" : "ghost"}
       triggerClassName={podRowStyles.cmpAddButton}
       trigger={
@@ -509,7 +510,8 @@ function ManualPathRow({
           type="text"
           className="dlg-input lkd-connect-input"
           value={state.rootPath}
-          disabled={state.busy}
+          // Read-only while the add is under way: a disabled field would lose the focus.
+          readOnly={state.busy}
           placeholder={t("localKnowledge.add.manual.placeholder")}
           autoComplete="off"
           onChange={(event: ChangeEvent<HTMLInputElement>): void => {
@@ -525,8 +527,8 @@ function ManualPathRow({
         <Button
           type="button"
           variant="primary"
-          disabled={state.busy || scope === null}
-          aria-busy={state.busy}
+          disabled={scope === null}
+          working={state.busy}
           onClick={submit}
         >
           {state.busy ? t("localKnowledge.add.adding") : t("localKnowledge.add.manual.add")}
@@ -684,6 +686,7 @@ function ManualAddToggle({
       aria-expanded={state.expanded}
       aria-controls={controls}
       disabled={disabled}
+      working={state.busy}
       onClick={() => state.setExpanded((open) => !open)}
     >
       <AddButtonContent busy={state.busy} t={t} />
@@ -782,10 +785,11 @@ export function AddDocuments(props: AddDocumentsProps): ReactNode {
   const open = useOpenDialog(state, connect, t);
   const capability = useNativeFileDialogModes();
   const manual = !capability.supported;
-  const sectionRef = useRef<HTMLElement>(null);
+  // What an add takes away (the closed path entry, an answered question) hands the focus on.
+  const focus = useFocusFallback<HTMLElement>(addEntryPoint);
   return (
     <section
-      ref={sectionRef}
+      {...focus}
       className={props.empty ? podRowStyles.cmpEmptyCard : podRowStyles.cmpAddRow}
       aria-label={t("localKnowledge.detail.connect.region")}
     >
@@ -797,7 +801,7 @@ export function AddDocuments(props: AddDocumentsProps): ReactNode {
         state={state}
         open={open}
         primary={props.empty}
-        disabled={props.disabled || state.busy || state.pending !== null}
+        disabled={props.disabled || state.pending !== null}
         t={t}
       />
       {props.empty ? (
@@ -815,7 +819,7 @@ export function AddDocuments(props: AddDocumentsProps): ReactNode {
       <AddFeedback
         state={state}
         runner={runner}
-        returnFocus={() => addEntryPoint(sectionRef.current)}
+        returnFocus={() => addEntryPoint(focus.ref.current)}
         t={t}
       />
     </section>

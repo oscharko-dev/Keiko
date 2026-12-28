@@ -129,3 +129,13 @@ export function completeDiffText(tool: CodingSafeActivityTool): string | undefin
   if (output.hiddenLineCount > 0 || output.truncated || output.tail !== "") return undefined;
   return HUNK_HEADER.test(output.head) ? output.head : undefined;
 }
+
+export function shortenedFileDiff(tool: CodingSafeActivityTool): boolean {
+  const output = tool.presentation?.output;
+  return (
+    isFileChangeTool(tool) &&
+    output !== undefined &&
+    (output.hiddenLineCount > 0 || output.truncated) &&
+    (fileChangeStats(tool) !== undefined || HUNK_HEADER.test(output.head))
+  );
+}

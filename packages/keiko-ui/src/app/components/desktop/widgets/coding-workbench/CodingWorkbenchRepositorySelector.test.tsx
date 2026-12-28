@@ -756,6 +756,21 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it("passes the verified physical root from a successful explicit reconnect", async () => {
+    const root = "/work/verified";
+    reconnectRepository.mockResolvedValue({
+      project: { ...project(drifted.path), workspaceRoot: root },
+    });
+    const onSelect = vi.fn();
+    const onReconnected = vi.fn();
+    const { result } = renderHook(() =>
+      useRepositoryReconnect([drifted], vi.fn(), onSelect, onReconnected),
+    );
+    await act(async () => result.current.reconnectSelected(drifted.path));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onReconnected).toHaveBeenCalledExactlyOnceWith(drifted.path, root);
+  });
+
   it("remembers whether the failed attempt came from the picker or from the button", async () => {
     reconnectRepository.mockRejectedValue(new Error("refused"));
     const { result } = renderHook(() =>

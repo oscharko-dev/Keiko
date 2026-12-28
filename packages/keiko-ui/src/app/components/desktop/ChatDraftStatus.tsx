@@ -14,6 +14,7 @@ function draftNoticeKey(
   if (persistence === undefined) return undefined;
   const { phase, hasUnsavedChanges } = persistence;
   if (phase === "conflict") return "chat.draft.conflict";
+  if (phase === "too-large") return "chat.draft.tooLarge";
   if (phase === "load-failed") {
     return hasUnsavedChanges ? "chat.draft.loadFailedUnsaved" : "chat.draft.loadFailed";
   }
@@ -22,6 +23,11 @@ function draftNoticeKey(
   if (phase === "failed") return "chat.draft.failed";
   if (hasUnsavedChanges && phase === "unavailable") return "chat.draft.unavailable";
   return undefined;
+}
+
+/** Whether a draft has something to tell the person: it was not saved, not loaded or is in conflict. */
+export function draftNeedsAttention(persistence: ChatDraftPersistence | undefined): boolean {
+  return draftNoticeKey(persistence) !== undefined;
 }
 
 function DraftAction({
@@ -84,9 +90,8 @@ function ChatDraftActions({
   );
 }
 
-// design-system/messages.html#mapping. "Waiting on you, or blocked until you act" → Warning: a
-// draft another window changed. "Failed — an action could not complete" → Error: a failed save or
-// load.
+// design-system/messages.html#mapping. Draft edits that need a choice or shortening use Warning.
+// A failed save or load uses Error.
 function draftNoticeTitle(phase: ChatDraftPersistence["phase"]): WidgetMessageKey {
   if (phase === "conflict") return "chat.draft.title.conflict";
   return phase === "load-failed" ? "chat.draft.title.notLoaded" : "chat.draft.title.notSaved";
@@ -101,13 +106,13 @@ function ComposerDraftStatus({
   readonly notice: WidgetMessageKey;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const conflict = persistence.phase === "conflict";
-  const Mark = conflict ? Icons.alert : Icons.error;
+  const needsEdit = persistence.phase === "conflict" || persistence.phase === "too-large";
+  const Mark = needsEdit ? Icons.alert : Icons.error;
   return (
     <InlineMessage
       role="alert"
       compact
-      tone={conflict ? "warn" : "danger"}
+      tone={needsEdit ? "warn" : "danger"}
       icon={<Mark size={18} />}
       title={t(draftNoticeTitle(persistence.phase))}
       body={t(notice)}

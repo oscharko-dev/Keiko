@@ -19,6 +19,7 @@ import {
   CODING_SAFE_ACTIVITY_PLAN_STEP_STATES,
   CODING_SAFE_ACTIVITY_TOOL_STATES,
   CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES,
+  CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS,
   CODING_SAFE_ACTIVITY_PROGRAM_KINDS,
   isCodingSafeActivityToolPresentation,
   unavailableCodingSafeActivityFeed,
@@ -196,6 +197,27 @@ describe("coding safe-activity contract", () => {
     }
   });
 
+  it("accepts only a bounded MCP tool label", () => {
+    const named = (text: unknown, truncated: unknown = false): unknown => ({
+      mcpTool: { text, truncated },
+    });
+    expect(isCodingSafeActivityToolPresentation(named("docs_lookup"))).toBe(true);
+    expect(
+      isCodingSafeActivityToolPresentation(
+        named("d".repeat(CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS), true),
+      ),
+    ).toBe(true);
+    for (const invalid of [
+      named(""),
+      named("d".repeat(CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS + 1)),
+      named("docs\u202elookup"),
+      named("docs_lookup", "no"),
+      { mcpTool: "docs_lookup" },
+    ]) {
+      expect(isCodingSafeActivityToolPresentation(invalid)).toBe(false);
+    }
+  });
+
   it("admits only a closed stage or unstage as the Git action of a tool presentation", () => {
     for (const gitAction of CODING_SAFE_ACTIVITY_GIT_ACTIONS) {
       expect(isCodingSafeActivityToolPresentation({ gitAction })).toBe(true);
@@ -296,6 +318,8 @@ describe("coding safe-activity contract", () => {
       "no-runnable-steps",
       "not-run",
       "isolation-unavailable",
+      "runner-unavailable",
+      "runner-refused",
       "scripts-refused",
       "dependencies-unavailable",
     ]);

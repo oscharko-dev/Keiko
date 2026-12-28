@@ -1,7 +1,8 @@
 // The follow-up search state of one Chat turn, or of one message of a Coding run (#4799). A leaf
 // module: the turn owners import it without loading the retrieval view and its server dependencies.
 
-import type { RetrievalReference } from "@oscharko-dev/keiko-contracts";
+import type { KnowledgeCapsuleId, RetrievalReference } from "@oscharko-dev/keiko-contracts";
+import type { CappedExcerpt } from "@oscharko-dev/keiko-local-knowledge";
 import type { KnowledgeEmbeddingEpoch } from "./knowledge-embedding-epoch.js";
 
 /** A runaway guard, not a ration: healthy follow-up search never comes near it. */
@@ -37,18 +38,34 @@ export interface KnowledgeRetrievalTurn {
    * reserved when a result is built, so side-by-side searches never share one, but only a delivered
    * passage is cited under it, and a claim citing it is judged against that same excerpt.
    */
-  readonly delivered: Map<string, string>;
+  readonly delivered: Map<string, CappedExcerpt>;
+  /** At least one of the model's best delivered copies was shortened. */
+  readonly shortened: boolean;
 }
 
 /** A follow-up passage the model received: its reference and the excerpt text it was given. */
 export interface DeliveredPassage {
   readonly reference: RetrievalReference;
   readonly excerpt: string;
+  readonly shortened?: true;
+}
+
+/** Follow-up searches can shorten a passage from a Pod absent from the initial prompt. */
+export function shortenedKnowledgeCapsules(
+  initial: readonly KnowledgeCapsuleId[],
+  followUp: KnowledgeCitationReadout | undefined,
+): ReadonlySet<KnowledgeCapsuleId> {
+  const capsules = new Set(initial);
+  for (const passage of followUp?.passages() ?? []) {
+    if (passage?.shortened === true) capsules.add(passage.reference.capsuleId);
+  }
+  return capsules;
 }
 
 export function createKnowledgeRetrievalTurn(
   owner: "chat" | "run" = "chat",
 ): KnowledgeRetrievalTurn {
+  const delivered = new Map<string, CappedExcerpt>();
   return {
     searches: 0,
     inFlight: 0,
@@ -59,7 +76,11 @@ export function createKnowledgeRetrievalTurn(
     seen: new Set(),
     citationBase: undefined,
     citable: [],
-    delivered: new Map(),
+    delivered,
+    get shortened(): boolean {
+      for (const excerpt of delivered.values()) if (excerpt.shortened) return true;
+      return false;
+    },
   };
 }
 
@@ -98,6 +119,8 @@ export interface KnowledgeCitationReadout {
   readonly base: () => number | undefined;
   /** Every numbered passage in marker order; undefined where its text never reached the model. */
   readonly passages: () => readonly (DeliveredPassage | undefined)[];
+  /** Whether a search of the turn handed the model a shortened passage. */
+  readonly shortened?: () => boolean;
 }
 
 export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): KnowledgeCitationReadout {
@@ -107,10 +130,17 @@ export function knowledgeCitationReadout(turn: KnowledgeRetrievalTurn): Knowledg
       turn.citationBase ??= count;
     },
     base: (): number | undefined => turn.citationBase,
+    shortened: (): boolean => turn.shortened,
     passages: (): readonly (DeliveredPassage | undefined)[] =>
       turn.citable.map((entry) => {
         const excerpt = turn.delivered.get(entry.passageId);
-        return excerpt === undefined ? undefined : { reference: entry.reference, excerpt };
+        return excerpt === undefined
+          ? undefined
+          : {
+              reference: entry.reference,
+              excerpt: excerpt.text,
+              ...(excerpt.shortened ? { shortened: true as const } : {}),
+            };
       }),
   };
 }

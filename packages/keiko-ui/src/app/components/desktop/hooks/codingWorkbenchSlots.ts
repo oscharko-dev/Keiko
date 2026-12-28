@@ -8,6 +8,7 @@ import {
   decodeCodingWorkbenchHandoffSource,
   type CodingWorkbenchHandoffSource,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import type { WindowType } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 
@@ -62,6 +63,44 @@ export function lowestFreeWorkbenchSlot(list: readonly AppWindow[], limit: numbe
  * with the window and leaves nothing out. A window without it comes from an older version (#4931).
  */
 export const WORK_PLACES_RECORDED_CFG_KEY = "workPlacesRecorded";
+
+/** The managed worktree a window worked in last in a repository. Its task names it to the server. */
+export interface FollowedWorktree {
+  readonly root: string;
+  readonly taskId: string;
+  readonly baseBranch: string;
+}
+
+/** The configuration holds texts only, so each worktree is one entry in `followedWorktreeTasks`. */
+export function followedWorktreeText({ root, taskId, baseBranch }: FollowedWorktree): string {
+  return JSON.stringify({ root, taskId, baseBranch });
+}
+
+function isNamed(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+/** The worktree an entry names, or undefined for an entry that does not name one completely. */
+export function followedWorktreeOf(entry: unknown): FollowedWorktree | undefined {
+  if (typeof entry !== "string") return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(entry);
+  } catch {
+    // A damaged entry names no worktree. The saved window is cleaned where it is read, so this is
+    // said once per damaged entry, not on every render.
+    reportClientDiagnostic("Saved worktree entry was unreadable; dropped.", {
+      kind: "other",
+      errorKind: "validation-failed",
+    });
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const { root, taskId, baseBranch } = parsed as Record<keyof FollowedWorktree, unknown>;
+  return isNamed(root) && isNamed(taskId) && isNamed(baseBranch)
+    ? { root, taskId, baseBranch }
+    : undefined;
+}
 
 /**
  * The id and cfg of a newly allocated Coding Workbench window in `slot`: the one-shot request marker
@@ -120,6 +159,7 @@ export function workbenchHandoffReference(cfg: AppWindow["cfg"]): ChatHandoffRef
 export function codingRepositorySelectionPatch(repositoryPath: string): AppWindow["cfg"] {
   return {
     repositoryPath: repositoryPath === "" ? undefined : repositoryPath,
+    repositoryAliasBinding: undefined,
     targetBranch: undefined,
     targetBranchRoot: undefined,
     executionLocation: undefined,

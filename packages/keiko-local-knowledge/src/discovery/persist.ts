@@ -99,8 +99,8 @@ const DELETE_DOCUMENT_TEXT_SQL =
   "DELETE FROM document_texts WHERE capsule_id = :c AND document_id = :d";
 const DELETE_PARSED_UNITS_SQL =
   "DELETE FROM parsed_units WHERE capsule_id = :c AND document_id = :d";
-// The note of a read that has started and not ended (extract-progressive.ts). It outlives the rows of
-// a reading, or a file that ends the process would be read again for ever. It goes with its document.
+// The live read receipt (large-reading-retry.ts) owns the retry count for this document. It survives
+// replacing the reading's rows. Deleting the document removes its receipt with it.
 export const READ_STARTED_CODE = "READ_STARTED";
 
 const DELETE_DIAGNOSTICS_SQL = `DELETE FROM parser_diagnostics WHERE capsule_id = :c AND document_id = :d AND code <> '${READ_STARTED_CODE}'`;
@@ -135,7 +135,7 @@ const SELECT_DOCUMENT_TEXT_WINDOW_SPAN_SQL = [
 ].join(" ");
 
 const SELECT_DOCUMENT_TEXT_WINDOWS_IN_RANGE_SQL = [
-  "SELECT normalized_text, character_start AS character_start",
+  "SELECT normalized_text, character_start, character_end",
   "FROM document_text_windows",
   "WHERE capsule_id = :c AND document_id = :d AND character_end > :from AND character_start < :to",
   "ORDER BY window_index ASC",
@@ -159,8 +159,12 @@ const DELETE_DOCUMENT_SQL = "DELETE FROM documents WHERE capsule_id = :c AND id 
 const DELETE_DOCUMENT_BY_ID_SQL = "DELETE FROM documents WHERE id = :id";
 const SELECT_DOCUMENT_CAPSULE_BY_ID_SQL =
   "SELECT capsule_id, content_hash FROM documents WHERE id = :id";
-const UPDATE_DOCUMENT_STATUS_SQL =
-  "UPDATE documents SET status = :status WHERE capsule_id = :c AND id = :d";
+const UPDATE_DOCUMENT_STATUS_SQL = [
+  "UPDATE documents SET status = :status,",
+  "  blob_ref = (SELECT content_hash FROM document_blobs",
+  "    WHERE capsule_id = :c AND content_hash = documents.blob_ref)",
+  "WHERE capsule_id = :c AND id = :d",
+].join(" ");
 const DELETE_UNREFERENCED_DOCUMENT_BLOBS_SQL = [
   "DELETE FROM document_blobs",
   "WHERE capsule_id = :c",
@@ -451,16 +455,24 @@ export function readDocumentTextRange(
   const key = { c: String(capsuleId), d: String(documentId) };
   const windows = db
     .prepare(SELECT_DOCUMENT_TEXT_WINDOWS_IN_RANGE_SQL)
-    .all({ ...key, from, to }) as unknown as readonly WindowFullRow[];
+    .all({ ...key, from, to }) as unknown as readonly (WindowFullRow & {
+    readonly character_end: number;
+  })[];
   const first = windows[0];
   if (first !== undefined) {
-    const text = windows
-      .map((row) => {
-        const start = row.character_start;
-        return cipher.openText(row.normalized_text).slice(Math.max(0, from - start), to - start);
-      })
-      .join("");
-    return { text, from: Math.max(from, first.character_start) };
+    if (first.character_start > from) return undefined;
+    const parts: string[] = [];
+    let next = first.character_start;
+    for (const window of windows) {
+      if (window.character_start !== next) return undefined;
+      const text = cipher.openText(window.normalized_text);
+      next += text.length;
+      if (next !== window.character_end) return undefined;
+      parts.push(
+        text.slice(Math.max(0, from - window.character_start), to - window.character_start),
+      );
+    }
+    return { text: parts.join(""), from };
   }
   const single = statements(db).selectDocumentText.get(key) as DocumentTextRow | undefined;
   if (single === undefined) return undefined;
@@ -496,6 +508,24 @@ export function deleteDocumentRow(
 
 export function collectGarbageDocumentBlobs(db: DatabaseSync, capsuleId: KnowledgeCapsuleId): void {
   statements(db).deleteUnreferencedDocumentBlobs.run({ c: capsuleId });
+}
+
+/** Removes one stored original inside the transaction that withdraws its document. */
+export function withdrawStoredDocumentBlob(
+  db: DatabaseSync,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+): void {
+  const hash = readExistingDocumentRow(db, capsuleId, documentId)?.blob_ref;
+  if (typeof hash !== "string") return;
+  db.prepare("UPDATE documents SET blob_ref = NULL WHERE capsule_id = :c AND id = :d").run({
+    c: capsuleId,
+    d: documentId,
+  });
+  db.prepare(`${DELETE_UNREFERENCED_DOCUMENT_BLOBS_SQL} AND content_hash = :hash`).run({
+    c: capsuleId,
+    hash,
+  });
 }
 
 export function updateDocumentStatusRow(
@@ -758,6 +788,7 @@ export function deleteCapsuleDiagnosticsByCode(
 
 interface ExistingDocumentRow {
   readonly content_hash: string;
+  readonly blob_ref: string | null;
   readonly status: string;
   readonly size_bytes: number;
   readonly media_type: string;

@@ -34,7 +34,7 @@ import {
 import { savePrivateJson } from "../private-json.js";
 import { recordMcpRelay, resolveMcpSecretHeaders } from "./mcpCredentialRelay.js";
 import { HUNG_TIMEOUTS_BEFORE_RECYCLE, McpReconnectPolicy } from "./mcpReconnectPolicy.js";
-import type { McpSettingsStore } from "./mcpSettingsStore.js";
+import { McpServerAdmissionChangedError, type McpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 
 import { raceAbort } from "../abort-race.js";
@@ -103,6 +103,20 @@ function currentGeneration(
     return options.settings.generation(server, correlationId);
   } catch {
     throw new ManagedMcpError("not-admitted");
+  }
+}
+
+/** One verified read admits the attached connection and supplies what its metadata is checked for. */
+function admittedSecrets(
+  options: Options,
+  server: McpServerDefinition,
+  correlationId: string,
+): ReadonlyMap<string, string> {
+  try {
+    return options.settings.admittedSecrets(server, correlationId);
+  } catch (error) {
+    if (error instanceof McpServerAdmissionChangedError) throw new ManagedMcpError("not-admitted");
+    throw error;
   }
 }
 
@@ -420,14 +434,14 @@ function guardedConnection(
   signal: AbortSignal,
   connection: ExternalMcpConnection,
   health: ConnectionHealth,
-  correlationId: string,
+  configured: ReadonlyMap<string, string>,
 ): ExternalMcpConnection {
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
   const floor = (known: Iterable<string>): string[] => [
     ...known,
     ...oauthCredentials(options, server),
   ];
-  const secrets = floor(options.settings.connectionSecrets(server, correlationId).values());
+  const secrets = floor(configured.values());
   admitMetadata(connection, secrets);
   return {
     signal: connection.signal,
@@ -591,9 +605,9 @@ async function openConnection(
     serverDigest: createHash("sha256").update(server.name).digest("hex"),
   });
   try {
-    currentGeneration(options, server, correlationId);
+    const configured = admittedSecrets(options, server, correlationId);
     if (signal.aborted || client.signal.aborted) throw new ManagedMcpError("closed");
-    return guardedConnection(options, server, signal, client, health, correlationId);
+    return guardedConnection(options, server, signal, client, health, configured);
   } catch (error) {
     // The failed handoff never installs an entry that can close this connection later.
     void client.close().catch(() => undefined);

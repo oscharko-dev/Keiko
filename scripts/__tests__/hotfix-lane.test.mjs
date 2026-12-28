@@ -461,6 +461,8 @@ describe("the ci aggregate under the hotfix lane", () => {
     FIREFOX_RESULT: "skipped",
     WEBKIT_RESULT: "skipped",
     SBOM_PROVENANCE_RESULT: "skipped",
+    SCRIPTS_RESULT: "skipped",
+    PLAN_CHECKS_RESULT: "skipped",
     CI_EVENT_NAME: "pull_request",
     TREE_VERIFIED: "false",
     HOTFIX_LANE: "true",
@@ -469,14 +471,18 @@ describe("the ci aggregate under the hotfix lane", () => {
 
   function aggregate(overrides) {
     const script = CI.jobs.ci.steps[0].run;
+    const directory = mkdtempSync(join(tmpdir(), "lane-verdict-"));
+    const summary = join(directory, "summary.md");
     try {
       execFileSync("bash", ["-e", "-c", script], {
-        env: { PATH: process.env.PATH, ...green, ...overrides },
+        env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary, ...green, ...overrides },
         stdio: "pipe",
       });
       return 0;
     } catch (error) {
       return typeof error.status === "number" ? error.status : 1;
+    } finally {
+      rmSync(directory, { force: true, recursive: true });
     }
   }
 
@@ -518,6 +524,8 @@ describe("the ci aggregate under the hotfix lane", () => {
         HOTFIX_LANE: "false",
         REPOSITORY_LINT_RESULT: "success",
         COVERAGE_SONAR_RESULT: "success",
+        SCRIPTS_RESULT: "success",
+        PLAN_CHECKS_RESULT: "skipped",
         FIREFOX_RESULT: "success",
         WEBKIT_RESULT: "success",
         HOTFIX_LANE_RESULT: "success",
@@ -528,6 +536,8 @@ describe("the ci aggregate under the hotfix lane", () => {
         HOTFIX_LANE: "false",
         REPOSITORY_LINT_RESULT: "success",
         COVERAGE_SONAR_RESULT: "success",
+        SCRIPTS_RESULT: "success",
+        PLAN_CHECKS_RESULT: "skipped",
         FIREFOX_RESULT: "success",
         WEBKIT_RESULT: "success",
         HOTFIX_LANE_RESULT: "skipped",

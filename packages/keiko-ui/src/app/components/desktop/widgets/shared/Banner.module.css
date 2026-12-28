@@ -38,6 +38,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Seen only in a narrow header, below. */
+.cmpShortLine {
+  display: none;
+}
+
 .cmpBanner[data-in-notice-row] {
   flex-wrap: wrap;
   gap: var(--space-4);
@@ -91,18 +96,29 @@
 
 @container (max-width: 340px) {
   .cmpBanner[data-in-header] {
+    gap: 6px;
     padding: 0;
     border: 0;
     background: transparent;
   }
 
-  /* The mark keeps the level; the line stays for assistive technology, and the button's tooltip
-     carries it for the eye. */
+  /* The short line stands in for the line, which stays for assistive technology; the tooltips
+     carry the whole message for the eye. */
   .cmpBanner[data-in-header] .cmpText {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
     clip-path: inset(50%);
+  }
+
+  .cmpBanner[data-in-header] .cmpShortLine {
+    display: block;
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    font-size: var(--text-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

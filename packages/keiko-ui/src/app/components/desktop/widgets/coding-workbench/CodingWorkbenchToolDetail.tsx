@@ -257,9 +257,11 @@ function failureSentence(
 /** The opened row's text: the agent's prompt, the call's arguments, its message and its result. */
 export function ToolTextDetail({
   tool,
+  fullDiff,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
+  readonly fullDiff?: string | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const facts = tool.presentation;
@@ -289,7 +291,7 @@ export function ToolTextDetail({
         />
       )}
       {facts.output === undefined || outputInDetails ? null : (
-        <ToolOutputBlock tool={tool} output={facts.output} t={t} />
+        <ToolOutputBlock tool={tool} output={facts.output} fullDiff={fullDiff} t={t} />
       )}
       <TechnicalToolDetails tool={tool} t={t} structuredOutput={outputInDetails} />
       {facts.outputShortened === undefined ? null : (
@@ -389,14 +391,27 @@ function ToolTextBlock({
 function ToolOutputBlock({
   tool,
   output,
+  fullDiff,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
   readonly output: CodingSafeActivityToolOutput;
+  readonly fullDiff?: string | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const plain = <ToolOutputText output={output} report={tool.tool === "subagent"} t={t} />;
-  const diff = completeDiffText(tool);
+  const plain =
+    fullDiff === undefined ? (
+      <ToolOutputText output={output} report={tool.tool === "subagent"} t={t} />
+    ) : (
+      <ToolTextBlock
+        label={t("codingWorkbench.activity.output")}
+        what="output"
+        text={fullDiff}
+        truncated={false}
+        t={t}
+      />
+    );
+  const diff = fullDiff ?? completeDiffText(tool);
   if (diff === undefined) return plain;
   return (
     <DiffBlockView
@@ -404,6 +419,7 @@ function ToolOutputBlock({
       standard={plain}
       surface="tool-diff"
       regionLabel={t("codingWorkbench.activity.diffRegion")}
+      requireComplete={fullDiff !== undefined}
     />
   );
 }

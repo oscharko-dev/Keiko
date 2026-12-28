@@ -282,7 +282,6 @@ function evaluateStoredCitation(
 
 // The cited passage an authorized open hands the viewer to frame on its page: bounded, and shown as
 // the person reads it (the live redactor follows the content policy).
-const PDF_PREVIEW_PASSAGE_MAX_CHARS = 4000;
 
 function citedPassage(
   store: ReturnType<typeof openStoreForDeps>["store"],
@@ -296,20 +295,15 @@ function citedPassage(
   // differs, the viewer is served the archived blob of the cited version, and text of another
   // revision must not be framed on its pages: the same version decision as the display anchor.
   if (current.documentContentHash !== authority.citation.documentContentHash) return undefined;
-  const excerpt = readCitationExcerpt(
-    store,
-    current.lineage.capsuleId,
-    {
-      capsuleId: current.lineage.capsuleId,
-      sourceId: current.lineage.sourceId,
-      documentId: current.lineage.documentId,
-      chunkId: current.lineage.chunkId,
-      characterStart: current.characterStart,
-      characterEnd: current.characterEnd,
-      safeDisplayName: current.documentLabel,
-    },
-    PDF_PREVIEW_PASSAGE_MAX_CHARS,
-  );
+  const excerpt = readCitationExcerpt(store, current.lineage.capsuleId, {
+    capsuleId: current.lineage.capsuleId,
+    sourceId: current.lineage.sourceId,
+    documentId: current.lineage.documentId,
+    chunkId: current.lineage.chunkId,
+    characterStart: current.characterStart,
+    characterEnd: current.characterEnd,
+    safeDisplayName: current.documentLabel,
+  });
   return excerpt.length === 0 ? undefined : excerpt;
 }
 

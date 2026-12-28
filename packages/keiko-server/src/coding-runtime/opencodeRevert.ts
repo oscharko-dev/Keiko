@@ -15,6 +15,7 @@ import type {
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
+  listedPaths,
   listedTurnFiles,
   type CodingRuntimeRevertCounts,
   type CodingRuntimeRevertRefusal,
@@ -126,6 +127,9 @@ const CODING_RUNTIME_REVERT_APPLIED_OPERATION = defineActivityLogOperation({
     fileCount: { type: "integer", dataClass: "count", required: true },
     additions: { type: "integer", dataClass: "count", required: true },
     deletions: { type: "integer", dataClass: "count", required: true },
+    // Undo only: files taken back that somebody besides the turn's own edits may have changed.
+    unattributedCount: { type: "integer", dataClass: "count", required: false },
+    restoreUnavailable: { type: "boolean", dataClass: "closed-enum", required: false },
     interrupted: { type: "boolean", dataClass: "closed-enum", required: true },
     // The user messages of the turn the undo reached: the human's request and Keiko's continuations.
     stepCount: { type: "integer", dataClass: "count", required: false },
@@ -268,16 +272,21 @@ export interface UncertainRevert {
  * after the newest such call that wrote it settled. Reset when a turn starts.
  */
 export interface OpenCodeAgentImages {
-  /** The admitted edit calls' targets, until the runtime reports the call settled. */
+  /** The admitted edit calls' targets, until the runtime reports the call settled or failed. */
   readonly pending: Map<string, readonly string[]>;
   /** Each file's fingerprint as the turn's own newest edit of it left it. */
   readonly files: Map<string, string>;
   /**
    * Each file's fingerprint as the turn's first admitted native edit of it found it, read before
    * that edit ran: what an Undo must leave there (`absent` for a file the edit creates). A file only
-   * a shell command changed has none.
+   * a shell command changed has none, and one already changed in this turn has no known start.
    */
   readonly turnStart: Map<string, string>;
+  /** Files that were no longer as the turn's last edit left them when its next one was admitted. */
+  readonly changedBetween: Set<string>;
+  /** The owner of a deferred fingerprint for a file the bounded synchronous read could not prove. */
+  readonly captureOwners: Map<string, symbol>;
+  readonly startedAtMs: number;
   /** The captures still running; a revert waits for them. */
   work: Promise<void>;
   /** Undefined for a turn whose start was never seen. */
@@ -312,6 +321,8 @@ export function noteOpenCodeUnnamedWrite(run: OpenCodeAgentImageRun): void {
 export interface OpenCodeAgentImageRun {
   readonly runId: string;
   readonly workspaceRoot: string;
+  /** Whether the client remains available for Undo. Stop clears this before the terminal wait ends. */
+  readonly revertReady?: boolean | undefined;
   agentImages?: OpenCodeAgentImages | undefined;
 }
 
@@ -319,17 +330,13 @@ export interface OpenCodeAgentImageRun {
 const AGENT_IMAGE_PENDING_MAX = 256;
 
 /** The slice of a ready native run the revert needs; the composition's `ReadyRun` satisfies it. */
-export interface OpenCodeRevertRun {
-  readonly runId: string;
-  readonly workspaceRoot: string;
+export interface OpenCodeRevertRun extends OpenCodeAgentImageRun {
   readonly sessionId: string;
   readonly client: Pick<
     OpenCodeV2HttpClient,
     "active" | "clearRevert" | "commitRevert" | "messages" | "sessionDiff" | "stageRevert"
   >;
   revert?: OpenCodeStagedRevert | undefined;
-  /** Whether the client remains available for Undo. Stop clears this before the terminal wait ends. */
-  readonly revertReady?: boolean | undefined;
   /**
    * Counts the run's interrupts (`abortTask`): it advances when one begins and again when it ends,
    * so an odd value means a stop is interrupting the session now. A state read that fails while it
@@ -341,7 +348,6 @@ export interface OpenCodeRevertRun {
    * (`recordOpenCodeTurnImage`); `undefined` inside the promise when recording them failed.
    */
   turnImage?: Promise<OpenCodeRevertWitness | undefined> | undefined;
-  agentImages?: OpenCodeAgentImages | undefined;
   /** The Git index as the human's turn started and settled (`beginOpenCodeTurnImages`). */
   turnIndex?: TurnIndexRecord | undefined;
   /** The runtime's data directory, which holds its Undo record; only its state is ever logged. */
@@ -470,6 +476,9 @@ async function revertTurn(
 interface AppliedRevert extends CodingRuntimeRevertCounts {
   readonly ok: true;
   readonly interrupted: boolean;
+  /** Files taken back that the turn's own edits do not explain (undo only). */
+  readonly unattributed?: number | undefined;
+  readonly restoreUnavailable?: true | undefined;
   /** The turn's user messages the revert reached (undo only). */
   readonly steps?: number | undefined;
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
@@ -710,6 +719,8 @@ async function recordStagedTurn(
   return {
     ok: true,
     interrupted: busy,
+    unattributed: unattributedFiles(run, staged.files).length,
+    ...(undoLacksRestoreWitness(record) ? { restoreUnavailable: true as const } : {}),
     steps: range?.steps,
     indexPathCount: index.restoredCount,
     ...countsOf(record),
@@ -1190,6 +1201,7 @@ function heldRevertState(
   return {
     staged: true,
     ...countsOf(staged),
+    ...(undoLacksRestoreWitness(staged) ? { restoreUnavailable: true as const } : {}),
     ...(staged.index === undefined ? {} : { index: staged.index }),
     ...stagedIndexPaths(staged),
   };
@@ -1213,20 +1225,42 @@ async function withheldRevertState(
   return changed > 0 ? { ...none, unavailable: reason } : none;
 }
 
-/** The counts and paths of a run whose newest turn can still be undone. */
-async function offeredRevertState(
+function undoLacksRestoreWitness(staged: OpenCodeStagedRevert): boolean {
+  return staged.files.some((file) => {
+    const signature = staged.witness?.get(file);
+    return signature === undefined || signature === START_UNKNOWN;
+  });
+}
+
+function namedTurnFiles(
+  run: OpenCodeRevertRun,
+  diffs: readonly OpenCodeV2FileDiff[],
+): Pick<CodingRuntimeRevertState, "files" | "unattributed"> {
+  if (diffs.length === 0) return {};
+  const files = listedTurnFiles(diffs);
+  const others = unattributedFiles(run, diffs);
+  if (others.length === 0) return { files };
+  return { files, unattributed: { count: others.length, paths: listedPaths(others) } };
+}
+
+async function inspectedRevertState(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
-): Promise<CodingRuntimeRevertState> {
+  images: OpenCodeAgentImages | undefined,
+  turnIndex: OpenCodeRevertRun["turnIndex"],
+  overtaken: () => boolean,
+): Promise<CodingRuntimeRevertState | undefined> {
   const diffs = await turnDiff(run);
+  const attribution = images?.work;
+  await attribution;
   const indexPaths = await indexPathCount(ports, run);
-  // A turn whose index record is incomplete keeps Undo offered, with no path claimed: the Undo
-  // restores nothing for it and reports the index `unavailable`.
-  const incomplete = await turnIndexIncomplete(run.turnIndex, governedIndexRecord(run.runId));
+  // An incomplete index keeps Undo offered, even when it cannot name or restore an index path.
+  const incomplete = await turnIndexIncomplete(turnIndex, governedIndexRecord(run.runId));
+  if (overtaken() || images?.work !== attribution) return undefined;
   return {
     staged: false,
     ...diffCounts(diffs),
-    ...(diffs.length > 0 ? { files: listedTurnFiles(diffs) } : {}),
+    ...namedTurnFiles(run, diffs),
     ...(indexPaths > 0 ? { indexPathCount: indexPaths } : {}),
     ...(incomplete ? { indexIncomplete: true } : {}),
   };
@@ -1239,21 +1273,26 @@ async function revertState(
 ): Promise<CodingRuntimeRevertState | undefined> {
   const run = ports.readyRun(runId);
   if (run === undefined) return undefined;
-  const interrupts = run.interruptSeq ?? 0;
+  const interrupts = interruptSequence(run);
+  const unavailable = ports.undoUnavailable;
+  const turnImage = run.turnImage;
+  const images = run.agentImages;
+  const turnIndex = run.turnIndex;
+  const overtaken = (): boolean =>
+    readOvertaken(ports, run, interrupts, ended) ||
+    (unavailable !== undefined
+      ? run.turnImage !== turnImage
+      : run.agentImages !== images || run.turnIndex !== turnIndex || run.revert !== undefined);
   try {
-    if (ports.undoUnavailable !== undefined) {
-      const turnImage = run.turnImage;
-      const state = await withheldRevertState(run, ports.undoUnavailable);
-      if (turnImage !== run.turnImage || readOvertaken(ports, run, interrupts, ended)) {
-        return undefined;
-      }
-      return state;
+    if (unavailable !== undefined) {
+      const state = await withheldRevertState(run, unavailable);
+      return overtaken() ? undefined : state;
     }
     const held = heldRevertState(run.revert);
     if (held !== undefined) return held;
-    return await offeredRevertState(ports, run);
+    return await inspectedRevertState(ports, run, images, turnIndex, overtaken);
   } catch (error) {
-    if (readOvertaken(ports, run, interrupts, ended)) return undefined;
+    if (overtaken()) return undefined;
     recordRevertRefusal(ports, runId, "state", "revert-failed", undefined, error);
     return undefined;
   }
@@ -1278,8 +1317,12 @@ function readOvertaken(
 
 /** Whether an interrupt was running, or began and ended, since the run's `interruptSeq` was `seen`. */
 function interruptOvertook(run: OpenCodeRevertRun, seen: number): boolean {
-  const now = run.interruptSeq ?? 0;
+  const now = interruptSequence(run);
   return now !== seen || now % 2 === 1;
+}
+
+function interruptSequence(run: OpenCodeRevertRun): number {
+  return run.interruptSeq ?? 0;
 }
 
 /**
@@ -1458,6 +1501,33 @@ function settledUnclaimed(run: OpenCodeRevertRun): boolean {
   return turn !== undefined && (turn.shared || !turn.unnamed);
 }
 
+/**
+ * The files somebody besides the turn's own edits may have changed while it ran. Nobody tells Keiko
+ * when a program outside it saves a file, and a command does not name what it writes, so the two
+ * cannot be told apart: an Undo takes both back, and the question before it names them. Those are
+ * the files no settled edit of the turn wrote, and those that did not hold what the turn started
+ * with, or what its last edit left, when an edit was admitted.
+ */
+function unattributedFiles(
+  run: OpenCodeRevertRun,
+  diffs: readonly OpenCodeV2FileDiff[],
+): readonly string[] {
+  return diffs.filter((diff) => !explainedByEdits(run.agentImages, diff)).map(({ file }) => file);
+}
+
+function explainedByEdits(
+  images: OpenCodeAgentImages | undefined,
+  { file, status }: OpenCodeV2FileDiff,
+): boolean {
+  if (images === undefined || !images.files.has(file) || images.changedBetween.has(file))
+    return false;
+  const start = images.turnStart.get(file);
+  // The diff says whether the file existed when the turn started; the first edit must have found it so.
+  return (
+    start !== undefined && start !== START_UNKNOWN && (start === "absent") === (status === "added")
+  );
+}
+
 function provenBy(recorded: string | undefined, now: string | undefined): recorded is string {
   return recorded !== undefined && recorded !== "unverifiable" && now === recorded;
 }
@@ -1480,20 +1550,29 @@ const START_UNKNOWN = "unverifiable";
 
 /**
  * The file's fingerprint at admission, or the explicit `START_UNKNOWN` marker when it cannot be
- * read or proven (a read error, a link, a non-file, an oversized file). An unknown start is no
+ * read or proven (a read error, a link, a non-file, an oversized file), or when the file changed
+ * after the turn started, so it no longer holds what an Undo brings back. An unknown start is no
  * expectation: the file is treated like one only a shell command changed, so the Undo cannot check
  * it and a later Restore of it is refused. Leaving no entry would read as "nothing to check".
  */
-function fileSignatureOrUnknown(root: string, file: string): string {
+function fileSignatureOrUnknown(root: string, file: string, unchangedSinceMs?: number): string {
   try {
-    return fileSignatureSync(root, file) ?? START_UNKNOWN;
+    return fileSignatureSync(root, file, unchangedSinceMs) ?? START_UNKNOWN;
   } catch {
     return START_UNKNOWN;
   }
 }
 
 function freshAgentImages(): OpenCodeAgentImages {
-  return { pending: new Map(), files: new Map(), turnStart: new Map(), work: Promise.resolve() };
+  return {
+    pending: new Map(),
+    files: new Map(),
+    turnStart: new Map(),
+    changedBetween: new Set(),
+    captureOwners: new Map(),
+    startedAtMs: Date.now(),
+    work: Promise.resolve(),
+  };
 }
 
 /** A new turn starts: neither the last turn's settled image nor its edits prove anything now. */
@@ -1506,6 +1585,23 @@ export function beginOpenCodeTurnImages(run: OpenCodeRevertRun): void {
   run.agentImages.turn = beginTurnAtWork(run.workspaceRoot);
 }
 
+/**
+ * What an admitted edit finds in a file: the turn's start for its first edit; for a later one what
+ * the turn's last edit left, or still the start when no edit of it has completed.
+ */
+function noteFoundAtAdmission(images: OpenCodeAgentImages, root: string, file: string): void {
+  if (!images.turnStart.has(file)) {
+    images.turnStart.set(file, fileSignatureOrUnknown(root, file, images.startedAtMs));
+    return;
+  }
+  // An edit of the file that has not settled may have written it already: nothing to compare with.
+  const unsettled = [...images.pending.values()].some((targets) => targets.includes(file));
+  const left = images.files.get(file) ?? images.turnStart.get(file);
+  images.captureOwners.delete(file);
+  if (!unsettled && (left === START_UNKNOWN || fileSignatureOrUnknown(root, file) !== left))
+    images.changedBetween.add(file);
+}
+
 /** Remembers the targets of an admitted native edit call until the runtime reports it settled. */
 export function noteOpenCodeEditTargets(
   run: OpenCodeAgentImageRun,
@@ -1514,15 +1610,17 @@ export function noteOpenCodeEditTargets(
 ): void {
   if (files.length === 0) return;
   run.agentImages ??= freshAgentImages();
-  const { pending, turnStart } = run.agentImages;
-  for (const file of files) {
-    if (turnStart.has(file)) continue;
-    turnStart.set(file, fileSignatureOrUnknown(run.workspaceRoot, file));
-  }
+  const { pending } = run.agentImages;
+  for (const file of files) noteFoundAtAdmission(run.agentImages, run.workspaceRoot, file);
   pending.delete(callKey);
   pending.set(callKey, files);
   const oldest = pending.size > AGENT_IMAGE_PENDING_MAX ? pending.keys().next().value : undefined;
   if (oldest !== undefined) pending.delete(oldest);
+}
+
+/** An admitted edit whose completion will never be seen: it failed, or it ran in a child session. */
+export function forgetOpenCodeEdit(run: OpenCodeAgentImageRun, callKey: string): void {
+  run.agentImages?.pending.delete(callKey);
 }
 
 /**
@@ -1538,13 +1636,27 @@ export function recordOpenCodeEditSettled(
   const files = images?.pending.get(callKey);
   if (images === undefined || files === undefined) return;
   images.pending.delete(callKey);
+  if (revertClientClosed(run)) return;
+  const owner = Symbol();
+  const deferred = files.filter((file) => {
+    const signature = fileSignatureOrUnknown(run.workspaceRoot, file);
+    images.files.set(file, signature);
+    if (signature !== START_UNKNOWN) {
+      images.captureOwners.delete(file);
+      return false;
+    }
+    images.captureOwners.set(file, owner);
+    return true;
+  });
   images.work = images.work
     .then(async () => {
-      const current = await signatures(run.workspaceRoot, files);
-      files.forEach((file, index) => images.files.set(file, current[index] ?? "unverifiable"));
+      if (revertClientClosed(run)) return;
+      const current = await signatures(run.workspaceRoot, deferred);
+      if (!revertClientClosed(run)) applyDeferredEditImages(images, owner, deferred, current);
     })
     .catch((error: unknown) => {
-      for (const file of files) images.files.set(file, "unverifiable");
+      if (revertClientClosed(run)) return;
+      applyDeferredEditImages(images, owner, deferred, []);
       recordRevertRefused(activityLog, {
         runId: run.runId,
         operation: "state",
@@ -1553,6 +1665,19 @@ export function recordOpenCodeEditSettled(
         error,
       });
     });
+}
+
+function applyDeferredEditImages(
+  images: OpenCodeAgentImages,
+  owner: symbol,
+  files: readonly string[],
+  signatures: readonly (string | undefined)[],
+): void {
+  for (const [index, file] of files.entries()) {
+    if (images.captureOwners.get(file) !== owner) continue;
+    images.files.set(file, signatures[index] ?? START_UNKNOWN);
+    images.captureOwners.delete(file);
+  }
 }
 
 /**
@@ -1586,7 +1711,7 @@ export function recordOpenCodeTurnImage(
   });
 }
 
-function revertClientClosed(run: OpenCodeRevertRun): boolean {
+function revertClientClosed(run: OpenCodeAgentImageRun): boolean {
   return run.revertReady === false;
 }
 
@@ -1778,7 +1903,10 @@ function recordRevertApplied(
   runId: string,
   action: CodingWorkbenchRuntimeRevertAction | "commit" | "cleared",
   outcome: CodingRuntimeRevertCounts &
-    Pick<AppliedRevert, "index" | "indexPathCount" | "settlement" | "steps"> & {
+    Pick<
+      AppliedRevert,
+      "index" | "indexPathCount" | "settlement" | "steps" | "unattributed" | "restoreUnavailable"
+    > & {
       readonly interrupted: boolean;
     },
   correlationId: string | undefined,
@@ -1794,6 +1922,8 @@ function recordRevertApplied(
         additions: outcome.additions,
         deletions: outcome.deletions,
         interrupted: outcome.interrupted,
+        ...(outcome.unattributed === undefined ? {} : { unattributedCount: outcome.unattributed }),
+        ...(outcome.restoreUnavailable === true ? { restoreUnavailable: true } : {}),
         ...(outcome.steps === undefined ? {} : { stepCount: outcome.steps }),
         ...(outcome.settlement === undefined ? {} : { settlement: outcome.settlement }),
         ...(outcome.index === undefined

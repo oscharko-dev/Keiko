@@ -62,6 +62,8 @@
 .resourceState[data-tone="warning"],
 .activityBadge[data-state="waiting-for-trust"],
 .activityBadge[data-state="isolation-unavailable"],
+.activityBadge[data-state="runner-unavailable"],
+.activityBadge[data-state="runner-refused"],
 .activityBadge[data-state="scripts-refused"],
 .activityBadge[data-state="dependencies-unavailable"],
 .activityBadge[data-state="waiting-for-approval"],
@@ -743,6 +745,10 @@ output.helpText {
 
 .cmpStreamNotice[data-tone="warning"] > svg {
   color: var(--feedback-warning);
+}
+
+.cmpEarlierSummaryDraft {
+  margin: var(--space-3) var(--space-6);
 }
 
 .cmpTaskSeedOverflow {
@@ -1773,9 +1779,14 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolCard .activityBadge {
+  display: block;
+  min-inline-size: 0;
   border: 0;
   background: transparent;
   padding: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
 }
 
 .toolIcon {
@@ -1827,12 +1838,18 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 .toolMeta .timelineTitle {
   flex: 0 0 auto;
+  max-inline-size: 100%;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A case with a text outcome can grow to keep both labels readable in a narrow window. */
+.cmpActivitySummary:has(> .activityBadge) .toolMeta .timelineTitle {
+  white-space: normal;
 }
 
 .toolName {

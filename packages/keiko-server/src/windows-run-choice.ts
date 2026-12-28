@@ -1,10 +1,10 @@
 import { realpathSync } from "node:fs";
 
+import { reportServerLogFailure } from "@oscharko-dev/keiko-activity-log";
 import type {
   UpdateWindowsRunChoiceWire,
   WindowsRunChoiceWire,
 } from "@oscharko-dev/keiko-contracts";
-import { reportServerLogFailure } from "@oscharko-dev/keiko-activity-log";
 import {
   parseUpdateWindowsRunChoiceWire,
   UNKNOWN_REPOSITORY_ERROR_CODE,
@@ -33,8 +33,19 @@ import { registeredProjectPathFor } from "./project-removal-cleanup.js";
 import { errorBody } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiStore, WindowsRunChoiceRecord } from "./store/index.js";
-import { presentRepositoryId } from "./task-workspace/canonical-root.js";
-import { inspectWorkspaceRootIdentity } from "./workspace-root-identity.js";
+import type { WindowsRunChoiceUpdate } from "./store/types.js";
+import { keikoOwnRootRefused, presentRepositoryId } from "./task-workspace/canonical-root.js";
+import { deriveRepositoryId } from "./task-workspace/naming.js";
+import {
+  deriveWorkspaceRootRef,
+  findRegisteredWorkspaceProjectPath,
+  inspectWorkspaceRootIdentity,
+} from "./workspace-root-identity.js";
+import {
+  resolveCurrentWorkspaceRootMembership,
+  type CurrentWorkspaceRootMembership,
+  WorkspaceRootMembershipError,
+} from "./workspace-root-membership.js";
 
 /**
  * The person's choice for one project on Windows: Keiko's sandbox, or the same conditions as OpenCode
@@ -81,6 +92,13 @@ type ChoiceDeps = Pick<
 interface ChoiceFolder {
   readonly id: string;
   readonly root: string;
+  readonly verifiedFolderIdentity?: string | undefined;
+}
+
+interface OpenedChoiceProject {
+  readonly registration: string;
+  readonly folder: ChoiceFolder | undefined;
+  readonly offlineCheckoutChoice?: WindowsRunChoiceRecord;
 }
 
 /**
@@ -92,10 +110,53 @@ interface ChoiceFolder {
 function choiceFolder(
   deps: Pick<UiHandlerDeps, "workspaceLifecycle">,
   opened: string,
+  verified?: CurrentWorkspaceRootMembership,
 ): ChoiceFolder | undefined {
-  const { root } = githubIssueReaderGrantRoot(deps, opened);
-  const id = presentRepositoryId(root);
-  return id === undefined ? undefined : { id, root };
+  const { root, inherited } = githubIssueReaderGrantRoot(deps, opened, verified?.realRoot);
+  const verifiedFolderIdentity = inherited ? undefined : verified?.objectIdentityDigest;
+  const id =
+    verifiedFolderIdentity === undefined ? presentRepositoryId(root) : deriveRepositoryId(root);
+  return id === undefined ? undefined : { id, root, verifiedFolderIdentity };
+}
+
+/** An offline Workbench may retain the exact checkout name from its registered workspace. */
+function offlineCheckoutProject(deps: ChoiceDeps, path: string): OpenedChoiceProject | undefined {
+  const rootRef = deriveWorkspaceRootRef(path);
+  const manifest = deps.store.findWorkspaceManifestRecordByRoot(rootRef);
+  const registration = manifest?.rootProjects.find((root) => root.rootRef === rootRef)?.projectPath;
+  if (registration === undefined || registeredRepositoryRoot(deps, registration) === undefined)
+    return undefined;
+  if (presentRepositoryId(path) !== undefined || presentRepositoryId(registration) !== undefined)
+    return undefined;
+  const saved = deps.store.readWindowsRunChoiceForRegisteredProject(
+    registration,
+    deriveRepositoryId(path),
+  );
+  if (saved === undefined) return undefined;
+  return { registration, folder: undefined, offlineCheckoutChoice: saved };
+}
+
+function openedChoiceProject(
+  deps: ChoiceDeps,
+  path: string,
+  correlationId: string | undefined,
+): OpenedChoiceProject | undefined {
+  const opened = registeredRepositoryRoot(deps, path);
+  if (opened !== undefined) return { registration: opened, folder: choiceFolder(deps, opened) };
+  // The Workbench binds a verified checkout using its physical root. The alternate route to a
+  // registered project must still prove the exact root and its current filesystem identity.
+  const registration = findRegisteredWorkspaceProjectPath(deps.store, path);
+  if (registration === undefined) return offlineCheckoutProject(deps, path);
+  if (keikoOwnRootRefused(path, correlationId)) return undefined;
+  try {
+    const membership = resolveCurrentWorkspaceRootMembership(deps.store, path);
+    if (membership.realRoot !== path) return undefined;
+    const folder = choiceFolder(deps, path, membership);
+    return folder === undefined ? undefined : { folder, registration };
+  } catch (error) {
+    if (error instanceof WorkspaceRootMembershipError) return undefined;
+    throw error;
+  }
 }
 
 /** The folder itself, whatever it is called: the identity a workspace registration records too. */
@@ -103,8 +164,8 @@ function folderIdentity(root: string): string | undefined {
   return inspectWorkspaceRootIdentity(realpathSync.native(root)).objectIdentityDigest;
 }
 
-function requireChosenFolder(stored: WindowsRunChoiceRecord, root: string): void {
-  const live = folderIdentity(root);
+function requireChosenFolder(stored: WindowsRunChoiceRecord, folder: ChoiceFolder): void {
+  const live = folder.verifiedFolderIdentity ?? folderIdentity(folder.root);
   if (live === undefined || live !== stored.folderIdentity)
     throw new Error("the choice was made for another folder than the one here now");
 }
@@ -134,13 +195,13 @@ function reportUnusedChoice(
  */
 function countingChoice(
   deps: Pick<RunChoiceDeps, "store" | "diagnostics">,
-  { id, root }: ChoiceFolder,
+  folder: ChoiceFolder,
   correlationId: string | undefined,
 ): WindowsRunChoiceRecord | undefined {
-  const stored = deps.store.readWindowsRunChoice(id);
+  const stored = deps.store.readWindowsRunChoice(folder.id);
   if (stored?.choice !== "standalone") return stored;
   try {
-    requireChosenFolder(stored, root);
+    requireChosenFolder(stored, folder);
     return stored;
   } catch (error) {
     reportUnusedChoice(deps, correlationId, "windows-run-choice.countingChoice", error);
@@ -149,9 +210,11 @@ function countingChoice(
 }
 
 /** The registered project a choice ends with: for a managed worktree its repository, if opened. */
-function choiceProject(deps: ChoiceDeps, opened: string): string {
-  const { root } = githubIssueReaderGrantRoot(deps, opened);
-  return registeredRepositoryRoot(deps, registeredProjectPathFor(deps, root)) ?? opened;
+function choiceProject(deps: ChoiceDeps, registration: string, folder: ChoiceFolder): string {
+  if (folder.verifiedFolderIdentity !== undefined) return registration;
+  return (
+    registeredRepositoryRoot(deps, registeredProjectPathFor(deps, folder.root)) ?? registration
+  );
 }
 
 type RunChoiceDeps = Pick<UiHandlerDeps, "diagnostics"> & {
@@ -253,12 +316,14 @@ function unprovenFolder(ctx: RouteContext): RouteResult {
 export function handleGetWindowsRunChoice(ctx: RouteContext, deps: ChoiceDeps): RouteResult {
   if (deps.windowsRunChoiceOffered !== true) return answer({ offered: false });
   const requested = requestedRepositoryPath(ctx);
-  const opened = requested === undefined ? undefined : registeredRepositoryRoot(deps, requested);
-  if (opened === undefined) return unknownRepository(ctx);
-  const folder = choiceFolder(deps, opened);
+  const project =
+    requested === undefined ? undefined : openedChoiceProject(deps, requested, ctx.correlationId);
+  if (project === undefined) return unknownRepository(ctx);
+  const { registration, folder, offlineCheckoutChoice } = project;
   if (folder === undefined) {
     // The panel can display the saved setting for withdrawal. A run still resolves a live folder.
-    const saved = deps.store.readWindowsRunChoiceForRegisteredProject(opened);
+    const saved =
+      offlineCheckoutChoice ?? deps.store.readWindowsRunChoiceForRegisteredProject(registration);
     return saved === undefined ? unknownRepository(ctx) : choiceAnswer(saved, undefined);
   }
   return choiceAnswer(
@@ -314,24 +379,57 @@ function provableFolder(
 interface ChoiceTarget {
   readonly repositoryId: string;
   readonly projectPath: string;
-  readonly root?: string;
+  readonly folder?: ChoiceFolder;
 }
 
 /** An unavailable project can withdraw its own stored preference by its exact registration. */
 function choiceTarget(
   deps: ChoiceDeps,
-  opened: string,
+  { registration, folder, offlineCheckoutChoice }: OpenedChoiceProject,
   choice: UpdateWindowsRunChoiceWire["choice"],
 ): ChoiceTarget | undefined {
-  const folder = choiceFolder(deps, opened);
   if (folder !== undefined) {
-    return { repositoryId: folder.id, projectPath: choiceProject(deps, opened), root: folder.root };
+    return {
+      repositoryId: folder.id,
+      projectPath: choiceProject(deps, registration, folder),
+      folder,
+    };
   }
   if (choice !== "sandbox") return undefined;
-  const saved = deps.store.readWindowsRunChoiceForRegisteredProject(opened);
+  const saved =
+    offlineCheckoutChoice ?? deps.store.readWindowsRunChoiceForRegisteredProject(registration);
   return saved === undefined
     ? undefined
-    : { repositoryId: saved.repositoryId, projectPath: opened };
+    : { repositoryId: saved.repositoryId, projectPath: registration };
+}
+
+function admittedChoiceUpdate(
+  ctx: RouteContext,
+  deps: ChoiceDeps,
+  update: UpdateWindowsRunChoiceWire,
+): WindowsRunChoiceUpdate | RouteResult {
+  const { repositoryPath, choice, expectedRevision } = update;
+  const project = openedChoiceProject(deps, repositoryPath, ctx.correlationId);
+  if (project === undefined) return unknownRepository(ctx);
+  const target = choiceTarget(deps, project, choice);
+  if (target === undefined) {
+    return choice === "standalone" ? unprovenFolder(ctx) : unknownRepository(ctx);
+  }
+  const { repositoryId, projectPath, folder } = target;
+  const source = "windows-run-choice.handlePutWindowsRunChoice";
+  const identity =
+    folder === undefined ? undefined : provableFolder(ctx, deps, folder.root, source);
+  if (folder?.verifiedFolderIdentity !== undefined && identity !== folder.verifiedFolderIdentity)
+    return unknownRepository(ctx);
+  const unbound = choice === "standalone" ? refusedStandalone(ctx, update, identity) : undefined;
+  if (unbound !== undefined) return unbound;
+  return {
+    repositoryId,
+    projectPath,
+    folderIdentity: identity,
+    choice,
+    expectedRevision,
+  };
 }
 
 /** The way out of the sandbox is stored only for the provable folder the person was shown. */
@@ -356,26 +454,10 @@ export async function handlePutWindowsRunChoice(
     const message = "This installation has one way to run projects.";
     return refused(ctx, 409, "WINDOWS_RUN_CHOICE_NOT_OFFERED", message);
   }
-  const { repositoryPath, choice, expectedRevision } = update;
-  const opened = registeredRepositoryRoot(deps, repositoryPath);
-  if (opened === undefined) return unknownRepository(ctx);
-  const target = choiceTarget(deps, opened, choice);
-  if (target === undefined) {
-    return choice === "standalone" ? unprovenFolder(ctx) : unknownRepository(ctx);
-  }
-  const { repositoryId, projectPath, root } = target;
-  const source = "windows-run-choice.handlePutWindowsRunChoice";
-  const identity = root === undefined ? undefined : provableFolder(ctx, deps, root, source);
-  const unbound = choice === "standalone" ? refusedStandalone(ctx, update, identity) : undefined;
-  if (unbound !== undefined) return unbound;
-  const stored = deps.store.updateWindowsRunChoice({
-    repositoryId,
-    projectPath,
-    folderIdentity: identity,
-    choice,
-    expectedRevision,
-  });
+  const admitted = admittedChoiceUpdate(ctx, deps, update);
+  if ("status" in admitted) return admitted;
+  const stored = deps.store.updateWindowsRunChoice(admitted);
   if (stored === undefined) return changedMeanwhile(ctx);
   logChange(ctx, deps, stored);
-  return choiceAnswer(stored, identity);
+  return choiceAnswer(stored, admitted.folderIdentity);
 }

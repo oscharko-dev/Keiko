@@ -493,6 +493,19 @@ source-page cursors cannot continue against the changed membership. This dynamic
 not permit reads outside the currently resolved selection or transfer its authority to another set.
 Authority previews do not open another Knowledge database or retain a membership cache.
 
+A Pod that is processed changes its document list all the time, so the final check of a result asks
+only what that result stands on (FU-1223-04.3): the attached selection with its resolved members,
+and the documents the result was made from. A `read` or `review` stands on its one document, down to
+the text; a `search` or `retrieve` on the documents its items name, each in the same revision and in
+a Pod whose policy and sources still permit it. The `inventory` stands on the whole list. A Pod that
+only pauses new questions while a run rebuilds one of its documents does not refuse a result already
+made. A search served although the list changed no longer claims `searchComplete`, carries no cursor
+into the old list and says how to search again. A `retrieve` reads the live index, which may miss a
+document while a run rebuilds it, so over a changed list it reports `searchComplete: false`, never
+`evidence: "none-found"`, asks for the search to be repeated and does not count as a search without
+new passages. A view that does not state what it claims over a changed list is refused.
+`knowledge.documents.operation` records `listingChanged`.
+
 Known source/cursor refusals from the versioned document and review tools retain their rejection
 while Chat presents a localized explanation and recovery from the current document inventory
 (#4405). The view derives from the canonical producer, failed result state and closed reason;

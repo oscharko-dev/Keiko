@@ -476,6 +476,65 @@ it("resolves all remote header credentials in one verified Settings decision", a
   }
 });
 
+it("admits an attached connection with credentials from one verified Settings read", async () => {
+  const f = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { "x-fixture": { secretEnv: "KEIKO_MCP_SECRET_FIRST" } },
+    },
+    { KEIKO_MCP_SECRET_FIRST: { server: "notes", value: "synthetic-first-secret-value" } },
+  );
+  const read = vi.spyOn(f.store, "read");
+  let readsAtAttach = 0;
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: (options) => {
+      readsAtAttach = read.mock.calls.length;
+      return Promise.resolve({
+        tools,
+        signal: options.signal,
+        call: () => Promise.resolve({ content: [] }),
+        close: () => Promise.resolve(),
+      });
+    },
+  });
+  managers.push(manager);
+  try {
+    await manager.connect(f.server.name, "initial-attach");
+    expect(read.mock.calls.length - readsAtAttach).toBe(1);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("preserves a credential-store read error after attaching and closes the incomplete connection", async () => {
+  const f = fixture({ kind: "remote", url: "https://synthetic.example.test/mcp" });
+  const fault = new Error("Synthetic credential store read error");
+  const close = vi.fn(() => Promise.resolve());
+  const read = vi.spyOn(f.store, "admittedSecrets").mockImplementation(() => {
+    throw fault;
+  });
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: ({ signal }) =>
+      Promise.resolve({ tools, signal, call: () => Promise.resolve({ content: [] }), close }),
+  });
+  managers.push(manager);
+  try {
+    await expect(manager.connect(f.server.name, "initial-attach")).rejects.toBe(fault);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    read.mockRestore();
+  }
+});
+
 it("ends a canceled relay wait while the shared attachment continues", async () => {
   const f = fixture();
   const opening = deferred<AbortSignal>();

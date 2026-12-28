@@ -493,16 +493,18 @@ describe("pptxParser", () => {
       ]);
       const result = await parse(bomb, { maxBytes: 4096 + bomb.byteLength });
 
-      // #4235: a size refusal has its own code; the ratio bound below stays MALFORMED_INPUT.
+      // #4235: a size refusal has its own code.
       expect(codes(result)).toEqual(["OVERSIZED_FILE"]);
     });
 
-    it("rejects an entry whose compression ratio exceeds the ratio bound", async () => {
-      const bomb = buildPptx([
-        slide("slide1.xml", "rId1", [shapeXml(undefined, paragraphXml("A".repeat(65_536)))]),
-      ]);
+    it("reads a highly compressed deck within the size limit (FU-1223-01.3)", async () => {
+      const text = "A".repeat(65_536);
+      const result = await parse(
+        buildPptx([slide("slide1.xml", "rId1", [shapeXml(undefined, paragraphXml(text))])]),
+      );
 
-      expect(codes(await parse(bomb))).toEqual(["MALFORMED_INPUT"]);
+      expect(result.diagnostics).toEqual([]);
+      expect(textOf(result)).toContain(text);
     });
 
     it("aborts a many-entry archive with PARSER_TIMEOUT instead of walking every entry", async () => {

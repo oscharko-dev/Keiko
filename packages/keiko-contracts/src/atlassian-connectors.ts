@@ -296,6 +296,16 @@ export const ATLASSIAN_CONNECTOR_PROVIDERS: readonly AtlassianConnectorProvider[
   "jira",
 ] as const satisfies readonly AtlassianConnectorProvider[]);
 
+export function isSafeAtlassianItemId(id: string): boolean {
+  return /^\d{1,32}$/u.test(id);
+}
+
+/** Mount path for a stable provider item id. Jira issue keys are not stable ids. */
+export function atlassianSyncItemPath(provider: AtlassianConnectorProvider, id: string): string {
+  if (!isSafeAtlassianItemId(id)) throw new RangeError("Invalid Atlassian sync item id");
+  return `${provider === "jira" ? "issues" : "pages"}/${id}.html`;
+}
+
 // Cloud uses Basic API tokens; Jira Data Center uses an explicitly selected Bearer PAT variant.
 export type AtlassianConnectorAuthScheme = "basic-api-token" | "bearer-pat";
 
@@ -707,6 +717,7 @@ export type AtlassianSyncFailureReason =
   | "bounds-exceeded"
   | "cancelled"
   | "malformed-payload"
+  | "search-model-change-open"
   // Fetched from Atlassian, but Keiko could not index it: nothing is wrong with the connection.
   | "indexing-failed";
 
@@ -721,6 +732,7 @@ export const ATLASSIAN_SYNC_FAILURE_REASONS: readonly AtlassianSyncFailureReason
   "bounds-exceeded",
   "cancelled",
   "malformed-payload",
+  "search-model-change-open",
   "indexing-failed",
 ] as const satisfies readonly AtlassianSyncFailureReason[]);
 
@@ -2134,6 +2146,8 @@ export {
   type JiraMutationAttempt,
   JIRA_FIELD_VALIDATION_FAILURES,
   JIRA_RESULT_GUIDANCE_MAX_CHARS,
+  JIRA_IDENTITY_CONFLICT_KEYS_MAX,
+  parseJiraMutationIdentityConflict,
   JIRA_MUTATION_DETAIL_LIMITS,
   sanitizeJiraMutationFailureDetail,
   JIRA_MUTATION_LINKS_MAX,

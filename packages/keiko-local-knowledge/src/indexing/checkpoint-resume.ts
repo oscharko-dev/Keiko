@@ -63,12 +63,36 @@ export function listLargeDocumentCheckpoints(
   return listExtractionCheckpoints(store._internal.db, capsuleId).filter(isLargeDocumentCheckpoint);
 }
 
+// The document ended after its pages were read and cut into passages: the search or context model
+// failed, the run used up its embedding batches (`maxEmbeddingBatchCount`), vectors kept disappearing
+// from the store (`PERSISTENCE_FAILED`), or the run was stopped before the document's turn. None of
+// these spends a retry, and the next run goes on from the passages, so the batch cap bounds one run and
+// not the document. The checkpoint of a document that failed on its pages or on cutting them counts no
+// passages.
+export function failedWhileEmbedding(checkpoint: ExtractionCheckpointRecord): boolean {
+  return checkpoint.phase === "failed" && checkpoint.chunkCursor > 0;
+}
+
+/** A page write failed while the earlier extraction checkpoint was still usable. */
+export function failedToStoreReading(checkpoint: ExtractionCheckpointRecord): boolean {
+  return (
+    checkpoint.phase === "failed" &&
+    checkpoint.chunkCursor === 0 &&
+    checkpoint.terminalDiagnostics.some((diagnostic) => diagnostic.code === "PERSISTENCE_FAILED")
+  );
+}
+
 // A checkpoint is resumable for UI/BFF purposes when it belongs to a large document and carries
-// progress that is neither complete nor a hard failure (i.e. it stopped mid-flight or was cancelled).
+// progress that is neither complete nor a hard failure (it stopped mid-flight, was cancelled or
+// failed while its passages were embedded).
 export function isResumableCheckpoint(checkpoint: ExtractionCheckpointRecord): boolean {
   if (!isLargeDocumentCheckpoint(checkpoint)) return false;
-  if (checkpoint.phase === "complete" || checkpoint.phase === "failed") return false;
-  return true;
+  if (checkpoint.phase === "complete") return false;
+  return (
+    checkpoint.phase !== "failed" ||
+    failedWhileEmbedding(checkpoint) ||
+    failedToStoreReading(checkpoint)
+  );
 }
 
 export function checkpointToProgress(
@@ -91,7 +115,7 @@ export function checkpointToProgress(
   };
 }
 
-// Lists every document in the capsule that holds a resumable (mid-flight or cancelled) checkpoint.
+// Lists every large document in the capsule whose checkpoint is resumable (`isResumableCheckpoint`).
 export function listResumableDocuments(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,

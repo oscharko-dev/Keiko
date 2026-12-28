@@ -1106,3 +1106,220 @@ it("never calls a dispatched record effect-free: release after dispatch stays un
     reason: "unknown-effect",
   });
 });
+
+it("names a Jira issue for delivery only when the person named it and the run read it", () => {
+  const f = fixture();
+  const read = (issueKey: string): void => {
+    const capture = f.owner.beginReadCapture({
+      runId: identity.runId,
+      toolName: "jira.issue",
+      argumentsValue: { issueKey },
+      signal: new AbortController().signal,
+      localProvider: "jira",
+    });
+    const operationBinding = jiraOperationBindingForTool("jira.issue");
+    if (capture?.retainProviderResult === undefined || operationBinding === undefined)
+      throw new Error("Expected private read capture");
+    capture.retainProviderResult({
+      data: {
+        outcome: "succeeded",
+        operationBinding,
+        items: [
+          {
+            id: "10001",
+            key: issueKey,
+            summary: "Synthetic issue",
+            browseUrl: `https://jira.example.test/browse/${issueKey}`,
+          },
+        ],
+        startAt: 0,
+        total: 1,
+      },
+    });
+    capture.release();
+  };
+  f.owner.bindTurn(identity.runId, "msg_user_two", "Implement SYN-1, keep UTF-8 and SYN-9");
+  read("SYN-1");
+  // Read but never named by the person, such as a linked neighbour.
+  read("SYN-2");
+  expect(f.history.jiraIssuesNamedAndRead(identity.runId)).toEqual(["SYN-1"]);
+  expect(f.history.jiraIssuesNamedAndRead("run-unknown")).toEqual([]);
+});
+
+it("uses the canonical key returned by Jira and ignores a failed issue read", () => {
+  const f = fixture();
+  f.owner.bindTurn(identity.runId, "msg_user_jira", "Work on syn-1, SYN-2 and SYN-4");
+  const operationBinding = jiraOperationBindingForTool("jira.issue");
+  if (operationBinding === undefined) throw new Error("Expected the issue tool binding");
+  for (const [requested, observed] of [
+    ["10001", "SYN-1"],
+    ["SYN-2", "SYN-3"],
+    ["SYN-4", undefined],
+  ] as const) {
+    const capture = f.owner.beginReadCapture({
+      runId: identity.runId,
+      toolName: "jira.issue",
+      argumentsValue: { issueKey: requested },
+      signal: new AbortController().signal,
+      localProvider: "jira",
+    });
+    if (capture?.retainProviderResult === undefined)
+      throw new Error("Expected private read capture");
+    capture.retainProviderResult(
+      observed === undefined
+        ? {
+            isError: true,
+            data: { outcome: "failed", reason: "permission-denied", operationBinding },
+          }
+        : {
+            data: {
+              outcome: "succeeded",
+              operationBinding,
+              items: [
+                {
+                  id: "10001",
+                  key: observed,
+                  summary: "Synthetic issue",
+                  browseUrl: `https://jira.example.test/browse/${observed}`,
+                },
+              ],
+              startAt: 0,
+              total: 1,
+            },
+          },
+    );
+    capture.release();
+  }
+  expect(f.history.jiraIssuesNamedAndRead(identity.runId)).toEqual(["SYN-1"]);
+});
+
+it("takes no Jira issue name from a message nobody typed, and names the newest first", () => {
+  const f = fixture();
+  const taskId = String(
+    f.db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id=?").get(identity.runId)
+      ?.chat_id,
+  );
+  const readIssue = (issueKey: string): void => {
+    const capture = f.owner.beginReadCapture({
+      runId: identity.runId,
+      toolName: "jira.issue",
+      argumentsValue: { issueKey: issueKey.toLowerCase() },
+      signal: new AbortController().signal,
+      localProvider: "jira",
+    });
+    const operationBinding = jiraOperationBindingForTool("jira.issue");
+    if (capture?.retainProviderResult === undefined || operationBinding === undefined)
+      throw new Error("Expected private read capture");
+    capture.retainProviderResult({
+      data: {
+        outcome: "succeeded",
+        operationBinding,
+        items: [
+          {
+            id: "10001",
+            key: issueKey,
+            summary: "Synthetic issue",
+            browseUrl: `https://jira.example.test/browse/${issueKey}`,
+          },
+        ],
+        startAt: 0,
+        total: 1,
+      },
+    });
+    capture.release();
+  };
+  f.history.append(taskId, identity.runId, "note-1", "user", "Continue SYN-3", "keiko");
+  f.history.begin({
+    conversationId: taskId,
+    projectPath: process.cwd(),
+    title: "Synthetic",
+    modelId: "synthetic",
+    workspaceId: "workspace-one",
+    taskId: "task-one",
+    branch: "main",
+    operatorDigest: "a".repeat(64),
+    runId: "run-scheduled",
+    intent: "Look at SYN-4 again",
+    intentKind: "scheduled",
+  });
+  f.history.append(taskId, identity.runId, "turn-1", "user", "Start with SYN-1");
+  f.history.append(taskId, identity.runId, "turn-2", "user", "Then SYN-2");
+  for (const key of ["SYN-1", "SYN-2", "SYN-3", "SYN-4"]) readIssue(key);
+  expect(f.history.jiraIssuesNamedAndRead(identity.runId)).toEqual(["SYN-2", "SYN-1"]);
+});
+
+it.each([false, true])(
+  "keeps imported history from naming a Jira issue after repeated forks (legacy origin: %s)",
+  (legacy) => {
+    const f = fixture();
+    const scope = {
+      projectPath: process.cwd(),
+      title: "Synthetic",
+      modelId: "synthetic",
+      workspaceId: "workspace-one",
+      taskId: "task-one",
+      branch: "main",
+      operatorDigest: "a".repeat(64),
+    };
+    const imported = f.history.importTask({
+      ...scope,
+      messages: [{ role: "user", content: "Do SYN-1" }],
+    });
+    const first = f.history.fork({
+      ...scope,
+      sourceId: imported.id,
+      runId: "run-fork-one",
+      intent: "Go on with SYN-2",
+    });
+    if (legacy) {
+      // Older forks wrote the inherited content before the imported-origin marker existed.
+      f.db
+        .prepare(
+          "DELETE FROM coding_history_message_bindings WHERE run_id = ? AND source_id LIKE ?",
+        )
+        .run("inherit-run-fork-one", "imported-note:%");
+    }
+    f.history.begin({
+      ...scope,
+      conversationId: first.task.id,
+      runId: "scheduled-origin-in-fork",
+      intent: "Scheduled continuation for SYN-3",
+      intentKind: "scheduled",
+    });
+    f.history.fork({
+      ...scope,
+      sourceId: first.task.id,
+      runId: "run-fork-two",
+      intent: "Go on",
+    });
+    const snapshots = createCodingRuntimeSnapshotStore(f.db);
+    const one = snapshots.get(identity.runId);
+    if (one === undefined) throw new Error("Expected the run snapshot");
+    f.db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id=?").run(identity.runId);
+    snapshots.create({ ...one, runId: "run-fork-two", revision: 1 });
+    f.owner.bindTurn("run-fork-two", "msg_user_fork", "Go on");
+    for (const issueKey of ["SYN-1", "SYN-2", "SYN-3"]) {
+      const capture = f.owner.beginReadCapture({
+        runId: "run-fork-two",
+        toolName: "jira.issue",
+        argumentsValue: { issueKey },
+        signal: new AbortController().signal,
+        localProvider: "jira",
+      });
+      const operationBinding = jiraOperationBindingForTool("jira.issue");
+      if (capture?.retainProviderResult === undefined || operationBinding === undefined)
+        throw new Error("Expected private read capture");
+      const item = {
+        id: "10001",
+        key: issueKey,
+        summary: "Synthetic issue",
+        browseUrl: `https://jira.example.test/browse/${issueKey}`,
+      };
+      capture.retainProviderResult({
+        data: { outcome: "succeeded", operationBinding, items: [item], startAt: 0, total: 1 },
+      });
+      capture.release();
+    }
+    expect(f.history.jiraIssuesNamedAndRead("run-fork-two")).toEqual(["SYN-2"]);
+  },
+);

@@ -55,6 +55,10 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
     "Attach at least one source to this capsule before indexing it.",
     "Füge zuerst mindestens ein Dokument oder einen Ordner hinzu.",
   ],
+  [
+    "Use Sync to update this Knowledge Pod from its connection.",
+    "Verwende Sync, um diesen Knowledge Pod über seine Verbindung zu aktualisieren.",
+  ],
   ["Indexing job was cancelled.", "Das Einlesen wurde angehalten."],
   [
     "An indexing job is already running for this capsule.",
@@ -78,6 +82,10 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
   ],
   ["Source path is in a denied location and cannot be indexed.", REFUSED_FOLDER],
   ["A Local Knowledge source path is in a denied location.", REFUSED_FOLDER],
+  [
+    "At least one selected file is not allowed and cannot be indexed.",
+    "Mindestens eine ausgewählte Datei ist gesperrt. Keiko liest sie nicht ein. Wähle eine andere Datei.",
+  ],
   [
     "Source path does not exist or is not accessible.",
     "Diesen Ort gibt es nicht, oder Keiko darf ihn nicht lesen.",
@@ -125,7 +133,6 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
     "You can process or delete pods here when they need to be processed again.",
     "Hier kannst du nur Pods neu einlesen oder löschen, die neu eingelesen werden müssen.",
   ],
-  ["The new search model is not configured.", "Das neue Suchmodell ist nicht konfiguriert."],
   [
     "The search model changed since you chose. Review the change again.",
     "Das Suchmodell hat sich seit deiner Auswahl geändert. Prüfe den Wechsel noch einmal.",
@@ -134,7 +141,6 @@ const SENTENCES: ReadonlyMap<string, string> = new Map([
     "This search model change has already ended or was replaced by a newer one.",
     "Dieser Wechsel des Suchmodells ist bereits beendet oder wurde durch einen neueren ersetzt.",
   ],
-  ["The search model change was refused.", "Der Wechsel des Suchmodells wurde abgelehnt."],
   [
     "Wait for Knowledge Pods to finish processing before changing the search model.",
     "Einige Knowledge Pods werden gerade eingelesen. Warte, bis sie fertig sind, und wechsle danach das Suchmodell.",

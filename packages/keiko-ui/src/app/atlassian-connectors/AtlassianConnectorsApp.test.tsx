@@ -1,5 +1,5 @@
-// Issue #2245 — the standalone route mount: renders the connector panel with its own I18nProvider
-// and the default same-origin client (fetch stubbed to empty lists). Covers the route entry and the
+// Issue #2245 — the standalone route mount: renders the connector panel with the
+// default same-origin client (fetch stubbed to empty lists). Covers the route entry and the
 // default-client path the injected-client component tests do not exercise.
 
 import type { ReactNode } from "react";
@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe("AtlassianConnectorsApp route", () => {
-  it("mounts the connector panel with its own i18n provider and default client", async () => {
+  it("mounts the connector panel with the default client", async () => {
     stubEmptyFetch();
     render(<AtlassianConnectorsApp />);
     expect(await screen.findByText("Atlassian connectors")).toBeInTheDocument();

@@ -3,6 +3,7 @@
 // together, so evidence from different pods is weighed on one scale. Each is counted on first use
 // and at most once per search, however many legs, passes and pods the search has.
 
+import { UNPUBLISHED_LEXICAL_DOCUMENTS_SQL } from "../capsule-answerability.js";
 import type { KnowledgeStore } from "../store.js";
 
 import { isRareExactTerm, type ExactScanScope } from "./exact-lexical-scan.js";
@@ -55,6 +56,7 @@ function countPassages(scope: ExactScanScope, matchQuery: string | undefined): n
         `WHERE ${matched ? "chunk_lexical_fts MATCH :match" : "1"}`,
         podScopesClause(scope.pods, "li."),
         chunkFilterClause(scope.chunkFilter, "li."),
+        `AND (li.capsule_id, li.document_id) NOT IN (${UNPUBLISHED_LEXICAL_DOCUMENTS_SQL})`,
       ].join(" "),
     )
     .get({

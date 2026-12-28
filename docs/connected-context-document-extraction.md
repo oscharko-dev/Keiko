@@ -97,17 +97,29 @@ documents found so far are used and the Activity Log line reports `searchIncompl
 Every non-usable connected document produces a stable diagnostic. The bounded extractor returns an
 outcome which the server maps to a `CandidateOmissionReason`:
 
-| Condition                                                | Extractor outcome         | Omission reason      |
-| -------------------------------------------------------- | ------------------------- | -------------------- |
-| File over 64 MiB                                         | `oversized`               | `size-exceeded`      |
-| Legacy/other document format (`.doc`, `.ppt`, `.odt`, …) | (not parsed)              | `unsupported-format` |
-| Scanned / image-only PDF, or empty-but-valid container   | `no-text-layer` / `empty` | `no-text-layer`      |
-| Corrupt / truncated container                            | `malformed`               | `malformed-document` |
-| Password-protected / encrypted (CFB-wrapped OOXML)       | `encrypted`               | `encrypted-document` |
-| Per-document timeout                                     | `timed-out`               | `budget-exhausted`   |
-| Per-request aggregate budget exhausted                   | —                         | `budget-exhausted`   |
-| Denied / escaping path                                   | —                         | `outside-scope`      |
-| Unreadable (I/O error)                                   | —                         | `tool-unavailable`   |
+| Condition                                                    | Extractor outcome         | Omission reason      |
+| ------------------------------------------------------------ | ------------------------- | -------------------- |
+| File over 64 MiB, or Office content above its unpacked limit | `oversized`               | `size-exceeded`      |
+| Legacy/other document format (`.doc`, `.ppt`, `.odt`, …)     | (not parsed)              | `unsupported-format` |
+| Scanned / image-only PDF, or empty-but-valid container       | `no-text-layer` / `empty` | `no-text-layer`      |
+| Corrupt / truncated container                                | `malformed`               | `malformed-document` |
+| Password-protected / encrypted (CFB-wrapped OOXML)           | `encrypted`               | `encrypted-document` |
+| Per-document timeout                                         | `timed-out`               | `budget-exhausted`   |
+| Per-request aggregate budget exhausted                       | —                         | `budget-exhausted`   |
+| Denied / escaping path                                       | —                         | `outside-scope`      |
+| Unreadable (I/O error)                                       | —                         | `tool-unavailable`   |
+
+An Office file is a compressed package, so a small file can hold very large content. The bounded
+extractor counts the unpacked size of the parts it reads, and only of those (not of pictures, for
+example); above a limit the document is `oversized`, whatever the compression ratio:
+
+- `.docx`: 16 MiB per part; there is no limit for all parts together.
+- `.xlsx`: 32 MiB per part, 256 MiB for all parts together.
+- `.pptx`: 16 MiB per part, 128 MiB for all parts together. This applies where the extractor is given
+  a presentation, such as a Chat attachment; as a connected document it is an `unsupported-format`.
+
+These values hold at the 64 MiB file limit. A caller that accepts only smaller files lowers a limit
+to ten times its own file limit where that is less.
 
 Whenever at least one connected document is skipped, a `scope-incomplete` uncertainty marker is added
 that names the document and the reason in plain words, so the answer can say why a file was not used.

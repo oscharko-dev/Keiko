@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -158,5 +159,30 @@ describe("ActionsMenu", () => {
       </div>,
     );
     expect(screen.getByRole("button", { name: "More actions" })).toBeDisabled();
+  });
+
+  it.each([
+    ["the ⋯ trigger", {}],
+    ["a visible trigger", { trigger: "More actions", triggerVariant: "ghost" }],
+    ["a trigger with its own classes", { trigger: "More actions" }],
+  ] as const)("keeps the focus on %s and stays shut while its choice is under way", (_, look) => {
+    const view = (working: boolean): ReactNode => (
+      <ActionsMenu
+        label="More actions"
+        items={items(vi.fn())}
+        disabled={false}
+        working={working}
+        {...look}
+      />
+    );
+    const { rerender } = render(view(false));
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    trigger.focus();
+    rerender(view(true));
+    expect(trigger).toHaveFocus();
+    expect(trigger).toBeEnabled();
+    expect(trigger).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

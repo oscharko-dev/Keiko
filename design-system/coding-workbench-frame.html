@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="keiko-ai.css" />
     <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="keiko-inputs.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
     <link rel="stylesheet" href="workbench-frame.css" />
   </head>
   <body class="ds">
@@ -1183,6 +1184,17 @@
               <td>New task / Neue Aufgabe</td>
             </tr>
             <tr>
+              <td data-de="Neue Aufgabe während der Prüfung des Arbeitsbereichs">
+                New task while the workspace is being checked
+              </td>
+              <td data-de="Kopfzeile, ruhige Statusmeldung. Senden wartet auf die neue Aufgabe.">
+                Header, quiet status. Sending waits for the new task.
+              </td>
+              <td data-de="Neue Aufgabe wird nach Abschluss der Prüfungen geöffnet…">
+                Opening a new task when the checks finish…
+              </td>
+            </tr>
+            <tr>
               <td>Open another Workbench (icon at the right end of the header today)</td>
               <td>⋯ menu, first entry; the left rail opens one as well</td>
               <td>Open another Workbench / Weitere Workbench öffnen</td>
@@ -1252,8 +1264,8 @@
               <td>
                 Result card, last and quiet, and Changes; it confirms once with Cancel focused.
                 Afterwards the same place offers to bring the changes back; an undo that is not
-                finished yet says so there. Where the system has no Undo (Windows), that place says
-                so in one calm info line after a turn that changed files (messages.html)
+                finished yet says so there. When a settled turn in Keiko’s Windows sandbox changed
+                files, that place explains the lack of Undo in one calm line (messages.html).
               </td>
               <td>
                 Undo / Rückgängig machen; full name: Undo last request / Letzte Anfrage rückgängig
@@ -1388,6 +1400,18 @@
                 their IT can do.
               </li>
               <li>
+                When a package script the check ran, itself or one it calls, is no longer the one
+                the run started with, the line of a passed or failed check says so in secondary
+                text: "A script of this check changed during this run." (<span lang="de"
+                  >Ein Skript dieser Prüfung wurde während dieses Laufs geändert.</span
+                >). The verdict, its icon and its colour stay: it is a fact to look at in the
+                changes, not an alarm. It names no author, because the person may have edited the
+                file as well. The status line and Run details add "(script changed during this run)"
+                (<span lang="de">(Skript während dieses Laufs geändert)</span>). After a reload only
+                one result per kind of check is left: the line then says it only when the run's
+                calls of that check all asked for the same package and files.
+              </li>
+              <li>
                 After an undo the card no longer says that a check passed, because the checked files
                 are gone, and it offers no repair. Restore is the way on; Review changes stays, not
                 filled, while the folder holds other open changes.
@@ -1419,11 +1443,12 @@
                 last request. You can restore the changes until your next request, for at most 30
                 minutes after the run." A run still at work is stopped first, and the question says
                 so. When the person has changed one of these files after the end, or one Keiko
-                edited, Undo is refused and says so. A file that only a command or the person
-                changed while Keiko worked goes back as well; the question names it. Naming the file
-                is new work; the server returns only the reason. An undo or restore refused as an
-                invalid request is a calm hint under the card, never the sentence of a refused
-                start, and says why no file changed:
+                edited, Undo is refused and says so. A file that a command, an agent, another run or
+                the person may have changed while Keiko worked goes back as well. The question
+                counts these files and shows up to 100 names it can display. It shows five at first
+                and puts the remaining names behind "Show {count} more". Keiko may be unable to
+                restore the changes. An undo or restore refused as an invalid request is a calm hint
+                under the card, never the sentence of a refused start, and says why no file changed:
                 <ul>
                   <li>
                     Keiko can't confirm the files are unchanged: "Keiko changed no file, because it
@@ -1514,7 +1539,15 @@
               <td>
                 Edit file · Datei bearbeiten; several files: Edit 3 files · 3 Dateien bearbeiten
               </td>
-              <td>The diff, per file, in the Changes gutter and colours</td>
+              <td>
+                The diff for that call, in the Changes gutter and colours. Opening a shortened
+                preview reads the held diff. If it is unavailable, the shortened preview stays.
+                <p lang="de">
+                  Der Diff dieses Aufrufs mit den Zeilennummern und Farben aus „Änderungen“. Beim
+                  Öffnen einer gekürzten Vorschau lädt Keiko den vollständigen Diff. Ist er nicht
+                  verfügbar, bleibt die gekürzte Vorschau sichtbar.
+                </p>
+              </td>
             </tr>
             <tr>
               <td><code>bash</code>, shell</td>
@@ -1526,7 +1559,12 @@
               <td>Run check · Prüfung ausführen, subject = the check's name</td>
               <td>
                 The command it ran, its exit status and output; did not run: a warning with the
-                reason and Check again
+                reason and Check again. The action and outcome can wrap in a narrow row.
+                <p lang="de">
+                  Der ausgeführte Befehl, sein Exit-Status und seine Ausgabe. Lief die Prüfung
+                  nicht, stehen dort der Grund und „Erneut prüfen“. In einer schmalen Zeile können
+                  die Aktion und das Ergebnis umbrechen.
+                </p>
               </td>
             </tr>
             <tr>
@@ -1551,6 +1589,30 @@
             </tr>
           </tbody>
         </table>
+        <div class="wf-check-rows" id="check-row-width">
+          <details class="wf-check-row">
+            <summary class="wf-row c-disclosure">
+              <span class="ic ico" data-licon="ellipsis" data-size="12" aria-hidden="true"></span>
+              <span class="nm" data-de="Prüfung ausführen">Run check</span>
+              <span class="end" data-de="Prüfprogramm nicht verfügbar"
+                >Check runner unavailable</span
+              >
+            </summary>
+            <p data-de="Keiko konnte das Prüfprogramm nicht starten.">
+              Keiko could not start the check runner.
+            </p>
+          </details>
+          <details class="wf-check-row">
+            <summary class="wf-row c-disclosure">
+              <span class="ic ico" data-licon="ellipsis" data-size="12" aria-hidden="true"></span>
+              <span class="nm" data-de="Prüfung ausführen">Run check</span>
+              <span class="end" data-de="Prüfung abgelehnt">Check refused</span>
+            </summary>
+            <p data-de="Keiko hat die Prüfung abgelehnt, bevor sie ausgeführt wurde.">
+              Keiko refused the check before it ran.
+            </p>
+          </details>
+        </div>
         <p style="color: var(--fg-muted); max-width: 72ch; margin-top: 12px">
           Names are one catalog for every runtime: the 1.5.19 rows "Change files", "Workspace read"
           and "Verification" become "Edit file", "Read file" and "Run check", so the same action
@@ -1580,6 +1642,15 @@
             "Allow once" (today "Approve once"), "Allow for this task" and "Deny and tell Keiko…".
             Today the card reads "Approval required" above the action, keeps its facts under
             "Details", and the number keys already work.
+          </p>
+          <p>
+            A run without a question shows nothing here. When Keiko could not read whether there is
+            one, and none is known, the transcript says so in a calm line with "Check again" (<span
+              lang="de"
+              >Erneut prüfen</span
+            >), never as an alert: "Keiko could not check whether this run has a question for you."
+            (<span lang="de">Keiko konnte nicht prüfen, ob dieser Lauf eine Frage an dich hat.</span
+            >) Beside a question that is already shown, a failed refresh stays an error.
           </p>
         </div>
         <div class="wf-approval wf-spec-stack" id="wf-approval-decisions">
@@ -1876,8 +1947,9 @@
               <li>
                 When a new task's worktree cannot be bound, the window still stands in the previous
                 one. Say so as a warning with "Retry" and "Use the previous one", and start nothing
-                until the person answers, presses New task again, or another workspace becomes
-                active. While a retry runs, both buttons wait. The question is still there after a
+                until the person answers, presses New task again, or chooses another workspace that
+                becomes active. In the meantime the window waits before returning to a remembered
+                worktree here. While a retry runs, both buttons wait. The question stays after a
                 reload. If the reload could not keep what a retry would ask, the warning offers only
                 "Use the previous one". While Local is selected, or another repository while a retry
                 is still possible, the question is set aside, not answered.
@@ -1895,6 +1967,21 @@
                 publish step it reads "Don't send" or the like); keys 1–4. A step that publishes in
                 your name (a push, a comment, a merge, a rerun on GitHub, a Jira change) is the
                 exception: it has no number key and takes a click (proposal, not built).
+              </li>
+              <li
+                data-de="Verschwindet eine Frage beim Tippen, bleibt der angefangene Antworttext als Entwurf nach dem vorhandenen Text in der Eingabe. Der Cursor folgt dem Antworttext. Eingabe sendet erst nach einem Klick in das Feld oder nachdem man es verlassen hat. Vorher erscheint bei Eingabe ein ruhiger Hinweis. Das gilt auch mit Strg oder Cmd. Umschalt+Eingabe fügt eine Zeile ein."
+              >
+                When a question closes while someone is typing, the unfinished answer follows any
+                existing draft in the composer, with the cursor at the end. Enter, including with
+                Ctrl or Cmd, shows a calm hint until the person clicks into the field or leaves it.
+                Shift+Enter still adds a line.
+              </li>
+              <li
+                data-de="Drückst du während einer laufenden Prüfung auf Start, erscheint im Composer „Startet, sobald die Prüfungen abgeschlossen sind“. „Start abbrechen“ beendet die Wartezeit. Eine Änderung am Entwurf oder an der Auswahl hebt den geplanten Start auf."
+              >
+                Pressing Start during a readiness check shows “Starting when the checks finish” in
+                the composer. Cancel start withdraws the request. Editing the draft or changing its
+                selection withdraws it too.
               </li>
               <li>"Deny and tell Keiko…" puts the cursor in the composer to explain.</li>
               <li>
@@ -4524,6 +4611,28 @@ received &quot;1.0 s&quot;</pre>
               <td>Amber</td>
             </tr>
             <tr>
+              <td><code>runner-unavailable</code></td>
+              <td>
+                Check runner unavailable. Keiko could not start the check runner.<br /><span
+                  lang="de"
+                  >Prüfprogramm nicht verfügbar. Keiko konnte das Prüfprogramm nicht starten.</span
+                >
+              </td>
+              <td>Check again<br /><span lang="de">Erneut prüfen</span></td>
+              <td>Amber</td>
+            </tr>
+            <tr>
+              <td><code>runner-refused</code></td>
+              <td>
+                Check refused. Keiko refused the check before it ran.<br /><span lang="de"
+                  >Prüfung abgelehnt. Keiko hat die Prüfung abgelehnt, bevor sie ausgeführt
+                  wurde.</span
+                >
+              </td>
+              <td>Check again<br /><span lang="de">Erneut prüfen</span></td>
+              <td>Amber</td>
+            </tr>
+            <tr>
               <td><code>scripts-refused</code></td>
               <td>
                 Windows did not run a script file this check needs.<br /><span lang="de"
@@ -5489,11 +5598,10 @@ received &quot;1.0 s&quot;</pre>
       (function () {
         var de = new URLSearchParams(location.search).get("lang") === "de";
         if (de) {
-          document
-            .querySelectorAll(".wf-win [data-de], .wf-switch [data-de], .wf-approval [data-de]")
-            .forEach(function (n) {
-              n.textContent = n.dataset.de;
-            });
+          document.querySelectorAll("main [data-de]").forEach(function (n) {
+            n.textContent = n.dataset.de;
+            n.lang = "de";
+          });
           document
             .querySelectorAll(".wf-win [data-de-label], .wf-approval [data-de-label]")
             .forEach(function (n) {

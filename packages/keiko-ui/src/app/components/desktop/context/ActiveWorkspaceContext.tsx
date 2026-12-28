@@ -39,6 +39,8 @@ export interface ActiveWorkspaceApi {
   readonly inventoryUnavailable: boolean;
   // True while a switch/pause/resume/handoff/provision mutation is in flight (atomic-switch guard).
   readonly switching: boolean;
+  // Whether this exact provision still owns the mutation and the previous binding is confirmed.
+  readonly canReplaceProvision?: (correlationId: string) => boolean;
   // The last action error (already redacted server-side), or null: a refused mutation's reason or a
   // failed read's.
   readonly error: string | null;

@@ -524,11 +524,27 @@ describe("authenticated canonical report attachment", () => {
   });
   it("actively releases the transient delivery at its declared expiry", async () => {
     vi.useFakeTimers();
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
     const owner = deps("owner-session");
-    const cached = cacheSupportReportDownload(owner, "owner-session", report);
+    const cached = cacheSupportReportDownload(owner, "owner-session", report, "active-expiry");
     expect(vi.getTimerCount()).toBe(1);
-    await vi.advanceTimersByTimeAsync(cached.downloadExpiresAtMs - Date.now());
+    await vi.advanceTimersByTimeAsync(cached.downloadExpiresAtMs - Date.now() - 1);
+    expect(sink.events).not.toContainEqual(
+      expect.objectContaining({ op: "support.report.ui.delivery-released" }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
     expect(vi.getTimerCount()).toBe(0);
+    const expired = sink.events.filter(
+      (event) => event.op === "support.report.ui.delivery-released",
+    );
+    expect(expired).toHaveLength(1);
+    expect(
+      expectActivityLogProof(
+        "support.report.ui.delivery-released.line",
+        formatActivityLogProofLine(expired[0] ?? {}),
+      ),
+    ).toMatchObject({ correlationId: "active-expiry", reason: "expired" });
     expect(await handleDownloadSupportReport(context(cached.downloadPath), owner)).toMatchObject({
       status: 404,
     });

@@ -26,12 +26,19 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import { zipTextEntries } from "../../../tests/support/zip-fixture.js";
 
 // Owner decision 2026-11-29: Chat and the Coding Workbench accept every format; a file the
 // browser cannot read itself is read here, and its text, never the file, reaches the model.
 
 const CORRELATION_ID = "attachment-text-test";
 const SECRET = "sk-ant-api03-" + "Q".repeat(40);
+
+function docxOf(text: string): Uint8Array {
+  const namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"; // NOSONAR typescript:S5332 an identifier, never fetched
+  const content = `<w:document xmlns:w="${namespace}"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`;
+  return zipTextEntries([{ name: "word/document.xml", content }]);
+}
 
 function request(rawBody: string, cookie?: string): IncomingMessage {
   const req = new IncomingMessage(new Socket());
@@ -215,6 +222,20 @@ describe("POST /api/desktop/chat/attachments/text", () => {
       "this is not a zip container",
     );
     expect(answer).toEqual({ outcome: "malformed" });
+  });
+
+  // FU-1223-01.3: repeated content deflates beyond 100:1; only its unpacked size decides.
+  it.each([
+    ["within the size ceiling", 400_000, { outcome: "extracted", format: "docx" }],
+    ["above the size ceiling", 17 * 1024 * 1024, { outcome: "oversized" }],
+  ])("answers and logs a highly compressed document %s", async (_label, characters, expected) => {
+    const { body: answer, fx } = await read(
+      "repeated.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      docxOf("A".repeat(characters)),
+    );
+    expect(answer).toMatchObject(expected);
+    expect(lines(fx)).toEqual([expect.objectContaining(expected)]);
   });
 
   it("refuses a file above the attachment bound without parsing it", async () => {

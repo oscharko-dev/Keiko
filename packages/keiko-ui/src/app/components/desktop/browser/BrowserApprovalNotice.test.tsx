@@ -371,7 +371,12 @@ describe("browser notice authentication lifecycle", () => {
     vi.mocked(openLauncherBrowser).mockResolvedValueOnce("held");
     render(<BrowserApprovalNotice compact={compact} />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect browser" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(text);
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(text);
+    if (compact) {
+      const narrowText = status.closest("aside")?.querySelector('[aria-hidden="true"] span[title]');
+      expect(narrowText).toHaveTextContent("New browsers can't connect yet.");
+    }
     expect(screen.getByRole("button", { name: "Connect browser" })).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
   });

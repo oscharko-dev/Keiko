@@ -31,7 +31,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 116;
+export const SCHEMA_VERSION = 117;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4083,6 +4083,23 @@ export const MIGRATIONS: readonly Migration[] = [
     ) STRICT;
     ALTER TABLE coding_runtime_snapshots ADD COLUMN windows_sandbox_declined INTEGER NOT NULL DEFAULT 0
       CHECK (windows_sandbox_declined = 0 OR (windows_sandbox_declined = 1 AND process_guard_unavailable = 1));`,
+  },
+  {
+    version: 117,
+    sql: `ALTER TABLE chat_drafts ADD COLUMN composer_write_id TEXT;
+    ALTER TABLE chat_drafts ADD COLUMN retained_chars INTEGER;
+    ALTER TABLE chat_messages ADD COLUMN composer_write_id TEXT;
+    ALTER TABLE chat_messages ADD COLUMN composer_revision INTEGER;
+    CREATE INDEX chat_messages_composer_write ON chat_messages(chat_id, composer_write_id)
+      WHERE composer_write_id IS NOT NULL AND role = 'user';
+    CREATE INDEX chat_messages_composer_revision ON chat_messages(chat_id, composer_revision)
+      WHERE composer_revision IS NOT NULL AND role = 'user';
+    CREATE TABLE chat_draft_fallbacks (
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      message_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      PRIMARY KEY(chat_id, message_id)
+    ) STRICT;`,
   },
 ];
 

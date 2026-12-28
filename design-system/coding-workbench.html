@@ -432,9 +432,11 @@
             (the file, pattern, address or agent and task the model passed), then a right-hand
             column with counts, duration or state, and the disclosure chevron. The subject yields to
             an ellipsis before the name does. Keyboard focus wraps the displayed subject in the row,
-            and the same value is its tooltip. Workspace-relative paths keep every segment. An
-            unknown tool (an MCP server's, a newer runtime's) reads "Tool" and keeps its raw id in
-            the tooltip.
+            and the same value is its tooltip. Workspace-relative paths keep every segment. A
+            connected MCP server's tool reads "MCP action" with the tool's name as its subject,
+            whether the run called it directly or from a Code Mode program. Any other unknown tool
+            (a newer runtime's) reads "Tool" and keeps its raw id in the tooltip. The approval card
+            of an MCP tool carries the same title and names the tool, never a shell command.
           </p>
         </div>
         <div class="wb-run">
@@ -866,6 +868,12 @@ Review the parser tests.</textarea>
           its attachments stay in the composer.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          When an earlier summary request still needs to be saved, keep it available in the
+          Workbench and in a task preview. The draft review uses the same edit field and draft
+          notices as a handoff. Its controls act on the earlier request's own checkout. The current
+          task keeps its own composer. Closing still waits for the earlier save or draft decision.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A Chat handoff that would exceed the task limit leaves the full handoff pending and keeps
           the person's draft. The quiet status offers Review Chat handoff with an editable copy and
           the available space. The person can shorten either text, add the chosen text to their
@@ -973,13 +981,17 @@ Review the parser tests.</textarea>
           <h2>Coding Workbench connector selection</h2>
           <p>
             The Connectors menu enables server switches once the runtime reports its selection
-            policy. When the runtime requires explicit selection, every switch starts off. Switching
-            all servers on keeps those exact names for Start. A server added later stays off until
-            the person selects it. A runtime without configured MCP support offers no server
-            switches. The menu says “This runtime cannot use configured MCP servers.” Each server
-            switch follows its Settings eligibility for this runtime. Ineligible servers show the
-            Settings change needed. A server already picked stays visible and can be removed. New
-            picks wait for the current Settings read. A failed read offers Load again.
+            policy. Until then every server reads “Checking…”, because no switch position is a
+            selection yet. If the runtime turns out to be unavailable or its state cannot be read,
+            the menu shows the readiness line for it in place of the switches. Below the switches
+            the menu says “The task uses only the servers switched on here.” When the runtime
+            requires explicit selection, every switch starts off. Switching all servers on keeps
+            those exact names for Start. A server added later stays off until the person selects it.
+            A runtime without configured MCP support offers no server switches. The menu says “This
+            runtime cannot use configured MCP servers.” Each server switch follows its Settings
+            eligibility for this runtime. Ineligible servers show the Settings change needed. A
+            server already picked stays visible and can be removed. New picks wait for the current
+            Settings read. A failed read offers Load again.
           </p>
           <p>
             The native Workbench on macOS and Windows shows the Knowledge Pod, Jira and GitHub

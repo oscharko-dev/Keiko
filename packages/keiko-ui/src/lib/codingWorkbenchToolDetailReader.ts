@@ -1,4 +1,8 @@
 import type { CodingSafeActivityToolDetail } from "@oscharko-dev/keiko-contracts";
+import {
+  CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS,
+  codingSafeActivityToolDetailChars,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { isActivityLogCorrelationId } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import { getCodingAppSessionToolDetail } from "./coding-app-session-channel-api";
@@ -7,12 +11,17 @@ import { reportClientDiagnostic } from "./client-diagnostics";
 
 /**
  * The texts of one call whose row the live feed shed (#4586): read once per call, then held.
- * `gone` means the server no longer holds them; `failed` that the read itself broke (retryable).
+ * `gone` means the server no longer holds them. A failed or evicted read can be requested again.
  */
 export type CodingWorkbenchToolDetailState =
   | { readonly status: "reading" }
-  | { readonly status: "read"; readonly detail: CodingSafeActivityToolDetail }
+  | {
+      readonly status: "read";
+      readonly detail: CodingSafeActivityToolDetail;
+      readonly version: string;
+    }
   | { readonly status: "gone" }
+  | { readonly status: "evicted" }
   | { readonly status: "failed" };
 
 /** Keyed by `toolDetailKey(runId, callId)`: a call id is unique within one run only. */
@@ -66,6 +75,7 @@ export class CodingWorkbenchToolDetailReader {
   private readonly queue: string[] = [];
   private readonly controller = new AbortController();
   private active = 0;
+  private chars = 0;
 
   public constructor(
     public readonly runId: string,
@@ -105,16 +115,17 @@ export class CodingWorkbenchToolDetailReader {
   }
 
   private discardRead(key: string): void {
-    this.states.delete(key);
+    this.forgetState(key);
     this.versions.delete(key);
     this.calls.delete(key);
     if (!this.disposed) this.onChange(new Map(this.states));
   }
 
-  /** Reads a call whose read failed again. */
+  /** Reads a call again after a failure or after the window released its text. */
   public retry(runId: string, callId: string): void {
     const key = toolDetailKey(runId, callId);
-    if (this.states.get(key)?.status !== "failed") return;
+    const status = this.states.get(key)?.status;
+    if (status !== "failed" && status !== "evicted") return;
     this.states.delete(key);
     this.wantKey(key, this.versions.get(key) ?? "");
   }
@@ -124,7 +135,8 @@ export class CodingWorkbenchToolDetailReader {
     const held = this.states.get(key);
     const current = this.versions.get(key) === version;
     this.versions.set(key, version);
-    if (held?.status === "reading" || (held !== undefined && current)) return;
+    if (held?.status === "reading" || (held !== undefined && held.status !== "evicted" && current))
+      return;
     this.set(key, { status: "reading" });
     this.queue.push(key);
     this.pump();
@@ -145,12 +157,12 @@ export class CodingWorkbenchToolDetailReader {
   private async read(key: string): Promise<void> {
     const call = this.calls.get(key);
     if (call === undefined) return;
-    const version = this.versions.get(key);
+    const version = this.versions.get(key) ?? "";
     const { signal, end } = this.boundedRead();
     try {
       const { detail } = await getCodingAppSessionToolDetail(call, signal);
       if (this.controller.signal.aborted || this.staleOrRetired(key, version)) return;
-      this.set(key, detail === null ? { status: "gone" } : { status: "read", detail });
+      this.set(key, detail === null ? { status: "gone" } : { status: "read", detail, version });
     } catch (error) {
       if (this.controller.signal.aborted) return;
       reportToolDetailFailure(call.runId, error);
@@ -190,15 +202,31 @@ export class CodingWorkbenchToolDetailReader {
   }
 
   private set(key: string, state: CodingWorkbenchToolDetailState): void {
-    this.states.delete(key);
+    this.forgetState(key);
     this.states.set(key, state);
+    if (state.status === "read") this.chars += codingSafeActivityToolDetailChars(state.detail);
     for (const [oldest, held] of this.states) {
-      if (this.states.size <= TOOL_DETAIL_HELD_CALLS) break;
+      if (
+        this.states.size <= TOOL_DETAIL_HELD_CALLS &&
+        this.chars <= CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS
+      )
+        break;
       if (held.status === "reading") continue;
-      this.states.delete(oldest);
-      this.versions.delete(oldest);
-      this.calls.delete(oldest);
+      if (this.states.size > TOOL_DETAIL_HELD_CALLS) {
+        this.forgetState(oldest);
+        this.versions.delete(oldest);
+        this.calls.delete(oldest);
+      } else if (held.status === "read") {
+        this.chars -= codingSafeActivityToolDetailChars(held.detail);
+        this.states.set(oldest, { status: "evicted" });
+      }
     }
     if (!this.controller.signal.aborted) this.onChange(new Map(this.states));
+  }
+
+  private forgetState(key: string): void {
+    const state = this.states.get(key);
+    if (state?.status === "read") this.chars -= codingSafeActivityToolDetailChars(state.detail);
+    this.states.delete(key);
   }
 }

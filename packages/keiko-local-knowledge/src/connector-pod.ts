@@ -10,10 +10,8 @@
 //   - change classification reuses the SHARED fingerprint-diff engine (`fingerprint-diff.ts`,
 //     extracted from the #1856 manual refresh) with `detectMoves: false` — provider item ids are
 //     stable, so the moved category cannot occur (ADR-0128 D5).
-//   - removal detection follows the issue's rule verbatim: the persisted item-key set is compared
-//     against the ENUMERATED key set within the approved scope. Items that failed or were denied
-//     this run are still enumerated, so they are never misread as removed; a 404'd item was
-//     dropped from the enumerated set upstream and therefore counts as removed.
+//   - a completed enumeration withdraws omitted or explicitly denied items before indexing.
+//     Temporarily unreadable items remain in scope and retain their previous readings.
 //   - incremental carry-forward (#2243, Jira): a re-fetch-narrowed run passes the
 //     enumeration-confirmed-but-unchanged keys as `carriedItemKeys`. Their prior fingerprints
 //     join the run's fingerprint view (diffing as unchanged and surviving the baseline replace),
@@ -21,11 +19,9 @@
 //     for the run (`retainUndiscoveredDocuments`) because the mounted scope deliberately covers
 //     only re-fetched items. Full-fetch runs (Confluence, initial Jira) behave exactly as before.
 //
-// Commit discipline (ADR-0128 D5): the source scope update, indexing, and fingerprint-baseline
-// replacement happen once, at the end of a completed run — `applyConnectorSyncRun` is only called
-// for applicable runs. A cancelled/truncated/failed run goes through
-// `recordUnappliedConnectorSyncRun` instead, which commits no content and reports zero
-// added/changed/removed so it can never be misread as "nothing changed upstream".
+// Commit discipline (ADR-0128 D5): only an applicable enumeration can withdraw individual
+// readings. A run whose indexing fails can leave those withdrawals committed, but publishes
+// no replacement baseline and still reports zero added/changed/removed in its sync summary.
 
 import { createHash, randomUUID } from "node:crypto";
 
@@ -40,7 +36,11 @@ import type {
   KnowledgePodSummary,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
-import { ATLASSIAN_CONNECTOR_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  ATLASSIAN_CONNECTOR_SCHEMA_VERSION,
+  atlassianSyncItemPath,
+  isSafeAtlassianItemId,
+} from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { htmlManualReachableFilesScope } from "@oscharko-dev/keiko-contracts/runtime/html-manual-source";
 import { isKnowledgePodEvidenceSafeText } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-pods";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
@@ -51,6 +51,7 @@ import { createManualPageWorkspaceFs, type CrawledManualPage } from "./crawl/ind
 import {
   computeConnectorItemFingerprint,
   computeConnectorRunFingerprint,
+  deleteConnectorItemFingerprints,
   readConnectorItemFingerprints,
   replaceConnectorItemFingerprints,
   type ConnectorItemFingerprint,
@@ -63,12 +64,15 @@ import {
   type ConnectorSourceMetadata,
 } from "./connector-source-metadata.js";
 import { documentIdFor } from "./discovery/index.js";
-import { deleteDocumentRow } from "./discovery/persist.js";
+import { deleteDocumentRow, listPersistedDocumentsForSource } from "./discovery/persist.js";
 import { diffFingerprintSets } from "./fingerprint-diff.js";
 import { KnowledgeStoreError } from "./errors.js";
+import { inTransaction } from "./embedding-migration-record.js";
 import { drainIndexingRun, type DrainedIndexing } from "./indexing/drain-indexing.js";
 import { settleEmbeddingSpacePin } from "./indexing/embedding-space-pin.js";
-import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
+import { emitIndexingActivity } from "./indexing/orchestrator-activity-log.js";
+import { inPodRefreshTurn, whenNoRunWritesPod } from "./indexing/pod-refresh-turn.js";
+import { settledPodState } from "./indexing/settled-pod-state.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import {
   runIndexingJob,
@@ -86,7 +90,7 @@ import {
   updateSourceScopeInCapsule,
 } from "./source-lifecycle.js";
 import type { KnowledgeStore } from "./store.js";
-import type { KnowledgeLogSink } from "./knowledge-log.js";
+import { knowledgeLogCorrelationId, logDigest, type KnowledgeLogSink } from "./knowledge-log.js";
 
 // Synthetic absolute mount root (never touches disk; the in-memory page fs serves the bytes).
 const CONNECTOR_VIRTUAL_ROOT_PREFIX = "/keiko-connector-pod";
@@ -208,6 +212,11 @@ export interface ConnectorSyncRunInput {
   readonly providerWatermark?: string | undefined;
 }
 
+export type ConnectorSyncEnumeration = Pick<
+  ConnectorSyncRunInput,
+  "enumeratedItemKeys" | "carriedItemKeys" | "failedItemKeys" | "deniedItemKeys"
+>;
+
 export interface ConnectorSyncApplyResult {
   readonly changeSummary: AtlassianSyncChangeSummary;
   readonly indexing?: IndexingResult | undefined;
@@ -252,15 +261,18 @@ function carriedFingerprintsFrom(
     .filter((item): item is ConnectorItemFingerprint => item !== undefined);
 }
 
+function connectorSourceIsAttached(deps: ConnectorPodDeps): boolean {
+  return listCapsuleSources(deps.store, deps.capsuleId).some(
+    (source) => source.id === deps.sourceId,
+  );
+}
+
 function ensureConnectorSourceAttached(
   deps: ConnectorPodDeps,
   displayName: string,
   scope: NonNullable<ReturnType<typeof htmlManualReachableFilesScope>>,
 ): void {
-  const attached = listCapsuleSources(deps.store, deps.capsuleId).some(
-    (source) => source.id === deps.sourceId,
-  );
-  if (attached) {
+  if (connectorSourceIsAttached(deps)) {
     updateSourceScopeInCapsule(deps.store, deps.capsuleId, deps.sourceId, scope);
     return;
   }
@@ -277,8 +289,9 @@ function runConnectorIndexing(
   rootPath: string,
   items: readonly ConnectorSyncContentItem[],
   retainUndiscoveredDocuments: boolean,
-  readsNoSource: boolean,
-): Promise<DrainedIndexing> {
+  publish: PublishSync,
+): Promise<ConnectorSyncApplyResult> {
+  const readsNoSource = items.length === 0;
   const workspaceFs = createManualPageWorkspaceFs(rootPath, itemsToPages(items));
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -295,7 +308,7 @@ function runConnectorIndexing(
     ...(retainUndiscoveredDocuments ? { retainUndiscoveredDocuments: true } : {}),
     ...givenRunPorts(deps),
   });
-  return drainIndexingRun(events, deps.onIndexEvent);
+  return drainIndexingRun(events, deps.onIndexEvent, publish);
 }
 
 // Citations surface `documents.safe_display_name`; discovery derives it from the mount-path
@@ -324,45 +337,58 @@ function applyDocumentTitles(
   }
 }
 
-// Deterministic pruning of enumeration-confirmed removals: a removed item's document (and its
-// chunks/vectors via the same cascade the orchestrator uses) leaves the index even when the
-// incremental indexing run had nothing else to do.
-function pruneRemovedItems(
+// A reading can still be published after its outdated fingerprint was dropped. Its canonical
+// mount path identifies the same provider item without needing the previous baseline.
+function knownConnectorPaths(
   deps: ConnectorPodDeps,
+  metadata: ConnectorSourceMetadata,
   prior: ReadonlyMap<string, ConnectorItemFingerprint>,
-  removedItemKeys: readonly string[],
-): void {
-  for (const itemKey of removedItemKeys) {
-    const priorItem = prior.get(itemKey);
-    if (priorItem === undefined) continue;
-    const documentId = documentIdFor({
-      capsuleId: deps.capsuleId,
-      sourceId: deps.sourceId,
-      relativePath: priorItem.relativePath,
-    });
-    deleteDocumentRow(deps.store._internal.db, deps.capsuleId, documentId);
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const { store, capsuleId, sourceId } = deps;
+  const paths = new Map([...prior].map(([key, item]) => [key, new Set([item.relativePath])]));
+  const prefix = metadata.provider === "jira" ? "issues/" : "pages/";
+  for (const { document_path: path } of listPersistedDocumentsForSource(
+    store._internal.db,
+    capsuleId,
+    sourceId,
+  )) {
+    if (!path.startsWith(prefix) || !path.endsWith(".html")) continue;
+    const id = path.slice(prefix.length, -".html".length);
+    if (!isSafeAtlassianItemId(id)) continue;
+    const key = `${metadata.provider}:${metadata.connectorId}:${id}`;
+    const owned = paths.get(key) ?? new Set<string>();
+    owned.add(atlassianSyncItemPath(metadata.provider, id));
+    paths.set(key, owned);
   }
+  return paths;
 }
 
-function removedKeysWithinScope(
-  prior: ReadonlyMap<string, ConnectorItemFingerprint>,
-  enumeratedItemKeys: readonly string[],
-): readonly string[] {
-  const enumerated = new Set(enumeratedItemKeys);
-  return [...prior.keys()].filter((key) => !enumerated.has(key));
-}
-
-// Carried-mode parity with the full-fetch behavior: an item that failed or was denied THIS run
-// drops out of the baseline, so its now-unverifiable document must not linger (on a full-fetch
-// run the orchestrator's discovery prune removes it; with that prune standing down, the sink owns
-// it). Fetch-level failure keys only — a document that failed to index was fetched, so it stays,
-// exactly as on full-fetch runs, whose prune does not depend on other documents succeeding.
-function fetchFailurePriorKeys(
-  prior: ReadonlyMap<string, ConnectorItemFingerprint>,
-  input: ConnectorSyncRunInput,
-): readonly string[] {
-  const failedOrDenied = new Set([...input.deniedItemKeys, ...input.failedItemKeys]);
-  return [...prior.keys()].filter((key) => failedOrDenied.has(key));
+function withdrawCompletedEnumeration(
+  deps: ConnectorPodDeps,
+  metadata: ConnectorSourceMetadata,
+  input: ConnectorSyncEnumeration,
+): { readonly removed: number; readonly changed: boolean } {
+  const { store, capsuleId, sourceId } = deps;
+  const present = new Set([
+    ...input.enumeratedItemKeys,
+    ...(input.carriedItemKeys ?? []),
+    ...input.failedItemKeys,
+    ...input.deniedItemKeys,
+  ]);
+  const prior = readConnectorItemFingerprints(store, capsuleId, sourceId);
+  const paths = knownConnectorPaths(deps, metadata, prior);
+  const absent = [...paths.keys()].filter((key) => !present.has(key));
+  const withdrawn = [...new Set([...absent, ...input.deniedItemKeys])].filter((key) =>
+    paths.has(key),
+  );
+  const db = store._internal.db;
+  for (const key of withdrawn) {
+    for (const relativePath of paths.get(key) ?? []) {
+      deleteDocumentRow(db, capsuleId, documentIdFor({ capsuleId, sourceId, relativePath }));
+    }
+  }
+  deleteConnectorItemFingerprints(store, capsuleId, sourceId, withdrawn);
+  return { removed: absent.length, changed: withdrawn.length > 0 };
 }
 
 // A document that failed to (re-)index keeps NO baseline entry: otherwise a later sync would see
@@ -410,7 +436,7 @@ export function readIndexedConnectorItemKeys(
 interface AppliedChangeInputs {
   readonly prior: ReadonlyMap<string, ConnectorItemFingerprint>;
   readonly fingerprints: readonly ConnectorItemFingerprint[];
-  readonly removedItemKeys: readonly string[];
+  readonly removedItems: number;
   readonly input: ConnectorSyncRunInput;
   readonly indexing: IndexingResult | undefined;
   // Items a model move left without an index. The pod does not answer from them.
@@ -437,11 +463,12 @@ function appliedCounts(changes: AppliedChangeInputs): AtlassianSyncChangeCounts 
   // removed.
   const delta = diffFingerprintSets(priorByKey, nextByKey, { detectMoves: false });
   const indexingFailures = changes.indexing?.failedDocuments ?? 0;
+  const keptUnfetched = changes.input.failedItemKeys.filter((key) => nextByKey.has(key)).length;
   return {
     addedItems: delta.added,
     changedItems: delta.changed,
-    removedItems: changes.removedItemKeys.length,
-    unchangedItems: Math.max(0, delta.unchanged - changes.unreadItems),
+    removedItems: changes.removedItems,
+    unchangedItems: Math.max(0, delta.unchanged - changes.unreadItems - keptUnfetched),
     failedItems: changes.input.failedItemKeys.length + indexingFailures + changes.unreadItems,
     deniedItems: changes.input.deniedItemKeys.length,
   };
@@ -479,7 +506,7 @@ function persistTerminalSyncState(
   runId: string,
   summary: AtlassianSyncChangeSummary,
   failureReason: AtlassianSyncFailureReason | undefined,
-  providerWatermark?: string,
+  providerWatermark?: string | null,
 ): void {
   updateConnectorSyncState(deps.store, deps.capsuleId, deps.sourceId, {
     lastSyncAt: summary.completedAt,
@@ -503,38 +530,32 @@ function appliedFailureReason(
   return unindexed || appliedOutcome(changes) === "failed" ? "indexing-failed" : undefined;
 }
 
-interface AppliedRunArtifacts {
-  readonly indexing: IndexingResult | undefined;
-  readonly failedRelativePaths: ReadonlySet<string>;
-}
-
-// Applied-run commit: prune enumeration-confirmed removals (plus, in carried mode, this run's
-// fetch failures — see fetchFailurePriorKeys), then atomically replace the fingerprint baseline.
+// Applied-run commit: replace the fingerprints of the readings the index published.
 function persistAppliedBaseline(
   deps: ConnectorPodDeps,
   changes: AppliedChangeInputs,
-  artifacts: AppliedRunArtifacts,
+  artifacts: DrainedIndexing,
   runId: string,
-  carriedMode: boolean,
 ): readonly ConnectorItemFingerprint[] {
-  pruneRemovedItems(deps, changes.prior, changes.removedItemKeys);
-  if (carriedMode) {
-    pruneRemovedItems(deps, changes.prior, fetchFailurePriorKeys(changes.prior, changes.input));
-  }
   settleEmbeddingSpacePin(deps.store, deps.capsuleId, { jobId: runId, logSink: deps.logSink });
   const persistedSet = baselineFingerprints(changes.fingerprints, artifacts.failedRelativePaths);
   replaceConnectorItemFingerprints(deps.store, deps.capsuleId, deps.sourceId, persistedSet, runId);
   return persistedSet;
 }
 
+// Commits a sync while no other run writes the pod; without an indexing job there is no result.
+type PublishSync = (artifacts: DrainedIndexing) => ConnectorSyncApplyResult;
+
 async function indexAppliedItems(
   deps: ConnectorPodIndexingDeps,
   metadata: ConnectorSourceMetadata,
-  rootPath: string,
-  items: readonly ConnectorSyncContentItem[],
-  retainUndiscoveredDocuments: boolean,
-): Promise<AppliedRunArtifacts> {
-  if (items.length === 0) return moveModelWithNothingToRead(deps, rootPath);
+  input: ConnectorSyncRunInput,
+  runId: string,
+  publish: PublishSync,
+): Promise<ConnectorSyncApplyResult> {
+  const { items } = input;
+  const rootPath = `${CONNECTOR_VIRTUAL_ROOT_PREFIX}/${deps.capsuleId}`;
+  if (items.length === 0) return moveModelWithNothingToRead(deps, rootPath, runId, publish);
   const scope = htmlManualReachableFilesScope(
     rootPath,
     items.map((item) => item.relativePath),
@@ -543,31 +564,29 @@ async function indexAppliedItems(
     throw new KnowledgeStoreError("connector sync produced an unsafe indexing scope");
   }
   ensureConnectorSourceAttached(deps, connectorSourceDisplayName(metadata), scope);
-  const drained = await runConnectorIndexing(
-    deps,
-    rootPath,
-    items,
-    retainUndiscoveredDocuments,
-    false,
-  );
-  applyDocumentTitles(deps, items);
-  return { indexing: drained.result, failedRelativePaths: drained.failedRelativePaths };
+  const partialDiscovery = isCarriedRun(input) || input.failedItemKeys.length > 0;
+  return runConnectorIndexing(deps, rootPath, items, partialDiscovery, publish);
 }
 
 // A sync that fetched nothing still moves a pod left on an older search model: its stored text is
-// all the new vectors need. A pod without a source has no vectors to move.
+// all the new vectors need. A pod without a source has no vectors to move. A sync that starts no run
+// still removes documents, so it waits until no other run writes the pod.
 async function moveModelWithNothingToRead(
   deps: ConnectorPodIndexingDeps,
   rootPath: string,
-): Promise<AppliedRunArtifacts> {
-  const attached = listCapsuleSources(deps.store, deps.capsuleId).some(
-    (source) => source.id === deps.sourceId,
-  );
-  if (deps.replacementIdentity === undefined || !attached) {
-    return { indexing: undefined, failedRelativePaths: new Set() };
+  runId: string,
+  publish: PublishSync,
+): Promise<ConnectorSyncApplyResult> {
+  if (deps.replacementIdentity === undefined || !connectorSourceIsAttached(deps)) {
+    return whenNoRunWritesPod({ ...deps, runId }, deps.signal, () =>
+      publish({ result: undefined, failedRelativePaths: new Set() }),
+    );
   }
-  const drained = await runConnectorIndexing(deps, rootPath, [], true, true);
-  return { indexing: drained.result, failedRelativePaths: drained.failedRelativePaths };
+  return runConnectorIndexing(deps, rootPath, [], true, publish);
+}
+
+function isCarriedRun(input: ConnectorSyncRunInput): boolean {
+  return (input.carriedItemKeys ?? []).length > 0;
 }
 
 function connectorSourceDisplayName(metadata: ConnectorSourceMetadata): string {
@@ -583,9 +602,9 @@ function connectorSourceDisplayName(metadata: ConnectorSourceMetadata): string {
 function unreadItemCount(
   deps: ConnectorPodIndexingDeps,
   fingerprints: readonly ConnectorItemFingerprint[],
-  artifacts: AppliedRunArtifacts,
+  artifacts: DrainedIndexing,
 ): number {
-  if (deps.replacementIdentity === undefined || artifacts.indexing?.status !== "succeeded") {
+  if (deps.replacementIdentity === undefined || artifacts.result?.status !== "succeeded") {
     return 0;
   }
   const indexed = baselineFingerprints(fingerprints, artifacts.failedRelativePaths);
@@ -596,23 +615,31 @@ function buildAppliedChanges(
   deps: ConnectorPodIndexingDeps,
   prior: ReadonlyMap<string, ConnectorItemFingerprint>,
   input: ConnectorSyncRunInput,
-  artifacts: AppliedRunArtifacts,
+  artifacts: DrainedIndexing,
+  removedItems: number,
 ): AppliedChangeInputs {
   const carriedItemKeys = input.carriedItemKeys ?? [];
+  const denied = new Set(input.deniedItemKeys);
+  const failed = new Set(input.failedItemKeys);
+  const unfetched = new Set([...carriedItemKeys, ...input.failedItemKeys]);
   const fingerprints = [
     ...itemFingerprints(input.items),
-    ...carriedFingerprintsFrom(prior, carriedItemKeys),
+    ...carriedFingerprintsFrom(
+      prior,
+      [...unfetched].filter((key) => !denied.has(key)),
+    ),
   ];
   return {
     prior,
     fingerprints,
-    unreadItems: unreadItemCount(deps, fingerprints, artifacts),
-    removedItemKeys: removedKeysWithinScope(prior, [
-      ...input.enumeratedItemKeys,
-      ...carriedItemKeys,
-    ]),
+    unreadItems: unreadItemCount(
+      deps,
+      fingerprints.filter((item) => !failed.has(item.itemKey)),
+      artifacts,
+    ),
+    removedItems,
     input,
-    indexing: artifacts.indexing,
+    indexing: artifacts.result,
   };
 }
 
@@ -639,24 +666,50 @@ async function applyConnectorSyncRunInTurn(
   input: ConnectorSyncRunInput,
 ): Promise<ConnectorSyncApplyResult> {
   const metadata = requireConnectorSourceMetadata(deps.store, deps.capsuleId, deps.sourceId);
-  const rootPath = `${CONNECTOR_VIRTUAL_ROOT_PREFIX}/${deps.capsuleId}`;
-  const prior = readConnectorItemFingerprints(deps.store, deps.capsuleId, deps.sourceId);
   const runId = input.runId ?? deps.idSource?.() ?? randomUUID();
-  const carriedMode = (input.carriedItemKeys ?? []).length > 0;
-  // KEIKO-0197: capture whether the pod's source row was attached BEFORE this run. On a
-  // zero-items path indexAppliedItems returns early without calling
-  // ensureConnectorSourceAttached, so the empty-items branch of finalizeAppliedLifecycle
-  // must decide against the state that existed BEFORE the run — anything computed after
-  // indexing would see a source attached by this same run, defeating the check.
-  const sourceAlreadyAttached = listCapsuleSources(deps.store, deps.capsuleId).some(
-    (source) => source.id === deps.sourceId,
+  const denied = new Set(input.deniedItemKeys);
+  const admitted = { ...input, items: input.items.filter((item) => !denied.has(item.itemKey)) };
+  const removedItems = await withdrawConfirmedConnectorItems(deps, runId, input, deps.signal);
+  return indexAppliedItems(deps, metadata, admitted, runId, (artifacts) =>
+    publishSyncRun(deps, admitted, runId, artifacts, removedItems),
   );
-  const artifacts = await indexAppliedItems(deps, metadata, rootPath, input.items, carriedMode);
-  const changes = buildAppliedChanges(deps, prior, input, artifacts);
+}
+
+/** Takes only a completed provider enumeration, including the carried and unread keys. */
+export async function withdrawConfirmedConnectorItems(
+  deps: ConnectorPodDeps,
+  runId: string,
+  input: ConnectorSyncEnumeration,
+  signal?: AbortSignal,
+): Promise<number> {
+  return whenNoRunWritesPod({ ...deps, runId }, signal, () => {
+    if (signal?.aborted) return 0;
+    const { store, capsuleId, sourceId } = deps;
+    const metadata = requireConnectorSourceMetadata(store, capsuleId, sourceId);
+    const result = inTransaction(store._internal.db, () =>
+      withdrawCompletedEnumeration(deps, metadata, input),
+    );
+    if (result.changed) finalizeAppliedLifecycle(deps, runId, true, 0);
+    return result.removed;
+  });
+}
+
+function publishSyncRun(
+  deps: ConnectorPodIndexingDeps,
+  input: ConnectorSyncRunInput,
+  runId: string,
+  artifacts: DrainedIndexing,
+  removedItems: number,
+): ConnectorSyncApplyResult {
+  // A refresh without its own indexing run can wait after the first approval check.
+  requireConnectorSourceMetadata(deps.store, deps.capsuleId, deps.sourceId);
+  applyDocumentTitles(deps, input.items);
+  const prior = readConnectorItemFingerprints(deps.store, deps.capsuleId, deps.sourceId);
+  const changes = buildAppliedChanges(deps, prior, input, artifacts, removedItems);
   const outcome = syncOutcome(deps.signal, changes);
   const applied = outcome === "succeeded" || outcome === "partial";
   const persistedSet: readonly ConnectorItemFingerprint[] = applied
-    ? persistAppliedBaseline(deps, changes, artifacts, runId, carriedMode)
+    ? persistAppliedBaseline(deps, changes, artifacts, runId)
     : [...prior.values()];
   const summary = changeSummaryFor(
     outcome,
@@ -669,36 +722,66 @@ async function applyConnectorSyncRunInTurn(
     runId,
     summary,
     appliedFailureReason(changes),
-    applied ? input.providerWatermark : undefined,
+    appliedWatermark(changes, outcome),
   );
-  finalizeAppliedLifecycle(deps, outcome, input.items.length, sourceAlreadyAttached);
+  finalizeAppliedLifecycle(deps, runId, applied, input.items.length);
   return {
     changeSummary: summary,
-    ...(artifacts.indexing === undefined ? {} : { indexing: artifacts.indexing }),
+    ...(artifacts.result === undefined ? {} : { indexing: artifacts.result }),
     summary: buildConnectorPodSummary(deps.store, deps.capsuleId),
   };
 }
 
-// An applied run with zero fetched items never ran the indexing job (which is what normally
-// advances the capsule out of draft), so lifecycle is finalized explicitly; an indexing run
-// already set ready/error itself (orchestrator terminal transition).
+function appliedWatermark(
+  changes: AppliedChangeInputs,
+  outcome: AtlassianSyncTerminalStatus,
+): string | null | undefined {
+  const { input, prior } = changes;
+  // Previously indexed items with a failed fetch lose their incremental cutoff. Items without a
+  // baseline are already fetched on the next sync by the provider's known-item check.
+  if (outcome === "cancelled") return undefined;
+  if (input.failedItemKeys.some((key) => prior.has(key))) return null;
+  return outcome === "failed" ? undefined : input.providerWatermark;
+}
+
+// Every applied run settles the pod's state last. One with zero fetched items never ran the indexing
+// job (which is what normally advances the capsule out of draft). After one that did, the baseline
+// commit has pruned items the job still counted, possibly the last one with an index.
 //
-// KEIKO-0197: gate the itemCount === 0 → 'ready' promotion on the source having been attached
-// BEFORE this run. Without that guard, a bare-shell pod whose upstream is genuinely empty on
-// its very first sync (empty Confluence space, unmatched Jira JQL) would be promoted to
-// 'ready' with zero attached capsule_sources rows — mirroring manual-pod.ts's
-// attachManualSource behaviour of leaving an empty crawl in 'draft'.
+// KEIKO-0197: gate the itemCount === 0 → 'ready' promotion on an attached source. A run without
+// items attaches none itself, so an attached one is from before the run. Without that guard, a
+// bare-shell pod whose upstream is genuinely empty on its very first sync (empty Confluence space,
+// unmatched Jira JQL) would be promoted to 'ready' with zero attached capsule_sources rows —
+// mirroring manual-pod.ts's attachManualSource behaviour of leaving an empty crawl in 'draft'.
+//
+// A run that fetched nothing read nothing either, so it makes no pod ready that has nothing to
+// answer from (`settledPodState`).
 function finalizeAppliedLifecycle(
   deps: ConnectorPodDeps,
-  outcome: AtlassianSyncTerminalStatus,
+  runId: string,
+  applied: boolean,
   itemCount: number,
-  sourceAlreadyAttached: boolean,
 ): void {
-  if (itemCount > 0) return;
-  if (!sourceAlreadyAttached) return;
-  if (outcome === "succeeded" || outcome === "partial") {
-    updateCapsuleState(deps.store, deps.capsuleId, "ready");
-  }
+  if (!applied) return;
+  const readNothing = itemCount === 0;
+  if (readNothing && !connectorSourceIsAttached(deps)) return;
+  const before = getCapsule(deps.store, deps.capsuleId)?.lifecycleState;
+  if (before === undefined) return;
+  const podState = settledPodState(deps.store._internal.db, deps.capsuleId, {
+    before,
+    readNothing,
+    requireVectors: true,
+  });
+  updateCapsuleState(deps.store, deps.capsuleId, podState);
+  if (podState === before) return;
+  emitIndexingActivity(deps.logSink, {
+    op: "indexing.pod.state-settled",
+    context: {
+      jobId: knowledgeLogCorrelationId(runId),
+      capsuleIdDigest: logDigest(String(deps.capsuleId)),
+    },
+    podState,
+  });
 }
 
 // ─── Unapplied run bookkeeping ─────────────────────────────────────────────────
@@ -708,10 +791,15 @@ export interface UnappliedConnectorSyncRunInput {
   readonly failureReason?: AtlassianSyncFailureReason | undefined;
 }
 
-// Record a run that did NOT apply (cancelled, truncated by a run budget, or failed): no content
-// commit, zero added/changed/removed, prior pod state fully intact. A failed run marks the
-// capsule `error` (ADR-0128 D5 readiness mapping — auth-failed additionally projects as
-// `unavailable` in the pod summary); a cancelled or truncated run leaves the lifecycle unchanged.
+function failedSyncKeepsReadiness(reason: AtlassianSyncFailureReason | undefined): boolean {
+  // The provider also reports inaccessible enumerations as unavailable. Only a known temporary
+  // stop or an indexing failure leaves the prior readiness in place.
+  return reason === "indexing-failed" || reason === "rate-limited" || reason === "timeout";
+}
+
+// Records the terminal state without publishing new content or a replacement baseline. A timeout
+// or rate limit leaves readiness intact. An unresolved enumeration blocks answers until a
+// successful sync (ADR-0128 D5).
 export function recordUnappliedConnectorSyncRun(
   deps: ConnectorPodDeps,
   input: UnappliedConnectorSyncRunInput,
@@ -734,8 +822,7 @@ export function recordUnappliedConnectorSyncRun(
     (deps.now ?? deps.store._internal.now)(),
   );
   persistTerminalSyncState(deps, runId, summary, input.failureReason);
-  // A run that could not index applied nothing: the pod still answers from what it holds.
-  if (input.outcome === "failed" && input.failureReason !== "indexing-failed") {
+  if (input.outcome === "failed" && !failedSyncKeepsReadiness(input.failureReason)) {
     updateCapsuleState(deps.store, deps.capsuleId, "error");
   }
   return { changeSummary: summary, summary: buildConnectorPodSummary(deps.store, deps.capsuleId) };

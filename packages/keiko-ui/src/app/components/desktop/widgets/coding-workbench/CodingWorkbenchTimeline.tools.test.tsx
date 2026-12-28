@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { useLayoutEffect, type ReactElement } from "react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -1050,6 +1050,60 @@ describe("tool rows name what they worked on", () => {
       within(edit).getByRole("region", { name: "Diff of this file change" }),
     ).toBeInTheDocument();
     expect(detailRequest).toHaveBeenCalledOnce();
+  });
+
+  it("reads the complete original diff when a shortened file change is opened", async () => {
+    detailRequest.mockResolvedValueOnce({
+      schemaVersion: "1",
+      detail: { schemaVersion: "1", runId: "run-1", callId: "clipped-edit", fullDiff: diff },
+    });
+    const clippedEdit = (fullDiffRevision: number): CodingSafeActivityTool =>
+      native("clipped-edit", "edit", {
+        output: {
+          head: "--- a/src/a.ts\n+++ b/src/a.ts",
+          tail: "+added",
+          lineCount: 6,
+          hiddenLineCount: 3,
+          truncated: false,
+        },
+        addedLineCount: 2,
+        removedLineCount: 1,
+        fullDiffRevision,
+      });
+    const shownAtRevision = vi.fn<(text: string | null | undefined) => void>();
+    function ObservedTimeline({ revision }: { readonly revision: number }): ReactElement {
+      useLayoutEffect(() => {
+        shownAtRevision(
+          document.querySelector('[aria-label="Diff of this file change"]')?.textContent,
+        );
+      }, [revision]);
+      return timelineWithTools([clippedEdit(revision)]);
+    }
+    const { container, rerender } = render(<ObservedTimeline revision={1} />);
+    const edit = row(container, 0);
+    expect(detailRequest).not.toHaveBeenCalled();
+    toggleToolRow(edit, true);
+    const region = await within(edit).findByRole("region", { name: "Diff of this file change" });
+    expect(within(region).getByText("added")).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledExactlyOnceWith(
+      { runId: "run-1", callId: "clipped-edit" },
+      expect.anything(),
+    );
+    expect(within(edit).queryByText("3 lines hidden")).not.toBeInTheDocument();
+
+    detailRequest.mockResolvedValue({
+      schemaVersion: "1",
+      detail: {
+        schemaVersion: "1",
+        runId: "run-1",
+        callId: "clipped-edit",
+        fullDiff: diff.replace("+added", "+corrected"),
+      },
+    });
+    rerender(<ObservedTimeline revision={2} />);
+    expect(shownAtRevision).toHaveBeenLastCalledWith(undefined);
+    expect(await within(edit).findByText("corrected")).toBeInTheDocument();
+    expect(detailRequest).toHaveBeenCalledTimes(2);
   });
 
   it("does not refresh an in-flight older preview after the file row closes", async () => {

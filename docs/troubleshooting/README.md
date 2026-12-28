@@ -1201,8 +1201,8 @@ A repository that cannot be opened because it holds a large untracked tree (an u
 
 ---
 
-A verification run whose packages could not be installed (`registry-*` or
-`lockfile-registry-mismatch`) is covered in
+A verification run whose packages could not be installed or used (`registry-*`,
+`lockfile-registry-mismatch` or `installed-platform-foreign`) is covered in
 [A governed check cannot install the project's packages](./governed-check-package-registry.md).
 
 ---

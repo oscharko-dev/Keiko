@@ -60,6 +60,7 @@ function setup(
         issueIntake,
         ...useTaskComposerActions({
           actions,
+          holdDraftWhile: (submission) => submission(),
           issueIntake,
           runWorkspace: { bound: null, mismatched: false, captureSubmission },
           promptDelivery: { notice: null, begin },

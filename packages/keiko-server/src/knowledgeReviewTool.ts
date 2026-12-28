@@ -44,6 +44,7 @@ import {
   knowledgeDocumentScope,
   findKnowledgeDocument,
   readKnowledgeDocument,
+  type KnowledgeDocumentReadProof,
   type ReadKnowledgeDocument,
 } from "./knowledge-document-source.js";
 import {
@@ -182,6 +183,7 @@ function baselineFor(cache: ReviewCache, input: ReviewInput): ReviewBaseline {
 
 interface ReviewInput {
   readonly document: ReadKnowledgeDocument;
+  readonly proof: KnowledgeDocumentReadProof;
   readonly documentScope: string;
   readonly revisionDigest: string;
   readonly textRevision: string;
@@ -241,6 +243,7 @@ function inputFor(
   if (anchors.length === 0) return undefined;
   return {
     document,
+    proof: { selected, sourceId: document.sourceId, textRevision: identity.textRevision },
     documentScope: knowledgeDocumentScope(selected),
     revisionDigest: knowledgeDocumentRevision(selected),
     modelId,
@@ -368,6 +371,7 @@ function reviewPage(
   const end = input.anchors.at(-1)?.characterEnd ?? input.start;
   const next = end < input.document.text.length;
   return {
+    documentReadProof: input.proof,
     cached,
     sourceChars: end - input.start,
     data: {
@@ -460,6 +464,7 @@ function failedReview(
 ): KnowledgeToolRead {
   const { failureStage } = generated;
   return {
+    documentReadProof: input.proof,
     data: {
       outcome: "failed",
       reason: failureStage,

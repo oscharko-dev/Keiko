@@ -24,6 +24,7 @@ import {
   type OpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyRequest,
   openCodeNativeCreditedKinds,
+  openCodeNativeScriptRuns,
   openCodeNativeVerificationKind,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
@@ -1435,6 +1436,38 @@ describe("checks a passing line also proves (Keiko 1.3.1 qualification)", () => 
     ]) {
       expect(openCodeNativeVerificationKind([command], true)).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["npm test", ".", [["test", ""]]],
+    ["CI=1 npm t && yarn lint", ".", [["test", ""], ["lint", ""]]], // prettier-ignore
+    ["npm run test -- --prefix packages/b", "packages/a", [["test", "packages/a"]]],
+    ["cd packages && cd ./a && pnpm run test:unit", ".", [["test:unit", "packages/a"]]],
+    ["cd .. && npm test", "packages/a", [["test", "packages"]]],
+    ["cd .. && npm test", ".", [["test", undefined]]],
+    ["cd $PKG && npm test", ".", [["test", undefined]]],
+    [`cd "packages/a" && npm test`, ".", [["test", "packages/a"]]],
+    [`cd 'my packages/a' && npm test`, ".", [["test", "my packages/a"]]],
+    [`cd "$PKG" && npm test`, ".", [["test", undefined]]],
+    ["cd my\\ packages && npm test", ".", [["test", undefined]]],
+    [`cd "packages/a && npm test`, ".", [["test", undefined]]],
+    [`npm --prefix "packages/a" test`, ".", [["test", "packages/a"]]],
+    ["cd && npm test", ".", [["test", undefined]]],
+    ["npm --prefix=packages/a --silent test", ".", [["test", "packages/a"]]],
+    ["yarn --cwd packages/a test", ".", [["test", "packages/a"]]],
+    ["npm test --workspace=a", ".", [["test", undefined]]],
+    ["npm test", undefined, [["test", undefined]]],
+    ["bun test", ".", []],
+    ["npx vitest run", ".", []],
+  ] as const)("reads the script and the folder of %s from %s", (line, start, expected) => {
+    const root = join(tmpdir(), "keiko-script-runs");
+    expect(
+      openCodeNativeScriptRuns([line], root, start).map(({ script, folder }) => [script, folder]),
+    ).toEqual(expected);
+    if (start !== undefined)
+      expect(
+        openCodeNativeScriptRuns([line], root, join(root, start).replaceAll("\\", "/")),
+      ).toEqual(openCodeNativeScriptRuns([line], root, start));
   });
 
   it("credits every check the lab repository's `npm run check` chains", () => {

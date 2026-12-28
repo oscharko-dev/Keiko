@@ -1,3 +1,4 @@
+import { gitHubPodReadRule, withGitHubPodNotice } from "./github/chatSourceNotice.js";
 import { contextWithMessageSurface, requestMemorySurface } from "./memory-source-surface.js";
 import { withCutNotes } from "./chat-cut-answers.js";
 import { githubChatReviewRequest } from "./github/reviewIntent.js";
@@ -9,11 +10,7 @@ import {
   standingProfileWire,
 } from "./memory-profile.js";
 import { MAX_DOCUMENT_CONTEXT_ENTRIES, parseDocumentContext } from "./chat-document-context.js";
-import {
-  createChatToolTurn,
-  scopeChatToolTurn,
-  type ChatToolTurnPort,
-} from "./chat-tool-runtime.js";
+import { prepareScopedChatToolTurn, type ChatToolTurnPort } from "./chat-tool-runtime.js";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
 import {
   deploymentContentPolicy,
@@ -904,6 +901,56 @@ export function parseClientTurnId(value: unknown): string | RouteResult | undefi
   return asParsedOrRouteResult<string>(value);
 }
 
+function validDraftSubmissionRevision(value: unknown): value is number | undefined {
+  return (
+    value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+  );
+}
+
+function validDraftSubmissionWriteId(value: unknown): value is string | undefined {
+  return (
+    value === undefined ||
+    (typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value))
+  );
+}
+
+function validDraftSubmission(
+  value: Record<string, unknown>,
+): DesktopChatSendRequestWire["draftSubmission"] {
+  const { revision, writeId } = value;
+  if (
+    (revision === undefined && writeId === undefined) ||
+    !validDraftSubmissionRevision(revision) ||
+    !validDraftSubmissionWriteId(writeId)
+  )
+    return undefined;
+  return {
+    ...(revision === undefined ? {} : { revision }),
+    ...(writeId === undefined ? {} : { writeId }),
+  };
+}
+
+function parseChatDraftSubmission(
+  value: unknown,
+): DesktopChatSendRequestWire["draftSubmission"] | RouteResult {
+  if (value === undefined) return undefined;
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const submission = validDraftSubmission(value as Record<string, unknown>);
+    if (submission !== undefined) return submission;
+  }
+  return { status: 400, body: errorBody("BAD_REQUEST", "Invalid Chat draft submission.") };
+}
+
+export function parseChatTurnAdmission(
+  body: Record<string, unknown>,
+): Pick<DesktopChatSendRequestWire, "clientTurnId" | "draftSubmission"> | RouteResult {
+  const clientTurnId = parseClientTurnId(body.clientTurnId);
+  if (isRouteResult(clientTurnId)) return clientTurnId;
+  const draftSubmission = parseChatDraftSubmission(body.draftSubmission);
+  if (isRouteResult(draftSubmission)) return draftSubmission;
+  return clientTurnId === undefined ? {} : { clientTurnId, draftSubmission };
+}
+
 function sendRequestExtras(
   body: Record<string, unknown>,
 ):
@@ -913,6 +960,7 @@ function sendRequestExtras(
       | "expectedSkillSelectionRevision"
       | "expectedGroundingScopeIdentity"
       | "clientTurnId"
+      | "draftSubmission"
       | "uiLanguage"
       | "githubReviewPublication"
     >
@@ -926,8 +974,8 @@ function sendRequestExtras(
   if (isRouteResult(expectedSkillSelectionRevision)) return expectedSkillSelectionRevision;
   const memory = parseMemoryRequest(body.memory);
   if (isRouteResult(memory)) return memory;
-  const clientTurnId = parseClientTurnId(body.clientTurnId);
-  if (isRouteResult(clientTurnId)) return clientTurnId;
+  const admission = parseChatTurnAdmission(body);
+  if (isRouteResult(admission)) return admission;
   const expectedGroundingScopeIdentity = parseExpectedGroundingScopeIdentity(
     body.expectedGroundingScopeIdentity,
   );
@@ -936,7 +984,7 @@ function sendRequestExtras(
     ...review,
     memory,
     ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
-    ...(clientTurnId === undefined ? {} : { clientTurnId }),
+    ...admission,
     ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
   };
 }
@@ -1295,7 +1343,7 @@ function admitQuestion(
       shortResult: undefined,
       taskType: undefined,
     },
-    { identityContent: turnIdentityContent },
+    { identityContent: turnIdentityContent, draftSubmission: request.draftSubmission },
   );
   if (admission.kind === "admitted") return admission;
   if (admission.kind === "replay") {
@@ -1428,8 +1476,9 @@ export function createKeptAssistantMessage(
   userMessage: ChatMessage,
   correlationId: string,
 ): ChatMessage {
-  markCutAnswer(deps, userMessage.id, answer, correlationId);
-  return createAssistantMessage(deps, request, answer.content, modelId, userMessage);
+  const content = withGitHubPodNotice(deps.chatGitHubUnavailableNotice, answer.content);
+  markCutAnswer(deps, userMessage.id, { ...answer, content }, correlationId);
+  return createAssistantMessage(deps, request, content, modelId, userMessage);
 }
 
 export function createAssistantMessage(
@@ -2208,6 +2257,7 @@ function systemContextForTurn(
 ): string | undefined {
   const profileFacts = memory.context.profile?.entries.map((entry) => entry.text) ?? [];
   return joinSystemContext(
+    gitHubPodReadRule(deps.chatGitHubUnavailableNotice),
     renderStandingProfileBlock(profileFacts),
     rememberNoticeForTurn(deps, request),
     snapshot.rehydratedContext,
@@ -3025,9 +3075,9 @@ async function prepareBufferedToolTurn(
   admitted: AdmittedTurnHandle,
   signal: AbortSignal,
   correlationId: string | undefined,
-): Promise<ChatToolTurnPort | undefined> {
+): ReturnType<typeof prepareScopedChatToolTurn> {
   try {
-    return await createChatToolTurn(
+    return await prepareScopedChatToolTurn(
       deps,
       prepared.modelId,
       admitted.userMessage,
@@ -3073,14 +3123,13 @@ async function executeBufferedModelTurn(
   if (isRouteResult(outcome)) return outcome;
   session.onAdmitted(outcome.admitted.userMessage);
   const { admitted } = outcome;
-  const toolTurn = await prepareBufferedToolTurn(
+  const { toolTurn, deps: turnDeps } = await prepareBufferedToolTurn(
     deps,
     prepared,
     admitted,
     abortSignal,
     correlationId,
   );
-  const turnDeps = scopeChatToolTurn(deps, toolTurn);
   const snapshot = captureAdmittedSnapshot(
     turnDeps,
     prepared,

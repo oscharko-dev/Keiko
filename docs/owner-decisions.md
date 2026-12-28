@@ -544,8 +544,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   answer and below the Workbench run and becomes a permanent, quiet gauge
   directly right of the model chip in the Chat and Coding Workbench composer: a dial whose needle and
   fill show the level in green, amber or red, grey at rest. Hover or keyboard focus opens the
-  details (level, estimated rate with unit, time to the first text, bounds; at rest the last answer's
-  rate in that window, kept in memory only); it never blinks, pulses or opens
+  details (level, estimated rate with unit, the measured step's time to the first text, bounds; at
+  rest the last answer's rate in that window, kept in memory only); it never blinks, pulses or opens
   by itself, and the rate is not printed in the bar. Spec:
   [`components.html#speed`](../design-system/components.html#speed). This is the one place red
   stands for "slow" rather than an error, because it is a reading on a scale, not a message.

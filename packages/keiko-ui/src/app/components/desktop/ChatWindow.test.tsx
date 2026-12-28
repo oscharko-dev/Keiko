@@ -3470,6 +3470,50 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
     },
   );
 
+  // The server refuses every question of a Chat with a GitHub Pod for such a model, so the notice
+  // says that and names each way out, not only that some tools are missing.
+  it.each([
+    {
+      locale: "en",
+      notice:
+        "With a GitHub Pod selected, questions are not answered until this model passes the tool-calling check in Settings > Models, you choose a model that has passed it, or you switch the GitHub Pod off.",
+    },
+    {
+      locale: "de",
+      notice:
+        "Mit ausgewähltem GitHub-Pod werden Fragen erst beantwortet, wenn dieses Modell die Werkzeugprüfung unter Einstellungen > Modelle bestanden hat, du ein Modell wählst, das sie bestanden hat, oder du den GitHub-Pod ausschaltest.",
+    },
+  ] as const)(
+    "says in $locale that a GitHub Pod's questions wait for a model with tool calling",
+    async ({ locale, notice }) => {
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const session = makeSession({
+        activeChat: makeChat({
+          githubPodBinding: {
+            podId: "fa9fcaa1-04e6-41ac-9748-423991f02f1d",
+            bindingGeneration: 1,
+            connectedAtMs: 1,
+          },
+        }),
+        models: [chatModelCapability("example-chat-model")],
+      });
+      try {
+        render(
+          <I18nProvider>
+            <ChatSessionProvider value={session}>
+              <ChatWindow />
+            </ChatSessionProvider>
+          </I18nProvider>,
+        );
+        const hint = (await screen.findByText(notice)).closest("output");
+        expect(hint).toHaveAttribute("data-tone", "hint");
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+      }
+    },
+  );
+
   it.each([
     {
       locale: "en",
@@ -7255,7 +7299,12 @@ describe("ChatWindow private draft and skill recovery", () => {
         },
       }),
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("Another window changed the saved draft");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Two versions of this draft are available.",
+    );
+    expect(screen.getByRole("textbox", { name: "Chat message" })).toHaveTextContent(
+      "Local private text",
+    );
     expect(keepLocal).not.toHaveBeenCalled();
     expect(restoreSaved).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Keep this draft" }));

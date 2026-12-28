@@ -14,8 +14,10 @@ import {
   resolveWithinWorkspace,
   type WorkspaceFs,
   type WorkspaceInfo,
+  type WorkspaceStat,
 } from "@oscharko-dev/keiko-workspace";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
+import { parseScripts } from "./detect.js";
 import type { VerificationPackageManager } from "./types.js";
 
 /** A resolved nested package: where it lives and how its scripts are run. */
@@ -76,6 +78,11 @@ const SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([
   ".pnpm-store",
 ]);
 
+/** Whether a complete `packageFolders` search looks at this folder at all. */
+export function searchedForPackages(dir: string): boolean {
+  return !isDenied(dir) && !dir.split("/").some((name) => SKIPPED_DIRECTORIES.has(name));
+}
+
 const PACKAGE_READ_BYTES = 262_144;
 
 function normalizeRelative(value: string): string | undefined {
@@ -94,7 +101,7 @@ function normalizeRelative(value: string): string | undefined {
 }
 
 /** The workspace a resolution reads, and the port a failed filesystem probe is reported to. */
-interface Probe {
+export interface Probe {
   readonly workspace: WorkspaceInfo;
   readonly fs: WorkspaceFs;
   readonly onFailure: ((error: unknown) => void) | undefined;
@@ -106,6 +113,50 @@ function reportPackageProbeFailure(probe: Probe, error: unknown): void {
   probe.onFailure?.(error);
 }
 
+export function isMissingPackageEntry(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
+}
+
+function manifestEntry(fs: WorkspaceFs, path: string): WorkspaceStat | undefined {
+  try {
+    return fs.stat(path);
+  } catch (error) {
+    if (isMissingPackageEntry(error)) return undefined;
+    throw error;
+  }
+}
+
+export type PackageManifestPresence = "present" | "absent" | "unavailable";
+
+/** Whether a directory already resolved within the workspace has a readable manifest location. */
+export function probePackageManifest(probe: Probe, dir: string): PackageManifestPresence {
+  const { workspace, fs } = probe;
+  if (isDenied(dir)) return "unavailable";
+  try {
+    const manifest = resolveWithinWorkspace(workspace.root, posix.join(dir, "package.json"));
+    const entry = manifestEntry(fs, manifest);
+    if (entry === undefined) {
+      // Absence of the manifest is meaningful only if its containing folder remains readable.
+      const folder = resolveWithinWorkspace(workspace.root, dir === "" ? "." : dir);
+      return fs.stat(folder).isDirectory ? "absent" : "unavailable";
+    }
+    const real = assertContainedRealPath(
+      fs,
+      workspace.root,
+      manifest,
+      "verification package manifest",
+    );
+    return fs.stat(real).isFile ? "present" : "unavailable";
+  } catch (error) {
+    reportPackageProbeFailure(probe, error);
+    return "unavailable";
+  }
+}
+
 function isPackageDirectory(probe: Probe, dir: string): boolean {
   const { workspace, fs } = probe;
   if (isDenied(dir)) return false;
@@ -113,15 +164,7 @@ function isPackageDirectory(probe: Probe, dir: string): boolean {
     const folder = resolveWithinWorkspace(workspace.root, dir);
     const real = assertContainedRealPath(fs, workspace.root, folder, "verification package");
     if (!fs.stat(real).isDirectory) return false;
-    const manifest = resolveWithinWorkspace(workspace.root, posix.join(dir, "package.json"));
-    if (!fs.exists(manifest)) return false;
-    const manifestReal = assertContainedRealPath(
-      fs,
-      workspace.root,
-      manifest,
-      "verification package manifest",
-    );
-    return fs.stat(manifestReal).isFile;
+    return probePackageManifest(probe, dir) === "present";
   } catch (error) {
     reportPackageProbeFailure(probe, error);
     return false;
@@ -148,7 +191,10 @@ interface DiscoveryState {
   readonly probe: Probe;
   readonly limits: PackageDiscoveryLimits;
   readonly candidates: string[];
+  /** Also the packages inside a package that was found. */
+  readonly nested: boolean;
   visited: number;
+  directoryEntriesTruncated: boolean;
 }
 
 function childFolders(state: DiscoveryState, dir: string): readonly string[] {
@@ -157,13 +203,16 @@ function childFolders(state: DiscoveryState, dir: string): readonly string[] {
   try {
     entries = fs.readDir(
       resolveWithinWorkspace(workspace.root, dir === "" ? "." : dir),
-      state.limits.maxEntriesPerDirectory,
+      state.limits.maxEntriesPerDirectory + 1,
     );
   } catch (error) {
     reportPackageProbeFailure(state.probe, error);
     return [];
   }
+  const limit = state.limits.maxEntriesPerDirectory;
+  state.directoryEntriesTruncated ||= entries.length > limit;
   return entries
+    .slice(0, limit)
     .filter(
       (entry) => entry.isDirectory && !entry.isSymbolicLink && !SKIPPED_DIRECTORIES.has(entry.name),
     )
@@ -179,7 +228,7 @@ function discoverIn(state: DiscoveryState, dir: string, depth: number): boolean 
   state.visited += 1;
   if (dir !== "" && isPackageDirectory(state.probe, dir)) {
     state.candidates.push(dir);
-    return true;
+    if (!state.nested) return true;
   }
   // A folder at the depth limit with subfolders leaves a subtree unexplored: the search is not
   // complete, so a single package seen elsewhere cannot be trusted as the only one.
@@ -196,14 +245,39 @@ function discoverIn(state: DiscoveryState, dir: string, depth: number): boolean 
 function discoverPackages(
   probe: Probe,
   limits: PackageDiscoveryLimits,
+  nested = false,
 ): { readonly candidates: readonly string[]; readonly complete: boolean } {
-  const state: DiscoveryState = { probe, limits, candidates: [], visited: 0 };
-  const complete = discoverIn(state, "", 0);
+  const state: DiscoveryState = {
+    probe,
+    limits,
+    candidates: [],
+    nested,
+    visited: 0,
+    directoryEntriesTruncated: false,
+  };
+  const complete = discoverIn(state, "", 0) && !state.directoryEntriesTruncated;
   state.candidates.sort(compareStrings);
   return { candidates: state.candidates, complete };
 }
 
-function readManifestText(probe: Probe, dir: string): string {
+/**
+ * Every folder below the root that holds a package.json, packages inside packages included.
+ * `complete` is false when a bound or an unreadable folder may have hidden one.
+ */
+export function packageFolders(
+  workspace: WorkspaceInfo,
+  fs: WorkspaceFs,
+  limits: PackageDiscoveryLimits,
+): { readonly folders: readonly string[]; readonly complete: boolean } {
+  let readable = true;
+  const onFailure = (): void => {
+    readable = false;
+  };
+  const found = discoverPackages({ workspace, fs, onFailure }, limits, true);
+  return { folders: found.candidates, complete: found.complete && readable };
+}
+
+function readManifestText(probe: Probe, dir: string): string | undefined {
   try {
     return readWorkspaceFile(
       probe.workspace,
@@ -213,8 +287,19 @@ function readManifestText(probe: Probe, dir: string): string {
     ).text;
   } catch (error) {
     reportPackageProbeFailure(probe, error);
-    return "";
+    return undefined;
   }
+}
+
+/** The scripts of a package folder's package.json, or undefined when it could not be read. */
+export function packageScripts(
+  workspace: WorkspaceInfo,
+  fs: WorkspaceFs,
+  dir: string,
+  reportProbeFailure?: (error: unknown) => void,
+): Readonly<Record<string, string>> | undefined {
+  const text = readManifestText({ workspace, fs, onFailure: reportProbeFailure }, dir);
+  return text === undefined ? undefined : parseScripts(text);
 }
 
 // The `packageManager` field of a manifest; text that is not JSON simply declares none.
@@ -265,8 +350,8 @@ function managerOf(probe: Probe, dir: string): VerificationPackageManager {
 }
 
 function managerIn(probe: Probe, dir: string): VerificationPackageManager | undefined {
-  const manifest = existsIn(probe, dir, "package.json") ? readManifestText(probe, dir) : "";
-  const declared = declaredPackageManager(manifest);
+  const manifest = existsIn(probe, dir, "package.json") ? readManifestText(probe, dir) : undefined;
+  const declared = manifest === undefined ? undefined : declaredPackageManager(manifest);
   if (declared !== undefined) return declared;
   if (existsIn(probe, dir, "yarn.lock") || existsIn(probe, dir, ".yarnrc.yml")) return "yarn";
   if (existsIn(probe, dir, "pnpm-lock.yaml")) return "pnpm";

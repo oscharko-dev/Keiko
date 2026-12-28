@@ -55,6 +55,12 @@ export interface WorkspaceProvisionRequest {
    */
   readonly holdsWorkspaceKey?: true | undefined;
   /**
+   * The window comes back to the worktree it worked in, and nobody asked for a new one (#4931). Such a
+   * request never makes a worktree: when that one is gone, or the task has no row (any more), it is
+   * refused with `PLACE_CHOICE_REQUIRED` and changes nothing; the window then asks.
+   */
+  readonly resumeOnly?: boolean | undefined;
+  /**
    * The server's write guard for an existing row of this task: it runs inside the critical section
    * before the reuse or drift write, and again after the provisionability check's last await before
    * the row moves to `provisioning`. From then on the row is neither active nor free of its

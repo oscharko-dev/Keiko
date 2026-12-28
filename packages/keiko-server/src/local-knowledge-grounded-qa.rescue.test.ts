@@ -1,6 +1,7 @@
 // #189 citation attachment: a connector answer is cited only when the model emitted markers.
 // Missing markers are not treated as "no evidence", but the server must not claim that every
 // prompt reference was cited after the fact.
+import { transcriptReportsToolAction } from "./chat-tool-turn.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -1019,6 +1020,7 @@ function weakSupportReply(
 }
 
 interface AskOptions {
+  readonly maxExcerptChars?: number;
   readonly groundedAnswers?: { readonly ownAssessment?: "allowed" | "disabled" };
   // Receives the system prompt of every answer-generation call.
   readonly systemPrompts?: string[];
@@ -1087,9 +1089,12 @@ describe("weakly supported citations", () => {
       displayName: "Release Checklist",
       capsuleId: `cap-weak-${capsuleSuffix}`,
       sourceId: `src-weak-${capsuleSuffix}`,
-      text: "The release checklist covers signing, notarization and upload.",
-      // One chunk, so reference [1] is the whole sentence the claims are compared with.
-      chunkingOptions: { maxTokens: 64, minTokens: 0, overlapTokens: 0 },
+      text:
+        options.maxExcerptChars === undefined
+          ? "The release checklist covers signing, notarization and upload."
+          : "The release checklist covers signing, notarization and upload. ".repeat(24),
+      // One chunk, so reference [1] is the whole source the claims are compared with.
+      chunkingOptions: { maxTokens: 512, minTokens: 0, overlapTokens: 0 },
     });
     updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
     knowledgeStore.close();
@@ -1143,6 +1148,9 @@ describe("weakly supported citations", () => {
         ...(options.groundedAnswers === undefined
           ? {}
           : { groundedAnswers: options.groundedAnswers }),
+        ...(options.maxExcerptChars === undefined
+          ? {}
+          : { grounding: { maxExcerptChars: options.maxExcerptChars } }),
       },
       configPresent: true,
       evidenceStore: {
@@ -1171,6 +1179,75 @@ describe("weakly supported citations", () => {
     expect(result.status, JSON.stringify(result.body)).toBe(200);
     return result.body as GroundedAnswer;
   }
+
+  it.each([undefined, "not-dispatched", "unknown", "succeeded"] as const)(
+    "reports recorded tool status without accepting a model claim (outcome: %s)",
+    async (outcome) => {
+      const content =
+        "I submitted the release request. The documents do not say anything about this.";
+      const correlationId = `action-report-${String(outcome)}`;
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        const reportsToolAction = transcriptReportsToolAction([
+          {
+            call: { id: "call-1", name: "fixture.change", arguments: {} },
+            ...(outcome === undefined ? {} : { mutationOutcome: outcome }),
+          },
+        ]);
+        const answer = await askWith(content, correlationId, undefined, correlationId, {
+          chatToolTurn: answeringToolTurn({ reportsToolAction }),
+        });
+        expect(answer).toMatchObject({
+          content: reportsToolAction
+            ? "No evidence found in the selected knowledge scope. See the tool result for the recorded outcome."
+            : "No evidence found in the selected knowledge scope.",
+          noEvidence: true,
+          noEvidenceReason: "no-evidence",
+          citations: [],
+        });
+        const line = sink.events.find((event) => event.op === "search.citations.reconciled");
+        expect(line?.correlationId).toBe(correlationId);
+        expect(line?.extra?.retainedToolAction).toBe(reportsToolAction ? true : undefined);
+        expect(JSON.stringify(line)).not.toContain("submitted the release request");
+      } finally {
+        resetServerLogger();
+      }
+    },
+  );
+
+  it("reports a recorded tool action even when the answer prompt had a shortened passage", async () => {
+    const correlationId = "shortened-action-report";
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const systemPrompts: string[] = [];
+      const answer = await askWith(
+        "I submitted the release request. The documents do not say anything about this.",
+        correlationId,
+        undefined,
+        correlationId,
+        {
+          maxExcerptChars: 500,
+          systemPrompts,
+          chatToolTurn: answeringToolTurn({ reportsToolAction: true }),
+        },
+      );
+      expect(systemPrompts[0]).toContain("cut short");
+      expect(answer).toMatchObject({ noEvidence: true, noEvidenceReason: "no-evidence" });
+      expect(answer.content).not.toContain("shortened passages");
+      expect(answer.content).toContain("See the tool result for the recorded outcome.");
+      expect(answer.content).not.toContain("I submitted the release request");
+      const line = sink.events.find((event) => event.op === "search.citations.reconciled");
+      expect(line).toMatchObject({
+        correlationId,
+        extra: { retainedToolAction: true },
+      });
+      expect(line?.extra).not.toHaveProperty("passagesShortened");
+    } finally {
+      resetServerLogger();
+    }
+  });
 
   it("keeps the unrelated-evidence citation navigable but marks its support unverified", async () => {
     const answer = await askWith("The SOC2 control requires quarterly access reviews [1].", "soc2");
@@ -3138,6 +3215,63 @@ describe("local-knowledge retrieval activity", () => {
       knowledgeStore.close();
     }
   });
+
+  it.each([true, false])(
+    "attributes a cut only to its own Pod (initial passage: %s)",
+    async (initial) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+      });
+      try {
+        const shortened = await seedCapsuleWithVectors(knowledgeStore, {
+          displayName: "Shortened Member",
+          capsuleId: "cap-shortened-member",
+          sourceId: "src-shortened-member",
+        });
+        const whole = await seedCapsuleWithVectors(knowledgeStore, {
+          displayName: "Whole Member",
+          capsuleId: "cap-whole-member",
+          sourceId: "src-whole-member",
+        });
+        const selected: SelectedLocalKnowledgeScope = {
+          capsules: [
+            requireCapsule(knowledgeStore, shortened.capsuleId),
+            requireCapsule(knowledgeStore, whole.capsuleId),
+          ],
+          scopeKind: "capsule-set",
+          scopeLabel: "Activity Set",
+        };
+        const references = [
+          ...(initial ? [retrievalActivityReference(shortened.capsuleId, shortened.sourceId)] : []),
+          retrievalActivityReference(whole.capsuleId, whole.sourceId),
+        ];
+        const grounded = {
+          ...result({ answer: "No evidence found in the selected scope.", references }),
+          passagesShortened: true,
+          shortenedCapsuleIds: new Set([shortened.capsuleId]),
+        };
+        const activity = buildKnowledgePodRetrievalActivity({
+          store: knowledgeStore,
+          sources: [
+            {
+              selected,
+              result: retrievalActivityResultFromScoped(grounded, [], "passages-shortened"),
+            },
+          ],
+        });
+        const [shortenedPod, wholePod] = [shortened, whole].map(({ capsuleId }) =>
+          activity.pods.find(({ podId }) => podId === capsuleId),
+        );
+        expect(shortenedPod).toMatchObject({
+          state: "searched",
+          reasonCodes: ["searched", "passages-shortened"],
+        });
+        expect(wholePod).toMatchObject({ state: "searched", reasonCodes: ["searched"] });
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
 
   it("keeps mixed-readiness set activity reasons on the affected members", async () => {
     const knowledgeStore = openKnowledgeStore({

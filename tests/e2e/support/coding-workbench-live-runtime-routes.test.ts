@@ -10,8 +10,13 @@ import {
   parseEditorAgentSnapshotRequest,
   type EditorAgentSessionSnapshot,
 } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { validateCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 
-import { activeWorkspace, createRuntimeFixture } from "./coding-workbench-live-runtime-fixtures.js";
+import {
+  activeWorkspace,
+  createRuntimeFixture,
+  FIXTURE_RUN_ID,
+} from "./coding-workbench-live-runtime-fixtures.js";
 import {
   handleEditorSnapshotRoute,
   installRuntimeRoutes,
@@ -263,4 +268,37 @@ describe("installed live runtime repository reads", (): void => {
       expect(route.fulfillment()).toBeUndefined();
     },
   );
+});
+
+// Every run read the fixture does not answer goes to the real server, which knows no fixture run and
+// refuses it: the Workbench then said its questions could not be read (FU-1220-11.8).
+describe("installed live runtime questions", (): void => {
+  const questionsPath = `/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`;
+
+  it("answers the fixture run's questions as a paired window without one", async (): Promise<void> => {
+    const route = capturedApiRoute(questionsPath, "POST");
+    await (
+      await installedRuntimeHandler()
+    )(route.route);
+    expect(route.continued()).toBe(false);
+    expect(route.fulfillment()?.status).toBe(200);
+    const payload: unknown = JSON.parse(route.fulfillment()?.body as string);
+    expect(validateCodingWorkbenchRuntimeQuestionsChannelPayload(payload)).toEqual({
+      ok: true,
+      value: { session: "active", questions: [] },
+    });
+  });
+
+  it.each([
+    ["GET", questionsPath],
+    ["POST", `${questionsPath}/answer`],
+    ["POST", "/api/coding-workbench/runtime/runs/other-run/questions"],
+  ])("leaves %s %s to the real server", async (method, path): Promise<void> => {
+    const route = capturedApiRoute(path, method);
+    await (
+      await installedRuntimeHandler()
+    )(route.route);
+    expect(route.continued()).toBe(true);
+    expect(route.fulfillment()).toBeUndefined();
+  });
 });

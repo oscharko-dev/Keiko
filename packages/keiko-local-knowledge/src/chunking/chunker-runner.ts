@@ -39,11 +39,13 @@ import type {
 } from "./types.js";
 import { ChunkingError } from "./types.js";
 import { CODE_PARSER_ID } from "../parsers/code-parser.js";
+import { runAtOnce, runOverTurns, type SteppedWork } from "../parsers/stepped-work.js";
 import {
   buildDocumentLineIndex,
   persistRepositoryChunkLineRange,
   type DocumentLineIndex,
 } from "../indexing/repository-chunk-lines.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 // ─── Row → ParsedUnit reconstitution ──────────────────────────────────────────
 // The parsed_units table is the canonical write surface for #194. We re-hydrate the
@@ -286,20 +288,26 @@ function persistChunk(
   return id;
 }
 
-function persistAllChunks(
+interface PlannedChunk {
+  readonly row: ParsedUnitRow;
+  readonly unit: ParsedUnit;
+  readonly chunk: ChunkingResult;
+}
+
+// Cutting is CPU work. Plan in turns before the write transaction, so neither the store nor the
+// event loop is held while a workbook's cells are cut.
+function* planChunks(
   store: KnowledgeStore,
   ctx: PersistContext,
   rows: readonly ParsedUnitRow[],
   options: ChunkingOptions | undefined,
   signal: AbortSignal | undefined,
-): readonly ChunkId[] {
-  const chunkIds: ChunkId[] = [];
+): SteppedWork<readonly PlannedChunk[]> {
+  const planned: PlannedChunk[] = [];
   const maxChunks = documentMaxChunks(options);
-  const strategyKey = chunkingStrategyKey(options);
-  let orderIndex = 0;
   for (const row of rows) {
     throwIfAborted(signal);
-    const remaining = maxChunks - chunkIds.length;
+    const remaining = maxChunks - planned.length;
     if (remaining <= 0) {
       throw new ChunkingError(`chunkDocument exceeded maxChunks ${String(maxChunks)}`);
     }
@@ -310,13 +318,33 @@ function persistAllChunks(
       optionsWithRemainingChunkBudget(options, remaining),
       { parserId: ctx.parserId },
     );
-    for (const chunk of chunks) {
-      const id = persistChunk(store, ctx, row, unit, chunk, strategyKey, orderIndex);
-      chunkIds.push(id);
-      orderIndex += 1;
-    }
+    for (const chunk of chunks) planned.push({ row, unit, chunk });
+    yield Math.max(256, (row.character_end ?? 0) - (row.character_start ?? 0));
   }
-  return chunkIds;
+  return planned;
+}
+
+function writePlannedChunks(
+  store: KnowledgeStore,
+  ctx: PersistContext,
+  planned: readonly PlannedChunk[],
+  strategy: string,
+  replace: boolean,
+): readonly ChunkId[] {
+  const { db } = store._internal;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    assertDocumentSourceMatches(store, ctx.capsuleId, ctx.documentId, ctx.sourceId);
+    if (replace) deleteChunksForDocument(db, ctx.capsuleId, ctx.documentId);
+    const ids = planned.map(({ row, unit, chunk }, order) =>
+      persistChunk(store, ctx, row, unit, chunk, strategy, order),
+    );
+    db.exec("COMMIT");
+    return ids;
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw cause;
+  }
 }
 
 interface ChunkingPreflight {
@@ -368,31 +396,22 @@ function shouldDeleteExistingChunks(
   return (force === true || preflight.staleChunks) && preflight.existingCount > 0;
 }
 
-export function chunkDocument(
+function* chunkDocumentInSteps(
   store: KnowledgeStore,
   params: ChunkDocumentParams,
-  options?: ChunkingOptions,
-): ChunkDocumentResult {
+  options: ChunkingOptions | undefined,
+): SteppedWork<ChunkDocumentResult> {
   const { capsuleId, sourceId, documentId, sourceText, force, signal } = params;
   throwIfAborted(signal);
-
-  const db = store._internal.db;
+  const { db } = store._internal;
   const preflight = loadChunkingPreflight(store, capsuleId, documentId, options);
   assertDocumentSourceMatches(store, capsuleId, documentId, sourceId);
   if (shouldReuseExistingChunks(preflight, force)) {
     return { capsuleId, documentId, chunkIds: [], skippedExisting: true };
   }
-
   const rows = selectParsedUnitsForDocument(db, capsuleId, documentId);
-  if (rows.length === 0) {
-    return { capsuleId, documentId, chunkIds: [], skippedExisting: false };
-  }
-
-  db.exec("BEGIN");
+  if (rows.length === 0) return { capsuleId, documentId, chunkIds: [], skippedExisting: false };
   try {
-    if (shouldDeleteExistingChunks(preflight, force)) {
-      deleteChunksForDocument(db, capsuleId, documentId);
-    }
     const parserId = selectDocumentParserId(db, capsuleId, documentId) ?? "unknown";
     const ctx: PersistContext = {
       capsuleId,
@@ -402,16 +421,38 @@ export function chunkDocument(
       parserId,
       lineIndex: parserId === CODE_PARSER_ID ? buildDocumentLineIndex(sourceText) : undefined,
     };
-    const chunkIds = persistAllChunks(store, ctx, rows, options, signal);
+    const planned = yield* planChunks(store, ctx, rows, options, signal);
     throwIfAborted(signal);
-    db.exec("COMMIT");
+    const chunkIds = writePlannedChunks(
+      store,
+      ctx,
+      planned,
+      chunkingStrategyKey(options),
+      shouldDeleteExistingChunks(preflight, force),
+    );
     return { capsuleId, documentId, chunkIds, skippedExisting: false };
   } catch (cause) {
-    db.exec("ROLLBACK");
     if (cause instanceof ChunkingError) throw cause;
     throw new ChunkingError(
       `chunkDocument failed for document ${String(documentId)}`,
       cause === undefined ? undefined : { cause },
     );
   }
+}
+
+export function chunkDocument(
+  store: KnowledgeStore,
+  params: ChunkDocumentParams,
+  options?: ChunkingOptions,
+): ChunkDocumentResult {
+  return runAtOnce(chunkDocumentInSteps(store, params, options));
+}
+
+/** Used by the indexing job, which holds the Pod's writer slot until the chunks commit. */
+export function chunkDocumentOverTurns(
+  store: KnowledgeStore,
+  params: ChunkDocumentParams,
+  options: ChunkingOptions,
+): Promise<ChunkDocumentResult> {
+  return runOverTurns(chunkDocumentInSteps(store, params, options));
 }

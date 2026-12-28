@@ -6,7 +6,8 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import type { KnowledgeLogEvent, KnowledgeLogSink } from "../knowledge-log.js";
-import { inPodRefreshTurn } from "./pod-refresh-turn.js";
+import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
+import { inPodRefreshTurn, whenNoRunWritesPod } from "./pod-refresh-turn.js";
 
 const POD = "cap-turn" as KnowledgeCapsuleId;
 
@@ -153,5 +154,79 @@ describe("inPodRefreshTurn", () => {
     const next = inPodRefreshTurn({ capsuleId: POD }, () => Promise.resolve("next"));
     await expect(failing).rejects.toThrow("read");
     await expect(next).resolves.toBe("next");
+  });
+});
+
+describe("whenNoRunWritesPod", () => {
+  it("publishes at once and without a line when no run writes the pod", async () => {
+    const { lines, logSink } = recorder();
+
+    await expect(
+      whenNoRunWritesPod({ capsuleId: POD, logSink }, undefined, () => "published"),
+    ).resolves.toBe("published");
+
+    expect(lines).toStrictEqual([]);
+  });
+
+  it("waits again when another run takes the pod first", async () => {
+    const { lines, logSink } = recorder();
+    const publish = vi.fn();
+    const releaseFirst = holdPodForIndexing(POD);
+    let releaseSecond = (): void => undefined;
+    const second = waitUntilPodIsIdle(POD, undefined).then(() => {
+      releaseSecond = holdPodForIndexing(POD);
+    });
+    try {
+      const published = whenNoRunWritesPod({ capsuleId: POD, logSink }, undefined, publish);
+      releaseFirst();
+      await second;
+      await vi.waitFor(() => {
+        expect(phases(lines)).toStrictEqual(["queued", "started", "queued"]);
+      });
+      expect(publish).not.toHaveBeenCalled();
+      releaseSecond();
+      await published;
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+
+    expect(publish).toHaveBeenCalledOnce();
+    expect(phases(lines)).toStrictEqual(["queued", "started", "queued", "started"]);
+  });
+
+  it("rejects with the publication error after the indexing run releases the pod", async () => {
+    const release = holdPodForIndexing(POD);
+    const error = new Error("fixture publication failed");
+    try {
+      const published = whenNoRunWritesPod({ capsuleId: POD }, undefined, (): never => {
+        throw error;
+      });
+      const rejected = expect(published).rejects.toBe(error);
+      release();
+      await rejected;
+    } finally {
+      release();
+    }
+  });
+
+  it("writes no started line when the wait is cancelled while a run still writes the pod", async () => {
+    const { lines, logSink } = recorder();
+    const controller = new AbortController();
+    const heldAtPublish: boolean[] = [];
+    const release = holdPodForIndexing(POD);
+    try {
+      const published = whenNoRunWritesPod({ capsuleId: POD, logSink }, controller.signal, () => {
+        heldAtPublish.push(isPodBeingIndexed(POD));
+      });
+      expect(phases(lines)).toStrictEqual(["queued"]);
+      controller.abort();
+      await published;
+    } finally {
+      release();
+    }
+
+    expect(heldAtPublish).toStrictEqual([true]);
+    expect(phases(lines)).toStrictEqual(["queued"]);
   });
 });

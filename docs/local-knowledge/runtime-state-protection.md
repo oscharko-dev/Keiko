@@ -135,6 +135,13 @@ local:
   decrypts exactly one bounded unit (a small-document row or a single ~16-page window), never a whole
   large document. The plaintext path keeps its in-SQL `SUBSTR`; only the encrypted path decrypts a
   bounded unit and slices in JS.
+- **Temporary versions stay sealed** — the new version of a large document is built in a private
+  temporary SQLite store that seals the same columns with the same key. Where a previous version has to
+  be held, its rows wait in SQLite temporary tables, copied as stored. Every sealed column stays
+  ciphertext in both. SQLite keeps them in private temporary files that it removes when they are closed.
+  Table replacement prepares its index rows in connection-local temporary tables in bounded turns.
+  The live store continues to serve the previous index until one SQLite transaction publishes the
+  prepared rows, invalidates vector lookup state, and releases the previous checkpoint.
 - **One-time migration** — enabling encryption on an existing store pays a single seal sweep plus one
   `VACUUM`, proportional to store size. This runs once; subsequent opens only verify the probe.
 

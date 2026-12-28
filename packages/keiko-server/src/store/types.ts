@@ -24,6 +24,7 @@ import type {
   Chat,
   ChatsResponse,
   ChatDraft,
+  ChatDraftSubmission,
   ChatDraftUpdate,
   CodingWorkbenchDraftUpdate,
   ChatCutAnswer,
@@ -365,7 +366,10 @@ export interface UiStore {
   readonly admitChatTurn: (
     clientTurnId: string,
     userMessage: NewChatMessage,
-    options?: { readonly identityContent: string },
+    options?: {
+      readonly identityContent: string;
+      readonly draftSubmission?: ChatDraftSubmission | undefined;
+    },
   ) => ChatTurnAdmission;
   readonly completeChatTurn: (
     chatId: string,
@@ -418,6 +422,7 @@ export interface UiStore {
   readonly readWindowsRunChoice: (repositoryId: string) => WindowsRunChoiceRecord | undefined;
   readonly readWindowsRunChoiceForRegisteredProject: (
     projectPath: string,
+    repositoryId?: string,
   ) => WindowsRunChoiceRecord | undefined;
   readonly updateWindowsRunChoice: (
     update: WindowsRunChoiceUpdate,

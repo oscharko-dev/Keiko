@@ -1464,6 +1464,13 @@ preview boundary before accepting the update. The original producer passed all n
 cases on macOS arm64 with Node 26.13.1 and Playwright 1.64.1. All 14 captures and three evidence
 records were regenerated against the integrated Update view and current Chat History catalogs.
 
+## Windows tool preparation (#3897)
+
+The integrated browser-pairing copy changes both optional message catalogs. The original nine
+Chromium cases passed on macOS arm64 with Node 26.13.1, including the real BFF outage. The three
+producer records bind the integrated sources and harness. The existing published captures retain
+their renderer.
+
 ## Git client reads and merge form — 2026-12-26 (#5002)
 
 `api.ts` recognises a Git read whose repository cannot be read, and the optional message catalogs gained
@@ -1493,6 +1500,34 @@ The records were produced again on the sources merged with `dev`'s typed chat te
 outcomes. All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced
 are the committed ones.
 
+## Windows Workbench integration (#3897)
+
+All nine Chromium cases passed on macOS arm64 with Node 26.13.1, including the real BFF outage.
+The run refreshed the 14 captures and three producer records from the merged sources and harness.
+
+## Chat and Windows Workbench base (#3897)
+
+All nine Chromium cases passed in 1.4 minutes on macOS arm64 with Node 26.13.1, including the
+real BFF outage. The tracked producer ran from signed integration commit
+`d8abf89d64448cb93331916274a8b03adc8ce54f` after rebuilding packages and the UI. It reproduced
+14 captures and renewed the three source-bound records. Only `11-progress-state.png` changed
+among the captures. The updater freshness check and the second generated-file pass succeeded.
+
+## Windows-native delivery merged with dev (#3897)
+
+All nine Chromium cases passed on macOS arm64 with Node 26.13.1, including the real BFF outage.
+The producer refreshed the captures and their three evidence records from the merged sources
+and test harness.
+
+## Chat and Workbench with the current Windows delivery (#3897)
+
+All nine Chromium cases passed in 1.8 minutes on macOS arm64 with Node 26.13.1. The run included
+the real BFF outage and the release-note section controls. The tracked producer ran from signed
+merge `ec86689552eaa3820638ec80dcb0193aced2399d` after rebuilding packages and the UI.
+It refreshed the captures and renewed the source and harness digests in all three evidence records.
+The only changed capture was `13-reconnecting-state-mocked.png`. The updater freshness check
+and the second generated-file pass succeeded.
+
 ## Live Files with several connected sources — 2026-12-27 (#4987)
 
 The optional message catalogs carry one new reason in the chat's grounding picker for a chat with several
@@ -1500,12 +1535,9 @@ connected folders or files and no Knowledge Pod. No updater text or layout chang
 cases passed on Linux x64 with Node 26.13.1, and the three records bind the new sources. The captures were
 not kept; the committed captures stay.
 
-## Git window translations — 2026-12-27 (#4967)
+## Chat and Workbench with the merged dev catalogs
 
-The Git window's translations changed the two optional message catalogs. The records were produced for
-that change and again on the sources merged with #4987. All nine Chromium cases passed on Linux x64 with
-Node 26 each time, and only the source digests and `generatedAt` changed. The 14 captures of the run
-before the merge were compared by eye with the committed ones: same texts, controls and states. They
-differ in the container's font with the line breaks and offsets it causes, and captures 11 and 13 caught
-the moving progress bar at another place. Of three runs on the merged sources, one took capture 07 and
-one took capture 10 in a lower window, which shows less at its edges. The committed captures stay.
+Both optional message catalogs carry the Workbench texts and the Live Files disclosure. Their
+combined source digests differed from both sets of prior evidence. The owning Chromium producer
+passed all nine cases on macOS arm64 with Node 26.13.1. It regenerated the three evidence records
+and changed captures 10, 11 and 13. The updater evidence freshness check passed.

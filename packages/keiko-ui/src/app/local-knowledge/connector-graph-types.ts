@@ -18,7 +18,9 @@ import type {
   CapsuleListEntry,
   CapsuleSetListEntry,
 } from "@/lib/local-knowledge-api";
+import type { ActionFailure } from "./format-error";
 import type { LocalKnowledgeMessageKey } from "./local-knowledge-i18n";
+import type { PodSyncs } from "./pod-sync";
 export type { CapsuleActionResponse } from "@/lib/local-knowledge-api";
 
 export type { CapsuleListEntry, CapsuleSetListEntry };
@@ -28,6 +30,12 @@ export type LoadStatus = "loading" | "ready" | "error";
 // Which row action is in flight — lets the row button show "Indexing…" /
 // "Cancelling…" / "Disconnecting…" like the detail page (uiux-fix F048, C233).
 export type RowActionKind = "index" | "cancel" | "disconnect" | "delete";
+
+/** The pod page a host keeps open for the window, so that it outlives the mounted view. */
+export interface OpenPodBinding {
+  readonly id: KnowledgeCapsuleId | null;
+  readonly onChange: (id: KnowledgeCapsuleId | null) => void;
+}
 
 export interface ConnectorGraphProps {
   readonly fetchCapsulesImpl?: typeof fetchCapsules;
@@ -41,6 +49,8 @@ export interface ConnectorGraphProps {
   readonly deleteCapsuleSetImpl?: typeof deleteCapsuleSet;
   readonly showBackToWorkspace?: boolean;
   readonly onOpenCapsule?: (id: KnowledgeCapsuleId) => void;
+  /** Without it the open pod page lives only as long as this view is mounted. */
+  readonly openPod?: OpenPodBinding | undefined;
   /** Opens Settings › Models from a pod page's "activate a search model" hint. */
   readonly onOpenModelSettings?: () => void;
 }
@@ -52,7 +62,9 @@ export interface ConnectorGraphState {
   readonly loadError: string | null;
   readonly actionBusy: KnowledgeCapsuleId | null;
   readonly actionKind: RowActionKind | null;
-  readonly actionError: string | null;
+  /** Pods whose interrupted run was asked to go on and that the list does not show running yet. */
+  readonly continuing: ReadonlySet<KnowledgeCapsuleId>;
+  readonly actionError: ActionFailure | null;
   readonly creating: boolean;
   readonly createError: string | null;
   readonly reload: () => void;
@@ -62,6 +74,8 @@ export interface ConnectorGraphState {
   readonly handleCancelIndexing: (id: KnowledgeCapsuleId) => void;
   /** Continue: a run Keiko stopped by being closed, by its resume id; a paused pod, anew. */
   readonly handleContinue: (id: KnowledgeCapsuleId, resumeJobId: string | undefined) => void;
+  /** The syncs of pods that only Jira or Confluence fills. */
+  readonly syncs: PodSyncs;
   readonly handleDisconnect: (id: KnowledgeCapsuleId) => void;
   readonly handleDeleteCapsule: (id: KnowledgeCapsuleId) => void;
   readonly handleOpenHealth: (id: KnowledgeCapsuleId) => void;

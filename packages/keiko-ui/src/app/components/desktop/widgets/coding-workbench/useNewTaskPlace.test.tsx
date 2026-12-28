@@ -110,6 +110,7 @@ function renderSession(
   location: "local" | "worktree" = "worktree",
   root = "/repo",
   selection?: string,
+  onSelectionHandled?: () => void,
 ): RenderHookResult<
   {
     readonly workspace: ActiveWorkspaceApi;
@@ -126,6 +127,7 @@ function renderSession(
       root,
       location,
       selection,
+      onSelectionHandled,
       savedNewPlace: windowCfg.newPlace,
       onSaveNewPlace: (value): void => {
         windowCfg.newPlace = value;
@@ -327,6 +329,27 @@ async function refusedNewTask(): Promise<ReturnType<typeof renderSession>> {
 }
 
 describe("the hold on a new task's place (N153)", () => {
+  it("restores the saved first bind without replaying New task from Coding History", async () => {
+    const provision = holdProvision();
+    let selection: string | undefined = "new:1";
+    const consume = (): void => {
+      selection = undefined;
+    };
+    const before = renderSession("worktree", "/repo", selection, consume);
+    await ready(before);
+    await waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledOnce());
+    expect(windowCfg.newPlace).toBeDefined();
+    before.unmount();
+
+    const after = renderSession("worktree", "/repo", selection, consume);
+    await ready(after);
+    await act(() => provision.fail());
+
+    expect(api.provisionTaskWorkspace).toHaveBeenCalledOnce();
+    expect(selection).toBeUndefined();
+    expect(after.result.current.session.newPlace).toBeDefined();
+  });
+
   it("survives a reload, and the retry then completes the same worktree", async () => {
     const before = await refusedNewTask();
     before.unmount();
@@ -373,6 +396,7 @@ describe("the hold on a new task's place (N153)", () => {
     const held = holdProvision();
     act(() => hook.result.current.session.newPlace?.retry?.());
     await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
+    expect(hook.result.current.workspace.switching).toBe(true);
 
     server.next = "healthy";
     let second: Promise<void> = Promise.resolve();
@@ -386,6 +410,69 @@ describe("the hold on a new task's place (N153)", () => {
 
     expect(hook.result.current.session.newPlace).toBeUndefined();
     expect(windowCfg.newPlace).toBeUndefined();
+  });
+
+  it("waits for a different workspace switch even while the old Retry is pending", async () => {
+    const hook = await refusedNewTask();
+    const older = holdProvision();
+    act(() => hook.result.current.session.newPlace?.retry?.());
+    await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
+    const heldPlace = windowCfg.newPlace;
+    let release: (() => void) | undefined;
+    vi.mocked(api.setActiveTaskWorkspace).mockImplementationOnce(async ({ workspaceId }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.active = workspaceId;
+      return view(workspaceId);
+    });
+    let switching = Promise.resolve(false);
+    let requested = Promise.resolve();
+
+    await act(async () => {
+      switching = hook.result.current.workspace.switchTo("ws-c");
+      requested = hook.result.current.session.newTask();
+      await vi.waitFor(() => expect(release).toBeDefined());
+    });
+
+    const waiting = hook.result.current.session.newTaskWaiting;
+    const provisionCount = vi.mocked(api.provisionTaskWorkspace).mock.calls.length;
+    const savedPlace = windowCfg.newPlace;
+    await act(async () => {
+      await older.fail();
+      release?.();
+      await switching;
+    });
+
+    expect(provisionCount).toBe(2);
+    expect(waiting).toBe(true);
+    expect(savedPlace).toBe(heldPlace);
+    await act(() => requested);
+    expect(hook.result.current.workspace.activeInstance?.workspaceId).toBe("ws-c");
+    expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(3);
+    expect(windowCfg.newPlace).toContain('"previous":"ws-c"');
+  });
+
+  it("waits while Retry follows a failed read that left an unconfirmed checkout", async () => {
+    const hook = await refusedNewTask();
+    vi.mocked(api.getActiveTaskWorkspace).mockRejectedValueOnce(new Error("offline"));
+    await ready(hook);
+    expect(hook.result.current.workspace.readFailed).toBe(true);
+    expect(hook.result.current.workspace.activeInstance?.workspaceId).toBe("ws-a");
+    const heldPlace = windowCfg.newPlace;
+    const older = holdProvision();
+    act(() => hook.result.current.session.newPlace?.retry?.());
+    await act(() => vi.waitFor(() => expect(api.provisionTaskWorkspace).toHaveBeenCalledTimes(2)));
+
+    act(() => void hook.result.current.session.newTask());
+    const waiting = hook.result.current.session.newTaskWaiting;
+    const provisionCount = vi.mocked(api.provisionTaskWorkspace).mock.calls.length;
+    const savedPlace = windowCfg.newPlace;
+    await act(() => older.fail());
+
+    expect(waiting).toBe(true);
+    expect(provisionCount).toBe(2);
+    expect(savedPlace).toBe(heldPlace);
   });
 
   it("stays with the newer request when an older retry fails late", async () => {

@@ -1,3 +1,4 @@
+import { withGitHubPodNotice } from "./github/chatSourceNotice.js";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ChatMessage } from "./store/index.js";
 
@@ -12,6 +13,7 @@ export function persistGroundedExchange(
   admittedUser?: ChatMessage,
 ): readonly [ChatMessage, ChatMessage] {
   const now = Date.now();
+  const content = withGitHubPodNotice(deps.chatGitHubUnavailableNotice, assistantContent);
   const base = {
     chatId,
     timestamp: now,
@@ -28,13 +30,13 @@ export function persistGroundedExchange(
     const assistant = deps.store.createTurnAssistant(admittedUser.id, {
       ...base,
       role: "assistant",
-      content: assistantContent,
+      content,
     });
     return [admittedUser, assistant];
   }
   const [user, assistant] = deps.store.createMessages([
     { ...base, role: "user", content: userContent },
-    { ...base, role: "assistant", content: assistantContent },
+    { ...base, role: "assistant", content },
   ]);
   if (user === undefined || assistant === undefined) {
     throw new Error("createMessages returned fewer rows than expected");

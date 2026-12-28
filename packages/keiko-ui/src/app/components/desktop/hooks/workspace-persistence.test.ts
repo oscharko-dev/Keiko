@@ -573,6 +573,31 @@ describe("workspace-persistence", () => {
     });
   });
 
+  // An unreadable modern record stays distinct from a layout that never recorded task identities.
+  it("retains which worktree a window worked in, and drops a hostile entry alone", () => {
+    const worktree = { root: "/repos/a", taskId: "PROJ-7 fix: login", baseBranch: "feature/x" };
+    const kept = JSON.stringify(worktree);
+    const restored = (entries: unknown): unknown =>
+      sanitizePersistedWindows([
+        { ...win({ id: "coding-1", type: "coding" }), cfg: { followedWorktreeTasks: entries } },
+      ])[0]?.cfg["followedWorktreeTasks"];
+    const credentialShapedTask = ["ghp", "A".repeat(36)].join("_");
+    const hostile = [
+      { ...worktree, root: "relative" },
+      { ...worktree, root: "/repos/.env" },
+      { ...worktree, taskId: credentialShapedTask },
+      { ...worktree, taskId: "two\nlines" },
+      { ...worktree, taskId: "x".repeat(513) },
+      { ...worktree, baseBranch: "--upload-pack" },
+    ].map((entry) => JSON.stringify(entry));
+    expect(restored([...hostile, "{", 7, kept])).toEqual([kept]);
+    expect(restored([JSON.stringify({ ...worktree, extra: "dropped" })])).toEqual([kept]);
+    expect(restored(Array.from({ length: 40 }, () => kept))).toHaveLength(32);
+    expect(restored([])).toEqual([]);
+    expect(restored(kept)).toEqual([]);
+    expect(restored(undefined)).toBeUndefined();
+  });
+
   it("retains only the closed Coding Workbench Git binding marker", () => {
     const retained = sanitizePersistedWindows([
       win({

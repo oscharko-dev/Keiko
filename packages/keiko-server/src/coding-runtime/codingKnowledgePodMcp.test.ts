@@ -367,6 +367,42 @@ describe("Knowledge Pods in a native Coding run", () => {
     expect(large).toBeGreaterThan(small);
   });
 
+  it("keeps shortening instructions in the native tool description rather than the result", async () => {
+    const text = "Betriebsanweisung. " + "Schadenmeldungen werden täglich erfasst. ".repeat(45);
+    const f = await podFixture([{ capsuleId: "cap-native-shortened", text, maxChunkTokens: 512 }], {
+      bindPods: false,
+      redactor: (value) => value,
+    });
+    fixtures.push(f);
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [capsuleId] = f.capsuleIds;
+    if (capsuleId === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = pods.connections(undefined, binding, authority(), 1_200);
+    try {
+      const result = await invoke(relay, "tools/call", {
+        name: "knowledge.documents",
+        arguments: { view: "retrieve", query: "Schadenmeldungen Betriebsanweisung" },
+      });
+      expect(result.structuredContent).toMatchObject({
+        outcome: "succeeded",
+        items: [{ shortened: true }],
+      });
+      expect(result.structuredContent).toHaveProperty("items.0.documentScope", expect.any(String));
+      expect(result.structuredContent).not.toHaveProperty("nextStep");
+      expect(result).toMatchObject({
+        content: [{ type: "text", text: JSON.stringify(result.structuredContent) }],
+      });
+      expect(JSON.stringify((await invoke(relay, "tools/list", {})).tools)).toContain(
+        "Read the corresponding document",
+      );
+    } finally {
+      await pods.closeRun(RUN);
+    }
+  });
+
   it("opens a new search turn for every message the run is handed", async () => {
     const newSearchTurn = vi.fn();
     const dispatcher = {

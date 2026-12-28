@@ -4737,6 +4737,14 @@ it.skipIf(BINARY === undefined || RESOURCE_ROOT === undefined)(
 describe("pinned native OpenCode repository instructions (C03, #3900 AC3)", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
   const withoutFileWatching = { OPENCODE_DISABLE_FILEWATCHER: "true" };
+  const fileWatchingCases = [
+    // Keep the upstream comparison active even on a host whose release profile disables the watcher.
+    { watch: "enabled", env: { OPENCODE_DISABLE_FILEWATCHER: "false" } },
+    {
+      watch: "disabled",
+      env: withoutFileWatching,
+    },
+  ];
 
   /** What production's secure read answers for the run's own workspace, read plainly here. */
   function workspaceSource(fixture: Fixture): SecureWorkspaceTextReadPort {
@@ -4772,9 +4780,9 @@ describe("pinned native OpenCode repository instructions (C03, #3900 AC3)", () =
     return JSON.stringify(run.gateway.requests.slice(from).map((request) => request.body));
   }
 
-  it.skipIf(skip)(
-    "loads Keiko's copy, refreshes it before the next turn and adds a nested AGENTS.md the read reaches",
-    async () => {
+  it.skipIf(skip).each(fileWatchingCases)(
+    "loads Keiko's copy, refreshes it before the next turn and adds a nested AGENTS.md the read reaches with watching $watch",
+    async ({ env }) => {
       let materialize = (): Promise<boolean> => Promise.resolve(false);
       const files = {
         "AGENTS.md": `ROOT-RULE-ONE\nGITHUB_TOKEN=${CANARY}\n`,
@@ -4784,7 +4792,7 @@ describe("pinned native OpenCode repository instructions (C03, #3900 AC3)", () =
       await withRun(
         {
           files,
-          env: withoutFileWatching,
+          env,
           prepare: async (fixture) => {
             const port = instructionsPort(fixture);
             const request = {
@@ -5088,13 +5096,7 @@ describe("pinned native OpenCode repository instructions (C03, #3900 AC3)", () =
 
   // #3900 AC3: the original `init` command writes the workspace's AGENTS.md through the native
   // write tool. The next request in the same session carries the verified copy as instructions.
-  it.skipIf(skip).each([
-    { watch: "enabled", env: {} },
-    {
-      watch: "disabled",
-      env: withoutFileWatching,
-    },
-  ])(
+  it.skipIf(skip).each(fileWatchingCases)(
     "runs init, which creates AGENTS.md, and the next native turn carries the new instructions with watching $watch",
     async ({ env }) => {
       let materialize = (): Promise<boolean> => Promise.resolve(false);

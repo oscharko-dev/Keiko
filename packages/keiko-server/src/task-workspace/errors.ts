@@ -23,6 +23,8 @@ export type TaskWorkspaceErrorCode =
   | "FOLDER_IS_REPOSITORY"
   // The person's own folder was selected for a Workbench that last worked in a worktree of this
   // repository, and the request does not say that the person chose it (#4931): ask, then try again.
+  // Also the answer to a request that only goes on in a managed worktree which is gone or
+  // has no row.
   | "PLACE_CHOICE_REQUIRED"
   | "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE"
   | "BROWSER_SESSION_REQUIRED"

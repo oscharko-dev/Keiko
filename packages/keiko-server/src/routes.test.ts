@@ -222,11 +222,23 @@ describe("API route contract", () => {
     expect(handoff).toBeDefined();
   });
 
+  it("matches local-knowledge source removal with human authority and both path parameters", () => {
+    expect(
+      matchRoute("DELETE", "/api/local-knowledge/capsules/pod-a/sources/source-b"),
+    ).toMatchObject({
+      definition: {
+        authority: "human",
+        pattern: "/api/local-knowledge/capsules/:capsuleId/sources/:sourceId",
+      },
+      params: { capsuleId: "pod-a", sourceId: "source-b" },
+    });
+  });
+
   it("includes the local-knowledge capsule detail routes", () => {
     const localKnowledgeRoutes = API_ROUTES.filter((r) =>
       r.pattern.startsWith("/api/local-knowledge"),
     );
-    expect(localKnowledgeRoutes).toHaveLength(26);
+    expect(localKnowledgeRoutes).toHaveLength(27);
     // #4821: status, start and cancel of a central embedding-model change.
     for (const [method, pattern] of [
       ["GET", "/api/local-knowledge/embedding-migration"],

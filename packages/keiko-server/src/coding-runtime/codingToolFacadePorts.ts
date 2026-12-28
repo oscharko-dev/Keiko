@@ -476,6 +476,8 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
    * package.json read at its admission need not be the one its scripts ran from.
    */
   readonly ownWorkdir?: boolean | undefined;
+  /** That directory as the call named it (in memory only). */
+  readonly workdir?: string | undefined;
   /** In-memory identity of the check scope and its working directory. */
   readonly checkScopeDigest?: string | undefined;
   /**
@@ -493,6 +495,11 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
 
 /** A native verification command's result, as the runtime's own exit status reports it. */
 export interface CodingToolNativeVerificationResult {
+  /** The admitted command line and the folder it started in; no folder when that is not known. */
+  readonly line: {
+    readonly resources: readonly string[];
+    readonly startFolder: string | undefined;
+  };
   readonly checkScopeDigest?: string | undefined;
   readonly kind: VerificationKind;
   readonly passed: boolean;

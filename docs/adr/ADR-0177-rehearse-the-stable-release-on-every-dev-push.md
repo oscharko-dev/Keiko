@@ -267,6 +267,15 @@ publishes; it only has to be verifiable by it.
   definition came from, runs only committed code, reads
   no value of the triggering run and holds no secret; its only write grant is `actions: write`.
 
+### Owner change, 2026-12-28 — qualification of a mechanical version cut
+
+The [version cut](../qa/test-concept.md) proves the previous content before
+rebuilding a different package. It runs the Windows installer and upgrade at
+the new identity. A runtime change needs the customer-shape qualification for
+the exact candidate before publication. Scheduled native Mac measurements and
+the project Mac own their respective receipts. Release authorization still
+binds the tagged tree, its published runtime choice and the actual bytes.
+
 ## Consequences
 
 - A release-only defect surfaces on the `dev` push that introduces it, not in a tagged release.

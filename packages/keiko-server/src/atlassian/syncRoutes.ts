@@ -518,9 +518,8 @@ export function handleGetAtlassianConnectorSyncJob(
   }, ctx.correlationId);
 }
 
-// POST /api/atlassian-connectors/sync-jobs/:jobId/cancel — aborts the run's signal; the job
-// reaches its terminal `cancelled` state at the next page boundary (nothing is partially
-// applied, ADR-0128 D5).
+// POST /api/atlassian-connectors/sync-jobs/:jobId/cancel — stops further fetching and indexing.
+// Completed document publications and verified source withdrawals remain applied (ADR-0128 D5).
 export function handleCancelAtlassianConnectorSyncJob(
   ctx: RouteContext,
   deps: UiHandlerDeps,

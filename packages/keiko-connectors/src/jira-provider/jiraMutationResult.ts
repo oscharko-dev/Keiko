@@ -756,6 +756,9 @@ export { JIRA_REJECTED_GUIDANCE };
  */
 export const JIRA_LOCAL_REFUSAL_GUIDANCE =
   "Keiko refused this change before sending it to Jira, and nothing was changed. Do what the messages say: correct the argument named in fieldId, or read the current state again, then send the corrected change once. If it is refused again, tell the user in plain language what is wrong.";
+/** Keiko cannot settle it: sending the change again would only repeat the refusal or duplicate. */
+export const JIRA_NEEDS_PERSON_GUIDANCE =
+  "Keiko sent nothing to Jira for this change because only the user can settle it. Do not send it again yourself and do not reword it to get past the refusal. Tell the user in plain language why this was refused, report the possible Jira issue keys in identityConflict, and ask what to do.";
 /** A permission refusal is not a field to correct: retrying cannot succeed. */
 export const JIRA_PERMISSION_GUIDANCE =
   "Jira's permissions do not allow this connection to make this change or to read what it needs, and nothing was changed. Do not retry it. Tell the user in plain language that the Jira account lacks the permission, and what the messages say.";
@@ -818,6 +821,7 @@ function explainedRefusalGuidance(
   reason: AtlassianConnectorWriteFailureReason | undefined,
   detail: JiraMutationFailureDetail | undefined,
 ): string {
+  if (detail?.needsPerson === true) return JIRA_NEEDS_PERSON_GUIDANCE;
   if (jiraRefusalSource("rejected", detail) !== "jira") return JIRA_LOCAL_REFUSAL_GUIDANCE;
   return reason === "permission-denied" ? JIRA_PERMISSION_GUIDANCE : JIRA_REJECTED_GUIDANCE;
 }
@@ -830,7 +834,11 @@ function uncertainOutcome(
   return outcome === "not-dispatched" && reason === "conflict";
 }
 function jiraExplained(detail: JiraMutationFailureDetail | undefined): boolean {
-  return (detail?.fieldErrors?.length ?? 0) > 0 || (detail?.messages?.length ?? 0) > 0;
+  return (
+    detail?.needsPerson === true ||
+    (detail?.fieldErrors?.length ?? 0) > 0 ||
+    (detail?.messages?.length ?? 0) > 0
+  );
 }
 
 export function jiraFailureDetailData(
@@ -846,6 +854,14 @@ export function jiraFailureDetailData(
       ? {}
       : { fieldErrors: detail.fieldErrors.map((error) => ({ ...error })) }),
     ...(detail.messages === undefined ? {} : { messages: [...detail.messages] }),
+    ...(detail.identityConflict === undefined
+      ? {}
+      : {
+          identityConflict: {
+            issueKeys: [...detail.identityConflict.issueKeys],
+            moreCount: detail.identityConflict.moreCount,
+          },
+        }),
   };
 }
 function toolResultGuidance(

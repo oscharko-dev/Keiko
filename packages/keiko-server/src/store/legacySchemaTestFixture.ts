@@ -38,6 +38,16 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 117,
+    sql: `DROP TABLE chat_draft_fallbacks;
+      DROP INDEX chat_messages_composer_revision;
+      DROP INDEX chat_messages_composer_write;
+      ALTER TABLE chat_messages DROP COLUMN composer_revision;
+      ALTER TABLE chat_messages DROP COLUMN composer_write_id;
+      ALTER TABLE chat_drafts DROP COLUMN retained_chars;
+      ALTER TABLE chat_drafts DROP COLUMN composer_write_id;`,
+  },
+  {
     version: 116,
     sql: `ALTER TABLE coding_runtime_snapshots DROP COLUMN windows_sandbox_declined;
           DROP TABLE windows_run_choice;`,

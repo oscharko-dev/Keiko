@@ -4,7 +4,7 @@
 // 256 KiB aggregate cap, max 16 entries, basename-only display names. These tests pin the
 // byte-budget math and the truncation marker so a one-line mutation to either is caught.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const readTextMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -29,7 +29,13 @@ import {
   undeliverableAttachmentNotices,
   type PendingDocument,
 } from "./documentContext";
-import { DEFAULT_LOCALE, translate, type I18nTranslate } from "@/lib/i18n";
+import {
+  DEFAULT_LOCALE,
+  loadLocaleMessages,
+  resetLoadedMessageCatalogs,
+  translate,
+  type I18nTranslate,
+} from "@/lib/i18n";
 
 // The notices are localized; "en" is the locale under test, and resolving through the shipped
 // catalog keeps these assertions exact without restating the copy in the test.
@@ -407,6 +413,29 @@ describe("extractDocumentContext — documents read by Keiko's attachment reader
     expect(failures[0]).toContain('"a.pdf"');
     expect(failures[0]).toContain(notice);
     expect(failures[0]).not.toContain("/Users/");
+  });
+
+  // FU-1223-01.3: a small file can unpack above the size limit, so the notice names that size and
+  // the way out in both languages instead of the generic "no text" sentence.
+  it.each([
+    [
+      "en",
+      '"a.docx" is too large when unpacked — your message will be sent without it. Split the document into smaller files and attach those.',
+    ],
+    [
+      "de",
+      "„a.docx“ ist entpackt zu groß — deine Nachricht wird ohne die Datei gesendet. Teile das Dokument in kleinere Dateien auf und hänge diese an.",
+    ],
+  ] as const)("names the unpacked size and the next step in %s", async (locale, notice) => {
+    await loadLocaleMessages(locale);
+    onTestFinished(resetLoadedMessageCatalogs);
+    readTextMock.mockResolvedValue({ outcome: "oversized" });
+    const { entries, failures } = await extractDocumentContext(
+      [pdf("/Users/secret/a.docx")],
+      (key, values) => translate(locale, key, values),
+    );
+    expect(entries).toEqual([]);
+    expect(failures).toEqual([notice]);
   });
 
   it("drops a document whose reading failed, naming it, and keeps the others", async () => {

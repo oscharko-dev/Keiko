@@ -38,6 +38,7 @@ import type {
 import { planWorkspaceRecoveryHints } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { runMigrations } from "../store/schema.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
+import { createWorkspaceCleanupService } from "./cleanup.js";
 import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { buildWorkspaceInstanceStoreOverDatabase, type WorkspaceInstanceStore } from "./store.js";
 import { createWorkspaceProvisioningService } from "./provisioning.js";
@@ -2588,5 +2589,168 @@ describe("proof failures on the provisioning paths", () => {
     expect(persisted?.health).toBe("unknown");
     expect(persisted?.driftMarkers).toEqual([]);
     expect(persisted?.gitdirIdentity).toBe(first.instance.gitdirIdentity);
+  });
+});
+
+// A window that comes back to a repository asks for the worktree it worked in. Once that one is gone
+// the first request marks its row `recovery-required`, which is completable: the next request, or the
+// first one after a reconciliation, made it again without a question (#4931).
+describe("a request that only goes on in the worktree a window worked in", () => {
+  const again = (): Parameters<WorkspaceProvisioningService["provision"]>[0] => ({
+    repositoryRequestPath: repoRoot,
+    taskId: "t-return",
+    baseBranch: "main",
+    requestedBy: "u",
+  });
+
+  it.each(["active", "paused", "recovery-required", "archived"] as const)(
+    "never makes a gone worktree again: %s row",
+    async (lifecycleState) => {
+      const activityLog = createBufferedServerLogSink();
+      const service = makeService(undefined, undefined, activityLog);
+      const { instance } = await service.provision(again());
+      git(["worktree", "remove", "--force", instance.managedWorktreePath]);
+      const row = store.upsert({ ...instance, lifecycleState });
+      activityLog.events.length = 0;
+
+      for (const correlationId of ["return-1", "return-2"]) {
+        await rejectsWithCode(
+          () => service.provision({ ...again(), correlationId, resumeOnly: true }),
+          "PLACE_CHOICE_REQUIRED",
+        );
+        expect(existsSync(instance.managedWorktreePath)).toBe(false);
+        expect(store.getById(instance.workspaceId)).toEqual(row);
+        expect(activityLog.events.filter((event) => event.correlationId === correlationId)).toEqual(
+          [
+            expect.objectContaining({
+              op: "task-workspace.lifecycle",
+              errorKind: "authority-denied",
+              extra: expect.objectContaining({
+                operation: "provision",
+                outcome: "blocked",
+                failureKind: "PLACE_CHOICE_REQUIRED",
+                driftMarker: "worktree-missing",
+              }) as unknown,
+            }),
+          ],
+        );
+      }
+    },
+  );
+
+  // Governed cleanup removes the worktree and its row and keeps the task branch.
+  async function cleanUp(instance: WorkspaceInstance): Promise<void> {
+    const cleanup = createWorkspaceCleanupService({
+      store,
+      activePointerStore: buildActiveWorkspacePointerStoreOverDatabase(db),
+      evidenceStore: capturingEvidence(),
+      managedRoot,
+      createAdapter: realAdapter,
+      redactString: (s: string): string => s,
+      now: (): number => FIXED_NOW,
+      newId: (): string => `id-${String(idCounter++)}`,
+      mutex: __twMutex,
+    });
+    store.upsert({ ...instance, lifecycleState: "archived" });
+    const approved = {
+      workspaceId: instance.workspaceId,
+      requestedBy: "u",
+      operatorApproved: true,
+    };
+    await cleanup.cleanup({ ...approved, mode: "request" });
+    expect(await cleanup.cleanup({ ...approved, mode: "complete" })).toMatchObject({
+      outcome: "completed",
+    });
+    expect(store.getById(instance.workspaceId)).toBeUndefined();
+    expect(git(["branch", "--list", instance.taskBranch])).not.toBe("");
+  }
+
+  it.each(["t-return", "t-return-further"])(
+    "makes no worktree for a task without a row after a cleanup: %s",
+    async (taskId) => {
+      const activityLog = createBufferedServerLogSink();
+      const service = makeService(undefined, undefined, activityLog);
+      const { instance } = await service.provision(again());
+      await cleanUp(instance);
+      const before = git(["worktree", "list"]) + git(["branch", "--list"]);
+      activityLog.events.length = 0;
+
+      await rejectsWithCode(
+        () =>
+          service.provision({ ...again(), taskId, correlationId: "return-1", resumeOnly: true }),
+        "PLACE_CHOICE_REQUIRED",
+      );
+      expect(git(["worktree", "list"]) + git(["branch", "--list"])).toBe(before);
+      expect(store.listAll()).toEqual([]);
+      expect(activityLog.events).toEqual([
+        expect.objectContaining({
+          op: "task-workspace.lifecycle",
+          correlationId: "return-1",
+          errorKind: "authority-denied",
+          extra: expect.objectContaining({
+            operation: "provision",
+            failureKind: "PLACE_CHOICE_REQUIRED",
+            driftMarker: "worktree-missing",
+          }) as unknown,
+        }),
+      ]);
+    },
+  );
+
+  it("does not record a folder that is there without a row as missing", async () => {
+    const activityLog = createBufferedServerLogSink();
+    const service = makeService(undefined, undefined, activityLog);
+    const { instance } = await service.provision(again());
+    store.delete(instance.workspaceId);
+    activityLog.events.length = 0;
+    await rejectsWithCode(
+      () => service.provision({ ...again(), resumeOnly: true }),
+      "PLACE_CHOICE_REQUIRED",
+    );
+    expect(existsSync(instance.managedWorktreePath)).toBe(true);
+    expect(activityLog.events).toHaveLength(1);
+    expect(lastActivityLogEvent(activityLog).extra).not.toHaveProperty("driftMarker");
+  });
+
+  it("makes no worktree when it goes while the request is checked", async () => {
+    const { instance } = await makeService().provision(again());
+    const row = store.upsert({ ...instance, lifecycleState: "recovery-required" });
+    const service = makeService((workspace) => {
+      const adapter = realAdapter(workspace);
+      return {
+        ...adapter,
+        refResolves: (ref): Promise<boolean> => {
+          git(["worktree", "remove", "--force", instance.managedWorktreePath]);
+          return adapter.refResolves(ref);
+        },
+      };
+    });
+    await rejectsWithCode(
+      () => service.provision({ ...again(), resumeOnly: true }),
+      "PLACE_CHOICE_REQUIRED",
+    );
+    expect(existsSync(instance.managedWorktreePath)).toBe(false);
+    expect(store.getById(instance.workspaceId)).toEqual(row);
+  });
+
+  it("goes on in a worktree that is there", async () => {
+    const service = makeService();
+    const { instance } = await service.provision(again());
+    for (const lifecycleState of ["active", "recovery-required"] as const) {
+      store.upsert({ ...instance, lifecycleState });
+      expect(await service.provision({ ...again(), resumeOnly: true })).toMatchObject({
+        created: false,
+        instance: { workspaceId: instance.workspaceId, lifecycleState: "active" },
+      });
+    }
+  });
+
+  it("still makes the worktree again when a person asks for it", async () => {
+    const service = makeService();
+    const { instance } = await service.provision(again());
+    git(["worktree", "remove", "--force", instance.managedWorktreePath]);
+    store.upsert({ ...instance, lifecycleState: "recovery-required" });
+    expect((await service.provision(again())).created).toBe(true);
+    expect(existsSync(instance.managedWorktreePath)).toBe(true);
   });
 });

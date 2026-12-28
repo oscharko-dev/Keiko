@@ -12,6 +12,7 @@
 import { MAX_DOCUMENT_CONTEXT_ENTRIES } from "./attachment-limits";
 import type { ConversationDocumentContextWire } from "@/lib/types";
 import type { I18nTranslate } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n-messages.en";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { ATTACHMENT_TEXT_PARSED_FORMATS } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
@@ -175,15 +176,24 @@ function countSkipMessage(displayName: string, t: I18nTranslate): string {
 // 0.3.0 release audit — the old wording ("it will be sent without document text") read as if the
 // file itself still travelled. It does not: the send wire carries a metadata descriptor only, so a
 // document no text came from contributes nothing at all to the prompt. Say that, and say why.
+//
+// Every reason names its notice here, so a new reason does not compile until it has one. A file
+// above the attachment limit is refused when it is staged, so "too-large" is about the unpacked size.
+const UNREAD_DOCUMENT_NOTICES = {
+  unsupported: "attachment.notice.nonTextDocument",
+  "no-text": "attachment.notice.noTextLayer",
+  protected: "attachment.notice.protectedDocument",
+  "too-large": "attachment.notice.oversizedDocument",
+  malformed: "attachment.notice.nonTextDocument",
+  failed: "attachment.notice.nonTextDocument",
+} as const satisfies Readonly<Record<AttachmentTextFailure, MessageKey>>;
+
 function unreadDocumentMessage(
   displayName: string,
   reason: AttachmentTextFailure,
   t: I18nTranslate,
 ): string {
-  if (reason === "no-text") return t("attachment.notice.noTextLayer", { name: displayName });
-  if (reason === "protected")
-    return t("attachment.notice.protectedDocument", { name: displayName });
-  return t("attachment.notice.nonTextDocument", { name: displayName });
+  return t(UNREAD_DOCUMENT_NOTICES[reason], { name: displayName });
 }
 
 /**

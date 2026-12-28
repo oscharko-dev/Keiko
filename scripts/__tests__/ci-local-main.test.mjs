@@ -338,7 +338,11 @@ jobs:
     chmodSync(blocked, 0o500);
     expect(await runMain()).toBe(0);
     chmodSync(blocked, 0o700);
-    expect(written).toMatch(/Could not remove \S+macos\S*: EACCES\./u);
+    // On Darwin a recursive removal can report the final rmdir error.
+    // The failed cleanup must name the exact folder and preserve its contents.
+    expect(readFileSync(join(blocked, "file"), "utf8")).toBe("");
+    const failure = process.platform === "darwin" ? "ENOTEMPTY" : "EACCES";
+    expect(written).toContain("Could not remove " + blocked + ": " + failure + ".");
   });
 
   it("remembers what it could not remove for the next run", async () => {

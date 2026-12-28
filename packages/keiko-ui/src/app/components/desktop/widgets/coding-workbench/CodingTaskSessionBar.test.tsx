@@ -672,6 +672,7 @@ describe.each(["en", "de"] as const)("stored Coding Jira results in %s", (locale
     for (const key of ["SYN-1", "SYN-2"]) {
       const link = screen.getByRole("link", { name: new RegExp(key, "u") });
       expect(link).toHaveAttribute("href", `https://jira.example.invalid/context/browse/${key}`);
+      expect(link.closest('article[data-role="user"]')).toBeNull();
       expect(link).toHaveAttribute("target", "_blank");
       expect(link).toHaveAttribute("rel", "noopener noreferrer");
     }
@@ -698,7 +699,9 @@ describe.each(["en", "de"] as const)("stored Coding Jira results in %s", (locale
     const second = show();
     expect(second.container.textContent).toBe(text);
     expect(screen.getAllByText("The live feed already carries this request")).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /SYN-1/u })).toBeVisible();
+    const confirmation = screen.getByRole("link", { name: /SYN-1/u });
+    expect(confirmation).toBeVisible();
+    expect(confirmation.closest('article[data-role="user"]')).toBeNull();
     expect(screen.getByText("A reviewed comment is required.")).toBeVisible();
     expect(second.container.querySelector("pre, button")).toBeNull();
   });
@@ -1073,6 +1076,39 @@ describe("a successful Try again", () => {
       expect(document.activeElement).toBe(screen.getByLabelText("Task"));
     });
   });
+});
+
+it("accepts New task while an earlier history read is still loading", () => {
+  const reading = { ...session(), pending: true };
+  render(<CodingTaskSessionBar session={reading} active={false} onHistory={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "New task" }));
+  expect(reading.newTask).toHaveBeenCalledOnce();
+});
+
+it("accepts New task while the workspace is checking, then shows the wait", () => {
+  const onHistory = vi.fn();
+  const waiting = session();
+  const view = render(
+    <CodingTaskSessionBar session={waiting} active={false} onHistory={onHistory} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "New task" }));
+  expect(waiting.newTask).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Coding History" })).toBeEnabled();
+
+  view.rerender(
+    <CodingTaskSessionBar
+      session={{ ...waiting, pending: true, newTaskWaiting: true, newTaskPending: true }}
+      active={false}
+      onHistory={onHistory}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "New task" }));
+  expect(waiting.newTask).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Opening a new task when the checks finish…",
+  );
+  expect(screen.getByRole("button", { name: "Coding History" })).toBeEnabled();
 });
 
 describe("a failed task read", () => {

@@ -12,6 +12,12 @@ interface ModalInteractionLockOptions {
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
   readonly modalFocusScopeRef?: RefObject<HTMLElement | null> | undefined;
   readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
+  /**
+   * Read when the modal closes. An element it returns takes the focus instead of the trigger, for a
+   * confirmed step whose trigger cannot take it back. It waits, like the trigger, until the
+   * background is no longer inert.
+   */
+  readonly returnFocusOverride?: (() => HTMLElement | null) | undefined;
 }
 
 function emitModalLockChange(): void {
@@ -193,9 +199,12 @@ export function useModalInteractionLock({
   initialFocusRef,
   modalFocusScopeRef,
   returnFocusFallback,
+  returnFocusOverride,
 }: ModalInteractionLockOptions = {}): void {
   const fallbackRef = useRef(returnFocusFallback);
   fallbackRef.current = returnFocusFallback;
+  const overrideRef = useRef(returnFocusOverride);
+  overrideRef.current = returnFocusOverride;
   useEffect(() => {
     if (!active) return undefined;
     const root = document.documentElement;
@@ -226,7 +235,10 @@ export function useModalInteractionLock({
         root.dataset.keikoModalOpenCount = String(nextCount);
       }
       emitModalLockChange();
-      restoreModalTriggerFocus(trigger, undefined, { modalScope, fallback });
+      restoreModalTriggerFocus(overrideRef.current?.() ?? trigger, undefined, {
+        modalScope,
+        fallback,
+      });
     };
   }, [active, initialFocusRef, modalFocusScopeRef]);
 }

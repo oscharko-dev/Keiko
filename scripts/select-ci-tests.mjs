@@ -5,6 +5,7 @@ import { basename, join, relative } from "node:path";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { forcedMatrix } from "./lib/ci-test-concept.mjs";
 import { isReleasePullRequest } from "./check-release-pr-evidence.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
@@ -25,6 +26,11 @@ function git(cwd, ...args) {
   });
 }
 
+function recordModeMatches(header) {
+  const [before, after] = header.slice(1).split(" ");
+  return before === after;
+}
+
 /** Every change of the candidate against the base, with its status, refusing special files. */
 export function changedEntries(cwd, base, candidate) {
   const records = git(cwd, "diff", "--raw", "--no-renames", "-z", base, candidate, "--").split(
@@ -37,6 +43,8 @@ export function changedEntries(cwd, base, candidate) {
       /^:(?:000000|100644|100755) (?:000000|100644|100755) [a-f0-9]+ [a-f0-9]+ ([AMD])$/u.exec(
         records[index],
       );
+    if (match?.[1] === "M" && !recordModeMatches(records[index]))
+      throw new Error("mode change: " + records[index + 1]);
     if (match === null) throw new Error("Change includes a special file");
     entries.push({ status: match[1], path: records[index + 1] });
   }
@@ -75,6 +83,38 @@ async function readWorkspaceGraph(cwd) {
   return workspaceGraph(entries);
 }
 
+// Only the checked-in records are data. A sibling script, deletion or unknown
+// document must keep the original plan. Never emit a full-plan receipt here.
+function measurementPlan(cwd, base, candidate) {
+  const entries = changedEntries(cwd, base, candidate);
+  const known =
+    /^(?:docs\/release\/[\w.-]+-(?:calibration|perf-evidence)\.json|scripts\/[\w.-]+-performance-budget\.json|docs\/qa\/perf-evidence\.md)$/u;
+  if (
+    entries.length === 0 ||
+    !entries.every(({ path, status }) => status !== "D" && known.test(path))
+  )
+    return null;
+  return { selected: null, measurements: true, reason: "measurement records only" };
+}
+
+function pushPlan(env, cwd) {
+  const { KEIKO_CHANGE_BASE_SHA: base, KEIKO_CANDIDATE_SHA: candidate } = env;
+  if (
+    env.GITHUB_REF !== "refs/heads/dev" ||
+    !SHA.test(base ?? "") ||
+    !SHA.test(candidate ?? "") ||
+    /^0+$/u.test(base) ||
+    git(cwd, "rev-parse", "HEAD").trim() !== candidate
+  )
+    return null;
+  git(cwd, "merge-base", "--is-ancestor", base, candidate);
+  return measurementPlan(cwd, base, candidate);
+}
+
+function pullMeasurements(env, cwd, base, candidate) {
+  return env.GITHUB_HEAD_REF?.startsWith("hotfix/") ? null : measurementPlan(cwd, base, candidate);
+}
+
 async function resolvePullPlan(env, cwd) {
   const { base, candidate } = verifyCandidate(env, cwd);
   if (
@@ -85,12 +125,14 @@ async function resolvePullPlan(env, cwd) {
   ) {
     return { selected: null, reason: "release cut" };
   }
-  if (env.KEIKO_CI_FULL_TESTS && env.KEIKO_CI_FULL_TESTS !== "false") {
+  if (forcedMatrix(env.KEIKO_CI_FULL_TESTS)) {
     return { selected: null, reason: "repository override" };
   }
   if (env.GITHUB_BASE_REF !== "dev" || (env.GITHUB_HEAD_REF ?? "").startsWith("release/")) {
     return { selected: null, reason: "protected release or integration branch" };
   }
+  const records = pullMeasurements(env, cwd, base, candidate);
+  if (records) return records;
   const graph = await readWorkspaceGraph(cwd);
   const paths = changedFiles(cwd, base, candidate);
   const selected = selectPackages(graph, paths);
@@ -106,10 +148,16 @@ async function resolvePullPlan(env, cwd) {
 }
 
 async function resolvePlan(env, cwd) {
-  if (env.GITHUB_EVENT_NAME !== "pull_request") {
-    return { selected: null, reason: env.GITHUB_EVENT_NAME ?? "unknown event" };
-  }
   try {
+    if (
+      env.GITHUB_EVENT_NAME === "push" &&
+      (!env.KEIKO_CI_FULL_TESTS || env.KEIKO_CI_FULL_TESTS === "false")
+    ) {
+      return pushPlan(env, cwd) ?? { selected: null, reason: "push" };
+    }
+    if (env.GITHUB_EVENT_NAME !== "pull_request") {
+      return { selected: null, reason: env.GITHUB_EVENT_NAME ?? "unknown event" };
+    }
     return await resolvePullPlan(env, cwd);
   } catch (error) {
     return { selected: null, reason: `selection unavailable (${error.name})` };
@@ -153,7 +201,14 @@ function publishPlan(plan, env, cwd) {
 }
 
 export async function runSelector(env = process.env, cwd = process.cwd()) {
-  publishPlan(await resolvePlan(env, cwd), env, cwd);
+  const plan = await resolvePlan(env, cwd);
+  if (plan.measurements) {
+    appendFileSync(env.GITHUB_OUTPUT, "test-scope=measurements\nmeasurements-only=true\n");
+    if (env.GITHUB_STEP_SUMMARY)
+      appendFileSync(env.GITHUB_STEP_SUMMARY, "Measurement records and their readers.\n");
+    return;
+  }
+  publishPlan(plan, env, cwd);
 }
 
 if (isMainModule(import.meta.url)) await runSelector();

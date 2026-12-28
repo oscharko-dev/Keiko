@@ -297,9 +297,10 @@ describe("xlsxParser", () => {
       ),
       buildParserOptions({ maxBytes: 4096 }),
     );
-    expect(result.diagnostics[0]?.code).toBe("MALFORMED_INPUT");
+    // FU-1223-01.3: a size refusal, not a malformed workbook, as for docx and pptx.
+    expect(result.diagnostics[0]?.code).toBe("OVERSIZED_FILE");
     expect(result.diagnostics[0]?.message).toBe(
-      "xlsx parser rejected malformed or unsupported workbook",
+      "xlsx content exceeds the inflated size limit of the parser; split the document and reindex",
     );
   });
 

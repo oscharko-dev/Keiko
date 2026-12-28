@@ -240,6 +240,7 @@ import {
   withJiraDraftSource,
   withoutRestatedJiraRouting,
   type JiraDraftItem,
+  type JiraDraftReconciliation,
   type JiraDraftSettlement,
 } from "./jira-draft.js";
 import {
@@ -738,6 +739,17 @@ type DraftTwin =
       readonly priorPosition?: string | undefined;
     };
 const UNIDENTIFIED: DraftTwin = { kind: "new", item: undefined };
+
+function refusedDraftTwin({
+  searchFailure,
+  attempt,
+}: Extract<JiraDraftReconciliation, { kind: "refused" }>): DraftTwin {
+  if (searchFailure === "initial-unavailable") return UNIDENTIFIED;
+  const preserve =
+    !attempt.ok && (searchFailure === "lookup-failed" || attempt.detail?.needsPerson === true);
+  return { kind: "repeat", attempt: preserve ? attempt : ambiguousTwinRefusal() };
+}
+
 /**
  * Whether a Keiko draft already created exactly this create, found by the draft identity a draft
  * item with the same project, type, summary and description carries (S19 of epic #4173: the draft recognised
@@ -761,12 +773,7 @@ async function draftTwin(
   const sourced = withJiraDraftSource(item, trace);
   const found = await reconcileJiraDraftItem(request, sourced, metadata, undefined);
   if (found.kind === "absent") return { kind: "new", item };
-  if (found.kind === "refused") {
-    if (found.searchFailure === "initial-unavailable") return UNIDENTIFIED;
-    if (found.searchFailure === "lookup-failed" && !found.attempt.ok)
-      return { kind: "repeat", attempt: found.attempt };
-    return { kind: "repeat", attempt: ambiguousTwinRefusal() };
-  }
+  if (found.kind === "refused") return refusedDraftTwin(found);
   const receipt = found.attempt.ok ? found.attempt.receipt : undefined;
   const issueKey = receipt?.issueKey;
   return issueKey === undefined

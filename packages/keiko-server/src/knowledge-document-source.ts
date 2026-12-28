@@ -1,16 +1,25 @@
+import type { CitationReference } from "@oscharko-dev/keiko-contracts";
+import { GROUNDING_LIMIT_CEILINGS } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
+  capExcerpt,
   QualityIntelligenceHandoff,
+  readCappedRedactedCitationExcerpt,
+  type CappedExcerpt,
+  type ExcerptRedactor,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { excerptRedactor } from "./content-redactor.js";
 import type { UiHandlerDeps } from "./deps.js";
 import {
   chatKnowledgeScopes,
+  contentRedact,
   documentScopeFallback,
   decodeCursor,
   admittedKnowledgeDocumentInventory,
   admittedKnowledgeDocumentScopes,
   KNOWLEDGE_DOCUMENT_INVENTORY_MAX,
+  type KnowledgeAdmission,
   type ScopedKnowledgeDocument,
   type PageCursor,
   type ScopeRefusal,
@@ -77,6 +86,9 @@ export interface KnowledgeDocumentSnapshot {
   readonly refusals: readonly ScopeRefusal[];
   readonly omittedCount: number;
   readonly totalCount: number;
+  /** The Pods and sources the person attached; see `AdmittedKnowledgeScopes`. */
+  readonly selection: string;
+  /** The whole document list; any document of any attached Pod changes it. */
   readonly fingerprint: string;
 }
 
@@ -103,8 +115,13 @@ export function knowledgeDocumentSnapshot(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   reader: KnowledgeReader,
+  admission: KnowledgeAdmission = "new-read",
 ): KnowledgeDocumentSnapshot {
-  const admitted = admittedKnowledgeDocumentInventory(store, knowledgeReaderScopes(deps, reader));
+  const admitted = admittedKnowledgeDocumentInventory(
+    store,
+    knowledgeReaderScopes(deps, reader),
+    admission,
+  );
   const { documents, totalCount } = admitted;
   const fingerprint = knowledgeDigest(
     JSON.stringify([
@@ -141,6 +158,7 @@ export interface KnowledgeDocumentReadProof {
   readonly selected: KnowledgeDocument;
   readonly sourceId: QualityIntelligenceHandoff.ScopeDocumentText["sourceId"];
   readonly textRevision: string;
+  readonly passage?: KnowledgePassageSelection;
 }
 
 export interface KnowledgeDocumentRead {
@@ -153,36 +171,154 @@ export function readKnowledgeDocumentText(
   scopes: readonly Scope[],
   selected: KnowledgeDocument,
 ): KnowledgeDocumentRead | undefined {
-  const scope = scopes.find((candidate) => candidate.capsuleIds.includes(selected.capsuleId));
-  if (scope === undefined || selected.extractionStatus !== "extracted") return undefined;
+  const scope = extractedDocumentScope(scopes, selected);
+  if (scope === undefined) return undefined;
   const current = QualityIntelligenceHandoff.readScopeDocumentText(store, scope, selected);
-  if (
-    current?.displayName !== selected.displayName ||
-    knowledgeDocumentRevision(current) !== knowledgeDocumentRevision(selected)
-  )
-    return undefined;
+  if (!matchesSelectedDocument(current, selected)) return undefined;
   const { sourceId, text } = current;
   return { text, proof: { selected, sourceId, textRevision: knowledgeDigest(text) } };
 }
 
-/** The reply holds collection counts from preparation, so its selected scopes still must hold. */
-export function knowledgeDocumentReadStillCurrent(
+function extractedDocumentScope(
+  scopes: readonly Scope[],
+  selected: KnowledgeDocument,
+): Scope | undefined {
+  return selected.extractionStatus === "extracted"
+    ? scopes.find((candidate) => candidate.capsuleIds.includes(selected.capsuleId))
+    : undefined;
+}
+
+function matchesSelectedDocument<T extends QualityIntelligenceHandoff.ScopeDocumentIdentity>(
+  current: T | undefined,
+  selected: KnowledgeDocument,
+): current is T {
+  return (
+    current?.displayName === selected.displayName &&
+    knowledgeDocumentRevision(current) === knowledgeDocumentRevision(selected)
+  );
+}
+
+interface KnowledgePassageSelection {
+  readonly citation: CitationReference;
+  readonly maxChars: number;
+}
+
+/** Bound the read separately from the delivered excerpt. Stored chunk spans can exceed both. */
+function boundedPassageCitation(citation: CitationReference): CitationReference | undefined {
+  const { characterStart: start, characterEnd: end } = citation;
+  if (
+    start === undefined ||
+    end === undefined ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end <= start
+  )
+    return undefined;
+  const boundedEnd = start + Math.min(end - start, GROUNDING_LIMIT_CEILINGS.maxExcerptChars);
+  return boundedEnd === end ? citation : { ...citation, characterEnd: boundedEnd };
+}
+
+function deliveredPassage(
+  store: KnowledgeStore,
+  { citation, maxChars }: KnowledgePassageSelection,
+  redact: ExcerptRedactor,
+): CappedExcerpt | undefined {
+  const bounded = boundedPassageCitation(citation);
+  if (bounded === undefined) return undefined;
+  const read = readCappedRedactedCitationExcerpt(
+    store,
+    citation.capsuleId,
+    bounded,
+    redact,
+    maxChars,
+  );
+  if (read.text.length === 0) return undefined;
+  const excerpt =
+    bounded === citation || read.shortened
+      ? read
+      : { ...capExcerpt(read.text + "…", maxChars), shortened: true };
+  const body = excerpt.shortened ? excerpt.text.slice(0, -1) : excerpt.text;
+  return body.length === 0 ? undefined : excerpt;
+}
+
+/** Read the citation of an exact admitted document using the bounded, redacted passage reader. */
+export function readKnowledgeDocumentPassage(
+  store: KnowledgeStore,
+  scopes: readonly Scope[],
+  selected: KnowledgeDocument,
+  passage: KnowledgePassageSelection,
+  redact: ExcerptRedactor,
+): (CappedExcerpt & { readonly proof: KnowledgeDocumentReadProof }) | undefined {
+  const { citation } = passage;
+  const scope = extractedDocumentScope(scopes, selected);
+  if (
+    scope === undefined ||
+    citation.capsuleId !== selected.capsuleId ||
+    citation.documentId !== selected.documentId
+  )
+    return undefined;
+  const current = QualityIntelligenceHandoff.readScopeDocumentIdentity(store, scope, selected);
+  if (!matchesSelectedDocument(current, selected) || current.sourceId !== citation.sourceId)
+    return undefined;
+  const excerpt = deliveredPassage(store, passage, redact);
+  if (excerpt === undefined) return undefined;
+  const textRevision = knowledgeDigest(JSON.stringify([excerpt.text, excerpt.shortened]));
+  return { ...excerpt, proof: { selected, sourceId: current.sourceId, textRevision, passage } };
+}
+
+/**
+ * Whether the documents a result names still stand: the person's selection is the same, and each
+ * document is still listed for it, in the same version, by a Pod that may be read. A document
+ * nobody can identify does not stand.
+ */
+export function knowledgeDocumentsStillCurrent(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
   reader: KnowledgeReader,
   snapshot: KnowledgeDocumentSnapshot,
-  proof: KnowledgeDocumentReadProof,
+  named: readonly { readonly documentScope?: unknown; readonly revisionDigest?: unknown }[],
 ): boolean {
-  const current = admittedKnowledgeDocumentScopes(store, knowledgeReaderScopes(deps, reader));
-  if (
-    JSON.stringify([current.scopes, current.refusals]) !==
-    JSON.stringify([snapshot.scopes, snapshot.refusals])
-  )
-    return false;
-  const result = readKnowledgeDocumentText(store, current.scopes, proof.selected);
+  const current = knowledgeDocumentSnapshot(deps, store, reader, "made-result");
   return (
-    result?.proof.sourceId === proof.sourceId && result.proof.textRevision === proof.textRevision
+    current.selection === snapshot.selection &&
+    named.every(
+      ({ documentScope, revisionDigest }) =>
+        findKnowledgeDocument(current, documentScope, revisionDigest) !== undefined,
+    )
   );
+}
+
+/** The documents a result quotes, down to their text, under the person's selection. */
+export function knowledgeDocumentReadsStillCurrent(
+  deps: UiHandlerDeps,
+  store: KnowledgeStore,
+  reader: KnowledgeReader,
+  snapshot: KnowledgeDocumentSnapshot,
+  proofs: readonly KnowledgeDocumentReadProof[],
+): boolean {
+  if (proofs.length === 0) return true;
+  const current = admittedKnowledgeDocumentScopes(
+    store,
+    knowledgeReaderScopes(deps, reader),
+    "made-result",
+  );
+  if (current.selection !== snapshot.selection) return false;
+  return proofs.every((proof) => {
+    const result =
+      proof.passage === undefined
+        ? readKnowledgeDocumentText(store, current.scopes, proof.selected)
+        : readKnowledgeDocumentPassage(
+            store,
+            current.scopes,
+            proof.selected,
+            proof.passage,
+            excerptRedactor(deps, contentRedact(deps)),
+          );
+    return (
+      result?.proof.sourceId === proof.sourceId && result.proof.textRevision === proof.textRevision
+    );
+  });
 }
 
 /** The selected document is filtered inside the existing admitted reader, before its read bound. */

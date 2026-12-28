@@ -259,6 +259,11 @@ function ciVerdict(published, results = {}) {
     const bad = measured.find((name) => name.startsWith(prefix) && Object.hasOwn(results, name));
     needs[id] = { result: ran ? (results[bad] ?? "success") : "skipped", outputs: {} };
   }
+  // The PR-only plan consumer cannot run on an integration event.
+  expect(evaluateCondition(workflow.jobs["plan-checks"].if, scopeOf({ github, needs }))).toBe(
+    false,
+  );
+  needs["plan-checks"] = { result: "skipped", outputs: {} };
   needs["hotfix-lane"] = { result: "skipped", outputs: {} };
   needs["sbom-provenance"] = { result: "skipped", outputs: {} };
   const [step] = workflow.jobs.ci.steps;

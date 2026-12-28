@@ -500,7 +500,7 @@ describe("validateAtlassianSyncJobState (discriminated lifecycle)", () => {
     expect(
       errorsOf(validateAtlassianSyncJobState(job("failed", { failureReason: "disk exploded" }))),
     ).toContain(
-      "syncJob.failureReason must be one of auth-failed|auth-unverified|permission-denied|rate-limited|timeout|unavailable|scope-exceeded|bounds-exceeded|cancelled|malformed-payload|indexing-failed",
+      "syncJob.failureReason must be one of auth-failed|auth-unverified|permission-denied|rate-limited|timeout|unavailable|scope-exceeded|bounds-exceeded|cancelled|malformed-payload|search-model-change-open|indexing-failed",
     );
     expect(
       errorsOf(validateAtlassianSyncJobState(job("partial", { failureReasons: [] }))),

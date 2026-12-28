@@ -28,7 +28,7 @@ import {
   WorkspaceReplaceBufferProvider,
   type WorkspaceReplaceOpenBufferResult,
 } from "../../WorkspaceReplaceBufferContext";
-import type { WorkspaceReplaceApplyFile } from "@oscharko-dev/keiko-contracts";
+import type { WorkspaceReplacePreviewFileEdit } from "@oscharko-dev/keiko-contracts";
 
 vi.mock("../../../../../lib/api", async () => {
   const actual =
@@ -111,7 +111,8 @@ function fileResponse(over?: Partial<FilesContentResponse>): FilesContentRespons
 }
 
 let applyRef:
-  ((file: WorkspaceReplaceApplyFile) => Promise<WorkspaceReplaceOpenBufferResult>) | null = null;
+  ((file: WorkspaceReplacePreviewFileEdit) => Promise<WorkspaceReplaceOpenBufferResult>) | null =
+  null;
 
 function ReplaceBufferProbe(): null {
   const api = useWorkspaceReplaceBuffers();
@@ -132,7 +133,7 @@ async function renderOpenBuffer(): Promise<void> {
   await screen.findByTestId("editor-surface");
 }
 
-function replaceEdit(): WorkspaceReplaceApplyFile {
+function replaceEdit(): WorkspaceReplacePreviewFileEdit {
   return {
     path: "src/app.ts",
     baseContentHash: "a".repeat(64),
@@ -147,7 +148,7 @@ function replaceEdit(): WorkspaceReplaceApplyFile {
 }
 
 async function applyWhenReady(
-  file: WorkspaceReplaceApplyFile,
+  file: WorkspaceReplacePreviewFileEdit,
   expectedStatus: WorkspaceReplaceOpenBufferResult["status"],
 ): Promise<WorkspaceReplaceOpenBufferResult> {
   let result: WorkspaceReplaceOpenBufferResult | undefined;
@@ -203,7 +204,7 @@ describe("EditorRuntimeWidget — open-buffer replace apply (issue #2110)", () =
 
     // Simulate the user having edited the buffer since the replace preview was computed: the
     // previewed originalText ("parseConfig") no longer appears at the previewed range.
-    const staleEdit: WorkspaceReplaceApplyFile = {
+    const staleEdit: WorkspaceReplacePreviewFileEdit = {
       ...replaceEdit(),
       edits: [
         {

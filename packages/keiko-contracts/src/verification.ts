@@ -138,6 +138,10 @@ export const VERIFICATION_DEPENDENCY_REFUSAL_REASONS = [
   // another registry for the scope than the npm configuration of this computer does.
   "registry-scope-unusable",
   "lockfile-registry-mismatch",
+  // FU-1219-52.3: the installed tree holds the packages of another operating system than the one the
+  // checks run on (an install inside a Linux container over a Mac's folder), found in the folder or
+  // left behind by the install. A check on it would fail as if the project had.
+  "installed-platform-foreign",
 ] as const;
 
 export type VerificationDependencyRefusalReason =
@@ -275,6 +279,8 @@ export interface VerificationFailureLocation {
 export interface VerificationResult {
   readonly kind: VerificationKind;
   readonly scriptName: string | undefined;
+  /** Script phases whose bound wrapper completed, in execution order. */
+  readonly completedScriptNames?: readonly string[] | undefined;
   readonly command: string;
   readonly args: readonly string[];
   readonly status: VerificationStatus;
@@ -545,6 +551,7 @@ export function isVerificationResult(value: unknown): value is VerificationResul
     hasOnlyKeys(value, [
       "kind",
       "scriptName",
+      "completedScriptNames",
       "command",
       "args",
       "status",
@@ -562,7 +569,25 @@ export function isVerificationResult(value: unknown): value is VerificationResul
     ]) &&
     hasValidResultIdentity(value) &&
     hasValidResultExecution(value) &&
-    hasValidResultEvidence(value)
+    hasValidResultEvidence(value) &&
+    validCompletedScriptNames(value)
+  );
+}
+
+function validCompletedScriptNames(value: Readonly<Record<string, unknown>>): boolean {
+  const { completedScriptNames: names, scriptName, status } = value;
+  if (names === undefined) return true;
+  if (
+    status !== "passed" ||
+    typeof scriptName !== "string" ||
+    !isDenseArray(names, 3, (name) => isBoundedText(name, VERIFICATION_COMMAND_MAX_CHARS))
+  ) {
+    return false;
+  }
+  const order = [`pre${scriptName}`, scriptName, `post${scriptName}`];
+  return (
+    names.includes(scriptName) &&
+    names.join("\0") === order.filter((name) => names.includes(name)).join("\0")
   );
 }
 

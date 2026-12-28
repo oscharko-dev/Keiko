@@ -30,10 +30,18 @@ const afterReapply = vi.hoisted(() => ({
 // Runs as the runtime's Undo record is scanned for the `turn-not-recorded` line.
 const duringScan = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }));
 const nameProbe = vi.hoisted(() => ({ failOn: undefined as string | undefined }));
+const editRead = vi.hoisted(() => ({
+  signatures: undefined as typeof import("./opencodeRevertGuard.js").signatures | undefined,
+}));
 vi.mock("./opencodeRevertGuard.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./opencodeRevertGuard.js")>();
   return {
     ...actual,
+    signatures(
+      ...args: Parameters<typeof actual.signatures>
+    ): ReturnType<typeof actual.signatures> {
+      return editRead.signatures?.(...args) ?? actual.signatures(...args);
+    },
     undoDiagnosticFileName(root: string, file: string): string | undefined {
       if (file === nameProbe.failOn) throw new Error(`metadata probe failed for ${file}`);
       return actual.undoDiagnosticFileName(root, file);
@@ -129,6 +137,7 @@ afterEach(() => {
   afterReapply.throwOnCalls = [];
   afterReapply.calls = 0;
   nameProbe.failOn = undefined;
+  editRead.signatures = undefined;
   resetGovernedIndexPaths(RUN_ID);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -160,7 +169,9 @@ const TURN: readonly Readonly<Record<string, unknown>>[] = [
 interface Subject {
   readonly run: OpenCodeRevertRun;
   readonly client: {
-    readonly [Name in keyof OpenCodeRevertRun["client"]]: ReturnType<typeof vi.fn>;
+    readonly [Name in keyof OpenCodeRevertRun["client"]]: ReturnType<
+      typeof vi.fn<OpenCodeRevertRun["client"][Name]>
+    >;
   };
   readonly abortTask: ReturnType<typeof vi.fn<(runId: string) => Promise<boolean>>>;
   readonly port: ReturnType<typeof createOpenCodeRevertRunPort>;
@@ -577,6 +588,198 @@ describe("undo of the newest turn", () => {
     expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("saved by a person\n");
   });
 
+  // An editor outside Keiko tells nobody that it saves, and a command writes files it does not name:
+  // the question before Undo has to name every file that may hold the person's work (FU-1224-09.12).
+  describe("names the files somebody besides the turn's own edits may have changed", () => {
+    function begun(contents: Readonly<Record<string, string>>): Subject & { root: string } {
+      const root = workspace(contents);
+      const names = Object.keys(contents);
+      const files = names.map((name) => diff(name));
+      const made = subject({ root, image: false, files, stage: restoring(root, names) });
+      beginOpenCodeTurnImages(made.run);
+      noteOpenCodeUnnamedWrite(made.run);
+      return { ...made, root };
+    }
+
+    function admit(run: OpenCodeRevertRun, call: string, file: string): string {
+      const key = openCodeNativeCallKey("msg_turn_reply", call);
+      noteOpenCodeEditTargets(run, key, [file]);
+      return key;
+    }
+
+    async function edit(
+      made: { run: OpenCodeRevertRun; root: string },
+      file: string,
+      text: string,
+    ): Promise<void> {
+      const key = admit(made.run, `call_${text}`, file);
+      writeFileSync(join(made.root, file), text);
+      recordOpenCodeEditSettled(made.run, key, undefined);
+      await made.run.agentImages?.work;
+    }
+
+    function savedOutsideDuringTurn(
+      { run, root }: { run: OpenCodeRevertRun; root: string },
+      file: string,
+    ): void {
+      const path = join(root, file);
+      writeFileSync(path, "saved in another editor\n");
+      if (run.agentImages === undefined) throw new Error("Missing turn image");
+      // Place the logical start before the real filesystem observation, even on coarse clocks.
+      run.agentImages = {
+        ...run.agentImages,
+        startedAtMs: Math.trunc(statSync(path).ctimeMs) - 1,
+      };
+    }
+
+    async function settle(run: OpenCodeRevertRun): Promise<void> {
+      recordOpenCodeTurnImage(run, createBufferedServerLogSink());
+      await run.turnImage;
+    }
+
+    it("names one no edit of the turn wrote, and not the one Keiko edited", async () => {
+      const made = begun({ "keiko.txt": "before\n", "mine.txt": "before\n" });
+      await edit(made, "keiko.txt", "keiko's edit\n");
+      writeFileSync(join(made.root, "mine.txt"), "saved in another editor\n");
+      await settle(made.run);
+
+      await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
+        unattributed: { count: 1, paths: ["mine.txt"] },
+      });
+      await made.port.revertTurn(RUN_ID, "undo");
+      expect(eventsOf(made.log.events, "coding-runtime.revert.applied")).toMatchObject([
+        { extra: { action: "undo", fileCount: 2, unattributedCount: 1 } },
+      ]);
+    });
+
+    it("names one changed before Keiko's first edit of it, and its Undo settles", async () => {
+      const made = begun({ "a.txt": "before\n" });
+      savedOutsideDuringTurn(made, "a.txt");
+      await edit(made, "a.txt", "keiko's edit on top\n");
+      await settle(made.run);
+
+      await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
+        unattributed: { count: 1, paths: ["a.txt"] },
+      });
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+    });
+
+    it("reports an intervening edit and restores the turn's final file content", async () => {
+      const made = begun({ "a.txt": "before\n" });
+      await edit(made, "a.txt", "keiko's first edit\n");
+      writeFileSync(join(made.root, "a.txt"), "saved in another editor\n");
+      await edit(made, "a.txt", "keiko's second edit\n");
+      await settle(made.run);
+
+      await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
+        unattributed: { count: 1, paths: ["a.txt"] },
+      });
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      const path = join(made.root, "a.txt");
+      expect(readFileSync(path, "utf8")).toBe("before\n");
+      scripted(made.client.clearRevert).mockImplementationOnce(() => {
+        writeFileSync(path, "keiko's second edit\n");
+        return Promise.resolve();
+      });
+      await expect(made.port.revertTurn(RUN_ID, "restore")).resolves.toMatchObject({ ok: true });
+      expect(readFileSync(path, "utf8")).toBe("keiko's second edit\n");
+    });
+
+    it.each([
+      ["was deleted before Keiko wrote it", "modified", false],
+      ["was created before Keiko wrote it", "added", true],
+    ] as const)("names one that %s", async (_name, status, exists) => {
+      const made = begun(exists ? {} : { "a.txt": "before\n" });
+      made.client.sessionDiff.mockResolvedValue([{ ...diff("a.txt"), status }]);
+      if (exists) savedOutsideDuringTurn(made, "a.txt");
+      else rmSync(join(made.root, "a.txt"));
+      await edit(made, "a.txt", "keiko's edit\n");
+
+      await expect(made.port.revertState(RUN_ID)).resolves.toMatchObject({
+        unattributed: { count: 1, paths: ["a.txt"] },
+      });
+    });
+
+    it.each([false, true])(
+      "compares a new edit to the settled image before any asynchronous read (outside edit %s)",
+      async (outsideEdit) => {
+        const made = begun({ "a.txt": "before\n" });
+        const path = join(made.root, "a.txt");
+        const first = admit(made.run, "call_first", "a.txt");
+        writeFileSync(path, "first edit\n");
+        recordOpenCodeEditSettled(made.run, first, undefined);
+        if (outsideEdit) writeFileSync(path, "outside edit\n");
+        const second = admit(made.run, "call_second", "a.txt");
+        writeFileSync(path, "second edit\n");
+        recordOpenCodeEditSettled(made.run, second, undefined);
+        await settle(made.run);
+
+        const state = await made.port.revertState(RUN_ID);
+        if (outsideEdit) {
+          expect(state?.unattributed).toEqual({ count: 1, paths: ["a.txt"] });
+        } else {
+          expect(state).not.toHaveProperty("unattributed");
+        }
+      },
+    );
+
+    it("keeps the settled content witness when an edit grows beyond the synchronous read bound", async () => {
+      const made = begun({ "a.txt": "before\n" });
+      await edit(made, "a.txt", "a".repeat(4_194_305));
+      await settle(made.run);
+
+      expect(made.run.agentImages?.files.get("a.txt")).toMatch(/^sha256:/u);
+      await expect(made.port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+    });
+
+    it("names none when Keiko's own edits explain every file, one edited twice too", async () => {
+      const made = begun({ "a.txt": "before\n" });
+      await edit(made, "a.txt", "keiko's first edit\n");
+      await edit(made, "a.txt", "keiko's second edit\n");
+      // Two calls of one reply: the second is admitted while the first has not settled.
+      const third = admit(made.run, "call_third", "a.txt");
+      writeFileSync(join(made.root, "a.txt"), "keiko's third edit\n");
+      const fourth = admit(made.run, "call_fourth", "a.txt");
+      writeFileSync(join(made.root, "a.txt"), "keiko's fourth edit\n");
+      recordOpenCodeEditSettled(made.run, third, undefined);
+      recordOpenCodeEditSettled(made.run, fourth, undefined);
+      await settle(made.run);
+
+      await expect(made.port.revertState(RUN_ID)).resolves.not.toHaveProperty("unattributed");
+      await made.port.revertTurn(RUN_ID, "undo");
+      expect(eventsOf(made.log.events, "coding-runtime.revert.applied")).toMatchObject([
+        { extra: { unattributedCount: 0 } },
+      ]);
+    });
+
+    it("waits for the result of an edit that is still being read", async () => {
+      const root = workspace({ "a.txt": "before\n" });
+      const { port, run } = subject({ root, image: false });
+      const key = admit(run, "call_just_settled", "a.txt");
+      writeFileSync(join(root, "a.txt"), "keiko's edit\n");
+      recordOpenCodeEditSettled(run, key, undefined);
+
+      await expect(port.revertState(RUN_ID)).resolves.not.toHaveProperty("unattributed");
+    });
+
+    it("counts one whose name a list cannot show, and hands on at most what the contract takes", async () => {
+      const made = begun({ "a.txt": "before\n" });
+      const names = Array.from({ length: 101 }, (_unused, index) => `gen/${String(index)}.txt`);
+      made.client.sessionDiff.mockResolvedValue(
+        ["bad\u202egnp.txt", ...names].map((name) => diff(name)),
+      );
+
+      const state = await made.port.revertState(RUN_ID);
+
+      expect(state?.unattributed?.count).toBe(102);
+      expect(state?.unattributed?.paths).toEqual(names.slice(0, 100));
+      const payload = JSON.parse(JSON.stringify({ session: "active", revert: state })) as unknown;
+      expect(validateCodingWorkbenchRuntimeRevertChannelPayload(payload)).toMatchObject({
+        ok: true,
+      });
+    });
+  });
+
   it("undoes a turn in flight whose changed files its own native edits wrote", async () => {
     const { port, client, run } = subject({ busy: true, image: false });
     await agentWrote(run, ["a.txt"]);
@@ -651,6 +854,84 @@ describe("undo of the newest turn", () => {
     await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({
       reason: "workspace-changed",
     });
+  });
+
+  it.each([false, true])(
+    "discards a deferred edit read that returns after Stop begins (failed: %s)",
+    async (fails) => {
+      const root = workspace({ "a.txt": "before\n" });
+      const { run, log } = subject({ root, image: false });
+      const stoppingRun = { ...run, revertReady: true };
+      const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
+      noteOpenCodeEditTargets(stoppingRun, key, ["a.txt"]);
+      writeFileSync(join(root, "a.txt"), "a".repeat(4_194_305));
+      const started = deferred<true>();
+      const release = deferred<undefined>();
+      const guard = await vi.importActual<typeof import("./opencodeRevertGuard.js")>(
+        "./opencodeRevertGuard.js",
+      );
+      editRead.signatures = async (...args): ReturnType<typeof guard.signatures> => {
+        expect(args[1]).toEqual(["a.txt"]);
+        const fingerprints = await guard.signatures(...args);
+        started.resolve(true);
+        await release.promise;
+        if (fails) throw new Error(`edit image read failed ${SECRET}`);
+        return fingerprints;
+      };
+
+      recordOpenCodeEditSettled(stoppingRun, key, log);
+      const images = stoppingRun.agentImages;
+      if (images === undefined) throw new Error("An admitted edit must have agent images.");
+      const pending = await Promise.race([started.promise, images.work.then(() => false)]);
+      const unrecorded = images.files.get("a.txt");
+      stoppingRun.revertReady = false;
+      release.resolve(undefined);
+      await images.work;
+
+      expect(pending).toBe(true);
+      expect(unrecorded).toBe("unverifiable");
+      expect(images.files.get("a.txt")).toBe(unrecorded);
+      expect(log.events).toEqual([]);
+    },
+  );
+
+  it("leaves a queued edit fingerprint unread if Stop begins first", async () => {
+    const root = workspace({ "a.txt": "before\n" });
+    const { run, log } = subject({ root, image: false });
+    const stoppingRun = { ...run, revertReady: true };
+    const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
+    noteOpenCodeEditTargets(stoppingRun, key, ["a.txt"]);
+    writeFileSync(join(root, "a.txt"), "a".repeat(4_194_305));
+    const images = stoppingRun.agentImages;
+    if (images === undefined) throw new Error("An admitted edit must have agent images.");
+    const queue = deferred<undefined>();
+    images.work = queue.promise;
+    const read = vi.fn(() => Promise.resolve([]));
+    editRead.signatures = read;
+
+    recordOpenCodeEditSettled(stoppingRun, key, log);
+    stoppingRun.revertReady = false;
+    queue.resolve(undefined);
+    await images.work;
+
+    expect(read).not.toHaveBeenCalled();
+    expect(log.events).toEqual([]);
+  });
+
+  it("discards a late edit settlement for an already closed client", async () => {
+    const root = workspace({ "a.txt": "before\n" });
+    const { run, log } = subject({ root, image: false });
+    const key = openCodeNativeCallKey("msg_turn_reply", "call_edit");
+    noteOpenCodeEditTargets(run, key, ["a.txt"]);
+    writeFileSync(join(root, "a.txt"), "the edit before Stop\n");
+    const stoppingRun = { ...run, revertReady: false };
+
+    recordOpenCodeEditSettled(stoppingRun, key, log);
+    await stoppingRun.agentImages?.work;
+
+    expect(stoppingRun.agentImages?.pending.has(key)).toBe(false);
+    expect(stoppingRun.agentImages?.files.size).toBe(0);
+    expect(log.events).toEqual([]);
   });
 
   it("refuses an edit whose image could not be taken, and says why on the log", async () => {
@@ -938,6 +1219,7 @@ describe("revert state", () => {
         { path: "a.txt", additions: 5, deletions: 0 },
         { path: "b.txt", additions: 1, deletions: 1 },
       ],
+      unattributed: { count: 2, paths: ["a.txt", "b.txt"] },
     });
   });
 
@@ -1066,6 +1348,21 @@ describe("revert state", () => {
     expect(client.sessionDiff).toHaveBeenCalledTimes(1);
     expect(log.events).toEqual([]);
   });
+
+  it.each(["stopped", "replaced"] as const)(
+    "discards successful diff counts from a turn that was %s during the read",
+    async (change) => {
+      const { port, run, log, client } = subject();
+      client.sessionDiff.mockImplementationOnce(() => {
+        if (change === "stopped") run.interruptSeq = 2;
+        else beginOpenCodeTurnImages(run);
+        return Promise.resolve([diff("a.txt")]);
+      });
+
+      await expect(port.revertState(RUN_ID)).resolves.toBeUndefined();
+      expect(log.events).toEqual([]);
+    },
+  );
 
   it("still warns when a read fails while the run is live", async () => {
     const { port, log } = subject({ diffFails: true });
@@ -2577,6 +2874,13 @@ describe("the Undo's native write is gated and settled from the files (#4491)", 
 
       await expect(port.revertTurn(RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
       expect(run.revert?.witness?.get("a.txt")).toBe("unverifiable");
+      await expect(port.revertState(RUN_ID)).resolves.toMatchObject({
+        staged: true,
+        restoreUnavailable: true,
+      });
+      expect(eventsOf(log.events, "coding-runtime.revert.applied")).toMatchObject([
+        { extra: { action: "undo", restoreUnavailable: true } },
+      ]);
       log.events.length = 0;
 
       await expect(port.revertTurn(RUN_ID, "restore", CORRELATION_ID)).resolves.toEqual({
@@ -2723,6 +3027,22 @@ describe("a run confined in the Windows sandbox offers no Undo", () => {
 
   it("says Undo is unavailable after a settled turn that changed files", async () => {
     const { port } = await turnThatWrote("after\n");
+
+    await expect(port.revertState(RUN_ID)).resolves.toEqual({
+      ...NONE,
+      unavailable: "windows",
+    });
+  });
+
+  it("withholds Undo even when a run still holds a staged record", async () => {
+    const { port, run } = await turnThatWrote("after\n");
+    run.revert = {
+      files: ["a.txt"],
+      fileCount: 1,
+      additions: 1,
+      deletions: 1,
+      witness: undefined,
+    };
 
     await expect(port.revertState(RUN_ID)).resolves.toEqual({
       ...NONE,

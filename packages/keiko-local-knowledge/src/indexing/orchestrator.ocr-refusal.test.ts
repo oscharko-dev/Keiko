@@ -681,6 +681,29 @@ describe("a pod an earlier version emptied", () => {
     expect(passages()).toContain(NEW_TEXT);
   });
 
+  it("keeps a partial older reading during a refused parser upgrade and retries it", async () => {
+    answers = (page): OcrPageResult =>
+      page === 1 ? reads(OLD_TEXT) : { ok: false, reason: "engine-error" };
+    await run(SCAN_V2);
+    emptiedByEarlierVersion();
+    const previous = passages();
+    expect(previous).toContain(OLD_TEXT);
+
+    let attempts = 0;
+    answers = (): OcrPageResult => {
+      attempts += 1;
+      return { ok: false, reason: "ocr-not-configured" };
+    };
+    await run(SCAN_V2);
+    expect(attempts).toBeGreaterThan(0);
+    expect(passages()).toBe(previous);
+
+    answers = (): OcrPageResult => reads(NEW_TEXT);
+    await run(SCAN_V2);
+    expect(passages()).toContain(NEW_TEXT);
+    expect(documentRow()).toMatchObject({ status: "extracted", parser_version: "3" });
+  });
+
   it("replaces a partial 1.11.0 reading with readable text from changed bytes", async () => {
     answers = (page): OcrPageResult =>
       page === 1 ? reads(OLD_TEXT) : { ok: false, reason: "engine-error" };

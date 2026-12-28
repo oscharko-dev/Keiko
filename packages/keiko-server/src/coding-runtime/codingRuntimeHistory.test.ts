@@ -908,31 +908,137 @@ describe("paired coding conversation history", () => {
     },
   );
 
-  it("keeps bounded continuation context valid JSON and marks omitted history", () => {
-    const { history, id, sink } = fixture();
-    store.codingHistory?.append(
-      id,
-      "b98ffdea-fc67-4e81-b1da-c5a987198123",
-      "large",
-      "assistant",
-      "x".repeat(25_000),
-    );
-    store.codingHistory?.bindRun(id, "history-run-two");
-    const context = history.initialContext("history-run-two");
-    expect(context).toContain("Earlier context was truncated");
-    expect(JSON.parse(context?.split("\n").at(-1) ?? "null")).toEqual([]);
-    expect(sink.events.at(-1)).toMatchObject({
-      op: "coding-runtime.history",
-      correlationId: "history-run-two",
-      extra: {
+  describe("a message longer than the context budget", () => {
+    const firstRun = "b98ffdea-fc67-4e81-b1da-c5a987198123";
+    const HISTORY_CONTEXT_BYTES = 24_000;
+
+    /** The context a run that follows the given conversation starts with, and its JSON part. */
+    function restored(messages: readonly { role: "user" | "assistant"; content: string }[]): {
+      readonly context: string;
+      readonly json: string;
+      readonly entries: readonly Record<string, unknown>[];
+      readonly id: string;
+      readonly extra: unknown;
+    } {
+      const { history, id, sink } = fixture();
+      messages.forEach(({ role, content }, index) => {
+        const captured = { messageId: `m-${String(index)}`, role, content };
+        // The first operator message a capture sees is the run's intent, which is stored already.
+        const intent = { messageId: "echo", role: "user" as const, content: "intent" };
+        expect(history.captureNative(firstRun, [intent, captured])).toBe(true);
+      });
+      store.codingHistory?.bindRun(id, "history-run-two");
+      const context = history.initialContext("history-run-two") ?? "";
+      const json = context.split("\n").at(-1) ?? "";
+      const entries = JSON.parse(json) as readonly Record<string, unknown>[];
+      const line = sink.events.at(-1);
+      expect(line).toMatchObject({
+        op: "coding-runtime.history",
+        correlationId: "history-run-two",
+      });
+      return { context, json, entries, id, extra: line?.extra };
+    }
+
+    it("restores its marked end and records the cut without its content", () => {
+      const { context, json, entries, id, extra } = restored([
+        { role: "assistant", content: `${"x".repeat(25_000)} The decision: keep the parser.` },
+      ]);
+
+      expect(context).toContain("Earlier context was truncated");
+      expect(context).toContain('"startOmitted":true');
+      expect(entries).toEqual([
+        {
+          role: "assistant",
+          startOmitted: true,
+          content: expect.stringMatching(/^x+ The decision: keep the parser\.$/u) as unknown,
+        },
+      ]);
+      expect(Buffer.byteLength(json, "utf8")).toBeLessThanOrEqual(HISTORY_CONTEXT_BYTES);
+      expect(Buffer.byteLength(json, "utf8")).toBeGreaterThan(HISTORY_CONTEXT_BYTES - 10);
+      expect(extra).toMatchObject({
         event: "context-restored",
         conversationId: id,
         sourceMessageCount: 2,
-        messageCount: 0,
+        messageCount: 1,
+        cutMessageCount: 1,
         truncated: true,
-        contextByteCount: 2,
-        contextDigest: createHash("sha256").update("[]").digest("hex"),
-      },
+        contextByteCount: Buffer.byteLength(json, "utf8"),
+        contextDigest: createHash("sha256").update(json).digest("hex"),
+      });
+      expect(JSON.stringify(extra)).not.toContain("The decision");
+    });
+
+    it("restores the end of a message stored as several joined chunks", () => {
+      const { entries } = restored([
+        {
+          role: "assistant",
+          content: `${"x".repeat(CODING_HISTORY_MESSAGE_MAX_CHARS)}${"y".repeat(100)}END`,
+        },
+      ]);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.content).toMatch(/^x+y{100}END$/u);
+    });
+
+    it("keeps the newer messages whole and fills the rest with the long one's end", () => {
+      const { entries } = restored([
+        { role: "assistant", content: `${"x".repeat(30_000)}END` },
+        { role: "user", content: "Go on with step two" },
+      ]);
+      expect(entries).toEqual([
+        {
+          role: "assistant",
+          startOmitted: true,
+          content: expect.stringMatching(/^x+END$/u) as unknown,
+        },
+        { role: "user", content: "Go on with step two" },
+      ]);
+    });
+
+    it.each([
+      ["three-byte characters", "\u6f22"],
+      ["surrogate pairs", "\u{1f600}"],
+      ["characters JSON escapes", '"\\\n'],
+    ])("bounds %s by their bytes and splits none", (_name, unit) => {
+      const { json, entries } = restored([
+        { role: "assistant", content: `${unit.repeat(25_000)}END` },
+      ]);
+      // The runtime refuses a prompt by its UTF-8 size, so a cut message is measured in bytes.
+      expect(Buffer.byteLength(json, "utf8")).toBeLessThanOrEqual(HISTORY_CONTEXT_BYTES);
+      const content = String(entries[0]?.content);
+      expect(content.endsWith(`${unit}END`)).toBe(true);
+      expect(content).not.toMatch(/\p{Surrogate}/u);
+    });
+
+    it("counts the UTF-8 bytes of a message whose character count fits", () => {
+      const { json, entries, extra } = restored([
+        { role: "assistant", content: `${"\u6f22".repeat(22_000)}END` },
+      ]);
+
+      expect(Buffer.byteLength(json, "utf8")).toBeLessThanOrEqual(HISTORY_CONTEXT_BYTES);
+      expect(entries).toEqual([
+        {
+          role: "assistant",
+          startOmitted: true,
+          content: expect.stringMatching(/^\u6f22+END$/u) as unknown,
+        },
+      ]);
+      expect(extra).toMatchObject({
+        contextByteCount: Buffer.byteLength(json, "utf8"),
+        cutMessageCount: 1,
+        truncated: true,
+      });
+    });
+
+    it("leaves a message out when the newer ones hold the whole budget", () => {
+      const newer = "\u6f22".repeat(7_990);
+      const { context, json, entries, extra } = restored([
+        { role: "assistant", content: "x".repeat(25_000) },
+        { role: "user", content: newer },
+      ]);
+      expect(context).toContain("Earlier context was truncated");
+      expect(Buffer.byteLength(json, "utf8")).toBe(HISTORY_CONTEXT_BYTES);
+      expect(entries).toEqual([{ role: "user", content: newer }]);
+      expect(extra).toMatchObject({ messageCount: 1, cutMessageCount: 0, truncated: true });
     });
   });
 
@@ -961,6 +1067,7 @@ describe("paired coding conversation history", () => {
       truncated: false,
       sourceMessageCount: 207,
       messageCount: 207,
+      cutMessageCount: 0,
     });
   });
 });

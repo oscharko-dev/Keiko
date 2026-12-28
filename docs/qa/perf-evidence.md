@@ -20,7 +20,10 @@ integration: `prepack` runs the integrity and toolchain checks for every target
 `check:perf-evidence:coding-runtime`, `check:tool-catalog-performance`) when the release tarball is
 staged and blocks the release on drift, and `nightly-perf-evidence` reports drift first. The
 release-cut pull request (the one that changes the root package version) runs the same checks and
-fails on them before the tag; any other pull request gets a warning annotation only
+fails on them before the tag. A change to the approved OpenCode entry or the runtime package
+pins must pass the coding performance gate on that pull request. The evidence must name the
+selected upstream version and bind the current harness, source and lockfile. An unreadable
+comparison blocks approval. Other pull requests receive a warning for drift
 (`scripts/check-release-pr-evidence.mjs`, ADR-0139 amendment 2026-12-18). The integrity check validates
 canonical structure, budgets, stamps, the pinned-baseline anchor, and the measurement-toolchain
 digest, and deliberately does **not** require the recorded source tree, lockfile, or working tree to

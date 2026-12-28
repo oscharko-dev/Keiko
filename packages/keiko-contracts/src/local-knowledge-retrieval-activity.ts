@@ -53,6 +53,7 @@ export const KNOWLEDGE_POD_RETRIEVAL_ACTIVITY_REASON_CODES = [
   "answer-grounding-rejected",
   "no-evidence-stated",
   "no-evidence",
+  "passages-shortened",
   "empty-query",
   "empty-answer",
   "embedding-failed",

@@ -1189,6 +1189,7 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
         expectedSkillSelectionRevision: 0,
         clientTurnId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
         content: "ground plural scope",
+        draftSubmission: { writeId: expect.stringMatching(/^[0-9a-f-]{36}$/u) },
         modelId: "example-chat-model",
         uiLanguage: "en",
         githubReviewPublication: undefined,

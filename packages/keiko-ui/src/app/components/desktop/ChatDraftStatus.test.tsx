@@ -193,8 +193,7 @@ describe("the Chat composer form of the draft notice", () => {
     expect(card).toHaveAccessibleName("Draft not saved");
   });
 
-  // messages.html#mapping: a save or load failed → Error; a draft another window changed waits on
-  // the person → Warning.
+  // A save or load failure uses Error severity. Two draft versions needing a choice use Warning.
   it.each([
     ["failed", "danger", "Draft not saved"],
     ["unavailable", "danger", "Draft not saved"],
@@ -209,6 +208,8 @@ describe("the Chat composer form of the draft notice", () => {
     expect(card).toHaveAttribute("data-tone", tone);
     expect(card).toHaveAccessibleName(title);
     expect(within(card).getAllByRole("button")).toHaveLength(phase === "conflict" ? 2 : 1);
+    if (phase === "conflict")
+      expect(card).toHaveTextContent("Two versions of this draft are available.");
   });
 
   it.each([

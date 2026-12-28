@@ -34,14 +34,16 @@ export function readWindowsRunChoice(
 export function readWindowsRunChoiceForRegisteredProject(
   db: DatabaseSync,
   projectPath: string,
+  repositoryId: string | null = null,
 ): WindowsRunChoiceRecord | undefined {
   const row = db
     .prepare(
       `SELECT repository_id, standalone AS granted, revision, folder_identity
-       FROM windows_run_choice WHERE project_path = ?
+       FROM windows_run_choice
+       WHERE project_path = ? AND (? IS NULL OR repository_id = ?)
        ORDER BY standalone DESC, revision DESC, repository_id LIMIT 1`,
     )
-    .get(projectPath);
+    .get(projectPath, repositoryId, repositoryId);
   return storedChoice(row);
 }
 

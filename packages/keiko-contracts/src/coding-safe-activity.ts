@@ -10,6 +10,7 @@ import {
 import { hasControlCharacter, stripUnsafeFormatChars } from "./text-safety.js";
 import { isPortableWorkspaceRelativePath } from "./workspace-contract-primitives.js";
 import { EDITOR_AGENT_CONFLICT_CODES, EDITOR_AGENT_FAILURE_CODES } from "./editor-agent.js";
+import { GIT_EDITOR_DIFF_MAX_BYTES } from "./git-editor.js";
 
 export const CODING_SAFE_ACTIVITY_CONTRACT_VERSION = "1" as const;
 export const CODING_SAFE_ACTIVITY_MESSAGE_ROLES = ["user", "assistant"] as const;
@@ -199,6 +200,8 @@ export const CODING_SAFE_ACTIVITY_VERIFICATION_OUTCOMES = [
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "runner-unavailable",
+  "runner-refused",
   "scripts-refused",
   "dependencies-unavailable",
 ] as const;
@@ -320,6 +323,8 @@ export const CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS = 1_000;
  * opened row shows all of it).
  */
 export const CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS = 4_000;
+/** The names of the MCP tools one call ran, together up to this many characters. */
+export const CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS = 240;
 /** A subagent call's agent name, up to this many characters. */
 export const CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS = 80;
 /** A subagent call's short task description, up to this many characters. */
@@ -362,6 +367,8 @@ export interface CodingSafeActivityToolDetailTexts {
  * `coding-runtime.tool-result-rendered`.
  */
 export interface CodingSafeActivityToolPresentation extends CodingSafeActivityToolDetailTexts {
+  /** Changes when the row replaces the retained diff for this call. */
+  readonly fullDiffRevision?: number;
   /** The workspace-contained file a completed governed read actually returned. */
   readonly relativePath?: string;
   /** The authoritative file at which edit materialization refused; absent if unknown. */
@@ -391,6 +398,12 @@ export interface CodingSafeActivityToolPresentation extends CodingSafeActivityTo
   readonly failureOrigin?: CodingSafeActivityToolFailureOrigin;
   /** What a Code Mode `execute` program does; present on `execute` calls that call a tool only. */
   readonly programKind?: CodingSafeActivityProgramKind;
+  /**
+   * The connected MCP server's tool this call ran, by the action name the policy decided it under
+   * (`docs_lookup`): the call itself, or the calls the runtime reports a Code Mode program made,
+   * separated by commas. Set only for a tool of the run's own servers. Same rules as the detail texts.
+   */
+  readonly mcpTool?: CodingSafeActivityToolText;
   /** Why Keiko refused the call, where the governed facade knows it. */
   readonly refusalCause?: CodingSafeActivityToolRefusalCause;
   /** Wall time the runtime ran the call, from its start to its end. */
@@ -599,6 +612,24 @@ export interface CodingSafeActivityToolDetail extends CodingSafeActivityToolDeta
   readonly schemaVersion: typeof CODING_SAFE_ACTIVITY_CONTRACT_VERSION;
   readonly runId: string;
   readonly callId: string;
+  /** The originating edit's entire presented diff, held outside the live feed. */
+  readonly fullDiff?: string;
+}
+
+/** UTF-16 code units of the tool texts held outside the feed. */
+export function codingSafeActivityToolDetailChars(
+  detail: CodingSafeActivityToolDetailTexts & Pick<CodingSafeActivityToolDetail, "fullDiff">,
+): number {
+  const { command, input, output, errorText, taskPrompt, fullDiff } = detail;
+  const textChars = [command, input, errorText, taskPrompt].reduce(
+    (chars, part) => chars + (part?.text.length ?? 0),
+    0,
+  );
+  return (
+    textChars +
+    (output === undefined ? 0 : output.head.length + output.tail.length) +
+    (fullDiff?.length ?? 0)
+  );
 }
 
 export type CodingSafeActivityPictureMime = (typeof CODING_SAFE_ACTIVITY_PICTURE_MIMES)[number];
@@ -1147,6 +1178,7 @@ const TOOL_DETAIL_KEYS = [
   "output",
   "errorText",
   "taskPrompt",
+  "fullDiff",
 ] as const;
 
 /** Validates one shed call's detail: exact keys, safe ids and at least one bounded tool text. */
@@ -1160,12 +1192,25 @@ export function validateCodingSafeActivityToolDetail(
   }
   validateSafeId(value.runId, "toolDetail.runId", errors, 128);
   validateSafeId(value.callId, "toolDetail.callId", errors, 128);
-  const { command, input, output, errorText, taskPrompt } = value;
-  if ([command, input, output, errorText, taskPrompt].every((text) => text === undefined)) {
+  const { command, input, output, errorText, taskPrompt, fullDiff } = value;
+  if (
+    [command, input, output, errorText, taskPrompt, fullDiff].every((text) => text === undefined)
+  ) {
     errors.push("toolDetail must carry a tool text");
   }
   if (!validToolDetailTexts(value)) errors.push("toolDetail texts are invalid");
+  if (fullDiff !== undefined && !isCodingSafeActivityFullDiff(fullDiff)) {
+    errors.push("toolDetail.fullDiff is invalid");
+  }
   return result(value, errors);
+}
+
+export function isCodingSafeActivityFullDiff(value: unknown): value is string {
+  return (
+    isBoundedSafeText(value, GIT_EDITOR_DIFF_MAX_BYTES) &&
+    value !== "" &&
+    utf8Bytes(value) <= GIT_EDITOR_DIFF_MAX_BYTES
+  );
 }
 
 function validToolDetailTexts(value: Record<string, unknown>): boolean {
@@ -1323,11 +1368,13 @@ export function isCodingSafeActivityToolPresentation(
     "exitCode",
     "failureOrigin",
     "programKind",
+    "mcpTool",
     "refusalCause",
     "durationMs",
     "failureCount",
     "addedLineCount",
     "removedLineCount",
+    "fullDiffRevision",
     "memoryRecallCount",
     "textsWithheld",
     "command",
@@ -1424,11 +1471,10 @@ function validPresentationText(value: Record<string, unknown>): boolean {
     return false;
   return (
     validSubagentText(value) &&
+    optionalToolText(value.mcpTool, CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS) &&
     optionalToolText(value.input, CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS) &&
-    (value.command === undefined ||
-      isToolText(value.command, CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS)) &&
-    (value.errorText === undefined ||
-      isToolText(value.errorText, CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS)) &&
+    optionalToolText(value.command, CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS) &&
+    optionalToolText(value.errorText, CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS) &&
     (value.output === undefined || isToolOutput(value.output))
   );
 }
@@ -1504,6 +1550,7 @@ function validPresentationCounts(value: Record<string, unknown>): boolean {
     "failureCount",
     "addedLineCount",
     "removedLineCount",
+    "fullDiffRevision",
     "memoryRecallCount",
   ].every((key) => {
     const count = value[key];

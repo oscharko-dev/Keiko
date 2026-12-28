@@ -1,7 +1,7 @@
 import type { ProjectWithAvailability } from "@/lib/types";
 import { fetchGitSummary, fetchProjects } from "@/lib/api";
 import { listedRegistration } from "../../windows/listedRegistration";
-import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
+import { locallyAvailable, repositoryRegistration } from "./codingWorkbenchRepositoryAvailability";
 
 async function gitAvailable(root: string): Promise<boolean> {
   const summary = await fetchGitSummary(root);
@@ -37,7 +37,7 @@ export async function selectableRepositories(): Promise<readonly ProjectWithAvai
  */
 export async function repositorySelectable(root: string): Promise<boolean> {
   const { projects } = await fetchProjects();
-  const project = projects.find((entry) => entry.path === root);
+  const project = repositoryRegistration(projects, root);
   if (project === undefined || !locallyAvailable(project)) return false;
   return gitAvailable(root);
 }
@@ -49,6 +49,6 @@ export async function repositorySelectable(root: string): Promise<boolean> {
  */
 export async function folderSelectable(root: string): Promise<boolean> {
   const { projects } = await fetchProjects();
-  const project = projects.find((entry) => entry.path === root);
+  const project = repositoryRegistration(projects, root);
   return project !== undefined && locallyAvailable(project);
 }

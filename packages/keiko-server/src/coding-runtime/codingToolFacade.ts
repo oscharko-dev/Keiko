@@ -601,14 +601,18 @@ const WINDOWS_STEP_EXPLANATIONS = new WeakMap<CodingToolResult, string>();
 // operator's package-script decision, a repository without a runnable step, and a run whose steps
 // were skipped, denied or cancelled. A failed dependency install is distinguished below from a
 // failed check even though both fail the verification report.
-// A timeout, a resource ceiling or a refusal before the runner stay out: they claim no more than
-// the card's generic failure.
+// Only reasons proving that the runner did not start can say it refused to run. Authority
+// revocation can also withhold a result after the runner has already executed.
 const VERIFICATION_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityVerificationOutcome> =
   new Map([
     ["WORKSPACE_TRUST_REQUIRED", "waiting-for-trust"],
     ["NO_RUNNABLE_STEPS", "no-runnable-steps"],
     ["VERIFICATION_NOT_RUN", "not-run"],
     ["VERIFICATION_ISOLATION_UNAVAILABLE", "isolation-unavailable"],
+    ["VERIFICATION_RUNNER_UNAVAILABLE", "runner-unavailable"],
+    ["PROJECT_NOT_FOUND", "runner-refused"],
+    ["verification-verifier-unsupported", "runner-refused"],
+    ["verification-plan-changed", "runner-refused"],
     ["VERIFICATION_FAILED", "failed-check"],
   ]);
 
@@ -1411,6 +1415,9 @@ const HOST_SHELL_DEPENDENCY_GUIDANCE: Readonly<
     "Keiko did not install this project's dependencies: they belong to Yarn or pnpm, and Keiko installs npm dependencies only. Nothing was verified. Do not retry keiko_verification unchanged and do not convert the project to npm. Explain that the dependencies need the project's own package manager.",
   "lockfile-mismatch":
     "Keiko did not install this project's dependencies: the lockfile no longer records what package.json declares, and Keiko installs only what the lockfile records. Nothing was verified. Do not retry keiko_verification unchanged and do not edit package.json or the lockfile only to make the installation pass. Explain that the lockfile is out of date with package.json.",
+  // FU-1219-52.3: the tree belongs to the person and may be in use by the container that built it.
+  "installed-platform-foreign":
+    "Keiko ran no check: node_modules holds packages installed for another operating system than this computer's, for example by an install inside a container, so a check would fail for that reason and not because of the project. Nothing was verified. Do not retry keiko_verification unchanged, do not read a failure on a missing native package as a failure of the project, and do not remove or replace node_modules unasked. Explain that the dependencies must be installed again on this computer.",
   // #4491 Nexus lab: the general sentence told the model to stop, although a registry the person
   // configured for npm answers its shell through the repository credential relay (ADR-0184).
   "unapproved-source":

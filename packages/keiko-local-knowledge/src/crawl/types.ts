@@ -50,7 +50,12 @@ export type ManualFetchResult =
       readonly redirected?: boolean;
       readonly truncated?: boolean;
     }
-  | { readonly ok: false; readonly reason: ManualCrawlDenyReason };
+  | {
+      readonly ok: false;
+      readonly reason: ManualCrawlDenyReason;
+      /** The upstream confirmed this page is gone or may no longer be read. */
+      readonly sourceRefusal?: "not-found" | "access-denied";
+    };
 
 // The injected byte-retrieval port. Implementations MUST honour `maxBytes` (per-page cap) and MUST
 // NOT follow redirects (the crawler enforces `followRedirects: false`).
@@ -98,6 +103,12 @@ export interface ManualCrawlResult {
   readonly pages: readonly CrawledManualPage[];
   readonly denied: readonly ManualCrawlDeniedTally[];
   readonly stats: ManualCrawlStats;
+  /** One failed fetch may hide more paths than the one the crawler could reach. */
+  readonly removalCoverageIncomplete?: true;
+  /** Internal scope-relative paths explicitly withdrawn in a crawl with incomplete coverage. */
+  readonly withdrawnPages?: readonly string[];
+  /** Targets the source confirmed absent or inaccessible. Internal only. */
+  readonly confirmedWithdrawals?: readonly string[];
 }
 
 // Optional, body-free progress event stream consumed by the lifecycle surface (#1875).

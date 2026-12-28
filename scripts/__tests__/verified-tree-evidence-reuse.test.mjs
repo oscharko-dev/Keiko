@@ -66,10 +66,12 @@ const guard = (job) => `!contains(needs.verified-tree.outputs.proven-gates, ',${
 
 /** Default job results for one aggregator case: everything green, no reuse. */
 const AGGREGATOR_DEFAULTS = Object.freeze({
+  GITHUB_STEP_SUMMARY: "/dev/null",
   CHANGE_SCOPE_RESULT: "success",
   PROTECTED_BRANCH_RESULT: "success",
   CORE_QUALITY_RESULT: "success",
   REPOSITORY_LINT_RESULT: "success",
+  SCRIPTS_RESULT: "success",
   COVERAGE_SONAR_RESULT: "success",
   SECRET_SCAN_RESULT: "success",
   SEMANTIC_DUPLICATION_RESULT: "success",
@@ -103,6 +105,7 @@ const REUSING = Object.freeze({
   TREE_EVIDENCE_TREE_SHA: "a2847b68a9c436c015dd07e6e542169c1eb56470",
   CORE_QUALITY_RESULT: "skipped",
   REPOSITORY_LINT_RESULT: "skipped",
+  SCRIPTS_RESULT: "skipped",
   COVERAGE_SONAR_RESULT: "skipped",
   SEMANTIC_DUPLICATION_RESULT: "skipped",
   SONAR_RULES_ENGINE_RESULT: "skipped",
@@ -242,7 +245,11 @@ function runResolver(env) {
 
 describe("every expensive job is gated on proven-tree evidence", () => {
   it.each(GATED_JOBS)("%s carries EXACTLY the approved condition", (name) => {
-    expect(String(jobs[name].if)).toBe(EXPECTED_CONDITIONS[name]);
+    const plan = `!contains(needs.verified-tree.outputs.ci-out, ',${name},')`;
+    const expected = EXPECTED_CONDITIONS[name].replace("!cancelled()", `${plan} && !cancelled()`);
+    expect(String(jobs[name].if)).toBe(
+      expected.replace(" }}", " && needs.verified-tree.outputs.measurements-only != 'true' }}"),
+    );
   });
 
   it("names an expected condition for every gated job, so none is added unchecked", () => {
@@ -309,7 +316,11 @@ function gatedDisplayNames(job) {
     );
   }
   if (!name.includes("${{ matrix.platform_target }}")) return [name];
-  const context = expressionScope({ github: { event_name: "pull_request" }, inputs: {} });
+  const context = expressionScope({
+    github: { event_name: "pull_request" },
+    inputs: {},
+    needs: { "verified-tree": { outputs: {} } },
+  });
   return expandMatrix(definition.strategy, context).map((target) =>
     name.replace("${{ matrix.platform_target }}", target.platform_target),
   );
@@ -633,10 +644,26 @@ describe("the aggregator still fails closed", () => {
     ["schedule", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
     ["workflow_dispatch", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
   ])("selects portable secure-read legs for %s with inputs %j", (event, inputs, targets) => {
-    const context = expressionScope({ github: { event_name: event }, inputs: inputs ?? {} });
+    const context = expressionScope({
+      github: { event_name: event },
+      inputs: inputs ?? {},
+      needs: { "verified-tree": { outputs: {} } },
+    });
     expect(expandMatrix(jobs["portable-secure-read"].strategy, context)).toEqual(targets);
   });
 
+  it("uses only the fresh portable rows from a correction and still refuses a red measurement", () => {
+    const remaining = portableTargets.filter((row) => row.platform_target === "macos-arm64");
+    const context = expressionScope({
+      github: { event_name: "pull_request" },
+      inputs: {},
+      needs: { "verified-tree": { outputs: { "secure-rows": JSON.stringify(remaining) } } },
+    });
+    expect(expandMatrix(jobs["portable-secure-read"].strategy, context)).toEqual(remaining);
+    expect(
+      runAggregator({ CI_EVENT_NAME: "pull_request", PORTABLE_SECURE_READ_RESULT: "failure" }),
+    ).toBe(1);
+  });
   it.each(["schedule", "workflow_dispatch"])(
     "refuses an unsuccessful portable matrix in nightly %s",
     (event) => {
@@ -662,10 +689,10 @@ describe("the aggregator still fails closed", () => {
       "${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) }}",
     );
     expect(job.env.OURS).toBe(
-      "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}",
+      "${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (!startsWith(github.run_id, '0') && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) }}",
     );
     const demand = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
-    expect(demand.if).toBe("env.OURS == 'true'");
+    expect(demand.if).toBe("env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'");
     expect(demand["continue-on-error"]).toBeUndefined();
     expect(demand.run).toContain("--require mac-arm64-secure-read");
     expect(jobs.ci.needs).toContain("portable-secure-read");
@@ -831,7 +858,7 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
   const downloads = steps.filter(
     (step) =>
       String(step.uses ?? "").startsWith("actions/download-artifact@") &&
-      step.with?.pattern !== "ci-test-failures-*" &&
+      step.with?.path !== "${{ runner.temp }}/ci-test-failures" &&
       step.with?.path !== ".vitest-reports-pr",
   );
 
@@ -846,6 +873,21 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     expect(step.if).toBe(
       "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}",
     );
+  });
+
+  it("restores failure inventories only through the two recorded routes under the required aggregate", () => {
+    const reports = steps.filter(
+      (step) => step.with?.path === "${{ runner.temp }}/ci-test-failures" && step.with?.["run-id"],
+    );
+    expect(reports.map((step) => step.with.pattern)).toEqual([
+      "${{ needs.verified-tree.outputs.failure-reports }}",
+      "ci-test-failures-ui",
+    ]);
+    for (const step of reports) {
+      expect(step.with["run-id"]).toBe("${{ needs.verified-tree.outputs.evidence-run-id }}");
+      expect(step["continue-on-error"]).toBeUndefined();
+      expect(step.with["github-token"]).toBe("${{ github.token }}");
+    }
   });
 
   it("pairs every download with a twin from the proving run under the exact reuse claim", () => {
@@ -949,5 +991,90 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     for (const result of ["skipped", "failure", "cancelled"]) {
       expect(run({ ...executed, SCRIPTS_RESULT: result }), result).toBe(1);
     }
+  });
+});
+
+const MEASUREMENT_ONLY_RUN = {
+  ...REUSING,
+  TREE_VERIFIED: "false",
+  PROVEN_GATES: "",
+  MEASUREMENTS_ONLY: "true",
+  MEASUREMENTS_RESULT: "success",
+};
+
+describe("measurement record admission", () => {
+  it("requires the readers, scope, branch, resolver and scan on both events", () => {
+    const results = MEASUREMENT_ONLY_RUN;
+    for (const CI_EVENT_NAME of ["push", "pull_request"]) {
+      const lane = { ...results, CI_EVENT_NAME };
+      expect(runAggregator(lane)).toBe(0);
+      for (const key of [
+        "MEASUREMENTS_RESULT",
+        "CHANGE_SCOPE_RESULT",
+        "VERIFIED_TREE_RESULT",
+        "SECRET_SCAN_RESULT",
+        "PROTECTED_BRANCH_RESULT",
+        "UI_RESULT",
+      ])
+        expect(runAggregator({ ...lane, [key]: "failure" })).not.toBe(0);
+      expect(runAggregator({ ...lane, MEASUREMENTS_ONLY: "false" })).not.toBe(0);
+    }
+  });
+  it("never lets two reasons to skip turn one run green", () => {
+    const planStep = jobs["change-scope"].steps.find((step) => step.id === "plan");
+    expect(planStep.if).toContain("steps.select.outputs.measurements-only != 'true'");
+    const lane = { ...MEASUREMENT_ONLY_RUN, CI_EVENT_NAME: "pull_request" };
+    expect(
+      runAggregator({ ...lane, PLAN_CHECKS_RESULT: "skipped", SCRIPTS_RESULT: "skipped" }),
+    ).toBe(0);
+    expect(runAggregator({ ...lane, CI_PLAN: "Documents only" })).not.toBe(0);
+    for (const key of ["PLAN_CHECKS_RESULT", "SCRIPTS_RESULT"])
+      for (const state of ["success", "failure", "cancelled"])
+        expect(runAggregator({ ...lane, [key]: state }), `${key} ${state}`).not.toBe(0);
+  });
+  it("routes the product jobs through the selector and verifies records on both events", () => {
+    for (const [id, job] of Object.entries(jobs)) {
+      if (
+        [
+          "protected-branch-gate",
+          "change-scope",
+          "verified-tree",
+          "secret-scan",
+          "ci",
+          "measurement-records",
+          // Gated on a base plan, which is never selected for measurement records.
+          "plan-checks",
+          "hotfix-lane",
+          "sbom-provenance",
+        ].includes(id)
+      )
+        continue;
+      expect(job.if, id).toContain("needs.verified-tree.outputs.measurements-only != 'true'");
+    }
+    const lane = jobs["measurement-records"];
+    expect(lane.if).toContain("needs.change-scope.outputs.measurements-only == 'true'");
+    expect(
+      lane.steps.filter((step) => step.run?.startsWith("npm run check:")).map((step) => step.if),
+    ).toEqual(Array(3).fill("github.event_name == 'push'"));
+    expect(
+      lane.steps.find((step) => step.run === "node scripts/check-release-pr-evidence.mjs").if,
+    ).toBe("github.event_name == 'pull_request'");
+    expect(
+      lane.steps.find((step) => step.name === "Check committed measurement readers").run,
+    ).toMatch(/^node node_modules\/vitest\/vitest[.]mjs run /u);
+    const commands = lane.steps.map((step) => step.run).join("\n");
+    for (const check of [
+      "check:tool-catalog-performance",
+      "check:perf-evidence:coding-runtime",
+      "check-release-pr-evidence.mjs",
+      ...[
+        "scripts/__tests__/coding-issue-journey-functional-evidence.test.mjs",
+        "scripts/__tests__/coding-runtime-performance-reference.test.mjs",
+        "scripts/__tests__/instrument-msa.test.mjs",
+        "scripts/__tests__/tool-catalog-conformance.test.mjs",
+        "scripts/__tests__/tool-catalog-portable-evidence.test.mjs",
+      ],
+    ])
+      expect(commands).toContain(check);
   });
 });

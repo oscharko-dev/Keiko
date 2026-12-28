@@ -70,6 +70,20 @@ export function recordedSourceDenial(
   return cause;
 }
 
+/**
+ * Whether the deny list refuses one of the selected files itself, a credential file for example, in a
+ * folder that is allowed. A refusal is recorded like that of a location; neither names the file.
+ */
+export function recordedSelectedFileDenial(
+  root: string,
+  files: readonly string[],
+  correlationId: string | undefined,
+): boolean {
+  const denied = files.some((file) => isDenied(join(root, file)));
+  if (denied) recordDenial("deny-list", correlationId);
+  return denied;
+}
+
 // Undefined when the stored form of a source cannot be read, so none can be judged.
 function judgeableSources(
   store: KnowledgeStore,

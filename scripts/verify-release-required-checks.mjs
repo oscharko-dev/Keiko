@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { PLAN_CHECKS_JOB_NAME, ranBasePlan } from "./lib/base-plan.mjs";
 import { pullRequestJobNames } from "./lib/workflow-trigger-scenarios.mjs";
 
 const githubApiVersion = "2022-11-28";
@@ -228,6 +229,9 @@ export function mergedPullHead(pull, sha) {
  * unevaluated name expression, which normalizeSkippedJobName reads as the required check. It judged
  * nothing, so it must not outvote the result the merge relied on. A check skipped before the merge
  * stays: there the job was skipped for a reason, for example because a job it needs had failed.
+ * A run with a base plan measured only part of what its jobs are named for, so none of its jobs
+ * counts (scripts/lib/base-plan.mjs).
+ *
  * @param {unknown} checkRuns the head's check runs
  * @param {unknown} workflowRuns the head's workflow runs (`actions/runs?head_sha=…&event=pull_request`)
  * @param {string} headSha the merged pull request's head
@@ -241,12 +245,18 @@ export function pullRequestEventCheckRuns(checkRuns, workflowRuns, headSha, merg
       .filter((id) => Number.isSafeInteger(id) && id > 0),
   );
   if (suites.size === 0) return [];
-  return (Array.isArray(checkRuns) ? checkRuns : []).filter(
+  const runs = Array.isArray(checkRuns) ? checkRuns : [];
+  for (const run of runs.filter(isBasePlanRun)) suites.delete(run.check_suite?.id);
+  return runs.filter(
     (run) =>
       run?.app?.slug === ACTIONS_APP_SLUG &&
       suites.has(run?.check_suite?.id) &&
       !skippedAfter(run, mergedAt),
   );
+}
+
+function isBasePlanRun(run) {
+  return run?.name === PLAN_CHECKS_JOB_NAME && ranBasePlan(run.conclusion);
 }
 
 function startedAt(run) {

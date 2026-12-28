@@ -12,6 +12,7 @@ import {
   codingWorkbenchHandoffReceipt,
   codingWorkbenchHandoffReviewAllowsClose,
   codingWorkbenchHandoffReviewBinding,
+  codingWorkbenchRequestDraftTask,
   decodeCodingWorkbenchHandoffSource,
   isCodingWorkbenchDraftWindowId,
   isCodingWorkbenchHandoffDraftId,
@@ -54,7 +55,7 @@ function compareAndSwapDraft(
   db: DatabaseSync,
   update: ChatDraftUpdate,
   read: () => ChatDraft,
-  write: (text: string, revision: number) => void,
+  write: (text: string, revision: number, current: ChatDraft) => ChatDraft,
 ): ChatDraft {
   assertDraftUpdate(update);
   return withImmediateTransaction(db, () => {
@@ -62,8 +63,7 @@ function compareAndSwapDraft(
     assertDraftRevision(current, update.expectedRevision);
     // Keep an empty row as a revision tombstone, so stale tabs cannot resurrect sent text.
     const revision = current.revision + 1;
-    write(update.text, revision);
-    return { text: update.text, revision };
+    return write(update.text, revision, current);
   });
 }
 
@@ -71,9 +71,159 @@ function compareAndSwapDraft(
 export function readChatDraft(db: DatabaseSync, chatId: string): ChatDraft {
   if (db.prepare("SELECT 1 FROM chats WHERE id = ?").get(chatId) === undefined)
     throw notFound("Chat");
-  return storedDraft(
-    db.prepare("SELECT text, revision FROM chat_drafts WHERE chat_id = ?").get(chatId),
-    "chat draft",
+  return reconcileChatDraft(db, chatId, "read");
+}
+
+interface DraftProjection {
+  readonly draft: ChatDraft;
+  readonly raw: string;
+  readonly retained: number;
+  readonly owner?: {
+    readonly id: string;
+    readonly turnId: unknown;
+    readonly state: string;
+    readonly writeId: unknown;
+  };
+}
+
+function projectChatDraft(db: DatabaseSync, chatId: string): DraftProjection {
+  const row = db
+    .prepare(
+      `SELECT text, revision, composer_write_id, retained_chars
+    FROM chat_drafts WHERE chat_id = ?`,
+    )
+    .get(chatId);
+  const draft = storedDraft(row, "chat draft");
+  if (row === undefined) return { draft, raw: draft.text, retained: 0 };
+  // Separate equality reads let SQLite use the two draft indexes independently of chat length.
+  const turn = db
+    .prepare(
+      `
+    SELECT id, client_turn_id, client_turn_state, composer_write_id, 0 AS retained FROM chat_messages
+    WHERE chat_id = ? AND role = 'user' AND composer_revision = ?
+      AND client_turn_state IN ('pending', 'completed', 'cancelled')
+    UNION ALL
+    SELECT id, client_turn_id, client_turn_state, composer_write_id, ? AS retained FROM chat_messages
+    WHERE chat_id = ? AND role = 'user' AND composer_write_id = ?
+      AND client_turn_state IN ('pending', 'completed', 'cancelled')
+  `,
+    )
+    .all(chatId, draft.revision, row.retained_chars ?? null, chatId, row.composer_write_id ?? null);
+  const matched = turn.find((item) => item.client_turn_state !== "pending") ?? turn[0];
+  if (
+    typeof matched?.retained !== "number" ||
+    typeof matched.id !== "string" ||
+    typeof matched.client_turn_state !== "string"
+  )
+    return { draft, raw: draft.text, retained: 0 };
+  return {
+    raw: draft.text,
+    retained: matched.retained,
+    draft: { ...draft, text: draft.text.slice(0, matched.retained), submissionSettled: true },
+    owner: {
+      id: matched.id,
+      turnId: matched.client_turn_id,
+      state: matched.client_turn_state,
+      writeId: matched.composer_write_id,
+    },
+  };
+}
+
+/** Retire accepted text or version text that is about to become visible again after failure. */
+export function reconcileChatDraft(
+  db: DatabaseSync,
+  chatId: string,
+  operation: "read" | "write" | { readonly recover: string | null },
+): ChatDraft {
+  const { draft, raw, owner } = projectChatDraft(db, chatId);
+  if (owner === undefined || operation === "read") return draft;
+  if (operation === "write") {
+    if (owner.state === "pending") return draft;
+    db.prepare(
+      `UPDATE chat_drafts SET text = ?, composer_write_id = NULL, retained_chars = NULL
+      WHERE chat_id = ? AND revision = ?`,
+    ).run(draft.text, chatId, draft.revision);
+    db.prepare(`UPDATE chat_messages SET composer_revision = NULL WHERE id = ?`).run(owner.id);
+    return draft;
+  }
+  if (
+    owner.state !== "pending" ||
+    raw === draft.text ||
+    (operation.recover !== null && operation.recover !== owner.turnId)
+  )
+    return draft;
+  // A tab may still be editing the projected prefix at this revision. Preserve the turn's own
+  // revision binding for a canonical retry, while making such an outside edit compare stale.
+  const revision = Math.min(draft.revision + 1, Number.MAX_SAFE_INTEGER);
+  db.prepare("UPDATE chat_drafts SET revision = ? WHERE chat_id = ? AND revision = ?").run(
+    revision,
+    chatId,
+    draft.revision,
+  );
+  db.prepare(
+    "UPDATE chat_messages SET composer_revision = ? WHERE id = ? AND composer_revision = ?",
+  ).run(revision, owner.id, draft.revision);
+  return { ...draft, revision };
+}
+
+/** An independent write can replace the visible draft, while an in-flight turn keeps its fallback. */
+export function preservePendingDraft(
+  db: DatabaseSync,
+  chatId: string,
+  revision: number,
+  writeId?: string,
+): void {
+  const { draft, raw, retained, owner } = projectChatDraft(db, chatId);
+  if (
+    draft.revision !== revision ||
+    owner?.state !== "pending" ||
+    (writeId !== undefined && writeId === owner.writeId)
+  )
+    return;
+  const fallback = raw.slice(retained === 0 ? 0 : retained + 2);
+  db.prepare(
+    `INSERT INTO chat_draft_fallbacks (chat_id, message_id, text) VALUES (?, ?, ?)
+    ON CONFLICT(chat_id, message_id) DO UPDATE SET text = excluded.text`,
+  ).run(chatId, owner.id, fallback);
+  db.prepare(
+    `UPDATE chat_drafts SET text = ?, composer_write_id = NULL, retained_chars = NULL
+    WHERE chat_id = ? AND revision = ?`,
+  ).run(draft.text, chatId, revision);
+  db.prepare(`UPDATE chat_messages SET composer_revision = NULL WHERE id = ?`).run(owner.id);
+}
+
+/** A newer unsent draft wins the slot. A displaced failed question is available once it is empty. */
+export function restoreDisplacedChatDraft(db: DatabaseSync, chatId: string): ChatDraft | undefined {
+  const fallback = db
+    .prepare(
+      `
+    SELECT fallback.message_id, fallback.text FROM chat_draft_fallbacks AS fallback
+      JOIN chat_messages AS turn ON turn.id = fallback.message_id
+    WHERE fallback.chat_id = ? AND turn.client_turn_state = 'failed'
+    ORDER BY turn.rowid DESC LIMIT 1
+  `,
+    )
+    .get(chatId);
+  if (typeof fallback?.message_id !== "string" || typeof fallback.text !== "string")
+    return undefined;
+  const restored = db
+    .prepare(
+      `UPDATE chat_drafts SET text = ?, revision = revision + 1,
+    composer_write_id = NULL, retained_chars = NULL WHERE chat_id = ? AND text = '' AND revision < ?
+    RETURNING text, revision`,
+    )
+    .get(fallback.text, chatId, Number.MAX_SAFE_INTEGER);
+  if (restored === undefined) return undefined;
+  db.prepare("DELETE FROM chat_draft_fallbacks WHERE chat_id = ? AND message_id = ?").run(
+    chatId,
+    fallback.message_id,
+  );
+  return storedDraft(restored, "chat draft");
+}
+
+function composerPrefixRetired(current: ChatDraft, prefix: string, retained: number): boolean {
+  return (
+    retained > 0 && current.text.trimEnd() !== prefix && !current.text.startsWith(`${prefix}\n\n`)
   );
 }
 
@@ -82,31 +232,81 @@ export function updateChatDraft(
   chatId: string,
   update: ChatDraftUpdate,
 ): ChatDraft {
+  const write = update.composerWrite;
+  if (
+    write !== undefined &&
+    (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(write.id) ||
+      !Number.isSafeInteger(write.retainedChars) ||
+      write.retainedChars < 0 ||
+      (write.retainedChars !== 0 &&
+        update.text.slice(write.retainedChars, write.retainedChars + 2) !== "\n\n"))
+  )
+    throw invalidRequest("Invalid composer draft write.");
   return compareAndSwapDraft(
     db,
     update,
     () => readChatDraft(db, chatId),
-    (text, revision) => {
+    (text, revision, current) => {
+      const writeId = write?.id;
+      const retained = write?.retainedChars;
+      const prefixLength = retained ?? 0;
+      const prefix = text.slice(0, prefixLength);
+      // The exact CAS revision may have been projected or retired since the held prefix was
+      // observed. A delayed combined write can still save its independently owned suffix.
+      const prefixRetired = composerPrefixRetired(current, prefix, prefixLength);
+      const nextText = prefixRetired ? text.slice(prefixLength + 2) : text;
+      preservePendingDraft(db, chatId, update.expectedRevision, writeId);
       db.prepare(
-        `INSERT INTO chat_drafts (chat_id, text, revision) VALUES (?, ?, ?)
-        ON CONFLICT(chat_id) DO UPDATE SET text = excluded.text, revision = excluded.revision`,
-      ).run(chatId, text, revision);
+        `INSERT INTO chat_drafts (chat_id, text, revision, composer_write_id, retained_chars)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id) DO UPDATE SET text = excluded.text, revision = excluded.revision,
+          composer_write_id = excluded.composer_write_id, retained_chars = excluded.retained_chars`,
+      ).run(chatId, nextText, revision, writeId ?? null, prefixRetired ? 0 : (retained ?? null));
+      const saved = reconcileChatDraft(db, chatId, "write");
+      return restoreDisplacedChatDraft(db, chatId) ?? saved;
     },
   );
 }
 
-function assertCodingWorkbenchWindowId(windowId: string): void {
-  if (!isCodingWorkbenchDraftWindowId(windowId) && !isCodingWorkbenchHandoffDraftId(windowId)) {
+function isStoredTaskRequest(db: DatabaseSync, draftId: string): boolean {
+  const task = codingWorkbenchRequestDraftTask(draftId);
+  return (
+    task !== undefined &&
+    db.prepare("SELECT 1 FROM coding_history_tasks WHERE chat_id = ?").get(task) !== undefined
+  );
+}
+
+function assertCodingWorkbenchDraftId(db: DatabaseSync, draftId: string): void {
+  if (
+    !isCodingWorkbenchDraftWindowId(draftId) &&
+    !isCodingWorkbenchHandoffDraftId(draftId) &&
+    !isStoredTaskRequest(db, draftId)
+  ) {
     throw notFound("Coding Workbench draft");
   }
 }
 
 /**
+ * Removes the request drafts whose saved task is gone. A task leaves with its repository, through a
+ * cascade this table takes no part in, so the owner of that deletion calls this in the same write.
+ */
+export function deleteOrphanedRequestDrafts(db: DatabaseSync): void {
+  const rows = db
+    .prepare(
+      "SELECT window_id FROM coding_workbench_drafts WHERE window_id GLOB 'coding-request-*'",
+    )
+    .all() as { readonly window_id: string }[];
+  const remove = db.prepare("DELETE FROM coding_workbench_drafts WHERE window_id = ?");
+  for (const { window_id: id } of rows) if (!isStoredTaskRequest(db, id)) remove.run(id);
+}
+
+/**
  * The unsent Coding Workbench composer text of one Workbench window, so a reload during a start
  * or before a follow-up restores it. Keyed by the window id the persisted workspace layout keeps.
+ * A request a turn summary offered has a draft of its own, keyed by its task and checkout.
  */
 export function readCodingWorkbenchDraft(db: DatabaseSync, windowId: string): ChatDraft {
-  assertCodingWorkbenchWindowId(windowId);
+  assertCodingWorkbenchDraftId(db, windowId);
   if (isCodingWorkbenchHandoffDraftId(windowId)) return readHandoffReview(db, windowId);
   return storedDraft(
     db
@@ -319,7 +519,7 @@ export function updateCodingWorkbenchDraft(
   windowId: string,
   update: CodingWorkbenchDraftUpdate,
 ): ChatDraft {
-  assertCodingWorkbenchWindowId(windowId);
+  assertCodingWorkbenchDraftId(db, windowId);
   if (update.closeHandoff === true) return closeHandoffReview(db, windowId, update);
   const review = isCodingWorkbenchHandoffDraftId(windowId);
   if (update.handoffClaim !== undefined && (!review || update.handoff !== undefined))
@@ -335,6 +535,7 @@ export function updateCodingWorkbenchDraft(
     () => readCodingWorkbenchDraft(db, windowId),
     (text, revision) => {
       writeWorkbenchDraft(db, windowId, text, revision);
+      return { text, revision };
     },
   );
 }

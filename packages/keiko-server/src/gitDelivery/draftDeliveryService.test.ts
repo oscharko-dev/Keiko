@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { commitFacadeFixture } from "./verifiedCommitFacadeTestSupport.js";
 import { publishDraftDeliveryRecord } from "../coding-runtime/productionDraftDeliveryRuntime.js";
+import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
 import { redactLogFields } from "@oscharko-dev/keiko-activity-log";
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { bindApprovalRequest } from "../coding-runtime/approvalRequest.js";
@@ -1074,6 +1075,41 @@ describe("draft delivery related issues (#3452)", () => {
     expect(fixture.events.find((event) => event.op === "git.draft-template")).toMatchObject({
       extra: { relatedIssueCount: 2 },
     });
+  });
+  it("names the run's Jira issues, and delivers without the line when the history read fails", async () => {
+    let fails = false;
+    const service = new DraftDeliveryController({
+      ...fixture.options,
+      resolveJiraIssueKeys: (): readonly string[] => {
+        if (fails) throw new Error("history unavailable");
+        return ["SHOP-12"];
+      },
+    });
+    const diagnosed = vi.spyOn(defaultServerDiagnosticSink, "record");
+    await execute(await service.proposePush(), service);
+    fails = true;
+    await execute(await service.proposePullRequest(relatedTitle), service);
+    expect(diagnosed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "git.draft-jira-issues",
+        correlationId: "draft-delivery-test",
+      }),
+    );
+    diagnosed.mockRestore();
+    expect(fixture.createBody).not.toContain("Jira:");
+    fails = false;
+    expect(
+      fixture.events.filter((event) => event.op === "git.draft-template").at(-1),
+    ).toMatchObject({ extra: { jiraIssueCount: 0 } });
+  });
+  it("puts the Jira line into the created pull request body", async () => {
+    const service = new DraftDeliveryController({
+      ...fixture.options,
+      resolveJiraIssueKeys: (): readonly string[] => ["SHOP-12"],
+    });
+    await execute(await service.proposePush(), service);
+    await execute(await service.proposePullRequest(relatedTitle), service);
+    expect(fixture.createBody).toContain("Jira: SHOP-12\n\n");
   });
   // CodeRabbit review on PR #3452: a rejecting resolver escaped composeTemplate and moved the
   // delivery to recovery-required, against the port's best-effort contract.

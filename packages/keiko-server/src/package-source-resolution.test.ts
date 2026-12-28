@@ -995,6 +995,19 @@ describe("the Python check's source (#4931)", () => {
     );
   });
 
+  // FU-1219-61.11: pip follows uv's index here, and its login was lost on the way.
+  it("carries the login of a uv index named like a model provider", () => {
+    const named = {
+      UV_INDEX: "aws=https://nexus.example/simple/",
+      UV_INDEX_AWS_USERNAME: "reader",
+      UV_INDEX_AWS_PASSWORD: TOKEN,
+    };
+
+    expect(verifierPythonSource(named, undefined, { read: () => undefined })).toMatchObject({
+      extraIndexUrls: [`https://${["reader", TOKEN].join(":")}@nexus.example/simple/`],
+    });
+  });
+
   it("is pip's own default when nothing is configured", () => {
     expect(verifierPythonSource(env, undefined, { read: () => undefined })).toEqual({
       proxyEnv: {},

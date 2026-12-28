@@ -30,6 +30,28 @@ chromiumTest("icon help is drawn by Keiko for pointer and keyboard", async (t) =
   assert.ok(await control.evaluate((node) => node.matches(":focus")));
 });
 
+chromiumTest("the short connection status and Retry share the full translated alert", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const banner = page.locator('.c-banner--in-header:has([role="alert"])');
+  const help = page.getByRole("tooltip");
+  for (const language of ["en", "de"]) {
+    const url = new globalThis.URL("messages.html", import.meta.url);
+    url.searchParams.set("lang", language);
+    await page.goto(url.href);
+    const alert = await banner.getByRole("alert").innerText();
+    assert.match(alert, language === "en" ? /browser connection/u : /Browser-Verbindung/u);
+    for (const target of [banner.locator(".c-banner-short"), banner.getByRole("button")]) {
+      await target.hover();
+      assert.equal(await help.innerText(), alert);
+      assert.equal(await help.getAttribute("lang"), language);
+      await page.keyboard.press("Escape");
+      assert.ok(await help.isHidden());
+    }
+  }
+});
+
 chromiumTest("the editable run viewer adopts browser titles from shared specimens", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
