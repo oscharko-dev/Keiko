@@ -1124,12 +1124,9 @@ describe("GitClientWindow — repository list", () => {
     const getStatus = vi.fn(async () => makeStatusWithChanges());
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
     const row = await screen.findByRole("button", { name: /index\.ts.*, / });
-    const shown = [...row.querySelectorAll(":scope > span")].map((part) =>
-      [...part.childNodes]
-        .filter((node) => !(node instanceof HTMLElement && node.classList.contains("rv-sr-only")))
-        .map((node) => node.textContent ?? "")
-        .join(""),
-    );
+    // Every text inside the button counts as its label to a person and to axe, a screen-reader-only
+    // span included, so nothing but what the row shows may stand in it.
+    const shown = [...row.querySelectorAll(":scope > span")].map((part) => part.textContent);
     expect(shown).toEqual(["index.ts", "src/"]);
     expect(row.getAttribute("aria-label")).toMatch(/^index\.ts src\/, /u);
   });

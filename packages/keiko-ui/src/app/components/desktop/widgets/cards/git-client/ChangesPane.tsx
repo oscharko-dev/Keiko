@@ -535,10 +535,7 @@ function ChangeRow({
           onClick={onSelect}
           className={styles.cmpFileButton}
         >
-          <span className={styles.cmpFileName}>
-            <span className="rv-sr-only">{statusLabel} </span>
-            {name}
-          </span>
+          <span className={styles.cmpFileName}>{name}</span>
           {dir !== "" ? <span className={styles.cmpFileFolder}>{dir}</span> : null}
         </button>
         <span aria-hidden="true" className={styles.cmpStatus} data-status={statusLetter}>
