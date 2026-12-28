@@ -121,7 +121,10 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(source.split(WINDOWS_CANDIDATE)).toHaveLength(2);
     expect(source).toMatch(
       new RegExp(
-        `\\n  if \\(windowsQualificationInput !== undefined\\) \\{\\n    it\\("${WINDOWS_CANDIDATE}",`,
+        // Under the unskipped outer describe, before it closes.
+        `\\ndescribe\\("production OpenCode backend functional pipeline", \\(\\) => \\{\\n` +
+          `(?:(?!\\n\\}\\);)[\\s\\S])*?` +
+          `\\n  if \\(windowsQualificationInput !== undefined\\) \\{\\n    it\\("${WINDOWS_CANDIDATE}",`,
         "u",
       ),
     );
