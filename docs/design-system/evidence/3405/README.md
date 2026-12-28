@@ -1549,3 +1549,9 @@ ran on macOS arm64 with Node 26.13.1 on signed source
 `004f4ae028285ead3b515db9d8a7e96a82379cc6`. All nine Chromium cases passed in 1.9 minutes,
 including the BFF outage. The three evidence records and captures 10, 11 and 13 changed.
 The updater evidence freshness check passed.
+
+The Windows Workbench, draft keeping and draft hardening work (#4931, #5012) regenerated the
+original producer on 2026-12-28 on Linux x64 with Node 26.13.1, because it changes `api.ts` and the
+message catalogs. All nine Chromium cases passed, including the real-BFF outage case. The PNG bytes
+differ from the earlier set, which was captured on another platform. This remains updater fixture
+evidence, not Workbench acceptance.
