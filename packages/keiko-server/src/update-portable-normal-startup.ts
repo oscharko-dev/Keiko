@@ -11,6 +11,7 @@ import {
   type Stats,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { UpdateRuntimeState, UpdateSession } from "@oscharko-dev/keiko-contracts";
 import {
   activityLogEvent,
@@ -48,6 +49,7 @@ import {
   claimStateDirUpdateSessionLockForRecovery,
   createStateDirUpdateSessionLock,
   inspectStateDirUpdateSessionLockForRecovery,
+  prepareForegroundPortableRecoveryLaunch,
   releaseStateDirUpdateSessionLockForRecovery,
   type UpdateSessionRecoveryOwnership,
   type UpdateSessionRecoveryLockInspection,
@@ -243,6 +245,8 @@ export interface PortableNormalStartupRecoveryOptions {
   readonly runNative?:
     ((input: PortableNativeRecoveryInput) => Promise<PortableNativeRecoveryOutcome>) | undefined;
   readonly securityLogSink?: SecurityLogSink | undefined;
+  readonly foregroundHandoff?: boolean | undefined;
+  readonly continuedLaunch?: string | undefined;
 }
 
 interface RecoveryAuthority {
@@ -863,6 +867,17 @@ async function attestRecoveredStartup(
   if (!(await recoveredWindowsInstallAttested(refreshedAuthority, options.stateDir))) {
     return recoveryRequired(options, localState, "post-native-authority-invalid", priorAuthority);
   }
+  const readyOwnership =
+    options.foregroundHandoff === true
+      ? prepareForegroundPortableRecoveryLaunch(
+          options.stateDir,
+          ownership,
+          options.currentPid ?? currentProcessId(),
+        )
+      : ownership;
+  if (readyOwnership === undefined) {
+    return recoveryRequired(options, localState, "ownership-claim-failed", refreshedAuthority);
+  }
   recordRecoveryCompleted(options, refreshedAuthority, "native-recovered");
   localState.recordAuditEvent("portable-relaunch-result", {
     correlationId: refreshedAuthority.session.correlationId,
@@ -870,7 +885,7 @@ async function attestRecoveredStartup(
     portableActivationId: refreshedAuthority.plan.activationId,
     status: "succeeded",
   });
-  return recoveredStartupResult(refreshedAuthority, descriptor);
+  return recoveredStartupResult(refreshedAuthority, { ...descriptor, ...readyOwnership });
 }
 
 async function recoveredWindowsInstallAttested(
@@ -925,6 +940,49 @@ function recoveredDescriptor(
   };
 }
 
+function foregroundRecoveryOwnership(
+  options: PortableNormalStartupRecoveryOptions,
+  authority: RecoveryAuthority,
+): UpdateSessionRecoveryOwnership | undefined {
+  const lock = inspectStateDirUpdateSessionLockForRecovery(options.stateDir);
+  const isAlive = options.pidAlive ?? pidAlive;
+  if (
+    lock?.readyForForegroundLaunch !== true ||
+    lock.sessionId !== authority.session.sessionId ||
+    lock.targetVersion !== authority.session.targetVersion ||
+    !isAlive(lock.ownerPid) ||
+    (lock.childPid !== undefined && isAlive(lock.childPid))
+  )
+    return undefined;
+  return {
+    sessionId: lock.sessionId,
+    targetVersion: lock.targetVersion,
+    lockIdentity: lock.lockIdentity,
+  };
+}
+
+async function continueRecoveredStartup(
+  options: PortableNormalStartupRecoveryOptions,
+  localState: ReturnType<typeof createUpdateLocalStateManager>,
+  authority: RecoveryAuthority,
+): Promise<PortableNormalStartupRecoveryResult> {
+  const ownership = foregroundRecoveryOwnership(options, authority);
+  const expected = ownership === undefined ? undefined : recoveredDescriptor(authority, ownership);
+  const supplied = readPortableRecoveredLaunchDescriptor(options.continuedLaunch);
+  if (expected === undefined || !isDeepStrictEqual(expected, supplied)) {
+    return recoveryRequired(options, localState, "ownership-live-or-mismatch", authority);
+  }
+  if (!(await recoveredWindowsInstallAttested(authority, options.stateDir))) {
+    return recoveryRequired(options, localState, "post-native-authority-invalid", authority);
+  }
+  // Attestation reads the native generation asynchronously. The waiting launcher must still own
+  // the exact ready lock when this invocation returns the descriptor.
+  if (!isDeepStrictEqual(ownership, foregroundRecoveryOwnership(options, authority))) {
+    return recoveryRequired(options, localState, "ownership-live-or-mismatch", authority);
+  }
+  return recoveredStartupResult(authority, expected);
+}
+
 export async function reconcilePortableNormalStartup(
   options: PortableNormalStartupRecoveryOptions,
 ): Promise<PortableNormalStartupRecoveryResult> {
@@ -935,7 +993,14 @@ export async function reconcilePortableNormalStartup(
     activityLog: options.securityLogSink,
   });
   const authority = loadStartupAuthority(options, localState);
-  if (isRecoveryResult(authority)) return authority;
+  if (isRecoveryResult(authority)) {
+    return authority.status === "normal" && options.continuedLaunch !== undefined
+      ? recoveryRequired(options, localState, "authority-invalid")
+      : authority;
+  }
+  if (options.continuedLaunch !== undefined) {
+    return continueRecoveredStartup(options, localState, authority);
+  }
   const claimed = claimStartupOwnership(options, localState, authority);
   if (isRecoveryResult(claimed)) return claimed;
   return claimed.unaccepted
