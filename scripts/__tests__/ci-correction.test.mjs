@@ -343,3 +343,8 @@ it.each(["failure", "cancelled", "skipped", "success"])(
     else expect(selected.get(name)).toBe(run);
   },
 );
+
+// A script-test path can itself be the input of another test suite.
+it("keeps every unknown helper in the full plan even under a known directory",()=>{
+ expect(safe(["scripts/__tests__/support/unreviewed-helper.mjs"])).toEqual([]);
+});
