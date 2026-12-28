@@ -126,6 +126,67 @@ describe("GovernedMergeCard", () => {
     expect(screen.getByTestId("gm-empty")).toBeInTheDocument();
   });
 
+  it("keeps an explicit repository edit while the first remotes read is pending", () => {
+    const client = makeClient();
+    const { rerender } = render(<GovernedMergeCard projectId={PROJECT} client={client} />);
+    const repo = screen.getByLabelText("Repository (owner/repo)");
+    fireEvent.change(repo, { target: { value: "my/choice" } });
+    fireEvent.change(repo, { target: { value: "" } });
+    rerender(<GovernedMergeCard projectId={PROJECT} client={client} ownerAndRepo="other/choice" />);
+    expect(repo).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+  });
+
+  it("discards the previous project's form and confirmation when switching checkouts", async () => {
+    const client = makeClient({
+      mergePreview: vi.fn(async () => makePreview({ requiresApproval: true })),
+    });
+    const { rerender } = render(<GovernedMergeCard projectId={PROJECT} client={client} />);
+    fillTarget();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await screen.findByLabelText("I confirm this high-risk merge"));
+    expect(screen.getByTestId("gm-submit")).toBeEnabled();
+    rerender(<GovernedMergeCard projectId="another-project" client={client} />);
+    expect(screen.queryByTestId("gm-readiness")).toBeNull();
+    expect(screen.getByLabelText("Repository (owner/repo)")).toHaveValue("");
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+    expect(client.mergeApprove).not.toHaveBeenCalled();
+    expect(client.mergeExecute).not.toHaveBeenCalled();
+  });
+
+  it("accepts late checkout defaults once and preserves every edit through refresh", () => {
+    const client = makeClient();
+    const form = (ownerAndRepo?: string, headBranchName?: string) => (
+      <GovernedMergeCard
+        projectId={PROJECT}
+        client={client}
+        ownerAndRepo={ownerAndRepo}
+        headBranchName={headBranchName}
+      />
+    );
+    const { rerender } = render(form());
+    const preview = screen.getByRole("button", { name: "Preview" });
+    const repo = screen.getByLabelText("Repository (owner/repo)");
+    const branch = screen.getByLabelText("Head branch");
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "1578" } });
+    fireEvent.change(screen.getByLabelText("Base branch"), { target: { value: "dev" } });
+    expect(preview).toBeDisabled();
+    rerender(form("example/app", "topic"));
+    expect(repo).toHaveValue("example/app");
+    expect(branch).toHaveValue("topic");
+    expect(preview).toBeEnabled();
+    rerender(form("other/repo", "next"));
+    expect(repo).toHaveValue("example/app");
+    expect(branch).toHaveValue("topic");
+    fireEvent.change(repo, { target: { value: "" } });
+    fireEvent.change(branch, { target: { value: "mine" } });
+    rerender(form("later/repo", "third"));
+    expect(repo).toHaveValue("");
+    expect(branch).toHaveValue("mine");
+    expect(preview).toBeDisabled();
+    expect(client.mergePreview).not.toHaveBeenCalled();
+  });
+
   it("leaves the strategy selector empty/disabled until a preview is loaded", () => {
     render(<GovernedMergeCard projectId={PROJECT} client={makeClient()} />);
     const select = screen.getByTestId("gm-strategy") as HTMLSelectElement;
