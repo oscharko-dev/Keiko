@@ -2218,6 +2218,10 @@ jobs:
             exit 1
           fi
           echo "All $expected script coverage shard blobs are present."
+      # The changed tests run here as they do in the coverage jobs, so they get the same sandbox.
+      - name: Setup Linux sandbox isolation for the selected tests
+        if: needs.change-scope.outputs.ci-plan != 'Documents only' && needs.change-scope.outputs.ci-plan != 'Version cut'
+        uses: ./.github/actions/setup-sandbox-isolation
       - name: Validate the isolated documentation and process inputs
         if: needs.change-scope.outputs.ci-plan != 'Version cut'
         env:

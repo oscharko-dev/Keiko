@@ -150,6 +150,20 @@ describe("independent PR entry points", () => {
     expect(external[name].if).toContain("needs.input-plan.outputs.omitted");
     expect(external[name].if).toContain(`,${name},`);
   });
+  it("prepares the sandbox before every plan that executes changed tests", () => {
+    const { steps } = jobs["plan-checks"];
+    const setup = steps.findIndex(
+      (step) => step.uses === "./.github/actions/setup-sandbox-isolation",
+    );
+    const scoped = steps.findIndex((step) => step.run === "node scripts/run-ci-scope.mjs");
+    expect(setup).toBeGreaterThan(-1);
+    expect(setup).toBeLessThan(scoped);
+    // Only the two plans that run no selected product or script test may go without it.
+    expect(steps[setup].if).toBe(
+      "needs.change-scope.outputs.ci-plan != 'Documents only' && needs.change-scope.outputs.ci-plan != 'Version cut'",
+    );
+  });
+
   it("keeps the Windows installation but defers the other setup jobs for #5029", () => {
     const build = jobs["build-scan-sbom-smoke"];
     const smoke = build.steps.filter(({ run }) => run?.includes("npm run smoke:install"));

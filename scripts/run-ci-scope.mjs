@@ -9,6 +9,9 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import { changedEntries } from "./select-ci-tests.mjs";
 
 const TOOL = "node_modules/vitest/vitest.mjs";
+// The closeout gate drives the native search runtime, which npm does not install.
+const needsKnowledgeCloseout = (path) =>
+  path.startsWith("docs/qa/knowledge-m2-") && path.endsWith(".md");
 
 function scriptChecks(kind, base) {
   const commands = [];
@@ -44,7 +47,7 @@ function documentationChecks(paths) {
       ["node", [TOOL, "run", "scripts/__tests__/stage-publish-package.test.mjs"]],
     );
   }
-  if (docs.some((path) => path.startsWith("docs/qa/knowledge-m2-")))
+  if (docs.some(needsKnowledgeCloseout))
     commands.push(["npm", ["run", "check:knowledge-m2-closeout"]]);
   return commands;
 }
@@ -56,7 +59,8 @@ export function checksFor(paths, kind, base, deleted = new Set()) {
   const active = paths.filter((path) => !deleted.has(path));
   const files = active.filter((path) => /\.(?:mjs|ts|tsx)$/u.test(path));
   const sharded = kind === "Check scripts" || kind === "Workflow files";
-  if (kind !== "Documents only") checks.push(["npm", ["run", "provision:usearch"]]);
+  if (kind !== "Documents only" || active.some(needsKnowledgeCloseout))
+    checks.push(["npm", ["run", "provision:usearch"]]);
   checks.push(["npm", ["run", "build"]]);
   if (files.length)
     checks.push([

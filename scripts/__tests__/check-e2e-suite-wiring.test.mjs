@@ -294,6 +294,20 @@ jobs:
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(expression))).toBe(protection);
     });
 
+    it.each([
+      ["needs.verified-tree.outputs.ci-out, ',ui,'"],
+      ["needs.input-plan.outputs.omitted, ',ui,'"],
+    ])("admits only the negated omission guard over %s", (argumentList) => {
+      const protection = (condition) =>
+        suiteProtectionClass("test:e2e:guarded", guardedLane(condition));
+      expect(protection(`always() && !contains(${argumentList})`)).toBe("runs-per-pr");
+      expect(protection(`always() && contains(${argumentList})`)).toBe("unwired");
+      expect(protection(`always() && !contains(${argumentList}, 'extra')`)).toBe("unwired");
+      expect(protection(`always() && !contains(${argumentList.replace("',ui,'", "',UI,'")})`)).toBe(
+        "unwired",
+      );
+    });
+
     it("does not accept an unrelated output as if it were the guard", () => {
       const other = "always() && needs.verified-tree.outputs.something-else != 'true'";
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(other))).toBe("unwired");
