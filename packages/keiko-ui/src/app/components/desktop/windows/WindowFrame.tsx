@@ -20,7 +20,9 @@ import type {
   WorkspaceBinding,
   WorkspaceInstance,
 } from "@oscharko-dev/keiko-contracts";
+import type { ClientStageId } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import controlStyles from "../WorkspaceControls.module.css";
 import { Icons } from "../Icons";
@@ -150,7 +152,11 @@ function fitMaximizedTinyWindow(win: AppWindow, workspaceZoom: number): number {
 
 interface TooSmallRecovery {
   readonly body: string;
-  readonly action?: { readonly label: string; readonly run: (clip: HTMLElement | null) => void };
+  readonly action?: {
+    readonly label: string;
+    readonly stage: ClientStageId;
+    readonly run: (clip: HTMLElement | null) => void;
+  };
 }
 
 function smallWindowRecovery({ win, t, layoutLocked, api }: TooSmallProps): TooSmallRecovery {
@@ -159,6 +165,7 @@ function smallWindowRecovery({ win, t, layoutLocked, api }: TooSmallProps): TooS
       body: t("window.tooSmall.body"),
       action: {
         label: t("window.tooSmall.fit"),
+        stage: "window recovery fit",
         run: (clip) => api.update(win.id, { zoom: fitTinyContent(win, clip) }),
       },
     };
@@ -166,13 +173,21 @@ function smallWindowRecovery({ win, t, layoutLocked, api }: TooSmallProps): TooS
   if (layoutLocked) {
     return {
       body: t("window.tooSmall.unlock"),
-      action: { label: t("header.unlockLayout"), run: api.toggleLayoutLock },
+      action: {
+        label: t("header.unlockLayout"),
+        stage: "window recovery unlock",
+        run: api.toggleLayoutLock,
+      },
     };
   }
   if (!win.max) {
     return {
       body: t("window.tooSmall.fullscreen"),
-      action: { label: t("window.tip.fullscreen"), run: () => api.maximize(win.id) },
+      action: {
+        label: t("window.tip.fullscreen"),
+        stage: "window recovery full screen",
+        run: () => api.maximize(win.id),
+      },
     };
   }
   const workspaceZoom = api.currentView().zoom;
@@ -181,11 +196,20 @@ function smallWindowRecovery({ win, t, layoutLocked, api }: TooSmallProps): TooS
       body: t("window.tooSmall.workspaceZoom"),
       action: {
         label: t("window.tooSmall.zoomWorkspace"),
+        stage: "window recovery workspace zoom",
         run: () => api.zoomTo(fitMaximizedTinyWindow(win, api.currentView().zoom)),
       },
     };
   }
   return { body: t("window.tooSmall.browserZoom") };
+}
+
+// A person's recovery click is routine evidence of its own closed stage, never a failure report.
+function reportWindowRecovery(stage: ClientStageId): void {
+  reportClientDiagnostic("[keiko] small window recovery", {
+    correlationId: newClientCorrelationId(),
+    stageReport: { stage, phase: "settled", ordinal: 1, durationMs: 0 },
+  });
 }
 
 function TooSmall(props: TooSmallProps): ReactNode {
@@ -195,7 +219,9 @@ function TooSmall(props: TooSmallProps): ReactNode {
   const recover = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     const clip = event.currentTarget.closest<HTMLElement>(".win-frame-clip");
     clip?.closest<HTMLElement>(".window")?.focus({ preventScroll: true });
-    action?.run(clip);
+    if (action === undefined) return;
+    reportWindowRecovery(action.stage);
+    action.run(clip);
   };
   return (
     <div className={`too-small ${controlStyles.cmpTooSmall}`}>

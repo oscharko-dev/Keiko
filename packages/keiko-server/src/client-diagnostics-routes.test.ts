@@ -3828,6 +3828,18 @@ describe("POST /api/diagnostics/client", () => {
     it.each([
       { stage: "window chunk", persisted: "window-chunk", durationMs: 42 },
       { stage: "diff viewport focus", persisted: "diff-viewport-focus", durationMs: 0 },
+      { stage: "window recovery fit", persisted: "window-recovery-fit", durationMs: 0 },
+      { stage: "window recovery unlock", persisted: "window-recovery-unlock", durationMs: 0 },
+      {
+        stage: "window recovery full screen",
+        persisted: "window-recovery-full-screen",
+        durationMs: 0,
+      },
+      {
+        stage: "window recovery workspace zoom",
+        persisted: "window-recovery-workspace-zoom",
+        durationMs: 0,
+      },
     ])(
       "logs settled $stage at info with its exact duration",
       async ({ stage, persisted, durationMs }) => {

@@ -2016,9 +2016,73 @@ describe("WindowFrame content zoom controls", () => {
     await user.click(screen.getByRole("button", { name: "Fit content" }));
 
     expect(update).toHaveBeenCalledWith("git-1", { zoom: 1.9 });
-    // A person's own recovery click is no failure and files no client report.
-    expect(report).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
+    // A person's own recovery click is routine stage evidence, never a failure report.
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({
+      stageReport: { stage: "window recovery fit", phase: "settled" },
+    });
+  });
+
+  it("fits a tiny window into the part of its frame that the viewport leaves", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(360);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(638);
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 721.6667, h: 640, zoom: 2 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fit content" }));
+
+    expect(update).toHaveBeenCalledWith("git-1", { zoom: 1 });
+  });
+
+  it.each([
+    { layoutLocked: true, max: false, button: "Unlock layout", stage: "window recovery unlock" },
+    {
+      layoutLocked: false,
+      max: false,
+      button: "Full screen",
+      stage: "window recovery full screen",
+    },
+    {
+      layoutLocked: false,
+      max: true,
+      button: "Zoom workspace out",
+      stage: "window recovery workspace zoom",
+    },
+  ])("records the $stage recovery as a routine stage", async ({ button, stage, ...state }) => {
+    const user = userEvent.setup();
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    render(
+      <WindowFrame
+        win={appWindow({
+          id: "git-1",
+          type: "governedGit",
+          w: 174,
+          h: 260,
+          zoom: 0.5,
+          max: state.max,
+        })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api()}
+        layoutLocked={state.layoutLocked}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: button }));
+
+    expect(report.mock.calls.map(([, meta]) => meta?.stageReport?.stage)).toEqual([stage]);
   });
 
   it("offers a full-screen recovery at the existing minimum zoom when the layout allows it", async () => {
