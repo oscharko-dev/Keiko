@@ -72,8 +72,7 @@ function workflowInput(path) {
 }
 
 function productKind(active) {
-  if (active.some((path) => path === "docs/release/coding-runtime-npm-packages.json"))
-    return "Coding runtime";
+  if (active.includes("docs/release/coding-runtime-npm-packages.json")) return "Coding runtime";
   if (active.some((path) => ["package-lock.json", "package.json"].includes(path)))
     return "Dependency";
   if (active.every((path) => path.startsWith("packages/keiko-ui/src/"))) return "User interface";
@@ -501,7 +500,10 @@ export function planFor(kind, key, leg = "") {
 export function renderDecisions() {
   const rows = [labels];
   for (const [kind, cells] of Object.entries(decisions)) rows.push([kind, ...cells]);
-  const widths = labels.map((_, column) => Math.max(3, ...rows.map((row) => row[column].length)));
+  const widths = [];
+  for (const column of labels.keys()) {
+    widths.push(Math.max(3, ...rows.map((row) => row[column].length)));
+  }
   const lines = rows.map((row) => row.map((cell, index) => cell.padEnd(widths[index])));
   lines.splice(
     1,

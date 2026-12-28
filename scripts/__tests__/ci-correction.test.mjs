@@ -251,28 +251,18 @@ describe("correction workflow", () => {
     const producer = async () =>
       new Map([...records, ["ui", { name: "ui", conclusion: "success" }]]);
     const merged = { base: "dev", number: 5028, headSha: "b".repeat(40) };
-    await restoreCorrections(
-      pull.repo,
-      merged,
-      records,
-      current,
-      "token",
-      "a".repeat(40),
+    await restoreCorrections(pull.repo, merged, records, current, "token", {
+      parent: "a".repeat(40),
       read,
-      producer,
-    );
+      list: producer,
+    });
     expect(current.get("ui")).toBe("success");
     current.set("ui", "skipped");
-    await restoreCorrections(
-      pull.repo,
-      merged,
-      records,
-      current,
-      "token",
-      "c".repeat(40),
+    await restoreCorrections(pull.repo, merged, records, current, "token", {
+      parent: "c".repeat(40),
       read,
-      producer,
-    );
+      list: producer,
+    });
     expect(current.get("ui")).toBe("skipped");
   });
 });
@@ -393,16 +383,11 @@ describe("omitted Windows legs on dev", () => {
           [optional.name, { conclusion: "success" }],
           [full.name, { conclusion: result }],
         ]);
-      await restoreCorrections(
-        pull.repo,
-        merged,
-        new Map([resolver(claim)]),
-        states,
-        "test",
-        base,
-        async () => run,
+      await restoreCorrections(pull.repo, merged, new Map([resolver(claim)]), states, "test", {
+        parent: base,
+        read: async () => run,
         list,
-      );
+      });
       const proof = proofOf(states);
       expect(proof.unproven).toContain(full.name);
       expect(proof.unproven).toContain(mac.name);
@@ -411,14 +396,9 @@ describe("omitted Windows legs on dev", () => {
   );
   it("runs every claimed leg again on a different parent", async () => {
     const states = new Map([[mac.name, "rests-on-mac-proof"]]);
-    await restoreCorrections(
-      pull.repo,
-      merged,
-      new Map([resolver(claim)]),
-      states,
-      "test",
-      "d".repeat(40),
-    );
+    await restoreCorrections(pull.repo, merged, new Map([resolver(claim)]), states, "test", {
+      parent: "d".repeat(40),
+    });
     expect(proofOf(states).unproven).toEqual(
       expect.arrayContaining(CROSS_PLATFORM.legs.map(({ name }) => name)),
     );

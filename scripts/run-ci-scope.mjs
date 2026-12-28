@@ -15,8 +15,10 @@ function scriptChecks(kind, base) {
   if (kind === "Workflow files")
     commands.push(["npm", ["run", "check:release-required-workflows"]]);
   if (kind === "Check scripts" || kind === "Workflow files") {
-    commands.push(["npm", ["run", "test:coverage:scripts:merge"]]);
-    commands.push(["npm", ["run", "check:coverage:new-code", "--", `--base=${base}`]]);
+    commands.push(
+      ["npm", ["run", "test:coverage:scripts:merge"]],
+      ["npm", ["run", "check:coverage:new-code", "--", `--base=${base}`]],
+    );
   }
   return commands;
 }
@@ -35,10 +37,12 @@ function documentationChecks(paths) {
   const docs = paths.filter((path) => path.endsWith(".md"));
   const commands = [];
   if (docs.length) {
-    commands.push(["node", ["node_modules/prettier/bin/prettier.cjs", "--check", ...docs]]);
-    commands.push(["npm", ["run", "check:adr-index"]]);
-    commands.push(["npm", ["run", "check:editor-doc-links"]]);
-    commands.push(["node", [TOOL, "run", "scripts/__tests__/stage-publish-package.test.mjs"]]);
+    commands.push(
+      ["node", ["node_modules/prettier/bin/prettier.cjs", "--check", ...docs]],
+      ["npm", ["run", "check:adr-index"]],
+      ["npm", ["run", "check:editor-doc-links"]],
+      ["node", [TOOL, "run", "scripts/__tests__/stage-publish-package.test.mjs"]],
+    );
   }
   if (docs.some((path) => path.startsWith("docs/qa/knowledge-m2-")))
     commands.push(["npm", ["run", "check:knowledge-m2-closeout"]]);
@@ -59,13 +63,13 @@ export function checksFor(paths, kind, base, deleted = new Set()) {
       "node",
       ["node_modules/eslint/bin/eslint.js", "--max-warnings=0", "--", ...files],
     ]);
-  checks.push(["npm", ["run", "check:sonar-rules", "--", "--scope=changed"]]);
-  checks.push(...scriptChecks(kind, base));
-  checks.push(["npm", ["run", "verify:generated"]]);
   checks.push(
+    ["npm", ["run", "check:sonar-rules", "--", "--scope=changed"]],
+    ...scriptChecks(kind, base),
+    ["npm", ["run", "verify:generated"]],
     ...documentationChecks(active).filter(([, args]) => !sharded || !args.includes(TOOL)),
+    ...testChecks(files.filter((path) => !sharded || !path.startsWith("scripts/"))),
   );
-  checks.push(...testChecks(files.filter((path) => !sharded || !path.startsWith("scripts/"))));
   return checks;
 }
 

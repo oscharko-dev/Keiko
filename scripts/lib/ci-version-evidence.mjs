@@ -63,12 +63,7 @@ async function originOf(root, repo, base, read) {
   if (pulls.length !== 1) return null;
   const [pr] = pulls;
   const pull = acceptMergedPullCandidate(pr, base);
-  if (
-    !pull ||
-    pull.base !== "dev" ||
-    pr.head.repo?.full_name !== repo ||
-    pr.base.repo?.full_name !== repo
-  )
+  if (pull?.base !== "dev" || pr.head.repo?.full_name !== repo || pr.base.repo?.full_name !== repo)
     return null;
   if (!(await exactTree(root, base, pull, read))) return null;
   return pull;

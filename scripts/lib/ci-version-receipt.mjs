@@ -76,11 +76,13 @@ export async function versionReceipt(
 ) {
   // A sibling workflow can start first. Missing information falls back to
   // its ordinary checks. A terminal refusal is final for this attempt.
-  for (let poll = 0; poll < 12; poll += 1) {
+  async function poll(remaining) {
     const proven = await readOnce(env, read);
     if (proven !== undefined)
       return { cut: proven, reason: proven ? "successful CI reproduction" : "no release proof" };
-    if (poll < 11) await wait(10_000);
+    if (remaining === 1) return { cut: false, reason: "no completed producer" };
+    await wait(10_000);
+    return poll(remaining - 1);
   }
-  return { cut: false, reason: "no completed producer" };
+  return poll(12);
 }
