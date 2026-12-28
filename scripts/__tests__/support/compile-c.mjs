@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 
 import { expect } from "vitest";
 
-export const C_COMPILER = process.platform === "darwin" ? "/usr/bin/clang" : "cc";
+const C_COMPILER = process.platform === "darwin" ? "/usr/bin/clang" : "cc";
 
 /** For the hook or test that compiles: Vitest reads 0 as "no time limit". */
 export const NO_WALL_CLOCK = 0;
