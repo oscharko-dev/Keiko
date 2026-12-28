@@ -203,7 +203,11 @@ describe("workspace GitHub merge connector", () => {
       if (operation.kind !== "rest") throw new Error("Unexpected graph request");
       const byPath: Record<string, GitHubHttpReadResult> = {
         "/repositories/21/pulls/23": response(pull(false)),
-        "/repositories/21": response({ allow_squash_merge: true }),
+        "/repositories/21": response({
+          allow_squash_merge: true,
+          allow_rebase_merge: false,
+          allow_merge_commit: false,
+        }),
         "/repositories/21/pulls/23/reviews": response([]),
         "/repositories/21/branches/work%2Fdev/protection": response({}, 404),
         "/repositories/21/branches/work%2Fdev": response({ name: "work/dev", protected: false }),
@@ -216,6 +220,28 @@ describe("workspace GitHub merge connector", () => {
     });
     expect(request).toHaveBeenCalledTimes(5);
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes partial repository strategy settings from an observed empty set", async () => {
+    const { adapter, request } = fixture();
+    let settings: Record<string, boolean> = { allow_squash_merge: false };
+    request.mockImplementation((_connection, operation) => {
+      if (operation.kind !== "rest") throw new Error("Unexpected graph request");
+      const byPath: Record<string, GitHubHttpReadResult> = {
+        "/repositories/21/pulls/23": response(pull(false)),
+        "/repositories/21": response(settings),
+        "/repositories/21/pulls/23/reviews": response([]),
+        "/repositories/21/branches/work%2Fdev/protection": response({}, 404),
+        "/repositories/21/branches/work%2Fdev": response({ name: "work/dev", protected: false }),
+      };
+      return Promise.resolve(byPath[operation.path] ?? response({}, 500));
+    });
+    const partial = await adapter.readMergeReadiness(READY);
+    settings = { allow_squash_merge: false, allow_rebase_merge: false, allow_merge_commit: false };
+    const complete = await adapter.readMergeReadiness(READY);
+    expect(complete.providerError).toBeUndefined();
+    expect(complete.providerCapableStrategies).toEqual([]);
+    expect(partial.providerError).toBe(true);
   });
 
   it("refuses to dispatch when the approved base changed after readiness", async () => {
@@ -234,7 +260,11 @@ describe("workspace GitHub merge connector", () => {
       if (operation.kind !== "rest") throw new Error("Unexpected graph request");
       const byPath: Record<string, GitHubHttpReadResult> = {
         "/repositories/21/pulls/23": response(changed ? currentPull : approvedPull),
-        "/repositories/21": response({ allow_squash_merge: true }),
+        "/repositories/21": response({
+          allow_squash_merge: true,
+          allow_rebase_merge: false,
+          allow_merge_commit: false,
+        }),
         "/repositories/21/pulls/23/reviews": response([]),
         "/repositories/21/branches/work%2Fdev/protection": response({}),
       };
@@ -719,7 +749,11 @@ describe("workspace GitHub merge review pagination", () => {
           return Promise.resolve(reviewPage(operation.query, pages));
         const byPath: Record<string, GitHubHttpReadResult> = {
           "/repositories/21/pulls/23": response(pull(false)),
-          "/repositories/21": response({ allow_squash_merge: true }),
+          "/repositories/21": response({
+            allow_squash_merge: true,
+            allow_rebase_merge: false,
+            allow_merge_commit: false,
+          }),
           "/repositories/21/branches/work%2Fdev/protection": response({}),
         };
         return Promise.resolve(byPath[operation.path] ?? response({}, 500));
@@ -807,7 +841,11 @@ describe("workspace GitHub merge check pagination", () => {
         }
         const byPath: Record<string, GitHubHttpReadResult> = {
           "/repositories/21/pulls/23": response(pull(false)),
-          "/repositories/21": response({ allow_squash_merge: true }),
+          "/repositories/21": response({
+            allow_squash_merge: true,
+            allow_rebase_merge: false,
+            allow_merge_commit: false,
+          }),
           "/repositories/21/pulls/23/reviews": response([]),
           "/repositories/21/branches/work%2Fdev/protection": response({
             required_status_checks: { checks: [{ context: "Required build", app_id: 8 }] },

@@ -453,7 +453,8 @@ function StrategySelector({
   const t = useOptionalWidgetTranslate();
   const hintId = useId();
   const eligible = offeredStrategies(preview);
-  const hint = useStrategyHint(preview, failed, eligible.length > 0);
+  const settledHint = useStrategyHint(preview, failed, eligible.length > 0);
+  const hint = busy ? undefined : settledHint;
   return (
     <section className={styles.cmpSection} aria-label={t("governedDelivery.ui.mergeStrategy")}>
       <h3 className={styles.cmpHeading}>
@@ -683,7 +684,7 @@ function GovernedMergeBody({
       >
         {async.busy
           ? tUi("governedDelivery.ui.mergeRunning")
-          : preview !== null && visibleOutcome === null
+          : preview !== null && visibleOutcome === null && visibleError === null
             ? tUi("governedDelivery.ui.mergePreviewReady")
             : ""}
       </p>

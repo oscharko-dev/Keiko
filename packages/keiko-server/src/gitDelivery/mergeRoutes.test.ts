@@ -316,7 +316,11 @@ function providerResponse(body: unknown, status = 200): GitHubHttpReadResult {
 
 function connectedMergeReads(merged: boolean): Record<string, GitHubHttpReadResult> {
   return {
-    "/repositories/21": providerResponse({ allow_squash_merge: true }),
+    "/repositories/21": providerResponse({
+      allow_squash_merge: true,
+      allow_rebase_merge: false,
+      allow_merge_commit: false,
+    }),
     "/repositories/21/pulls/42/reviews": providerResponse([]),
     "/repositories/21/branches/main/protection": providerResponse({}, 404),
     "/repositories/21/branches/main": providerResponse({ name: "main", protected: false }),

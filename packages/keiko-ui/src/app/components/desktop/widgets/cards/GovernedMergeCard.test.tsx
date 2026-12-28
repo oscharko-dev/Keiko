@@ -221,6 +221,35 @@ describe("GovernedMergeCard", () => {
     expect(screen.getByTestId("gm-submit")).toBeDisabled();
   });
 
+  it("does not ask for Preview while a Preview request is already in progress", () => {
+    const mergePreview = vi.fn<GovernedMergeClient["mergePreview"]>(
+      () => new Promise<GitDeliveryMergePreviewResponse>(() => undefined),
+    );
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+    fillTarget();
+    const preview = screen.getByRole("button", { name: "Preview" });
+    fireEvent.click(preview);
+
+    expect(preview).toBeDisabled();
+    expect(
+      screen.queryByText("Run Preview to check which merge strategies are allowed."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not announce a ready Preview after the merge request throws", async () => {
+    const mergeExecute = vi.fn<GovernedMergeClient["mergeExecute"]>(() =>
+      Promise.reject(new Error("network unavailable")),
+    );
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergeExecute })} />);
+    fillTarget();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("gm-submit"));
+
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByTestId("gm-live")).not.toHaveTextContent("Merge preview is ready.");
+  });
+
   it("discards old strategies when a new Preview fails", async () => {
     const mergePreview = vi
       .fn<GovernedMergeClient["mergePreview"]>()
