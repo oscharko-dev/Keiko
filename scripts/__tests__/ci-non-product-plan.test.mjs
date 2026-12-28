@@ -100,6 +100,25 @@ describe("real changed-path witnesses", () => {
   );
 });
 
+describe("knowledge closeout on a documents-only change", () => {
+  const base = "a".repeat(40);
+  const names = (paths) =>
+    checksFor(paths, "Documents only", base).map(([, args]) => args.join(" "));
+
+  it("provisions the search runtime before the closeout gate drives it", () => {
+    const checks = names(["docs/qa/knowledge-m2-wave.md"]);
+    const provision = checks.indexOf("run provision:usearch");
+    expect(provision).toBeGreaterThan(-1);
+    expect(provision).toBeLessThan(checks.indexOf("run check:knowledge-m2-closeout"));
+  });
+
+  it("does not download it for any other document", () => {
+    expect(names(["docs/planning/project-pod-north-star.md"])).not.toContain(
+      "run provision:usearch",
+    );
+  });
+});
+
 describe("top-level non-product admission", () => {
   const sameRepo = {
     GITHUB_EVENT_NAME: "pull_request",

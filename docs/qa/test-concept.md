@@ -108,16 +108,15 @@ Admission groups A and H. It includes the required verdict and scanning. Indepen
 
 For tests, execute the changed checks themselves, including the owning product test when it is the changed file. For checks and workflows, verify their contract and consumers. Editing the decision code, a setup action, toolchain or an input to product execution means full control. All new code, including scripts, needs at least 85% coverage and zero new Sonar findings. Measure the same inputs once per distinct platform. Windows and macOS have equal standing. Linux provides cross-checks and its own failures still count.
 
-### Deferred decisions owned by Codex 39
+### Deferred decision owned by Codex 39
 
-These entries remain visible in the decision table as the existing dependency, publication, check-script and script-coverage cells. Codex 39 owns their implementation on `codex/ci-release-lessons`. Until its rules are qualified, an unclassified input runs.
+This entry remains visible in the decision table as the existing publication cell. Codex 39 owns its implementation. Until its rule is qualified, an unclassified input runs.
 
-| Change or measurement                            | First job / later control                                                     | Owner    |
-| ------------------------------------------------ | ----------------------------------------------------------------------------- | -------- |
-| Measurement records and budgets only, #5030      | Evidence and budget validation on the PR / verify the integration tree        | Codex 39 |
-| Intel Mac blocks npm publication                 | Native npm qualification / nightly Intel Mac control                          | Codex 39 |
-| Measurement scripts with old performance records | Validate the producer and invalidate stale evidence / release freshness check | Codex 39 |
-| Script runs as a subprocess                      | Count executed child lines / changed-code coverage on the merged report       | Codex 39 |
+| Change or measurement            | First job / later control                            | Owner    |
+| -------------------------------- | ---------------------------------------------------- | -------- |
+| Intel Mac blocks npm publication | Native npm qualification / nightly Intel Mac control | Codex 39 |
+
+Three decisions formerly listed here are in force. A change to committed measurement records and budgets alone runs the `Measurement records` job instead of the product jobs, with the plan row above unchanged. A change to the approved OpenCode entry or the runtime package pins must pass the coding performance gate on its pull request. Script coverage counts the lines a child process executes (`scripts/lib/subprocess-coverage.mjs`).
 
 ## First detection and one backstop
 
@@ -153,7 +152,7 @@ Compare `2480bb598ae55dd0923eba1d3e4a5531aa443495` to `967be1bd48c6a330b1bde9195
 - `scripts/coding-runtime-performance-budget.json`
 - `scripts/tool-catalog-performance-budget.json`
 
-They change no executable product code. The PR head `29b1f923b4f0a203b7221b832d62a8690d7d3767` and the squash both resolve to tree `92da530a5426c3ff35201f849c6ccde720672662`. The current declaration reaches the conservative fallback on `docs/release/2952-coding-runtime-calibration.json`. Codex 39 owns the measurement-only admission. This replay freezes the fallback and distinguishes producer work from a repeated execution. It does not award a successful PR certificate to [the cancelled CI attempt](https://github.com/oscharko-dev/Keiko/actions/runs/52277602086).
+They change no executable product code. The PR head `29b1f923b4f0a203b7221b832d62a8690d7d3767` and the squash both resolve to tree `92da530a5426c3ff35201f849c6ccde720672662`. The declaration of that time reached the conservative fallback on `docs/release/2952-coding-runtime-calibration.json`. The selector now admits such a change to the `Measurement records` job. The trace below keeps the run as it happened and distinguishes producer work from a repeated execution. It does not award a successful PR certificate to [the cancelled CI attempt](https://github.com/oscharko-dev/Keiko/actions/runs/52277602086).
 
 Read the following as a job-level trace of the final head and [the dev integration](https://github.com/oscharko-dev/Keiko/actions/runs/52281408924). Each matrix index named in a cell carries its own mark. **Repeat** means a green measurement on the same input was repeated. **Receipt** means the reporting job starts and cites proof. **Fresh** means a different input, a failed or missing producer, or event-specific work. A hosted Mac deferral records no native success. A changed workflow or an unavailable receipt restores the applicable measurement. A green step inside a failed or cancelled job proves nothing.
 
