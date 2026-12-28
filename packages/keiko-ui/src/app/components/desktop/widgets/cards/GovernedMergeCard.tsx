@@ -202,7 +202,7 @@ function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
   const runExecute = useCallback(
     (input: GitDeliveryMergeInput, requiresApproval: boolean): void => {
       const token = begin();
-      setState((s) => ({ ...s, busy: true, error: null, outcome: null }));
+      setState((s) => ({ ...s, busy: true, error: null, outcome: null, preview: null }));
       // When the loaded preview requires final approval, mint the claim FIRST and attach it to the
       // identical input before calling execute — the mint route binds to that exact typed command, so
       // the claim it returns is redeemable only for this same target/strategy/delete-flag combination.
@@ -249,13 +249,11 @@ function withMergeOutcome(
   outcome: GitDeliveryMergeExecuteResponse,
 ): MergeAsyncState {
   const settled = { ...state, busy: false, outcome };
-  if (outcome.mergeConfirmation === undefined)
-    return outcome.merged === true ? { ...settled, preview: null } : settled;
+  if (outcome.mergeConfirmation === undefined) return settled;
   const pendingConfirmation = new Map(state.pendingConfirmation);
   pendingConfirmation.set(pullKeyOf(input), outcome.mergeConfirmation);
   return {
     ...settled,
-    preview: null,
     pendingConfirmation,
   };
 }

@@ -255,6 +255,7 @@ describe("GovernedMergeCard", () => {
 
     expect(await screen.findByRole("alert")).toBeVisible();
     expect(screen.getByTestId("gm-live")).not.toHaveTextContent("Merge preview is ready.");
+    expect(screen.queryByTestId("gm-readiness")).not.toBeInTheDocument();
   });
 
   it("discards old strategies when a new Preview fails", async () => {
@@ -566,6 +567,8 @@ describe("GovernedMergeCard", () => {
       ),
     ).toBeVisible();
     expect(screen.getByText("reason: policy-pack-blocked")).not.toBeVisible();
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+    expect(screen.queryByTestId("gm-readiness")).not.toBeInTheDocument();
     expect(screen.getByText(/blocker: base-protected/u)).not.toBeVisible();
   });
 

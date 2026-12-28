@@ -187,7 +187,9 @@ The terminal activity log carries the body-free outcome for each governed merge.
 
 `GovernedMergeCard.tsx` is the Merge pane opened by the Git window's **Merge…** action. It owns
 strategy selection, readiness and blockers, final high-risk approval, and recovery. The Git window
-supplies the selected repository context. #4876 retires the standalone `governedMerge` window type.
+supplies the selected repository context. Submitting a merge retires the preview and passes the
+captured target and approval requirements to the route. A further attempt requires a fresh Preview.
+#4876 retires the standalone `governedMerge` window type.
 
 ### D8 — AC5 test strategy: fake-adapter unit/integration tests gate CI; Playwright e2e covers preview and blocked states
 
