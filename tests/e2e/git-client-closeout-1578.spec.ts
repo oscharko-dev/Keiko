@@ -871,7 +871,9 @@ async function verifyPrAndMerge(
   await expect(prPanel.getByTestId("gpr-facts")).toContainText("main");
   await prPanel.getByLabel("Into", { exact: true }).fill("dev");
   // Exact: the panel's description section has its own "Preview description" button (#3394).
-  await prPanel.getByRole("button", { name: "Preview", exact: true }).click();
+  const previewPullRequest = prPanel.getByRole("button", { name: "Preview", exact: true });
+  await expect(previewPullRequest).toBeEnabled();
+  await previewPullRequest.click();
   await expect
     .poll(() => ledger.prPreviews.length, { message: "PR preview route called" })
     .toBeGreaterThan(0);
@@ -893,7 +895,11 @@ async function verifyPrAndMerge(
   await mergePanel.getByLabel("Pull Request number").fill("1578");
   // The merge target needs a base branch too, and none is inferred here (see the PR step above).
   await mergePanel.getByLabel("Base branch", { exact: true }).fill("dev");
-  await mergePanel.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(mergePanel.getByLabel("Pull Request number")).toHaveValue("1578");
+  await expect(mergePanel.getByLabel("Base branch", { exact: true })).toHaveValue("dev");
+  const previewMerge = mergePanel.getByRole("button", { name: "Preview", exact: true });
+  await expect(previewMerge).toBeEnabled();
+  await previewMerge.click();
   await expect
     .poll(() => ledger.mergePreviews.length, { message: "merge preview route called" })
     .toBeGreaterThan(0);
