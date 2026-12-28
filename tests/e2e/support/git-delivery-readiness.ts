@@ -13,7 +13,7 @@ export async function assertPendingMergeChecks(panel: Locator): Promise<void> {
   const readiness = panel.getByTestId("gm-readiness");
   await expect(
     readiness.getByText(
-      "Required checks have not passed. Check their status on GitHub, then run Preview again.",
+      "Keiko could not tell whether this pull request is ready to merge. Check it on GitHub, then run Preview again.",
       { exact: true },
     ),
   ).toBeVisible();
