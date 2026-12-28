@@ -27,8 +27,8 @@
 // Because a workflow file lives inside the tree, editing CI itself changes the tree and forces a
 // full run by construction. There is no path by which reuse can outlive the evidence it cites.
 //
-// A pull-request run never reuses evidence: it is the run that produces it. A title or description
-// edit starts no such run (ADR-0178 D6).
+// Correction inputs are resolved separately (D11). A correction cannot set
+// tree-verified. A title edit still starts no run (D6).
 
 import { inheritMeasurements, recordsOf } from "./lib/ci-correction.mjs";
 import { appendFile } from "node:fs/promises";

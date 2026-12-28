@@ -62,7 +62,20 @@ async function candidate(run, pull, changes) {
   if (!paths.length) return null;
   const jobs = await newestJobs(pull.repo, run.id, pull.token);
   if (!recordsOf(jobs).includes("CI base " + pull.base)) return null;
-  return { run, paths, results: conclusionsOf(jobs) };
+  const results = conclusionsOf(jobs);
+  const target = "Portable secure-read smoke (windows-x64)";
+  if (
+    process.env.KEIKO_WINDOWS === "true" &&
+    !jobs
+      .get(target)
+      ?.steps?.some(
+        (step) =>
+          step.name === "Verify productive native sources on Windows" &&
+          step.conclusion === "success",
+      )
+  )
+    results.delete(target);
+  return { run, paths, results };
 }
 
 async function priorHeads(pull, read, changes) {
@@ -103,7 +116,13 @@ export async function bindReports(sources, read) {
   for (const entry of shards) {
     if (
       sources.get(entry.name) !== run ||
-      !acceptCoverageArtifacts(payload, ["ci-test-plan-full", report(entry)]).reusable
+      !acceptCoverageArtifacts(payload, [
+        "ci-test-plan-full",
+        report(entry),
+        report(entry)
+          .replace("coverage-blob-packages-", "ci-test-failures-packages-")
+          .replace("coverage-report-ui", "ci-test-failures-ui"),
+      ]).reusable
     )
       sources.delete(entry.name);
   }
@@ -138,7 +157,11 @@ export function outputs(sources) {
     "coverage-pr-ui": String(ui),
     "evidence-run-id": producer?.id ?? "",
     sources: receipt(entries, sources),
-    "coverage-complement": all ? "[]" : "",
+    "failure-reports": all
+      ? "ci-test-failures-packages-[123456]"
+      : packages.length
+        ? "ci-test-failures-packages-[" + packages.join("") + "]"
+        : "",
   };
 }
 

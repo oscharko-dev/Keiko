@@ -2,6 +2,25 @@
 // exercise the whole server. Script tests also inventory the working tree. Neither can
 // generally borrow a verdict for another test. Every gate over the PR range stays live.
 const inputs = new Map([
+  [
+    "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts",
+    "server-test",
+  ],
+  ["scripts/__tests__/compile-c.test.mjs", "script-test"],
+  ["scripts/__tests__/coordinator-child-cleanup.test.mjs", "script-test"],
+  ["scripts/__tests__/coordinator-owned-wait.test.mjs", "script-test"],
+  ["scripts/__tests__/macos-native-boundary-workflow.test.mjs", "script-test"],
+  ["scripts/__tests__/macos-runtime-monitor-event-stream.test.mjs", "script-test"],
+  ["scripts/__tests__/macos-supervisor-cleanup.test.mjs", "script-test"],
+  ["scripts/__tests__/macos-supervisor-owned-wait.test.mjs", "script-test"],
+  ["scripts/__tests__/macos-system-extension-manager.test.mjs", "script-test"],
+  ["scripts/__tests__/windows-resume-deadline.test.mjs", "script-test"],
+  ["tests/e2e/coding-workbench-work-in-busy.spec.ts", "browser"],
+  [
+    "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional.test.ts",
+    "server-test",
+  ],
+  ["scripts/__tests__/opencode-runtime-approval.test.mjs", "script-test"],
   ["scripts/__tests__/support/compile-c.mjs", "script-test"],
   ["scripts/__tests__/support/macos-owned-wait-fixture.mjs", "script-test"],
   ["scripts/lib/customer-shape-evidence.mjs", "windows-qualification"],
@@ -9,10 +28,6 @@ const inputs = new Map([
 ]);
 
 function input(path) {
-  if (/^tests\/e2e\/[a-z][a-z0-9-]*\.spec\.ts$/u.test(path)) return "browser";
-  if (/^scripts\/__tests__\/[a-z][a-z0-9-]*\.test\.mjs$/u.test(path)) return "script-test";
-  if (/^packages\/keiko-server\/src\/(?:[a-zA-Z0-9-]+\/)*[a-zA-Z0-9.-]+\.test\.ts$/u.test(path))
-    return "server-test";
   return inputs.get(path);
 }
 

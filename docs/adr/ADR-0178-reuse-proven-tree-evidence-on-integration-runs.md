@@ -156,7 +156,7 @@ as executed and `dev` may reuse those uploads. Conditions: `docs/qa/local-ci.md`
 
 `scripts/resolve-verified-tree-evidence.mjs` answers `true` only when every one of these holds:
 
-1. the event is `push` or `merge_group` — a pull request never reuses anything;
+1. the event is `push` or `merge_group` — D11 governs corrections on a pull request;
 2. a merged pull request exists whose `merge_commit_sha` is exactly this commit, which excludes a
    pull request that merely contains it;
 3. that pull request's head tree sha equals this commit's tree sha;
@@ -403,7 +403,9 @@ checks the original conclusions again. A receipt alone supplies no success.
 Only a full test plan with available, unique, unexpired files supplies coverage.
 Omitted reports are measured on this head. Coverage and SonarCloud still merges all
 shards and evaluates the complete pull request. On dev the existing coverage resolver
-requires the actual files in the merged head's run and measures any missing parts.
+requires the actual files in the merged head's run and measures any missing parts. A shard's failure inventory travels with its blob.
+The scoped complement does not stand for a full-plan correction. See #5028
+for the test fixtures and the Windows candidate's indirect server test.
 Set the correction step condition to `false` to return to a fresh measurement of
 every selected pull-request job.
 

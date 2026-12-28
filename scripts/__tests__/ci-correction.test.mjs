@@ -168,9 +168,13 @@ describe("original measurements", () => {
   });
   it("reruns a missing shard and keeps available reports for a full-plan merge", async () => {
     const sources = selectCorrections(entries, [candidate]);
-    const artifacts = ["ci-test-plan-full", "coverage-report-ui", "coverage-blob-packages-2"].map(
-      (name) => ({ name, expired: false }),
-    );
+    const artifacts = [
+      "ci-test-plan-full",
+      "coverage-report-ui",
+      "coverage-blob-packages-2",
+      "ci-test-failures-packages-2",
+      "ci-test-failures-ui",
+    ].map((name) => ({ name, expired: false }));
     await bindReports(sources, async () => ({ total_count: artifacts.length, artifacts }));
     const result = outputs(sources);
     expect(result["package-blobs"]).toBe("coverage-blob-packages-[2]");
@@ -249,4 +253,69 @@ describe("correction workflow", () => {
     );
     expect(current.get("ui")).toBe("skipped");
   });
+});
+describe("coverage reports of corrections", () => {
+  it.each([1, 6])(
+    "retains six blobs and all failure inventories after restoring %i shards",
+    async (count) => {
+      const sources = selectCorrections(entries, [candidate]);
+      const names = ["ci-test-plan-full", "coverage-report-ui", "ci-test-failures-ui"];
+      for (let index = 1; index <= count; index += 1)
+        names.push("coverage-blob-packages-" + index, "ci-test-failures-packages-" + index);
+      const artifacts = names.map((name) => ({ name, expired: false }));
+      await bindReports(sources, async () => ({ total_count: artifacts.length, artifacts }));
+      const proof = outputs(sources);
+      expect(proof["coverage-complement"]).not.toBe("[]");
+      expect(proof["failure-reports"]).toBe(
+        "ci-test-failures-packages-[" +
+          Array.from({ length: count }, (_, i) => i + 1).join("") +
+          "]",
+      );
+      expect(proof["coverage-pr-ui"]).toBe("true");
+      const verify = jobs["coverage-sonar"].steps.find((step) => step.run?.includes("expected=6"));
+      expect(verify.run).toContain("expected=6");
+      const { execFileSync } = await import("node:child_process");
+      const { mkdtempSync, writeFileSync, rmSync, mkdirSync } = await import("node:fs");
+      const directory = mkdtempSync((await import("node:os")).tmpdir() + "/merge-");
+      try {
+        mkdirSync(directory + "/.vitest-reports");
+        for (let i = 1; i <= 6; i += 1)
+          writeFileSync(directory + "/.vitest-reports/blob-" + i + ".json", "{}");
+        const run = () =>
+          execFileSync("bash", ["-c", verify.run], {
+            cwd: directory,
+            env: { ...process.env, TEST_PACKAGE_COMPLEMENT: proof["coverage-complement"] },
+          });
+        expect(run().toString()).toContain("6");
+        rmSync(directory + "/.vitest-reports/blob-2.json");
+        expect(run).toThrow();
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+      expect(
+        jobs["coverage-sonar"].steps.some((step) =>
+          step.with?.pattern?.includes("failure-reports"),
+        ),
+      ).toBe(true);
+    },
+  );
+});
+it("reruns the Windows full leg for every test file named in that job", () => {
+  const files = jobs["cross-platform-smoke"].steps.flatMap(
+    (step) => step.run?.match(/(?:scripts|packages)\/[\w./-]+\.test\.(?:mjs|ts)/gu) ?? [],
+  );
+  expect(files.length).toBeGreaterThan(0);
+  for (const path of files) expect(affected("cross-platform-smoke", [path])).toBe(true);
+});
+it("reruns full Windows for server tests if the candidate invokes them indirectly", () => {
+  const file = windows.find((path) => path.includes("/testing/"));
+  const called = windows.filter((path) => path.startsWith("packages/"));
+  expect(readFileSync(file, "utf8")).toContain(called[0].split("/").at(-1));
+  expect(called.length).toBeGreaterThan(0);
+  for (const test of called) expect(affected("cross-platform-smoke", [test])).toBe(true);
+});
+it("invalidates both Windows and Linux when a previously unseen path is present", () => {
+  expect(
+    selectCorrections(entries, [{ ...candidate, paths: [...helper, "scripts/new.mjs"] }]).size,
+  ).toBe(0);
 });

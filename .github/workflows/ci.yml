@@ -268,6 +268,7 @@ jobs:
       # legs of a matrix that is not proven as a whole. Empty means: run.
       proven-gates: ${{ steps.resolve.outputs.proven-gates }}${{ steps.coverage.outputs.proven-suites }}${{ steps.correction.outputs.proven-gates }}
       secure-rows: ${{ steps.correction.outputs.secure-rows }}
+      failure-reports: ${{ steps.correction.outputs.failure-reports }}
       correction-summary: ${{ steps.correction.outputs.summary }}
       proven-legs: ${{ steps.resolve.outputs.proven-legs || steps.correction.outputs.proven-legs }}
       proven-package-shards: ${{ steps.coverage.outputs.proven-package-shards || steps.correction.outputs.proven-package-shards }}
@@ -278,7 +279,7 @@ jobs:
       coverage-reusable: ${{ steps.coverage.outputs.coverage-reusable }}
       coverage-pr-packages: ${{ steps.coverage.outputs.coverage-pr-packages }}
       coverage-pr-ui: ${{ steps.coverage.outputs.coverage-pr-ui || steps.correction.outputs.coverage-pr-ui }}
-      coverage-complement: ${{ steps.coverage.outputs.coverage-complement || steps.correction.outputs.coverage-complement }}
+      coverage-complement: ${{ steps.coverage.outputs.coverage-complement }}
       # docs/qa/hotfix-lane.md: `true` for an admitted hotfix pull request, and for the dev push of
       # its merge, whose tree that pull request proved. Neither runs the coverage or browser suites.
       hotfix-lane: ${{ (needs.change-scope.outputs.hotfix-lane == 'true' || steps.resolve.outputs.evidence-lane == 'hotfix') && 'true' || 'false' }}
@@ -1411,11 +1412,31 @@ jobs:
           pattern: ci-test-failures-*
           merge-multiple: true
           path: ${{ runner.temp }}/ci-test-failures
+      - name: Restore package failure inventories from the producing run
+        if: needs.verified-tree.outputs.failure-reports != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          pattern: ${{ needs.verified-tree.outputs.failure-reports }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/ci-test-failures
+      - name: Restore UI failure inventories from the producing run
+        if: needs.verified-tree.outputs.correction-summary != '' && needs.verified-tree.outputs.coverage-pr-ui == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.verified-tree.outputs.evidence-run-id }}
+          pattern: ci-test-failures-ui
+          merge-multiple: true
+          path: ${{ runner.temp }}/ci-test-failures
       - name: Compare full-run failures with skipped PR tests
         if: ${{ needs.change-scope.outputs.test-packages == '' && (github.event_name != 'pull_request' || github.base_ref != 'feat/keiko-editor') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.verified-tree.outputs.tree-verified == 'true' && needs.verified-tree.outputs.coverage-reusable == 'true') && needs.verified-tree.outputs.coverage-partial != 'true' }}
         env:
           KEIKO_CI_REPORT_PACKAGES: ${{ needs.verified-tree.outputs.coverage-complement != '[]' }}
-          KEIKO_CI_REPORT_UI: ${{ needs.verified-tree.outputs.coverage-pr-ui != 'true' }}
+          KEIKO_CI_REPORT_UI: ${{ needs.verified-tree.outputs.coverage-pr-ui != 'true' || needs.verified-tree.outputs.correction-summary != '' }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/report-ci-test-escapes.mjs "$RUNNER_TEMP/ci-test-failures"
       - name: Record a complete green full-test control
