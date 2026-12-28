@@ -19,6 +19,7 @@ The Git study lacks shared stage, branch, remote review and merge recovery rules
 - [GitDeliveryActionSheetCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GitDeliveryActionSheetCard.tsx)
 - [GovernedMergeCard.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedMergeCard.module.css)
 - [GovernedMergeCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedMergeCard.tsx)
+- [GovernedMergeFeedback.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedMergeFeedback.tsx)
 - [GovernedPullRequestCard.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.module.css)
 - [GovernedPullRequestCard.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.tsx)
 - [AddRepositoryDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/AddRepositoryDialog.tsx)
