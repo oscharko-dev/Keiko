@@ -1828,7 +1828,7 @@ describe("this repository", () => {
     // Without it the condition on `proven-gates` would always read as nothing proven.
     expect(job.needs).toBe("verified-tree");
     expect(job.if).toBe(
-      "${{ !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') && " +
+      "${{ !contains(needs.verified-tree.outputs.ci-out, ',mac-proof,') && !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') && " +
         "!contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read/macos-arm64,') && " +
         "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
         "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
@@ -2001,7 +2001,7 @@ describe("this repository", () => {
       const job = deciding();
       expect(job.needs).toEqual(["change-scope", "verified-tree"]);
       expect(job.if).toBe(
-        "${{ needs.change-scope.outputs.documentation-only != 'true' && " +
+        "${{ !contains(needs.verified-tree.outputs.ci-out, ',mac-smoke-proof,') && needs.change-scope.outputs.documentation-only != 'true' && " +
           "!contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && " +
           "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
           "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
@@ -2013,7 +2013,7 @@ describe("this repository", () => {
       expect(job.steps[0].with["fetch-depth"]).toBe(0);
       const checkout = smoke().steps.find(({ uses }) => uses?.startsWith("actions/checkout@"));
       expect(checkout.with).toMatchObject({
-        "fetch-depth": "${{ env.OURS == 'true' && '0' || '1' }}",
+        "fetch-depth": "${{ (env.OURS == 'true' || needs.verified-tree.outputs.ci-plan == 'Version cut') && '0' || '1' }}",
       });
       const decide = job.steps.at(-1);
       expect(decide.env).toEqual({

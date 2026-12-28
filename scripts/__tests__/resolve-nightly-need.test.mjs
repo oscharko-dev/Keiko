@@ -147,9 +147,12 @@ describe.each([
     const need = workflow.jobs["nightly-need"];
     expect(need.if).toBe("github.event_name == 'schedule'");
     expect(need.steps.at(-1).run).toBe(`node scripts/resolve-nightly-need.mjs ${file}`);
-    expect(workflow.jobs[job].needs).toEqual(needs);
-    expect(workflow.jobs[job].if).toBe(
-      "${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}",
-    );
+    const admission = file === "windows-governed-checks.yml";
+    const original = "!cancelled() && needs.nightly-need.outputs.proven != 'true'";
+    const when = admission
+      ? "!cancelled() && !contains(needs.input-plan.outputs.omitted, ',governed-checks,') && needs.nightly-need.outputs.proven != 'true'"
+      : original;
+    expect(workflow.jobs[job].needs).toEqual(admission ? [needs, "input-plan"] : needs);
+    expect(workflow.jobs[job].if).toBe("${{ " + when + " }}");
   });
 });

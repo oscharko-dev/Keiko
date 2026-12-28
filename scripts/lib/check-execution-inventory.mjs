@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 
+import { planFor } from "./ci-test-concept.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 
 const CHECK_SCRIPT = /^(?:check:|lint$|typecheck$|format:check$|smoke:|test:|qualify:|arch:check)/u;
@@ -128,8 +129,26 @@ function stepChecks(step, scripts) {
     : checks;
 }
 
-function stepExecutions(workflow, jobId, job, scripts) {
+// Only exact conditions on the trusted result can partition a job. Unknown
+// expressions participate in every row, including the default full event.
+export function applicableInPlan(jobId, job, step, plan) {
+  const selector = "needs.change-scope.outputs.ci-plan";
+  if (jobId === "plan-checks" && step.if === selector + " == 'Version cut'") {
+    const guard = "${{ !cancelled() && " + selector + " != '' }}";
+    return plan === "Version cut" || job.if !== guard;
+  }
+  const exact = `!contains(needs.verified-tree.outputs.ci-out, ',${jobId},') && !cancelled() && `;
+  // GitHub && binds more tightly than ||. Never claim an exclusion when
+  // a trailing alternative outside the parenthesized event test can run.
+  const path = job.if?.slice(("${{ " + exact).length);
+  if (!job.if?.startsWith("${{ " + exact) || !path?.startsWith("(github.event_name")) return true;
+  if (path.includes(" || ") && !/^[^)]*\|\|[^)]*\)(?: && [^|]+)? \}\}$/u.test(path)) return true;
+  return planFor(plan, `ci/${jobId}`) !== "out";
+}
+
+function stepExecutions(workflow, jobId, job, scripts, plan) {
   return (job.steps ?? [])
+    .filter((step) => workflow !== "ci.yml" || applicableInPlan(jobId, job, step, plan))
     .filter((step) => typeof step.run === "string" && runsOnPullRequest(step.if))
     .flatMap((step) =>
       stepChecks(step, scripts).map((check) => ({
@@ -141,7 +160,7 @@ function stepExecutions(workflow, jobId, job, scripts) {
 }
 
 /** Every check execution of one pull_request event, in workflow order. */
-export function pullRequestExecutions(root) {
+export function pullRequestExecutions(root, plan = "Full") {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const directory = join(root, ".github", "workflows");
   const files = readdirSync(directory).filter((name) => name.endsWith(".yml"));
@@ -150,7 +169,7 @@ export function pullRequestExecutions(root) {
     if (!triggers(document).includes("pull_request")) return [];
     return Object.entries(document.jobs ?? {})
       .filter(([, job]) => runsOnPullRequest(job.if))
-      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts));
+      .flatMap(([jobId, job]) => stepExecutions(file, jobId, job, scripts, plan));
   });
 }
 

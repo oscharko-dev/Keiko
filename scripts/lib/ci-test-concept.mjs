@@ -212,8 +212,8 @@ export const decisions = {
     "Out daytime",
   ],
   "Version cut": [
-    "Run diff",
     "Run release text",
+    "Out proven base",
     "Out proven base",
     "Out proven base",
     "Out proven base",

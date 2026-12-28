@@ -55,7 +55,7 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - name: Read the merge revision as data
+      - name: Read windows-governed-checks merge revision as data
         env:
           CANDIDATE: ${{ github.sha }}
         run: |

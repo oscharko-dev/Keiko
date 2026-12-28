@@ -96,7 +96,7 @@ Every cell names the action and why. Run includes the existing event, path and p
 | User interface | Run diff | Run source | Run contracts | Run consumers | Run engines | Run changed lines | Run bundle | Run native | Run local | Out no tag | Out daytime |
 | Dependency | Run lock | Run graph | Run contracts | Run resolution | Run bundle | Run changed lines | Run install | Run install | Run local | Out no tag | Out daytime |
 | Coding runtime | Run pins | Run admission | Run contracts | Run runtime | Run journeys | Run changed lines | Run stage | Run native | Run local | Run before ship | Out daytime |
-| Version cut | Run diff | Run release text | Out proven base | Out proven base | Out proven base | Out version data | Run package | Run I only | Out until night | Out until tag | Out daytime |
+| Version cut | Run release text | Out proven base | Out proven base | Out proven base | Out proven base | Out version data | Run package | Run I only | Out until night | Out until tag | Out daytime |
 | PR correction | Run diff | Run range | Run changed tests | Reuse equal inputs | Reuse equal inputs | Run merge | Reuse equal inputs | Reuse equal inputs | Run local | Out no tag | Out daytime |
 | Merge to dev | Run identity | Reuse tree | Reuse tree | Reuse tree | Reuse tree | Reuse blobs | Reuse tree | Reuse tree | Out until night | Run plan | Out daytime |
 | Tag | Run identity | Reuse tree | Reuse tree | Reuse tree | Reuse tree | Reuse tree | Reuse digests | Run receipts | Run receipts | Run attest | Out daytime |
