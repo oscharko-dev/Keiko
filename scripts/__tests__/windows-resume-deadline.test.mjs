@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { compileC, NO_WALL_CLOCK } from "./support/compile-c.mjs";
+
 const native = fileURLToPath(new URL("../../native/portable-launcher/", import.meta.url));
 
 function functionSource(source, name) {
@@ -36,25 +38,19 @@ function compileFixture(root) {
   const fixture = join(root, "fixture.c");
   copyFileSync(new URL("../../tests/fixtures/windows-resume-deadline.c", import.meta.url), fixture);
   const executable = join(root, "fixture");
-  const result = spawnSync(
-    process.platform === "darwin" ? "/usr/bin/clang" : "cc",
-    [
-      "-std=c17",
-      "-D_GNU_SOURCE",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
-      "-Wno-unused-function",
-      "-I",
-      native,
-      fixture,
-      "-o",
-      executable,
-    ],
-    { encoding: "utf8", timeout: 30_000 },
-  );
-  expect(result.error).toBeUndefined();
-  expect(result.status, result.stderr).toBe(0);
+  compileC([
+    "-std=c17",
+    "-D_GNU_SOURCE",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-function",
+    "-I",
+    native,
+    fixture,
+    "-o",
+    executable,
+  ]);
   return executable;
 }
 
@@ -66,7 +62,7 @@ describe.skipIf(process.platform === "win32")(
     beforeAll(() => {
       root = mkdtempSync(join(tmpdir(), "keiko-windows-resume-"));
       executable = compileFixture(root);
-    });
+    }, NO_WALL_CLOCK);
     afterAll(() => {
       if (root !== undefined) rmSync(root, { recursive: true, force: true });
     });

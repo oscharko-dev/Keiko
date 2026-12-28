@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compileMacOwnedWaitFixture } from "./support/macos-owned-wait-fixture.mjs";
+import { NO_WALL_CLOCK } from "./support/compile-c.mjs";
 
 const source = fileURLToPath(
   new URL("../../native/runtime-supervisor/macos/keiko_runtime_supervisor.c", import.meta.url),
@@ -18,7 +19,7 @@ describe.skipIf(process.platform === "win32")(
     beforeAll(() => {
       root = mkdtempSync(join(tmpdir(), "keiko-supervisor-cleanup-"));
       executable = compileMacOwnedWaitFixture(root, readFileSync(source, "utf8"));
-    });
+    }, NO_WALL_CLOCK);
     afterAll(() => {
       if (root !== undefined) rmSync(root, { recursive: true, force: true });
     });

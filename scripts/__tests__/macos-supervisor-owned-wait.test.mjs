@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { compileC, NO_WALL_CLOCK } from "./support/compile-c.mjs";
+
 const native = fileURLToPath(new URL("../../native/runtime-supervisor/macos/", import.meta.url));
 const fixture = fileURLToPath(
   new URL("../../tests/fixtures/macos-supervisor-owned-wait.c", import.meta.url),
@@ -16,14 +18,8 @@ describe.skipIf(process.platform === "win32")("actual macOS supervisor owned-chi
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), "keiko-owned-wait-"));
     executable = join(root, "fixture");
-    const compiled = spawnSync(
-      process.platform === "darwin" ? "/usr/bin/clang" : "cc",
-      ["-std=c17", "-Wall", "-Wextra", "-Werror", "-I", native, fixture, "-o", executable],
-      { encoding: "utf8", timeout: 30_000 },
-    );
-    expect(compiled.error).toBeUndefined();
-    expect(compiled.status, compiled.stderr).toBe(0);
-  });
+    compileC(["-std=c17", "-Wall", "-Wextra", "-Werror", "-I", native, fixture, "-o", executable]);
+  }, NO_WALL_CLOCK);
   afterAll(() => {
     if (root !== undefined) rmSync(root, { recursive: true, force: true });
   });

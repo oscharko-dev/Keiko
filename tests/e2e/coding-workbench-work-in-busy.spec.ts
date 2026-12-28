@@ -48,6 +48,26 @@ async function activateSelect(page: Page, select: Locator, method: InputMethod):
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
 }
 
+/**
+ * Opens "Work in" once it takes input. A bind is followed by further reads of the server, and each
+ * one makes the control busy again for a moment, so one look at an enabled control does not say that
+ * the next press is taken: a press that meets a busy control is ignored by design.
+ */
+async function openWhenReady(
+  page: Page,
+  select: Locator,
+  method: InputMethod,
+  option: string,
+): Promise<void> {
+  const shown = page
+    .getByRole("listbox", { name: "Work in" })
+    .getByRole("option", { name: option, exact: true });
+  await expect(async () => {
+    if (!(await shown.isVisible())) await activateSelect(page, select, method);
+    await expect(shown).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 async function startOnWorktree(page: Page, name: string): Promise<Locator> {
   const { root } = createGitEditorWorkspace();
   const project = await page.request.post("/api/projects", {
@@ -68,8 +88,7 @@ async function startOnWorktree(page: Page, name: string): Promise<Locator> {
     await page.getByRole("option", { name, exact: true }).click();
   }
   const location = workbench.getByRole("combobox", { name: "Work in" });
-  await expect(location).toBeEnabled();
-  await location.click();
+  await openWhenReady(page, location, "mouse", "New local worktree");
   const activation = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/api/task-workspaces/active" &&
@@ -92,8 +111,7 @@ for (const method of ["mouse", "keyboard"] as const) {
     const verify = holdWorkspaceResponse(page, "/api/task-workspaces/reconciliation");
     await Promise.all([provision.install, verify.install]);
     try {
-      await activateSelect(page, location, method);
-      await expect(menu).toBeVisible();
+      await openWhenReady(page, location, method, "New local worktree");
       // Dispatch the same New task action while leaving pointer and keyboard focus in the menu.
       // This separates the busy transition from outside-press dismissal.
       await workbench.getByRole("button", { name: "New task", exact: true }).evaluate((button) => {
@@ -117,9 +135,7 @@ for (const method of ["mouse", "keyboard"] as const) {
       provision.release();
       verify.release();
     }
-    await expect(location).toBeEnabled();
-    await activateSelect(page, location, method);
-    await expect(menu.getByRole("option", { name: "Local", exact: true })).toBeVisible();
+    await openWhenReady(page, location, method, "Local");
     await page.keyboard.press("Escape");
   });
 }
