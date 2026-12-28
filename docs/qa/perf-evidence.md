@@ -826,3 +826,42 @@ samples, a changed source, incomplete output, a tampered calibration or a foreig
 measurement defects and do not produce candidate evidence. The emitted class is
 `functional-performance-not-platform-qualified`: these controlled provider calls are neither an
 approved live-model qualification nor platform-signature or release-closeout evidence.
+
+**Cold-start and throughput ceilings widened temporarily, 2026-12-28 (owner decision, #5012,
+1.13.0).** This is an explicit decision of the repository owner for this release. It is not an
+application of "A ceiling that only the host moved", whose conditions were not shown to hold. The
+ceilings are temporary: they are to be narrowed again once the causes are found and fixed.
+
+The OpenCode upgrade from 2.5.1 to 2.6.7 moved the runtime version, the payload digest and two ruler
+inputs (`packages/keiko-server/src/coding-app-session/_support.ts` and
+`portable-runtime-approvals.json`). `--recalibrate-runtime` and then an independent measurement ran
+at `9843cc782` (10:22 UTC). The managed OpenCode tool-catalog identity moved with the same upgrade,
+so its portable evidence (#3415) was measured again against the baseline `62aa7cc74`, within its
+unchanged ceilings. 1.13.0 was merged before this measurement; its release commit is the one that
+carries it.
+
+| Metric                | Previous ceiling | New ceiling | Measured p95 (median) |
+| --------------------- | ---------------- | ----------- | --------------------- |
+| `coldStartMs`         | 1621.7           | 2783.5      | 2148.8 (1772.5)       |
+| `readinessMs`         | 0.949            | unchanged   | 0.707 (0.524)         |
+| `sseFirstByteMs`      | 0.817            | unchanged   | 0.755 (0.556)         |
+| `boundedThroughputMs` | 136.8            | 237.5       | 148.4 (131.1)         |
+
+Each new ceiling is the fresh calibration's own (maximum plus range of its thirty samples).
+
+Earlier attempts of the same day are not evidence. They ran at lowered priority (`nice 5`), and
+until 10:53 local time the host's file-event service (`fseventsd`) had grown to 52 GB and delivered
+file events more than a second late. The accepted run had normal priority and a restarted service,
+but the host was not quiet: its load average was about 14 to 22.
+
+The one paired run against the previous release available at the time of the decision, `v1.12.0`
+then 1.13.0, p95 (median):
+
+| Metric                | `v1.12.0`     | 1.13.0        |
+| --------------------- | ------------- | ------------- |
+| `coldStartMs`         | 2089 (1694)   | 2085 (1843)   |
+| `sseFirstByteMs`      | 0.73 (0.59)   | 0.80 (0.60)   |
+| `boundedThroughputMs` | 140.0 (128.3) | 138.7 (132.5) |
+
+The previous release exceeds the old cold-start and throughput ceilings too. The cold-start median,
+however, is about 150 ms higher in 1.13.0: a possible regression that is still to be investigated.
