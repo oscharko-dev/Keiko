@@ -470,6 +470,8 @@ export interface GitDeliveryExecutionSeams {
   // whole operation (the Git Client's switch, a run's governed task branch): the kernel then takes
   // no claim of its own. Absent, every branch switch takes the claim around its own Git process.
   readonly checkoutClaimHeld?: true | undefined;
+  /** A person explicitly chose this branch in the Git window. */
+  readonly followHumanCheckoutBranch?: (() => boolean) | undefined;
 }
 
 // projectId IS the workspace root path (mirrors the terminal execution manager). Resolving it through
@@ -496,6 +498,8 @@ export type GitDeliveryMutationDeps = Pick<
   | "managedTaskWorkspaceRoot"
   | "workspaceProvisioning"
   | "reserveCodingCheckoutMutation"
+  | "workspaceLifecycle"
+  | "codingHistory"
 > &
   GitHubDeliveryTransportDeps;
 
@@ -1669,6 +1673,53 @@ function checkoutMutationApproval(
   return input.admitted ? input.approval() : { required: false };
 }
 
+function branchMovedByGitWindow(command: GitMutationCommand): string | undefined {
+  if (command.kind === "branch-switch") return command.branchName;
+  return command.kind === "branch-create" && isGitZeroObjectId(command.startPointRefHash)
+    ? command.branchName
+    : undefined;
+}
+
+function prepareCheckoutBranchFollow(
+  input: CheckoutMutationInput,
+  logging: WorkspaceRootAccessDenialLogging,
+): (() => void) | undefined {
+  const { command, deps, seams, workspace, correlationId } = input;
+  if (!input.admitted || seams.followHumanCheckoutBranch === undefined) return undefined;
+  const branch = branchMovedByGitWindow(command);
+  if (branch === undefined) return undefined;
+  const stillPaired = seams.followHumanCheckoutBranch;
+  try {
+    if (!stillPaired()) return undefined;
+    const apply = deps.workspaceLifecycle?.prepareLocalCheckoutBranchFollow?.({
+      root: workspace.root,
+      branch,
+      correlationId,
+      followHistory: (previous, next) =>
+        deps.codingHistory?.followCheckoutBranch(previous, next) ?? 0,
+    });
+    if (apply === undefined) return undefined;
+    return (): void => {
+      try {
+        if (stillPaired()) apply();
+      } catch (error) {
+        reportRestampFailure(
+          logging,
+          workspace.root,
+          asRepositoryUnreachable(error, "The selected branch could not be recorded."),
+        );
+      }
+    };
+  } catch (error) {
+    reportRestampFailure(
+      logging,
+      workspace.root,
+      asRepositoryUnreachable(error, "The previous checkout could not be verified."),
+    );
+    return undefined;
+  }
+}
+
 async function executeCheckoutMutation(
   input: CheckoutMutationInput,
 ): Promise<GitMutationLifecycleResult | undefined> {
@@ -1691,6 +1742,7 @@ async function executeCheckoutMutation(
     command.kind === "commit"
       ? withGitHubBranchProtection(deps, seams, correlationId, root.stillAuthorized)
       : seams;
+  const followBranch = prepareCheckoutBranchFollow(input, root.logging);
   const result = await runGovernedMutationKernel({
     command,
     approval,
@@ -1710,6 +1762,7 @@ async function executeCheckoutMutation(
     dispatchBlockReason: root.refusal.reason(),
     timing: mutationTiming(seams.readSession, startedAtMs, now()),
   });
+  if (lifecycle.outcome.status === "succeeded") followBranch?.();
   await restampManagedTaskWorkspaceHead(deps, workspace, command, lifecycle, seams, root.logging);
   return lifecycle;
 }

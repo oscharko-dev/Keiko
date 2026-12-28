@@ -928,6 +928,15 @@ apply to the host. A package that needs a disabled install script remains unsupp
 npm 11.16.0 control qualifies one Linux native binding and one exact-file Vitest test, not generic
 native-build or complete OpenCode parity.
 
+Both dependency consumers refuse a stale lockfile before running npm. The effective npm
+lockfile must cover the declared workspace packages at their npm locations, respect workspace
+exclusions and match their `dependencies`, `devDependencies`, `optionalDependencies` and
+`peerDependencies`. The check honours shrinkwrap precedence and rechecks the manifest, sources
+and pins at spawn. If the
+check fails, the verification report gives the closed `lockfile-mismatch` reason and asks
+the person to restore the matching declarations or update and review the lockfile. A project
+without a lockfile can still use the existing governed bootstrap.
+
 The installed tree is shared with whatever else runs in the workspace. The native coding runtime's
 shell runs on the host. A Linux container selected for verification on macOS needs Linux bindings,
 so an install for the measured Linux target replaced the host's native bindings and broke every
@@ -995,10 +1004,7 @@ missing; Seatbelt steps share the host's tree with the shell and install it unde
   `install-scripts-required` (the root or a workspace member names `preinstall`, `install` or
   `postinstall`, or holds a `binding.gyp` without `gypfile: false`, for which npm runs `node-gyp
   rebuild`, and no tree exists, so a fresh tree would lack that script's output),
-  `lockfile-mismatch` (the root lockfile's own entry, or a member entry it records, no longer
-  records the manifest's `dependencies`, `devDependencies`, `optionalDependencies` or
-  `peerDependencies`; `npm ci` refuses the same state), and `package-manager-unsupported` (a Yarn
-  or pnpm project without its installed tree).
+  and `package-manager-unsupported` (a Yarn or pnpm project without its installed tree).
 
 The install scripts of the project's dependencies are not refused: many packages declare one they
 work without (esbuild checks its binary there), and refusing them would refuse most projects. A

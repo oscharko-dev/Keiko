@@ -6403,6 +6403,7 @@
           "chat.grounded-tool-round.completed",
           "chat.messages.projected",
           "chat.response.message",
+          "chat.stream.answer-retained",
           "chat.turn.image.read"
         ],
         "end": [],
@@ -6427,6 +6428,10 @@
           "mode": "correlation"
         },
         {
+          "op": "chat.stream.answer-retained",
+          "mode": "correlation"
+        },
+        {
           "op": "chat.turn.image.read",
           "mode": "correlation"
         },
@@ -6441,6 +6446,7 @@
         "chat.grounded-tool-round.completed",
         "chat.messages.projected",
         "chat.response.message",
+        "chat.stream.answer-retained",
         "chat.turn.image.read",
         "chat.turn.started"
       ],
@@ -6810,6 +6816,36 @@
             "causeChain": false
           },
           "proofIds": ["chat.response.message.causality"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.stream.answer-retained",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "retainedChars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.stream.answer-retained.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -33222,6 +33258,12 @@
               "name": "placeChoice",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reboundTaskCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -63516,6 +63558,12 @@
               "name": "placeChoice",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reboundTaskCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

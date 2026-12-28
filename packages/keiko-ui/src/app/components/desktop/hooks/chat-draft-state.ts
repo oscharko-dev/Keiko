@@ -59,14 +59,15 @@ export function newEntry(): DraftEntry {
     timer: undefined,
   };
 }
-/** The draft with another text (a line reference, words typed meanwhile) after its own words. */
+/** Format a line reference after the current instruction when the person chooses Add to task. */
 export function seededDraft(current: string, seed: string): string {
   return current.trim().length === 0 ? seed : current.trimEnd() + "\n\n" + seed;
 }
 /** What a save writes: the shown text with the saved draft that still stands behind it. */
 export function durableText({ behind, text }: DraftEntry): string {
   if (behind === undefined || text === behind) return text;
-  return text.trim() === "" ? behind : seededDraft(behind, text);
+  if (text === "") return behind;
+  return behind === "" ? text : `${behind}\n\n${text}`;
 }
 export function dirty(entry: DraftEntry): boolean {
   return (

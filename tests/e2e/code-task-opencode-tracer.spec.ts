@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
+import { deferred } from "../../packages/keiko-server/src/_support.js";
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { pairBrowserPage } from "./support/browser-pairing.js";
@@ -75,6 +76,46 @@ async function registerFixtureRepositoryProject(page: Page): Promise<void> {
     data: { path: repositoryRoot, name: TRACER_PROJECT_NAME },
   });
   expect(response.ok()).toBe(true);
+}
+
+async function openWorkbenchDuringBranchRead(page: Page): Promise<void> {
+  const branchRead = (url: URL): boolean => url.pathname === "/api/git/branches";
+  const arrived = deferred<undefined>();
+  const release = deferred<undefined>();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.route(branchRead, async (route) => {
+    arrived.resolve(undefined);
+    await release.promise;
+    await route.continue();
+  });
+  const controls = workbench(page);
+  const connectors = controls.getByRole("button", { name: "Connectors", exact: true });
+  try {
+    await openWorkbench(page, launcherPairingFragment());
+    await expect(connectors).toBeEnabled();
+    await arrived.promise;
+    const before = await connectors.boundingBox();
+    if (before === null) throw new Error("The first Connectors position could not be measured.");
+    const x = before.x + before.width / 2;
+    const y = before.y + before.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // Complete the real read between the two halves of one press. No response data is replaced.
+    release.resolve(undefined);
+    await expect(controls.getByRole("combobox", { name: "Choose coding branch" })).toContainText(
+      "main",
+    );
+    await awaitInitialWorkspaceBinding(page, controls, repositoryRoot);
+    const after = await connectors.boundingBox();
+    if (after === null) throw new Error("Connectors disappeared during workspace binding.");
+    expect(x < after.x || x >= after.x + after.width).toBe(true);
+    await page.mouse.up();
+    await expect(connectors).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+  } finally {
+    release.resolve(undefined);
+    await page.unroute(branchRead);
+  }
 }
 
 // #3685: the registered fixture is the sole repository, so the product selects it and its branch
@@ -184,7 +225,7 @@ test("#2385 tracer: bind, run, observe live SSE activity, and settle against the
   // The journey's model starts inactive, as every chat model of a fresh server does; a person
   // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
   await activateChatModel(page.request, functionalChatModelId());
-  await openWorkbench(page, launcherPairingFragment());
+  await openWorkbenchDuringBranchRead(page);
   await bindFixtureWorkspace(page);
 
   // #2644 moved the autonomy selector into Settings -> Security; the Workbench reports the mode the

@@ -183,6 +183,7 @@ export async function setActiveTaskWorkspace(
     readonly workspaceId: string;
     readonly requestedBy: string;
     readonly acquireLock?: boolean;
+    readonly preserveCheckout?: true;
     readonly correlationId?: string;
   },
 ): Promise<WorkspaceMutationResult> {
@@ -202,6 +203,10 @@ export async function selectLocalCheckout(
     readonly requestedBy: string;
     /** The person chose this place just now, so it may be their own folder after a worktree. */
     readonly placeChosen?: true;
+    /** An automatic bind must leave the checkout on the branch that is already checked out. */
+    readonly preserveCheckout?: true;
+    readonly continueTaskId?: string;
+    readonly previousTaskBranch?: string;
     readonly correlationId?: string;
   },
   onDispatch?: () => void,

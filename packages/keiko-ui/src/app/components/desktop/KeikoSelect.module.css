@@ -1,6 +1,10 @@
 /* The searchable menu's own chrome. Component-scoped, so globals.css and its pinned visual proof
    (#1300) stay untouched (AGENTS.md §9). */
 
+.cmpEmptyTrigger {
+  opacity: var(--opacity-disabled);
+}
+
 .cmpViewportMenu {
   display: flex;
   flex-direction: column;

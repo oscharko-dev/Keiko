@@ -330,6 +330,7 @@ function governedGitWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
             />
           ) : null}
           <GitClientWindow
+            windowId={ctx.windowId}
             key={projectId ?? ""}
             projectId={projectId}
             lockedToActiveRoot={false}

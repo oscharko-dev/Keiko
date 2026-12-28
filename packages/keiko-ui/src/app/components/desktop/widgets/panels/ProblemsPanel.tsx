@@ -26,12 +26,14 @@ import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/us
 import { NATIVE_FIELDSET_RESET_STYLE } from "../../native-element-styles";
 import {
   buildEditorProblemsSnapshot,
+  DEPENDENCY_PROBLEM_ID,
   getEditorProblemsStoreSnapshot,
   subscribeEditorProblems,
   type EditorProblemsSourceHealth,
 } from "../cards/editorProblemsStore";
 import {
   useProblemsTranslate,
+  useVerificationLockfileMismatchMessage,
   type ProblemsMessageKey,
   type ProblemsTranslate,
 } from "./problems-i18n";
@@ -295,6 +297,7 @@ function ProblemsListbox(props: {
 
 export function ProblemsPanel({ root, openEditorFile }: ProblemsPanelProps): ReactNode {
   const t = useProblemsTranslate();
+  const lockfileMismatchMessage = useVerificationLockfileMismatchMessage();
   // Issue #2092 (epic-level fix-up) — problems are scoped per project root: a multi-window desktop
   // can have editor panes open for different projects simultaneously, and each project's Problems
   // panel must show only that project's diagnostics/failures.
@@ -304,17 +307,30 @@ export function ProblemsPanel({ root, openEditorFile }: ProblemsPanelProps): Rea
   );
   const getSnapshot = useCallback(() => getEditorProblemsStoreSnapshot(root), [root]);
   const storeSnapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const { problems: allProblems, verificationSourceHealth } = storeSnapshot;
+  const {
+    problems: allProblems,
+    verificationSourceHealth,
+    dependencyRefusalReason,
+  } = storeSnapshot;
+  const lockfileMessage =
+    dependencyRefusalReason === "lockfile-mismatch" ? lockfileMismatchMessage : undefined;
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [source, setSource] = useState<SourceFilter>("all");
   const [focusId, setFocusId] = useState<string | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
-  const snapshot = useMemo(
-    () =>
-      buildEditorProblemsSnapshot(allProblems.filter((p) => matchesFilters(p, severity, source))),
-    [allProblems, severity, source],
-  );
+  const snapshot = useMemo(() => {
+    const filtered = allProblems.filter((problem) => matchesFilters(problem, severity, source));
+    const localized =
+      lockfileMessage === undefined
+        ? filtered
+        : filtered.map((problem) =>
+            problem.id === DEPENDENCY_PROBLEM_ID
+              ? { ...problem, message: lockfileMessage }
+              : problem,
+          );
+    return buildEditorProblemsSnapshot(localized);
+  }, [allProblems, severity, source, lockfileMessage]);
   const visibleIds = useMemo(() => snapshot.problems.map((p) => p.id), [snapshot]);
   const activeFocusId =
     focusId !== null && visibleIds.includes(focusId) ? focusId : (visibleIds[0] ?? null);

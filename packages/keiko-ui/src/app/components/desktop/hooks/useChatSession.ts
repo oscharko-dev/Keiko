@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  insertInterruptedAnswer,
+  isCanonicalAssistant,
+  isInterruptedAnswer,
+  streamingAssistantDraft,
+  type StreamingAssistantDraft,
+} from "../chat-interrupted-answer";
+
 import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { notifyCompletedChatMemoryChanges } from "@/lib/memory-vault-view-changes";
 import { confirmedSourceChat, hasPendingSourceWrite } from "@/lib/pending-source-writes";
@@ -1294,7 +1302,7 @@ interface UngroundedSendRequest {
   readonly attachments: readonly ConversationAttachmentDescriptorWire[];
   readonly memory: ConversationMemoryRequestWire;
   readonly draftSubmission: DraftSubmission;
-  readonly clientTurnId: string | undefined;
+  readonly clientTurnId: string;
   readonly correlationId: string;
 }
 
@@ -1334,7 +1342,7 @@ interface SendAttemptRequest {
   readonly attachmentSnapshot: readonly PendingAttachment[];
   readonly forceBuffered: boolean;
   readonly draftSubmission: DraftSubmission;
-  readonly clientTurnId: string | undefined;
+  readonly clientTurnId: string;
   readonly correlationId: string;
 }
 
@@ -1787,7 +1795,9 @@ function completedSendOutcome({
   messages,
   documentDeliveries,
 }: Pick<DesktopChatSendResponse, "messages" | "documentDeliveries">): SendAttemptOutcome {
-  const assistantMessages = messages.filter((message) => message.role === "assistant");
+  const assistantMessages = messages.filter(
+    (message) => message.role === "assistant" && !isInterruptedAnswer(message),
+  );
   const assistantMessage = assistantMessages.length === 1 ? assistantMessages[0] : undefined;
   return assistantMessage === undefined
     ? { status: "failed" }
@@ -3586,7 +3596,7 @@ function exactCanonicalAssistant(
 ): ChatMessage | undefined {
   return messages.find(
     (message): boolean =>
-      message.role === "assistant" && message.canonicalTurnRef === canonicalTurnRef,
+      isCanonicalAssistant(message, canonicalTurnRef) && !isInterruptedAnswer(message),
   );
 }
 
@@ -3649,7 +3659,7 @@ function canonicalTurnPresentation(
   canonicalUser: FailedSendPresentation["canonicalUser"],
 ): readonly ChatMessage[] {
   const hasUser = hasExactCanonicalUserMessage(messages, canonicalTurnRef);
-  const hasAssistant = exactCanonicalAssistant(messages, canonicalTurnRef) !== undefined;
+  const hasAssistant = messages.some((message) => isCanonicalAssistant(message, canonicalTurnRef));
   if (hasUser && hasAssistant) return messages;
   return messages.filter(
     (message): boolean =>
@@ -3898,12 +3908,12 @@ function stillLocal(
   optimisticId: string,
   messages: readonly ChatMessage[],
 ): boolean {
-  return (
-    row.id.startsWith("local-") &&
-    row.id !== optimisticId &&
-    (row.canonicalTurnRef === undefined ||
-      !hasExactCanonicalUserMessage(messages, row.canonicalTurnRef))
-  );
+  if (!row.id.startsWith("local-") || row.id === optimisticId) return false;
+  const { canonicalTurnRef } = row;
+  if (canonicalTurnRef === undefined) return true;
+  return row.role === "assistant"
+    ? !messages.some((message) => isCanonicalAssistant(message, canonicalTurnRef))
+    : !hasExactCanonicalUserMessage(messages, canonicalTurnRef);
 }
 
 function isScopeChangeRefusal(terminal: SendAttemptOutcome): terminal is FailedSendOutcome {
@@ -5410,7 +5420,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     [openProject, state.models],
   );
 
-  // Removes a temp optimistic message from state by id (AC#3 — no partial kept).
+  // Removes an optimistic message whose content did not reach the assistant stream.
   const removeTempMessage = useCallback((id: string): void => {
     setStreamingAssistantMessage((current) => (current?.id === id ? undefined : current));
     setState((previous) => ({
@@ -5419,40 +5429,54 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }));
   }, []);
 
+  const finishInterruptedStream = useCallback(
+    (draft: StreamingAssistantDraft, state: "failed" | "cancelled"): void => {
+      const { message, content, canonicalTurnRef, optimisticId } = draft;
+      setStreamingAssistantMessage((current) => (current?.id === message.id ? undefined : current));
+      if (content === "" || canonicalTurnRef === undefined) return;
+      const partial = { ...message, content, canonicalTurnRef, turnState: state };
+      setState((previous) =>
+        previous.activeChat?.id === message.chatId
+          ? {
+              ...previous,
+              messages: insertInterruptedAnswer(previous.messages, partial, optimisticId),
+            }
+          : previous,
+      );
+    },
+    [],
+  );
+
   // Builds the StreamHandlers for a streaming request. Extracted to keep
   // streamUngrounded within the 50-line function limit.
   const buildStreamHandlers = useCallback(
     (
-      chatId: string,
-      tempAssistantId: string,
-      optimisticId: string,
+      draft: StreamingAssistantDraft,
       signal: AbortSignal,
       resolve: (outcome: SendAttemptOutcome) => void,
       context: StreamFailureContext,
       tools: ChatToolEvents,
     ): import("@/lib/api").StreamHandlers => {
+      const {
+        message: { id: tempAssistantId, chatId },
+        optimisticId,
+      } = draft;
       const beforeTurn = acknowledgedChatRef.current;
       let statusFlippedToStreaming = false;
       setModelServiceRetrying(false);
       setModelProgress(undefined);
-      // GEN-PERF-CHAT-007 — coalesce streamed token deltas. Each onToken appends to a buffer and
-      // schedules (at most) one requestAnimationFrame; the frame applies the whole accumulated
-      // buffer in ONE setStreamingAssistantMessage. This collapses a burst of N tokens landing in
-      // one frame into a single state commit while preserving order (appends are synchronous into
-      // the ref). Every terminal handler flushes any residual buffer and cancels the pending frame
-      // so no final token is dropped.
-      let pendingText = "";
+      // GEN-PERF-CHAT-007 — commit at most one snapshot of the received text per frame.
+      // An interrupted stream can keep the same text even when the frame has yet to run.
+      let paintedChars = 0;
       let rafHandle: number | null = null;
       const canRaf = typeof requestAnimationFrame === "function";
       const flush = (): void => {
         rafHandle = null;
-        if (pendingText.length === 0) return;
-        const buffered = pendingText;
-        pendingText = "";
+        const { content } = draft;
+        if (content.length === paintedChars) return;
+        paintedChars = content.length;
         setStreamingAssistantMessage((current) =>
-          current?.id === tempAssistantId
-            ? { ...current, content: current.content + buffered }
-            : current,
+          current?.id === tempAssistantId ? { ...current, content } : current,
         );
       };
       const cancelFlush = (): void => {
@@ -5511,7 +5535,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             updateOwnedSendStatus(signal, "streaming");
             statusFlippedToStreaming = true;
           }
-          pendingText += text;
+          draft.content += text;
           if (!canRaf) {
             flush();
             return;
@@ -5523,9 +5547,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           cancelFlush();
           flush();
           if (isSupersededOrAborted(chatId, signal)) {
-            setStreamingAssistantMessage((current) =>
-              current?.id === tempAssistantId ? undefined : current,
-            );
+            finishInterruptedStream(draft, "cancelled");
             resolve({ status: "cancelled" });
             return;
           }
@@ -5547,12 +5569,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           resolve(outcome);
         },
         onError: ({ code, message, correlationId }: SseErrorPayload): void => {
-          // GEN-PERF-CHAT-007 — cancel any pending frame; onError/onCancelled remove the temp
-          // bubble entirely (AC#3, no partial kept), so the buffered text must NOT be flushed.
           cancelFlush();
-          pendingText = "";
           if (isSupersededOrAborted(chatId, signal)) {
-            removeTempMessage(tempAssistantId);
+            finishInterruptedStream(draft, "cancelled");
             resolve({ status: "cancelled" });
             return;
           }
@@ -5568,68 +5587,50 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           if (correlationId !== undefined) apiError.correlationId = correlationId;
           retainStreamFailure(apiError, { ...context, kind: "sse-error" });
           setReportedError(errorMessage(apiError));
-          removeTempMessage(tempAssistantId);
+          finishInterruptedStream(draft, "failed");
           resolve({ status: "failed", correlationId });
         },
         onCancelled: (): void => {
           cancelFlush();
-          pendingText = "";
-          removeTempMessage(tempAssistantId);
+          finishInterruptedStream(draft, "cancelled");
           resolve({ status: "cancelled" });
         },
       };
     },
-    [removeTempMessage, updateOwnedSendStatus],
+    [finishInterruptedStream, removeTempMessage, updateOwnedSendStatus],
   );
 
-  // Issue #152 Layer 3 — streaming path for canStream models. Inserts a temp
-  // assistant bubble that accumulates token deltas, then replaces it with the
-  // canonical messages on done. On cancel/error the temp bubble is removed so
-  // no partial content persists (AC#3).
+  // The live assistant becomes a completed response on done or an interrupted
+  // answer when the stream stops after publishing text. The canonical read replaces it.
   const streamUngrounded = useCallback(
     (request: UngroundedSendRequest): Promise<SendAttemptOutcome> => {
       const { chat, optimisticId, signal, clientTurnId } = request;
-      const tempAssistantId = `stream-${String(Date.now())}`;
-      setStreamingAssistantMessage({
-        id: tempAssistantId,
-        chatId: chat.id,
-        role: "assistant" as const,
-        content: "",
-        timestamp: Date.now(),
-        runId: undefined,
-        workflowId: undefined,
-        workflowStatus: undefined,
-        shortResult: undefined,
-        taskType: undefined,
-      });
+      const draft = streamingAssistantDraft(chat.id, optimisticId);
+      setStreamingAssistantMessage(draft.message);
       const requestBody = { ...desktopChatInputForUngrounded(request), uiLanguage };
       return new Promise<SendAttemptOutcome>((resolve, reject) => {
         const context: StreamFailureContext = {
           kind: "other",
           correlationId: request.correlationId,
         };
-        prepareStream(signal, context.correlationId)
-          .then((tools) => {
+        Promise.all([
+          prepareStream(signal, context.correlationId),
+          canonicalTurnReferenceForClient(chat.id, clientTurnId),
+        ])
+          .then(([tools, canonicalTurnRef]) => {
+            draft.canonicalTurnRef = canonicalTurnRef;
             if (isSupersededOrAborted(chat.id, signal)) {
-              removeTempMessage(tempAssistantId);
+              removeTempMessage(draft.message.id);
               resolve(cancelledBeforeDispatch(context.correlationId));
               return;
             }
             if (tools === undefined) {
-              removeTempMessage(tempAssistantId);
+              removeTempMessage(draft.message.id);
               setReportedError(errorMessage(undefined));
               resolve(undispatchedFailure(context.correlationId));
               return;
             }
-            const handlers = buildStreamHandlers(
-              chat.id,
-              tempAssistantId,
-              optimisticId,
-              signal,
-              resolve,
-              context,
-              tools,
-            );
+            const handlers = buildStreamHandlers(draft, signal, resolve, context, tools);
             sendCanonicalIdentityRef.current = leasedTurnIdentity(
               chat.id,
               clientTurnId,
@@ -5638,8 +5639,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             return sendDesktopChatStream(requestBody, signal, handlers, context.correlationId);
           })
           .catch((error_: unknown): void => {
-            removeTempMessage(tempAssistantId);
-            if (error_ instanceof StreamingUnavailableError) {
+            const state =
+              signal.aborted || (error_ instanceof DOMException && error_.name === "AbortError")
+                ? "cancelled"
+                : "failed";
+            finishInterruptedStream(draft, state);
+            if (error_ instanceof StreamingUnavailableError && draft.content === "") {
               // Only an explicit unsupported-stream capability permits buffered replay.
               // Preserve other server refusals for canonical classification below.
               reject(error_);
@@ -5659,7 +5664,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           });
       });
     },
-    [buildStreamHandlers, removeTempMessage, uiLanguage],
+    [buildStreamHandlers, finishInterruptedStream, removeTempMessage, uiLanguage],
   );
 
   // A missing prerequisite and a deliberate Stop both precede dispatch. Only the former is a failure.
@@ -5684,10 +5689,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           watchChatToolConsent(
             request.chat,
             request.chat.projectPath,
-            clientTurnId === undefined
-              ? undefined
-              : (): Promise<string> =>
-                  canonicalTurnReferenceForClient(request.chat.id, clientTurnId),
+            (): Promise<string> => canonicalTurnReferenceForClient(request.chat.id, clientTurnId),
             request.signal,
             (message) => {
               if (isSupersededOrAborted(request.chat.id, request.signal)) return;

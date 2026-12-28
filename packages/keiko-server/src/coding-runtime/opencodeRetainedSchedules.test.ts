@@ -21,6 +21,7 @@ import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import {
   controlRetainedSchedule,
+  hasActiveRetainedSchedule,
   listLiveSchedules,
   listRetainedSchedules,
   retainedScheduleCount,
@@ -261,6 +262,26 @@ function retainedRows(f: Fixture, sql: string): readonly Record<string, unknown>
     database.close();
   }
 }
+
+it("keeps a task on its branch until active retained schedules are paused", () => {
+  const f = fixture();
+  expect(hasActiveRetainedSchedule(f.store, TASK)).toBe(false);
+  expect(retain(f, f.source([schedule("aut_wake")]))).toMatchObject({ ok: true });
+  expect(hasActiveRetainedSchedule(f.store, TASK)).toBe(true);
+  expect(controlRetainedSchedule(f.store, TASK, "aut_wake", "pause", NOW, VERSION)).toEqual({
+    ok: true,
+    status: "paused",
+  });
+  expect(hasActiveRetainedSchedule(f.store, TASK)).toBe(false);
+  expect(controlRetainedSchedule(f.store, TASK, "aut_wake", "resume", NOW, VERSION)).toEqual({
+    ok: true,
+    status: "active",
+  });
+  expect(hasActiveRetainedSchedule(f.store, TASK)).toBe(true);
+  const database = join(f.root, "retained", retainedSessionKey(TASK), "opencode.db");
+  writeFileSync(database, "unverified");
+  expect(() => hasActiveRetainedSchedule(f.store, TASK)).toThrow(/verified/u);
+});
 
 describe("fencing a scheduled wake's exact predecessor", () => {
   function hiddenPredecessor(root: string): string {

@@ -175,6 +175,46 @@ async function completedInstall(): Promise<void> {
   expect(result.summary.completionRecorded).toBe(true);
 }
 describe("composed verification dependency bootstrap", () => {
+  it("records the governed verification lockfile refusal without installation or manifest contents", async () => {
+    writeFileSync(
+      join(root, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "": { name: "private-fixture-package", devDependencies: { typescript: "^5.0.0" } },
+        },
+      }),
+    );
+    const run = vi.fn<RunCommandDeps["spawn"]>();
+    spawnBoundary.run = run;
+    const result = await manager().runToReport(
+      { projectId: root, kinds: ["typecheck"], correlationId: "bootstrap-lockfile-request" },
+      new AbortController().signal,
+    );
+
+    expect(result.report.dependencies).toMatchObject({
+      state: "refused",
+      lockfile: "present",
+      refusalReason: "lockfile-mismatch",
+    });
+    expect(result.report.dependencies?.detail).toMatch(/restore.+update.+verification/iu);
+    expect(result.report.results[0]?.status).toBe("skipped");
+    expect(run).not.toHaveBeenCalled();
+    expect(proxyStart).not.toHaveBeenCalled();
+    const raw = readPersistedActivityLog(stateDir);
+    const line = persistedActivityLogLines(raw, "editor.verification.dependencies").at(-1);
+    expect(
+      expectActivityLogProof("editor.verification.dependencies.emitted-line", line ?? ""),
+    ).toMatchObject({
+      correlationId: "bootstrap-lockfile-request",
+      state: "refused",
+      lockfile: "present",
+      refusalReason: "lockfile-mismatch",
+    });
+    expect(raw).not.toContain("private-fixture-package");
+    expect(raw).not.toContain(root);
+  });
+
   it("persists the real proxy failure with its initiating correlation and classified cause", async () => {
     proxyStart.mockRejectedValue(failure());
     const result = await manager().runToReport(

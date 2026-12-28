@@ -56,6 +56,7 @@ const CopyIcon = Icons.copy;
 type CommitComposerLayout = "sidebar" | "workspace";
 
 interface CommitComposerProps {
+  readonly draftNotice?: ReactNode;
   /** Non-empty when a repository is selected; the composer is inert otherwise. */
   readonly projectId: string | null;
   readonly branchName?: string | undefined;
@@ -1022,6 +1023,7 @@ interface AppliedCommitDraft {
 // draft response must not overwrite fields the user edited or describe a changed staged set while
 // the generation was in flight.
 interface DraftGenerationToken {
+  readonly messageVersion: number;
   readonly summary: string;
   readonly body: string;
   readonly revision: string;
@@ -1086,6 +1088,7 @@ interface ClearStaleCommitDraftInput {
   readonly body: string;
   readonly setSummary: (value: string) => void;
   readonly setBody: (value: string) => void;
+  readonly discard?: ((draft: CommitDraftParts | undefined) => void) | undefined;
 }
 
 function useClearStaleCommitDraft({
@@ -1095,6 +1098,7 @@ function useClearStaleCommitDraft({
   body,
   setSummary,
   setBody,
+  discard,
 }: ClearStaleCommitDraftInput): void {
   useEffect(() => {
     appliedDraftRef.current = clearStaleAppliedDraft(
@@ -1102,11 +1106,14 @@ function useClearStaleCommitDraft({
       revision,
       composeCommitMessage(summary, body),
       () => {
-        setSummary("");
-        setBody("");
+        if (discard !== undefined) discard(undefined);
+        else {
+          setSummary("");
+          setBody("");
+        }
       },
     );
-  }, [appliedDraftRef, body, revision, setBody, setSummary, summary]);
+  }, [appliedDraftRef, body, discard, revision, setBody, setSummary, summary]);
 }
 
 function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFields {
@@ -1117,9 +1124,11 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
   const [body, setBody] = useControlledComposerField(props.bodyValue, props.onBodyChange);
   const appliedDraftRef = useRef<AppliedCommitDraft | null>(null);
   const draftRevision = props.revision;
+  const applySuggestion = props.onApplySuggestion;
   useClearStaleCommitDraft({
     appliedDraftRef,
     revision: draftRevision,
+    discard: applySuggestion,
     summary,
     body,
     setSummary,
@@ -1128,8 +1137,11 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
   const applyDraft = useCallback(
     (message: string): void => {
       const draft = splitCommitMessageDraft(message);
-      setSummary(draft.summary);
-      setBody(draft.body);
+      if (applySuggestion !== undefined) applySuggestion(draft);
+      else {
+        setSummary(draft.summary);
+        setBody(draft.body);
+      }
       // Store the normalized composed message so `clearStaleAppliedDraft` compares canonical
       // forms — a raw `message` with CRLF or trailing whitespace never equals the composer's
       // own `composeCommitMessage(summary, body)`, so a stale draft would linger past a
@@ -1139,7 +1151,7 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
         revision: draftRevision,
       };
     },
-    [draftRevision, setBody, setSummary],
+    [applySuggestion, draftRevision, setBody, setSummary],
   );
   const updateSummary = useCallback(
     (value: string): void => {
@@ -1159,7 +1171,12 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
 }
 
 function tokenMatches(a: DraftGenerationToken, b: DraftGenerationToken): boolean {
-  return a.summary === b.summary && a.body === b.body && a.revision === b.revision;
+  return (
+    a.messageVersion === b.messageVersion &&
+    a.summary === b.summary &&
+    a.body === b.body &&
+    a.revision === b.revision
+  );
 }
 
 const STAGED_DRAFT_DISCARDED_MESSAGE =
@@ -1312,21 +1329,26 @@ function useCommitPreviewRefresh(props: CommitComposerProps, state: CommitCompos
 function useDraftGenerationTokenReader(
   fields: CommitDraftFields,
   revision: string,
+  messageVersion = 0,
 ): () => DraftGenerationToken {
   const tokenRef = useRef<DraftGenerationToken>({
     summary: fields.summary,
     body: fields.body,
+    messageVersion,
     revision,
   });
   tokenRef.current = {
     summary: fields.summary,
     body: fields.body,
+    messageVersion,
     revision,
   };
   return useCallback((): DraftGenerationToken => tokenRef.current, []);
 }
 
 interface CommitDraftControllerInput {
+  readonly messageVersion?: number | undefined;
+  readonly onApplySuggestion?: ((draft: CommitDraftParts | undefined) => void) | undefined;
   readonly revision: string;
   readonly summaryValue?: string | undefined;
   readonly bodyValue?: string | undefined;
@@ -1346,7 +1368,7 @@ export function useCommitDraftController(
 ): CommitDraftController {
   const fields = useCommitDraftFields(props);
   const revision = props.revision;
-  const readToken = useDraftGenerationTokenReader(fields, revision);
+  const readToken = useDraftGenerationTokenReader(fields, revision, props.messageVersion);
   const draftGeneration = useCommitDraftGeneration(
     props.onGenerateDraft,
     fields.applyDraft,
@@ -1462,6 +1484,7 @@ export function CommitComposer(props: CommitComposerProps): ReactNode {
         <header>
           <h3 className={styles.cmpComposerTitle}>{t("commitComposer.action.commit")}</h3>
         </header>
+        {props.draftNotice}
         <CommitComposerContents props={props} controller={controller} t={t} />
       </section>
     </OperationInProgressContext.Provider>

@@ -7178,12 +7178,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-verification/src/workspaceMembers.ts",
-      "owner": "workspaceMemberRoots",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-workflows/src/bug-investigation/memory.ts",
       "owner": "acquireMemoryContext",
       "kind": "unregistered-catch",

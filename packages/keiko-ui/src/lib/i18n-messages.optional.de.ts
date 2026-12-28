@@ -4609,6 +4609,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.panel.diffOpened": "Änderungsansicht geöffnet.",
   "gitClientWindow.sync.editorReconciliationFailed":
     "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfe offene Dateien, bevor du fortfährst.",
+  "chat.turn.answerInterrupted": "Antwort unterbrochen",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
   "chat.answerCut.length.title": "Antwort am Längenlimit abgeschnitten",
@@ -4802,6 +4803,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.draft.body": "Textkörper",
   "commitComposer.draft.stagedChanged":
     "Die vorgemerkten Änderungen haben sich geändert. Erzeuge einen Entwurf für die aktuelle Auswahl.",
+  "commitComposer.draft.otherCheckout":
+    "Diese Nachricht gehört zum vorherigen Checkout. Kopiere den gewünschten Text, bevor du die lokale Änderung verwirfst.",
   "commitComposer.draft.editsKept":
     "Deine Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
   "commitComposer.draft.applied":
@@ -5108,6 +5111,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "searchPanel.error.allRootsFailed": "Die Workspace-Suche ist für alle Roots fehlgeschlagen.",
   "searchPanel.error.applyFailed": "Die Anwendung der Workspace-Ersetzung ist fehlgeschlagen.",
   "searchPanel.error.invalidRegex": "Der reguläre Ausdruck ist ungültig.",
+  "searchPanel.error.insertionPreviewChanged":
+    "Eine Datei hat sich nach der Ersetzungsvorschau geändert. Erstelle die Vorschau erneut.",
   "searchPanel.error.previewFailed": "Die Ersetzungsvorschau ist fehlgeschlagen.",
   "searchPanel.error.searchFailed": "Die Workspace-Suche ist fehlgeschlagen.",
   "searchPanel.field.excludeGlob": "Ausschluss-Glob",
@@ -5137,6 +5142,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "{count} Root-Vorschauen bereit. Jeden Root einzeln prüfen und anwenden.{errors}",
   "searchPanel.replace.noPreviewComputed": "Es wurde noch keine Ersetzungsvorschau berechnet.",
   "searchPanel.replace.omittedSuffix": " {count} Dateien ausgelassen.",
+  "searchPanel.replace.openBufferRecovery":
+    " Prüfe und speichere ungespeicherte Änderungen im Editor und öffne dann erneut die Vorschau.",
   "searchPanel.replace.rootPrefixedStatus": "{rootLabel}: {message}",
   "searchPanel.replace.searchLimitSuffix":
     " Die Suche hat nicht jeden Treffer erfasst; diese Vorschau ist möglicherweise unvollständig.",

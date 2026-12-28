@@ -4377,6 +4377,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.panel.diffOpened": "Changes view opened.",
   "gitClientWindow.sync.editorReconciliationFailed":
     "Pull completed, but editor buffers need recovery. Review open files before continuing.",
+  "chat.turn.answerInterrupted": "Answer interrupted",
   "chat.turn.failed": "Turn failed",
   "chat.turn.cancelled": "Turn cancelled",
   "chat.answerCut.length.title": "Answer stopped at the length limit",
@@ -4559,6 +4560,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.draft.body": "Body",
   "commitComposer.draft.stagedChanged":
     "The staged changes changed. Generate a draft for the current selection.",
+  "commitComposer.draft.otherCheckout":
+    "This message belongs to the previous checkout. Copy any text you need before discarding the local edit.",
   "commitComposer.draft.editsKept": "Your edits were kept. The generated draft was discarded.",
   "commitComposer.draft.applied": "Commit draft added to Summary and Description.",
   "commitComposer.error.draftRepositoryRoot":
@@ -4852,6 +4855,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "searchPanel.error.allRootsFailed": "Workspace search failed for every root.",
   "searchPanel.error.applyFailed": "Workspace replace apply failed.",
   "searchPanel.error.invalidRegex": "The regular expression is not valid.",
+  "searchPanel.error.insertionPreviewChanged":
+    "A file changed after the replace preview. Preview the changes again.",
   "searchPanel.error.previewFailed": "Replace preview failed.",
   "searchPanel.error.searchFailed": "Workspace search failed.",
   "searchPanel.field.excludeGlob": "Exclude glob",
@@ -4881,6 +4886,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "{count} root previews ready. Review and apply each root separately.{errors}",
   "searchPanel.replace.noPreviewComputed": "No replace preview has been computed.",
   "searchPanel.replace.omittedSuffix": " {count} files omitted.",
+  "searchPanel.replace.openBufferRecovery":
+    " In the editor, review and save any unsaved changes, then preview again.",
   "searchPanel.replace.rootPrefixedStatus": "{rootLabel}: {message}",
   "searchPanel.replace.searchLimitSuffix":
     " Search did not scan every match; this preview may be incomplete.",

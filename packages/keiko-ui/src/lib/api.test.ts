@@ -3661,6 +3661,24 @@ describe("sendDesktopChatStream — SSE residual lineBuffer flush", () => {
     expect(handlers.onError).not.toHaveBeenCalled();
   });
 
+  it("rejects a reply that reaches EOF without a terminal event after a token", async () => {
+    const stream = makeSseStream(['event: token\ndata: {"text":"Visible prefix"}\n\n']);
+    const handlers = makeStreamHandlers();
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    const correlationId = "ui_stream-unexpected-eof";
+
+    await expect(
+      sendDesktopChatStream(
+        { chatId: "c2", projectPath: "/repo", content: "hello" },
+        new AbortController().signal,
+        handlers,
+        correlationId,
+      ),
+    ).rejects.toMatchObject({ code: "GATEWAY_TRANSPORT", correlationId });
+    expect(handlers.onToken).toHaveBeenCalledExactlyOnceWith("Visible prefix");
+    expect(handlers.onDone).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed contract-owned SSE payloads with a user-facing ApiError", async () => {
     const stream = makeSseStream([
       `event: done\ndata: ${JSON.stringify({ chat: { id: "c3" }, messages: "bad" })}\n\n`,
@@ -3803,7 +3821,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
     "reports established SSE ownership with %s without changing the supplied request identity",
     async (responseId) => {
       const fetchMock = vi.fn().mockResolvedValue(
-        new Response("", {
+        new Response('event: done\ndata: {"chat":{"id":"c6"},"messages":[]}\n\n', {
           headers: { "Content-Type": "text/event-stream", [CORRELATION_HEADER]: responseId },
         }),
       );

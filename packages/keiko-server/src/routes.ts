@@ -102,6 +102,8 @@ import {
 } from "./chat-handlers.js";
 import { handleSendDesktopChatStream } from "./chat-stream-handlers.js";
 import {
+  handleReadGitCommitDraft,
+  handleSaveGitCommitDraft,
   handleReadChatDraft,
   handleReadCodingWorkbenchDraft,
   handleSaveChatDraft,
@@ -665,6 +667,11 @@ function dispatchGitChangeApplyDescription(
   gitChangeApplyDescriptionHandler ??= createHandleGitChangeApplyDescription();
   return gitChangeApplyDescriptionHandler(ctx, deps);
 }
+
+const GIT_COMMIT_DRAFT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
+  { method: "GET", pattern: "/api/git/commit-drafts/:id", handler: handleReadGitCommitDraft },
+  { method: "PUT", pattern: "/api/git/commit-drafts/:id", handler: handleSaveGitCommitDraft },
+];
 
 const LOCAL_KNOWLEDGE_SOURCE_REMOVAL_ROUTE: HumanRouteTableEntry = {
   method: "DELETE",
@@ -1951,6 +1958,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/diagnostics/report/download/:downloadId",
     handler: handleDownloadSupportReport,
   },
+  ...GIT_COMMIT_DRAFT_ROUTE_GROUP,
   ...CHAT_WRITE_APPROVAL_ROUTE_GROUP,
   ...JIRA_REPORT_ROUTE_GROUP,
   ...JIRA_DRAFT_ROUTE_GROUP,

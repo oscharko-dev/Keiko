@@ -160,6 +160,11 @@ the export map.
 - Workspace search & replace derives its ranges, base hash, and replacement text from the same bytes
   the write preflight compares against, so a file containing secret-shaped text edits correctly and
   the human approves the diff that will actually be written.
+  For a zero-width insertion, the UI also compares the preview's exact base hash with the
+  source displayed for review and with the live open buffer before applying. An empty
+  original range alone cannot prove that the insertion is still at the reviewed position.
+  The server planner uses the same logical line boundaries as the editor, preserving LF,
+  CRLF, and lone-CR terminators in the reviewed ranges and writes.
 - The package's public barrel still exposes exactly one read, and it still redacts. An evidence-lane
   caller written without knowledge of this ADR gets the safe lane by default.
 - A new unredacted read now exists in the repository. Its safety rests on the module graph, the type

@@ -546,6 +546,8 @@ describe("API BFF boundary helpers", () => {
       'data: {"text":"Hi"}',
       "event: model-status",
       'data: {"state":"recovered"}',
+      "event: done",
+      'data: {"chat":{"id":"chat-1"},"messages":[]}',
       "",
     ].join("\n");
     vi.stubGlobal(
@@ -599,9 +601,15 @@ describe("API BFF boundary helpers", () => {
   it("passes count-only model progress on and rejects a frame that carries more", async () => {
     const request = { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" };
     const frames = (data: string): string =>
-      ["event: model-progress", `data: ${data}`, "event: token", 'data: {"text":"Hi"}', ""].join(
-        "\n",
-      );
+      [
+        "event: model-progress",
+        `data: ${data}`,
+        "event: token",
+        'data: {"text":"Hi"}',
+        "event: done",
+        'data: {"chat":{"id":"chat-1"},"messages":[]}',
+        "",
+      ].join("\n");
     const handlers = (): {
       readonly onToken: () => void;
       readonly onDone: () => void;

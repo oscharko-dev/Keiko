@@ -2,6 +2,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useReducer,
   useRef,
   useState,
@@ -16,7 +17,11 @@ import type {
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { fetchCodingTask, updateCodingTask } from "@/lib/coding-history-api";
-import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
+import {
+  changedTaskIdOf,
+  CODING_HISTORY_CHANGED,
+  removedRepositoryOf,
+} from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -223,7 +228,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const controller = useTaskLoader(latest);
   const { detail, load } = controller;
   const scopeTasks = useScopeTasks(detail);
-  useTaskUpdates(controller.setDetail);
+  useTaskUpdates(controller);
   const { slotTask, ...taskSwitch } = useSlotTaskSwitch(latest, controller);
   useRemovedRepository(latest, controller, ignoredRun, scopeTasks, taskSwitch.releaseDraftOf);
   const { switchTo, syncScope } = taskSwitch;
@@ -1065,27 +1070,59 @@ function useHistoryScope(
   return tracker;
 }
 
-/**
- * Shows a rename or status change of the displayed task made elsewhere (Coding History) at once.
- * The event carries the server's updated record, so nothing is read again (#4491).
- */
-function useTaskUpdates(setDetail: TaskLoader["setDetail"]): void {
+/** A branch invalidation reads through this window's task loader, including its scope and Retry. */
+function useTaskUpdates(controller: TaskLoader): void {
+  const { detail, pending, reading, load } = controller;
+  const afterSelection = useRef<string | undefined>(undefined);
+  const reload = useEffectEvent((taskId: string): void => {
+    const selection = reading.current;
+    if (selection?.activate === true) {
+      if (selection.taskId === taskId) afterSelection.current = taskId;
+      return;
+    }
+    if (detail?.task.id === taskId || selection?.taskId === taskId) void load(taskId, false);
+  });
+  const merge = useEffectEvent((task: unknown): void => mergeTaskUpdate(task, controller));
   useEffect(() => {
     const apply = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
-      const task: unknown = event.detail;
-      setDetail((current) => {
-        if (current === null || !sameTask(task, current.task)) return current;
-        return task.status === "completed" && current.task.status !== "completed"
-          ? null
-          : { ...current, task };
-      });
+      const changedTaskId = changedTaskIdOf(event);
+      if (changedTaskId !== undefined) {
+        reload(changedTaskId);
+        return;
+      }
+      merge(event.detail);
     };
     window.addEventListener(CODING_HISTORY_CHANGED, apply);
     return (): void => {
       window.removeEventListener(CODING_HISTORY_CHANGED, apply);
     };
-  }, [setDetail]);
+  }, []);
+  useEffect(() => {
+    const taskId = afterSelection.current;
+    if (pending || taskId === undefined) return;
+    afterSelection.current = undefined;
+    if (detail?.task.id === taskId) void load(taskId, false);
+  }, [detail, load, pending]);
+}
+
+function mergeTaskUpdate(task: unknown, controller: TaskLoader): void {
+  const reading = controller.reading.current;
+  if (
+    reading !== undefined &&
+    !reading.activate &&
+    sameTask(task, reading.taskId) &&
+    task.status === "completed" &&
+    !isCompletedTask(controller.detail, reading.taskId)
+  ) {
+    retireTaskRead(controller, false);
+  }
+  controller.setDetail((current) => {
+    if (current === null || !sameTask(task, current.task.id)) return current;
+    return task.status === "completed" && current.task.status !== "completed"
+      ? null
+      : { ...current, task: { ...task, branch: current.task.branch } };
+  });
 }
 
 interface RemovedRepositoryRefs {
@@ -1176,12 +1213,12 @@ function useRemovedRepository(
 }
 
 // `updateCodingTask` sends the server's record of the task; a plain history change carries none.
-function sameTask(value: unknown, task: CodingHistoryTask): value is CodingHistoryTask {
+function sameTask(value: unknown, taskId: string): value is CodingHistoryTask {
   return (
     typeof value === "object" &&
     value !== null &&
     "id" in value &&
-    value.id === task.id &&
+    value.id === taskId &&
     "title" in value &&
     typeof value.title === "string"
   );
@@ -1236,6 +1273,7 @@ function useScopeRestore(
 ): void {
   const root = latest.current.root;
   const workspaceId = latest.current.workspace?.activeInstance?.workspaceId;
+  const branch = latest.current.workspace?.activeInstance?.taskBranch;
   useEffect(() => {
     const current = latest.current;
     // A run in progress keeps its scope; a selection opens its own task through the switch.
@@ -1245,7 +1283,7 @@ function useScopeRestore(
       void load(task.taskId, false, "refresh");
     // With nothing to return to the scope still takes the shown task off the screen, and its draft.
     syncScope();
-  }, [root, workspaceId, latest, scopeTasks, load, syncScope]);
+  }, [root, workspaceId, branch, latest, scopeTasks, load, syncScope]);
 }
 
 /** The followed task, unless this window already showed it under another repository. */
@@ -1885,7 +1923,8 @@ function useFollowedRun(
   // The run's identity as the window follows it; only a revision bump within it is a refresh.
   const followed = useRef<string | undefined>(undefined);
   const statusRead = snapshot !== null;
-  const activeWorkspaceId = input.workspace?.activeInstance?.workspaceId;
+  const workspace = input.workspace?.activeInstance;
+  const bindingKey = JSON.stringify([workspace?.workspaceId, workspace?.taskBranch]);
   // #4068 W9: after a server restart the restored run's task was read before the browser was
   // paired again. The server answers an unpaired caller exactly like an unknown task, so that read
   // failed, and nothing read it again once the pairing arrived without a page load. The restore
@@ -1904,7 +1943,7 @@ function useFollowedRun(
       onResolved(slotRunKey(snapshot?.conversationId, snapshot?.runId));
     };
     if (id === undefined) return resolved();
-    const key = [id, snapshot?.runId, snapshot?.state, activeWorkspaceId, active, redemptions];
+    const key = [id, snapshot?.runId, snapshot?.state, bindingKey, active, redemptions];
     const same = followed.current === key.join("|");
     followed.current = key.join("|");
     if (same) refresh({ taskId: id, runId: snapshot?.runId });
@@ -1917,7 +1956,7 @@ function useFollowedRun(
     // Native input can be published while the same run stays running. Its durable transcript
     // is re-read on the existing server revision; the UI never invents a pending turn.
     snapshot?.revision,
-    activeWorkspaceId,
+    bindingKey,
     active,
     redemptions,
     load,

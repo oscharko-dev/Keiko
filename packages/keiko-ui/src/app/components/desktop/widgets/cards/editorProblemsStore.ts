@@ -12,6 +12,7 @@
 import type {
   EditorProblem,
   EditorProblemSeverity,
+  VerificationDependencyRefusalReason,
   VerificationKind,
   VerificationReport,
   VerificationResult,
@@ -100,6 +101,8 @@ export function verificationResultToProblems(result: VerificationResult): readon
   }));
 }
 
+export const DEPENDENCY_PROBLEM_ID = "v:dependencies";
+
 const DEPENDENCY_PROBLEM_STATES: ReadonlySet<string> = new Set(["failed", "refused", "timed-out"]);
 
 // Why the project's packages were not installed (#4885): the checks then never ran, and without this
@@ -111,7 +114,7 @@ export function dependencyProblems(report: VerificationReport): readonly EditorP
   if (!DEPENDENCY_PROBLEM_STATES.has(dependencies.state)) return [];
   return [
     {
-      id: "v:dependencies",
+      id: DEPENDENCY_PROBLEM_ID,
       severity: "warning",
       source: "verification",
       file: "(npm install)",
@@ -177,6 +180,7 @@ export type EditorProblemsSourceHealth = "healthy" | "reconnecting" | "failed";
 export interface EditorProblemsStoreSnapshot {
   readonly problems: readonly EditorProblem[];
   readonly verificationSourceHealth: EditorProblemsSourceHealth;
+  readonly dependencyRefusalReason?: VerificationDependencyRefusalReason;
 }
 
 const projectStates = new Map<string, ProjectProblemsState>();
@@ -219,9 +223,11 @@ function pruneIfEmpty(root: string, entry: ProjectProblemsState): void {
 }
 
 function updateSnapshot(entry: ProjectProblemsState): void {
+  const dependencyRefusalReason = entry.latestReport?.dependencies?.refusalReason;
   entry.snapshot = {
     problems: entry.problems,
     verificationSourceHealth: entry.verificationSourceHealth,
+    ...(dependencyRefusalReason === undefined ? {} : { dependencyRefusalReason }),
   };
 }
 

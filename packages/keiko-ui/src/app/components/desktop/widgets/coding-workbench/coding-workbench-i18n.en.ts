@@ -632,7 +632,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.start": "Start coding run",
   "codingWorkbench.composer.pause": "Pause run",
   "codingWorkbench.composer.taskBranchMoved":
-    "This task works on the branch {taskBranch}, but the next run would use {nextBranch}. Choose {taskBranch} in the branch control to continue here, or start a new task.",
+    "This task was on {taskBranch}. The checkout is now on {nextBranch}. Confirm the current branch or choose the task’s branch before continuing.",
+  "codingWorkbench.composer.taskBranchDetached":
+    "This task was on {taskBranch}. The checkout has no current local branch. Choose a branch before continuing.",
+  "codingWorkbench.composer.taskBranchContinue": "Continue on {branch}",
+  "codingWorkbench.composer.taskBranchConfirmFailed":
+    "The branch could not be confirmed. Refresh the checkout and try again.",
+  "codingWorkbench.composer.taskBranchActiveSchedules":
+    "Pause this task’s active schedules before continuing on another branch.",
   "codingWorkbench.composer.resume": "Resume run",
   "codingWorkbench.composer.send": "Send follow-up",
   "codingWorkbench.composer.sendNow": "Send now",

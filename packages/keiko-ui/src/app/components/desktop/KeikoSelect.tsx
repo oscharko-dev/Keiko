@@ -360,11 +360,11 @@ function OverflowOptionButton({
           {option.label}
         </span>
         {option.description !== undefined ? (
-          <span className="ksel-option-desc">{option.description}</span>
+          <span className="ksel-option-desc"> {option.description}</span>
         ) : null}
       </span>
       {option.badge !== undefined ? (
-        <span className="ksel-option-badge">{option.badge}</span>
+        <span className="ksel-option-badge"> {option.badge}</span>
       ) : null}
       {tooltipPosition !== null
         ? createPortal(
@@ -632,6 +632,27 @@ function KeikoSelectMenu({
   );
 }
 
+function SelectTriggerCopy({
+  selected,
+  placeholder,
+  showDescription,
+}: {
+  readonly selected: KeikoSelectOption | undefined;
+  readonly placeholder: string;
+  readonly showDescription: boolean;
+}): ReactNode {
+  const visibleLabel = selected?.label ?? placeholder;
+  const visibleDescription = showDescription ? (selected?.description ?? null) : null;
+  return (
+    <span className="ksel-trigger-copy">
+      <span className="ksel-trigger-label">{visibleLabel}</span>
+      {visibleDescription !== null ? (
+        <span className="ksel-trigger-desc">{visibleDescription}</span>
+      ) : null}
+    </span>
+  );
+}
+
 export default function KeikoSelect({
   value,
   sections,
@@ -699,8 +720,6 @@ export default function KeikoSelect({
     .flatMap((section) => section.options)
     .find((option) => option.value === value);
   const resolvedPlaceholder = placeholder ?? t("select.placeholder");
-  const visibleLabel = selectedOption?.label ?? resolvedPlaceholder;
-  const visibleDescription = showTriggerDescription ? (selectedOption?.description ?? null) : null;
   const menuLabel = menuTitle ?? ariaLabel ?? resolvedPlaceholder;
 
   // Stable, so it doubles as the listener that closes this menu when another select opens.
@@ -981,8 +1000,10 @@ export default function KeikoSelect({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, activeIndex, closeMenu, flatOptions, selectedIndex]);
 
+  const noChoices = !open && flatOptions.length === 0;
+  const triggerUnavailable = busy || noChoices;
   const triggerClasses = buildTriggerClasses({
-    disabled: disabled || busy,
+    disabled: disabled || triggerUnavailable,
     mono,
     open,
     openUp,
@@ -1047,9 +1068,9 @@ export default function KeikoSelect({
         aria-labelledby={ariaLabelledBy}
         /* eslint-disable-next-line jsx-a11y/no-autofocus -- callers opt in for modal initial-focus handoff. */
         autoFocus={autoFocus}
-        className={triggerClasses}
+        className={noChoices ? `${triggerClasses} ${styles.cmpEmptyTrigger ?? ""}` : triggerClasses}
         disabled={disabled}
-        aria-disabled={busy ? true : undefined}
+        aria-disabled={triggerUnavailable ? true : undefined}
         aria-busy={busy ? true : undefined}
         onClick={() => {
           if (open) closeMenu();
@@ -1067,12 +1088,11 @@ export default function KeikoSelect({
         {leadingVisual !== undefined ? (
           <span className="ksel-trigger-leading">{leadingVisual}</span>
         ) : null}
-        <span className="ksel-trigger-copy">
-          <span className="ksel-trigger-label">{visibleLabel}</span>
-          {visibleDescription !== null ? (
-            <span className="ksel-trigger-desc">{visibleDescription}</span>
-          ) : null}
-        </span>
+        <SelectTriggerCopy
+          selected={selectedOption}
+          placeholder={resolvedPlaceholder}
+          showDescription={showTriggerDescription}
+        />
         {showChevron ? (
           <span
             aria-hidden="true"

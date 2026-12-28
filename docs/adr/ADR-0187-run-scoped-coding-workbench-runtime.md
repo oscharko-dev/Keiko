@@ -153,8 +153,17 @@ one and stays addressable by ID. Manual and scheduled continuations consult the 
 record: a person's message starts at once, a schedule waits until the person has gone on. The workspace, scheduling and automatic model-check guards use the same
 occupancy rule: a run holds its slot until it ends (ADR-0137 D5). Startup closes open rows before
 restoring the windows. Continuing the task can still link the run as a predecessor. A refusal
-names the hold in the Workbench and the Activity Log. Changing the branch of a shared
-Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.
+names the hold in the Workbench and the Activity Log. A direct Local selection in Workbench writes
+the new branch binding and clears matching peer selections in one SQLite transaction.
+When the operator changes the branch in Keiko's Git window, the Git mutation retains the checkout
+claim through the update of its proved Local binding. The same transaction moves only that
+operator's tasks of the previous branch and same checkout. The Git window keeps matching peer
+selections as it follows their checkout. A checkout changed outside Keiko stays readable in Coding History with its original
+branch. Opening History does not switch Git back. Continuing on the new branch requires an explicit
+choice against the checkout's current branch and unchanged Git directory identity.
+Tasks with active retained schedules stay bound to the branch that received their consent.
+An operator can pause those schedules, confirm the branch in Workbench, and resume the schedules
+explicitly. A retained entry that cannot be verified blocks the branch update.
 The Local switch protects ignored files. If selection fails after Git reaches the verified target,
 Keiko returns to the proved original branch and HEAD using a non-forcing switch. If the switch
 outcome cannot be proved, Keiko reports checkout drift and preserves the index and files for review.

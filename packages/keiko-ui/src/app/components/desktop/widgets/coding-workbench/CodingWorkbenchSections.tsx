@@ -1,6 +1,7 @@
 import { autonomyOptions } from "../../autonomyOptions";
 import { ModelSpeedGauge } from "../../model-speed/ModelSpeedGauge";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
+import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import {
   useCallback,
   useEffect,
@@ -96,6 +97,7 @@ import type { DraftJoinHold } from "./useSentDraftHold";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
 import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
+import { useComposerMenuPress } from "./useComposerMenuPress";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
@@ -1266,6 +1268,7 @@ function ComposerConfigurationControls({
   t,
   leading,
 }: ControlProps & { readonly leading: ReactNode }): ReactNode {
+  const menuPress = useComposerMenuPress();
   const customAgents = useCustomPrimaryAgents(input);
   const efforts = selectedComposerModel(input)?.reasoningEfforts ?? [];
   // #3563 owner directive: only Keiko Gateway ships today; a Codex-subscription source is not
@@ -1273,7 +1276,10 @@ function ComposerConfigurationControls({
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
-    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS} ${styles.cmpComposerConfiguration}`}>
+    <div
+      className={`cmp-bar-model ${COMPOSER_WRAP_CLASS} ${styles.cmpComposerConfiguration}`}
+      {...menuPress}
+    >
       {leading}
       <CodingModelControl input={input} t={t} />
       <ModelSpeedGauge />
@@ -1309,7 +1315,12 @@ function modelChipNaming(
 
 function CodingModelControl({ input, t }: ControlProps): ReactNode {
   const setupStep = useWorkbenchModelSetupStep();
-  if (input.runtimePreference !== "managed-gateway") return null;
+  const shown = input.runtimePreference === "managed-gateway";
+  const empty = shown && input.models.length === 0;
+  useEffect(() => {
+    if (empty) reportCodingWorkbenchInteraction({ interaction: "model-menu-unavailable" });
+  }, [empty]);
+  if (!shown) return null;
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
   const naming = modelChipNaming(input, t);
   return (

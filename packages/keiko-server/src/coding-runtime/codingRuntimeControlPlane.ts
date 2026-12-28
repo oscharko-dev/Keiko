@@ -447,7 +447,12 @@ function runContinuityDependencies(
     history:
       input.historyStore === undefined
         ? undefined
-        : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog),
+        : new CodingRuntimeHistory(
+            input.historyStore,
+            input.serverPrincipal,
+            input.activityLog,
+            input.sessionContinuity?.blocksCheckoutBranchMove,
+          ),
     sessionContinuity: input.sessionContinuity,
     verificationDebt: input.verificationDebt,
     settledFacts: input.settledFacts,

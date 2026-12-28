@@ -482,6 +482,18 @@ describe("isSafeGitRefName", () => {
 describe("optional complete Git directory metadata", () => {
   it("accepts additive complete metadata without requiring it on legacy envelopes", () => {
     expect(validateGitRepositoryStatusResponse(makeValidStatusResponse()).ok).toBe(true);
+    for (const owner of ["a".repeat(64), "7".repeat(64)]) {
+      expect(
+        validateGitRepositoryStatusResponse(makeValidStatusResponse({ commitDraftOwner: owner }))
+          .ok,
+      ).toBe(true);
+    }
+    for (const owner of [123, "g".repeat(64), "a".repeat(63), "", null]) {
+      expect(
+        validateGitRepositoryStatusResponse(makeValidStatusResponse({ commitDraftOwner: owner }))
+          .ok,
+      ).toBe(false);
+    }
     expect(
       validateGitRepositoryStatusResponse(
         makeValidStatusResponse({ selectedRootIgnored: true, untrackedDirectories: ["new"] }),

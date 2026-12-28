@@ -66,8 +66,22 @@ describe("movedTaskBranch", () => {
     expect(movedTaskBranch(detail(), { ...moved, repositoryRoot: null })).toBeNull();
   });
 
-  it("stays clear for closed, imported and non-local tasks", () => {
-    expect(movedTaskBranch(detail({ status: "completed" }), moved)).toBeNull();
+  it("asks before the next message can reopen a completed task on a different branch", () => {
+    const completed = detail({ status: "completed" });
+    expect(movedTaskBranch(completed, moved)).toEqual({
+      taskBranch: "fix/sum",
+      nextBranch: "main",
+    });
+    expect(movedTaskBranch(completed, { ...moved, checkoutBranch: "fix/sum" })).toBeNull();
+    const detached = { ...moved, noCurrentBranch: true, checkoutBranch: null };
+    expect(movedTaskBranch(completed, detached)).toEqual({
+      taskBranch: "fix/sum",
+      nextBranch: null,
+    });
+    expect(movedTaskBranch(completed, { ...moved, runIsActive: true })).toBeNull();
+  });
+
+  it("stays clear for imported and isolated tasks", () => {
     expect(movedTaskBranch(detail({ origin: "imported" }), moved)).toBeNull();
     expect(movedTaskBranch(detail({ workspaceId: "ws-isolated-1" }), moved)).toBeNull();
   });

@@ -939,8 +939,8 @@ export interface ChatMessage {
   // Path/body-free scoped digest of a canonical client turn. It lets the browser reconcile one
   // exact durable user row after a failed request without exposing the caller's raw turn identity.
   readonly canonicalTurnRef?: string | undefined;
-  // State-only lifecycle projection for a canonical user turn. Provider details and transcript
-  // bodies never ride this field.
+  // State-only lifecycle projection for a canonical user turn or an interrupted assistant
+  // answer. Provider details and transcript bodies never ride this field.
   readonly turnState?: ChatTurnState | undefined;
   // Regeneration preserves every assistant body under the same stable message identity. The
   // monotonic version relationship is explicit; diagnostics and evidence consume only these

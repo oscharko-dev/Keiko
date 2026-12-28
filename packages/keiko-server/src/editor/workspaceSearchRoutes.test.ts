@@ -1200,6 +1200,84 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     expect(content).toBe('export const value = "readConfig";');
   });
 
+  it("checks the exact reviewed insertion base before applying to a closed file", async () => {
+    const path = "src/insertion.ts";
+    await writeFile(join(root, path), "const value = true;\n", "utf8");
+    const insertion = {
+      mode: "regex",
+      query: "z*",
+      replacement: "// reviewed ",
+      includeGlobs: [path],
+    };
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody(insertion), "/api/editor/workspace-search/replace-preview"),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    const file = (preview.body as { files: (PreviewedFile & { edits: readonly unknown[] })[] })
+      .files[0];
+    if (file === undefined) throw new Error("missing reviewed insertion");
+    expect(file.edits[0]).toMatchObject({ originalText: "", newText: "// reviewed " });
+
+    const changed = "// typed after review\nconst value = true;\n";
+    await writeFile(join(root, path), changed, "utf8");
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody([file], insertion), "/api/editor/workspace-search/replace-apply"),
+      deps(),
+    );
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      appliedCount: 0,
+      conflicts: [{ path, reason: "write-conflict" }],
+    });
+    expect(await readFile(join(root, path), "utf8")).toBe(changed);
+  });
+
+  it.each([
+    { name: "LF", ending: "\n" },
+    { name: "CRLF", ending: "\r\n" },
+    { name: "CR", ending: "\r" },
+  ])("keeps reviewed insertion ranges outside $name terminators", async ({ ending }) => {
+    const path = "src/insertion.ts";
+    await writeFile(join(root, path), `ab${ending}bc${ending}`, "utf8");
+    const insertion = {
+      mode: "regex",
+      query: "z*",
+      replacement: "|",
+      includeGlobs: [path],
+    };
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody(insertion), "/api/editor/workspace-search/replace-preview"),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    const file = (preview.body as { files: (PreviewedFile & { edits: readonly unknown[] })[] })
+      .files[0];
+    if (file === undefined) throw new Error("missing reviewed insertion");
+
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody([file], insertion), "/api/editor/workspace-search/replace-apply"),
+      deps(),
+    );
+
+    expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+    expect(await readFile(join(root, path), "utf8")).toBe(`|a|b|${ending}|b|c|${ending}|`);
+    expect(file.edits).toEqual([
+      ...[1, 2].flatMap((line) =>
+        [1, 2, 3].map((column) => ({
+          range: { startLine: line, startColumn: column, endLine: line, endColumn: column },
+          originalText: "",
+          newText: "|",
+        })),
+      ),
+      {
+        range: { startLine: 3, startColumn: 1, endLine: 3, endColumn: 1 },
+        originalText: "",
+        newText: "|",
+      },
+    ]);
+  });
+
   it("reports a structured conflict when the file changed after preview", async () => {
     const file = await previewForApply();
     await writeFile(join(root, "src", "a.ts"), "export const changed = true;\n", "utf8");

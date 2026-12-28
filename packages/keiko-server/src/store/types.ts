@@ -149,6 +149,7 @@ export type ChatTurnAdmission =
       readonly assistantMessage: ChatMessage;
     }
   | { readonly kind: "in-progress"; readonly userMessage: ChatMessage }
+  | { readonly kind: "interrupted" }
   | { readonly kind: "conflict" };
 
 export type ChatTurnInspection =
@@ -160,6 +161,7 @@ export type ChatTurnInspection =
       readonly assistantMessage: ChatMessage;
     }
   | { readonly kind: "in-progress"; readonly userMessage: ChatMessage }
+  | { readonly kind: "interrupted" }
   | { readonly kind: "conflict" };
 
 export type ChatTurnCompletion =
@@ -221,6 +223,14 @@ export interface ChatMessagePage {
   readonly earlierCursor?: string;
 }
 
+export interface InterruptedChatAnswer {
+  readonly chatId: string;
+  readonly userMessageId: string;
+  readonly clientTurnId?: string | undefined;
+  readonly state: Extract<ChatTurnState, "failed" | "cancelled">;
+  readonly content: string;
+}
+
 export interface UiStore {
   readonly patchCleanup?: ApplyDeps["cleanupStore"];
   readonly jiraReportExports?: JiraReportExportStore;
@@ -259,6 +269,8 @@ export interface UiStore {
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;
   readonly updateChatDraft: (id: string, update: ChatDraftUpdate) => ChatDraft;
+  readonly readGitCommitDraft: (owner: string) => ChatDraft;
+  readonly updateGitCommitDraft: (owner: string, update: ChatDraftUpdate) => ChatDraft;
   readonly readCodingWorkbenchDraft: (windowId: string) => ChatDraft;
   readonly updateCodingWorkbenchDraft: (
     windowId: string,
@@ -377,6 +389,8 @@ export interface UiStore {
     userContent: string,
     assistantMessageId: string,
   ) => ChatTurnCompletion;
+  /** Settles the admitted turn and stores the text the stream published, in one transaction. */
+  readonly retainInterruptedChatAnswer: (answer: InterruptedChatAnswer) => ChatMessage | undefined;
   readonly failChatTurn: (
     chatId: string,
     clientTurnId: string,

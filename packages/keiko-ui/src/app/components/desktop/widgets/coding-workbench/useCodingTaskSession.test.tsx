@@ -7,7 +7,10 @@ import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSes
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
-import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
+import {
+  CODING_HISTORY_CHANGED,
+  notifyCodingHistoryRepositoryRemoved,
+} from "@/lib/coding-history-events";
 
 const scopeEffects = vi.hoisted(() => ({ deferred: false }));
 vi.mock("react", async (importOriginal) => {
@@ -118,6 +121,88 @@ function activeWorkspace(): ActiveWorkspaceApi {
 beforeEach(() => {
   vi.clearAllMocks();
   read.mockResolvedValue(detail);
+});
+
+function branchUpdatedInAnotherWindow(): void {
+  window.dispatchEvent(
+    new CustomEvent(CODING_HISTORY_CHANGED, {
+      detail: { changedTaskId: detail.task.id },
+    }),
+  );
+}
+
+describe("confirmed task branch refresh", () => {
+  beforeEach(() => {
+    read.mockReset().mockResolvedValue(detail);
+  });
+
+  function renderTask(): RenderHookResult<CodingTaskSession, unknown> {
+    const workspace = activeWorkspace();
+    return renderHook(() =>
+      useCodingTaskSession({
+        snapshot: snapshot(detail.task.id),
+        active: false,
+        root: "/repo",
+        workspace,
+        selection: undefined,
+      }),
+    );
+  }
+
+  it("keeps the most recently read branch when an earlier window's read settles last", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    const delayed = deferred<CodingHistoryDetail>();
+    const earlier = { ...detail, task: { ...detail.task, branch: "second" } };
+    const latest = { ...detail, task: { ...detail.task, branch: "third" } };
+    read.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(latest);
+    act(branchUpdatedInAnotherWindow);
+    act(branchUpdatedInAnotherWindow);
+    await waitFor(() => expect(result.current.detail?.task.branch).toBe("third"));
+    await act(async () => {
+      delayed.resolve(earlier);
+      await delayed.promise;
+    });
+    expect(result.current.detail?.task.branch).toBe("third");
+    const renamed = { ...earlier.task, title: "Renamed in History" };
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CODING_HISTORY_CHANGED, { detail: renamed }));
+    });
+    expect(result.current.detail?.task).toMatchObject({ title: renamed.title, branch: "third" });
+  });
+
+  it("lets a person retry a failed branch read without repeating the confirmation", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    read.mockRejectedValueOnce(new Error("Fixture history read failed"));
+    read.mockResolvedValueOnce({ ...detail, task: { ...detail.task, branch: "new-branch" } });
+    act(branchUpdatedInAnotherWindow);
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.detail?.task.branch).toBe(detail.task.branch);
+    act(() => result.current.retry?.());
+    await waitFor(() => expect(result.current.detail?.task.branch).toBe("new-branch"));
+    expect(result.current.error).toBe(false);
+  });
+
+  it("retires a branch read when another window completes the task", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    const delayed = deferred<CodingHistoryDetail>();
+    read.mockReturnValueOnce(delayed.promise);
+    act(branchUpdatedInAnotherWindow);
+    expect(result.current.pending).toBe(true);
+    const completed = { ...detail.task, status: "completed" };
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CODING_HISTORY_CHANGED, { detail: completed }));
+    });
+    expect(result.current.detail).toBeNull();
+    await act(async () => {
+      delayed.resolve({ ...detail, task: { ...detail.task, branch: "new-branch" } });
+      await delayed.promise;
+    });
+    expect(result.current.detail).toBeNull();
+    expect(result.current.pending).toBe(false);
+  });
 });
 
 // #4698 review: a Chat handoff into a reused slot must not fill the composer before the history

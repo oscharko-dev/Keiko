@@ -898,6 +898,14 @@ Review the parser tests.</textarea>
           standing status outside the scrollable activity log announces the explanation.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A local task follows a branch chosen in Keiko's Git window for its own checkout. After an
+          external switch, its transcript stays open with a calm hint naming the task's branch and
+          the checkout's current branch. Continue on the current branch only after the person
+          confirms it. If the checkout has no current local branch, they can choose one in the
+          branch control. If the task has active schedules, the branch choice asks the person to
+          pause them before continuing.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A read that fails says so where its result would appear, with the control that asks again.
           When the changes list or a file diff reaches its deadline, the message says that reading
           took too long, not only that it failed. In the Changes view this is the inline message of
@@ -905,7 +913,15 @@ Review the parser tests.</textarea>
           details were left out of the feed and cannot be read shows one quiet line with "Load
           again", as a command row does; details that are no longer held say so without a control.
           Where the composer is too narrow for the model's name, the model button's accessible name
-          and tooltip carry it, in Chat and in the Workbench alike.
+          and tooltip carry it, in Chat and in the Workbench alike. With an empty list of models,
+          the model picker shows that it is unavailable and keeps keyboard focus if it was focused.
+          The first activation opens the picker once choices arrive.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Loading repository and model choices can move a menu button in the composer. If a mouse
+          press started on an available button, a release in its original area still opens the same
+          menu after the button moves. Dragging away cancels the press. Keyboard activation goes to
+          the focused button.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           If Keiko cannot load a saved session to continue or fork a task, the run failure gives the

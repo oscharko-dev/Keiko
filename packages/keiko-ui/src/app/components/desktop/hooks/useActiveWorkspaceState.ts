@@ -27,6 +27,7 @@ import {
   prepareHandoffTaskWorkspace,
   repairTaskWorkspace,
   resumeTaskWorkspace,
+  selectLocalCheckout,
   setActiveTaskWorkspace,
   type ActiveWorkspaceView,
 } from "@/lib/task-workspace-api";
@@ -44,6 +45,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { PRIMARY_WORKBENCH_SLOT } from "@/lib/workbench-slot";
+import { notifyCodingHistoryTaskChanged } from "@/lib/coding-history-events";
 import type { ActiveWorkspaceApi } from "../context/ActiveWorkspaceContext";
 
 // The opaque actor identity for this single-operator Studio session. Held constant so lock ownership
@@ -589,6 +591,7 @@ export function useActiveWorkspaceState(
             await setActiveTaskWorkspace({
               workspaceId,
               requestedBy: STUDIO_OPERATOR,
+              ...(onPlaceOpen === undefined ? {} : { preserveCheckout: true }),
               workbenchSlot,
             });
           } catch (error) {
@@ -611,6 +614,27 @@ export function useActiveWorkspaceState(
 
   const clearActive = useCallback(
     (): Promise<boolean> => mutate(() => clearActiveTaskWorkspace(workbenchSlot)),
+    [mutate, workbenchSlot],
+  );
+
+  const confirmLocalTaskBranch = useCallback<
+    NonNullable<ActiveWorkspaceApi["confirmLocalTaskBranch"]>
+  >(
+    async ({ root, taskId, previousBranch, branch }) => {
+      const applied = await mutate(() =>
+        selectLocalCheckout({
+          root,
+          branch,
+          requestedBy: STUDIO_OPERATOR,
+          placeChosen: true,
+          continueTaskId: taskId,
+          previousTaskBranch: previousBranch,
+          workbenchSlot,
+        }),
+      );
+      if (applied) notifyCodingHistoryTaskChanged(taskId);
+      return applied;
+    },
     [mutate, workbenchSlot],
   );
 
@@ -713,6 +737,7 @@ export function useActiveWorkspaceState(
       inventoryUnavailable: state.inventoryUnavailable,
       refresh,
       switchTo,
+      confirmLocalTaskBranch,
       clearActive,
       pause,
       resume,
@@ -734,6 +759,7 @@ export function useActiveWorkspaceState(
       activeInstance,
       refresh,
       switchTo,
+      confirmLocalTaskBranch,
       clearActive,
       pause,
       resume,

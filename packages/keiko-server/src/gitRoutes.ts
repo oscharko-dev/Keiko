@@ -1,7 +1,17 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import type {
@@ -479,6 +489,7 @@ export type GitReadParameter =
 
 export interface GitReadRequest {
   readonly correlationId: RouteContext["correlationId"];
+  readonly pairedStatus?: boolean;
   readonly exactDiffPath?: true;
   readonly parameter: (name: GitReadParameter) => string | null;
   readonly resolve: (options: NormalizedGitRouteOptions) => ReturnType<typeof resolveRepository>;
@@ -487,6 +498,7 @@ export interface GitReadRequest {
 export function gitHttpReadRequest(ctx: RouteContext, deps: UiHandlerDeps): GitReadRequest {
   return {
     correlationId: ctx.correlationId,
+    pairedStatus: ctx.url.pathname === "/api/git/status" && hasManagedRootReadAuthority(deps, ctx),
     parameter: (name) => ctx.url.searchParams.get(name),
     resolve: (options) => resolveRepository(ctx, deps, options),
   };
@@ -1538,6 +1550,25 @@ async function runDiff(
   return runUntrackedDiff(repo, options, relativePath, path, result, maxBytes);
 }
 
+// A branch switch or commit keeps the checkout. Reinitialising at the same path or replacing
+// the linked worktree marker does not. Never follow a redirected marker to obtain an identity.
+export async function gitCommitDraftOwner(root: string): Promise<string | undefined> {
+  const marker = await lstat(join(root, ".git"), { bigint: true }).catch(() => undefined);
+  if (!marker || marker.ino === 0n || !(marker.isDirectory() || marker.isFile())) return undefined;
+  const identity = [root, marker.dev, marker.ino, marker.birthtimeNs];
+  if (marker.isFile()) identity.push(marker.ctimeNs);
+  return createHash("sha256").update(identity.join("\0")).digest("hex");
+}
+
+async function pairedDraftIdentity(
+  ctx: GitReadRequest,
+  root: string,
+): Promise<{ readonly commitDraftOwner?: string }> {
+  if (ctx.pairedStatus !== true) return {};
+  const commitDraftOwner = await gitCommitDraftOwner(root);
+  return commitDraftOwner === undefined ? {} : { commitDraftOwner };
+}
+
 export const handleGitStatus = gitHttpReadHandler(readGitStatus);
 export const handleHttpGitStatus = withGitReadCancellation(handleGitStatus);
 
@@ -1625,10 +1656,16 @@ export async function readGitStatus(
         ...headState,
         ...(untrackedDirectories === undefined ? {} : { untrackedDirectories }),
       });
+
       const pathFiltered = path !== undefined;
       return {
         status: 200,
-        body: await withStagedDigest(repo, options, redactedBody, pathFiltered),
+        body: await withStagedDigest(
+          repo,
+          options,
+          { ...redactedBody, ...(await pairedDraftIdentity(ctx, repo.repositoryRoot)) },
+          pathFiltered,
+        ),
       };
     },
   );

@@ -14,6 +14,7 @@ import type {
   WorkspaceSymbolSearchResponse,
   WorkspaceSymbolSearchResult,
 } from "@oscharko-dev/keiko-contracts";
+import { computeLineStarts, lineContentEnd } from "@oscharko-dev/keiko-contracts/line-offsets";
 import {
   compileSafeWorkspaceSearchRegex,
   validateWorkspaceReplaceApplyRequest,
@@ -364,15 +365,16 @@ function* replaceMatches(
   readonly lineIndex: number;
   readonly match: RegExpExecArray;
 }> {
-  let lineStart = 0;
-  for (const [lineIndex, line] of content.split("\n").entries()) {
+  const lineStarts = computeLineStarts(content);
+  for (const [lineIndex, lineStart] of lineStarts.entries()) {
+    // Match in the same logical line that the browser uses to apply a reviewed range.
+    const line = content.slice(lineStart, lineContentEnd(content, lineStarts, lineIndex));
     regex.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(line)) !== null) {
       yield { offset: lineStart + match.index, lineIndex, match };
       if (match[0].length === 0) regex.lastIndex += 1;
     }
-    lineStart += line.length + 1;
   }
 }
 
@@ -422,6 +424,8 @@ function buildReplaceFileEdit(
   if (planned === null) return "oversized";
   if (planned.length === 0) return undefined;
   const edits = planned.map(({ edit }) => edit);
+  // The renderer and live buffer use the same exact base for zero-width edits that the
+  // closed-file apply checks before recomputing the edits.
   return { path, baseContentHash: contentHash(content.rawText), edits };
 }
 

@@ -238,6 +238,49 @@ describe("createInMemoryUiStore", () => {
     store.close();
   });
 
+  it("keeps an interrupted turn closed when the clock moves backwards", () => {
+    const projectDir = mkdtempSync(join(tmpDir, "interrupted-clock-project-"));
+    let time = 20;
+    const store = createInMemoryUiStore({ now: () => time });
+    try {
+      store.createProject(projectDir);
+      const { id: chatId } = store.createChat(projectDir, "Clock", "example-chat-model");
+      const clientTurnId = "interrupted-clock";
+      const question: NewChatMessage = {
+        chatId,
+        role: "user",
+        content: "Question",
+        timestamp: time,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      };
+      const admission = store.admitChatTurn(clientTurnId, question);
+      if (admission.kind !== "admitted") throw new Error("Missing turn admission");
+      time = 10;
+      store.retainInterruptedChatAnswer({
+        chatId,
+        clientTurnId,
+        userMessageId: admission.userMessage.id,
+        content: "Visible text",
+        state: "failed",
+      });
+
+      expect(store.inspectChatTurn(chatId, clientTurnId, question.content).kind).toBe(
+        "interrupted",
+      );
+      expect(store.admitChatTurn(clientTurnId, question).kind).toBe("interrupted");
+      expect(store.admitChatTurn(clientTurnId, { ...question, content: "Other" }).kind).toBe(
+        "conflict",
+      );
+      expect(store.listMessages(chatId).map(({ role }) => role)).toEqual(["user", "assistant"]);
+    } finally {
+      store.close();
+    }
+  });
+
   it("persists distinct failed and cancelled canonical turn endings for reload", () => {
     const projectDir = mkdtempSync(join(tmpDir, "turn-ending-project-"));
     const store = createInMemoryUiStore();

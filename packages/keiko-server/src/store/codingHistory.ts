@@ -144,6 +144,12 @@ export interface CodingHistoryStore {
   readonly importTask: (input: CodingHistoryImportInput) => CodingHistoryTask;
   readonly get: (id: string, operatorDigest?: string) => CodingHistoryTask | undefined;
   readonly list: (operatorDigest: string) => readonly CodingHistoryTask[];
+  readonly followCheckoutBranch: (
+    scope: CodingHistoryTaskScope,
+    operatorDigest: string,
+    branch: string,
+    mayMove: (id: string) => boolean,
+  ) => number;
   readonly messagesBeforeRun: (id: string, runId: string) => Iterable<CodingHistoryMessagePage>;
   readonly messageCount: (id: string, operatorDigest: string) => number | undefined;
   readonly detail: (
@@ -677,7 +683,7 @@ function forkBoundary(
   };
 }
 
-function inTaskScope(task: CodingHistoryTaskScope, scope: CodingHistoryTaskScope): boolean {
+export function inTaskScope(task: CodingHistoryTaskScope, scope: CodingHistoryTaskScope): boolean {
   return (
     task.workspaceId === scope.workspaceId &&
     task.taskId === scope.taskId &&
@@ -1417,6 +1423,26 @@ function listTasks(
     .map((row) => requireTask(db, store, String(row.chat_id)));
 }
 
+function followCheckoutBranch(
+  db: DatabaseSync,
+  scope: CodingHistoryTaskScope,
+  operator: string,
+  branch: string,
+  mayMove: (id: string) => boolean,
+): number {
+  const candidates = db
+    .prepare(
+      `SELECT chats.id FROM chats JOIN coding_history_tasks AS task ON task.chat_id = chats.id
+       WHERE chats.project_path = ? AND chats.branch_label = ?
+         AND task.workspace_id = ? AND task.task_id = ? AND task.operator_digest = ?`,
+    )
+    .all(scope.projectPath, scope.branch, scope.workspaceId, scope.taskId, operator);
+  const taskIds = candidates.map(({ id }) => String(id)).filter(mayMove);
+  const update = db.prepare("UPDATE chats SET branch_label = ? WHERE id = ?");
+  for (const id of taskIds) update.run(branch, id);
+  return taskIds.length;
+}
+
 export function createCodingHistoryStore(
   db: DatabaseSync,
   store: UiStore,
@@ -1430,6 +1456,8 @@ export function createCodingHistoryStore(
     importTask: (input) => importTask(db, store, now, input),
     get: (id, operator) => readTask(db, store, id, operator),
     list: (operator) => listTasks(db, store, operator),
+    followCheckoutBranch: (scope, operator, branch, mayMove) =>
+      followCheckoutBranch(db, scope, operator, branch, mayMove),
     messagesBeforeRun: (id, runId) => messagesBeforeRun(db, id, runId),
     messageCount: (id, operator) => taskMessageCount(db, store, id, operator),
     detail: (id, operator, before) => detailReader(db, store, id, operator)(before),

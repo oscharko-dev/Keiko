@@ -1541,3 +1541,11 @@ Both optional message catalogs carry the Workbench texts and the Live Files disc
 combined source digests differed from both sets of prior evidence. The owning Chromium producer
 passed all nine cases on macOS arm64 with Node 26.13.1. It regenerated the three evidence records
 and changed captures 10, 11 and 13. The updater evidence freshness check passed.
+
+## Workbench, Chat and Editor fixes
+
+The shared English and German catalogs changed. The tracked updater evidence producer
+ran on macOS arm64 with Node 26.13.1 on signed source
+`004f4ae028285ead3b515db9d8a7e96a82379cc6`. All nine Chromium cases passed in 1.9 minutes,
+including the BFF outage. The three evidence records and captures 10, 11 and 13 changed.
+The updater evidence freshness check passed.

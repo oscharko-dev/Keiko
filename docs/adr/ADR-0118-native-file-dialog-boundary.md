@@ -145,6 +145,11 @@ No new persistent store: picked paths land in exactly the state slots the manual
 own. The UI never logs selected paths; server diagnostics stay content-free; cancellation is a
 typed success (`cancelled: true`) and never renders as an error.
 
+Files and Editor suggest an available readable project once per creation dialog. A typed or
+cleared folder and a successful Browse selection take ownership of the same field. A late
+project read then leaves that field to the person. The `window folder suggestion` stage records
+the outcome without the folder path.
+
 ## Security and threat model
 
 Threats addressed: repurposing Browse into command execution (fixed binary/argv, closed contract,

@@ -13,6 +13,7 @@ export type TaskWorkspaceErrorCode =
   | "INVALID_BASE_BRANCH"
   | "UNSAFE_PATH"
   | "BRANCH_CONFLICT"
+  | "ACTIVE_SCHEDULES"
   | "EXISTING_UNMANAGED_PATH"
   | "LOCK_CONTENTION"
   // A coding run holds the runtime slot, or an interrupted run still waits for its recovery to be
@@ -74,6 +75,7 @@ const ERROR_SPECS: Readonly<Record<TaskWorkspaceErrorCode, TaskWorkspaceErrorSpe
   INVALID_BASE_BRANCH: { status: 400, outcome: "blocked" },
   UNSAFE_PATH: { status: 400, outcome: "blocked" },
   BRANCH_CONFLICT: { status: 409, outcome: "blocked" },
+  ACTIVE_SCHEDULES: { status: 409, outcome: "blocked" },
   EXISTING_UNMANAGED_PATH: { status: 409, outcome: "blocked" },
   LOCK_CONTENTION: { status: 409, outcome: "retry-required" },
   RUN_ACTIVE: { status: 409, outcome: "blocked" },
@@ -105,6 +107,7 @@ const STATUS_MAP: Readonly<Record<TaskWorkspaceErrorCode, number>> = {
   INVALID_BASE_BRANCH: ERROR_SPECS.INVALID_BASE_BRANCH.status,
   UNSAFE_PATH: ERROR_SPECS.UNSAFE_PATH.status,
   BRANCH_CONFLICT: ERROR_SPECS.BRANCH_CONFLICT.status,
+  ACTIVE_SCHEDULES: ERROR_SPECS.ACTIVE_SCHEDULES.status,
   EXISTING_UNMANAGED_PATH: ERROR_SPECS.EXISTING_UNMANAGED_PATH.status,
   LOCK_CONTENTION: ERROR_SPECS.LOCK_CONTENTION.status,
   RUN_ACTIVE: ERROR_SPECS.RUN_ACTIVE.status,
@@ -147,6 +150,7 @@ const WORKSPACE_FAILURE_CLASS_BY_CODE: Readonly<
   INVALID_BASE_BRANCH: "blocked",
   UNSAFE_PATH: "blocked",
   BRANCH_CONFLICT: "blocked",
+  ACTIVE_SCHEDULES: "blocked",
   EXISTING_UNMANAGED_PATH: "blocked",
   LOCK_CONTENTION: "retryable",
   RUN_ACTIVE: "blocked",

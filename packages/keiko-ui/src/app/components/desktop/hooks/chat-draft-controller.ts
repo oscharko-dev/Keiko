@@ -156,7 +156,7 @@ export class ChatDraftController {
     return this.run((actions) => actions.prepareClose(), false);
   }
 
-  /** Called only after the owning chat deletion has been confirmed. */
+  /** Release local state after confirmed deletion or explicit dismissal of a detached edit. */
   forget(chatId: string): void {
     const entry = this.entries.get(chatId);
     if (entry === undefined) return;
@@ -172,9 +172,18 @@ export class ChatDraftController {
     return this.firstUnsavedKey() !== undefined;
   }
 
+  private requiresAcknowledgement(entry: DraftEntry): boolean {
+    // Reverting to the observed base while a different write is pending still owes a second CAS.
+    return (
+      dirty(entry) ||
+      entry.phase === "saving" ||
+      (this.surface === "git-commit" && entry.pending && entry.edited)
+    );
+  }
+
   firstUnsavedKey(matches: (key: string) => boolean = () => true): string | undefined {
     return [...this.entries].find(
-      ([key, entry]) => matches(key) && (dirty(entry) || entry.phase === "saving"),
+      ([key, entry]) => matches(key) && this.requiresAcknowledgement(entry),
     )?.[0];
   }
 

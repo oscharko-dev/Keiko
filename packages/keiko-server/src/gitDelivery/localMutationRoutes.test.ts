@@ -21,6 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
+import { DatabaseSync } from "node:sqlite";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
@@ -31,12 +32,19 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { GIT_DELIVERY_POLICY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-policy";
 import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { CodingRuntimeHistory } from "../coding-runtime/codingRuntimeHistory.js";
 import type { GitLocalMutationAdapter, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import { UI_HOST } from "../server.js";
 import { buildCspHeader } from "../csp.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "../index.js";
 import { startUiTestServer } from "../ui-test-server/_support.js";
-import { createInMemoryUiStore, type UiStore } from "../store/index.js";
+import {
+  buildUiStoreOverDatabase,
+  createInMemoryUiStore,
+  runMigrations,
+  type UiStore,
+} from "../store/index.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
@@ -55,6 +63,11 @@ import {
   deriveWorkspaceId,
 } from "../task-workspace/naming.js";
 import { assertManagedRootOwned } from "../task-workspace/managed-root.js";
+import { buildActiveWorkspacePointerStoreOverDatabase } from "../task-workspace/active-store.js";
+import { withLocalCheckout } from "../task-workspace/local-checkout.js";
+import { handleSelectLocalCheckout } from "../task-workspace/routes.js";
+import { buildWorkspaceInstanceStoreOverDatabase } from "../task-workspace/store.js";
+import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
 import { inspectManagedGitdirIdentity } from "../task-workspace/gitdir-identity.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import {
@@ -1073,6 +1086,187 @@ describe("local mutation routes — real specs through the route group (direct h
 // #4681 (parallel Workbenches): the Git Client switched the branch of a Local checkout a running
 // Workbench worked in, and left that run on another branch than it recorded.
 describe("a branch switch of a checkout a Workbench uses", () => {
+  it("keeps a finished Workbench task and its transcript on the Git window's new branch", async () => {
+    const root = realpathSync(staticRoot);
+    const git = (...args: string[]): string =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.invalid");
+    git("config", "user.name", "Keiko Test");
+    git("config", "commit.gpgsign", "false");
+    git("config", "core.autocrlf", "false");
+    git("commit", "-q", "--allow-empty", "-m", "fixture");
+    writeFileSync(join(root, "unfinished.txt"), "Kept in the checkout\n");
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const uiStore = buildUiStoreOverDatabase(db);
+    uiStore.createProject(root);
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
+    const managed = { getActive: (): undefined => undefined } as WorkspaceLifecycleService;
+    const { evidenceStore } = capturingEvidenceStore();
+    const log = createBufferedServerLogSink();
+    const local = withLocalCheckout(managed, pointer, uiStore, instances, {
+      evidenceStore,
+      activityLog: log,
+      redactString: (value) => value,
+      now: Date.now,
+    });
+    const { instance } = local.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const history = uiStore.codingHistory;
+    if (history === undefined) throw new Error("Missing Coding History");
+    const active = (): typeof instance => {
+      const current = local.getActive();
+      if (current === undefined) throw new Error("Missing proved checkout");
+      return current.instance;
+    };
+    const expectBranch = (id: string, branch: string): void => {
+      expect(history.get(id)?.branch).toBe(branch);
+    };
+    const principal = "fixture-local-operator";
+    const operatorDigest = sha256Hex(principal);
+    const task = history.begin({
+      projectPath: root,
+      title: "Keep the original task",
+      modelId: "test-model",
+      workspaceId: instance.workspaceId,
+      taskId: instance.taskId,
+      branch: "main",
+      operatorDigest,
+      runId: "test-run",
+      intent: "Keep the checkout changes",
+    });
+    const otherOperator = history.create({
+      projectPath: root,
+      title: "Another operator's task",
+      modelId: "test-model",
+      workspaceId: instance.workspaceId,
+      taskId: instance.taskId,
+      branch: "main",
+      operatorDigest: "b".repeat(64),
+    });
+    const scheduled = history.create({
+      projectPath: root,
+      title: "Task with an active schedule",
+      modelId: "test-model",
+      workspaceId: instance.workspaceId,
+      taskId: instance.taskId,
+      branch: "main",
+      operatorDigest,
+    });
+    const routes = createGitDeliveryLocalMutationRouteGroup();
+    const create = routes.find(({ pattern }) => pattern.endsWith("/local-branch/create"));
+    const enter = routes.find(({ pattern }) => pattern === SWITCH);
+    if (create === undefined || enter === undefined) throw new Error("Missing Git window routes");
+    const input = {
+      schemaVersion: "1",
+      projectId: root,
+      branchName: "feature/x",
+      userInitiated: true,
+    };
+    let activeSchedule = true;
+    const runtimeHistory = new CodingRuntimeHistory(
+      uiStore,
+      () => principal,
+      log,
+      (id) => id === scheduled.id && activeSchedule,
+    );
+    const services = deps({
+      store: uiStore,
+      workspaceLifecycle: local,
+      codingHistory: runtimeHistory,
+      codingAppSessionChannel: pairedBrowser.channel,
+      evidenceStore,
+      activityLog: log,
+    });
+    const created = await create.handler(
+      ctxFor(create.pattern, {
+        ...input,
+        baseBranchName: "main",
+        startPointRefHash: git("rev-parse", "HEAD"),
+      }),
+      services,
+    );
+    expect(created).toMatchObject({ body: { status: "succeeded" } });
+    expect(active().taskBranch).toBe("main");
+    const correlationId = "git-window-local-branch-follow";
+    const request = ctxFor(SWITCH, input);
+    request.req.headers.cookie = pairedBrowser.cookie;
+    const switched = await enter.handler({ ...request, correlationId }, services);
+    expect(switched).toMatchObject({ body: { status: "succeeded" } });
+    expect(git("branch", "--show-current")).toBe("feature/x");
+    expect(active()).toMatchObject({
+      workspaceId: instance.workspaceId,
+      taskBranch: "feature/x",
+    });
+    expectBranch(task.id, "feature/x");
+    expectBranch(otherOperator.id, "main");
+    expectBranch(scheduled.id, "main");
+    const branchFollow = log.events.find((event) => event.extra?.reboundTaskCount === 1);
+    expect(branchFollow).toMatchObject({
+      op: "task-workspace.lifecycle",
+      correlationId,
+      extra: { operation: "verify-head", outcome: "reconciled", reboundTaskCount: 1 },
+    });
+    expectActivityLogProof(
+      "task-workspace.lifecycle.line",
+      formatActivityLogProofLine(branchFollow ?? {}),
+    );
+    const detail = history.detail(task.id, operatorDigest);
+    expect(detail?.messages.map((message) => message.content)).toEqual([
+      "Keep the checkout changes",
+    ]);
+
+    const confirm = (fields: object, paired = true): Promise<RouteResult> => {
+      const context = ctxFor("/api/task-workspaces/local", {
+        root,
+        requestedBy: "studio-operator",
+        branch: "feature/x",
+        placeChosen: true,
+        continueTaskId: scheduled.id,
+        previousTaskBranch: "main",
+        ...fields,
+      });
+      if (paired) context.req.headers.cookie = pairedBrowser.cookie;
+      return handleSelectLocalCheckout(context, services);
+    };
+    expect(await confirm({}, false)).toMatchObject({ status: 401 });
+    expect(await confirm({ continueTaskId: otherOperator.id })).toMatchObject({ status: 409 });
+    expect(await confirm({ branch: "main" })).toMatchObject({ status: 409 });
+    expect(
+      await confirm({
+        branch: "main",
+        continueTaskId: undefined,
+        previousTaskBranch: undefined,
+        preserveCheckout: true,
+      }),
+    ).toMatchObject({ status: 409, body: { error: { code: "PLACE_CHOICE_REQUIRED" } } });
+    expect(await confirm({})).toMatchObject({
+      status: 409,
+      body: { error: { code: "ACTIVE_SCHEDULES" } },
+    });
+    expectBranch(scheduled.id, "main");
+    expect(active().taskBranch).toBe("feature/x");
+    activeSchedule = false;
+    history.update(scheduled.id, { status: "completed" });
+    expect(await confirm({})).toMatchObject({ status: 200 });
+    expect(history.get(scheduled.id, operatorDigest)).toMatchObject({
+      branch: "feature/x",
+      status: "completed",
+    });
+    expect(readFileSync(join(root, "unfinished.txt"), "utf8")).toBe("Kept in the checkout\n");
+
+    git("add", "unfinished.txt");
+    git("commit", "-qm", "keep the task change");
+    const afterCommit = git("rev-parse", "HEAD");
+    expect(active().lastVerifiedHead).toBe(afterCommit);
+    const mergeTip = git("commit-tree", "HEAD^{tree}", "-p", afterCommit, "-m", "merge fixture");
+    git("merge", "--ff-only", mergeTip);
+    git("branch", "-d", "main");
+    expect(active().lastVerifiedHead).toBe(mergeTip);
+    expectBranch(task.id, "feature/x");
+  });
+
   const switchSpec: Parameters<typeof createHandleLocalMutation>[0] = {
     pattern: SWITCH,
     allowedKeys: new Set(["schemaVersion", "projectId", "approval", "branchName"]),

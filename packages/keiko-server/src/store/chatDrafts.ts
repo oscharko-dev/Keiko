@@ -226,8 +226,12 @@ export function restoreDisplacedChatDraft(db: DatabaseSync, chatId: string): Cha
 }
 
 function composerPrefixRetired(current: ChatDraft, prefix: string, retained: number): boolean {
+  // Older composers supplied a trimmed prefix. Current composers keep it verbatim.
   return (
-    retained > 0 && current.text.trimEnd() !== prefix && !current.text.startsWith(`${prefix}\n\n`)
+    retained > 0 &&
+    current.text !== prefix &&
+    current.text.trimEnd() !== prefix &&
+    !current.text.startsWith(`${prefix}\n\n`)
   );
 }
 
@@ -312,11 +316,42 @@ export function deleteOrphanedRequestDrafts(db: DatabaseSync): void {
 export function readCodingWorkbenchDraft(db: DatabaseSync, windowId: string): ChatDraft {
   assertCodingWorkbenchDraftId(db, windowId);
   if (isCodingWorkbenchHandoffDraftId(windowId)) return readHandoffReview(db, windowId);
+  return readPrivateWindowDraft(db, windowId);
+}
+
+function readPrivateWindowDraft(db: DatabaseSync, windowId: string): ChatDraft {
   return storedDraft(
     db
       .prepare("SELECT text, revision FROM coding_workbench_drafts WHERE window_id = ?")
       .get(windowId),
-    "Coding Workbench draft",
+    "private window draft",
+  );
+}
+
+// These slots are outside every Workbench window, request and handoff namespace.
+function commitSlot(owner: string): string {
+  if (!/^[a-f0-9]{64}$/u.test(owner)) throw notFound("Git commit draft");
+  return "git-commit:" + Buffer.from(owner, "hex").toString("base64url");
+}
+
+export function readGitCommitDraft(db: DatabaseSync, owner: string): ChatDraft {
+  return readPrivateWindowDraft(db, commitSlot(owner));
+}
+
+export function updateGitCommitDraft(
+  db: DatabaseSync,
+  owner: string,
+  update: ChatDraftUpdate,
+): ChatDraft {
+  const slot = commitSlot(owner);
+  return compareAndSwapDraft(
+    db,
+    update,
+    () => readPrivateWindowDraft(db, slot),
+    (text, revision) => {
+      writeWorkbenchDraft(db, slot, text, revision);
+      return { text, revision };
+    },
   );
 }
 

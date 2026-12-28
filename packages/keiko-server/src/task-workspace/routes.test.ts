@@ -858,44 +858,54 @@ describe("POST /api/task-workspaces/local", () => {
 
   // U-3: selecting the checkout that already is the active workspace changes nothing, so it must
   // not end the settled run's undo window (admission) nor purge its activity (selection).
-  it("leaves the held undo window and the activity alone when the checkout is already active", async () => {
-    const fixture = await localRouteFixture();
-    const first = (await (await postLocal()).json()) as {
-      readonly active: { readonly instance: { readonly workspaceId: string } };
-    };
-    fixture.admitWorkspaceSelection.mockClear();
-    fixture.selectLocal.mockClear();
+  it.each([false, true])(
+    "leaves the held undo window alone on an identical selection (preserve %s)",
+    async (preserveCheckout) => {
+      const fixture = await localRouteFixture();
+      const first = (await (await postLocal()).json()) as {
+        readonly active: { readonly instance: { readonly workspaceId: string } };
+      };
+      fixture.admitWorkspaceSelection.mockClear();
+      fixture.selectLocal.mockClear();
 
-    const again = await postLocal();
+      fixture.setUndoWindowOpen(true);
+      const again = await postLocal({
+        root: repoRoot,
+        branch: "main",
+        requestedBy: "u",
+        preserveCheckout,
+      });
 
-    expect(again.status).toBe(200);
-    expect(await again.json()).toMatchObject({
-      active: { instance: { workspaceId: first.active.instance.workspaceId } },
-    });
-    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
-    expect(fixture.selectLocal).not.toHaveBeenCalled();
-    // The timeline shows the no-op as an activate line with the closed outcome `unchanged`.
-    expect(fixture.sink.events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          op: "task-workspace.lifecycle",
-          correlationId: "local-route-regression",
-          extra: expect.objectContaining<Record<string, unknown>>({
-            operation: "activate",
-            outcome: "unchanged",
-          }) as unknown,
-        }),
-      ]),
-    );
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({
+        active: { instance: { workspaceId: first.active.instance.workspaceId } },
+      });
+      expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+      expect(fixture.selectLocal).not.toHaveBeenCalled();
+      expect(fixture.undoWindowOpen()).toBe(true);
+      // The timeline shows the no-op as an activate line with the closed outcome `unchanged`.
+      expect(fixture.sink.events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            op: "task-workspace.lifecycle",
+            correlationId: "local-route-regression",
+            extra: expect.objectContaining<Record<string, unknown>>({
+              operation: "activate",
+              outcome: "unchanged",
+            }) as unknown,
+          }),
+        ]),
+      );
 
-    const switched = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({ workspaceId: first.active.instance.workspaceId, requestedBy: "u" }),
-    });
-    expect(switched.status).toBe(200);
-    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
-  });
+      const switched = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({ workspaceId: first.active.instance.workspaceId, requestedBy: "u" }),
+      });
+      expect(switched.status).toBe(200);
+      expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    },
+  );
 
   // A managed worktree of the same root standing on the requested branch is another workspace: a
   // Local selection must run its own validation, never answer with the worktree's view.

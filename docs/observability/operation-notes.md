@@ -839,6 +839,15 @@ branch created at a commit or a detached HEAD rather than at a local branch, fro
 New branch dialog or from Chat. The line names neither the branch nor the commit; the field is
 absent for a branch that starts at a local branch (#4615).
 
+After a Git window branch switch in an existing Local checkout, the associated
+`task-workspace.lifecycle` line under the Git request's correlation records `operation: verify-head`
+and `reboundTaskCount`. The workspace and the operator's matching task rows are updated in one
+transaction only after Git's directory identity and target branch are re-proved. A failed
+re-verification leaves the branch move's actual Git outcome intact and logs the failed workspace
+proof separately. Opening History after an external branch change can return
+`PLACE_CHOICE_REQUIRED` without switching Git. The explicit confirmation logs the History update
+under its own request correlation. Branch names stay in the local UI.
+
 ## Governed commit signing decision
 
 `git.verified-commit` (its `result` line) and `git.delivery.mutation.completed` carry the optional closed field `signing` for a commit execution, so a "why was this commit unsigned" or "why did signing fail" question is answered from the log without any configuration text. `configured` means Git's effective `commit.gpgsign` (a Git boolean, read through the commit's own identity lane across system, global, repository and included scopes) was true and the commit was signed with `--gpg-sign` or `-S`. `required-by-branch-protection` means `commit.gpgsign` was not true but the trusted branch-protection read for the target branch said signatures are required, so the commit was signed all the same. A signer that then fails is `failed` / `signing-failed`, never an unsigned fallback. `not-configured` means the value was unset or false and signing was not required: the commit was made exactly as Git would make it, unsigned, with neither `--gpg-sign` nor `--no-gpg-sign`. `not-configured-protection-unavailable` is the same unsigned commit when the branch-protection read could not answer (unreachable, unauthenticated or no remote): unknown is never treated as required, and a protected branch that requires signatures still rejects the commit at push. `unknown-fail-closed` means the value could not be read, so the commit attempted to sign and any failure stays visible; the same lines then carry `signingReadFailure` (`timeout`, `cancelled`, `denied`, `spawn`, `truncated`, `exit`, `malformed`), and a `git.delivery.mutation.failed` line with `phaseReached: signing-read` carries the same class with `frames` and `causeChain`. Both fields are absent on lines that are not a finished commit execution, and on a verified commit refused for contradictory operands before any Git process started, where no signing decision was made (ADR-0006, #4491).
@@ -2054,6 +2063,36 @@ its own request correlation. `phase` is `preview` or `apply`. A preview line car
 An apply line carries `fileCount` (files written) and `conflictCount` (reviewed files not written).
 The search text, the replacement and the paths are never recorded.
 
+The browser stage `editor replace preview` records whether Search published the review.
+The settled outcome `stale` means the form or workspace changed, the panel closed, a
+newer preview request superseded it, or a source had changed when the browser fetched
+it for review. In the last case, other roots may still show their reviews. This stage
+uses closed outcomes and durations.
+A zero-width edit whose reviewed base differs from the open buffer reports a stale
+`editor replace buffer check` stage before any buffer write.
+
+## Folder suggestion in a new window
+
+The browser stage `window folder suggestion` records a Files or Editor creation dialog's
+project read. The outcome records an applied suggestion, an unavailable project, a stale
+result after a field edit, a cancelled read on close, or a read failure. A failed read
+carries the same correlation as its diagnostic. No stage carries folder names or paths.
+
+## Interrupted Chat answers
+
+The `chat.stream.answer-retained` line carries the Chat request correlation, the terminal
+`cancelled` or `failed` state and the number of characters committed as an interrupted
+answer. The count covers only redacted token frames accepted by the response. A terminal
+stream without published text has no retention line. A storage failure uses the existing
+Chat stream diagnostic path. Neither path records the answer text.
+
+## Verification dependency bootstrap
+
+The `editor.verification.dependencies` line carries a closed `lockfile-mismatch` refusal
+when a governed install for verification or the host shell could not use the project's
+recorded npm pins. It keeps the verification request's correlation and the consumer if
+present. The record carries neither manifest contents nor the recovery message.
+
 ## Editor debugging start
 
 `dap.debug-session.startup-attempt-failed` records, at warn, each failed attempt of a debug
@@ -2928,6 +2967,9 @@ and stays. Browser clips are normalized in memory to mono PCM16 WAV;
 normalization failures use the existing body-free client diagnostic sink (ADR-0100 D8).
 
 Chat draft persistence uses `chat.draft.operation` for the read/save lifecycle and HTTP status.
+The same operation with `surface: git-commit` follows a paired Git message read or save.
+A 404 covers an unavailable owner, a 409 a stale revision. Neither the text, checkout identifier
+nor repository location is a field.
 The composer records `saved-draft-size-conflict` when combined drafts exceed the existing size
 limit and it keeps the saved version and the new edit separate for explicit resolution.
 It records `draft-size-refused` when the edit itself exceeds the save limit and remains editable

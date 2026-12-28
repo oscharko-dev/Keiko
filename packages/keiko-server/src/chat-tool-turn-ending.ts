@@ -336,6 +336,49 @@ export function recordChatToolTurnEnded(
   }
 }
 
+const INTERRUPTED_ANSWER = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "chat.stream.answer-retained",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "chat-tool-turn-ending.recordInterruptedChatAnswer",
+  fields: {
+    state: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["cancelled", "failed"],
+    },
+    retainedChars: COUNT_FIELD,
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["chat-turn"],
+  proofIds: ["chat.stream.answer-retained.line"],
+  releaseImpact: "patch",
+});
+
+export function recordInterruptedChatAnswer(
+  log: ServerLogSink,
+  correlationId: string,
+  state: "cancelled" | "failed",
+  retainedChars: number,
+): void {
+  try {
+    log.write(
+      activityLogEvent(
+        INTERRUPTED_ANSWER,
+        { level: "info", correlationId },
+        { state, retainedChars },
+      ),
+    );
+  } catch {
+    recordActivityLogLoss("port-sink-failed");
+  }
+}
+
 const RESULT_CONDENSED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,

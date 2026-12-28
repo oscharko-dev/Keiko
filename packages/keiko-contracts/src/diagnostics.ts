@@ -1188,8 +1188,11 @@ export const CLIENT_STAGE_IDS = [
   "window recovery full screen",
   "window recovery workspace zoom",
   "files project selection",
+  "window folder suggestion",
   "editor project selection",
   "editor watch recovery",
+  "editor replace preview",
+  "editor replace buffer check",
   "git sync outcome",
   "git conflict controls blocked",
   "gateway catalog adoption",
@@ -1395,11 +1398,14 @@ const NAVIGATION_OUTCOME_STAGES: ReadonlySet<string> = new Set([
   "knowledge pod selection",
   "editor project selection",
   "editor watch recovery",
+  "editor replace preview",
+  "editor replace buffer check",
   "files directory load",
   "files source preview",
   "files source reveal",
   "files directory navigation",
   "files project selection",
+  "window folder suggestion",
 ]);
 
 function hasValidNavigationOutcome(value: Record<string, unknown>): boolean {
@@ -2620,6 +2626,8 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // The person pressed the one explicit action that checks an activated model's tool calling
   // (ADR-0171 D2, amended 2026-11-19).
   "tool-check-requested",
+  "model-menu-unavailable",
+  "composer-menu-press-kept",
   // A history task from another repository than the active one was returned and not activated: the
   // operator switched repositories, an ordinary transition and not a failure.
   "history-repository-switched",
@@ -2973,7 +2981,8 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
   | { readonly interaction: "start-cancelled" | "start-deferred" | "start-deferred-ready" }
   | { readonly interaction: "run-read-superseded" }
-  | { readonly interaction: "tool-check-requested" }
+  | { readonly interaction: "tool-check-requested" | "model-menu-unavailable" }
+  | { readonly interaction: "composer-menu-press-kept" }
   | { readonly interaction: "history-repository-switched" }
   | { readonly interaction: "event-stream-reconnecting" }
   | { readonly interaction: "history-workspace-switched" }
@@ -3116,6 +3125,8 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "start-deferred-ready": {},
   "run-read-superseded": {},
   "tool-check-requested": {},
+  "model-menu-unavailable": {},
+  "composer-menu-press-kept": {},
   "history-repository-switched": {},
   "event-stream-reconnecting": {},
   "history-workspace-switched": {},

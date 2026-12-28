@@ -24,7 +24,7 @@
 
 import { ISOLATION_UNAVAILABLE_DENIAL_PREFIX } from "./plan.js";
 import { createHash } from "node:crypto";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
@@ -54,7 +54,11 @@ import {
   type VerificationLockfileState,
 } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { outputExcerpt } from "./excerpt.js";
-import { hostShellRefusal } from "./hostShellDependencies.js";
+import {
+  hostShellRefusal,
+  isLockfileInstallLocation,
+  lockfileMatchesManifests,
+} from "./dependencyProject.js";
 import { builtForAnotherSystem } from "./installedPlatform.js";
 import { keepInstalledRecord } from "./installedRecord.js";
 import {
@@ -74,7 +78,7 @@ import {
   writeRegistryEgressUserconfig,
   type RegistryEgressUserconfig,
 } from "./registryEgressUserconfig.js";
-import { workspaceMemberRoots } from "./workspaceMembers.js";
+import { workspaceMemberCandidates, workspaceMemberRoots } from "./workspaceMembers.js";
 
 // Only `npm install` with lifecycle scripts disabled; the argument vector is fixed by this module
 // and never model-supplied, so the rule is a second, independent statement of the same invariant.
@@ -240,7 +244,6 @@ const LOCATION_SPECIFIER = /[:/\\]|^\.|\.(?:tgz|tar|tar\.gz)$/iu;
 const NPM_ALIAS = "npm:";
 const PACKAGE_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/u;
 // A lockfile location npm installs into, as opposed to a folder of the workspace itself.
-const INSTALL_LOCATION = /(?:^|\/)node_modules\//u;
 // One Subresource Integrity hash in an algorithm npm verifies; an entry may list several.
 const INTEGRITY_HASH = /^sha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2}$/u;
 
@@ -309,7 +312,7 @@ export interface DependencyBootstrapDeps {
   /**
    * Who the tree is installed for (#4522). `host-shell` installs for the native runtime's own shell
    * on this host, whose check runs where no governed step can: its own refusals then apply
-   * (`hostShellDependencies.ts`). Absent is the governed verifier's own steps, as before.
+   * (`dependencyProject.ts`). Absent is the governed verifier's own steps, as before.
    */
   readonly consumer?: VerificationDependencyConsumer | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -522,7 +525,7 @@ function lockfileEntryVerdict(
 ): LockfileEntryVerdict {
   if (!isPlainObject(entry)) return "unapproved-source";
   if (location !== "" && !isContainedPath(location)) return "unapproved-source";
-  return INSTALL_LOCATION.test(location)
+  return isLockfileInstallLocation(location)
     ? installedEntryVerdict(location, entry, approvedOrigins)
     : approvedWhen(entry.resolved === undefined);
 }
@@ -552,11 +555,11 @@ function lockfileVerdict(
 // root holds there (npm reads only the root's `overrides`). A member folder without a manifest is
 // not a package npm installs.
 function memberSourceRefusal(
-  root: string,
+  input: DependencyProjectInputs,
   workspaces: readonly string[],
-  fs: WorkspaceFs,
 ): DependencyBootstrapRefusal | undefined {
-  const members = workspaceMemberRoots(root, workspaces, fs);
+  const { root, fs } = input;
+  const members = workspaceMemberRoots(root, workspaces, fs, undefined, inspectionReporter(input));
   if (members === undefined) return "workspaces-unresolved";
   for (const member of members) {
     const manifest = readManifest(member, fs);
@@ -566,16 +569,21 @@ function memberSourceRefusal(
   return undefined;
 }
 
+function inspectionReporter(input: DependencyProjectInputs): (error: unknown) => void {
+  return (error): void => {
+    reportDependencyBootstrapFailure(input, "inspection", error);
+  };
+}
+
 function sourceRefusal(
-  root: string,
-  manifest: Readonly<Record<string, unknown>>,
-  fs: WorkspaceFs,
+  input: DependencyProjectInputs,
   approvedOrigins: ApprovedOrigins,
 ): DependencyBootstrapRefusal | undefined {
+  const { root, manifest, fs } = input;
   if (!manifestSourcesApproved(manifest)) return "unapproved-source";
   const workspaces = manifest.workspaces;
   const memberRefusal = workspacesContained(workspaces)
-    ? memberSourceRefusal(root, workspaces, fs)
+    ? memberSourceRefusal(input, workspaces)
     : undefined;
   if (memberRefusal !== undefined) return memberRefusal;
   for (const name of SOURCE_LOCKFILES) {
@@ -957,26 +965,23 @@ export function planDependencyBootstrap(
   const refusal =
     registry === "unusable"
       ? "registry-unusable"
-      : planRefusal(root, manifest, fs, onFailure, consumer, registryOrigins(registry, root, fs));
+      : planRefusal(
+          { root, manifest, fs, onFailure, consumer },
+          registryOrigins(registry, root, fs),
+        );
   if (refusal !== undefined) return { kind: "refused", reason: refusal, lockfile };
   return currentOrInstall(root, fs, lockfile, onFailure, dependencyInstallTarget);
 }
 
-// What refuses a declared install before npm runs: the project's own npm configuration, a source
-// the install must not fetch, and, for the run's own shell, what that shell's install cannot give.
+// All governed npm installs check configuration, sources and lockfile consistency. A new
+// host-shell tree also needs to work without any project install scripts.
 function planRefusal(
-  root: string,
-  manifest: Readonly<Record<string, unknown>>,
-  fs: WorkspaceFs,
-  onFailure: DependencyBootstrapDeps["onFailure"],
-  consumer: VerificationDependencyConsumer | undefined,
+  input: DependencyProjectInputs,
   approvedOrigins: ApprovedOrigins,
 ): DependencyBootstrapRefusal | undefined {
+  const { root, fs, onFailure } = input;
   if (!projectNpmConfigApproved(root, fs, onFailure)) return "project-npm-config";
-  return (
-    sourceRefusal(root, manifest, fs, approvedOrigins) ??
-    (consumer === "host-shell" ? hostShellPlanRefusal(root, manifest, fs, onFailure) : undefined)
-  );
+  return sourceRefusal(input, approvedOrigins) ?? dependencyProjectRefusal(input);
 }
 
 function currentOrInstall(
@@ -1067,62 +1072,88 @@ function unownedTreePlan(
     : { kind: "foreign-tree", lockfile, receipt };
 }
 
-// npm installs from `npm-shrinkwrap.json` when both lockfiles are present. Its readability was
-// checked before (`lockfile-unreadable`).
+// npm installs from `npm-shrinkwrap.json` when both lockfiles are present.
 function rootLockfile(
   root: string,
   fs: WorkspaceFs,
-): Readonly<Record<string, unknown>> | undefined {
+  required: boolean,
+): Readonly<Record<string, unknown>> | "lockfile-mismatch" | "lockfile-unreadable" | undefined {
   for (const name of ["npm-shrinkwrap.json", "package-lock.json"]) {
     const path = join(root, name);
-    if (statOrUndefined(fs, path) !== undefined) {
-      return parsedJsonObject(path, fs, LOCKFILE_MAX_BYTES);
+    if (optionalInspectionStat(fs, path) === undefined) continue;
+    const lockfile = parsedJsonObject(path, fs, LOCKFILE_MAX_BYTES);
+    return lockfile !== undefined &&
+      LOCKFILE_VERSIONS.has(lockfile.lockfileVersion) &&
+      isPlainObject(lockfile.packages)
+      ? lockfile
+      : "lockfile-unreadable";
+  }
+  return required ? "lockfile-mismatch" : undefined;
+}
+
+interface ProjectPackage {
+  readonly root: string;
+  readonly manifest: Readonly<Record<string, unknown>>;
+}
+
+// The root package under "" and each member package under its npm lockfile location.
+function projectPackages(
+  input: DependencyProjectInputs,
+): ReadonlyMap<string, ProjectPackage> | DependencyBootstrapRefusal {
+  const { root, manifest, fs } = input;
+  const packages = new Map<string, ProjectPackage>([["", { root, manifest }]]);
+  const workspaces = manifest.workspaces;
+  if (workspaces === undefined) return packages;
+  if (!workspacesContained(workspaces)) return "unapproved-source";
+  const members = workspaceMemberCandidates(root, workspaces, fs, inspectionReporter(input));
+  if (members === undefined) return "workspaces-unresolved";
+  for (const member of members) {
+    const read = readManifest(member.root, fs);
+    if (read === "unreadable") return "manifest-unreadable";
+    if (read !== "absent") packages.set(member.location, { root: member.root, manifest: read });
+  }
+  return packages;
+}
+
+function shellInstallScriptRefusal(
+  root: string,
+  fs: WorkspaceFs,
+  packages: ReadonlyMap<string, ProjectPackage>,
+  manifests: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+): DependencyBootstrapRefusal | undefined {
+  const gypfiles = new Set<string>();
+  for (const [location, project] of packages) {
+    if (optionalInspectionStat(fs, join(project.root, "binding.gyp"))?.isFile === true) {
+      gypfiles.add(location);
     }
   }
-  return undefined;
+  return hostShellRefusal({ manifests, gypfiles, treePresent: installedTreePresent(root, fs) });
 }
 
-// The root manifest under "" and each member manifest under its lockfile location. The sources were
-// approved before, so every member walk here already succeeded once.
-function projectManifests(
-  root: string,
-  manifest: Readonly<Record<string, unknown>>,
-  fs: WorkspaceFs,
-): ReadonlyMap<string, Readonly<Record<string, unknown>>> {
-  const manifests = new Map<string, Readonly<Record<string, unknown>>>([["", manifest]]);
-  const workspaces = manifest.workspaces;
-  if (!workspacesContained(workspaces)) return manifests;
-  const canonicalRoot = fs.realPath(root);
-  for (const member of workspaceMemberRoots(root, workspaces, fs) ?? []) {
-    const read = readManifest(member, fs);
-    if (typeof read === "object") manifests.set(lockfileLocation(canonicalRoot, member), read);
-  }
-  return manifests;
+interface DependencyProjectInputs {
+  readonly root: string;
+  readonly manifest: Readonly<Record<string, unknown>>;
+  readonly fs: WorkspaceFs;
+  readonly consumer?: VerificationDependencyConsumer | undefined;
+  readonly onFailure?: DependencyBootstrapDeps["onFailure"];
+  readonly requireLockfile?: boolean;
 }
 
-function lockfileLocation(canonicalRoot: string, member: string): string {
-  return relative(canonicalRoot, member).split(sep).join("/");
-}
-
-function hostShellPlanRefusal(
-  root: string,
-  manifest: Readonly<Record<string, unknown>>,
-  fs: WorkspaceFs,
-  onFailure?: DependencyBootstrapDeps["onFailure"],
+function dependencyProjectRefusal(
+  input: DependencyProjectInputs,
 ): DependencyBootstrapRefusal | undefined {
+  const { root, fs, consumer, onFailure, requireLockfile = false } = input;
   try {
-    const manifests = projectManifests(root, manifest, fs);
-    return hostShellRefusal({
-      manifests,
-      lockfile: rootLockfile(root, fs),
-      gypfiles: new Set(
-        [...manifests.keys()].filter(
-          (location) =>
-            optionalInspectionStat(fs, join(root, location, "binding.gyp"))?.isFile === true,
-        ),
-      ),
-      treePresent: installedTreePresent(root, fs),
-    });
+    const lockfile = rootLockfile(root, fs, requireLockfile);
+    if (typeof lockfile === "string") return lockfile;
+    if (lockfile === undefined && consumer !== "host-shell") return undefined;
+    const packages = projectPackages(input);
+    if (typeof packages === "string") return packages;
+    const manifests = new Map([...packages].map(([location, pkg]) => [location, pkg.manifest]));
+    if (!lockfileMatchesManifests(lockfile, manifests)) return "lockfile-mismatch";
+    return consumer === "host-shell"
+      ? shellInstallScriptRefusal(root, fs, packages, manifests)
+      : undefined;
   } catch (error) {
     reportDependencyBootstrapFailure({ onFailure }, "inspection", error);
     return "install-inspection-unavailable";
@@ -1204,7 +1235,7 @@ const REFUSAL_DETAIL: Readonly<Record<DependencyBootstrapRefusal, string>> = {
   "package-manager-unsupported":
     "the project's dependencies belong to a package manager other than npm; dependency installation refused",
   "lockfile-mismatch":
-    "the lockfile does not record what package.json declares; dependency installation refused",
+    "The npm lockfile and package.json declarations differ. Restore the matching declarations or update and review the lockfile, then run verification again.",
 };
 // The egress proxy refused a destination during the install: a package in the tree reached for a
 // source other than the approved registry, which is a refusal, not a failure.
@@ -1267,7 +1298,41 @@ function settled(
   };
 }
 
-function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): RunCommandDeps {
+class DependencyProjectRefusedError extends Error {
+  public constructor(public readonly reason: DependencyBootstrapRefusal) {
+    super(REFUSAL_DETAIL[reason]);
+  }
+}
+
+function assertInstallProject(
+  deps: DependencyBootstrapDeps,
+  lockfile: VerificationLockfileState,
+): void {
+  const { root } = deps.workspace;
+  const manifest = readManifest(root, deps.fs);
+  if (typeof manifest === "string") throw new DependencyProjectRefusedError("manifest-unreadable");
+  const reason = planRefusal(
+    {
+      root,
+      manifest,
+      fs: deps.fs,
+      consumer: deps.consumer,
+      onFailure: deps.onFailure,
+      requireLockfile: lockfile === "present",
+    },
+    registryOrigins(deps.registry, root, deps.fs),
+  );
+  if (reason === "project-npm-config") {
+    throw new InstallInspectionError("DEPENDENCY_PROJECT_NPM_CONFIG_UNSAFE");
+  }
+  if (reason !== undefined) throw new DependencyProjectRefusedError(reason);
+}
+
+function installDeps(
+  deps: DependencyBootstrapDeps,
+  egressUserconfig: string,
+  lockfile: VerificationLockfileState,
+): RunCommandDeps {
   return {
     workspace: deps.workspace,
     policy: {
@@ -1294,13 +1359,13 @@ function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): R
       assertInstallDirectory(deps.workspace.root, deps.fs);
       if (optionalInspectionStat(deps.fs, join(deps.workspace.root, "node_modules")) !== undefined)
         installationFingerprint(deps.workspace.root, deps.fs, deps.dependencyInstallTarget);
-      if (!projectNpmConfigApproved(deps.workspace.root, deps.fs, deps.onFailure)) {
-        throw new InstallInspectionError("DEPENDENCY_PROJECT_NPM_CONFIG_UNSAFE");
-      }
+      assertInstallProject(deps, lockfile);
       if (deps.windowsWorkbenchHost !== undefined && !deps.windowsWorkbenchHost()) {
         throw new CommandDeniedError("Windows Workbench execution is no longer authorized", "npm");
       }
-      return deps.spawn(command, args, options);
+      const child = deps.spawn(command, args, options);
+      markInstallPending(deps.workspace.root);
+      return child;
     },
     processEnv: deps.processEnv,
     now: deps.now,
@@ -1411,7 +1476,6 @@ async function executeDependencyBootstrap(
   if (plan.kind !== "install") return settledWithoutInstall(plan);
   const startedAt = deps.now();
   completedInstalls.delete(deps.workspace.root);
-  markInstallPending(deps.workspace.root);
   const registry = registryWatch(deps.signal);
   const run = {
     ...deps,
@@ -1628,7 +1692,7 @@ async function installBehindProxy(
         signal: deps.signal ?? new AbortController().signal,
       },
       {
-        ...installDeps(deps, egressUserconfig),
+        ...installDeps(deps, egressUserconfig, lockfile),
         // Named at the call site, so this file alone proves the termination-evidence wiring
         // (scripts/__tests__/run-command-evidence-wiring.test.mjs): an install the boundary kills
         // leaves the same evidence as every governed step.
@@ -1640,6 +1704,9 @@ async function installBehindProxy(
       deps,
     );
   } catch (error) {
+    if (error instanceof DependencyProjectRefusedError) {
+      return settled("refused", lockfile, REFUSAL_DETAIL[error.reason], error.reason);
+    }
     reportDependencyBootstrapFailure(deps, "command", error);
     // A refusal by the command boundary (rule, containment, host) is a failed bootstrap with its
     // already-redacted reason; the report never carries the raw error.
