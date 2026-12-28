@@ -166,6 +166,7 @@ export function useRepositoryCommitDraft(
       if (result.status === "succeeded") {
         discardSubmitted();
         if (
+          controller.entry(slot) === entry &&
           entry.editVersion === version &&
           entry.text === text &&
           !entry.conflict &&

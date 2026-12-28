@@ -184,6 +184,14 @@ describe("confirmed task branch refresh", () => {
     expect(result.current.error).toBe(false);
   });
 
+  it("clears a followed task that a reload finds completed", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    read.mockResolvedValue({ ...detail, task: { ...detail.task, status: "completed" } });
+    act(branchUpdatedInAnotherWindow);
+    await waitFor(() => expect(result.current.detail).toBeNull());
+  });
+
   it("retires a branch read when another window completes the task", async () => {
     const { result } = renderTask();
     await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));

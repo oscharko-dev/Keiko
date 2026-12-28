@@ -21,6 +21,7 @@ import { runFilesHandler } from "./files.js";
 import {
   gitCommitDraftOwner,
   gitHttpReadOptions,
+  operationStateReporter,
   optionsWithDefaults,
   resolveRepository,
 } from "./gitRoutes.js";
@@ -259,7 +260,8 @@ async function withCommitOwner(
     const options = optionsWithDefaults(gitHttpReadOptions(undefined, deps), ctx.correlationId);
     const repo = await resolveRepository(ctx, deps, options);
     if ("available" in repo) throw notFound("Git commit draft");
-    const owner = await gitCommitDraftOwner(repo.repositoryRoot);
+    const report = operationStateReporter(ctx, deps, "/api/git/commit-drafts/:id");
+    const owner = await gitCommitDraftOwner(repo.repositoryRoot, report);
     assertAuthority(ctx, deps, authority);
     if (owner === undefined || owner !== ctx.params.id) throw notFound("Git commit draft");
     return { status: 200, body: access(owner) };

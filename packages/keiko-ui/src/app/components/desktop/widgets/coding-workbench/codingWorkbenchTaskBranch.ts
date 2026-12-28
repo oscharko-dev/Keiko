@@ -23,6 +23,23 @@ export function localCheckoutTask(
 }
 
 type SelectBranch = (branch: string, root: string | null) => void;
+interface BranchPick {
+  readonly branch: string;
+  readonly root: string | null;
+  readonly taskId: string | undefined;
+}
+
+/** Whether the saved branch is the pick made while this very task was open. */
+function answersPick(
+  pick: BranchPick | undefined,
+  taskId: string | undefined,
+  root: string | undefined,
+  saved: string | undefined,
+): boolean {
+  return (
+    pick !== undefined && pick.taskId === taskId && pick.root === root && pick.branch === saved
+  );
+}
 
 /** A restored picker value cannot override a task's current Local checkout. A new pick can. */
 export function useLocalTaskBranchChoice(
@@ -36,25 +53,21 @@ export function useLocalTaskBranchChoice(
   readonly branch: string | undefined;
   readonly select: SelectBranch;
 } {
-  const picked = useRef<{ readonly branch: string; readonly root: string | null } | undefined>(
-    undefined,
-  );
+  const picked = useRef<BranchPick | undefined>(undefined);
+  const taskId = task?.id;
   const select = useCallback<SelectBranch>(
     (branch, root) => {
-      picked.current = { branch, root };
+      picked.current = { branch, root, taskId };
       onSelect(branch, root);
     },
-    [onSelect],
+    [onSelect, taskId],
   );
   const liveBranch = instance?.taskBranch;
   useEffect(() => {
     if (picked.current?.root === instance?.repositoryRoot && picked.current?.branch === liveBranch)
       picked.current = undefined;
   }, [instance?.repositoryRoot, liveBranch]);
-  const asked =
-    picked.current !== undefined &&
-    picked.current.root === task?.projectPath &&
-    picked.current.branch === saved;
+  const asked = answersPick(picked.current, taskId, task?.projectPath, saved);
   return {
     root: root ?? task?.projectPath,
     branch: task === undefined || asked ? saved : undefined,

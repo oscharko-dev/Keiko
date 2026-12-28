@@ -259,6 +259,10 @@ async function main(app, root, twin) {
   );
 }
 
+if (process.argv.includes("--help")) {
+  process.stdout.write("Usage: node wb-draft-restart.mjs <installed Keiko package directory>\n");
+  process.exit(0);
+}
 assert.equal(process.argv.length, 3, "Pass the installed Keiko package directory");
 const root = realpathSync(
   mkdtempSync(join(process.env.KEIKO_LAB_SCRATCH ?? homedir(), "keiko-draft-")),

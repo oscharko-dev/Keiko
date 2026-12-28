@@ -779,6 +779,7 @@ async function loadHistoryTask(
       onAccepted,
       followed,
       openedCompleted: isCompletedTask(reader.detail, id),
+      shownOpen: isShownOpen(reader.detail, id),
     });
     return outcomeOf(accepted, isCurrent(), operation, scopeRevision.current.scope);
   } catch (cause) {
@@ -803,10 +804,16 @@ interface TaskReadContext {
   readonly followed: "initial" | "refresh" | undefined;
   /** The read task is a completed one already on display, opened from Coding History. */
   readonly openedCompleted: boolean;
+  /** The read task is on display and was still open when the read started. */
+  readonly shownOpen: boolean;
 }
 
 function isCompletedTask(task: CodingHistoryDetail | null, id: string): boolean {
   return task?.task.id === id && task.task.status === "completed";
+}
+
+function isShownOpen(task: CodingHistoryDetail | null, id: string): boolean {
+  return task?.task.id === id && !isCompletedTask(task, id);
 }
 
 async function readTask(
@@ -837,7 +844,7 @@ async function acceptTaskRead(
   // A completed task is never the current task by following its run: after a reload the next
   // message would reopen it instead of starting a new task. Coding History still opens it (#4491).
   if (
-    context.followed !== undefined &&
+    (context.followed !== undefined || (!activate && context.shownOpen)) &&
     !context.openedCompleted &&
     result.task.status === "completed"
   ) {

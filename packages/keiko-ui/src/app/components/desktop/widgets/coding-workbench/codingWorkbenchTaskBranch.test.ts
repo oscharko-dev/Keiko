@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type {
   CodingHistoryDetail,
   CodingHistoryTask,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
-import { movedTaskBranch } from "./codingWorkbenchTaskBranch";
+import { movedTaskBranch, useLocalTaskBranchChoice } from "./codingWorkbenchTaskBranch";
 
 const ROOT = "/repos/keiko";
 
@@ -84,5 +85,21 @@ describe("movedTaskBranch", () => {
   it("stays clear for imported and isolated tasks", () => {
     expect(movedTaskBranch(detail({ origin: "imported" }), moved)).toBeNull();
     expect(movedTaskBranch(detail({ workspaceId: "ws-isolated-1" }), moved)).toBeNull();
+  });
+});
+
+describe("useLocalTaskBranchChoice", () => {
+  it("does not carry an unacknowledged pick from one task to the next", () => {
+    const onSelect = vi.fn();
+    const { result, rerender } = renderHook(
+      (id: string) =>
+        useLocalTaskBranchChoice(detail({ id, taskId: id }).task, ROOT, "release", null, onSelect),
+      { initialProps: "task-1" },
+    );
+    act(() => result.current.select("release", ROOT));
+    rerender("task-1");
+    expect(result.current.branch).toBe("release");
+    rerender("task-2");
+    expect(result.current.branch).toBeUndefined();
   });
 });

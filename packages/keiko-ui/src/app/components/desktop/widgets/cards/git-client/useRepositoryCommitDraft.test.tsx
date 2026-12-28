@@ -257,6 +257,29 @@ describe("checkout-owned commit messages", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it("leaves a later message alone when the committed checkout's copy was discarded meanwhile", async () => {
+    write.mockRejectedValue(new Error("Fixture draft save failed"));
+    const { result, rerender } = renderHook((id: string) => useRepositoryCommitDraft(root, id), {
+      initialProps: owner,
+    });
+    await waitFor(() => expect(result.current.summary).toBe("subject"));
+    act(() => result.current.setSummary("mine"));
+    const pending = pendingResult<GitMutationOutcome>();
+    const committing = result.current.commitMessage(() => pending.promise);
+    read.mockResolvedValue({ text: "other\n", revision: 1 });
+    rerender("c".repeat(64));
+    await waitFor(() => expect(result.current.recovery).toBeDefined());
+    act(() => result.current.recovery?.discard());
+    read.mockResolvedValue({ text: "newer\n", revision: 9 });
+    rerender(owner);
+    await waitFor(() => expect(result.current.summary).toBe("newer"));
+    await act(async () => {
+      pending.resolve(success);
+      await committing;
+    });
+    expect(result.current.summary).toBe("newer");
+  });
+
   it("protects the Git window close while an initial read meets an edit", async ({
     onTestFinished,
   }) => {

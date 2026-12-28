@@ -1552,8 +1552,15 @@ async function runDiff(
 
 // A branch switch or commit keeps the checkout. Reinitialising at the same path or replacing
 // the linked worktree marker does not. Never follow a redirected marker to obtain an identity.
-export async function gitCommitDraftOwner(root: string): Promise<string | undefined> {
-  const marker = await lstat(join(root, ".git"), { bigint: true }).catch(() => undefined);
+export async function gitCommitDraftOwner(
+  root: string,
+  report: (error: unknown) => void,
+): Promise<string | undefined> {
+  const marker = await lstat(join(root, ".git"), { bigint: true }).catch((error: unknown) => {
+    // A folder without a marker has no identity to prove; any other failure is worth a record.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
+    return undefined;
+  });
   if (!marker || marker.ino === 0n || !(marker.isDirectory() || marker.isFile())) return undefined;
   const identity = [root, marker.dev, marker.ino, marker.birthtimeNs];
   if (marker.isFile()) identity.push(marker.ctimeNs);
@@ -1562,10 +1569,12 @@ export async function gitCommitDraftOwner(root: string): Promise<string | undefi
 
 async function pairedDraftIdentity(
   ctx: GitReadRequest,
+  deps: UiHandlerDeps,
   root: string,
 ): Promise<{ readonly commitDraftOwner?: string }> {
   if (ctx.pairedStatus !== true) return {};
-  const commitDraftOwner = await gitCommitDraftOwner(root);
+  const report = operationStateReporter(ctx, deps, "/api/git/status");
+  const commitDraftOwner = await gitCommitDraftOwner(root, report);
   return commitDraftOwner === undefined ? {} : { commitDraftOwner };
 }
 
@@ -1663,7 +1672,7 @@ export async function readGitStatus(
         body: await withStagedDigest(
           repo,
           options,
-          { ...redactedBody, ...(await pairedDraftIdentity(ctx, repo.repositoryRoot)) },
+          { ...redactedBody, ...(await pairedDraftIdentity(ctx, deps, repo.repositoryRoot)) },
           pathFiltered,
         ),
       };
