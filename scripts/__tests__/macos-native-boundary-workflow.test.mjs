@@ -64,20 +64,11 @@ function functionalVitest(args, env) {
 }
 
 describe("macOS native boundary lane (#4521)", () => {
-  it("runs on a boundary pull request, every night, on demand and when the release calls it", () => {
-    expect(Object.keys(boundary.on).sort()).toEqual(
-      ["pull_request", "schedule", "workflow_call", "workflow_dispatch"].sort(),
-    );
-    expect(boundary.on.pull_request.paths).toEqual(
-      expect.arrayContaining([
-        "packages/keiko-sandbox/**",
-        "packages/keiko-security/src/browser-handoff-page.ts",
-        "packages/keiko-security/src/loopback-browser-url.ts",
-        "packages/keiko-security/src/macos-url-opener*.ts",
-        "packages/keiko-server/src/coding-runtime/**",
-        ".github/workflows/macos-native-boundary.yml",
-      ]),
-    );
+  it("runs the boundary nightly, on demand and for releases without a PR runner",()=>{
+    expect(Object.keys(boundary.on).sort()).toEqual(["schedule","workflow_call","workflow_dispatch"].sort());
+    expect(boundary.on.schedule).toHaveLength(1);
+    expect(boundary.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \*$/u);
+    expect(boundary.jobs["native-boundary"].if).toContain("needs.nightly-need.outputs.proven != 'true'");
     expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-26");
   });
 

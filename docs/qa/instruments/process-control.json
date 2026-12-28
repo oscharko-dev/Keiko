@@ -49,7 +49,8 @@
     {
       "workflow": "nightly-test-control.yml",
       "maxHours": 36,
-      "stopsReuse": true
+      "stopsReuse": true,
+      "alarmsRed": true
     },
     {
       "workflow": "test-stability.yml",
@@ -70,7 +71,22 @@
     {
       "workflow": "macos-native-boundary.yml",
       "maxHours": 36,
-      "stopsReuse": false
+      "stopsReuse": false,
+      "alarmsRed": true
+    },
+    {
+      "workflow": "coding-workbench-customer-shape.yml",
+      "maxHours": 36,
+      "stopsReuse": false,
+      "alarmsRed": true,
+      "job": "Qualify staged Coding Workbench on macOS 26"
+    },
+    {
+      "workflow": "npm-folder-qualify.yml",
+      "maxHours": 36,
+      "stopsReuse": false,
+      "alarmsRed": true,
+      "job": "macOS delivery forms as a standard account"
     },
     {
       "workflow": "code-task-real-binary.yml",

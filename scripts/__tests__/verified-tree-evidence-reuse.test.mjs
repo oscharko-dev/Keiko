@@ -309,7 +309,7 @@ function gatedDisplayNames(job) {
     );
   }
   if (!name.includes("${{ matrix.platform_target }}")) return [name];
-  const context = expressionScope({ github: { event_name: "pull_request" }, inputs: {} });
+  const context = expressionScope({ github: { event_name:"pull_request" }, inputs:{},needs:{"verified-tree":{outputs:{}}} });
   return expandMatrix(definition.strategy, context).map((target) =>
     name.replace("${{ matrix.platform_target }}", target.platform_target),
   );
@@ -633,10 +633,16 @@ describe("the aggregator still fails closed", () => {
     ["schedule", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
     ["workflow_dispatch", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
   ])("selects portable secure-read legs for %s with inputs %j", (event, inputs, targets) => {
-    const context = expressionScope({ github: { event_name: event }, inputs: inputs ?? {} });
+    const context = expressionScope({ github: { event_name: event }, inputs: inputs ?? {},needs:{"verified-tree":{outputs:{}}} });
     expect(expandMatrix(jobs["portable-secure-read"].strategy, context)).toEqual(targets);
   });
 
+  it("uses only the fresh portable rows from a correction and still refuses a red measurement",()=>{
+ const remaining=portableTargets.filter(row=>row.platform_target==="macos-arm64");
+ const context=expressionScope({github:{event_name:"pull_request"},inputs:{},needs:{"verified-tree":{outputs:{"secure-rows":JSON.stringify(remaining)}}}});
+ expect(expandMatrix(jobs["portable-secure-read"].strategy,context)).toEqual(remaining);
+ expect(runAggregator({CI_EVENT_NAME:"pull_request",PORTABLE_SECURE_READ_RESULT:"failure"})).toBe(1);
+ });
   it.each(["schedule", "workflow_dispatch"])(
     "refuses an unsuccessful portable matrix in nightly %s",
     (event) => {
@@ -662,10 +668,10 @@ describe("the aggregator still fails closed", () => {
       "${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) }}",
     );
     expect(job.env.OURS).toBe(
-      "${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}",
+      "${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
     );
     const demand = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
-    expect(demand.if).toBe("env.OURS == 'true'");
+    expect(demand.if).toBe("env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'");
     expect(demand["continue-on-error"]).toBeUndefined();
     expect(demand.run).toContain("--require mac-arm64-secure-read");
     expect(jobs.ci.needs).toContain("portable-secure-read");
@@ -831,7 +837,7 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
   const downloads = steps.filter(
     (step) =>
       String(step.uses ?? "").startsWith("actions/download-artifact@") &&
-      step.with?.pattern !== "ci-test-failures-*" &&
+      step.with?.path !== "${{ runner.temp }}/ci-test-failures" &&
       step.with?.path !== ".vitest-reports-pr",
   );
 
@@ -846,6 +852,16 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     expect(step.if).toBe(
       "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.resolve.outputs.tree-verified == 'true' }}",
     );
+  });
+
+  it("restores failure inventories only through the two recorded routes under the required aggregate",()=>{
+    const reports=steps.filter(step=>step.with?.path==="${{ runner.temp }}/ci-test-failures" && step.with?.["run-id"]);
+    expect(reports.map(step=>step.with.pattern)).toEqual(["${{ needs.verified-tree.outputs.failure-reports }}","ci-test-failures-ui"]);
+    for(const step of reports){
+      expect(step.with["run-id"]).toBe("${{ needs.verified-tree.outputs.evidence-run-id }}");
+      expect(step["continue-on-error"]).toBeUndefined();
+      expect(step.with["github-token"]).toBe("${{ github.token }}");
+    }
   });
 
   it("pairs every download with a twin from the proving run under the exact reuse claim", () => {

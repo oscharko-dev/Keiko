@@ -21,6 +21,8 @@ on:
       - "packages/keiko-ui/**"
       - "scripts/**"
       - "src/**"
+  schedule:
+    - cron: "17 14 * * *"
   workflow_dispatch:
     inputs:
       published_install:
@@ -46,6 +48,21 @@ on:
 permissions: {}
 
 jobs:
+  pr-status:
+    name: Customer-shape measurement unavailable before publication
+    if: github.event_name == 'pull_request' && !inputs.qualify_npm_runtime
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Explain the published runtime dependency
+        run: |
+          {
+            echo "This check cannot measure the staged Coding Workbench on this PR."
+            echo "It installs the runtime selected in package.json from npm. A newly approved OpenCode"
+            echo "may require a runtime package that can be published only after merge."
+            echo "Nightly qualification and the release gate run the journey."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   published-install:
     if: github.event_name == 'workflow_dispatch' && inputs.published_install && !inputs.qualify_npm_runtime
     name: Published package on ${{ matrix.runner }}
@@ -108,7 +125,7 @@ jobs:
           } finally { Pop-Location }
   qualify:
     name: Qualify staged Coding Workbench on macOS 26
-    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -152,7 +169,7 @@ jobs:
     # Seatbelt boundary and the repository credential relay (ADR-0184). A wrong login never passes.
     # #4519: the whole acceptance task runs as a standard account the job creates.
     name: Coding acceptance with a password-protected repository on macOS 26
-    if: ${{ !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:

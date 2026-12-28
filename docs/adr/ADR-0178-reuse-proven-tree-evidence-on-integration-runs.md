@@ -312,10 +312,8 @@ job:
   secure-read leg or of the macOS smoke leg that rests on a signed proof of our Mac is not lent,
   because a key can be removed and the proof switched off afterwards; a job whose steps cannot be
   read counts as one that may rest on it. Where that smoke leg is the only one short of success, `dev`
-  repeats it alone. While such a leg is unproven, and unless the Mac proof is switched off, the job
-  `Mac proof` or `Mac smoke proof` asks whether a signed proof counts for the `dev` commit at that
-  moment; where one does, the leg demands it, and otherwise it runs on a hosted Mac
-  (`docs/qa/local-ci.md`).
+  checks it against its own signed result or records a deferral under D12.
+  See `docs/qa/local-ci.md`.
 - A coverage shard is reused only when its job succeeded, its file is still there, and the run
   measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
   here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
@@ -408,6 +406,31 @@ The scoped complement does not stand for a full-plan correction. See #5028
 for the test fixtures and the Windows candidate's indirect server test.
 Set the correction step condition to `false` to return to a fresh measurement of
 every selected pull-request job.
+
+### D12 — Hosted Mac measurement and publication
+
+The owner moved the CI Mac measurements off pull requests into `dev` (#5028). The two CI
+matrices use Linux for the decision on a PR or integration push. The verifier
+on dev still examines the exact tree, workflow, runtime, age, signer and steps.
+Only a covered check goes through the required proof step. A refused, unavailable
+or disabled proof produces an explicit deferral in the summary. A deferral
+contributes no Mac measurement to D9. The nightly caller runs the hosted platform
+steps, including the Intel secure-read leg. The process control board alarms on
+a failed or missing night.
+
+| Measurement | What the PR gives up | Where the same failure is still visible |
+| --- | --- | --- |
+| Secure-read and cross-platform smoke | No immediate hosted fallback on a head without a signed result | A signed measurement on that head, then nightly full control on dev |
+| Customer-shape and repository relay | The approved runtime may still be unpublished at review | The nightly install on dev and release qualification before npm publish |
+| Native boundary | A sandbox regression may first be observed after integration | Nightly, manual and mandatory release qualification on the publication commit |
+| npm folder | No PR execution against an unpublished root | Nightly qualification, manual dispatch and the publication call |
+| Portable release assets | None | Original build and attestation remain required |
+
+The nightly customer-shape job and native boundary qualify release inputs. The
+owner keeps asset staging and its attestation on release pull requests, so those
+builds still use their original runners. The Linux PR summary explains the registry dependency. It never certifies a
+hosted measurement. Native boundary and npm folder keep their manual and reusable
+entry points. A schedule or manual full control still allocates the real Mac runners.
 
 ## Consequences
 

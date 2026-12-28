@@ -86,7 +86,10 @@ describe("npm folder qualification version (#4931)", () => {
     const step = workflow.jobs.resolve.steps.find(({ id }) => id === "resolve");
     expect(step.run).toBe("node scripts/resolve-npm-folder-version.mjs");
     expect(step.env.GITHUB_TOKEN).toBe("${{ github.token }}");
-    expect(workflow.on.pull_request.paths).toContain("scripts/resolve-npm-folder-version.mjs");
+    expect(workflow.on.pull_request).toBeUndefined();
+ expect(workflow.on.schedule).toHaveLength(1);
+ expect(workflow.on).toHaveProperty("workflow_dispatch");
+ expect(workflow.on).toHaveProperty("workflow_call");
     for (const [name, job] of Object.entries(workflow.jobs)) {
       if (name === "resolve") continue;
       expect(job.if, name).toBe("needs.resolve.outputs.publishable == 'true'");

@@ -56,7 +56,7 @@ function includedLegs(entries, wanted) {
 function matrixLeg(definition, wanted) {
   const matrix = definition.strategy?.matrix ?? {};
   // The VM certifies a PR leg. The nightly caller's inputs and step contexts are absent here.
-  const matrixScope = expressionScope({ github: { event_name: "pull_request" }, inputs: {} });
+  const matrixScope = expressionScope({ github: { event_name: "pull_request" }, inputs: {},needs:{"verified-tree":{outputs:{}}} });
   const include = interpolate(matrix.include, matrixScope);
   if (include !== undefined && !Array.isArray(include)) {
     throw new Error("the job has no readable matrix include");
@@ -70,6 +70,9 @@ function matrixLeg(definition, wanted) {
 function contexts({ base, head, merge, pull }, leg) {
   return {
     github: {
+      // Plan every native operation in the guest. The hosted-only routing
+      // decision and a proof from a previous run cannot remove a guest step.
+      base_ref: "",
       event_name: "pull_request",
       sha: merge,
       ref: `refs/pull/${String(pull)}/merge`,

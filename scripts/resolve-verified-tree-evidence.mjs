@@ -88,7 +88,10 @@ function mayRestOnMacProof(job) {
   const { name, steps } = /** @type {{ name?: unknown, steps?: unknown }} */ (job);
   if (typeof name !== "string" || !PROOF_JOBS.includes(name)) return false;
   if (!Array.isArray(steps) || steps.length === 0) return true;
-  return steps.some((step) => step?.name === MAC_PROOF_STEP && step.conclusion !== "skipped");
+  return steps.some((step) =>
+    [MAC_PROOF_STEP, "Mac measurement deferred"].includes(step?.name) &&
+    step.conclusion !== "skipped"
+  );
 }
 
 function readByPrefix(job) {

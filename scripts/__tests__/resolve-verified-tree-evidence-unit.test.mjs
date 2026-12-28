@@ -884,8 +884,12 @@ describe("a success that rests on a Mac proof", () => {
         .replace("${{ matrix.os }}", "macos-latest")
         .replace("${{ matrix.leg != 'full' && format(', {0}', matrix.leg) || '' }}", "");
       expect(name).toBe(MAC_SMOKE_JOB);
+      const deferred=smoke.steps.find(step=>step.name==="Mac measurement deferred");
+      expect(deferred.if).toContain("outputs.ours != 'true'");
+      const decision = proofOf(new Map([[name,"rests-on-mac-proof"]]));
+      expect(decision.gates).not.toContain("cross-platform-smoke");
       const step = smoke.steps.find((entry) => entry.name === MAC_PROOF_STEP);
-      expect(step?.if).toBe("env.OURS == 'true'");
+      expect(step?.if).toBe("env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours == 'true'");
     });
   });
 
@@ -896,6 +900,6 @@ describe("a success that rests on a Mac proof", () => {
     const leg = ci.jobs["portable-secure-read"];
     expect(leg.name.replace("${{ matrix.platform_target }}", "macos-arm64")).toBe(MAC_PROOF_JOB);
     const step = leg.steps.find(({ name }) => name === MAC_PROOF_STEP);
-    expect(step?.if).toBe("env.OURS == 'true'");
+    expect(step?.if).toBe("env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'");
   });
 });

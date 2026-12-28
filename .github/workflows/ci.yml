@@ -1855,10 +1855,8 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # Who answers the macOS leg of cross-platform-smoke: our Mac, by a signed proof, or a hosted Mac.
-  # This job only decides and never waits, so no Windows leg waits for our Mac. The leg itself waits
-  # for the proof. The way back is the repository variable KEIKO_MAC_PROOF=off, then "Re-run all
-  # jobs" (docs/qa/local-ci.md).
+  # Consult only dev's verifier. The Linux runner records deferral or
+  # requires the accepted signature again for this tree.
   mac-smoke-proof:
     name: Mac smoke proof
     needs: [change-scope, verified-tree]
@@ -1868,9 +1866,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      # A pull request goes to our Mac while a proof counts or can still come, and `dev` only while
-      # one counts.
-      ours: ${{ github.event_name == 'pull_request' && contains(steps.decide.outputs.open, '"mac-arm64-smoke"') || contains(steps.decide.outputs.covered, '"mac-arm64-smoke"') }}
+      # Only an accepted proof authorizes the required verification step.
+      ours: ${{ contains(steps.decide.outputs.covered, '"mac-arm64-smoke"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1893,21 +1890,16 @@ jobs:
   mac-proof:
     name: Mac proof
     needs: verified-tree
-    # Who answers the Apple Silicon leg of portable-secure-read: the project's own Mac, by a signed
-    # proof, or a hosted Mac. Our Mac answers pull requests into dev from branches of this repository
-    # and the push run of dev; never a fork or a Dependabot branch, whose code must not run there.
-    # Nightly and dispatched runs use a hosted Mac. The way back is the repository variable
-    # KEIKO_MAC_PROOF=off, then "Re-run all jobs": a re-run of failed jobs keeps this job's answer.
+    # The dev verifier decides only whether a signature counts. Runner allocation
+    # falls back to a Linux summary for dev, even if the decision job was skipped.
     if: ${{ !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') && !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read/macos-arm64,') && vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      # A pull request goes to our Mac while a proof counts or can still come, and `dev` only while
-      # one counts: after a key was removed, with another signer or without a proof, a hosted Mac
-      # does the check itself.
-      ours: ${{ github.event_name == 'pull_request' && contains(steps.decide.outputs.open, '"mac-arm64-secure-read"') || contains(steps.decide.outputs.covered, '"mac-arm64-secure-read"') }}
+      # Only an accepted proof authorizes the required verification step.
+      ours: ${{ contains(steps.decide.outputs.covered, '"mac-arm64-secure-read"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1943,10 +1935,9 @@ jobs:
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
           inputs.run-intel-secure-read && ',{"platform_target":"macos-x64","runner":"macos-15-intel"}'
           || '')) }}
-    # Where our Mac answers the Apple Silicon leg, it runs on Linux, passes with a signed proof for
-    # this exact tree and is red without one (docs/qa/local-ci.md). On `dev`, a leg the pull-request
-    # run proved needs no machine of its kind (ADR-0178 D9).
-    runs-on: ${{ (contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) || matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true') && 'ubuntu-latest' || matrix.runner }}
+    # A PR into dev and its integration push allocate Linux for the Mac decision.
+    # Scheduled full control still runs the native steps on a hosted Mac.
+    runs-on: ${{ (contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) || matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && 'ubuntu-latest' || matrix.runner }}
     # A cold install of the pinned Windows toolchain gets its own 30 minutes. The proofs that moved
     # here bring their own time: native quality took 9 minutes at most, the macOS typecheck 6.
     timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}
@@ -1954,7 +1945,7 @@ jobs:
       contents: read
     env:
       PROVEN: ${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) }}
-      OURS: ${{ matrix.platform_target == 'macos-arm64' && needs.mac-proof.outputs.ours == 'true' }}
+      OURS: ${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
     steps:
       - name: Proven for this exact tree
         if: env.PROVEN == 'true'
@@ -1965,9 +1956,12 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
-      # Asked here, not only in mac-proof: a re-run of this job sees a proof made meanwhile.
+      - name: Mac measurement deferred
+        if: env.PROVEN != 'true' && env.OURS == 'true' && needs.mac-proof.outputs.ours != 'true'
+        run: |
+          echo "macOS was not measured on this head. Nightly full control measures it on dev." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Require the signed proof of our Mac
-        if: env.OURS == 'true'
+        if: env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '20' || '0' }}
@@ -2325,6 +2319,9 @@ jobs:
             exit 1
           fi
           echo "All required CI dependencies succeeded."
+          if [ "${CI_EVENT_NAME:-}" = "pull_request" ]; then
+            echo "See the Mac leg summaries for signed measurements and deferrals to nightly full control." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   build-scan-sbom-smoke:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'Build, scan, SBOM, smoke' || 'inactive PR - Build, scan, SBOM, smoke' }}
@@ -2544,28 +2541,28 @@ jobs:
         # Windows install smoke only; change scope names the excluded legs.
         # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
         exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
-    # Where a proof of our Mac covers the macOS leg, or on a pull request can still cover it, the leg
-    # runs on Linux, passes with that proof for this exact tree and is red without it
-    # (docs/qa/local-ci.md). It is the same job under the same name,
-    # so the check exists exactly once and the Windows legs start beside it.
-    runs-on: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.os }}
+    # A PR into dev and its integration push allocate Linux for the Mac decision.
+    # Scheduled full control still runs the native steps on a hosted Mac.
+    runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 'ubuntu-latest' || matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
     permissions:
       contents: read
     env:
-      OURS: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' }}
+      OURS: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
-      # The Mac proves a head after its push, so a pull request waits here for the proof. A re-run of
-      # this job asks again.
+      - name: Mac measurement deferred
+        if: env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours != 'true'
+        run: |
+          echo "macOS was not measured on this head. Nightly full control measures it on dev." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Require the signed proof of our Mac
-        if: env.OURS == 'true'
+        if: env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           WAIT_MINUTES: ${{ github.event_name == 'pull_request' && '30' || '0' }}
