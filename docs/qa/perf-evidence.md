@@ -835,10 +835,10 @@ ceilings are temporary: they are to be narrowed again once the causes are found 
 The OpenCode upgrade from 2.5.1 to 2.6.7 moved the runtime version, the payload digest and two ruler
 inputs (`packages/keiko-server/src/coding-app-session/_support.ts` and
 `portable-runtime-approvals.json`). `--recalibrate-runtime` and then an independent measurement ran
-at `9843cc782` (10:22 UTC). The managed OpenCode tool-catalog identity moved with the same upgrade,
+on the measuring host at `48bce16f6` (10:22 UTC): `9843cc782` plus the renewed tool-catalog
+evidence, a commit that exists only on that host. The managed OpenCode tool-catalog identity moved with the same upgrade,
 so its portable evidence (#3415) was measured again against the baseline `62aa7cc74`, within its
-unchanged ceilings. 1.13.0 was merged before this measurement; its release commit is the one that
-carries it.
+unchanged ceilings. 1.13.0 was merged before this measurement; the commit that carries it is the release commit.
 
 | Metric                | Previous ceiling | New ceiling | Measured p95 (median) |
 | --------------------- | ---------------- | ----------- | --------------------- |
