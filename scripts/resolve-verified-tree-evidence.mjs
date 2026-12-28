@@ -367,8 +367,12 @@ function ranBasePlan(conclusion) {
   return conclusion !== undefined && conclusion !== "skipped";
 }
 
-function isBasePlanRun(job) {
-  return job.name === PLAN_CHECKS_JOB_NAME && ranBasePlan(job.conclusion);
+// A readable job list of a run without a base plan.
+function mayLend(jobs) {
+  return (
+    Array.isArray(jobs) &&
+    !jobs.some((job) => job.name === PLAN_CHECKS_JOB_NAME && ranBasePlan(job.conclusion))
+  );
 }
 
 /**
@@ -389,10 +393,7 @@ export async function candidateProvedEveryReusedJob(
 ) {
   const payload = await api(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
   const jobs = /** @type {{ jobs?: unknown }} */ (payload).jobs;
-  if (!Array.isArray(jobs)) {
-    return false;
-  }
-  if (jobs.some(isBasePlanRun)) return false;
+  if (!mayLend(jobs)) return false;
   const passed = jobs.filter(
     (job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success",
   );
