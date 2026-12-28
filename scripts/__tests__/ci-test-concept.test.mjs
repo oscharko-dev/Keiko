@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-import { decisions, jobGroups, planFor, renderDecisions } from "../lib/ci-test-concept.mjs";
+import { decisions, groupFor, jobGroups, planFor, renderDecisions } from "../lib/ci-test-concept.mjs";
 
 describe("the test contract (#5026)", () => {
   it("owns every job, including jobs outside CI and reusable callers", () => {
@@ -20,12 +20,28 @@ describe("the test contract (#5026)", () => {
     const covered = new Set();
     for (const line of rows.slice(1)) {
       const [, flow, , , leg, group] = line.split("|").map((cell) => cell.trim());
-      const [job] = leg.split(" / ");
+      const [job, target] = leg.split(" / ");
       const key = `${flow}/${job}`;
-      covered.add(key);
-      expect(jobGroups[key]?.split(" ")).toContain(group);
+      covered.add(leg.includes(" / ") ? `${key}/${target}` : key);
+      expect(groupFor(key, target), leg).toBe(group);
     }
-    expect([...covered].sort()).toEqual(Object.keys(jobGroups).sort());
+    const declared = Object.entries(jobGroups).flatMap(([key, group]) =>
+      typeof group === "string" ? [key] : Object.keys(group).map((target) => `${key}/${target}`),
+    );
+    expect([...covered].sort()).toEqual(declared.sort());
+  });
+
+  it.each([
+    ["portable-secure-read", "linux-x64", "out"],
+    ["portable-secure-read", "macos-x64", "out"],
+    ["portable-secure-read", "windows-x64", "out"],
+    ["cross-platform-smoke", "windows-latest-full", "out"],
+    ["cross-platform-smoke", "windows-latest-install-optional", "out"],
+    ["cross-platform-smoke", "windows-latest-install", "run"],
+    ["cross-platform-smoke", "windows-future", "run"],
+    ["cross-platform-smoke", "macos-future", "run"],
+  ])("routes %s on %s for #5029", (job, leg, action) => {
+    expect(planFor("Version cut", `ci/${job}`, leg)).toBe(action);
   });
 
   it("publishes the same decisions that drive selection", () => {

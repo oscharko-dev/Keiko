@@ -63,7 +63,7 @@ Every cell names the action and why. Run includes the existing event, path and p
 | User interface | Run diff | Run source | Run contracts | Run consumers | Run engines | Run changed lines | Run bundle | Run native | Run local | Out no tag | Out daytime |
 | Dependency | Run lock | Run graph | Run contracts | Run resolution | Run bundle | Run changed lines | Run install | Run install | Run local | Out no tag | Out daytime |
 | Coding runtime | Run pins | Run admission | Run contracts | Run runtime | Run journeys | Run changed lines | Run stage | Run native | Run local | Run before ship | Out daytime |
-| Version cut | Run diff | Run release text | Out proven base | Out proven base | Out proven base | Out version data | Run package | Run install/update | Out until night | Out until tag | Out daytime |
+| Version cut | Run diff | Run release text | Out proven base | Out proven base | Out proven base | Out version data | Run package | Run I only | Out until night | Out until tag | Out daytime |
 | PR correction | Run diff | Run range | Run changed tests | Reuse equal inputs | Reuse equal inputs | Run merge | Reuse equal inputs | Reuse equal inputs | Run local | Out no tag | Out daytime |
 | Merge to dev | Run identity | Reuse tree | Reuse tree | Reuse tree | Reuse tree | Reuse blobs | Reuse tree | Reuse tree | Out until night | Run plan | Out daytime |
 | Tag | Run identity | Reuse tree | Reuse tree | Reuse tree | Reuse tree | Reuse tree | Reuse digests | Run receipts | Run receipts | Run attest | Out daytime |
@@ -113,6 +113,7 @@ Read the workflow ID as a file under `.github/workflows/` with suffix `.yml`. Th
 | U | UI, failed render, interaction or engine | Browser sources, editor, server, design assets, Playwright config, journey, fixtures and browser |
 | C | Coverage, missing report or failing quality threshold | Suite outputs, changed lines, exclusions, reference tree and analysis settings |
 | B | Build, invalid package or mismatched asset | Manifests, lock, compiled files, packaging scripts, release texts and asset recipes |
+| I | Windows install and update on a version cut, otherwise W | Root package, lock, updater and installer |
 | W | Windows or portable target, OS-specific read, toolchain, install or process behaviour | Native sources, helpers, patches, runtime approvals, optional packages, OS fixtures and installer |
 | M | Mac, invalid local proof or native behaviour | Mac receipt policy, OS fixtures, approved native code, package and staged delivery forms |
 | T | Release, wrong publication, stage, receipt or runtime | Tag, version, impact catalog, changelog, registry, artifact digests and qualification evidence |
@@ -177,7 +178,7 @@ For a concrete contrast, the [Windows job](https://github.com/oscharko-dev/Keiko
 | ci | PR D call manual queue | ci | ci | A | 3 s | 87 | 58 | not known |
 | ci | PR D call manual queue | Build, scan, SBOM, smoke | build-scan-sbom-smoke | B | 552 s | 78 | 2 | not known |
 | ci | PR D call manual queue | Cross-platform smoke | cross-platform-smoke / windows-latest-full | W | 765 s | 71 | 5 | not known |
-| ci | PR D call manual queue | Cross-platform smoke | cross-platform-smoke / windows-latest-install | W | 772 s | 65 | 0 | not known |
+| ci | PR D call manual queue | Cross-platform smoke | cross-platform-smoke / windows-latest-install | I | 772 s | 65 | 0 | not known |
 | ci | PR D call manual queue | Cross-platform smoke | cross-platform-smoke / windows-latest-install-optional | W | 763 s | 65 | 0 | not known |
 | ci | PR D call manual queue | Cross-platform smoke | cross-platform-smoke / macos-latest-full | M | 759 s | 58 | 3 | not known |
 | ci | PR D call manual queue | Firefox smoke | firefox-smoke / 1 | U | 716 s | 72 | 1 | not known |
