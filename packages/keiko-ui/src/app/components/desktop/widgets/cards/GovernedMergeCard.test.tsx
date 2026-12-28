@@ -619,7 +619,7 @@ describe("GovernedMergeCard", () => {
       "Vorschau",
       "Öffne die Vorschau erneut, um die noch verfügbaren Merge-Strategien zu sehen.",
     ],
-  ])(
+  ] as const)(
     "offers Preview before strategy selection after a late refusal in %s",
     async (locale, field, action, step) => {
       await loadLocaleMessages(locale);
@@ -656,6 +656,8 @@ describe("GovernedMergeCard", () => {
         fireEvent.click(preview);
         await screen.findByTestId("gm-readiness");
         expect(screen.getByTestId("gm-strategy")).toBeEnabled();
+        expect(screen.queryByTestId("gm-outcome")).not.toBeInTheDocument();
+        expect(screen.queryByText(step)).not.toBeInTheDocument();
         expect(mergeExecute).toHaveBeenCalledTimes(1);
       } finally {
         localStorage.removeItem(I18N_STORAGE_KEY);
