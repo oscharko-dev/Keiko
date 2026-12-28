@@ -179,6 +179,14 @@ export const DE_MESSAGES = {
   "window.tooSmall.title": "Zu klein für {label}",
   "window.tooSmall.body": "Vergrößere das Fenster oder zoome den Inhalt heraus",
   "window.tooSmall.fit": "Inhalt einpassen",
+  "window.tooSmall.unlock": "Entsperre die Anordnung, um dieses Fenster zu vergrößern.",
+  "window.tooSmall.fullscreen":
+    "Nutze die ganze Arbeitsfläche, um Platz für dieses Fenster zu schaffen.",
+  "window.tooSmall.workspaceZoom":
+    "Verkleinere die Arbeitsfläche, um Platz für dieses Fenster zu schaffen.",
+  "window.tooSmall.zoomWorkspace": "Arbeitsfläche verkleinern",
+  "window.tooSmall.browserZoom":
+    "Verkleinere den Browser-Zoom, um Platz für dieses Fenster zu schaffen.",
   "window.connectPort.title": "Mit einem anderen Fenster verbinden",
   "window.connectPort.aria": "{title} über die {edge} Kante verbinden",
   "window.edge.top": "obere",

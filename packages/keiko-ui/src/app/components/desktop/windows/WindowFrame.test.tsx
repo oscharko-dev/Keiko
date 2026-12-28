@@ -2017,6 +2017,55 @@ describe("WindowFrame content zoom controls", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { layoutLocked: true, max: false, button: "Unlock layout", action: "unlock" },
+    { layoutLocked: false, max: true, button: "Zoom workspace out", action: "zoom" },
+  ] as const)(
+    "offers $button when a tiny window is already at minimum content zoom",
+    async ({ layoutLocked, max, button, action }) => {
+      const user = userEvent.setup();
+      const update = vi.fn();
+      const maximize = vi.fn();
+      const unlock = vi.fn();
+      const zoom = vi.fn();
+      render(
+        <WindowFrame
+          win={appWindow({ id: "git-1", type: "governedGit", w: 174, h: 260, zoom: 0.5, max })}
+          top
+          connState={null}
+          linkRevision={0}
+          layoutLocked={layoutLocked}
+          api={api({ maximize, update, toggleLayoutLock: unlock, zoomTo: zoom })}
+          wsRef={createRef<HTMLElement>()}
+        />,
+      );
+
+      const control = screen.getByRole("button", { name: button, exact: true });
+      await user.click(control);
+      expect(unlock).toHaveBeenCalledTimes(action === "unlock" ? 1 : 0);
+      if (action === "zoom") expect(zoom).toHaveBeenCalledWith(expect.any(Number));
+      else expect(zoom).not.toHaveBeenCalled();
+      expect(maximize).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(control.closest(".window")).toHaveFocus();
+    },
+  );
+
+  it("names the browser zoom when a maximized window has reached both zoom limits", () => {
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 174, h: 260, zoom: 0.5, max: true })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ currentView: () => ({ x: 0, y: 0, zoom: 0.3 }) })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    expect(screen.getByText("Zoom the browser out to make room for this window.")).toBeVisible();
+  });
+
   it("renders the full Coding Workbench at a 304px frame width and 100% content zoom", () => {
     const renderCodingWorkbench = vi.fn(() => <div data-testid="coding-workbench-full" />);
     registerWindowRender("coding", renderCodingWorkbench);

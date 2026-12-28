@@ -55,6 +55,7 @@ import { startingProjectRoot } from "./startingProjectRoot";
 import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
 import type { AppWindow, ConnState, View } from "./types";
 import type { WorkspaceApi, WorkspaceLinkedGitChangeComparison } from "../hooks/useWorkspace.types";
+import { MIN_WORKSPACE_ZOOM } from "../hooks/workspaceArrangement";
 import selectionStyles from "../WorkspaceSelection.module.css";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
 import { WindowContentZoomProvider } from "./windowContentZoom";
@@ -121,7 +122,10 @@ interface TooSmallProps {
   readonly win: AppWindow;
   readonly t: I18nTranslate;
   readonly layoutLocked: boolean;
-  readonly api: Pick<WorkspaceApi, "maximize" | "update">;
+  readonly api: Pick<
+    WorkspaceApi,
+    "maximize" | "update" | "toggleLayoutLock" | "currentView" | "zoomTo"
+  >;
 }
 
 function fitTinyContent(win: AppWindow, clip: HTMLElement | null): number {
@@ -132,16 +136,64 @@ function fitTinyContent(win: AppWindow, clip: HTMLElement | null): number {
   return clampContentZoom(Math.floor(fits * 10) / 10);
 }
 
-function TooSmall({ win, t, layoutLocked, api }: TooSmallProps): ReactNode {
+function fitMaximizedTinyWindow(win: AppWindow, workspaceZoom: number): number {
+  const { w, h } = WIN_TYPES[win.type].tiny;
+  const ratio = Math.min(
+    win.w / (w * CONTENT_MIN_ZOOM + WINDOW_FRAME_BORDER_PX),
+    win.h / (h * CONTENT_MIN_ZOOM + WINDOW_FRAME_BORDER_PX),
+  );
+  return Math.max(MIN_WORKSPACE_ZOOM, Math.floor(workspaceZoom * ratio * 100) / 100);
+}
+
+interface TooSmallRecovery {
+  readonly body: string;
+  readonly action?: { readonly label: string; readonly run: (clip: HTMLElement | null) => void };
+}
+
+function smallWindowRecovery({ win, t, layoutLocked, api }: TooSmallProps): TooSmallRecovery {
+  if ((win.zoom ?? 1) > CONTENT_MIN_ZOOM) {
+    return {
+      body: t("window.tooSmall.body"),
+      action: {
+        label: t("window.tooSmall.fit"),
+        run: (clip) => api.update(win.id, { zoom: fitTinyContent(win, clip) }),
+      },
+    };
+  }
+  if (layoutLocked) {
+    return {
+      body: t("window.tooSmall.unlock"),
+      action: { label: t("header.unlockLayout"), run: api.toggleLayoutLock },
+    };
+  }
+  if (!win.max) {
+    return {
+      body: t("window.tooSmall.fullscreen"),
+      action: { label: t("window.tip.fullscreen"), run: () => api.maximize(win.id) },
+    };
+  }
+  const workspaceZoom = api.currentView().zoom;
+  if (workspaceZoom > MIN_WORKSPACE_ZOOM) {
+    return {
+      body: t("window.tooSmall.workspaceZoom"),
+      action: {
+        label: t("window.tooSmall.zoomWorkspace"),
+        run: () => api.zoomTo(fitMaximizedTinyWindow(win, api.currentView().zoom)),
+      },
+    };
+  }
+  return { body: t("window.tooSmall.browserZoom") };
+}
+
+function TooSmall(props: TooSmallProps): ReactNode {
+  const { win, t } = props;
   const Icon = Icons[WIN_TYPES[win.type].icon];
-  const canZoomOut = (win.zoom ?? 1) > CONTENT_MIN_ZOOM;
-  const canMaximize = !win.max && !layoutLocked;
+  const { body, action } = smallWindowRecovery(props);
   const recover = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     const clip = event.currentTarget.closest<HTMLElement>(".win-frame-clip");
     clip?.closest<HTMLElement>(".window")?.focus({ preventScroll: true });
     reportClientDiagnostic("Workspace window size recovery requested.", { kind: "other" });
-    if (canZoomOut) api.update(win.id, { zoom: fitTinyContent(win, clip) });
-    else if (canMaximize) api.maximize(win.id);
+    action?.run(clip);
   };
   return (
     <div className={`too-small ${controlStyles.cmpTooSmall}`}>
@@ -151,12 +203,12 @@ function TooSmall({ win, t, layoutLocked, api }: TooSmallProps): ReactNode {
       <div className="ts-title">
         {t("window.tooSmall.title", { label: localizedWindowTitle(t, win.type) })}
       </div>
-      <div className="ts-sub">{t("window.tooSmall.body")}</div>
-      {canZoomOut || canMaximize ? (
-        <Button onClick={recover}>
-          {canZoomOut ? t("window.tooSmall.fit") : t("window.tip.fullscreen")}
+      <div className="ts-sub">{body}</div>
+      {action === undefined ? null : (
+        <Button className={controlStyles.cmpTooSmallAction} onClick={recover}>
+          {action.label}
         </Button>
-      ) : null}
+      )}
     </div>
   );
 }
