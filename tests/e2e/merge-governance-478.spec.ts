@@ -224,15 +224,17 @@ function artifactPath(name: ArtifactName): string {
   return resolved;
 }
 
-async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise<void> {
+async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise<string> {
   await interceptGovernedMergeRoutes(page, ledger);
-  await seedGitWindow(page, createGitEditorWorkspace().root);
+  const { root } = createGitEditorWorkspace();
+  await seedGitWindow(page, root);
   await page.goto("/");
   const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
   await expect(git.getByRole("button", { name: "Branch: main" })).toBeVisible();
   await git.getByRole("button", { name: "Merge…", exact: true }).click();
   await expect(git.getByRole("region", { name: "Merge", exact: true })).toBeVisible();
   await expect(page.getByTestId("gm-empty")).toHaveCount(0);
+  return root;
 }
 
 async function fillTarget(page: Page, pr: string): Promise<void> {
@@ -370,9 +372,19 @@ test("Issue #478 — browser merge path cannot bypass governed readiness/approva
     mutationOrder: [],
   };
 
-  await openGovernedMergeWindow(page, ledger);
+  const root = await openGovernedMergeWindow(page, ledger);
   await assertNotMergeableIsBlocked(page, ledger);
-  await page.locator("body").screenshot({ path: artifactPath("governed-merge-block.png") });
+  // The workspace toolbar includes the absolute checkout path. Capture the complete Merge region.
+  const panel = page.getByRole("region", { name: "Merge", exact: true });
+  const contents = await panel.evaluate((node) =>
+    [node.innerText, ...Array.from(node.querySelectorAll("input"), (input) => input.value)].join(
+      "\n",
+    ),
+  );
+  expect(contents).not.toContain(root);
+  expect(contents).not.toMatch(/\/private\/|\/var\/folders\/|\/Users\/|[A-Za-z]:\\/u);
+  await expect(panel.getByTestId("gm-submit")).toBeInViewport({ ratio: 1 });
+  await panel.screenshot({ path: artifactPath("governed-merge-block.png") });
   await assertMergeableReachesGovernedExecute(page, ledger);
 
   writeEvidenceManifest(ledger);
