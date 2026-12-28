@@ -63,7 +63,7 @@ function baseDocument(baseSha, path) {
   });
 }
 
-const runtimeReceipt="docs/release/2952-coding-runtime-perf-evidence.json";
+const runtimeReceipt = "docs/release/2952-coding-runtime-perf-evidence.json";
 function runtimePin(input) {
   const selected = JSON.parse(input).sidecarRuntimes.filter(
     (entry) => entry.name === "opencode-compatible",
@@ -88,7 +88,9 @@ function evidencePolicy(baseSha, io, manifestChanged) {
   return {
     changed: true,
     stale:
-      receipt.environment?.runtimeVersion !== current.version || !receipt.documentSha256 || receipt.documentSha256===io.readBaseEvidenceDigest(baseSha),
+      receipt.environment?.runtimeVersion !== current.version ||
+      !receipt.documentSha256 ||
+      receipt.documentSha256 === io.readBaseEvidenceDigest(baseSha),
   };
 }
 
@@ -139,8 +141,12 @@ function resolveIo(io) {
     readBaseApproval: io.readBaseApproval ?? ((base) => baseDocument(base, approvals)),
     readHeadApproval:
       io.readHeadApproval ?? (() => readFileSync(join(repoRoot, approvals), "utf8")),
-    readBaseEvidenceDigest:io.readBaseEvidenceDigest??((base)=>JSON.parse(baseDocument(base,runtimeReceipt)).documentSha256),
-    readRuntimeEvidence: io.readRuntimeEvidence??(()=>JSON.parse(readFileSync(join(repoRoot,runtimeReceipt),"utf8"))),
+    readBaseEvidenceDigest:
+      io.readBaseEvidenceDigest ??
+      ((base) => JSON.parse(baseDocument(base, runtimeReceipt)).documentSha256),
+    readRuntimeEvidence:
+      io.readRuntimeEvidence ??
+      (() => JSON.parse(readFileSync(join(repoRoot, runtimeReceipt), "utf8"))),
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
     runCheck: io.runCheck ?? ((name, strict) => runNpmCheck(name, { spawn: io.spawn, strict })),

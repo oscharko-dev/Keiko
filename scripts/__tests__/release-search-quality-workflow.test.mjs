@@ -68,7 +68,7 @@ describe("search quality runs on the product release", () => {
     const io = {
       spawn,
       log,
-      readBaseApproval:()=>readFileSync("portable-runtime-approvals.json","utf8"),
+      readBaseApproval: () => readFileSync("portable-runtime-approvals.json", "utf8"),
       readBaseManifest: () => '{"version":"1.0.0"}',
       readHeadManifest: () => '{"version":"1.1.0"}',
       runCheck: () => true,

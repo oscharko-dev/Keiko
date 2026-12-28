@@ -187,10 +187,10 @@ describe("OpenCode release evidence", () => {
         readHeadManifest: () => manifestSame,
         readBaseApproval: () => approvals(base),
         readHeadApproval: () => approvals(head),
-        readBaseEvidenceDigest:()=>"a".repeat(64),
+        readBaseEvidenceDigest: () => "a".repeat(64),
         readRuntimeEvidence: () => ({
           environment: { runtimeVersion: head },
-          documentSha256:"b".repeat(64),
+          documentSha256: "b".repeat(64),
         }),
         runCheck: (name) => {
           args.push(name);
@@ -208,16 +208,37 @@ describe("OpenCode release evidence", () => {
       readHeadManifest: () => manifestSame,
       readBaseApproval: () => approvals("2.6.7"),
       readHeadApproval: () => approvals("2.6.7").replace('"upstream"', '"managed":true,"upstream"'),
-      readBaseEvidenceDigest:()=>"a".repeat(64),
+      readBaseEvidenceDigest: () => "a".repeat(64),
       readRuntimeEvidence: () => ({ environment: { runtimeVersion: "2.6.7" } }),
       runCheck: () => true,
     };
     expect(runReleasePrEvidence({ KEIKO_PR_BASE_SHA: BASE }, io)).toBe(1);
   });
-  it("refuses an unchanged receipt on a platform pin move even if its version already matches",()=>{
- const io={log:vi.fn(),readBaseManifest:()=>manifestSame,readHeadManifest:()=>readFileSync(join(root,"package.json"),"utf8"),readBaseApproval:()=>approvals("2.6.7"),readHeadApproval:()=>approvals("2.6.7"),readBaseEvidenceDigest:()=>"a".repeat(64),readRuntimeEvidence:()=>({environment:{runtimeVersion:"2.6.7"},documentSha256:"a".repeat(64)}),runCheck:()=>true};
- expect(runReleasePrEvidence({KEIKO_PR_BASE_SHA:BASE},{...io,readHeadManifest:()=>JSON.stringify({...JSON.parse(io.readHeadManifest()),version:"1.0.0"})})).toBe(1);
- });
+  it("refuses an unchanged receipt on a platform pin move even if its version already matches", () => {
+    const io = {
+      log: vi.fn(),
+      readBaseManifest: () => manifestSame,
+      readHeadManifest: () => readFileSync(join(root, "package.json"), "utf8"),
+      readBaseApproval: () => approvals("2.6.7"),
+      readHeadApproval: () => approvals("2.6.7"),
+      readBaseEvidenceDigest: () => "a".repeat(64),
+      readRuntimeEvidence: () => ({
+        environment: { runtimeVersion: "2.6.7" },
+        documentSha256: "a".repeat(64),
+      }),
+      runCheck: () => true,
+    };
+    expect(
+      runReleasePrEvidence(
+        { KEIKO_PR_BASE_SHA: BASE },
+        {
+          ...io,
+          readHeadManifest: () =>
+            JSON.stringify({ ...JSON.parse(io.readHeadManifest()), version: "1.0.0" }),
+        },
+      ),
+    ).toBe(1);
+  });
   it("requests strict source freshness through npm and fails closed if approvals cannot be read", () => {
     const spawn = vi.fn(() => ({ status: 0 }));
     expect(
@@ -255,10 +276,10 @@ describe("OpenCode release evidence", () => {
         }),
       readBaseApproval: () => approvals("2.6.7"),
       readHeadApproval: () => approvals("2.6.7"),
-      readBaseEvidenceDigest:()=>"a".repeat(64),
+      readBaseEvidenceDigest: () => "a".repeat(64),
       readRuntimeEvidence: () => ({
         environment: { runtimeVersion: "2.6.7" },
-        documentSha256:"b".repeat(64),
+        documentSha256: "b".repeat(64),
       }),
       runCheck: (name, strict) => name !== "check:perf-evidence:coding-runtime" || !strict,
     };
@@ -271,7 +292,7 @@ describe("OpenCode release evidence", () => {
       readHeadManifest: () => manifestSame,
       readBaseApproval: () => approvals("2.6.1"),
       readHeadApproval: () => approvals("2.6.7"),
-      readBaseEvidenceDigest:()=>"a".repeat(64),
+      readBaseEvidenceDigest: () => "a".repeat(64),
       readRuntimeEvidence: () => ({ environment: { runtimeVersion: "2.6.1" } }),
       runCheck: () => true,
     };
@@ -281,10 +302,10 @@ describe("OpenCode release evidence", () => {
         { KEIKO_PR_BASE_SHA: BASE },
         {
           ...io,
-          readBaseEvidenceDigest:()=>"a".repeat(64),
+          readBaseEvidenceDigest: () => "a".repeat(64),
           readRuntimeEvidence: () => ({
             environment: { runtimeVersion: "2.6.7" },
-            documentSha256:"b".repeat(64),
+            documentSha256: "b".repeat(64),
           }),
         },
       ),
