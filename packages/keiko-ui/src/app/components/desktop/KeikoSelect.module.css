@@ -42,3 +42,60 @@
   color: var(--text-tertiary);
   font-size: 0.86em;
 }
+
+/* An option that can be removed keeps room at its end for the control; it shows with the pointer on
+   the row or the keyboard on its option, and always where nothing can hover. */
+.cmpOptionRow {
+  position: relative;
+}
+
+.cmpOptionRow + .cmpOptionRow {
+  margin-top: 2px;
+}
+
+.cmpOptionRow > :first-child {
+  padding-inline-end: calc(var(--control-height-sm) + var(--space-3));
+}
+
+.cmpOptionRemove {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cmpOptionRow:hover > .cmpOptionRemove,
+.cmpOptionRow:focus-within > .cmpOptionRemove {
+  opacity: 1;
+}
+
+.cmpOptionRemove:hover {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, var(--popover-surface));
+  color: var(--feedback-danger);
+}
+
+@media (hover: none) {
+  .cmpOptionRemove {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cmpOptionRemove {
+    transition:
+      opacity var(--dur-fast),
+      background var(--dur-fast),
+      color var(--dur-fast);
+  }
+}

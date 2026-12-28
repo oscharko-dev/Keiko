@@ -14,6 +14,8 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
+import { notifyChatDeleted, notifyProjectRemoved } from "../../hooks/useChatSession";
+import type { ChatSessionCatalog } from "../../context/ChatSessionContext";
 import { ConfirmDialog } from "../cards/git-client/ConfirmDialog";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
@@ -53,6 +55,23 @@ export function reportRepositoryRemovalFollowUpFailure(error: unknown): void {
     errorEvidence: clientErrorEvidence(error),
     correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
   });
+}
+
+// The session after a removal (#4666): each of its chats goes the way a deleted chat goes, and the
+// project leaves the session. The session itself, in this tab and every other one, stops the answer
+// still being written in the project and opens another project when it was the shown one (#4667).
+// The Git window removes repositories the same way.
+export function endSessionOfRemovedProject(
+  session: ChatSessionCatalog | null,
+  removed: string,
+): void {
+  for (const chatId of chatIdsOf(session, removed)) notifyChatDeleted(chatId);
+  notifyProjectRemoved(removed);
+}
+
+function chatIdsOf(session: ChatSessionCatalog | null, projectPath: string): readonly string[] {
+  const chats = session?.chats ?? [];
+  return chats.filter((chat) => chat.projectPath === projectPath).map((chat) => chat.id);
 }
 
 type RemovalStage = "confirm" | "confirm-with-tasks";

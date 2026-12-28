@@ -4412,6 +4412,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "git-raw-conversion-settlement",
   "git-read",
   "git-refused",
+  "git-repository-closed",
   "git-repository-initialization",
   "git-retry-attempt",
   "git-runtime-action",

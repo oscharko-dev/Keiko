@@ -7868,8 +7868,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.update": "Aktualisieren",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
   "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
+  "gitClientWindow.ui.closeRepository": "Repository schließen",
+  "gitClientWindow.ui.removeRepository": "{name} aus Keiko entfernen",
   "gitClientWindow.ui.repositoryUnreadableNote":
-    "Keiko kann den Ort dieses Ordners gerade nicht lesen. Den Zugriff wiederherstellen oder das Repository in der Coding Workbench entfernen.",
+    "Keiko kann den Ort dieses Ordners gerade nicht lesen. Den Zugriff wiederherstellen oder das Repository aus dieser Liste entfernen.",
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",

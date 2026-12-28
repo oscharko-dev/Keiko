@@ -43,6 +43,60 @@
   overflow-wrap: anywhere;
 }
 
+/* The repository's name opens a menu. The tint reaches past the text without moving anything. */
+.cmpCellRepository [role="combobox"] {
+  border-radius: var(--radius-control);
+  background: transparent;
+}
+.cmpCellRepository [role="combobox"]:hover:not(:disabled) {
+  background: var(--surface-secondary);
+  box-shadow: 0 0 0 var(--space-2) var(--surface-secondary);
+}
+.cmpCellRepository [role="combobox"]:active:not(:disabled) {
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 var(--space-2) var(--accent-dim);
+}
+
+/* The divider between the two columns is a range input for the keyboard. Its thumb is the browser's own
+   blue dot unless it is taken away, so the whole strip is the handle and lights up instead. */
+.cmpResizer {
+  background: var(--surface);
+  box-shadow:
+    inset 1px 0 0 var(--border-subtle),
+    inset -1px 0 0 var(--border-subtle);
+}
+.cmpResizer::-webkit-slider-runnable-track {
+  background: transparent;
+}
+.cmpResizer::-moz-range-track {
+  background: transparent;
+}
+.cmpResizer::-webkit-slider-thumb {
+  appearance: none;
+  width: 0;
+  height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.cmpResizer::-moz-range-thumb {
+  width: 0;
+  height: 0;
+  border: 0;
+  background: transparent;
+}
+.cmpResizer:hover,
+.cmpResizer:active {
+  background: var(--accent-dim);
+  box-shadow:
+    inset 1px 0 0 var(--border-accent),
+    inset -1px 0 0 var(--border-accent);
+}
+.cmpResizer:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* ─── Placement of the shared Button (widgets/shared/Button.tsx) ────────────────────────────── */
 
 .cmpToolbar button svg,
@@ -225,6 +279,9 @@
 .cmpOption:hover:not(:disabled, [aria-checked="true"]) {
   background: var(--surface-secondary);
 }
+.cmpOption:active:not(:disabled) {
+  background: var(--accent-dim);
+}
 .cmpOption[aria-checked="true"] {
   background: var(--accent-dim);
   box-shadow: inset 2px 0 0 var(--accent);
@@ -404,6 +461,12 @@
 .cmpTab[aria-selected="true"] {
   color: var(--text-primary);
 }
+.cmpTab:hover:not([aria-selected="true"]) {
+  background: var(--surface-secondary);
+}
+.cmpTab:active {
+  background: var(--accent-dim);
+}
 .cmpTab[aria-selected="true"]::after {
   content: "";
   position: absolute;
@@ -476,8 +539,10 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+/* Each button takes the room its words need, so both fit one line; too narrow, they stack. */
 .cmpBulk > button {
-  flex: 1 1 110px;
+  flex: 1 1 auto;
+  padding-inline: var(--space-4);
 }
 .cmpHint {
   flex: none;
@@ -521,9 +586,15 @@
 .cmpFile:hover {
   background: var(--surface-secondary);
 }
+.cmpFile:active,
 .cmpFile[data-selected="true"] {
   background: var(--accent-dim);
+}
+.cmpFile[data-selected="true"] {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+.cmpFile[data-selected="true"]:hover {
+  background: var(--accent-glow);
 }
 .cmpStage {
   position: relative;
@@ -553,6 +624,13 @@
   border-radius: 5px;
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
   color: var(--accent-solid-ink);
+}
+.cmpStage:hover input:enabled:not(:checked) + .cmpStageBox {
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.cmpStage:hover input:enabled:checked + .cmpStageBox {
+  outline: 2px solid var(--accent-glow);
 }
 .cmpStage input:checked + .cmpStageBox {
   background: var(--accent-solid);
@@ -644,9 +722,15 @@
 .cmpCommitRow:hover {
   background: var(--surface-secondary);
 }
+.cmpCommitRow:active,
 .cmpCommitRow[aria-current="true"] {
   background: var(--accent-dim);
+}
+.cmpCommitRow[aria-current="true"] {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+.cmpCommitRow[aria-current="true"]:hover {
+  background: var(--accent-glow);
 }
 .cmpCommitText {
   flex: 1;
@@ -796,6 +880,12 @@
 }
 .cmpScopeButton:hover {
   color: var(--text-primary);
+}
+.cmpScopeButton:hover:not([aria-pressed="true"]) {
+  background: var(--surface-secondary);
+}
+.cmpScopeButton:active {
+  background: var(--accent-dim);
 }
 .cmpScopeButton[aria-pressed="true"] {
   background: var(--surface-primary);
@@ -1061,6 +1151,25 @@
 .cmpRepositories {
   gap: var(--space-4);
 }
+/* The remove control sits in the row's top corner; the row keeps that corner free at every width. */
+.cmpRepositoryItem {
+  position: relative;
+}
+.cmpRepositoryItem > .cmpRepositoryRemove {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-end: var(--space-2);
+  opacity: 0;
+}
+.cmpRepositoryItem:hover > .cmpRepositoryRemove,
+.cmpRepositoryItem:focus-within > .cmpRepositoryRemove {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cmpRepositoryItem > .cmpRepositoryRemove {
+    opacity: 1;
+  }
+}
 .cmpRepository {
   display: flex;
   align-items: center;
@@ -1068,6 +1177,7 @@
   width: 100%;
   min-width: 0;
   padding: var(--space-5);
+  padding-inline-end: calc(var(--control-height-sm) + var(--space-4));
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   background: var(--surface-primary);
@@ -1078,6 +1188,10 @@
 .cmpRepository:hover:not([aria-disabled="true"]) {
   border-color: var(--border-default);
   background: var(--surface-secondary);
+}
+.cmpRepository:active:not([aria-disabled="true"]) {
+  border-color: var(--border-accent);
+  background: var(--accent-dim);
 }
 .cmpRepository[aria-disabled="true"] {
   flex-wrap: wrap;
@@ -1144,6 +1258,33 @@
   flex: none;
   margin-top: var(--space-1);
   color: var(--text-accent);
+}
+
+/* ─── Motion (design-system/motion.html: hover and colour take the fast step) ───────────────── */
+
+@media (prefers-reduced-motion: no-preference) {
+  .cmpCellRepository [role="combobox"],
+  .cmpResizer,
+  .cmpOption,
+  .cmpTab,
+  .cmpFile,
+  .cmpStageBox,
+  .cmpCommitRow,
+  .cmpScopeButton,
+  .cmpRepository {
+    transition:
+      background var(--dur-fast),
+      border-color var(--dur-fast),
+      box-shadow var(--dur-fast),
+      color var(--dur-fast);
+  }
+  .cmpRepositoryItem > .cmpRepositoryRemove {
+    transition:
+      opacity var(--dur-fast),
+      background var(--dur-fast),
+      border-color var(--dur-fast),
+      color var(--dur-fast);
+  }
 }
 
 /* ─── Toolbar rows of a narrow window (design-system/git-window.html#narrow) ───────────────── */

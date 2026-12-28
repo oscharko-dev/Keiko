@@ -7508,8 +7508,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.update": "Update",
   "gitClientWindow.ui.recent": "Recent",
   "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
+  "gitClientWindow.ui.closeRepository": "Close repository",
+  "gitClientWindow.ui.removeRepository": "Remove {name} from Keiko",
   "gitClientWindow.ui.repositoryUnreadableNote":
-    "Keiko cannot read where this folder is right now. Restore access to it, or remove the repository in the Coding Workbench.",
+    "Keiko cannot read where this folder is right now. Restore access to it, or remove the repository from this list.",
   "gitClientWindow.ui.error": "Error",
   "gitClientWindow.ui.commitLateError":
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",

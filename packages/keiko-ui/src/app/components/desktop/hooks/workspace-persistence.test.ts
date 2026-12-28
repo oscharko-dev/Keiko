@@ -600,6 +600,16 @@ describe("workspace-persistence", () => {
     expect(rejected[0]?.cfg).toEqual({ projectPath: "/other" });
   });
 
+  it("keeps a Git window on its start page across a reload, by the set marker only", () => {
+    // The workspace holds one Git window, so each saved state is read on its own.
+    const reloadedCfg = (repositoryClosed: boolean | string): unknown =>
+      sanitizePersistedWindows([
+        win({ id: "git-1", type: "governedGit", cfg: { repositoryClosed } }),
+      ])[0]?.cfg;
+    expect(reloadedCfg(true)).toEqual({ repositoryClosed: true });
+    expect(reloadedCfg("yes")).toEqual({});
+  });
+
   // #3563 made the Coding Workbench remember the repository a person chose, so the window reopens
   // on it. The sanitizer had no `coding` keys and dropped that choice on every save and reload: a
   // restored Workbench fell back to whatever folder the shell held, which in the customer-shape

@@ -97,6 +97,13 @@ import { RepositoryToolbar } from "./RepositoryToolbar";
 import { ConnectPanel, RepositoryErrorNotice } from "./ConnectPanel";
 import { ConnectToChatDialog } from "./ConnectToChatDialog";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import {
+  CLOSED_REPOSITORY_CFG,
+  requestStartPageFocus,
+  takeStartPageFocus,
+} from "./closed-repository";
+import type { RepositoryRemoval } from "../../coding-workbench/CodingWorkbenchRepositoryRemove";
+import { GitRepositoryRemoveDialog, useGitRepositoryRemoval } from "./GitRepositoryRemoval";
 import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
 import { InitializeRepositoryAction } from "./InitializeRepositoryAction";
@@ -546,7 +553,7 @@ function blockedOutcome(message: string): SyncOutcomeView {
 }
 
 function recordGitPresentation(
-  stageName: "git sync outcome" | "git conflict controls blocked",
+  stageName: "git sync outcome" | "git conflict controls blocked" | "git repository closed",
 ): void {
   const correlationId = newClientCorrelationId();
   const stage = { stage: stageName, ordinal: 1 } as const;
@@ -1764,6 +1771,50 @@ function usePushAnswer({
   );
 }
 
+interface RepositoryClosing {
+  /** Missing where the window is bound to one repository or keeps no configuration to say so in. */
+  readonly closeRepository: (() => void) | undefined;
+  readonly removal: RepositoryRemoval;
+  readonly startPageHeadingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+// The window's configuration owns which repository it shows, so closing one only changes that: the
+// desktop then mounts this window anew on its start page and nothing of the closed one is left.
+function useRepositoryClosing({
+  configuredPath,
+  lockedToActiveRoot,
+  repositories,
+  selectedPath,
+  updateCfg,
+}: {
+  readonly configuredPath: string | null | undefined;
+  readonly lockedToActiveRoot: boolean;
+  readonly repositories: readonly ProjectWithAvailability[];
+  readonly selectedPath: string | null;
+  readonly updateCfg: GitClientWindowProps["updateCfg"];
+}): RepositoryClosing {
+  const startPageHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect((): void => {
+    if (takeStartPageFocus()) startPageHeadingRef.current?.focus();
+  }, []);
+  const close = useCallback((): void => {
+    if (updateCfg === undefined) return;
+    requestStartPageFocus();
+    updateCfg(CLOSED_REPOSITORY_CFG);
+    recordGitPresentation("git repository closed");
+  }, [updateCfg]);
+  const removal = useGitRepositoryRemoval(repositories, (removed): void => {
+    if (removed === selectedPath || removed === configuredPath) close();
+    // The row that asked is gone with its repository; the start page keeps the focus.
+    else if (selectedPath === null) restoreModalTriggerFocus(startPageHeadingRef.current);
+  });
+  return {
+    closeRepository: lockedToActiveRoot || updateCfg === undefined ? undefined : close,
+    removal,
+    startPageHeadingRef,
+  };
+}
+
 export function GitClientWindow({
   projectId,
   lockedToActiveRoot = false,
@@ -2040,6 +2091,7 @@ export function GitClientWindow({
   useEffect(
     () =>
       subscribeProjectRemoved((removedPath) => {
+        setRepositories((current) => current.filter((project) => project.path !== removedPath));
         readRepositoryList(removedPath);
       }),
     [readRepositoryList],
@@ -2331,10 +2383,18 @@ export function GitClientWindow({
   const applyRepositorySelection = useCallback(
     (path: string): void => {
       setSelectedPath(path);
-      updateCfg?.({ projectPath: path });
+      updateCfg?.({ projectPath: path, repositoryClosed: undefined });
     },
     [updateCfg],
   );
+
+  const { closeRepository, removal, startPageHeadingRef } = useRepositoryClosing({
+    configuredPath,
+    lockedToActiveRoot,
+    repositories,
+    selectedPath,
+    updateCfg,
+  });
 
   const applyConnectedRepository = useCallback(
     (project: ProjectWithAvailability, switchPath: string): boolean => {
@@ -3093,7 +3153,10 @@ export function GitClientWindow({
         onOpenFiles={onOpenFiles}
         onConnectToChat={() => setConnectToChatOpen(true)}
         onAddRepository={() => openRepositoryDialog("open")}
+        onCloseRepository={closeRepository}
+        onRemoveRepository={removal.startFor}
       />
+      <GitRepositoryRemoveDialog removal={removal} repositories={repositories} />
       <RemotesReadNotice
         failure={readFailureForDisplay(remotesRead, activeStatus)}
         onRetry={remotesRead.retry}
@@ -3131,6 +3194,8 @@ export function GitClientWindow({
             onSelect={reconnectRepository}
             onConnect={() => openRepositoryDialog("open")}
             onClone={() => openRepositoryDialog("clone")}
+            onRemove={removal.startFor}
+            headingRef={startPageHeadingRef}
             onRetry={retryRepositoryError}
           />
         ) : (
@@ -3180,6 +3245,7 @@ export function GitClientWindow({
               min={SIDEBAR_MIN_WIDTH}
               max={SIDEBAR_MAX_WIDTH}
               value={Math.round(sidebarWidth)}
+              className={styles.cmpResizer}
               style={panes.resizer}
               onChange={(event) => resizeSidebar(event.currentTarget.valueAsNumber)}
               onPointerDown={beginSidebarResize}

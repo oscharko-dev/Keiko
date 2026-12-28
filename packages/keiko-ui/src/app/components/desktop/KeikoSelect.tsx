@@ -21,6 +21,7 @@ import styles from "./KeikoSelect.module.css";
 import { Icons } from "./Icons";
 
 const SearchIcon = Icons.search;
+const CloseIcon = Icons.close;
 import { viewportOverlayPosition } from "./viewport-overlay";
 
 type KeikoSelectOption = {
@@ -29,6 +30,8 @@ type KeikoSelectOption = {
   readonly description?: string;
   readonly disabled?: boolean;
   readonly badge?: string;
+  /** Names the option's remove control. Shown only together with `onRemoveOption`. */
+  readonly removeLabel?: string;
 };
 
 type KeikoSelectSection = {
@@ -45,6 +48,11 @@ export interface KeikoSelectProps {
   readonly value: string;
   readonly sections: readonly KeikoSelectSection[];
   readonly onValueChange: (next: string) => void;
+  /**
+   * Removes an option that carries a `removeLabel`: with the pointer through the control at the
+   * option's end, with the keyboard through Delete on the option. The menu closes first.
+   */
+  readonly onRemoveOption?: ((value: string) => void) | undefined;
   /** Called after a deliberate pointer or keyboard opening is accepted. */
   readonly onOpen?: (() => void) | undefined;
   readonly disabled?: boolean;
@@ -272,6 +280,66 @@ function optionAccessibleName(option: KeikoSelectOption): string {
     .join(", ");
 }
 
+// A listbox may own only options, so this control is the pointer's shortcut and stays out of the
+// accessibility tree; the keyboard removes the focused option with Delete, which the option names.
+function OptionRemoveControl({
+  option,
+  onRemove,
+}: {
+  readonly option: KeikoSelectOption;
+  readonly onRemove: ((value: string) => void) | undefined;
+}): ReactNode {
+  if (onRemove === undefined || option.removeLabel === undefined) return null;
+  return (
+    <button
+      type="button"
+      aria-hidden="true"
+      tabIndex={-1}
+      className={styles.cmpOptionRemove}
+      title={option.removeLabel}
+      data-option-remove={option.value}
+      onClick={() => onRemove(option.value)}
+    >
+      <CloseIcon size={13} />
+    </button>
+  );
+}
+
+// The trigger takes the focus first, so a confirmation the caller opens gives it back there.
+function optionRemoval(
+  onRemoveOption: ((value: string) => void) | undefined,
+  held: boolean,
+  returnToTrigger: () => void,
+): ((value: string) => void) | undefined {
+  if (onRemoveOption === undefined) return undefined;
+  return (removed): void => {
+    if (held) return;
+    returnToTrigger();
+    onRemoveOption(removed);
+  };
+}
+
+type OptionKeyHandler = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
+
+// Delete removes the focused option when it can be removed; every other key keeps its meaning.
+function withOptionRemoval(
+  onOptionKeyDown: OptionKeyHandler,
+  options: readonly KeikoSelectOption[],
+  onRemove: ((value: string) => void) | undefined,
+): OptionKeyHandler {
+  if (onRemove === undefined) return onOptionKeyDown;
+  return (event, index): void => {
+    const option = options[index];
+    if (event.key !== "Delete" || option?.removeLabel === undefined) {
+      onOptionKeyDown(event, index);
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    onRemove(option.value);
+  };
+}
+
 function OverflowOptionButton({
   active,
   held,
@@ -279,11 +347,13 @@ function OverflowOptionButton({
   onCommit,
   onOptionKeyDown,
   option,
+  removable,
   selected,
   setOptionRef,
 }: {
   readonly active: boolean;
   readonly held: boolean;
+  readonly removable: boolean;
   readonly index: number;
   readonly onCommit: (option: FlatOption) => void;
   readonly onOptionKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
@@ -342,6 +412,7 @@ function OverflowOptionButton({
       }}
       aria-label={optionAccessibleName(option)}
       aria-selected={selected}
+      aria-keyshortcuts={removable ? "Delete" : undefined}
       className={`ksel-option${active ? " ksel-option-active" : ""}`}
       aria-disabled={held ? true : undefined}
       data-disabled={held || option.disabled === true ? "true" : undefined}
@@ -393,6 +464,7 @@ function KeikoSelectMenuSection({
   menuId,
   onCommit,
   onOptionKeyDown,
+  onRemove,
   section,
   sectionIndex,
   selectedIndex,
@@ -404,6 +476,7 @@ function KeikoSelectMenuSection({
   readonly menuId: string;
   readonly onCommit: (option: FlatOption) => void;
   readonly onOptionKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
+  readonly onRemove: ((value: string) => void) | undefined;
   readonly section: KeikoSelectSection;
   readonly sectionIndex: number;
   readonly selectedIndex: number;
@@ -433,18 +506,28 @@ function KeikoSelectMenuSection({
         const active = index === activeIndex;
         const flatOption = flatOptions[index];
         if (flatOption === undefined) return null;
-        return (
+        const key = `${section.label ?? "section"}-${option.value}`;
+        const removable = onRemove !== undefined && option.removeLabel !== undefined;
+        const row = (
           <OverflowOptionButton
             active={active}
             held={held}
             index={index}
-            key={`${section.label ?? "section"}-${option.value}`}
+            key={key}
             onCommit={onCommit}
             onOptionKeyDown={onOptionKeyDown}
             option={flatOption}
+            removable={removable}
             selected={index === selectedIndex}
             setOptionRef={setOptionRef}
           />
+        );
+        if (!removable) return row;
+        return (
+          <div role="presentation" className={styles.cmpOptionRow} key={key}>
+            {row}
+            <OptionRemoveControl option={option} onRemove={onRemove} />
+          </div>
         );
       })}
     </div>
@@ -530,6 +613,7 @@ function KeikoSelectMenu({
   onCommit,
   onKeyDownCapture,
   onOptionKeyDown,
+  onRemove,
   placeholder,
   portalRoot,
   position,
@@ -554,6 +638,7 @@ function KeikoSelectMenu({
   readonly onCommit: (option: FlatOption) => void;
   readonly onKeyDownCapture: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
   readonly onOptionKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => void;
+  readonly onRemove: ((value: string) => void) | undefined;
   readonly placeholder: string | undefined;
   readonly portalRoot: HTMLElement;
   readonly position: MenuPosition;
@@ -619,6 +704,7 @@ function KeikoSelectMenu({
             menuId={menuId}
             onCommit={onCommit}
             onOptionKeyDown={onOptionKeyDown}
+            onRemove={onRemove}
             section={section}
             sectionIndex={sectionIndex}
             selectedIndex={selectedIndex}
@@ -636,6 +722,7 @@ export default function KeikoSelect({
   value,
   sections,
   onValueChange,
+  onRemoveOption,
   onOpen,
   disabled = false,
   busy = false,
@@ -864,6 +951,11 @@ export default function KeikoSelect({
     triggerRef.current?.focus();
   }
 
+  const removeOption = optionRemoval(onRemoveOption, held, () => {
+    closeMenu();
+    triggerRef.current?.focus();
+  });
+
   // An open menu owns Escape wherever focus sits in it — the trigger, the search box or an option:
   // it closes the menu, and the key must not also clear the workspace's window selection or dismiss
   // an enclosing dialog (the workspace's Escape shortcut stops propagation once it acts). Which
@@ -1007,7 +1099,8 @@ export default function KeikoSelect({
         menuTitle={menuTitle}
         onCommit={commit}
         onKeyDownCapture={captureMenuEscape}
-        onOptionKeyDown={onOptionKeyDown}
+        onOptionKeyDown={withOptionRemoval(onOptionKeyDown, flatOptions, removeOption)}
+        onRemove={removeOption}
         placeholder={placeholder}
         portalRoot={selectPortalRoot(triggerRef.current)}
         position={position}

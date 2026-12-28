@@ -142,7 +142,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   files: ["activeFilePath", "activeDirectoryPath", "resolvedRoot", "selectionRoot", "rootBinding"],
   // The Coding Workbench can explicitly open the user-selected repository rather than an active
   // task worktree. Retain only this closed marker, never an arbitrary binding instruction.
-  governedGit: ["rootBinding"],
+  // `repositoryClosed` keeps a window whose repository the person closed on its start page.
+  governedGit: ["rootBinding", "repositoryClosed"],
   // #4271: the Workbench's own repository, branch and location selection. Without it a reload left
   // the window to whichever of the shell's project and the active task binding loaded first. A
   // Coding History pick (`historySelection`) is consumed once and stays out.
@@ -370,6 +371,7 @@ function sanitizeChatHandoffReference(value: unknown): string | undefined {
 
 const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueSanitizer>> = {
   "governedGit:rootBinding": sanitizeCodingRepositoryBinding,
+  "governedGit:repositoryClosed": sanitizeSetMarker,
   "coding:repositoryPath": sanitizeCodingRoot,
   "coding:repositoryPinned": sanitizeSetMarker,
   "coding:targetBranch": sanitizeCodingBranch,

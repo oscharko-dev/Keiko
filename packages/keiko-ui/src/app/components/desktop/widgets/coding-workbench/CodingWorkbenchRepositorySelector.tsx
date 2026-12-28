@@ -16,19 +16,13 @@ import {
 import { selectableRepositories } from "./codingWorkbenchRepositories";
 import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
-import {
-  notifyChatDeleted,
-  notifyProjectRemoved,
-  subscribeProjectRemoved,
-} from "../../hooks/useChatSession";
+import { subscribeProjectRemoved } from "../../hooks/useChatSession";
 import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
 import { useOptionalActiveWorkspace } from "../../context/ActiveWorkspaceContext";
 import { useOptionalAnnouncer } from "../../context/AnnouncerContext";
+import { useOptionalChatSessionCatalog } from "../../context/ChatSessionContext";
 import {
-  useOptionalChatSessionCatalog,
-  type ChatSessionCatalog,
-} from "../../context/ChatSessionContext";
-import {
+  endSessionOfRemovedProject,
   RepositoryRemoveDialog,
   reportRepositoryRemovalFollowUpFailure,
   repositoryRemoveOption,
@@ -317,19 +311,6 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
 function repositoryNameIn(catalog: CatalogState, path: string): string {
   const listed = catalog.repositories.find((project) => project.path === path)?.name;
   return listed === undefined || listed === "" ? repositoryName(path) : listed;
-}
-
-// The session after a removal (#4666): each of its chats goes the way a deleted chat goes, and the
-// project leaves the session. The session itself, in this tab and every other one, stops the answer
-// still being written in the project and opens another project when it was the shown one (#4667).
-function endSessionOfRemovedProject(session: ChatSessionCatalog | null, removed: string): void {
-  for (const chatId of chatIdsOf(session, removed)) notifyChatDeleted(chatId);
-  notifyProjectRemoved(removed);
-}
-
-function chatIdsOf(session: ChatSessionCatalog | null, projectPath: string): readonly string[] {
-  const chats = session?.chats ?? [];
-  return chats.filter((chat) => chat.projectPath === projectPath).map((chat) => chat.id);
 }
 
 // Every Workbench handles the removal notification, including the window that removed the project.

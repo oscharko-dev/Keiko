@@ -198,3 +198,84 @@ describe("Git window styling register", () => {
     ]);
   });
 });
+
+// A light blue dot sat on the divider: the browser's own thumb of the range input that resizes the
+// columns. And nothing answered the pointer, so a person could not tell what can be clicked.
+describe("Git window interaction states", () => {
+  const CLICKABLE = [
+    ".cmpOption",
+    ".cmpTab",
+    ".cmpFile",
+    ".cmpCommitRow",
+    ".cmpScopeButton",
+    ".cmpRepository",
+    ".cmpResizer",
+    '.cmpCellRepository [role="combobox"]',
+  ] as const;
+
+  /** Every rule whose selector starts with `selector` followed by the pseudo-class. */
+  function changesOn(selector: string, state: string): string[] {
+    const changed: string[] = [];
+    sheet.walkRules((rule) => {
+      if (rule.selectors.some((entry) => entry.startsWith(selector + state))) {
+        rule.walkDecls((declaration) => void changed.push(declaration.prop));
+      }
+    });
+    return changed;
+  }
+
+  it.each(CLICKABLE)("%s answers the pointer resting on it and the press", (selector) => {
+    expect(changesOn(selector, ":hover")).toContain("background");
+    expect(changesOn(selector, ":active")).toContain("background");
+  });
+
+  it("moves those states at the design system's pace, and only where motion is welcome", () => {
+    const eased: string[] = [];
+    sheet.walkDecls("transition", (declaration) => {
+      const rule = declaration.parent as Rule;
+      const media = rule.parent as AtRule;
+      expect(media.params).toBe("(prefers-reduced-motion: no-preference)");
+      expect(declaration.value).toContain("var(--dur-fast)");
+      eased.push(...rule.selectors);
+    });
+    expect(eased).toEqual(expect.arrayContaining([...CLICKABLE, ".cmpStageBox"]));
+  });
+
+  // A fixed share broke "Alle zurücknehmen" over two lines beside a shorter neighbour.
+  it("gives each of the two staging buttons the room its words need", () => {
+    expect(declarations(".cmpBulk")).toMatchObject({ "flex-wrap": "wrap" });
+    expect(declarations(".cmpBulk > button")).toMatchObject({ flex: "1 1 auto" });
+  });
+
+  it("draws no browser thumb on the column divider", () => {
+    for (const thumb of ["::-webkit-slider-thumb", "::-moz-range-thumb"]) {
+      expect(declarations(`.cmpResizer${thumb}`)).toMatchObject({
+        width: "0",
+        height: "0",
+        border: "0",
+        background: "transparent",
+      });
+    }
+    expect(declarations(".cmpResizer::-webkit-slider-thumb")).toHaveProperty("appearance", "none");
+    const window = readFileSync(join(here, "GitClientWindow.tsx"), "utf8");
+    expect(window).toContain("className={styles.cmpResizer}");
+  });
+
+  it("shows a repository's remove control on hover, on focus and where nothing can hover", () => {
+    const shown = { opacity: "1" };
+    expect(declarations(".cmpRepositoryItem > .cmpRepositoryRemove")).toMatchObject({
+      opacity: "0",
+      position: "absolute",
+    });
+    for (const state of [":hover", ":focus-within"]) {
+      expect(declarations(`.cmpRepositoryItem${state} > .cmpRepositoryRemove`)).toEqual(shown);
+    }
+    const touch: Record<string, string>[] = [];
+    sheet.walkAtRules("media", (rule) => {
+      if (rule.params === "(hover: none)") {
+        touch.push(declarations(".cmpRepositoryItem > .cmpRepositoryRemove", rule));
+      }
+    });
+    expect(touch).toStrictEqual([shown]);
+  });
+});
