@@ -143,9 +143,22 @@ function hasTrustedOmission(jobId, job) {
   );
 }
 
+// A change of measurement records alone is its own admission row (#5030): one job runs for it, and
+// every job that names the same output as its reason to skip does not.
+export const MEASUREMENT_PLAN = "Measurement records";
+const MEASUREMENT_JOB = "${{ needs.change-scope.outputs.measurements-only == 'true' }}";
+const NOT_MEASUREMENTS = "&& needs.verified-tree.outputs.measurements-only != 'true' }}";
+// No base plan is ever selected beside a measurement change; the `ci` aggregate refuses one.
+const BASE_PLAN_JOB = "${{ !cancelled() && needs.change-scope.outputs.ci-plan != '' }}";
+
 // Only exact conditions on the trusted result can partition a job. Unknown
 // expressions participate in every row, including the default full event.
 export function applicableInPlan(jobId, job, step, plan) {
+  if (plan === MEASUREMENT_PLAN) {
+    if (job.if === BASE_PLAN_JOB) return false;
+    return !(hasTrustedOmission(jobId, job) && job.if.endsWith(NOT_MEASUREMENTS));
+  }
+  if (job.if === MEASUREMENT_JOB) return false;
   const selector = "needs.change-scope.outputs.ci-plan";
   if (jobId === "plan-checks" && step.if === selector + " == 'Version cut'") {
     const guard = "${{ !cancelled() && " + selector + " != '' }}";

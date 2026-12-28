@@ -4,6 +4,7 @@ import {
   applicableInPlan,
   checksOfRun,
   executionsByCheck,
+  MEASUREMENT_PLAN,
   pullRequestExecutions,
 } from "../lib/check-execution-inventory.mjs";
 
@@ -25,7 +26,7 @@ const RUNNER_PRECONDITIONS = new Set([
 ]);
 
 describe("each check runs once per tree on a pull request", () => {
-  it.each(["Full", ...Object.keys(decisions)])(
+  it.each(["Full", ...Object.keys(decisions), MEASUREMENT_PLAN])(
     "finds no second execution of a check on the same platform for %s",
     (plan) => {
       const duplicates = [...executionsByCheck(pullRequestExecutions(".", plan))]
@@ -55,6 +56,25 @@ describe("each check runs once per tree on a pull request", () => {
     expect(
       applicableInPlan("ui", { if: job.if.replace(" }}", " || true }}") }, {}, "Version cut"),
     ).toBe(true);
+  });
+
+  it("counts the measurement job only for a change of measurement records, and nothing it replaces", () => {
+    const own = { if: "${{ needs.change-scope.outputs.measurements-only == 'true' }}" };
+    expect(applicableInPlan("measurement-records", own, {}, "Full")).toBe(false);
+    expect(applicableInPlan("measurement-records", own, {}, MEASUREMENT_PLAN)).toBe(true);
+    const replaced = {
+      if:
+        "${{ !contains(needs.verified-tree.outputs.ci-out, ',ui,') && !cancelled() && " +
+        "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && " +
+        "needs.verified-tree.outputs.measurements-only != 'true' }}",
+    };
+    expect(applicableInPlan("ui", replaced, {}, "Full")).toBe(true);
+    expect(applicableInPlan("ui", replaced, {}, MEASUREMENT_PLAN)).toBe(false);
+    // Only the exact conditions partition: any alternative beside them counts in both.
+    const widened = { if: replaced.if.replace(" }}", " || true }}") };
+    expect(applicableInPlan("ui", widened, {}, MEASUREMENT_PLAN)).toBe(true);
+    const other = { if: own.if.replace("== 'true'", "!= 'false'") };
+    expect(applicableInPlan("measurement-records", other, {}, "Full")).toBe(true);
   });
 
   it("follows package scripts, workspace spellings and shell conditions to the checks they run", () => {
