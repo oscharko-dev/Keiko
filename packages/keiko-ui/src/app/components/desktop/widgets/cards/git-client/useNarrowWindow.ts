@@ -5,7 +5,7 @@ const GIT_NARROW_WIDTH_REM = 56;
 const DEFAULT_ROOT_FONT_PX = 16;
 
 function stackingWidth(element: HTMLElement): number {
-  const size = parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize);
+  const size = Number.parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize);
   return GIT_NARROW_WIDTH_REM * (Number.isFinite(size) ? size : DEFAULT_ROOT_FONT_PX);
 }
 
@@ -22,7 +22,7 @@ export function useNarrowWindow(ref: RefObject<HTMLElement | null>): boolean {
       // A minimized window has no width; it keeps the layout it had.
       if (width > 0) setNarrow(width <= stackingWidth(element));
     };
-    measure(parseFloat(getComputedStyle(element).width) || element.offsetWidth);
+    measure(Number.parseFloat(getComputedStyle(element).width) || element.offsetWidth);
     const observer = new ResizeObserver(([entry]) => {
       if (entry !== undefined) measure(entry.contentRect.width);
     });

@@ -306,6 +306,11 @@ function ChangesList({
   const bulkActionsBlocked = stagingBlocked || status.truncated;
   const hasStaged = stagedCount > 0;
   const hasUnstaged = status.unstagedCount > 0 || status.untrackedCount > 0;
+  const changeCount = status.changes.length;
+  const changeCountLabel = t(
+    changeCount === 1 ? "gitClientWindow.changes.countOne" : "gitClientWindow.changes.countMany",
+    { count: changeCount },
+  );
 
   return (
     // With changes the column is never lower than what stands above the list plus the list's own
@@ -320,33 +325,25 @@ function ChangesList({
       />
 
       {hasChanges ? (
-        <div className={styles.cmpSummary}>
-          <span className={styles.cmpCount}>
-            {t(
-              status.changes.length === 1
-                ? "gitClientWindow.changes.countOne"
-                : "gitClientWindow.changes.countMany",
-              { count: status.changes.length },
-            )}
-          </span>
-          {stagedCount > 0 ? (
-            <span className={styles.cmpStagedCount}>
-              {t("gitClientWindow.changes.stagedCount", { count: stagedCount })}
+        <>
+          <div className={styles.cmpSummary}>
+            <span className={styles.cmpCount}>{changeCountLabel}</span>
+            {hasStaged ? (
+              <span className={styles.cmpStagedCount}>
+                {t("gitClientWindow.changes.stagedCount", { count: stagedCount })}
+              </span>
+            ) : null}
+            <span className={styles.cmpBulk}>
+              <Button disabled={bulkActionsBlocked || !hasUnstaged} onClick={onStageAll}>
+                <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
+              </Button>
+              <Button disabled={bulkActionsBlocked || !hasStaged} onClick={onUnstageAll}>
+                <ResetIcon size={11} /> {t("gitClientWindow.ui.unstageAll")}
+              </Button>
             </span>
-          ) : null}
-          <span className={styles.cmpBulk}>
-            <Button disabled={bulkActionsBlocked || !hasUnstaged} onClick={onStageAll}>
-              <CheckIcon size={11} /> {t("gitClientWindow.ui.stageAll")}
-            </Button>
-            <Button disabled={bulkActionsBlocked || !hasStaged} onClick={onUnstageAll}>
-              <ResetIcon size={11} /> {t("gitClientWindow.ui.unstageAll")}
-            </Button>
-          </span>
-        </div>
-      ) : null}
-
-      {hasChanges ? (
-        <p className={styles.cmpHint}>{t("gitClientWindow.changes.stagingScopeHint")}</p>
+          </div>
+          <p className={styles.cmpHint}>{t("gitClientWindow.changes.stagingScopeHint")}</p>
+        </>
       ) : null}
 
       {!hasConflicts && (stagingError !== null || stagingOutcome !== null) ? (
@@ -361,14 +358,7 @@ function ChangesList({
 
       {status.truncated ? (
         <output className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpInset}`}>
-          {t("gitClientWindow.changes.truncated", {
-            shown: t(
-              status.changes.length === 1
-                ? "gitClientWindow.changes.countOne"
-                : "gitClientWindow.changes.countMany",
-              { count: status.changes.length },
-            ),
-          })}
+          {t("gitClientWindow.changes.truncated", { shown: changeCountLabel })}
         </output>
       ) : null}
 
