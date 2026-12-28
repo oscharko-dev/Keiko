@@ -608,7 +608,7 @@ function GovernedMergeBody({
   const t = useOptionalWidgetTranslate();
   // Status and remotes arrive independently. Keep the first known value per field, including
   // an explicit edit to the empty string. A background refresh must never retarget a preview.
-  const [draft, setForm] = useState<Partial<MergeForm>>({});
+  const [draft, setDraft] = useState<Partial<MergeForm>>({});
   const form = useMemo(
     () => ({
       ...initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
@@ -617,7 +617,7 @@ function GovernedMergeBody({
     [baseBranchName, draft, headBranchName, ownerAndRepo, prExternalId],
   );
   const seeded = rememberTargetDefaults(draft, form);
-  if (seeded !== draft) setForm(seeded);
+  if (seeded !== draft) setDraft(seeded);
   const [confirmed, setConfirmed] = useState(false);
   // The merge-target key the loaded preview is valid for. Empty until a preview loads.
   const [previewedKey, setPreviewedKey] = useState("");
@@ -626,7 +626,7 @@ function GovernedMergeBody({
   const [actionKey, setActionKey] = useState("");
   const async = useGovernedMergeActions(client);
   const onChange = useCallback(<K extends keyof MergeForm>(key: K, value: MergeForm[K]): void => {
-    setForm((f) => ({ ...f, [key]: value }));
+    setDraft((f) => ({ ...f, [key]: value }));
   }, []);
 
   const onPreview = useCallback((): void => {
@@ -640,7 +640,7 @@ function GovernedMergeBody({
       const next = previewStrategy(preview);
       // Pin the merge to the exact head the readiness decision was made against (fixes the previously
       // unpinned merge — see execute request construction in formToInput above).
-      setForm((f) => ({
+      setDraft((f) => ({
         ...f,
         mergeStrategy: next,
         expectedHeadRefHash: preview.headRefHash ?? "",
