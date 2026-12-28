@@ -1438,26 +1438,32 @@ export function npmRuntimeInstalledPath({ lockfile, product, productIntegrity, r
   return path;
 }
 
-/** Prove installed-lane activation and settlement from the same server's persisted log. */
+/** Bind the installed runtime to this run, even when an older release used the same state directory. */
 export function assertNpmRuntimeAdmission(lines, target, runId) {
-  const activated = lines.find(
+  const settlements = lines.filter(
+    (line) => line.op === "coding-runtime.run.settled" && line.correlationId === runId,
+  );
+  const [run] = settlements;
+  // The old release can have started the same lane for the same target. Only the server
+  // that settled this run can prove which runtime it activated.
+  const activated = lines.some(
     (line) =>
       line.op === "coding-runtime.dev-lane.activated" &&
+      line.instanceId === run?.instanceId &&
       line.lane === "npm-runtime-package" &&
       line.target === target &&
       line.evidenceClass === "functional-not-platform-qualified",
   );
-  const settled = lines.some(
-    (line) =>
-      line.op === "coding-runtime.run.settled" &&
-      line.instanceId === activated?.instanceId &&
-      line.correlationId === runId &&
-      line.runtimeSource === "keiko-sidecar" &&
-      line.modelSource === "keiko-model-gateway" &&
-      line.state === "succeeded" &&
-      line.terminal === true,
-  );
-  if (activated === undefined || typeof activated.instanceId !== "string" || !settled) {
+  if (
+    settlements.length !== 1 ||
+    typeof run.instanceId !== "string" ||
+    run.instanceId.length === 0 ||
+    run.runtimeSource !== "keiko-sidecar" ||
+    run.modelSource !== "keiko-model-gateway" ||
+    run.state !== "succeeded" ||
+    run.terminal !== true ||
+    !activated
+  ) {
     throw new Error("the installed npm runtime did not produce native activation and run evidence");
   }
 }

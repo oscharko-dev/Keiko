@@ -174,14 +174,14 @@ const ADMISSION_TIMESTAMP = Date.parse("2026-12-16T03:05:31Z");
 const ADMISSION_RUN_ID = "run-qualification-fixture";
 const ADMISSION_TARGET = "macos-arm64";
 
-function writeNativeAdmissionLog(stateDir) {
+function writeNativeAdmissionLog(stateDir, target = ADMISSION_TARGET) {
   const process = fixtureProcess(4242, "aabbccdd");
   const activation = fixtureLine(process, ADMISSION_TIMESTAMP, {
     op: "coding-runtime.dev-lane.activated",
     correlationId: "discovery-qualification-fixture",
     fields: {
       lane: "npm-runtime-package",
-      target: ADMISSION_TARGET,
+      target,
       evidenceClass: "functional-not-platform-qualified",
     },
   });
@@ -1551,6 +1551,45 @@ describe("native npm runtime qualification", () => {
     expect(() => assertNpmReleaseReceipts({ ...release, receipts: otherRuntime })).toThrow(
       /reviewed .* runtime/u,
     );
+  });
+
+  it("binds an upgrade run to its own activation in a shared installation log", () => {
+    const f = failureOutputFixture();
+    try {
+      const previous = fixtureProcess(4141, "11223344");
+      const time = ADMISSION_TIMESTAMP - 1000;
+      const target = "windows-x64";
+      writeFixtureSegment(f.stateDir, segmentIdentity(previous, time, 1), [
+        fixtureLine(previous, time, {
+          op: "coding-runtime.dev-lane.activated",
+          correlationId: "discovery-previous",
+          fields: {
+            lane: "npm-runtime-package",
+            target,
+            evidenceClass: "functional-not-platform-qualified",
+          },
+        }),
+      ]);
+      writeNativeAdmissionLog(f.stateDir, target);
+      const lines = activityLogLines(f.stateDir);
+      const [old, current, settled] = lines;
+      expect(lines.map((line) => line.instanceId)).toEqual(["11223344", "aabbccdd", "aabbccdd"]);
+      const admit = (records) =>
+        assertNpmRuntimeAdmission(records, target, ADMISSION_RUN_ID);
+      expect(() => admit(lines)).not.toThrow();
+      expect(() => admit([current, old, settled])).not.toThrow();
+      const duplicate = { ...settled, instanceId: old.instanceId };
+      expect(() => admit([old, current, settled, duplicate])).toThrow(/native activation/u);
+      expect(() => admit([old, settled])).toThrow(/native activation/u);
+      expect(() => admit([old, { ...current, lane: "dev-checkout" }, settled])).toThrow(
+        /native activation/u,
+      );
+      expect(() => admit([old, current, { ...settled, terminal: false }])).toThrow(
+        /native activation/u,
+      );
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
   });
 
   it("accepts only matching activation and terminal evidence from serialized Activity Log records", () => {
