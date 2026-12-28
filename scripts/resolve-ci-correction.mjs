@@ -21,13 +21,16 @@ import {
 const SHA = /^[a-f0-9]{40}$/u;
 const entries = correctionEntries();
 
+function ownRepositories(run, repo) {
+  return run.head_repository?.full_name === repo && run.repository?.full_name === repo;
+}
+
 export function samePull(run, pull) {
   const subject = measuredPullRequest(run);
   return (
     run.event === "pull_request" &&
     run.path === ".github/workflows/ci.yml" &&
-    run.head_repository?.full_name === pull.repo &&
-    run.repository?.full_name === pull.repo &&
+    ownRepositories(run, pull.repo) &&
     subject?.number === String(pull.number) &&
     subject.base === "dev" &&
     Number.isSafeInteger(run.id) &&
@@ -134,6 +137,11 @@ export async function bindReports(sources, read) {
   }
 }
 
+function shardPattern(all, shards) {
+  if (all) return "[123456]";
+  return shards.length ? "[" + shards.join("") + "]" : "";
+}
+
 export function outputs(sources) {
   const states = new Map([...sources.keys()].map((name) => [name, "success"]));
   // Mac proof is always judged on this head, even when every Windows leg is green.
@@ -141,6 +149,7 @@ export function outputs(sources) {
   const proof = proofOf(states);
   const packages = proof.legs["coverage-packages"]?.map(({ shard }) => shard) ?? [];
   const all = proof.gates.includes("coverage-packages");
+  const pattern = shardPattern(all, packages);
   const ui = proof.gates.includes("coverage-ui");
   const producer = [...sources].find(([name]) => name.startsWith("Coverage "))?.[1];
   const gates = provenGates(proof, false);
@@ -155,23 +164,15 @@ export function outputs(sources) {
     "proven-gates": gates,
     "proven-legs": JSON.stringify(provenLegs(proof)),
     "proven-package-shards": JSON.stringify(proof.legs["coverage-packages"] ?? []),
-    "package-blobs": all
-      ? "coverage-blob-packages-[123456]"
-      : packages.length
-        ? "coverage-blob-packages-[" + packages.join("") + "]"
-        : "",
+    "package-blobs": pattern ? "coverage-blob-packages-" + pattern : "",
     "coverage-pr-ui": String(ui),
     "evidence-run-id": producer?.id ?? "",
     sources: receipt(entries, sources),
-    "failure-reports": all
-      ? "ci-test-failures-packages-[123456]"
-      : packages.length
-        ? "ci-test-failures-packages-[" + packages.join("") + "]"
-        : "",
+    "failure-reports": pattern ? "ci-test-failures-packages-" + pattern : "",
   };
 }
 
-async function correction(pull) {
+export async function resolveCorrection(pull) {
   const read = (path) => api("/repos/" + pull.repo + path, pull.token);
   git("merge-base", "--is-ancestor", pull.base, pull.headSha);
   git("diff", "--quiet", pull.base, pull.headSha, "--", ".github/workflows/ci.yml");
@@ -196,7 +197,7 @@ async function main() {
     !SHA.test(head.sha)
   )
     return;
-  const decision = await correction({
+  const decision = await resolveCorrection({
     repo,
     number,
     base: base.sha,

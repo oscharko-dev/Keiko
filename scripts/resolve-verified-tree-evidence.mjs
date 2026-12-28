@@ -619,6 +619,26 @@ export async function resolvePartialPullRequestRun(repo, pull, workflowFile, tok
   return something ? { runId, lane, proof } : null;
 }
 
+function requireClaimedMeasurements(claims, entries, conclusions) {
+  // Matrix exclusions used to mean scope alone. A claimed leg needs a fresh
+  // read even when the producer vanished or dev now has a different parent.
+  for (const [, ...indices] of claims) {
+    for (const index of indices) {
+      const row = entries[index];
+      if (row && !conclusions.has(row.name)) conclusions.set(row.name, "skipped");
+    }
+  }
+}
+
+function recordedProducers(steps) {
+  const marker = steps.find((name) => /^CI producers [0-9.,]+$/u.test(name));
+  if (!marker) return [];
+  return marker
+    .slice("CI producers ".length)
+    .split(",")
+    .map((claim) => claim.split(".").map(Number));
+}
+
 // A merged head may itself have skipped a gate. Follow only the recorded
 // producers and require the actual successful measurement again (D9).
 export async function restoreCorrections(
@@ -632,16 +652,17 @@ export async function restoreCorrections(
   list = newestJobs,
 ) {
   const steps = recordsOf(jobs);
-  const claims = steps.find((name) => /^CI producers [0-9.,]+$/u.test(name));
-  if (!claims || pull.base !== "dev") return;
+  const claims = recordedProducers(steps);
+  if (!claims.length || pull.base !== "dev") return;
+  const entries = correctionEntries();
+  requireClaimedMeasurements(claims, entries, conclusions);
   if (!SHA.test(parent) || !steps.includes("CI base " + parent)) return;
-  for (const claim of claims.slice("CI producers ".length).split(",")) {
-    const [id, ...indices] = claim.split(".").map(Number);
+  for (const [id, ...indices] of claims) {
     const run = await read(`/repos/${repo}/actions/runs/${id}`, token);
     if (!producerOf(run, repo, pull, id)) continue;
     const previous = await list(repo, id, token);
     if (!recordsOf(previous).includes("CI base " + parent)) continue;
-    inheritMeasurements(correctionEntries(), conclusions, conclusionsOf(previous), indices);
+    inheritMeasurements(entries, conclusions, conclusionsOf(previous), indices);
   }
 }
 

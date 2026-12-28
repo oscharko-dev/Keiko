@@ -918,7 +918,9 @@ posix("the verifier as the workflow runs it", () => {
     vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
     const args = ["--base", pr.base, "--require", CHECK];
     expect(main(args, work, { GITHUB_OUTPUT: join(root, "output") })).toBe(status);
-    expect(lines.join("\n").includes("re-run the failed jobs")).toBe(!proven);
+    expect(
+      lines.join("\n").includes("run the decision jobs again after signing the current tree"),
+    ).toBe(!proven);
   });
 
   it("takes one pushed commit for a merge only when the run says it is a push", () => {
@@ -2083,16 +2085,17 @@ describe("this repository", () => {
   });
 
   it.each([
-    ["true", "ubuntu-latest"],
-    ["false", "macos-26"],
-    [undefined, "macos-26"],
-  ])("takes the Apple Silicon leg off the hosted Mac when ours is %s", (ours, runner) => {
+    ["true", "ubuntu-latest", true],
+    ["false", "macos-26", false],
+    [undefined, "macos-26", false],
+  ])("routes Apple Silicon outside dev when ours is %s", (ours, runner, expected) => {
     const outputs = ours === undefined ? {} : { ours };
     const scope = expressionScope({
+      github: { event_name: "pull_request", base_ref: "release" },
       matrix: { platform_target: "macos-arm64", runner: "macos-26" },
-      needs: { "mac-proof": { result: "success", outputs } },
+      needs: { "mac-proof": { result: "success", outputs }, "verified-tree": { outputs: {} } },
     });
     expect(interpolate(leg()["runs-on"], scope)).toBe(runner);
-    expect(interpolate(leg().env.OURS, scope)).toBe(ours === "true");
+    expect(interpolate(leg().env.OURS, scope)).toBe(expected);
   });
 });

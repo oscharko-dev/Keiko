@@ -59,9 +59,14 @@ function matrixLeg(definition, wanted) {
   const matrixScope = expressionScope({
     github: { event_name: "pull_request" },
     inputs: {},
-    needs: { "verified-tree": { outputs: {} } },
   });
-  const include = interpolate(matrix.include, matrixScope);
+  // Only the hosted selector supplies pre-filtered rows. The guest must
+  // evaluate the full matrix and reject any other dependency on job outputs.
+  const source =
+    typeof matrix.include === "string"
+      ? matrix.include.replace("needs.verified-tree.outputs.secure-rows || format(", "format(")
+      : matrix.include;
+  const include = interpolate(source, matrixScope);
   if (include !== undefined && !Array.isArray(include)) {
     throw new Error("the job has no readable matrix include");
   }

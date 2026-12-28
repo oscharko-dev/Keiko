@@ -1,10 +1,25 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { windowsResults, bindReports, outputs, samePull } from "../resolve-ci-correction.mjs";
-import { correctionEntries, conclusionsOf, proofOf } from "../resolve-verified-tree-evidence.mjs";
+import { describe, expect, it, vi, afterEach } from "vitest";
+import {
+  resolveCorrection,
+  windowsResults,
+  bindReports,
+  outputs,
+  samePull,
+} from "../resolve-ci-correction.mjs";
+import {
+  correctionEntries,
+  conclusionsOf,
+  proofOf,
+  CROSS_PLATFORM,
+  restoreCorrections,
+} from "../resolve-verified-tree-evidence.mjs";
 import { inheritMeasurements, receipt } from "../lib/ci-correction.mjs";
 import { parse } from "yaml";
 import { affected, policy, selectCorrections } from "../lib/ci-correction.mjs";
+
+vi.mock("node:child_process", { spy: true });
 
 const jobs = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs;
 const [browser, helper, windows] = [
@@ -231,7 +246,6 @@ describe("correction workflow", () => {
         },
       ],
     ]);
-    const { restoreCorrections } = await import("../resolve-verified-tree-evidence.mjs");
     const read = async () => run;
     const producer = async () =>
       new Map([...records, ["ui", { name: "ui", conclusion: "success" }]]);
@@ -350,4 +364,136 @@ it.each(["failure", "cancelled", "skipped", "success"])(
 // A script-test path can itself be the input of another test suite.
 it("keeps every unknown helper in the full plan even under a known directory", () => {
   expect(safe(["scripts/__tests__/support/unreviewed-helper.mjs"])).toEqual([]);
+});
+
+describe("omitted Windows legs on dev", () => {
+  const [mac, full, install, optional] = CROSS_PLATFORM.legs;
+  const base = "c".repeat(40);
+  const merged = { base: "dev", number: pull.number, headSha: "b".repeat(40) };
+  const resolver = (claim) => [
+    "Verified tree",
+    {
+      conclusion: "success",
+      steps: [
+        { name: "CI base " + base, conclusion: "success" },
+        { name: "CI producers " + claim, conclusion: "success" },
+      ],
+    },
+  ];
+  const claim = receipt(entries, new Map([full, install, optional].map(({ name }) => [name, run])));
+  it.each(["failure", "cancelled", "skipped", "pending", undefined])(
+    "cannot turn a %s job into a scope omission",
+    async (result) => {
+      const states = new Map([[mac.name, "rests-on-mac-proof"]]);
+      const list = async () =>
+        new Map([
+          resolver(""),
+          [install.name, { conclusion: "success" }],
+          [optional.name, { conclusion: "success" }],
+          [full.name, { conclusion: result }],
+        ]);
+      await restoreCorrections(
+        pull.repo,
+        merged,
+        new Map([resolver(claim)]),
+        states,
+        "test",
+        base,
+        async () => run,
+        list,
+      );
+      const proof = proofOf(states);
+      expect(proof.unproven).toContain(full.name);
+      expect(proof.unproven).toContain(mac.name);
+      expect(proof.legs[CROSS_PLATFORM.gate]).toEqual([install.leg, optional.leg]);
+    },
+  );
+  it("runs every claimed leg again on a different parent", async () => {
+    const states = new Map([[mac.name, "rests-on-mac-proof"]]);
+    await restoreCorrections(
+      pull.repo,
+      merged,
+      new Map([resolver(claim)]),
+      states,
+      "test",
+      "d".repeat(40),
+    );
+    expect(proofOf(states).unproven).toEqual(
+      expect.arrayContaining(CROSS_PLATFORM.legs.map(({ name }) => name)),
+    );
+  });
+});
+
+describe("correction history", () => {
+  const pr = { ...pull, id: 2, headSha: "f".repeat(40), base: "e".repeat(40) };
+  const source = { ...run, conclusion: "failure" };
+  const measured = (name, steps = []) => ({ name, steps, conclusion: "success", run_attempt: 1 });
+  const read = (producer = source, base = pr.base) =>
+    vi.fn(async (url) => {
+      const jobs = [
+        measured("Verified tree", [{ name: "CI base " + base, conclusion: "success" }]),
+        measured("ui"),
+      ];
+      const body = url.includes("/actions/workflows/") ? { workflow_runs: [producer] } : { jobs };
+      return { ok: true, status: 200, json: async () => body };
+    });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  function repository(paths) {
+    vi.mocked(execFileSync).mockImplementation((cmd, args) => {
+      expect(cmd).toBe("git");
+      if (args[0] === "diff") expect(args).toContain(".github/workflows/ci.yml");
+      if (args[0] === "log") {
+        expect(args).toContain(source.head_sha + ".." + pr.headSha);
+        expect(args).toContain("--no-renames");
+        expect(args).toContain("--diff-merges=first-parent");
+        return paths.join("\0") + "\0";
+      }
+      return "";
+    });
+  }
+  it("uses the last real measurement from a failed sibling run and names it", async () => {
+    repository(helper);
+    vi.stubGlobal("fetch", read());
+    const result = await resolveCorrection(pr);
+    expect(result.summary).toContain("ui");
+    expect(result.summary).toContain(source.head_sha);
+    expect(result["proven-gates"]).toContain(",ui,");
+  });
+  it.each([[[]], [[...helper, "package.json"]], [[...helper, ...browser]]])(
+    "refuses UI after an intervening change %j",
+    async (paths) => {
+      repository(paths);
+      vi.stubGlobal("fetch", read());
+      expect((await resolveCorrection(pr))["proven-gates"]).not.toContain(",ui,");
+    },
+  );
+  it("refuses a marker from a moved base", async () => {
+    repository(helper);
+    vi.stubGlobal("fetch", read(source, "a".repeat(40)));
+    expect((await resolveCorrection(pr)).summary).toBe("");
+  });
+  it.each([[null], [[{ ...source, conclusion: null }]]])(
+    "requires a complete settled answer %j",
+    async (runs) => {
+      repository(helper);
+      vi.stubGlobal("fetch", async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ workflow_runs: runs }),
+      }));
+      await expect(resolveCorrection(pr)).rejects.toThrow();
+    },
+  );
+  it("stops at missing ancestry or an edited workflow", async () => {
+    vi.mocked(execFileSync).mockImplementation(() => {
+      throw new Error("unavailable history");
+    });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(resolveCorrection(pr)).rejects.toThrow("unavailable history");
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
