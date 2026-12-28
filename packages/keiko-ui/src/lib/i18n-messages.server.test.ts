@@ -64,6 +64,15 @@ describe("server messages in the interface language", () => {
 });
 
 describe("germanServerMessage", () => {
+  it("gives a connector Pod the Sync action in German", () => {
+    expect(
+      germanServerMessage(
+        "connector-sync-required",
+        "Use Sync to update this Knowledge Pod from its connection.",
+      ),
+    ).toBe("Verwende Sync, um diesen Knowledge Pod über seine Verbindung zu aktualisieren.");
+  });
+
   it("translates a sentence with a variable part without repeating the id", () => {
     expect(germanServerMessage("NOT_FOUND", "Capsule not found: cap-42")).toBe(
       "Dieser Knowledge Pod existiert nicht mehr.",
@@ -110,6 +119,24 @@ describe("germanServerMessage", () => {
         ),
       ).toMatch(/^Es ist kein Suchmodell verfügbar\./u);
     }
+  });
+
+  // FU-1219-44.2: a refused file read as a refused folder, although its folder is allowed.
+  it("tells a refused file from a refused location", () => {
+    expect(
+      germanServerMessage(
+        "INVALID_REQUEST",
+        "At least one selected file is not allowed and cannot be indexed.",
+      ),
+    ).toBe(
+      "Mindestens eine ausgewählte Datei ist gesperrt. Keiko liest sie nicht ein. Wähle eine andere Datei.",
+    );
+    expect(
+      germanServerMessage(
+        "INVALID_REQUEST",
+        "Source path is in a denied location and cannot be indexed.",
+      ),
+    ).toMatch(/^Dieser Ort ist gesperrt\./u);
   });
 
   it("says an unexpected status in German", () => {

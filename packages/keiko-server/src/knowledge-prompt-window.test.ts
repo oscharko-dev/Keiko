@@ -13,7 +13,9 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
-import { fitKnowledgePrompt } from "./knowledge-prompt-window.js";
+import { capExcerpt } from "@oscharko-dev/keiko-local-knowledge";
+import { passagePromptLabel, SHORTENED_PASSAGES_PROMPT_RULE } from "./knowledge-passage-budget.js";
+import { fitKnowledgePrompt, type KnowledgePromptInput } from "./knowledge-prompt-window.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 afterEach(() => {
@@ -123,5 +125,136 @@ describe("fitKnowledgePrompt", () => {
     expect(
       fitKnowledgePrompt(4, render, undefined, { correlationId: undefined }).referenceCount,
     ).toBe(4);
+  });
+});
+
+// Passages give up length before the prompt gives up a passage.
+describe("fitKnowledgePrompt with passage lengths", () => {
+  const range = { floor: 900, ceiling: 1_440 };
+  function cut(
+    count: number,
+    passageChars: number,
+  ): {
+    readonly messages: readonly { readonly role: "user"; readonly content: string }[];
+  } {
+    const passages = Array.from({ length: count }, () => EXCERPT.slice(0, passageChars));
+    return { messages: [{ role: "user", content: passages.join("\n") }] };
+  }
+  function tokens(count: number, passageChars: number): number {
+    return countGatewayPromptTokens(cut(count, passageChars), profile(8_000).tokenAccounting, {
+      contextWindow: 8_000,
+    });
+  }
+  function windowFor(count: number, passageChars: number): ReturnType<typeof profile> {
+    return profile(tokens(count, passageChars) + 576);
+  }
+
+  it("keeps every passage at one shorter length and logs that length", () => {
+    const sink = capture();
+    const fitted = fitKnowledgePrompt(
+      8,
+      cut,
+      windowFor(8, 1_100),
+      { correlationId: "corr-cut" },
+      range,
+    );
+    expect(fitted.referenceCount).toBe(8);
+    expect(fitted.passageChars).toBeGreaterThanOrEqual(1_100);
+    expect(fitted.passageChars).toBeLessThan(range.ceiling);
+    const line = sink.events.find((event) => event.op === "search.prompt.window-fitted");
+    expect(line?.extra).toMatchObject({
+      sentReferenceCount: 8,
+      passageCharsLimit: fitted.passageChars,
+    });
+  });
+
+  it("keeps one whole passage when shortening would add more tokens than it saves", () => {
+    const nearFloor = `The complete source ${"is described in the manual. ".repeat(34)}`.slice(
+      0,
+      905,
+    );
+    function renderWithRule(count: number, chars: number): ReturnType<typeof render> {
+      const shortened = chars < nearFloor.length;
+      const evidence = shortened ? `${nearFloor.slice(0, chars - 1)}…` : nearFloor;
+      return {
+        messages: [
+          {
+            role: "system",
+            content: shortened
+              ? `Answer from the citations. ${SHORTENED_PASSAGES_PROMPT_RULE}`
+              : "Answer from the citations.",
+          },
+          { role: "user", content: Array.from({ length: count }, () => evidence).join("\n") },
+        ],
+      };
+    }
+    function size(count: number, chars: number): number {
+      return countGatewayPromptTokens(renderWithRule(count, chars), profile(8_000).tokenAccounting);
+    }
+    const budget = size(1, range.ceiling);
+    expect(size(1, range.floor)).toBeGreaterThan(budget);
+    expect(size(2, range.ceiling)).toBeGreaterThan(budget);
+    const fitted = fitKnowledgePrompt(
+      2,
+      renderWithRule,
+      profile(budget + 576),
+      { correlationId: "corr-whole-fits" },
+      range,
+    );
+    expect(fitted.referenceCount).toBe(1);
+    expect(fitted.prompt).toEqual(renderWithRule(1, range.ceiling));
+  });
+
+  it("keeps both passages across an intermediate change in their shortening labels", () => {
+    const source = "The complete source is described in the manual. ".repeat(36);
+    const excerpts = [source.slice(0, 904).trimEnd(), source.slice(0, 1610).trimEnd()];
+    function renderWithLabels(count: number, chars: number): KnowledgePromptInput {
+      const projected = excerpts.slice(0, count).map((text) => capExcerpt(text, chars));
+      const system = projected.some(({ shortened }) => shortened)
+        ? `Answer from the citations. ${SHORTENED_PASSAGES_PROMPT_RULE}`
+        : "Answer from the citations.";
+      const blocks = projected.map(
+        ({ text, shortened }, index) =>
+          `${passagePromptLabel(`[${String(index + 1)}] Source`, shortened)}\n\`\`\`text\n${text}\n\`\`\``,
+      );
+      return {
+        messages: [
+          { role: "system" as const, content: system },
+          { role: "user" as const, content: blocks.join("\n") },
+        ],
+        completePassageChars: excerpts.map((text) => text.length),
+      };
+    }
+    function size(count: number, chars: number): number {
+      return countGatewayPromptTokens(
+        renderWithLabels(count, chars),
+        profile(8_000).tokenAccounting,
+      );
+    }
+    const budget = size(2, 910);
+    expect(size(2, 900)).toBeGreaterThan(budget);
+    expect(size(2, 1610)).toBeGreaterThan(budget);
+    const fitted = fitKnowledgePrompt(
+      2,
+      renderWithLabels,
+      profile(budget + 576),
+      { correlationId: "corr-mixed-lengths" },
+      { floor: 900, ceiling: 1610 },
+    );
+    expect(fitted.referenceCount).toBe(2);
+    expect(fitted.passageChars).toBeGreaterThanOrEqual(910);
+    expect(size(2, fitted.passageChars)).toBeLessThanOrEqual(budget);
+  });
+
+  it("drops a passage only once all are at the floor", () => {
+    const fitted = fitKnowledgePrompt(
+      8,
+      cut,
+      windowFor(5, 900),
+      { correlationId: "corr-drop" },
+      range,
+    );
+    expect(fitted.referenceCount).toBe(5);
+    expect(fitted.passageChars).toBeGreaterThanOrEqual(900);
   });
 });

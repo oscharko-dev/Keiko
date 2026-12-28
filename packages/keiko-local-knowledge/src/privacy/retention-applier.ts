@@ -22,6 +22,7 @@ import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-
 import { KnowledgeStoreError } from "../errors.js";
 import { invalidateVectorIndexStateForCapsule } from "../indexing/vector-index-state.js";
 import type { KnowledgeStore } from "../store.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 import type { AuditEventSink, CapsuleRetentionPolicy, RetentionApplyResult } from "./types.js";
 
@@ -193,7 +194,7 @@ function deleteExpiredCapsuleData(
     }
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
   return { deletedVectorCount, deletedExtractedTextCount };

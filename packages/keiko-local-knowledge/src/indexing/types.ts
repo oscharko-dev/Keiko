@@ -131,9 +131,11 @@ export interface IndexingOptions {
   // cannot see: which embedding transport was chosen, every retry and backoff, an absorbed
   // partial batch, and a fail-closed identity rejection. Absent → nothing is written.
   readonly logSink?: KnowledgeLogSink;
-  // When true: re-extract, re-chunk, and re-embed every document — does NOT honour the
-  // chunking-layer incremental skip. Existing chunk and vector rows for in-scope documents
-  // are deleted at the start of each document's work.
+  // A forced run re-extracts, re-chunks and re-embeds the in-scope documents. A complete compatible
+  // version stays in service until its replacement commits. With `replacementIdentity.reembedOnly`
+  // an unchanged file can keep its stored extraction.
+  // A run that moves the pod onto `replacementIdentity` embeds the stored texts first; a passage that
+  // comes out with the same text afterwards keeps that vector instead of being embedded a second time.
   readonly force?: boolean;
   // The search model this run moves the pod onto. The run publishes the new identity together with a
   // complete replacement index, so an interrupted or failed run leaves the pod as it was.
@@ -174,6 +176,8 @@ export interface IndexingOptions {
   // enumeration diff, so the orchestrator's discovery-based prune must stand down. Default false —
   // every existing caller keeps the prune.
   readonly retainUndiscoveredDocuments?: boolean;
+  /** Entries the walker listed but could not confirm absent, for callers reconciling a source. */
+  readonly onVanishedPaths?: (sourceId: KnowledgeSourceId, paths: ReadonlySet<string>) => void;
   // The run reads no source: it only moves the pod onto `replacementIdentity`, for a pod whose
   // sources have nothing new to read.
   readonly readsNoSource?: boolean;

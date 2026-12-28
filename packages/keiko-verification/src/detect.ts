@@ -14,7 +14,8 @@ import type { ScriptCatalog, ScriptMapping } from "./types.js";
 // package.json is small; this cap is generous and prevents reading a pathological file.
 const PACKAGE_READ_BYTES = 262_144;
 
-function parseScripts(text: string): Readonly<Record<string, string>> {
+/** The scripts of a package.json text. Text that is not JSON holds none: no package manager runs one from it. */
+export function parseScripts(text: string): Readonly<Record<string, string>> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

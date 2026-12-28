@@ -159,6 +159,19 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({ outcome: "reembedded", movedVectorCount: 12 });
   });
 
+  it("resolves indexing.pod.state-settled.state", () => {
+    const events = emitAndCapture({
+      op: "indexing.pod.state-settled",
+      context: JOB_CONTEXT,
+      podState: "stale",
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.pod.state-settled.state",
+      persistedLineFor("indexing.pod.state-settled", events),
+    );
+    expect(persisted).toMatchObject({ podState: "stale" });
+  });
+
   it("resolves indexing.document.extraction-failed.kind", () => {
     const events = emitAndCapture({
       op: "indexing.document.extraction-failed",
@@ -173,6 +186,22 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({ failedDocuments: 1, failureKind: "read-failed" });
   });
 
+  it("resolves indexing.document.withdrawn.reason", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.withdrawn",
+      context: DOCUMENT_CONTEXT,
+      reason: "ENCRYPTED_DOCUMENT",
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.withdrawn.reason",
+      persistedLineFor("indexing.document.withdrawn", events),
+    );
+    expect(persisted).toMatchObject({
+      reason: "ENCRYPTED_DOCUMENT",
+      documentIdDigest: DIGEST,
+    });
+  });
+
   it("resolves indexing.document.extracted.lifecycle", () => {
     const events = emitAndCapture({ op: "indexing.document.extracted", context: DOCUMENT_CONTEXT });
     const persisted = expectActivityLogProof(
@@ -181,19 +210,25 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     );
     expect(persisted).toMatchObject({ documentIdDigest: DIGEST });
     expect(persisted).not.toHaveProperty("totalPages");
+    expect(persisted).not.toHaveProperty("pageWarningCount");
   });
 
-  it("records the real page count of a progressive document on indexing.document.extracted", () => {
+  it("records the page counts of a progressive document on indexing.document.extracted", () => {
     const events = emitAndCapture({
       op: "indexing.document.extracted",
       context: DOCUMENT_CONTEXT,
       totalPages: 1240,
+      pageWarningCount: 3,
     });
     const persisted = expectActivityLogProof(
       "indexing.document.extracted.lifecycle",
       persistedLineFor("indexing.document.extracted", events),
     );
-    expect(persisted).toMatchObject({ documentIdDigest: DIGEST, totalPages: 1240 });
+    expect(persisted).toMatchObject({
+      documentIdDigest: DIGEST,
+      totalPages: 1240,
+      pageWarningCount: 3,
+    });
   });
 
   it("resolves indexing.document.chunked.count", () => {
@@ -216,6 +251,7 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       failureKind: "unavailable",
       failureClass: "transient",
       consecutiveTransientEmbedFailures: 2,
+      keptVectorCount: 24,
     });
     const persisted = expectActivityLogProof(
       "indexing.document.failed.class",
@@ -224,6 +260,7 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({
       failureClass: "transient",
       consecutiveTransientEmbedFailures: 2,
+      keptVectorCount: 24,
     });
   });
 
@@ -234,12 +271,17 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       vectorCount: 8,
       vectorsPersistedSoFar: 40,
       processedDocuments: 5,
+      reusedVectorCount: 6,
     });
     const persisted = expectActivityLogProof(
       "indexing.document.embedded.counts",
       persistedLineFor("indexing.document.embedded", events),
     );
-    expect(persisted).toMatchObject({ vectorCount: 8, vectorsPersistedSoFar: 40 });
+    expect(persisted).toMatchObject({
+      vectorCount: 8,
+      vectorsPersistedSoFar: 40,
+      reusedVectorCount: 6,
+    });
   });
 
   it("resolves indexing.document.extraction-started.counts", () => {
@@ -254,6 +296,62 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       persistedLineFor("indexing.document.extraction-started", events),
     );
     expect(persisted).toMatchObject({ discoveredCount: 12, sizeBytes: 2048 });
+    expect(persisted).not.toHaveProperty("storedPageCount");
+    expect(persisted).not.toHaveProperty("retryCount");
+  });
+
+  it("records what the store held of a large document on indexing.document.extraction-started", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.extraction-started",
+      context: DOCUMENT_CONTEXT,
+      discoveredCount: 12,
+      sizeBytes: 2048,
+      stored: { pageCount: 640, retryCount: 2, learnedFurnitureCount: 4 },
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.extraction-started.counts",
+      persistedLineFor("indexing.document.extraction-started", events),
+    );
+    expect(persisted).toMatchObject({
+      storedPageCount: 640,
+      retryCount: 2,
+      learnedFurnitureCount: 4,
+    });
+  });
+
+  it("leaves the learned lines out of indexing.document.extraction-started when they are unknown", () => {
+    const events = emitAndCapture({
+      op: "indexing.document.extraction-started",
+      context: DOCUMENT_CONTEXT,
+      discoveredCount: 12,
+      sizeBytes: 2048,
+      stored: { pageCount: 640, retryCount: 2 },
+    });
+    const persisted: unknown = JSON.parse(
+      persistedLineFor("indexing.document.extraction-started", events),
+    );
+    expect(persisted).toMatchObject({ storedPageCount: 640, retryCount: 2 });
+    expect(persisted).not.toHaveProperty("learnedFurnitureCount");
+  });
+
+  it("resolves indexing.document.resume-decided.retry", () => {
+    const retry = {
+      decision: "spent",
+      reason: "interrupted",
+      resumed: true,
+      retryCount: 2,
+      maxRetryCount: 3,
+    } as const;
+    const events = emitAndCapture({
+      op: "indexing.document.resume-decided",
+      context: DOCUMENT_CONTEXT,
+      retry,
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.document.resume-decided.retry",
+      persistedLineFor("indexing.document.resume-decided", events),
+    );
+    expect(persisted).toMatchObject({ documentIdDigest: DIGEST, ...retry });
   });
 
   it("resolves indexing.discovery.scope-error.kind", () => {
@@ -352,8 +450,10 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       sourceCount: 3,
       batchSize: 16,
       concurrency: 2,
-      force: false,
+      force: true,
+      rereadUnchanged: true,
       resume: true,
+      answersMeanwhile: true,
       contextualRetrieval: true,
       minChunkTokens: 200,
       maxChunkTokens: 800,
@@ -365,7 +465,13 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       "indexing.job.started.profile",
       persistedLineFor("indexing.job.started", events),
     );
-    expect(persisted).toMatchObject({ sourceCount: 3, tokenizerKind: "tokenizer", resume: true });
+    expect(persisted).toMatchObject({
+      sourceCount: 3,
+      tokenizerKind: "tokenizer",
+      resume: true,
+      rereadUnchanged: true,
+      answersMeanwhile: true,
+    });
   });
 
   it("resolves indexing.job.received.prologue", () => {
@@ -394,11 +500,16 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       failedDocuments: 1,
       skippedDocuments: 0,
       vectorsPersisted: 90,
+      podState: "ready",
     });
     const persisted = expectActivityLogProof(
       "indexing.job.finished.counts",
       persistedLineFor("indexing.job.finished", events),
     );
-    expect(persisted).toMatchObject({ jobStatus: "succeeded", vectorsPersisted: 90 });
+    expect(persisted).toMatchObject({
+      jobStatus: "succeeded",
+      vectorsPersisted: 90,
+      podState: "ready",
+    });
   });
 });

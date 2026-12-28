@@ -55,6 +55,7 @@ import {
 } from "./opencodeNativePolicy.js";
 import {
   boundedToolText,
+  openCodeFullToolDiff,
   openCodeToolDetail,
   toolOutputPreview,
 } from "./codingSafeActivityToolDetail.js";
@@ -73,8 +74,19 @@ const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_N
 interface HistoryTools {
   readonly profile: OpenCodeToolProfile;
   readonly mappedMcpToolNames: ReadonlySet<string>;
+  readonly mcpToolNames: ReadonlySet<string>;
   readonly windowsShell: boolean;
   readonly memoryRecallRows: "managed" | "configured";
+}
+
+function historyTools(activity: HistoryActivity | undefined): HistoryTools {
+  return {
+    profile: activity?.toolProfile ?? "direct",
+    mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
+    mcpToolNames: new Set(activity?.mcpToolNames),
+    windowsShell: activity?.windowsShell === true,
+    memoryRecallRows: activity?.memoryRecallRows ?? "managed",
+  };
 }
 
 function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
@@ -211,8 +223,10 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
-  /** LEGACY-WINDOWS-TOOLS: admitted MCP names from the mapped profile's relay. */
+  /** The MCP tools a mapped run may call directly: what its history admits. */
   readonly mappedMcpToolNames?: Iterable<string> | undefined;
+  /** The run's MCP tools in either profile: what names a row an MCP action, never an admission. */
+  readonly mcpToolNames?: Iterable<string> | undefined;
   /** LEGACY-WINDOWS-TOOLS: whether to project the mapped profile's Windows shell calls. */
   readonly windowsShell?: boolean | undefined;
   /**
@@ -245,6 +259,8 @@ interface Candidate {
   readonly kind: OpenCodeReconciliationEvent["kind"];
   readonly compaction?: OpenCodeCompactionActivity;
   readonly signal?: CodingSafeActivitySignal | undefined;
+  /** Points to the producer's part already retained by the history, until an event needs its diff. */
+  readonly toolPart?: Readonly<Record<string, unknown>>;
   readonly emptyText?: true;
   readonly nativeRetryState?: true;
   // An idle message that ended the session's execution but not the run's work (see `BackgroundChildren`).
@@ -741,6 +757,7 @@ function toolState(
   // of a failure (owner order 2026-11-25). Credential floor only; never logged or stored.
   const detail = openCodeToolDetail(name, part, state, displayState, {
     managedMemoryRecall: tools.memoryRecallRows === "managed",
+    mcpToolNames: tools.mcpToolNames,
   });
   // #4546: an edit the runtime refused because the file is not UTF-8 names that closed reason in
   // place of the runtime's own error text, which repeats it with the file's path.
@@ -806,6 +823,7 @@ function shellExitEvidence(
   readonly exitStatusCheck?: VerificationKind;
   readonly checkScopeDigest?: string;
   readonly ownWorkdir?: true;
+  readonly workdir?: string;
 } {
   const exitCode = shellExitCode(state);
   if (exitCode === undefined) return {};
@@ -819,16 +837,13 @@ function shellExitEvidence(
   if (exitStatusCheck === undefined) return { exitCode };
   const ownWorkdir = shellOwnWorkdir(state);
   if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };
-  const checkScopeDigest = openCodeNativeCheckDigest(
-    command,
-    ownWorkdir ? String(input.workdir) : ".",
-    windows,
-  );
+  const workdir = ownWorkdir ? String(input.workdir) : ".";
+  const checkScopeDigest = openCodeNativeCheckDigest(command, workdir, windows);
   return {
     exitCode,
     exitStatusCheck,
     checkScopeDigest,
-    ...(ownWorkdir ? { ownWorkdir: true as const } : {}),
+    ...(ownWorkdir ? { ownWorkdir: true as const, workdir } : {}),
   };
 }
 
@@ -1083,6 +1098,7 @@ function assistantPartCandidates(
         toolOrPlanSignal(part, messageId, signal),
       ),
       ...toolErrorClass(part),
+      ...(signal.state === "succeeded" ? { toolPart: part } : {}),
     },
   ];
 }
@@ -1863,11 +1879,26 @@ function incrementalSignal(
 ): CodingSafeActivitySignal | undefined {
   const text = candidateText(item);
   const offset = previous?.textLength;
-  if (text === undefined || offset === undefined) return item.signal;
+  if (text === undefined || offset === undefined) return historyToolDiffSignal(item);
   if (offset > text.length || digest([item.key, text.slice(0, offset)]) !== previous?.digest)
     throw new OpenCodeV2HistoryError(OPENCODE_V2_TEXT_PREFIX_INVALID);
   const growing = growingTextSignal(item);
   return growing === undefined ? item.signal : { ...growing, text: text.slice(offset) };
+}
+
+function historyToolDiffSignal(item: Candidate): CodingSafeActivitySignal | undefined {
+  const { signal, toolPart } = item;
+  if (
+    signal?.kind !== "tool" ||
+    signal.tool === undefined ||
+    signal.presentation === undefined ||
+    toolPart === undefined
+  )
+    return signal;
+  const state = record(toolPart.state);
+  if (state === undefined) return signal;
+  const fullDiff = openCodeFullToolDiff(signal.tool, state, signal.presentation);
+  return fullDiff === undefined ? signal : { ...signal, fullDiff };
 }
 
 function recordNativeQuestions(
@@ -2027,12 +2058,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
     private readonly activity: HistoryActivity | undefined,
     options: OpenCodeV2HistoryProjectionOptions | undefined,
   ) {
-    this.tools = {
-      profile: activity?.toolProfile ?? "direct",
-      mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
-      windowsShell: activity?.windowsShell === true,
-      memoryRecallRows: activity?.memoryRecallRows ?? "managed",
-    };
+    this.tools = historyTools(activity);
     openCodeVisibleToolNames(this.tools.profile);
     this.ledger = new ConversationLedger(activity?.captureMessages);
     this.reuse = options?.reuseMessages === false ? undefined : newMessageReuse();

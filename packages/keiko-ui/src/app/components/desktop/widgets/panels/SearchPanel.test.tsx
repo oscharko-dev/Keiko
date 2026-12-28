@@ -19,6 +19,7 @@ import {
   useRegisterWorkspaceReplaceBuffer,
   WorkspaceReplaceBufferProvider,
   type WorkspaceReplaceOpenBufferApply,
+  type WorkspaceReplaceOpenBufferResult,
 } from "../../WorkspaceReplaceBufferContext";
 
 interface StaleChatCatalog {
@@ -133,8 +134,14 @@ function renderPanel(openEditorFile = vi.fn()): ReturnType<typeof render> {
   return render(<SearchPanel root="/repo" openEditorFile={openEditorFile} />);
 }
 
-function FakeOpenBuffer({ apply }: { readonly apply: WorkspaceReplaceOpenBufferApply }): ReactNode {
-  useRegisterWorkspaceReplaceBuffer("/repo", "src/app.ts", apply);
+function FakeOpenBuffer({
+  apply,
+  path,
+}: {
+  readonly apply: WorkspaceReplaceOpenBufferApply;
+  readonly path: string;
+}): ReactNode {
+  useRegisterWorkspaceReplaceBuffer("/repo", path, apply);
   return null;
 }
 
@@ -425,13 +432,18 @@ describe("SearchPanel", () => {
     );
     expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
 
+    // The form may have moved on since the preview: apply sends what was reviewed.
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "unreviewed" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply reviewed replace" }));
     await waitFor(() => expect(applyWorkspaceReplaceMock).toHaveBeenCalledTimes(1));
+    // The request sends one replacement and the reviewed file hashes, regardless of match count.
     expect(applyWorkspaceReplaceMock).toHaveBeenCalledWith({
       root: "/repo",
-      files: expect.arrayContaining([
-        expect.objectContaining({ path: "src/app.ts", baseContentHash: "a".repeat(64) }),
-      ]),
+      query: "needle",
+      mode: "literal",
+      caseSensitive: false,
+      replacement: "thread",
+      files: [{ path: "src/app.ts", baseContentHash: "a".repeat(64) }],
     });
   });
 
@@ -754,16 +766,32 @@ describe("SearchPanel", () => {
     expect(await screen.findByText("Replace apply unavailable.")).toBeInTheDocument();
   });
 
-  it("applies reviewed replacements to open buffers before writing closed files", async () => {
-    const openApply = vi.fn<WorkspaceReplaceOpenBufferApply>(() => ({
+  it.each([
+    ["applies reviewed replacements to open buffers before writing closed files", false],
+    ["keeps files untouched when an open buffer returns no result", true],
+  ] as const)("%s", async (_name, missing) => {
+    const first = deferred<WorkspaceReplaceOpenBufferResult>();
+    const openApply = vi.fn<WorkspaceReplaceOpenBufferApply>(() => first.promise);
+    const laterOpenApply = vi.fn<WorkspaceReplaceOpenBufferApply>(() => ({
       status: "applied",
-      path: "src/app.ts",
+      path: "src/later.ts",
     }));
     fetchWorkspaceReplacePreviewMock.mockResolvedValue({
       files: [
         {
           path: "src/app.ts",
           baseContentHash: "a".repeat(64),
+          edits: [
+            {
+              range: { startLine: 1, startColumn: 7, endLine: 1, endColumn: 13 },
+              originalText: "needle",
+              newText: "thread",
+            },
+          ],
+        },
+        {
+          path: "src/later.ts",
+          baseContentHash: "b".repeat(64),
           edits: [
             {
               range: { startLine: 1, startColumn: 7, endLine: 1, endColumn: 13 },
@@ -784,8 +812,8 @@ describe("SearchPanel", () => {
           ],
         },
       ],
-      fileCount: 2,
-      editCount: 2,
+      fileCount: 3,
+      editCount: 3,
       truncated: false,
       omittedFileCount: 0,
       searchTruncationReasons: [],
@@ -815,7 +843,8 @@ describe("SearchPanel", () => {
     });
     render(
       <WorkspaceReplaceBufferProvider>
-        <FakeOpenBuffer apply={openApply} />
+        <FakeOpenBuffer path="src/app.ts" apply={openApply} />
+        <FakeOpenBuffer path="src/later.ts" apply={laterOpenApply} />
         <SearchPanel root="/repo" openEditorFile={vi.fn()} />
       </WorkspaceReplaceBufferProvider>,
     );
@@ -827,11 +856,24 @@ describe("SearchPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply reviewed replace" }));
 
     await waitFor(() => expect(openApply).toHaveBeenCalledTimes(1));
-    expect(applyWorkspaceReplaceMock).toHaveBeenCalledWith({
-      root: "/repo",
-      files: [expect.objectContaining({ path: "src/closed.ts" })],
-    });
-    await screen.findByText("2 files applied.");
+    expect(laterOpenApply).not.toHaveBeenCalled();
+    expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
+    await act(async () =>
+      first.resolve(missing ? (undefined as never) : { status: "applied", path: "src/app.ts" }),
+    );
+    if (missing) {
+      expect(laterOpenApply).not.toHaveBeenCalled();
+      expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
+      return;
+    }
+    expect(laterOpenApply).toHaveBeenCalledOnce();
+    expect(applyWorkspaceReplaceMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        root: "/repo",
+        files: [expect.objectContaining({ path: "src/closed.ts" })],
+      }),
+    );
+    await screen.findByText("3 files applied.");
   });
 
   it("searches workspace symbols and opens declarations through the existing result list", async () => {

@@ -1,5 +1,12 @@
 "use client";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   parseCodingWorkbenchMcpAuthorizationStart,
   parseCodingWorkbenchMcpAuthorizationStatus,
@@ -96,31 +103,115 @@ async function signInOutcome(pending: Pending, path: string): Promise<Outcome> {
   }
 }
 
+// The attempts the person is still signing in to, by server. They live outside the panel: each is
+// followed once, to its end, however often the panel is closed and opened again.
+interface Attempt {
+  readonly pending: Pending;
+  cancelled: boolean;
+}
+const STARTING = Symbol("starting");
+type AttemptState = Attempt | typeof STARTING;
+const openAttempts = new Map<string, AttemptState>();
+type AttemptEnd = boolean | "start-failed";
+type Listener = (path: string, outcome: AttemptEnd | undefined) => void;
+const listeners = new Set<Listener>();
+/** An outcome is set when Start fails or a running attempt ends. */
+function announce(path: string, success?: AttemptEnd): void {
+  for (const listener of listeners) listener(path, success);
+}
+function subscribe(listener: Listener): () => void {
+  listeners.add(listener);
+  return (): void => {
+    listeners.delete(listener);
+  };
+}
+/** A cancel that answers late never drops the attempt started after it. */
+function forgetAttempt(path: string, ended: AttemptState | undefined, success?: AttemptEnd): void {
+  if (openAttempts.get(path) !== ended) return;
+  openAttempts.delete(path);
+  announce(path, success);
+}
 /**
- * The person signs in in the browser, often after closing Settings. So the attempt is followed to
- * its end also without this panel, and the connector menus read their list again then. An attempt the
- * person cancelled here ends quietly: that request lets the menus read again itself. The server also
- * cancels by itself (a new session, changed settings, a sign-in started elsewhere); that is a failure.
+ * The person signs in in the browser, often after closing Settings. The connector menus read their
+ * list again when the attempt ends. An attempt the person cancelled here ends quietly: that request
+ * lets the menus read again itself. The server also cancels by itself (a new session, changed
+ * settings, a sign-in started elsewhere); that is a failure.
  */
-function useObservation(
-  pending: Pending | undefined,
+async function follow(path: string, attempt: Attempt): Promise<void> {
+  openAttempts.set(path, attempt);
+  announce(path);
+  const outcome = await signInOutcome(attempt.pending, path);
+  const quiet = outcome === "cancelled" && attempt.cancelled;
+  if (!quiet) void withMcpSettingsChange(() => Promise.resolve());
+  if (openAttempts.get(path) !== attempt) return;
+  openAttempts.delete(path);
+  announce(path, quiet || outcome === "complete");
+}
+async function startSignIn(path: string): Promise<void> {
+  if (openAttempts.has(path)) return;
+  openAttempts.set(path, STARTING);
+  announce(path);
+  try {
+    const pending = await request(path, "start", undefined);
+    if (pending === undefined) throw new TypeError("MCP authorization attempt is missing");
+    void follow(path, { pending, cancelled: false });
+  } catch (error) {
+    diagnostic("failed", error);
+    forgetAttempt(path, STARTING, "start-failed");
+  }
+}
+
+async function changeSignIn(
   path: string,
-  cancelledHere: { readonly current: string | undefined },
-  settled: (success: boolean) => void,
-): void {
-  const report = useEffectEvent(settled);
-  useEffect(() => {
-    if (pending === undefined) return;
-    let shown = true;
-    void signInOutcome(pending, path).then((outcome) => {
-      const quiet = outcome === "cancelled" && cancelledHere.current === pending.id;
-      if (!quiet) void withMcpSettingsChange(() => Promise.resolve());
-      if (shown) report(quiet || outcome === "complete");
-    });
-    return (): void => {
-      shown = false;
-    };
-  }, [pending, path, cancelledHere]);
+  action: "cancel" | "revoke",
+  attempt: Attempt | undefined,
+): Promise<void> {
+  if (action === "cancel" && attempt !== undefined) {
+    attempt.cancelled = true;
+    announce(path);
+  }
+  try {
+    await request(path, action, attempt?.pending);
+    forgetAttempt(path, attempt);
+  } catch (error) {
+    if (attempt !== undefined && openAttempts.get(path) === attempt) {
+      attempt.cancelled = false;
+      announce(path);
+    }
+    throw error;
+  }
+}
+
+/** The active attempt and the state shared between mounts of this Settings panel. */
+function useAttempt(
+  path: string,
+  ended: (outcome: AttemptEnd) => void,
+): {
+  readonly pending: Pending | undefined;
+  readonly busy: boolean;
+} {
+  const report = useEffectEvent(ended);
+  useEffect(
+    () =>
+      subscribe((changed, outcome) => {
+        if (changed === path && outcome !== undefined) report(outcome);
+      }),
+    [path],
+  );
+  const state = useSyncExternalStore(
+    (changed) => subscribe(changed),
+    () => openAttempts.get(path),
+    () => undefined,
+  );
+  const busy = useSyncExternalStore(
+    (changed) => subscribe(changed),
+    () => {
+      const attempt = openAttempts.get(path);
+      return attempt === STARTING || attempt?.cancelled === true;
+    },
+    () => false,
+  );
+  return { pending: state === STARTING ? undefined : state?.pending, busy };
 }
 function useAuthorization(props: Props): {
   readonly pending: Pending | undefined;
@@ -128,35 +219,33 @@ function useAuthorization(props: Props): {
   readonly busy: boolean;
   readonly perform: (action: Action) => Promise<void>;
 } {
-  const [pending, setPending] = useState<Pending>();
+  const path = `/api/mcp/servers/${encodeURIComponent(props.name)}/authorization`;
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const path = `/api/mcp/servers/${encodeURIComponent(props.name)}/authorization`;
-  const cancelledHere = useRef<string>(undefined);
-  useObservation(pending, path, cancelledHere, (success) => {
-    setPending(undefined);
-    setFailed(!success);
-    props.onChange();
+  const active = useAttempt(path, (outcome) => {
+    setFailed(outcome !== true);
+    if (outcome !== "start-failed") props.onChange();
   });
   const perform = async (action: Action): Promise<void> => {
-    if (lock.current) return;
+    const attempt = openAttempts.get(path);
+    if (lock.current || attempt === STARTING || attempt?.cancelled === true) return;
+    setFailed(false);
+    if (action === "start") return startSignIn(path);
     lock.current = true;
     setBusy(true);
-    setFailed(false);
-    if (action === "cancel") cancelledHere.current = pending?.id;
     try {
-      setPending(await request(path, action, pending));
-      if (action !== "start") props.onChange();
+      await changeSignIn(path, action, attempt);
+      props.onChange();
     } catch (error) {
       diagnostic("failed", error);
-      setFailed(true);
+      if (openAttempts.get(path) === attempt) setFailed(true);
     } finally {
       lock.current = false;
       setBusy(false);
     }
   };
-  return { pending, failed, busy, perform };
+  return { pending: active.pending, failed, busy: busy || active.busy, perform };
 }
 export function McpServerAuthorization(props: Props): ReactNode {
   const t = useTranslate();

@@ -14,6 +14,7 @@ import {
 } from "@/lib/chat-buffered-model-status-lazy";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import { restoredPendingToolTurn, useRestoredToolTurn } from "./useRestoredToolTurn";
+import { desktopChatInputSizeCheck, type DraftEntry } from "./chat-draft-state";
 import { useChatDraft, useChatDraftUnloadGuard, type ChatDraftPersistence } from "./useChatDraft";
 import type { ChatCreationModelChoice } from "./chatCreationModelChoice";
 import {
@@ -58,7 +59,6 @@ import {
   type GatewayModelsResponseWire,
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
   MAX_DESKTOP_CHAT_INPUT_BYTES,
-  MAX_DESKTOP_CHAT_INPUT_CHARS,
   canonicalDesktopChatTurnReferenceSeed,
   isGroundingScopeIdentity,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -373,24 +373,6 @@ const CANONICAL_VOICE_HASHING_ERROR =
 // test can pin the exact string without duplicating it.
 export const DESKTOP_CHAT_INPUT_TOO_LARGE_ERROR =
   "The message is outside the supported size limit. Shorten it and try again.";
-
-// KEIKO-0608: the one place both admission paths — resolveSendMessageAdmission (typed, and the
-// dequeue-time re-check for a queued spoken turn) and enqueueCanonicalVoiceTurn (voice, at
-// enqueue-time) — decide whether content fits MAX_DESKTOP_CHAT_INPUT_CHARS/BYTES. Before this,
-// only the voice path checked; a typed paste over the limit was accepted client-side and
-// discovered only after the server round trip rejected it and the draft had already been
-// cleared (the same "content silently lost from visible input" class the voice-only guard
-// exists to prevent). Returns the computed UTF-8 byte length so a caller that needs it again
-// (enqueueCanonicalVoiceTurn, for outbox-capacity accounting) does not encode the content twice.
-function desktopChatInputSizeCheck(content: string): {
-  readonly withinLimits: boolean;
-  readonly byteLength: number;
-} {
-  const byteLength = new TextEncoder().encode(content).byteLength;
-  const withinLimits =
-    content.length <= MAX_DESKTOP_CHAT_INPUT_CHARS && byteLength <= MAX_DESKTOP_CHAT_INPUT_BYTES;
-  return { withinLimits, byteLength };
-}
 
 // Issue #152 — conversation request lifecycle states (memory keiko-issue66).
 // `idle` is the resting state; `queued` is set the moment sendMessage commits
@@ -1289,6 +1271,15 @@ interface CanonicalChatProjectTarget {
   readonly path: string;
 }
 
+type DraftSubmission = Parameters<typeof sendDesktopChat>[0]["draftSubmission"];
+
+function draftSubmissionOf(entry: DraftEntry): DraftSubmission {
+  const observed = entry.behind === undefined && !entry.conflict ? entry.base?.revision : undefined;
+  const observedDraft = observed !== undefined && observed > 0 ? { revision: observed } : undefined;
+  const writeId = entry.composerWriteId;
+  return writeId === undefined ? observedDraft : { ...observedDraft, writeId };
+}
+
 interface UngroundedSendRequest {
   readonly githubReviewPublication?: GitHubReviewPublication;
   readonly retainPendingApproval: boolean;
@@ -1302,6 +1293,7 @@ interface UngroundedSendRequest {
   readonly documentContext: readonly ConversationDocumentContextWire[];
   readonly attachments: readonly ConversationAttachmentDescriptorWire[];
   readonly memory: ConversationMemoryRequestWire;
+  readonly draftSubmission: DraftSubmission;
   readonly clientTurnId: string | undefined;
   readonly correlationId: string;
 }
@@ -1324,6 +1316,7 @@ function desktopChatInputForUngrounded(
     ...(attachments.some((attachment) => attachment.kind === "image")
       ? { attachmentIntent: "deliver-images-to-selected-model" as const }
       : {}),
+    ...(request.draftSubmission === undefined ? {} : { draftSubmission: request.draftSubmission }),
     ...turnRequestIdentity(chat, clientTurnId),
   };
 }
@@ -1340,6 +1333,7 @@ interface SendAttemptRequest {
   readonly canonicalTarget: CanonicalVoiceSendTarget | undefined;
   readonly attachmentSnapshot: readonly PendingAttachment[];
   readonly forceBuffered: boolean;
+  readonly draftSubmission: DraftSubmission;
   readonly clientTurnId: string | undefined;
   readonly correlationId: string;
 }
@@ -1353,6 +1347,7 @@ interface GroundedSendRequest extends Pick<
   | "modelId"
   | "signal"
   | "clientTurnId"
+  | "draftSubmission"
   | "expectedSkillSelectionRevision"
 > {
   readonly memory: ConversationMemoryRequestWire;
@@ -1375,6 +1370,7 @@ function sendDelivery(
     signal: request.signal,
     memory,
     clientTurnId: request.clientTurnId,
+    draftSubmission: request.draftSubmission,
   };
 }
 
@@ -1412,6 +1408,8 @@ interface CompletedSendOutcome {
 interface FailedSendOutcome {
   readonly status: "failed";
   readonly beforeDispatch?: true;
+  // The refusal ends by itself within moments, so a queued spoken turn is sent again unasked.
+  readonly passing?: true;
   // A scope-bound 409 from the canonical BFF is authoritative proof that this exact
   // clientTurnId was already admitted. Keep that proof distinct from an arbitrary transport or
   // validation failure so reconciliation never has to guess from equal message text.
@@ -3401,15 +3399,21 @@ function isPermanentRefusal(error: ApiError): boolean {
   return [400, 404, 413, 422].includes(error.status) && !MODEL_SETUP_REFUSALS.has(error.code);
 }
 
-// Refused before admission: nothing was stored, so the text never left this window. The same
-// refusal after admission is reconciled, because the server then holds the question.
-function refusedAtTheDoor(error: ApiError): boolean {
-  return error.code === "BROWSER_SESSION_REQUIRED" && error.preBodySessionDenied === true;
+// Refused before admission: nothing was stored, so the text never left this window. The missing
+// session says so itself, because the same refusal after admission means that the server holds the
+// question. The startup refusal has no other place: the server gives it before any handler runs.
+function refusedAtTheDoor(error: ApiError): FailedSendOutcome | undefined {
+  if (error.code === "STARTUP_RECOVERY_PENDING")
+    return { ...undispatchedFailure(error.correlationId), passing: true };
+  return error.code === "BROWSER_SESSION_REQUIRED" && error.preBodySessionDenied === true
+    ? undispatchedFailure(error.correlationId)
+    : undefined;
 }
 
 function canonicalTurnInProgressFailure(error: unknown): FailedSendOutcome {
   if (!(error instanceof ApiError)) return { status: "failed" };
-  if (refusedAtTheDoor(error)) return undispatchedFailure(error.correlationId);
+  const refused = refusedAtTheDoor(error);
+  if (refused !== undefined) return refused;
   if (error.code === "CHAT_TURN_IN_PROGRESS") {
     return { status: "failed", canonicalTurnInProgress: true };
   }
@@ -3521,8 +3525,8 @@ function terminalFailureRefusal(
     return nonRetryableFailure(canonicalTarget || persistence === "persisted");
   }
   if (!canonicalTarget) return undefined;
-  if (terminal.chatClosed === true || terminal.beforeDispatch === true)
-    return { status: "failed", suspend: true };
+  const undelivered = terminal.beforeDispatch === true && terminal.passing !== true;
+  if (terminal.chatClosed === true || undelivered) return { status: "failed", suspend: true };
   return terminal.permanentFailure === true
     ? nonRetryableFailure(persistence === "persisted")
     : undefined;
@@ -3586,8 +3590,7 @@ function exactCanonicalAssistant(
   );
 }
 
-/** Cancellation may finish locally before the server settles its accepted canonical turn. */
-async function canonicalReconciliationPayload(input: {
+interface CanonicalReconciliationRead {
   readonly correlationId?: string;
   readonly chatId: string;
   readonly projectPath: string;
@@ -3595,10 +3598,28 @@ async function canonicalReconciliationPayload(input: {
   readonly signal: AbortSignal;
   readonly waitForTerminal: boolean;
   readonly current: () => boolean;
-}): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
+  /**
+   * Told once, before any wait for the terminal state, that the chat holds the question. Also
+   * when the person has left that chat or sent another question since.
+   */
+  readonly onHeld?: ((messages: readonly ChatMessage[]) => void) | undefined;
+}
+
+function noteHeldQuestion(
+  input: CanonicalReconciliationRead,
+  messages: readonly ChatMessage[],
+): void {
+  if (hasExactCanonicalUserMessage(messages, input.canonicalTurnRef)) input.onHeld?.(messages);
+}
+
+/** Cancellation may finish locally before the server settles its accepted canonical turn. */
+async function canonicalReconciliationPayload(
+  input: CanonicalReconciliationRead,
+): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
   const read = (): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> =>
     raceUiAbort(fetchChatMessages(input.chatId, input.projectPath, input.signal), input.signal);
   let payload = await read();
+  noteHeldQuestion(input, payload.messages);
   while (
     input.waitForTerminal &&
     input.current() &&
@@ -3663,13 +3684,21 @@ interface SendAttemptSettlementRequest {
   readonly signal: AbortSignal;
   readonly preserveUserOnMissing: boolean;
   readonly draftRevision: number | undefined;
+  readonly stopOwner: PendingToolStopOwner;
+  /** The chat holds the stopped question, possibly before the server has settled its turn. */
+  readonly onStoppedTurnHeld: (messages: readonly ChatMessage[]) => void;
 }
 
-// Only a fresh typed send proves that no earlier attempt could own the same turn.
+/** A Stop still waiting for its acknowledgement has not aborted the request yet. */
+function stopRequested(owner: PendingToolStopOwner, signal: AbortSignal): boolean {
+  return owner.attempt?.controller?.signal === signal;
+}
+
+// Only a fresh send proves that no earlier attempt could own the same turn. That holds for a typed
+// question and for a card button, which sends its own text and therefore has no draft revision.
 // Retries with a caller-provided identity still require canonical reconciliation.
-function stoppedUnsentDraft(request: SendAttemptSettlementRequest): boolean {
+function stoppedUnsentTurn(request: SendAttemptSettlementRequest): boolean {
   return (
-    request.draftRevision !== undefined &&
     !request.preserveUserOnMissing &&
     request.terminal.status !== "completed" &&
     request.terminal.beforeDispatch === true
@@ -3686,6 +3715,15 @@ interface SettledSendAttempt {
 interface SubmittedDraft {
   readonly chatId: string;
   readonly revision: number;
+}
+
+/** What the private draft held when a question was sent, for a chat that may be left since. */
+interface SubmittedQuestion {
+  readonly chatId: string;
+  readonly navigation: number;
+  readonly text: string;
+  readonly editVersion: number;
+  readonly rows: readonly ChatMessage[];
 }
 
 function visibleDraft(
@@ -3720,6 +3758,7 @@ interface TranscriptRead {
         readonly optimisticId: string;
         readonly reference: string;
         readonly draftRevision: number | undefined;
+        readonly stopped: boolean;
       };
 }
 
@@ -3731,7 +3770,7 @@ function excludedTranscriptRows(turn: TranscriptRead["turn"], revision: number):
 function transcriptDecision(
   turn: TranscriptRead["turn"],
   messages: readonly ChatMessage[],
-): "wait" | "confirmed" | "unanswered" {
+): "wait" | "confirmed" | "stopped" | "unanswered" {
   if (turn.kind === "completed") {
     return messages.some((row) => row.role === "assistant" && row.id === turn.assistantId)
       ? "confirmed"
@@ -3739,10 +3778,12 @@ function transcriptDecision(
   }
   const user = messages.find((row) => isExactCanonicalUserMessage(row, turn.reference));
   if (user?.turnState === "pending") return "wait";
-  return user?.turnState === "completed" ||
+  if (
+    user?.turnState === "completed" ||
     exactCanonicalAssistant(messages, turn.reference) !== undefined
-    ? "confirmed"
-    : "unanswered";
+  )
+    return "confirmed";
+  return turn.stopped && user !== undefined ? "stopped" : "unanswered";
 }
 
 interface TypedDraftRecovery extends SentAttachmentContext {
@@ -3759,9 +3800,14 @@ interface TypedDraftRecovery extends SentAttachmentContext {
   readonly text: string;
 }
 
+/** The request a Stop ended can be refused before that Stop is acknowledged and aborts it. */
+function stoppedTurn(input: TypedDraftRecovery): boolean {
+  return input.terminal.status === "cancelled" || input.signal.aborted;
+}
+
 /** The turn was cancelled and the server holds it, so its text is in the conversation. */
 function cancelledButHeld(input: TypedDraftRecovery): boolean {
-  return input.terminal.status === "cancelled" && input.persistence === "persisted";
+  return stoppedTurn(input) && input.persistence === "persisted";
 }
 
 function needsTranscriptRecovery(input: TypedDraftRecovery, voice: boolean): boolean {
@@ -4197,14 +4243,24 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
   const [modelProgress, setModelProgress] = useState<ChatModelProgressView | undefined>(undefined);
   const draftRevisionRef = useRef(0);
+  // The revision that last set each chat's text here. Unlike the one above, it survives a visit
+  // to another chat, and tells the same words typed again from the submitted ones.
+  const chatDraftRevisionsRef = useRef(new Map<string | undefined, number>());
   const restoredDraftRef = useRef<
     (SubmittedDraft & { readonly rowIds: ReadonlySet<string> }) | undefined
   >(undefined);
   const onDraftReplaced = useCallback((): void => {
     draftRevisionRef.current += 1;
   }, []);
-  const chatDraft = useChatDraft(state.activeChat?.id, onDraftReplaced);
-  const { text: storedDraft, setText: setDraftState, noteText: noteDraftState } = chatDraft;
+  const draftChatId = state.activeChat?.id;
+  const chatDraft = useChatDraft(draftChatId, onDraftReplaced);
+  const {
+    text: storedDraft,
+    setText: setDraftState,
+    noteText: noteDraftState,
+    releaseJoin: releaseDraftJoin,
+    controller: draftController,
+  } = chatDraft;
   // Hide the submitted revision immediately, but leave the private draft intact until the
   // server confirms admission. A new edit or a remote replacement always wins.
   const [submittedDraft, setSubmittedDraft] = useState<SubmittedDraft>();
@@ -4214,21 +4270,35 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     draftRevisionRef.current,
     storedDraft,
   );
-  const setDraft = useCallback(
-    (value: string): number => {
-      draftRevisionRef.current += 1;
-      setDraftState(value);
-      return draftRevisionRef.current;
+  const writeDraft = useCallback(
+    (write: typeof setDraftState, value: string, editing: boolean): number => {
+      const replacesSubmitted =
+        editing && draftController.entry(draftChatId ?? "").holds.has(draftRevisionRef.current);
+      const revision = ++draftRevisionRef.current;
+      chatDraftRevisionsRef.current.set(draftChatId, revision);
+      write(value, replacesSubmitted);
+      releaseDraftJoin();
+      return revision;
     },
-    [setDraftState],
+    [draftChatId, draftController, releaseDraftJoin],
+  );
+  const setDraft = useCallback(
+    (value: string, editing = true): number => writeDraft(setDraftState, value, editing),
+    [setDraftState, writeDraft],
+  );
+  // A turn may still take exactly this revision back, so an older saved draft that is read late
+  // stays apart from it. Any later edit ends that.
+  const setClaimedDraft = useCallback(
+    (chatId: string, value: string): number => {
+      const revision = setDraft(value, false);
+      draftController.holdJoin(chatId, revision);
+      return revision;
+    },
+    [draftController, setDraft],
   );
   const noteDraft = useCallback(
-    (value: string): number => {
-      draftRevisionRef.current += 1;
-      noteDraftState(value);
-      return draftRevisionRef.current;
-    },
-    [noteDraftState],
+    (value: string): number => writeDraft(noteDraftState, value, true),
+    [noteDraftState, writeDraft],
   );
   const [loading, setLoading] = useState(true);
   // Issue #152 — lifecycle is the source of truth; `sending` is derived.
@@ -4502,8 +4572,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     restoredDraftRef.current = undefined;
     setSubmittedDraft(undefined);
     setAttachmentWarning(undefined);
+    // Leaving ends the wait for a transcript that could still confirm the sent text.
+    const read = transcriptRead.current;
+    if (read !== undefined) draftController.releaseJoin(read.chatId);
     clearPendingAttachments();
-  }, [clearPendingAttachments]);
+  }, [clearPendingAttachments, draftController]);
 
   // Extract only files from this turn's attachment snapshot. Read failures get the reader's
   // path-safe notice. A missing reader prevents dispatch so the same files can be retried.
@@ -4722,6 +4795,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       clientTurnId: string,
       presentation: FailedSendPresentation,
       signal: AbortSignal,
+      onHeld: (messages: readonly ChatMessage[]) => void,
     ): Promise<CanonicalTurnReconciliation> => {
       const controller = new AbortController();
       const timer = setTimeout(() => {
@@ -4736,6 +4810,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           canonicalTurnRef,
           signal: controller.signal,
           waitForTerminal: signal.aborted,
+          onHeld,
           current: () =>
             mountedRef.current &&
             activeChatIdRef.current === chatId &&
@@ -5513,18 +5588,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // no partial content persists (AC#3).
   const streamUngrounded = useCallback(
     (request: UngroundedSendRequest): Promise<SendAttemptOutcome> => {
-      const {
-        chat,
-        project,
-        content,
-        optimisticId,
-        modelId,
-        signal,
-        documentContext,
-        attachments,
-        memory,
-        clientTurnId,
-      } = request;
+      const { chat, optimisticId, signal, clientTurnId } = request;
       const tempAssistantId = `stream-${String(Date.now())}`;
       setStreamingAssistantMessage({
         id: tempAssistantId,
@@ -5538,19 +5602,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         shortResult: undefined,
         taskType: undefined,
       });
-      const requestBody = {
-        chatId: chat.id,
-        uiLanguage,
-        githubReviewPublication: request.githubReviewPublication,
-        expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
-        projectPath: project.path,
-        content,
-        modelId,
-        memory,
-        ...(documentContext.length > 0 ? { documentContext } : {}),
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...turnRequestIdentity(chat, clientTurnId),
-      };
+      const requestBody = { ...desktopChatInputForUngrounded(request), uiLanguage };
       return new Promise<SendAttemptOutcome>((resolve, reject) => {
         const context: StreamFailureContext = {
           kind: "other",
@@ -5776,6 +5828,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             content,
             modelId,
             memory,
+            draftSubmission: request.draftSubmission,
             ...turnRequestIdentity(chat, clientTurnId),
             expectedSkillSelectionRevision,
           },
@@ -5950,11 +6003,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       if (decision === "wait") return;
       const revision = draftRevisionRef.current;
       if (turn.draftRevision === revision) {
-        if (decision === "confirmed")
+        if (decision !== "unanswered")
           setDraft(
             previousUnconfirmedDraft(sessionStateRef.current.messages, read.chatId, messages).text,
           );
-        else setSubmittedDraft(undefined);
+        else {
+          setSubmittedDraft(undefined);
+          draftController.releaseJoin(read.chatId);
+        }
       }
       if (turn.kind === "uncertain" && decision === "confirmed") {
         setReportedError(undefined);
@@ -5981,7 +6037,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         };
       });
     },
-    [canonicalVoiceProjectionRef, presentCompletedSend, setDraft, updateSendStatus],
+    [
+      canonicalVoiceProjectionRef,
+      draftController,
+      presentCompletedSend,
+      setDraft,
+      updateSendStatus,
+    ],
   );
 
   // The response contains just this turn. Only a fresh read taken after its commit can show
@@ -6053,7 +6115,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const settleSendAttempt = useCallback(
     async (request: SendAttemptSettlementRequest): Promise<SettledSendAttempt> => {
-      if (stoppedUnsentDraft(request)) {
+      if (stoppedUnsentTurn(request)) {
         // Release only this projection and its hidden composer revision. Neither a newer
         // edit nor a replacement send belongs to this cancellation.
         removeTempMessage(request.optimistic.id);
@@ -6068,6 +6130,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         ? { status: "cancelled" }
         : request.terminal;
       if (settled.status === "completed") return { settled, persistence: "persisted" };
+      // Leaving the chat aborts the request as well, so a turn that had failed by itself before
+      // the lookup must not count as stopped once the lookup answers.
+      const cancelled = settled.status === "cancelled";
       const exactTurnInProgress =
         request.terminal.status === "failed" && request.terminal.canonicalTurnInProgress === true;
       const reconciliation = await reconcileCanonicalUserPersistence(
@@ -6077,6 +6142,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         request.clientTurnId,
         failedSendPresentation(exactTurnInProgress, settled, request.preserveUserOnMissing),
         request.signal,
+        (messages) => {
+          if (cancelled || stopRequested(request.stopOwner, request.signal))
+            request.onStoppedTurnHeld(messages);
+        },
       );
       const persistence = exactTurnInProgress ? "persisted" : reconciliation.persistence;
       const assistantMessageId = committedAssistantId(reconciliation);
@@ -6311,7 +6380,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     (
       options: SendMessageOptions | undefined,
       canonicalTarget: CanonicalVoiceSendTarget | undefined,
-    ): number | undefined => {
+    ): { readonly revision: number; readonly submission: DraftSubmission } | undefined => {
       const chatId = activeChatIdRef.current;
       if (chatId === undefined || !clearsComposerDraft(options) || canonicalTarget !== undefined)
         return undefined;
@@ -6330,11 +6399,23 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setState((previous) => retireRestoredQuestions(previous, source));
       }
       restoredDraftRef.current = undefined;
-      const revision = setDraft(text);
+      const revision = setClaimedDraft(chatId, text);
       setSubmittedDraft({ chatId, revision });
-      return revision;
+      return {
+        revision,
+        submission: draftSubmissionOf(draftController.entry(chatId)),
+      };
     },
-    [setDraft, storedDraft],
+    [draftController, setClaimedDraft, storedDraft],
+  );
+
+  // Once a send is over, only a transcript still being read can take the sent text back.
+  const releaseSettledDraft = useCallback(
+    (chatId: string, revision: number | undefined): void => {
+      if (revision === undefined || transcriptRead.current?.turn.draftRevision === revision) return;
+      draftController.releaseJoin(chatId, revision);
+    },
+    [draftController],
   );
 
   const ownsSubmittedTurn = useCallback(
@@ -6373,27 +6454,87 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   // Keep the older question in private draft storage until a post-commit read establishes
   // whether it reached Chat. Only the submitted revision can take that slot back.
+  const releaseSubmittedDraft = useCallback(
+    (
+      chatId: string,
+      submitted: number | undefined,
+      messages: readonly ChatMessage[] = [],
+    ): (SubmittedDraft & { text: string }) | undefined => {
+      if (submitted !== draftRevisionRef.current) return undefined;
+      const { text, rowIds } = previousUnconfirmedDraft(
+        sessionStateRef.current.messages,
+        chatId,
+        messages,
+      );
+      const revision = text === "" ? setDraft(text) : setClaimedDraft(chatId, text);
+      restoredDraftRef.current = { chatId, revision, rowIds };
+      return { chatId, revision, text };
+    },
+    [setClaimedDraft, setDraft],
+  );
+
+  // The person turned to another chat after the question was sent, and may be back. The draft is
+  // released by chat id, only while it is still the submitted one. Older questions no read has
+  // confirmed take its place: reopening a chat drops their rows, so only the draft keeps them.
+  const releaseLeftDraft = useCallback(
+    (
+      question: SubmittedQuestion,
+      submitted: number | undefined,
+      messages: readonly ChatMessage[],
+    ): void => {
+      const { chatId } = question;
+      const entry = chatDraft.controller.entry(chatId);
+      if (
+        submitted === undefined ||
+        submitted !== chatDraftRevisionsRef.current.get(chatId) ||
+        entry.editVersion !== question.editVersion ||
+        entry.text !== question.text
+      )
+        return;
+      const { text, rowIds } = previousUnconfirmedDraft(question.rows, chatId, messages);
+      // The composer shown takes a replaced text only with a new revision. Another chat's
+      // revision stays, because its own submitted question is hidden by it.
+      if (sessionStateRef.current.activeChat?.id === chatId) {
+        draftRevisionRef.current += 1;
+        restoredDraftRef.current = { chatId, revision: draftRevisionRef.current, rowIds };
+      }
+      chatDraft.controller.setText(chatId, text);
+      // The sent text is gone, so an older saved draft held apart from it comes into the field.
+      chatDraft.controller.releaseJoin(chatId, submitted);
+    },
+    [chatDraft.controller],
+  );
+
+  // Returns the revision that still belongs to the turn once the chat holds its stopped question:
+  // none after the person turned to another chat, so nothing the turn does later takes the draft.
+  const releaseStoppedDraft = useCallback(
+    (
+      question: SubmittedQuestion,
+      submitted: number | undefined,
+      messages: readonly ChatMessage[],
+    ): number | undefined => {
+      if (navigationOwnerRef.current.generation === question.navigation)
+        return releaseSubmittedDraft(question.chatId, submitted, messages)?.revision ?? submitted;
+      releaseLeftDraft(question, submitted, messages);
+      return undefined;
+    },
+    [releaseLeftDraft, releaseSubmittedDraft],
+  );
+
   const settleSubmittedDraft = useCallback(
     (input: TypedDraftRecovery): number | undefined => {
       if (
         input.persistence !== "persisted" ||
         input.pending === true ||
-        (input.failedCanonicalTurn === true && !cancelledButHeld(input)) ||
-        input.draftRevision !== draftRevisionRef.current
+        (input.failedCanonicalTurn === true && !cancelledButHeld(input))
       )
         return undefined;
-      const { text, rowIds } = previousUnconfirmedDraft(
-        sessionStateRef.current.messages,
-        input.chatId,
-        [],
-      );
-      const revision = setDraft(text);
-      restoredDraftRef.current = { chatId: input.chatId, revision, rowIds };
+      const released = releaseSubmittedDraft(input.chatId, input.draftRevision);
       // This revision restores another question. Keep it visible until a later
       // transcript confirms it, without masking an edit made in the meantime.
-      return text === "" ? undefined : revision;
+      return released === undefined || released.text === "" ? undefined : released.revision;
     },
-    [setDraft],
+    [releaseSubmittedDraft],
   );
 
   const finishSubmittedTurn = useCallback(
@@ -6438,6 +6579,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             optimisticId,
             reference,
             draftRevision: input.draftRevision,
+            stopped: stoppedTurn(input),
           },
           input.pending,
         );
@@ -6552,7 +6694,16 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // Synchronously commit to "queued" so a re-entrant call in the same tick
       // hits the isInFlight guard above (AC#2).
       updateSendStatus("queued");
-      const clearedDraftRevision = clearAdmittedDraft(options, canonicalTarget);
+      const submission = clearAdmittedDraft(options, canonicalTarget);
+      let draftRevision = submission?.revision;
+      const entry = chatDraft.controller.entry(chat.id);
+      const question: SubmittedQuestion = {
+        chatId: chat.id,
+        navigation: navigationOwnerRef.current.generation,
+        text: entry.text,
+        editVersion: entry.editVersion,
+        rows: sessionStateRef.current.messages,
+      };
       setReportedError(undefined);
       setAttachmentWarning(undefined);
       // AC2 (#2670) — the queue re-attempts a retryable transport failure with the SAME optimistic
@@ -6574,7 +6725,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sendControllerRef.current = controller;
       sendCanonicalIdentityRef.current = null;
       unconfirmedStopTargetRef.current = null;
-      pendingToolStopOwnerRef.current = {};
+      const stopOwner: PendingToolStopOwner = {};
+      pendingToolStopOwnerRef.current = stopOwner;
       sendControllerOwnerRef.current = {
         kind: canonicalTarget === undefined ? "composer" : "canonical-voice",
         correlationId,
@@ -6600,6 +6752,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           forceBuffered: options?.forceBuffered === true,
           githubReviewPublication: options?.githubReviewPublication,
           expectedSkillSelectionRevision,
+          draftSubmission: submission?.submission,
           clientTurnId,
           correlationId,
         });
@@ -6613,7 +6766,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           clientTurnId,
           signal: controller.signal,
           preserveUserOnMissing: options?.clientTurnId !== undefined,
-          draftRevision: clearedDraftRevision,
+          draftRevision,
+          // Not only once the turn has settled: the page can be reloaded or closed before that,
+          // and the private draft would then offer a question the conversation already shows.
+          onStoppedTurnHeld: (messages) => {
+            draftRevision = releaseStoppedDraft(question, draftRevision, messages);
+          },
+          stopOwner,
         });
         const recovery: TypedDraftRecovery = {
           ...attachments,
@@ -6627,7 +6786,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           chatId: chat.id,
           projectPath: project.path,
           signal: controller.signal,
-          draftRevision: clearedDraftRevision,
+          draftRevision,
           text: options?.text ?? draftState,
         };
         finishSubmittedTurn(
@@ -6664,6 +6823,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (latestSendSignalRef.current === controller.signal) {
           latestSendSignalRef.current = null;
         }
+        releaseSettledDraft(chat.id, draftRevision);
         // Whatever this turn did not use up is back in the composer.
         setSubmittedAttachments((current) => (current === sent ? NO_ATTACHMENTS : current));
         if (interruptedSendSignalRef.current === controller.signal) {
@@ -6682,10 +6842,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       confirmedSendChat,
       releaseSourceWait,
       clearAdmittedDraft,
+      releaseSettledDraft,
       executeSendAttempt,
       presentCompletedSend,
       finishSubmittedTurn,
       recoverUnsentTypedDraft,
+      chatDraft.controller,
+      releaseStoppedDraft,
       settleSendAttempt,
       updateOwnedSendStatus,
       updateSendStatus,

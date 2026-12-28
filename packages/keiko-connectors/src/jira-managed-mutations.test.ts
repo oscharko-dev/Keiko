@@ -1844,6 +1844,22 @@ it("refuses a create a Keiko draft already made, naming the existing key (S19 of
   expect(f.http.mock.calls.some(([request]) => request.method === "POST")).toBe(false);
 });
 
+it("keeps the identified candidates when a single create matches two issues", async () => {
+  const f = twinFixture([
+    { key: "SYN-4", id: "10004" },
+    { key: "SYN-5", id: "10005" },
+  ]);
+  expect(await f.run(TWIN_CREATE)).toMatchObject({
+    ok: false,
+    reason: "conflict",
+    detail: {
+      needsPerson: true,
+      identityConflict: { issueKeys: ["SYN-4", "SYN-5"], moreCount: 0 },
+    },
+  });
+  expect(f.http.mock.calls.every(([request]) => request.method === "GET")).toBe(true);
+});
+
 it("creates when no draft made this issue, carrying the identity a draft of it would find", async () => {
   const f = twinFixture([]);
   expect(await f.run(TWIN_CREATE)).toMatchObject({ ok: true, receipt: { issueKey: "SYN-9" } });

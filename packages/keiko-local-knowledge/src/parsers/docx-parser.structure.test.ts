@@ -685,14 +685,18 @@ describe("docx bounds and failure honesty", () => {
     const bomb = buildDocx({ document: documentXml(textPara("A".repeat(65_536))) });
     const result = await parseDocx(bomb, { maxBytes: 4096 });
     expect(result.diagnostics.map((entry) => [entry.code, entry.message])).toEqual([
-      ["OVERSIZED_FILE", "docx part exceeds the inflated size limit of the parser"],
+      [
+        "OVERSIZED_FILE",
+        "docx content exceeds the inflated size limit of the parser; split the document and reindex",
+      ],
     ]);
   });
 
-  it("still calls an implausible compression ratio malformed", async () => {
-    const bomb = buildDocx({ document: documentXml(textPara("A".repeat(400_000))) });
-    const result = await parseDocx(bomb);
-    expect(result.diagnostics[0]?.code).toBe("MALFORMED_INPUT");
+  it("reads a highly compressed document within the size limit (FU-1223-01.3)", async () => {
+    const text = "A".repeat(400_000);
+    const result = await parseDocx(buildDocx({ document: documentXml(textPara(text)) }));
+    expect(result.diagnostics).toEqual([]);
+    expect(textOf(result)).toBe(text);
   });
 
   it("fails closed on markup nested beyond the nesting limit", async () => {

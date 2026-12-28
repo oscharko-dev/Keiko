@@ -1,14 +1,14 @@
 // Text that its owner took away must leave the pod with the next run: a deleted file, a file that now
 // asks for a password, a file that now leads out of the source. Only a file that was damaged keeps
-// its previous version, and nothing else that fails in the same run may change that.
+// its previous version, or one whose scanned text cannot be recognized this time, and nothing else that fails in the same run may change that.
 
 import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { freshStore, sampleCapsuleInput } from "../_support.js";
-import { createCapsule } from "../capsule-lifecycle.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
+import { createCapsule, updateCapsuleEmbeddingModelIdentity } from "../capsule-lifecycle.js";
 import { DEFAULT_DISCOVERY_OPTIONS } from "../discovery/index.js";
 import { folderScope, memoryFs, type MemoryFsFile } from "../discovery/test-support.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
@@ -16,6 +16,7 @@ import {
   createDefaultParserRegistry,
   createParserRegistry,
   registerParser,
+  type OcrPageResult,
   type ParserRegistry,
 } from "../parsers/index.js";
 import { diagnostic, emptyResult } from "../parsers/_internal.js";
@@ -110,6 +111,35 @@ const note = (relativePath: string, content = `Text of ${relativePath}.`): Memor
   content,
 });
 
+describe("a pod that is moved while a run takes a document out", () => {
+  it("ends the run with the moved pod's reason, not as an internal error", async () => {
+    const store = openPod();
+    const relativePath = "contract.pdf";
+    await run(store, [{ relativePath, content: buildTextPdf(["Salary"]) }]);
+    const fs = memoryFs(ROOT, [
+      { relativePath, content: buildTextPdf(["Salary"], { encrypted: true }) },
+    ]);
+    const events = await run(store, [], {
+      workspaceFs: {
+        ...fs,
+        readFileBytes: (path, ...rest) => {
+          updateCapsuleEmbeddingModelIdentity(store, POD, {
+            ...DEFAULT_EMBEDDING,
+            modelId: "moved-model",
+          });
+          if (fs.readFileBytes === undefined) throw new Error("expected the reader");
+          return fs.readFileBytes(path, ...rest);
+        },
+      },
+    });
+
+    expect(events.at(-1)).toMatchObject({
+      kind: "job-failed",
+      error: { code: "INCOMPATIBLE_EMBEDDING_IDENTITY" },
+    });
+  });
+});
+
 describe("a file that its owner protected with a password", () => {
   const pdf = buildTextPdf(["Salary of the board"]);
   const protectedPdf = buildTextPdf(["Salary of the board"], { encrypted: true });
@@ -170,6 +200,39 @@ it("leaves neither text nor stored original of a protected file when the run end
 
   expect(blobs()).toEqual({ n: before.n - 1 });
   expect(searchable(store)).toEqual(["b.txt"]);
+});
+
+it("keeps a buffered file withdrawn when cancellation arrives during the failure write", async () => {
+  const store = openPod();
+  const relativePath = "policy.pdf";
+  const open = buildTextPdf(["Internal policy"]);
+  const closed = buildTextPdf(["Internal policy"], { encrypted: true });
+  await run(store, [{ relativePath, content: open }]);
+  expect(searchable(store)).toEqual([relativePath]);
+
+  const abort = new AbortController();
+  const { db } = store._internal;
+  db.function("cancel_on_failure_write", () => {
+    abort.abort();
+    return null;
+  });
+  db.exec(
+    "CREATE TRIGGER cancel_failure AFTER UPDATE OF status ON documents " +
+      "WHEN NEW.status = 'failed' BEGIN SELECT cancel_on_failure_write(); END",
+  );
+  const activity: KnowledgeLogEvent[] = [];
+  const events = await run(store, [{ relativePath, content: closed }], {
+    signal: abort.signal,
+    logSink: { write: (event): void => void activity.push(event) },
+  });
+
+  expect(events.at(-1)?.kind).toBe("job-cancelled");
+  expect(searchable(store)).toEqual([]);
+  expect(storedTextCount(store)).toBe(0);
+  expect(activity.find(({ op }) => op === "indexing.document.withdrawn")).toMatchObject({
+    correlationId: activity.find(({ op }) => op === "indexing.job.started")?.correlationId,
+    extra: { reason: "ENCRYPTED_DOCUMENT" },
+  });
 });
 
 describe("a file that was damaged", () => {
@@ -303,5 +366,85 @@ describe("a run that is stopped while it waits for its pod", () => {
       "indexing.job.finished",
     ]);
     expect(log[1]).toMatchObject({ errorKind: "cancelled", correlationId: log[0]?.correlationId });
+  });
+});
+
+// A full rebuild reads an unchanged scan again. When text recognition is missing or fails this time,
+// nobody took the text away (FU-1219-27.6).
+describe("a scan whose text cannot be recognized this time", () => {
+  const scan: MemoryFsFile = {
+    relativePath: "scan.png",
+    content: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]),
+  };
+  const emptyReplacement: MemoryFsFile = {
+    ...scan,
+    content: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 2]),
+  };
+  const recognizing = (result: OcrPageResult): Partial<IndexingOptions> => ({
+    parserRegistry: createDefaultParserRegistry({
+      ocrAdapter: { kind: "ocr", ocrPage: () => Promise.resolve(result) },
+    }),
+  });
+  const text = (value: string): Partial<IndexingOptions> =>
+    recognizing({ ok: true, text: value, confidence: 1 });
+  const storedText = (store: KnowledgeStore): unknown =>
+    store._internal.db.prepare("SELECT normalized_text AS t FROM document_texts").get()?.t;
+
+  it.each(["engine-error", "ocr-not-configured"] as const)(
+    "keeps its previous text after %s, also in the repair that follows",
+    async (reason) => {
+      const store = openPod();
+      await run(store, [scan], text("Invoice 17."));
+      const log: KnowledgeLogEvent[] = [];
+      for (const force of [true, false]) {
+        const events = await run(store, [scan], {
+          ...recognizing({ ok: false, reason }),
+          force,
+          logSink: { write: (event): void => void log.push(event) },
+        });
+        expect(failureCodes(events)).toEqual(["DISCOVERY_FAILED:PARSER_FAILED"]);
+        expect(searchable(store)).toEqual(["scan.png"]);
+        expect(storedText(store)).toBe("Invoice 17.");
+      }
+      expect(log.filter((event) => event.op === "indexing.document.restored")).toHaveLength(2);
+
+      // Recognition is back: the repair reads the scan anew.
+      await run(store, [scan], text("Invoice 18."));
+      expect(storedText(store)).toBe("Invoice 18.");
+    },
+  );
+
+  it("loses it when the scan was replaced by one without text", async () => {
+    const store = openPod();
+    await run(store, [scan], text("Invoice 17."));
+    await run(store, [emptyReplacement], { ...text(""), force: true });
+    expect(searchable(store)).toEqual([]);
+  });
+
+  it("keeps text and retries when a changed parser reads less from identical bytes", async () => {
+    const store = openPod();
+    await run(store, [scan], text("Invoice 17."));
+    store._internal.db.exec("UPDATE documents SET parser_version = 'old'");
+    const log: KnowledgeLogEvent[] = [];
+    await run(store, [scan], {
+      ...text(""),
+      logSink: { write: (event): void => void log.push(event) },
+    });
+    expect(searchable(store)).toEqual(["scan.png"]);
+    expect(storedText(store)).toBe("Invoice 17.");
+    expect(log.find(({ op }) => op === "indexing.document.skipped")).toMatchObject({
+      extra: { reason: "recognition-retained" },
+    });
+
+    await run(store, [scan], text("Invoice 18."));
+    expect(storedText(store)).toBe("Invoice 18.");
+  });
+
+  it("loses text when a changed parser confirms that replacement bytes have none", async () => {
+    const store = openPod();
+    await run(store, [scan], text("Invoice 17."));
+    store._internal.db.exec("UPDATE documents SET parser_version = 'old'");
+    await run(store, [emptyReplacement], text(""));
+    expect(searchable(store)).toEqual([]);
   });
 });

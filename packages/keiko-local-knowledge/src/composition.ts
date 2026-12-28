@@ -51,6 +51,7 @@ import {
 } from "./source-lifecycle.js";
 import { validateSourceRoutingForCapsule } from "./source-routing-validation.js";
 import type { KnowledgeStore } from "./store.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 // ─── Errors ────────────────────────────────────────────────────────────────────
 
@@ -348,7 +349,7 @@ function runAddSourcesTransaction(
     db.prepare(TOUCH_UPDATED_AT_SQL).run({ now, id: capsuleId });
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
   return {
@@ -462,7 +463,7 @@ function runComposeTransaction(store: KnowledgeStore, opts: ComposeCapsulesOptio
     }
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
   const set = getCapsuleSet(store, setInput.id);

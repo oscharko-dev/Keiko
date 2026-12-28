@@ -112,10 +112,21 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   "memory_learning_suppressed",
   // V101 keeps a single bit for whether the message is a Forget the pass applies (#4698).
   "memory_learning_erasure",
+  // V117 associates a user turn with the opaque composer write and the consumed draft revision.
+  "composer_write_id",
+  "composer_revision",
 ]);
 
-// V44 retains private per-chat composer text and its CAS revision, without provider metadata.
-const ALLOWED_CHAT_DRAFTS_COLUMNS = new Set(["chat_id", "text", "revision"]);
+// V44 retains private per-chat text and revision. V117 adds the write id and retained prefix length.
+const ALLOWED_CHAT_DRAFTS_COLUMNS = new Set([
+  "chat_id",
+  "text",
+  "revision",
+  "composer_write_id",
+  "retained_chars",
+]);
+// V117 keeps displaced private draft text under its conversation and user turn.
+const ALLOWED_CHAT_DRAFT_FALLBACKS_COLUMNS = new Set(["chat_id", "message_id", "text"]);
 const ALLOWED_CODING_WORKBENCH_DRAFTS_COLUMNS = new Set(["window_id", "text", "revision"]);
 
 const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
@@ -262,6 +273,7 @@ const EXPECTED_TABLES = new Set([
   "chat_tool_jira_draft_receipts",
   "chat_tool_read_grants",
   "chat_drafts",
+  "chat_draft_fallbacks",
   // Which answers the model cut at its length limit: a fingerprint and a closed reason (#4885).
   "chat_answer_cuts",
   "coding_workbench_drafts",
@@ -831,10 +843,13 @@ describe("forbidden-fields — coding history identity tables", () => {
 });
 
 describe("forbidden-fields — private chat drafts (ADR-0013 / ADR-0114)", () => {
-  it("limits persisted drafts to reviewed text, chat identity, and revision", () => {
+  it.each([
+    ["chat_drafts", ALLOWED_CHAT_DRAFTS_COLUMNS],
+    ["chat_draft_fallbacks", ALLOWED_CHAT_DRAFT_FALLBACKS_COLUMNS],
+  ] as const)("limits %s to reviewed draft content and ownership metadata", (table, expected) => {
     const inspector = openMigratedSchema(join(tmpDir, "chat-draft-inventory.db"));
     try {
-      expect(new Set(columnNames(inspector, "chat_drafts"))).toEqual(ALLOWED_CHAT_DRAFTS_COLUMNS);
+      expect(new Set(columnNames(inspector, table))).toEqual(expected);
     } finally {
       inspector.close();
     }

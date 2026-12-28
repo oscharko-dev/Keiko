@@ -4,12 +4,24 @@ interface ActiveLocalKnowledgeIndexingRun {
   jobId?: string;
 }
 
+export class LocalKnowledgeIndexingBusyError extends Error {
+  constructor() {
+    super("An indexing job for this capsule is already starting.");
+    this.name = "LocalKnowledgeIndexingBusyError";
+  }
+}
+
 export class LocalKnowledgeIndexingRegistry {
   private readonly runsByCapsule = new Map<string, ActiveLocalKnowledgeIndexingRun>();
   private readonly runsByJobId = new Map<string, ActiveLocalKnowledgeIndexingRun>();
 
+  /**
+   * Takes the capsule for one run, or refuses while another run holds it. The controller of
+   * a run is the only way to interrupt it, so it is never replaced. Only the run that was given one
+   * attaches its job and calls `complete`.
+   */
   start(capsuleId: string): AbortController {
-    this.complete(capsuleId);
+    if (this.runsByCapsule.has(capsuleId)) throw new LocalKnowledgeIndexingBusyError();
     const controller = new AbortController();
     this.runsByCapsule.set(capsuleId, { capsuleId, controller });
     return controller;
@@ -38,6 +50,11 @@ export class LocalKnowledgeIndexingRegistry {
 
   isActiveCapsule(capsuleId: string): boolean {
     return this.runsByCapsule.has(capsuleId);
+  }
+
+  /** The job of the run that holds the capsule; undefined without a run or before its job started. */
+  activeJobId(capsuleId: string): string | undefined {
+    return this.runsByCapsule.get(capsuleId)?.jobId;
   }
 
   isActiveJob(jobId: string): boolean {

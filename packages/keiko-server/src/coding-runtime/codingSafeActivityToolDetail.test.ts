@@ -533,9 +533,10 @@ describe("a subagent call's agent, description and prompt (U-52)", () => {
     expect(other).not.toHaveProperty("agentName");
   });
 
-  it("redacts a deployment secret in all three texts", () => {
+  it("redacts a deployment secret from the agent name, MCP label, task description and prompt", () => {
     const presentation = {
       agentName: { text: `x${secret}`, truncated: false },
+      mcpTool: { text: `docs_${secret}`, truncated: false },
       taskDescription: { text: `y ${secret}`, truncated: false },
       taskPrompt: { text: `z ${secret}`, truncated: false },
     };

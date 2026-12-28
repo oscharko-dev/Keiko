@@ -96,11 +96,12 @@ export function createScopedWriter(
       assertAllowed(args[0]);
       baseWriter.writeFileUtf8(...args);
     },
-    mkdirp(absoluteDir): void {
+    mkdirp(...args): void {
+      const [absoluteDir] = args;
       if (!canCreateDirectory(absoluteDir, allowedFiles)) {
         throw new Error(`Patch scope forbids creating ${absoluteDir}`);
       }
-      baseWriter.mkdirp(absoluteDir);
+      baseWriter.mkdirp(...args);
     },
     remove(...args): void {
       assertAllowed(args[0]);

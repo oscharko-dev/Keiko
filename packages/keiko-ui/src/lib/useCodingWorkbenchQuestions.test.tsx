@@ -3,6 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./api";
 import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticMeta,
+} from "./client-diagnostics";
+import {
   answerCodingWorkbenchRuntimeQuestion,
   listCodingWorkbenchRuntimeQuestions,
   newCodingWorkbenchRuntimeRequestId,
@@ -507,6 +512,51 @@ describe("useCodingWorkbenchQuestions", () => {
       view.unmount();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("reports a failed listing body-free under the request's own correlation id", async () => {
+    const reports: { readonly message: string; readonly meta: ClientDiagnosticMeta | undefined }[] =
+      [];
+    setClientDiagnosticWriter((message, meta) => {
+      reports.push({ message, meta });
+    });
+    try {
+      const refused = new ApiError("CODING_RUNTIME_RUN_NOT_FOUND", "private failure text", 404);
+      refused.correlationId = "corr-listing";
+      vi.mocked(listCodingWorkbenchRuntimeQuestions).mockRejectedValue(refused);
+      const view = renderHook(() => useCodingWorkbenchQuestions(activeInput()));
+      await flush();
+
+      expect(view.result.current).toMatchObject({ status: "error", questions: [] });
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.message).toContain("questions channel read failed");
+      expect(reports[0]?.meta?.correlationId).toBe("corr-listing");
+      expect(JSON.stringify(reports)).not.toMatch(/private failure text|run-1/u);
+      view.unmount();
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  it("reports nothing for a listing the run's end cancelled", async () => {
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    try {
+      vi.mocked(listCodingWorkbenchRuntimeQuestions).mockImplementation(
+        (_runId, _input, signal) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          }),
+      );
+      const view = renderHook(() => useCodingWorkbenchQuestions(activeInput()));
+      await flush();
+      expect(listCodingWorkbenchRuntimeQuestions).toHaveBeenCalledOnce();
+      view.unmount();
+      await flush();
+      expect(writer).not.toHaveBeenCalled();
+    } finally {
+      resetClientDiagnosticWriter();
     }
   });
 

@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -573,6 +574,49 @@ describe("POST /api/task-workspaces", () => {
     expect(res.status).toBe(503);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("WORKSPACE_PROVISIONING_UNAVAILABLE");
+  });
+});
+
+// #4931: only the exact claim changes what the request may do, and the window reads the answer.
+describe("POST /api/task-workspaces that only goes on in a worktree", () => {
+  it("refuses a gone worktree and leaves it gone, also when it is asked again", async () => {
+    const { instance } = (await (await provision("t-return")).json()) as ProvisionBody;
+    const post = (resumeOnly: unknown): Promise<Response> =>
+      browser.fetch(`${baseUrl()}/api/task-workspaces`, {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          root: repoRoot,
+          taskId: "t-return",
+          baseBranch: "main",
+          requestedBy: "u",
+          resumeOnly,
+        }),
+      });
+    expect((await post(true)).status).toBe(200);
+    rmSync(instance.managedWorktreePath, { recursive: true, force: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const refused = await post(true);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: { code: "PLACE_CHOICE_REQUIRED" } });
+      expect(existsSync(instance.managedWorktreePath)).toBe(false);
+    }
+  });
+
+  it("rejects a malformed optional resume confirmation before provisioning", async () => {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({
+        root: repoRoot,
+        taskId: "t-resume-schema",
+        baseBranch: "main",
+        requestedBy: "u",
+        resumeOnly: "yes",
+      }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: "INVALID_REQUEST" } });
   });
 });
 

@@ -1,10 +1,12 @@
 import type * as NodeFs from "node:fs";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createInMemoryUiStore, type UiStore } from "./store/index.js";
 import {
   findAmbientLaunchProject,
+  findRegisteredWorkspaceProjectPath,
   inspectWorkspaceRootIdentity,
   workspaceRootObjectIdentityDigestFor,
   workspaceRootObjectIdentityFor,
@@ -244,5 +246,49 @@ describe("workspace root object identity", () => {
 
     expect(identity.unsupported).toBe(false);
     expect(identity.digest).toMatch(/^[0-9a-f]{64}$/u);
+  });
+});
+
+describe("findRegisteredWorkspaceProjectPath", () => {
+  let base: string;
+  let store: UiStore;
+
+  beforeEach(() => {
+    base = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-registered-path-")));
+    mkdirSync(join(base, "real", "repo"), { recursive: true });
+    symlinkSync(join(base, "real"), join(base, "link"), "junction");
+    store = createInMemoryUiStore();
+  });
+
+  afterEach(() => {
+    store.close();
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it("finds a folder under the spelling it was registered with", () => {
+    const registered = store.createProject(join(base, "link", "repo")).path;
+
+    expect(findRegisteredWorkspaceProjectPath(store, registered)).toBe(registered);
+    expect(findRegisteredWorkspaceProjectPath(store, join(base, "real", "repo"))).toBe(registered);
+  });
+
+  it("knows neither a new folder nor one that is gone", () => {
+    store.createProject(join(base, "real", "repo"));
+
+    expect(findRegisteredWorkspaceProjectPath(store, join(base, "real"))).toBeUndefined();
+    expect(findRegisteredWorkspaceProjectPath(store, join(base, "gone"))).toBeUndefined();
+  });
+
+  it("leaves a registration whose link now leads elsewhere to be refused by registration", () => {
+    store.createProject(join(base, "link", "repo"));
+    mkdirSync(join(base, "other", "repo"), { recursive: true });
+    rmSync(join(base, "link"), { recursive: true });
+    symlinkSync(join(base, "other"), join(base, "link"), "junction");
+    const launchDir = join(base, "real", "repo");
+
+    expect(findRegisteredWorkspaceProjectPath(store, launchDir)).toBeUndefined();
+    expect(() => store.createProject(launchDir)).toThrow(
+      expect.objectContaining({ code: "PROJECT_IDENTITY_CHANGED" }),
+    );
   });
 });

@@ -100,7 +100,13 @@ windows.
    Unsent text is additionally saved per `chatId` in the existing private UiStore (schema 44),
    through authenticated draft reads and revision-checked writes. Reload restores only that
    conversation's text; a conversation switch does not erase another conversation's saved draft.
-   Concurrent tabs cannot overwrite a newer draft without resolving the stale revision. Browser
+   Concurrent tabs cannot overwrite a newer draft without resolving the stale revision. Text typed
+   before the first successful read joins the saved draft at the next save when the combination
+   fits the composer limits. The saved draft comes first, separated by a blank line. If the
+   combination exceeds the limit, the composer keeps both versions available through the existing
+   draft conflict controls. While a send can still take the typed text back, a combination that
+   fits is saved with both versions, and the composer shows the typed text alone. Success leaves
+   the older draft available, and failure keeps both. Browser
    storage and diagnostic evidence never contain draft text. Unconfirmed writes and transient
    attachments retain an unload warning instead of claiming durable recovery. Hidden-page and
    pagehide events additionally flush pending drafts; bounded save requests use fetch keepalive
@@ -111,10 +117,14 @@ windows.
    text (schema 60, #4271). Its key is the Workbench window id kept by the persisted workspace
    layout, so a reload while a start is in flight, or before a follow-up is sent, restores what was
    typed. Its `chat.draft.operation` lines carry `surface: "coding-workbench"`. A Workbench render
-   without a window identity stays component-local. The shared BFF contract admits only the shell's
-   Workbench ids (`coding` and `coding-slot-<n>`) and their corresponding private handoff review
-   keys. The paired draft transaction assigns each new Chat handoff to the exact slot revision
-   and commits the bound Chat source coordinates with the review. The shell saves a layout
+   without a window identity stays component-local. A request a turn summary offered is not the
+   window's text: it has its own draft, `coding-request-<task>-<checkout digest>`, which only an
+   existing saved task can own and which is deleted together with that task. After a reload it
+   returns with its checkout, but not before the window's own text is known to be blank and the
+   person is outside the composer. The shared BFF contract
+   admits only the shell's Workbench ids (`coding` and `coding-slot-<n>`), their corresponding
+   private handoff review keys and these request keys. The paired draft transaction assigns each new
+   Chat handoff to the exact slot revision and commits the bound Chat source coordinates with the review. The shell saves a layout
    reference after that claim is confirmed. If the browser reloads before saving its layout
    reference, the exact slot recovers the source from its pending review. Restored layout data
    can identify an existing review and cannot initiate a claim. Adding or dismissing the review
@@ -185,6 +195,21 @@ windows.
    while waiting for a browser connection, removes its temporary row and restores its draft
    unless the person has edited it since. A transport abort after dispatch or a retried turn
    still needs confirmation against the stored transcript.
+   The first read after Stop that shows the question in the stored transcript confirms admission.
+   Canonical admission binds the observed private draft revision and the exact composer edit to
+   the user row in the same store transaction. Draft reads and saves can therefore project out the
+   submitted edit even when an unload save arrives after admission or before the UI reads the turn.
+   A newer revision and a separately held earlier draft stay available. A failed turn releases the
+   projection so its original private text can still be recovered. The binding is private and is
+   never carried to the model, transcript responses or diagnostics.
+   The first read also releases the draft of a chat the person has left since, by chat id and
+   only while that draft is still the submitted one. Opening another chat while an answer to a
+   typed question is running ends the request like Stop and follows the same rule. If that read
+   fails before or while the person is away, the draft stays.
+   A fresh send the server refuses before any handler sees it, for a missing browser session or
+   while Keiko is still starting, is taken back in the same way and needs no lookup. A card button
+   that sends its own text has no draft: in both cases only its temporary row is removed, and the
+   composer keeps what the person wrote.
    If a response and its immediate lookup are both unavailable, reconnect or focus retries the
    read for the same turn. Only that revision may be cleared or restored. A completed response
    refreshes the transcript from storage, including intervening turns and regenerated messages

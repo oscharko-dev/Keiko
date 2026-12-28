@@ -542,12 +542,26 @@ it("continues only a saved, explicitly paused Pod search using its server-minted
   failed.unmount();
   sendMessage.mockResolvedValue({ status: "completed" });
   renderTranscript(refusalExchange(data), POD_ID);
-  await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+  const more = screen.getByRole("button", { name: "Show more GitHub results" });
+  let answered!: () => void;
+  sendMessage.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answered = (): void => resolve({ status: "completed" });
+    }),
+  );
+  await userEvent.click(more);
   expect(sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       text: expect.stringContaining("[github-continue:synthetic-result:cursor=" + cursor + "]"),
     }),
   );
+  // Busy, not natively disabled: it keeps the focus and a second press sends nothing.
+  expect(more).toHaveAttribute("aria-disabled", "true");
+  expect(more).toHaveAttribute("aria-busy", "true");
+  expect(more).toHaveFocus();
+  await userEvent.click(more);
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  await act(async () => answered());
 });
 
 const FOLDER_WITH_BACKTICK = "src/version`_draft_";
@@ -1704,7 +1718,12 @@ describe("GitHub tool receipts in Chat history", () => {
       const action = screen.getByRole("button", { name: /Add synthetic\/outside/u });
       await userEvent.click(action);
       expect(listGitHubPods).toHaveBeenCalledExactlyOnceWith(undefined, { repairSession: false });
-      expect(action).toBeDisabled();
+      // Busy, not natively disabled: the button keeps the focus and a second press does nothing.
+      expect(action).toHaveAttribute("aria-disabled", "true");
+      expect(action).toHaveAttribute("aria-busy", "true");
+      expect(action).toHaveFocus();
+      await userEvent.click(action);
+      expect(addGitHubPodRepository).toHaveBeenCalledTimes(1);
       expect(changed).not.toHaveBeenCalled();
       await act(async () => {
         listing.resolve([

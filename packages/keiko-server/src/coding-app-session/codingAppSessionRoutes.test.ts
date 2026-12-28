@@ -1201,16 +1201,18 @@ describe("app-session tool detail", () => {
 
   it("serves a paired session the call it names and records it body-free", () => {
     const requests: unknown[] = [];
+    const fullDiff = "@@ -1 +1 @@\n-old\n+private-diff-line";
+    const detail = { ...DETAIL, fullDiff };
     const { channel, cookie } = detailChannel((request) => {
       requests.push(request);
-      return DETAIL;
+      return detail;
     });
     const { deps, events } = loggedDeps(channel);
     const result = handleCodingAppSessionToolDetail(
       detailCtx("runId=run-tools&callId=call-shell", cookie),
       deps,
     );
-    expect(result).toEqual({ status: 200, body: { schemaVersion: "1", detail: DETAIL } });
+    expect(result).toEqual({ status: 200, body: { schemaVersion: "1", detail } });
     expect(requests).toEqual([{ runId: "run-tools", callId: "call-shell" }]);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
@@ -1220,13 +1222,15 @@ describe("app-session tool detail", () => {
         outcome: "served",
         hasCommand: true,
         hasOutput: true,
+        hasFullDiff: true,
         hasErrorText: false,
         hasTaskPrompt: false,
-        detailChars: DETAIL.command.text.length + DETAIL.output.head.length,
+        detailChars: DETAIL.command.text.length + DETAIL.output.head.length + fullDiff.length,
       },
     });
     const logged = JSON.stringify(events);
     expect(logged).not.toContain("private-case");
+    expect(logged).not.toContain("private-diff-line");
     expect(logged).not.toContain("call-shell");
     expect(
       expectActivityLogProof(

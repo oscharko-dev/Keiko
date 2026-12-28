@@ -38,6 +38,8 @@ import { isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
 import {
   chatHandoffReferenceOf,
   codingWindowSlot,
+  followedWorktreeOf,
+  followedWorktreeText,
   isCodingWorkbenchSlot,
 } from "./codingWorkbenchSlots";
 import {
@@ -152,6 +154,7 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   // would report the pin as the person's own pick.
   coding: [
     "repositoryPath",
+    "repositoryAliasBinding",
     "repositoryPinned",
     "targetBranch",
     "targetBranchRoot",
@@ -161,6 +164,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     // was created: after a reload it never moves to the person's own checkout by itself (#4931).
     "workPlacesRecorded",
     "followedWorktreeRoots",
+    // Which worktree that was: the repository alone would lead back to the branch's own.
+    "followedWorktreeTasks",
     "localWorkRoots",
     "openWorkRoots",
     "leftRunId",
@@ -172,6 +177,9 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     // reload reconnects each window to its own runs and active workspace.
     "workbenchSlot",
   ],
+  // The pod page the window shows, by reference only; without one it shows the list. The pod itself
+  // is read again after a reload, so a deleted pod is reported and never shown from the layout.
+  localKnowledge: ["openPodId"],
   // Epic #3384 (#3401 "Review description"): the governed pull request window carries the exact
   // server-held retained description proposal it must review. Each key has a closed value shape
   // (owner/repo, positive integer, opaque reference, sha256 digest) so a reload restores the same
@@ -266,6 +274,32 @@ function sanitizeCodingBranch(value: unknown): AppWindow["cfg"][string] {
   if (typeof text !== "string" || CONTROL_CHARACTER.test(text)) return undefined;
   if (text.startsWith("-") || text.startsWith("/") || text.startsWith(".")) return undefined;
   return GIT_REF_FORBIDDEN.test(text) ? undefined : text;
+}
+
+// Local and worktree roots together: the record names no worktree of another repository.
+const MAX_CODING_WORKTREES = 32;
+const MAX_CODING_TASK_LENGTH = 512;
+
+function sanitizeCodingWorktree(value: unknown): string | undefined {
+  const worktree = followedWorktreeOf(value);
+  if (worktree === undefined) return undefined;
+  const { root, taskId, baseBranch } = worktree;
+  const task = boundedSecretFreeText(taskId, MAX_CODING_TASK_LENGTH);
+  const intact =
+    typeof task === "string" &&
+    !CONTROL_CHARACTER.test(task) &&
+    sanitizeCodingRoot(root) !== undefined &&
+    sanitizeCodingBranch(baseBranch) !== undefined;
+  return intact ? followedWorktreeText(worktree) : undefined;
+}
+
+// Keep the presence of the newer record so a missing identity still needs confirmation.
+function sanitizeCodingWorktrees(value: unknown): AppWindow["cfg"][string] {
+  if (!Array.isArray(value)) return value === undefined ? undefined : [];
+  return value
+    .slice(0, MAX_CODING_WORKTREES)
+    .map(sanitizeCodingWorktree)
+    .filter((entry) => entry !== undefined);
 }
 
 const SHA256_HEX_DIGEST = /^[a-f0-9]{64}$/u;
@@ -371,6 +405,7 @@ function sanitizeChatHandoffReference(value: unknown): string | undefined {
 const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueSanitizer>> = {
   "governedGit:rootBinding": sanitizeCodingRepositoryBinding,
   "coding:repositoryPath": sanitizeCodingRoot,
+  "coding:repositoryAliasBinding": sanitizeCodingRoots,
   "coding:repositoryPinned": sanitizeSetMarker,
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
@@ -378,6 +413,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:executionLocationRoot": sanitizeCodingRoot,
   "coding:workPlacesRecorded": sanitizeSetMarker,
   "coding:followedWorktreeRoots": sanitizeCodingRoots,
+  "coding:followedWorktreeTasks": sanitizeCodingWorktrees,
   "coding:localWorkRoots": sanitizeCodingRoots,
   "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
@@ -387,6 +423,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,
   "editor:rootBinding": sanitizeCodingRepositoryBinding,
+  "localKnowledge:openPodId": sanitizeOpaqueReferenceValue,
   "governedPullRequest:descriptionOwnerAndRepo": sanitizeGitHubOwnerAndRepo,
   "governedPullRequest:descriptionPrNumber": sanitizePullRequestNumber,
   "governedPullRequest:descriptionProposalId": sanitizeOpaqueReferenceValue,

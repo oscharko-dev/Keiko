@@ -287,6 +287,7 @@ interface WorkspaceOperationScope {
   readonly redemptions: number;
   operationSeq: number;
   mutationSeq: number;
+  provisionCorrelationId: string | undefined;
   inFlightMutations: number;
   pendingReconciliation: symbol | null;
   switchTail: Promise<boolean> | null;
@@ -363,6 +364,7 @@ export function useActiveWorkspaceState(
       redemptions,
       operationSeq: 0,
       mutationSeq: 0,
+      provisionCorrelationId: undefined,
       inFlightMutations: 0,
       pendingReconciliation: null,
       switchTail: null,
@@ -469,9 +471,10 @@ export function useActiveWorkspaceState(
 
   const refresh = useCallback((): Promise<boolean> => {
     if (!ownsScope()) return Promise.resolve(false);
+    scope.provisionCorrelationId = undefined;
     dispatch({ kind: "load-start" });
     return commitServerTruth("settle");
-  }, [commitServerTruth, ownsScope]);
+  }, [commitServerTruth, ownsScope, scope]);
 
   const reconcileWhenIdle = useCallback(async (): Promise<void> => {
     if (scope.inFlightMutations === 0 && scope.pendingReconciliation !== null)
@@ -523,41 +526,60 @@ export function useActiveWorkspaceState(
   );
 
   const mutate = useCallback(
-    async (action: (isCurrent: () => boolean) => Promise<unknown>): Promise<boolean> => {
+    async (
+      action: (isCurrent: () => boolean) => Promise<unknown>,
+      provisionCorrelationId?: string,
+    ): Promise<boolean> => {
       if (!ownsScope()) return false;
       const mutationSeq = (scope.mutationSeq += 1);
       const operationSeq = (scope.operationSeq += 1);
+      scope.provisionCorrelationId = provisionCorrelationId;
       scope.inFlightMutations += 1;
       dispatch({ kind: "mutate-start" });
       const isCurrent = (): boolean => ownsScope() && scope.mutationSeq === mutationSeq;
-      const outcome = await runMutation(() => action(isCurrent));
-      scope.inFlightMutations -= 1;
-      if (!ownsScope()) {
-        reconcileSlotAfterRetiredWorkspaceWrite(scope.workbenchSlot, outcome);
-        return outcome.ok;
+      try {
+        const outcome = await runMutation(() => action(isCurrent));
+        scope.inFlightMutations -= 1;
+        if (!ownsScope()) {
+          reconcileSlotAfterRetiredWorkspaceWrite(scope.workbenchSlot, outcome);
+          return outcome.ok;
+        }
+        if (!outcome.ok) {
+          const latest = scope.mutationSeq === mutationSeq && ownsOperation(operationSeq);
+          return await settleFailedMutation(outcome.error, latest);
+        }
+        // The mutation sequence orders the CLIENT's commits; it cannot un-apply a request the server is
+        // already executing. Two switches in flight settle in whatever order the server answers, so
+        // the newest CLICK is not necessarily the newest server pointer: if ws-2 answers first and
+        // reloads, and ws-1's POST lands last, the server is on ws-1 while the surface advertises
+        // ws-2 — every bound surface then claims a root the runtime does not have (#3381 review).
+        // The LAST applied request to settle therefore always re-reads, superseded or not, and that
+        // read is what the surface ends on: the state converges on the server, never on click order.
+        const superseded = scope.mutationSeq !== mutationSeq;
+        if (superseded && scope.inFlightMutations > 0) return true;
+        await commitServerTruth(superseded ? "reconcile" : "settle");
+        return true;
+      } finally {
+        if (scope.mutationSeq === mutationSeq) scope.provisionCorrelationId = undefined;
       }
-      if (!outcome.ok) {
-        const latest = scope.mutationSeq === mutationSeq && ownsOperation(operationSeq);
-        return settleFailedMutation(outcome.error, latest);
-      }
-      // The mutation sequence orders the CLIENT's commits; it cannot un-apply a request the server is
-      // already executing. Two switches in flight settle in whatever order the server answers, so
-      // the newest CLICK is not necessarily the newest server pointer: if ws-2 answers first and
-      // reloads, and ws-1's POST lands last, the server is on ws-1 while the surface advertises
-      // ws-2 — every bound surface then claims a root the runtime does not have (#3381 review).
-      // The LAST applied request to settle therefore always re-reads, superseded or not, and that
-      // read is what the surface ends on: the state converges on the server, never on click order.
-      const superseded = scope.mutationSeq !== mutationSeq;
-      if (superseded && scope.inFlightMutations > 0) return true;
-      await commitServerTruth(superseded ? "reconcile" : "settle");
-      return true;
     },
     [commitServerTruth, ownsOperation, ownsScope, scope, settleFailedMutation],
+  );
+
+  const canReplaceProvision = useCallback(
+    (correlationId: string): boolean =>
+      ownsScope() &&
+      scope.provisionCorrelationId === correlationId &&
+      state.active !== null &&
+      !state.loading &&
+      !state.readFailed,
+    [ownsScope, scope, state.active, state.loading, state.readFailed],
   );
 
   const switchTo = useCallback(
     (workspaceId: string, onPlaceOpen?: () => void): Promise<boolean> => {
       if (!ownsScope()) return Promise.resolve(false);
+      scope.provisionCorrelationId = undefined;
       // Serialize server mutations, not merely UI responses: the latest selection must be
       // the final applied pointer. Other mutation outcomes still reconcile with server truth.
       const run = async (): Promise<boolean> => {
@@ -656,7 +678,7 @@ export function useActiveWorkspaceState(
           throw new TaskWorkspaceProvisionError(
             result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED && result.stage === "provision",
           );
-      }),
+      }, input.correlationId),
     [mutate, workbenchSlot],
   );
 
@@ -684,6 +706,7 @@ export function useActiveWorkspaceState(
       runHold: state.readFailed ? undefined : state.runHold,
       loading: state.loading,
       switching: state.switching,
+      canReplaceProvision,
       error: state.error,
       errorCode: state.errorCode,
       readFailed: state.readFailed,
@@ -701,6 +724,7 @@ export function useActiveWorkspaceState(
       state.instances,
       state.loading,
       state.switching,
+      canReplaceProvision,
       state.error,
       state.errorCode,
       state.readFailed,

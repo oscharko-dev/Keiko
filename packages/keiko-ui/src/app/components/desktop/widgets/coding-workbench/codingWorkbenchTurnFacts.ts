@@ -19,7 +19,7 @@ import {
   runStartedAt,
   verificationCounts,
 } from "./codingWorkbenchRunFacts";
-import { lastRequest } from "./codingWorkbenchLastRequest";
+import { holdsWholeRun, lastRequest } from "./codingWorkbenchLastRequest";
 import { toolArgumentSubject } from "./codingWorkbenchToolSubject";
 
 type SummaryEvent = Extract<CodingWorkbenchRuntimeSseEvent, { kind: "runtime-event" }>;
@@ -36,6 +36,8 @@ export interface TurnVerification {
   readonly passed: number;
   readonly failed: number;
   readonly unchecked: number;
+  /** A script definition observed at settlement differed from the run's initial definition. */
+  readonly scriptChanged?: true;
 }
 
 export interface TurnFacts {
@@ -86,13 +88,17 @@ function isVerificationSummary(
   return event.kind === "runtime-event" && event.verificationSummary !== undefined;
 }
 
+const NO_REPORT_OUTCOMES: ReadonlySet<CodingSafeActivityVerificationOutcome> = new Set([
+  "waiting-for-trust",
+  "no-runnable-steps",
+  "runner-unavailable",
+  "runner-refused",
+]);
+
 function uncheckedTool(tool: CodingSafeActivityTool): TurnVerification | undefined {
   const reason = tool.presentation?.verificationOutcome;
   // Completed reports account for their unchecked steps. These refusals can precede any report.
-  if (
-    tool.tool !== "keiko_verification" ||
-    (reason !== "waiting-for-trust" && reason !== "no-runnable-steps")
-  )
+  if (tool.tool !== "keiko_verification" || reason === undefined || !NO_REPORT_OUTCOMES.has(reason))
     return undefined;
   const subject = toolArgumentSubject(tool);
   return {
@@ -128,21 +134,64 @@ function settledCheckCall(tool: CodingSafeActivityTool): boolean {
   return tool.tool === "keiko_verification" && tool.state !== "pending" && tool.state !== "running";
 }
 
+/** A settled call that may have a report: one that was refused before its check ran has none. */
+function reportableCall(tool: CodingSafeActivityTool): boolean {
+  return settledCheckCall(tool) && uncheckedTool(tool) === undefined;
+}
+
+/** The settled run's result of a call's check, when it is the call's own. */
+type SettledReport = (call: CodingSafeActivityTool) => Verification | undefined;
+
+/**
+ * The settled run holds one result per verifier, whichever package or files it was for. It is taken
+ * for a call's own only when every call of that verifier in the run asked for the same: a rerun
+ * replaces the result before it. A feed that lost calls, or cut their arguments, cannot show that.
+ * The run's own shell can report checks as well. If it ran, the report has no known owner here.
+ */
+function settledReports(
+  settled: readonly Verification[] | undefined,
+  feed: AvailableCodingSafeActivityFeed,
+): SettledReport {
+  if (settled === undefined || !holdsWholeRun(feed)) return () => undefined;
+  const tools = feed.turns.flatMap((turn) => turn.tools);
+  if (tools.some(({ tool }) => tool === "shell" || tool === "execute")) return () => undefined;
+  const calls = tools.filter(reportableCall);
+  return (call) => {
+    const subject = toolArgumentSubject(call);
+    const { target } = callTarget(call);
+    const alone = calls
+      .filter((other) => other !== call && (toolArgumentSubject(other) ?? subject) === subject)
+      .every((other) => target !== undefined && callTarget(other).target === target);
+    return alone ? settled.find(({ verifierId }) => verifierId === subject) : undefined;
+  };
+}
+
 /**
  * What a settled call without a report says: after a reload the server sends the turn's tool calls
  * but no longer its check reports, and a check that timed out or was refused never had one. The
  * call says how its check ended, never how many steps it had. A call that names no outcome checked
  * nothing, so an earlier pass of the same check no longer stands.
  */
-function recalledCheck(tool: CodingSafeActivityTool): TurnVerification | undefined {
+function recalledCheck(
+  tool: CodingSafeActivityTool,
+  settled: SettledReport,
+): TurnVerification | undefined {
   const subject = toolArgumentSubject(tool);
   if (subject !== undefined && !isVerificationKind(subject)) return undefined;
+  const counts = recalledCounts(tool.presentation?.verificationOutcome);
+  // The call does not say that its script changed; the settled run's result of the check does.
+  const report = settled(tool);
   return {
     key: `tool-${tool.callId}`,
     verifierId: subject,
     ...callTarget(tool),
-    ...recalledCounts(tool.presentation?.verificationOutcome),
+    ...counts,
+    ...(report === undefined || counts.unchecked > 0 ? {} : scriptFact(report)),
   };
+}
+
+function scriptFact({ scriptChanged }: Verification): Pick<TurnVerification, "scriptChanged"> {
+  return scriptChanged === undefined ? {} : { scriptChanged };
 }
 
 type CheckReport = SummaryEvent & { readonly verificationSummary: Verification };
@@ -168,7 +217,7 @@ function reportingCalls(
   tools: readonly CodingSafeActivityTool[],
 ): ReadonlyMap<CheckReport, CodingSafeActivityTool> {
   const open = tools
-    .filter((tool) => settledCheckCall(tool) && uncheckedTool(tool) === undefined)
+    .filter(reportableCall)
     .toSorted((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
   const calls = new Map<CheckReport, CodingSafeActivityTool>();
   for (const report of reports.toSorted((a, b) => a.sequence - b.sequence)) {
@@ -210,6 +259,7 @@ function reportedCheck(
     failed,
     // A report that counted no step checked nothing: it is no pass.
     unchecked: report.passedCount + failed + unchecked === 0 ? 1 : unchecked,
+    ...scriptFact(report),
   };
 }
 
@@ -235,6 +285,7 @@ function supersedes(later: TurnVerification, earlier: TurnVerification): boolean
 function measuredChecks(
   events: readonly CodingWorkbenchRuntimeSseEvent[],
   tools: readonly CodingSafeActivityTool[],
+  settled: SettledReport,
 ): readonly TurnVerification[] {
   const summaries = events.filter(isVerificationSummary);
   const callOf = reportingCalls(summaries, tools);
@@ -245,7 +296,7 @@ function measuredChecks(
   const reported = new Set(callOf.values());
   const calls = tools.flatMap((tool) => {
     if (!settledCheckCall(tool) || reported.has(tool)) return [];
-    const check = uncheckedTool(tool) ?? recalledCheck(tool);
+    const check = uncheckedTool(tool) ?? recalledCheck(tool, settled);
     return check === undefined ? [] : [{ at: Date.parse(tool.occurredAt), check }];
   });
   const checks = [...reports, ...calls].toSorted((a, b) => a.at - b.at).map(({ check }) => check);
@@ -358,7 +409,8 @@ export function turnFacts(
     ({ runId, occurredAt }) => runId === snapshot.runId && Date.parse(occurredAt) >= last.startedAt,
   );
   const beginning = (last.opensRun ? runStartedAt(events, feed.runId) : null) ?? last.startedAt;
-  const checks = measuredChecks(measured, last.tools);
+  const settled = settledReports(snapshot.latestChecks, feed);
+  const checks = measuredChecks(measured, last.tools, settled);
   const failure = turnFailure(snapshot, feed.runId, measured, missedStepCount);
   return {
     durationMs: measuredDuration(beginning, end),

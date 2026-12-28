@@ -3,7 +3,6 @@ import {
   admitRepositoryUrl,
   isInterpolated,
   RefusalTally,
-  repositoryResolutionEnvironment,
   REPOSITORY_SECRET_MIN_CHARS,
   type RepositoryCredential,
   type RepositoryRefusalCounts,
@@ -313,7 +312,12 @@ function decoded(value: string): string | undefined {
   return text.includes("\uFFFD") && !value.includes("\uFFFD") ? undefined : text;
 }
 
-/** The uv credential environment of a named index: `UV_INDEX_<NAME>_USERNAME` / `_PASSWORD`. */
+/**
+ * The uv credential environment of a named index: `UV_INDEX_<NAME>_USERNAME` / `_PASSWORD`. Read
+ * from the unfiltered environment: a configuration file chooses only the middle of the name, so it
+ * can reach no provider's or Keiko's own key, and the provider filter for `${NAME}` references
+ * (`repositoryResolutionEnvironment`) would withhold the login of an index named `aws` or `gateway`.
+ */
 function uvNamedCredential(
   name: string | undefined,
   env: PackageSourceEnv,
@@ -422,9 +426,8 @@ export function resolvePythonIndexes(
     tally.add("document-refused", files.refused);
     return { pip: UNUSABLE_INDEXES, uv: UNUSABLE_INDEXES, refusals: tally.toCounts() };
   }
-  const allowedEnv = repositoryResolutionEnvironment(env);
-  const pip = admitTool(pipRawIndexes(files.pip, env), allowedEnv, tally, ownOrigin);
-  const uv = admitTool(uvRawIndexes(files.uv, env), allowedEnv, tally, ownOrigin);
+  const pip = admitTool(pipRawIndexes(files.pip, env), env, tally, ownOrigin);
+  const uv = admitTool(uvRawIndexes(files.uv, env), env, tally, ownOrigin);
   const configured = (tool: PythonToolIndexes): boolean =>
     tool.index !== undefined ||
     tool.extras.length > 0 ||

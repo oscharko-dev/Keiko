@@ -1099,6 +1099,37 @@ describe("runIndexingJob — incremental", () => {
     ).toBeDefined();
   });
 
+  it("keeps the previous file when a listed entry briefly disappears", async () => {
+    await drain(runIndexingJob(buildOptions(fixture)));
+    const { store, capsuleId, sourceId, fs } = fixture;
+    const id = documentIdFor({ capsuleId, sourceId, relativePath: "beta.txt" });
+    const original = readExistingDocumentRow(store._internal.db, capsuleId, id);
+    expect(original).toBeDefined();
+    const logs: KnowledgeLogEvent[] = [];
+    await drain(
+      runIndexingJob(
+        buildOptions(fixture, {
+          workspaceFs: {
+            ...fs,
+            readDir: (...args) => fs.readDir(...args).filter((entry) => entry.name !== "alpha.txt"),
+            realPath: (path): string => {
+              if (path === `${ROOT}/beta.txt`)
+                throw Object.assign(new Error("entry disappeared"), { code: "ENOENT" });
+              return fs.realPath(path);
+            },
+          },
+          logSink: { write: (event): void => void logs.push(event) },
+        }),
+      ),
+    );
+    expect(logs.find((line) => line.op === "indexing.source.completed")?.extra).toMatchObject({
+      vanishedEntryCount: 1,
+    });
+    expect(readExistingDocumentRow(store._internal.db, capsuleId, id)).toEqual(original);
+    const absent = documentIdFor({ capsuleId, sourceId, relativePath: "alpha.txt" });
+    expect(readExistingDocumentRow(store._internal.db, capsuleId, absent)).toBeUndefined();
+  });
+
   it("prunes a deleted document in one source while a document in another source fails and stays", async () => {
     // A failure in one source neither keeps the deleted documents of another one nor takes the
     // failing document itself out of the pod.
@@ -2773,7 +2804,13 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
 
     try {
       await drain(runIndexingJob(buildOptions(fixture)));
-      expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBeGreaterThan(1);
+      const completeCount = countVectorsForDocument(db, fixture.capsuleId, documentId);
+      expect(completeCount).toBeGreaterThan(1);
+      // A partial index still uses the in-place recovery path.
+      db.prepare(
+        "DELETE FROM vectors WHERE id = (SELECT id FROM vectors WHERE capsule_id = :c AND document_id = :d LIMIT 1)",
+      ).run({ c: fixture.capsuleId, d: documentId });
+      expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBe(completeCount - 1);
 
       let beforeRestore: unknown;
       db.prepare = (sql: string): ReturnType<typeof originalPrepare> => {

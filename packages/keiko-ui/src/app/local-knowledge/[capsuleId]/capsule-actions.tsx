@@ -16,6 +16,8 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
+  useId,
   useRef,
   useState,
   type Dispatch,
@@ -41,6 +43,7 @@ import {
   startIndexing,
 } from "@/lib/local-knowledge-api";
 import type { CapsuleActionResponse, CapsuleDetail } from "@/lib/local-knowledge-api";
+import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
 import {
   NATIVE_DIALOG_STYLE,
@@ -48,7 +51,6 @@ import {
 } from "@/app/components/desktop/native-element-styles";
 import { Icons } from "@/app/components/desktop/Icons";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
-import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import {
   ActionsMenu,
   type ActionsMenuItem,
@@ -60,7 +62,12 @@ import {
 } from "../local-knowledge-i18n";
 import { DeletePodDialog } from "../delete-pod-dialog";
 import { failureCause } from "../failure-cause";
-import { formatError, isRunPausedByPerson } from "../format-error";
+import {
+  actionFailure,
+  formatError,
+  runEndedWithoutFailure,
+  type ActionFailure,
+} from "../format-error";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
@@ -72,11 +79,13 @@ import { AddDocuments } from "./add-documents";
 import type { PodRowStateKind } from "../pod-row-state";
 import { podKeepsAnswering } from "../pod-run-model";
 import { PodErrorNotice } from "../pod-error-notice";
+import { pausePodSync, startPodSync, usePodSyncs, type PodSyncProblem } from "../pod-sync";
+import { PodSyncNotice, SearchModelHint } from "../pod-sync-notice";
 import { runErrorText } from "../run-reason-text";
 import { PodRunCard } from "./pod-run-card";
 
 // PascalCase names for the shared glyphs used as JSX components here.
-const { settings: SettingsIcon, trash: TrashIcon } = Icons;
+const { trash: TrashIcon } = Icons;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -321,7 +330,13 @@ function useFocusTrap(
   dialogRef: React.RefObject<HTMLElement | null>,
   active: boolean,
   onEscape: () => void,
+  nextStepRef?: RefObject<HTMLElement | null>,
 ): void {
+  // The confirmed run makes its own trigger inactive: the focus goes to that run's next step.
+  const giveBack = useEffectEvent((trigger: HTMLElement | null): void => {
+    const inactive = trigger?.matches(":disabled") === true;
+    (inactive ? nextStepRef?.current : trigger)?.focus();
+  });
   // Remember the element that opened the dialog and give focus back to it when
   // the dialog unmounts — WCAG 2.4.3; mirrors useComposeFocusTrap in
   // capsule-set-compose.tsx (uiux-fix F033, C036). Kept in a separate effect:
@@ -330,7 +345,7 @@ function useFocusTrap(
   useEffect(() => {
     if (!active) return undefined;
     const trigger = document.activeElement as HTMLElement | null;
-    return () => trigger?.focus?.();
+    return () => giveBack(trigger);
   }, [active]);
 
   useEffect(() => {
@@ -393,6 +408,8 @@ function useFocusTrap(
 interface ConfirmModalProps {
   // Delete has its own dialog (DeletePodDialog); this modal confirms the maintenance actions.
   readonly kind: Exclude<ActionKind, "delete">;
+  /** Takes the focus when the confirmed run made the button that asked inactive. */
+  readonly nextStepRef: RefObject<HTMLButtonElement | null>;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -421,14 +438,7 @@ function PauseButton({
   t,
 }: Pick<NextStepProps, "nextStepRef" | "pausing" | "onPause" | "t">): ReactNode {
   return (
-    <Button
-      ref={nextStepRef}
-      type="button"
-      variant="ghost"
-      aria-busy={pausing}
-      disabled={pausing}
-      onClick={onPause}
-    >
+    <Button ref={nextStepRef} type="button" variant="ghost" working={pausing} onClick={onPause}>
       {t(pausing ? "localKnowledge.pod.action.pausing" : "localKnowledge.pod.action.pause")}
     </Button>
   );
@@ -460,10 +470,22 @@ function ProcessNowButton({
   );
 }
 
-/** The run under the header: its bar and card while it runs, and a run that could not start. */
-function RunPart({ run, progress }: Pick<PartProps, "run" | "progress">): ReactNode {
+/** The run under the header, and what the last sync of a pod that only a sync fills left to say. */
+function RunPart(
+  part: Pick<PartProps, "props" | "run" | "progress" | "sync" | "nextStepRef">,
+): ReactNode {
+  return (
+    <>
+      <RunState run={part.run} progress={part.progress} />
+      <SyncProblem {...part} />
+    </>
+  );
+}
+
+/** The run's bar and card while it runs, and a run that could not start. */
+function RunState({ run, progress }: Pick<PartProps, "run" | "progress">): ReactNode {
   if (run.indexError !== null) {
-    return <PodErrorNotice failed="processing" message={run.indexError} />;
+    return <PodErrorNotice failed="processing" {...run.indexError} />;
   }
   if (!run.indexBusy || progress === null) return null;
   return (
@@ -474,30 +496,20 @@ function RunPart({ run, progress }: Pick<PartProps, "run" | "progress">): ReactN
   );
 }
 
-// ---------------------------------------------------------------------------
-// SearchModelHint — nothing starts without an active search (embedding) model
-// ---------------------------------------------------------------------------
-
-/** A calm hint with one next step, never a coloured block ("Red only for real errors"). */
-function SearchModelHint({
-  onOpenModelSettings,
-}: {
-  readonly onOpenModelSettings: (() => void) | undefined;
-}): ReactNode {
-  const t = useTranslate();
+function SyncProblem({
+  props,
+  sync,
+  nextStepRef,
+}: Pick<PartProps, "props" | "sync" | "nextStepRef">): ReactNode {
+  if (sync?.problem === undefined) return null;
+  if (sync.problem.kind === "no-model" && props.searchModelAvailable === false) return null;
   return (
-    <InlineMessage
-      title={t("localKnowledge.searchModel.title")}
-      body={t("localKnowledge.searchModel.description")}
-      icon={<SettingsIcon size={16} />}
-      data-docs-wide="true"
-      actions={
-        onOpenModelSettings === undefined ? undefined : (
-          <Button variant="ghost" onClick={onOpenModelSettings}>
-            {t("localKnowledge.searchModel.action")}
-          </Button>
-        )
-      }
+    <PodSyncNotice
+      capsuleId={props.capsuleId}
+      name={props.capsuleDisplayName}
+      problem={sync.problem}
+      onOpenModelSettings={props.onOpenModelSettings}
+      onClosed={() => nextStepRef.current?.focus()}
     />
   );
 }
@@ -582,6 +594,16 @@ function MaintenanceActionsGroup(props: MaintenanceActionsGroupProps): ReactNode
 // HeaderActions — Use in chat, Delete, ⋯ (knowledge-pods.html#pod)
 // ---------------------------------------------------------------------------
 
+/** The sync of a pod that only Jira or Confluence fills. */
+interface PodSyncStep {
+  readonly running: boolean;
+  readonly canPause: boolean;
+  readonly pausing: boolean;
+  readonly problem: PodSyncProblem | undefined;
+  readonly start: () => void;
+  readonly pause: () => void;
+}
+
 interface HeaderActionsProps {
   readonly capsuleId: KnowledgeCapsuleId;
   readonly capsuleDisplayName: string;
@@ -590,6 +612,8 @@ interface HeaderActionsProps {
   /** Ready: processed with the active search model, so it answers questions. */
   readonly canAnswer: boolean;
   readonly next: NextStepProps;
+  /** Present for a pod that has no folder to process: the sync takes the place of every run. */
+  readonly sync: PodSyncStep | undefined;
   readonly actionDisabled: boolean;
   readonly deleteDisabled: boolean;
   readonly onAction: (kind: ActionKind) => void;
@@ -608,10 +632,14 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
   if (props.hasDocuments) {
     items.push({
       key: "refresh",
-      label: t("localKnowledge.pod.menu.processChanges"),
-      ariaLabel: t("localKnowledge.detail.actions.refresh.aria", {
-        name: props.capsuleDisplayName,
-      }),
+      ...(props.sync === undefined
+        ? {
+            label: t("localKnowledge.pod.menu.processChanges"),
+            ariaLabel: t("localKnowledge.detail.actions.refresh.aria", {
+              name: props.capsuleDisplayName,
+            }),
+          }
+        : { label: t("localKnowledge.pod.action.sync") }),
       ...(props.actionDisabled ? { disabled: true } : {}),
       onSelect: () => props.onAction("refresh"),
     });
@@ -621,67 +649,117 @@ function headerMenuItems(props: HeaderActionsProps): readonly ActionsMenuItem[] 
 
 /**
  * Use in chat is the primary step only while the pod answers questions. Before that (processing,
- * paused, failed, a changed search model) it stays in place, quiet and inactive, and its tooltip
- * says why, so the person never opens a chat that cannot use the pod.
+ * paused, failed, a changed search model) it stays in place, quiet and inactive, and a line under
+ * the buttons says why. The line is also the button's description, never a tooltip alone: touch and
+ * screen readers get the reason too.
  */
 function UseInChatButton(
   props: Pick<
     HeaderActionsProps,
     "t" | "capsuleDisplayName" | "capsuleId" | "lifecycleState" | "canAnswer"
-  > & { readonly quiet?: boolean },
+  > & {
+    readonly quiet?: boolean;
+    readonly buttonRef?: RefObject<HTMLButtonElement | null> | undefined;
+  },
 ): ReactNode {
   const { t, capsuleDisplayName: name } = props;
-  const notReadyKey =
+  const reasonId = useId();
+  const reasonKey =
     props.lifecycleState === "indexing"
       ? "localKnowledge.pod.useInChat.processing"
       : "localKnowledge.pod.useInChat.notReady";
-  const reason = props.canAnswer ? undefined : t(notReadyKey);
+  return (
+    <>
+      <Button
+        ref={props.buttonRef}
+        type="button"
+        variant={props.canAnswer && props.quiet !== true ? "primary" : "ghost"}
+        aria-label={t("localKnowledge.pod.action.named", {
+          action: t("localKnowledge.pod.action.useInChat"),
+          name,
+        })}
+        aria-disabled={props.canAnswer ? undefined : true}
+        aria-describedby={props.canAnswer ? undefined : reasonId}
+        onClick={() => {
+          if (!props.canAnswer) return;
+          openInChat({
+            kind: "capsule",
+            id: props.capsuleId,
+            label: name,
+            lifecycleState: props.lifecycleState,
+          });
+        }}
+      >
+        {t("localKnowledge.pod.action.useInChat")}
+      </Button>
+      {props.canAnswer ? null : (
+        <p id={reasonId} className={podRowStyles.cmpInactiveReason}>
+          {t(reasonKey)}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The step of a pod that only a sync fills; a pod that still answers offers the chat beside it. */
+function SyncStep({
+  sync,
+  ...props
+}: HeaderActionsProps & { readonly sync: PodSyncStep }): ReactNode {
+  const { t } = props;
+  const syncLabel = sync.running
+    ? "localKnowledge.pod.action.syncing"
+    : "localKnowledge.pod.action.sync";
+  const pauseLabel = sync.pausing
+    ? "localKnowledge.pod.action.pausing"
+    : "localKnowledge.pod.action.pause";
+  const label = t(sync.canPause ? pauseLabel : syncLabel);
   return (
     <Button
+      ref={props.next.nextStepRef}
       type="button"
-      variant={props.canAnswer && props.quiet !== true ? "primary" : "ghost"}
+      variant="primary"
       aria-label={t("localKnowledge.pod.action.named", {
-        action: t("localKnowledge.pod.action.useInChat"),
-        name,
+        action: label,
+        name: props.capsuleDisplayName,
       })}
-      aria-disabled={props.canAnswer ? undefined : true}
-      title={reason}
-      onClick={() => {
-        if (!props.canAnswer) return;
-        openInChat({
-          kind: "capsule",
-          id: props.capsuleId,
-          label: name,
-          lifecycleState: props.lifecycleState,
-        });
-      }}
+      working={sync.pausing || (sync.running && !sync.canPause)}
+      onClick={sync.canPause ? sync.pause : sync.start}
     >
-      {t("localKnowledge.pod.action.useInChat")}
+      {label}
     </Button>
   );
 }
 
-/**
- * One next step at a time: Pause while it runs, Process now or Continue while due, else chat. A pod
- * that is processed again and keeps answering offers the chat beside Pause.
- */
-function HeaderNextStep(props: HeaderActionsProps): ReactNode {
-  if (props.next.indexBusy) {
-    return (
-      <>
-        <PauseButton {...props.next} />
-        {props.canAnswer ? <UseInChatButton {...props} quiet /> : null}
-      </>
-    );
+function ProcessingStep(props: HeaderActionsProps): ReactNode {
+  const { next, sync } = props;
+  if (sync !== undefined) {
+    return sync.running || next.showProcessNow ? <SyncStep {...props} sync={sync} /> : null;
   }
-  if (props.next.showProcessNow) return <ProcessNowButton {...props.next} />;
-  return props.hasDocuments ? <UseInChatButton {...props} /> : null;
+  if (next.indexBusy) return <PauseButton {...next} />;
+  return next.showProcessNow ? <ProcessNowButton {...next} /> : null;
+}
+
+function HeaderNextStep(props: HeaderActionsProps): ReactNode {
+  const { next, sync } = props;
+  const processing = next.indexBusy || next.showProcessNow || sync?.running === true;
+  const buttonRef = !processing && sync !== undefined ? next.nextStepRef : undefined;
+  return (
+    <>
+      <ProcessingStep {...props} />
+      {props.hasDocuments || next.indexBusy ? (
+        <UseInChatButton {...props} quiet={processing} buttonRef={buttonRef} />
+      ) : null}
+    </>
+  );
 }
 
 function HeaderActions(props: HeaderActionsProps): ReactNode {
   const { t, capsuleDisplayName: name } = props;
+  // Process now, Pause and Use in chat take each other's place: the focus stays on that place.
+  const focus = useFocusFallback<HTMLDivElement>();
   return (
-    <div className={`${podRowStyles.cmpPodActions} ${podRowStyles.cmpHeaderActions}`}>
+    <div {...focus} className={`${podRowStyles.cmpPodActions} ${podRowStyles.cmpHeaderActions}`}>
       <HeaderNextStep {...props} />
       <Button
         type="button"
@@ -704,11 +782,11 @@ function HeaderActions(props: HeaderActionsProps): ReactNode {
   );
 }
 
-function ConfirmModal({ kind, onConfirm, onCancel }: ConfirmModalProps): ReactNode {
+function ConfirmModal({ kind, nextStepRef, onConfirm, onCancel }: ConfirmModalProps): ReactNode {
   const t = useTranslate();
   const dialogRef = useRef<HTMLDialogElement>(null);
   useModalInteractionLock();
-  useFocusTrap(dialogRef, true, onCancel);
+  useFocusTrap(dialogRef, true, onCancel, nextStepRef);
 
   const titleId = "lkd-confirm-title";
   const descId = "lkd-confirm-desc";
@@ -831,6 +909,8 @@ export interface CapsuleActionsProps {
   /** The source list rendered by the page after its latest successful read. */
   readonly sourceSnapshot?: CapsuleDetail["sources"];
   readonly lifecycleState: CapsuleLifecycleState;
+  /** The connection of a pod that only a sync fills: every run of the page is then that sync. */
+  readonly connectorAuthRef?: string | undefined;
   /**
    * The pod's one state as the list row reads it. Decides whether the pod can answer (Use in chat
    * is primary only then) and whether the next step is Continue. Absent: derived from the
@@ -910,7 +990,7 @@ interface SharedProgress {
 interface ProcessingRun {
   readonly indexBusy: boolean;
   readonly pausing: boolean;
-  readonly indexError: string | null;
+  readonly indexError: ActionFailure | null;
   /** Pause was not accepted: the run goes on and stays on screen. */
   readonly pauseError: string | null;
   readonly start: () => Promise<void>;
@@ -960,6 +1040,8 @@ interface RunSettlement {
   readonly setPausing: (pausing: boolean) => void;
   readonly setRunFailure: (message: string | null) => void;
   readonly setPauseError: (message: string | null) => void;
+  /** Every run starts without the messages of the run before it, however the page learned of it. */
+  readonly clearRunMessages: () => void;
 }
 
 // Settle the detached run: the persisted job row is the source of truth, so the polling — not the
@@ -986,8 +1068,8 @@ function useRunSettlement(props: CapsuleActionsProps, state: RunSettlement): voi
 
   useEffect(() => {
     if (props.lifecycleState !== "indexing" || props.interrupted === true || indexBusy) return;
-    // A pause answer that came back after its run had ended does not belong to this one.
-    state.setPauseError(null);
+    // How the run before ended, or a pause answer that came late, does not belong to this one.
+    state.clearRunMessages();
     state.setProgress((current) => current ?? initialProgressState(Date.now(), true));
     state.setIndexBusy(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- attach exactly when the capsule reports an in-flight run; indexBusy is read for idempotence, not as a trigger.
@@ -998,12 +1080,12 @@ function useProcessingRun(props: CapsuleActionsProps, shared: SharedProgress): P
   const t = useTranslate();
   const { capsuleId } = props;
   const { progress, setProgress } = shared;
+  const runGeneration = useRef(0);
   const [indexBusy, setIndexBusy] = useState(false);
   const [pausing, setPausing] = useState(false);
-  const [indexError, setIndexError] = useState<string | null>(null);
+  const [indexError, setIndexError] = useState<ActionFailure | null>(null);
   const [pauseError, setPauseError] = useState<string | null>(null);
   const [runFailure, setRunFailure] = useState<string | null>(null);
-  const pauseRequestedRef = useRef(false);
   const progressActive = isProgressActive(progress, indexBusy);
   useProgressPolling(props, progressActive, setProgress);
   useRunSettlement(props, {
@@ -1014,21 +1096,31 @@ function useProcessingRun(props: CapsuleActionsProps, shared: SharedProgress): P
     setPausing,
     setRunFailure,
     setPauseError,
+    clearRunMessages,
   });
+
+  function clearRunMessages(): void {
+    runGeneration.current += 1;
+    setPausing(false);
+    setIndexError(null);
+    setRunFailure(null);
+    setPauseError(null);
+  }
 
   async function start(): Promise<void> {
     if (indexBusy) return;
     setProgress(initialProgressState(Date.now(), false, props.latestJobId ?? null));
     setIndexBusy(true);
-    setIndexError(null);
-    setRunFailure(null);
-    setPauseError(null);
+    clearRunMessages();
+    const generation = runGeneration.current;
     try {
       // 202: the job is admitted and runs server-side; the polling settles the busy state.
       const response = await (props.startIndexingImpl ?? startIndexing)(capsuleId);
+      if (runGeneration.current !== generation) return;
       setProgress((current) => progressWithWatchedJob(current, response.jobId ?? null));
     } catch (error) {
-      setIndexError(formatError(error, t));
+      if (runGeneration.current !== generation) return;
+      setIndexError(actionFailure(error, t));
       setProgress(null);
       setIndexBusy(false);
     }
@@ -1036,43 +1128,43 @@ function useProcessingRun(props: CapsuleActionsProps, shared: SharedProgress): P
 
   async function pause(): Promise<void> {
     if (pausing) return;
-    pauseRequestedRef.current = true;
+    const generation = runGeneration.current;
     setPausing(true);
     setPauseError(null);
     try {
       // The polling settles the run once its row says it was cancelled.
       await (props.cancelIndexingImpl ?? cancelIndexing)(capsuleId);
     } catch (error) {
-      // The run was not paused: how it ends is reported like any other run.
-      pauseRequestedRef.current = false;
+      if (runGeneration.current !== generation) return;
       setPauseError(formatError(error, t));
       setPausing(false);
     }
   }
 
   // The maintenance routes answer only when their run has ended, so the request is followed in the
-  // background while the polling shows the run. A run the person paused ends as "cancelled": that
-  // answer is the pause, not an error.
+  // background while the polling shows the run. Only the server's answer says that a run ended without
+  // a failure; a pressed Pause may still be unanswered or refused, so it never hides how it failed.
   async function follow(runner: () => Promise<unknown>): Promise<void> {
     if (indexBusy) return;
-    pauseRequestedRef.current = false;
     setProgress(initialProgressState(Date.now(), false, props.latestJobId ?? null));
     setIndexBusy(true);
-    setIndexError(null);
-    setRunFailure(null);
-    setPauseError(null);
+    clearRunMessages();
+    const generation = runGeneration.current;
     try {
       await runner();
     } catch (error) {
-      if (!pauseRequestedRef.current && !isRunPausedByPerson(error)) {
-        reportClientDiagnostic("Knowledge Pod maintenance run failed.", {
-          correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
-          errorKind: bffRequestErrorKind(error),
-          errorEvidence: clientErrorEvidence(error),
-        });
-        setIndexError(formatError(error, t));
+      if (!runEndedWithoutFailure(error)) {
+        const refusal = actionFailure(error, t);
+        if (refusal.syncRequired !== true)
+          reportClientDiagnostic("Knowledge Pod maintenance run failed.", {
+            correlationId: correlationIdOf(error) ?? newClientCorrelationId(),
+            errorKind: bffRequestErrorKind(error),
+            errorEvidence: clientErrorEvidence(error),
+          });
+        if (runGeneration.current === generation) setIndexError(refusal);
       }
     }
+    if (runGeneration.current !== generation) return;
     setProgress(null);
     setIndexBusy(false);
     setPausing(false);
@@ -1080,7 +1172,10 @@ function useProcessingRun(props: CapsuleActionsProps, shared: SharedProgress): P
   }
 
   // A pod in error says why its run failed in the page's own notice; a second alert says nothing new.
-  const shownFailure = props.lifecycleState === "error" ? null : runFailure;
+  const shownFailure =
+    props.lifecycleState === "error" || runFailure === null
+      ? null
+      : { message: runFailure, waits: false };
   return {
     indexBusy,
     pausing,
@@ -1156,7 +1251,8 @@ function useAddedDocuments(
     focusOnceRef.current = false;
   }
 
-  const showSearchModelHint = !searchModelAvailable && (searchModelHint || props.sourceCount > 0);
+  const canReadSource = props.sourceCount > 0 || props.connectorAuthRef !== undefined;
+  const showSearchModelHint = !searchModelAvailable && (searchModelHint || canReadSource);
   return { addedSource, handleAdded, handleAddStart, showSearchModelHint };
 }
 
@@ -1258,11 +1354,40 @@ function useConfirmedActions(
   return { confirm, busy, actionError, pendingDeleteResponse, ...handlers };
 }
 
+/** The page's side of the sync; undefined for a pod with documents of its own to process. */
+function usePodSyncStep(props: CapsuleActionsProps): PodSyncStep | undefined {
+  const { capsuleId, connectorAuthRef } = props;
+  const syncs = usePodSyncs(props.onActionComplete);
+  if (connectorAuthRef === undefined) return undefined;
+  return {
+    running: syncs.running.has(capsuleId),
+    canPause: syncs.running.get(capsuleId) !== undefined,
+    pausing: syncs.pausing.has(capsuleId),
+    problem: syncs.problems.get(capsuleId),
+    start: () => void startPodSync(capsuleId, connectorAuthRef),
+    pause: () => void pausePodSync(capsuleId),
+  };
+}
+
+/** Process changes, Try again and the maintenance runs all read the pod's folder; Delete does not. */
+function withSyncForRuns(
+  actions: ConfirmedActions,
+  sync: PodSyncStep | undefined,
+): ConfirmedActions {
+  if (sync === undefined) return actions;
+  return {
+    ...actions,
+    open: (kind) => (kind === "delete" ? actions.open(kind) : sync.start()),
+  };
+}
+
 interface PartProps {
   readonly props: CapsuleActionsProps;
   readonly actions: ConfirmedActions;
   readonly run: ProcessingRun;
   readonly progress: ProgressState | null;
+  /** Present for a pod that only a sync fills. */
+  readonly sync: PodSyncStep | undefined;
   readonly actionDisabled: boolean;
   /** The header's next step, which takes focus once after documents were added. */
   readonly nextStepRef: RefObject<HTMLButtonElement | null>;
@@ -1276,13 +1401,13 @@ function DocumentsPart({
 }: Pick<PartProps, "props" | "run" | "actionDisabled" | "nextStepRef">): ReactNode {
   const t = useTranslate();
   const added = useAddedDocuments(props, run.start, nextStepRef);
-  const hasDocuments = props.sourceCount > 0;
+  const needsInitialDocuments = props.sourceCount === 0 && props.connectorAuthRef === undefined;
   return (
     <>
       <AddDocuments
         key={props.capsuleId}
         capsuleId={props.capsuleId}
-        empty={!hasDocuments}
+        empty={needsInitialDocuments}
         disabled={actionDisabled}
         onAdded={added.handleAdded}
         onAddStart={added.handleAddStart}
@@ -1329,7 +1454,11 @@ function MaintenancePart({
   );
 }
 
-function DialogsPart({ props, actions }: Pick<PartProps, "props" | "actions">): ReactNode {
+function DialogsPart({
+  props,
+  actions,
+  nextStepRef,
+}: Pick<PartProps, "props" | "actions" | "nextStepRef">): ReactNode {
   const { confirm, busy, pendingDeleteResponse } = actions;
   return (
     <>
@@ -1346,6 +1475,7 @@ function DialogsPart({ props, actions }: Pick<PartProps, "props" | "actions">): 
       {confirm !== null && confirm.kind !== "delete" ? (
         <ConfirmModal
           kind={confirm.kind}
+          nextStepRef={nextStepRef}
           onConfirm={actions.confirmCurrent}
           onCancel={actions.cancel}
         />
@@ -1363,13 +1493,16 @@ function DialogsPart({ props, actions }: Pick<PartProps, "props" | "actions">): 
 // Process now (Continue when paused) is offered while the pod is not ready to answer: never
 // processed, paused, stale, failed, or processed with a search model that is no longer active.
 function processNowDue(props: CapsuleActionsProps, indexBusy: boolean): boolean {
-  if (props.sourceCount === 0 || indexBusy || !(props.searchModelAvailable ?? true)) return false;
+  const canReadSource = props.sourceCount > 0 || props.connectorAuthRef !== undefined;
+  if (!canReadSource || indexBusy || props.searchModelAvailable === false) return false;
   // Interrupted by Keiko's end: the page's hint continues the kept run; a new run would start over.
-  if (props.interrupted === true) return false;
+  // A sync cannot be continued: it is started again.
+  if (props.interrupted === true && props.connectorAuthRef === undefined) return false;
   return (
     props.podStateKind === "paused" ||
+    props.podStateKind === "interrupted" ||
     props.lifecycleState !== "ready" ||
-    !(props.vectorCompatible ?? true)
+    props.vectorCompatible === false
   );
 }
 
@@ -1380,59 +1513,78 @@ function answersMeanwhile(props: CapsuleActionsProps, live: CapsuleDetail | null
 }
 
 // A pod answers when it is ready, partly read with the rest searchable, or processed again while the
-// server says that its index still answers. A paused pod, a pod on its first processing or one that
-// needs processing again answers nothing, whatever its lifecycle says.
+// server says that its index still answers. A paused run can leave a complete index in place.
 function podCanAnswer(props: CapsuleActionsProps, live: CapsuleDetail | null): boolean {
-  if (props.podStateKind === "processing" || live !== null) return answersMeanwhile(props, live);
+  // A run that was cut off leaves the index the server says it may answer from.
+  const { podStateKind } = props;
+  if (
+    podStateKind === "processing" ||
+    podStateKind === "interrupted" ||
+    podStateKind === "paused" ||
+    live !== null
+  )
+    return answersMeanwhile(props, live);
   if (props.podStateKind !== undefined) {
     return props.podStateKind === "ready" || props.podStateKind === "partly-read";
   }
   return props.lifecycleState === "ready" && (props.vectorCompatible ?? true);
 }
 
-export function CapsuleActions(props: CapsuleActionsProps): ReactNode {
-  const { capsuleId, capsuleDisplayName, sourceCount, lifecycleState } = props;
+function HeaderPart({
+  part: { props, actions, run, sync, actionDisabled, nextStepRef },
+  liveDetail,
+}: {
+  readonly part: PartProps;
+  readonly liveDetail: CapsuleDetail | null;
+}): ReactNode {
   const t = useTranslate();
-  const [progress, setProgress] = useState<ProgressState | null>(null);
-  const shared = { progress, setProgress };
-  const followRun = useRef<ProcessingRun["follow"] | null>(null);
-  const actions = useConfirmedActions(props, followRun);
-  const run = useProcessingRun(props, shared);
-  useEffect(() => {
-    followRun.current = run.follow;
-  });
-  const actionDisabled = actions.busy || run.indexBusy || lifecycleState === "indexing";
-  const nextStepRef = useRef<HTMLButtonElement>(null);
-  const part: PartProps = { props, actions, run, progress, actionDisabled, nextStepRef };
   const next: NextStepProps = {
     nextStepRef,
     indexBusy: run.indexBusy,
     pausing: run.pausing,
     showProcessNow: processNowDue(props, run.indexBusy),
-    continueLabel: props.podStateKind === "paused",
+    continueLabel: props.podStateKind === "paused" || props.podStateKind === "interrupted",
     onIndex: () => void run.start(),
     onPause: () => void run.pause(),
     t,
   };
+  return (
+    <HeaderActions
+      capsuleId={props.capsuleId}
+      capsuleDisplayName={props.capsuleDisplayName}
+      lifecycleState={props.lifecycleState}
+      hasDocuments={props.sourceCount > 0}
+      canAnswer={podCanAnswer(props, liveDetail)}
+      next={next}
+      sync={sync}
+      actionDisabled={actionDisabled}
+      deleteDisabled={actions.busy || props.lifecycleState === "deleting"}
+      onAction={actions.open}
+      t={t}
+    />
+  );
+}
+
+export function CapsuleActions(props: CapsuleActionsProps): ReactNode {
+  const [progress, setProgress] = useState<ProgressState | null>(null);
+  const shared = { progress, setProgress };
+  const followRun = useRef<ProcessingRun["follow"] | null>(null);
+  const sync = usePodSyncStep(props);
+  const actions = withSyncForRuns(useConfirmedActions(props, followRun), sync);
+  const run = useProcessingRun(props, shared);
+  useEffect(() => {
+    followRun.current = run.follow;
+  });
+  const actionDisabled =
+    actions.busy || run.indexBusy || props.lifecycleState === "indexing" || sync?.running === true;
+  const nextStepRef = useRef<HTMLButtonElement>(null);
+  const part: PartProps = { props, actions, run, progress, sync, actionDisabled, nextStepRef };
   const liveDetail = run.indexBusy ? (progress?.detail ?? null) : null;
   const parts: CapsuleActionsParts = {
     actionDisabled,
     requestAction: actions.open,
     liveDetail,
-    headerActions: (
-      <HeaderActions
-        capsuleId={capsuleId}
-        capsuleDisplayName={capsuleDisplayName}
-        lifecycleState={lifecycleState}
-        hasDocuments={sourceCount > 0}
-        canAnswer={podCanAnswer(props, liveDetail)}
-        next={next}
-        actionDisabled={actionDisabled}
-        deleteDisabled={actions.busy || lifecycleState === "deleting"}
-        onAction={actions.open}
-        t={t}
-      />
-    ),
+    headerActions: <HeaderPart part={part} liveDetail={liveDetail} />,
     run: <RunPart {...part} />,
     documents: <DocumentsPart {...part} />,
     maintenance: <MaintenancePart {...part} />,

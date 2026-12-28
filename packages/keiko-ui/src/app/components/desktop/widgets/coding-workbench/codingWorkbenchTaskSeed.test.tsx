@@ -7,6 +7,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ChatDraft, ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
 import type { AppWindow } from "../../windows/types";
+import { seededDraft } from "../../hooks/chat-draft-state";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { allocatedCodingWindow, codingTaskHandoffCfg } from "../../hooks/codingWorkbenchSlots";
 import {
@@ -14,7 +15,6 @@ import {
   sanitizePersistedWorkspace,
 } from "../../hooks/workspace-persistence";
 import {
-  seededDraft,
   taskSeedGate,
   useCodingWorkbenchTaskSeed,
   useWindowTaskSeed,

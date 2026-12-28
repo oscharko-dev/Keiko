@@ -9,9 +9,10 @@ import type {
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
-import type {
-  OpenAIEmbeddingAdapter,
-  OpenAIEmbeddingBatchOutcome,
+import {
+  l2NormalizeVector,
+  type OpenAIEmbeddingAdapter,
+  type OpenAIEmbeddingBatchOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -109,7 +110,10 @@ async function drain(
   return events;
 }
 
-async function indexedPod(files: Parameters<typeof memoryFs>[1] = FILES): Promise<KnowledgeStore> {
+async function indexedPod(
+  files: Parameters<typeof memoryFs>[1] = FILES,
+  overrides: Partial<IndexingOptions> = {},
+): Promise<KnowledgeStore> {
   const { store, cleanup } = freshStore();
   cleanups.push(cleanup);
   createCapsule(
@@ -122,7 +126,7 @@ async function indexedPod(files: Parameters<typeof memoryFs>[1] = FILES): Promis
     tags: [],
     scope: folderScope(ROOT),
   });
-  await drain(store, { workspaceFs: memoryFs(ROOT, files) });
+  await drain(store, { workspaceFs: memoryFs(ROOT, files), ...overrides });
   return store;
 }
 
@@ -268,18 +272,17 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
     });
   });
 
-  it("processes every document again after the move when a rebuild asks for it", async () => {
+  it("reads every document again after the move when a rebuild asks for it", async () => {
     const store = await indexedPod();
-    const seen: string[] = [];
     const events = await drain(store, {
       force: true,
       replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: false },
-      embeddingAdapter: adapterFor(NEXT, seen),
+      embeddingAdapter: adapterFor(NEXT),
     });
 
-    expect(events.at(-1)).toMatchObject({ result: { processedDocuments: 2 } });
+    expect(events.filter((event) => event.kind === "document-extracted")).toHaveLength(2);
+    expect(events.at(-1)).toMatchObject({ result: { processedDocuments: 2, vectorsPersisted: 2 } });
     expect(podIndex(store)).toEqual(MOVED);
-    expect(seen).toHaveLength(4);
   });
 
   it("keeps the old model and index when the new model stops answering", async () => {
@@ -341,6 +344,31 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
       expect(podIndex(store)).toEqual(MOVED);
       const texts = store._internal.db.prepare("SELECT COUNT(*) AS n FROM document_texts").get();
       expect(texts).toEqual({ n: 2 });
+    },
+  );
+
+  // Without its stored text a file has to go through its parser again: the bytes on disk are not the
+  // text of a PDF, a workbook or a page of markup.
+  it.each(["extracted", "extracted-image"])(
+    "never embeds the bytes of an unchanged file for its text (status %s)",
+    async (status) => {
+      const files = [
+        { relativePath: "a.html", content: "<html><body><p>Alpha.</p></body></html>" },
+      ];
+      const store = await indexedPod(files);
+      // A picture is read by recognition and keeps a status of its own.
+      store._internal.db.prepare("UPDATE documents SET status = :s").run({ s: status });
+      forgetStoredText(store);
+      const seen: string[] = [];
+      await drain(store, {
+        workspaceFs: memoryFs(ROOT, files),
+        force: true,
+        replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: true },
+        embeddingAdapter: adapterFor(NEXT, seen),
+      });
+
+      expect(seen).not.toEqual([]);
+      expect(seen.join("\n")).not.toContain("<p>");
     },
   );
 
@@ -665,6 +693,210 @@ describe("runIndexingJob — moving a pod onto another search model", () => {
     });
     expect(podIndex(store)).toEqual(UNTOUCHED);
   });
+});
+
+// The move embeds every stored text. The run then reads the documents, and used to send the same texts
+// to the new model a second time (FU-1223-04.7).
+describe("runIndexingJob — what a move has embedded is not embedded again", () => {
+  const REBUILD = {
+    force: true,
+    replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly: false },
+  } as const;
+  /** Cuts a document into passages of a few words, so it has more than one. */
+  const SHORT_PASSAGES = { maxTokens: 6, minTokens: 1, overlapTokens: 0 } as const;
+
+  /** Every passage carries the new model's vector of exactly the text it is stored with. */
+  function expectOwnVectors(store: KnowledgeStore, count: number): void {
+    const { db, contentCipher } = store._internal;
+    const rows = db
+      .prepare(
+        "SELECT c.augmented_text AS text, v.embedding FROM vectors AS v JOIN chunks AS c ON c.id = v.chunk_id",
+      )
+      .all() as unknown as readonly { readonly text: string; readonly embedding: Uint8Array }[];
+    expect(rows).toHaveLength(count);
+    for (const { text, embedding } of rows) {
+      const size = NEXT.vectorDimensions;
+      const bytes = contentCipher.openVector(embedding, size * Float32Array.BYTES_PER_ELEMENT);
+      const own = deterministicVector(contentCipher.openText(text), size);
+      expect(new Float32Array(new Uint8Array(bytes).buffer)).toEqual(l2NormalizeVector(own));
+    }
+  }
+
+  /** The same model behind a gateway that takes one text per request. */
+  function scalar(adapter: OpenAIEmbeddingAdapter, seen: string[] = []): OpenAIEmbeddingAdapter {
+    return {
+      endpoint: adapter.endpoint,
+      apiKey: adapter.apiKey,
+      request: (request): ReturnType<OpenAIEmbeddingAdapter["request"]> => {
+        if (/Alpha|Beta/u.test(request.input)) seen.push(request.input);
+        return adapter.request(request);
+      },
+    };
+  }
+
+  it.each(["array", "scalar"])("embeds every text once in a rebuild (%s)", async (transport) => {
+    const store = await indexedPod();
+    const seen: string[] = [];
+    const log: KnowledgeLogEvent[] = [];
+    const events = await drain(store, {
+      ...REBUILD,
+      embeddingAdapter:
+        transport === "array" ? adapterFor(NEXT, seen) : scalar(adapterFor(NEXT), seen),
+      logSink: { write: (event): void => void log.push(event) },
+    });
+
+    expect([...seen].sort()).toEqual(FILES.map((file) => file.content));
+    expect(events.at(-1)).toMatchObject({
+      kind: "job-completed",
+      result: { processedDocuments: 2, vectorsPersisted: 2 },
+    });
+    expect(podIndex(store)).toEqual(MOVED);
+    expectOwnVectors(store, 2);
+    // A run that is cut off now can be continued: its row names a passage of the documents it did.
+    const job = store._internal.db
+      .prepare("SELECT resume_token AS token FROM indexing_jobs ORDER BY rowid DESC LIMIT 1")
+      .get();
+    expect(job?.token).toMatch(/#ch_/u);
+    const started = log.find((event) => event.op === "indexing.job.started");
+    const embedded = log.filter((event) => event.op === "indexing.document.embedded");
+    expect(embedded).toHaveLength(2);
+    for (const line of embedded) {
+      expect(line.correlationId).toBe(started?.correlationId);
+      expect(line.extra).toMatchObject({ vectorCount: 1, reusedVectorCount: 1 });
+    }
+  });
+
+  it.each([true, false])(
+    "embeds only the changed passages of a changed file (reembedOnly %s)",
+    async (reembedOnly) => {
+      const file = (clause: string): Parameters<typeof memoryFs>[1] => [
+        { relativePath: "a.txt", content: `Alpha refund policy stays. Alpha ${clause} applies.` },
+      ];
+      const store = await indexedPod(file("old"), { chunkingOptions: SHORT_PASSAGES });
+      const passages = podIndex(store).vectors;
+      const seen: string[] = [];
+      const log: KnowledgeLogEvent[] = [];
+      await drain(store, {
+        force: true,
+        replacementIdentity: { identity: NEXT, modelEpoch: 0, reembedOnly },
+        workspaceFs: memoryFs(ROOT, file("new")),
+        chunkingOptions: SHORT_PASSAGES,
+        embeddingAdapter: adapterFor(NEXT, seen),
+        logSink: { write: (event): void => void log.push(event) },
+      });
+
+      expect(seen.filter((text) => text.includes("refund"))).toHaveLength(1);
+      expect(seen.filter((text) => text.includes("new"))).toHaveLength(1);
+      expect(podIndex(store)).toEqual({ ...MOVED, vectors: passages });
+      expectOwnVectors(store, passages);
+      expect(log.find((event) => event.op === "indexing.document.embedded")?.extra).toMatchObject({
+        vectorCount: passages,
+        reusedVectorCount: passages - 1,
+      });
+    },
+  );
+
+  it("embeds a passage again when the text it is searched by changed", async () => {
+    const store = await indexedPod();
+    const seen: string[] = [];
+    await drain(store, {
+      ...REBUILD,
+      embeddingAdapter: adapterFor(NEXT, seen),
+      contextualRetrieval: {
+        enabled: true,
+        modelId: "context",
+        chatGateway: { chat: () => Promise.resolve({ content: "From the contract." } as never) },
+      },
+    });
+
+    expect(seen.filter((text) => text.startsWith("From the contract."))).toHaveLength(2);
+    expect(podIndex(store)).toEqual(MOVED);
+    expectOwnVectors(store, 2);
+  });
+
+  it("embeds again when the model answers from another space than during the move", async () => {
+    const store = await indexedPod();
+    const seen: string[] = [];
+    await drain(store, {
+      force: true,
+      replacementIdentity: {
+        identity: { ...NEXT, embeddingSpaceFingerprint: "keiko-embedding-space-fingerprint-v1:0" },
+        modelEpoch: 0,
+        reembedOnly: false,
+      },
+      embeddingAdapter: adapterFor(NEXT, seen),
+    });
+
+    expect(seen).toHaveLength(4);
+    const pin = getCapsule(store, POD)?.embeddingModelIdentity.embeddingSpaceFingerprint;
+    expect(pin).not.toBe("keiko-embedding-space-fingerprint-v1:0");
+    const spaces = store._internal.db
+      .prepare("SELECT DISTINCT embedding_space_fingerprint AS space FROM vectors")
+      .all();
+    expect(spaces).toEqual([{ space: pin }]);
+  });
+
+  it("embeds everything anew in a rebuild that moves the pod nowhere", async () => {
+    const store = await indexedPod();
+    const seen: string[] = [];
+    await drain(store, {
+      force: true,
+      replacementIdentity: { identity: DEFAULT_EMBEDDING, modelEpoch: 0, reembedOnly: false },
+      embeddingAdapter: adapterFor(DEFAULT_EMBEDDING, seen),
+    });
+
+    expect([...seen].sort()).toEqual(FILES.map((file) => file.content));
+  });
+
+  // A reused vector is no answer of the model. Taken for one, it would hide that the model is gone, and
+  // the run would ask in vain for every changed document.
+  it.each(["array", "scalar"])(
+    "stops after five unanswered requests although vectors are reused (%s)",
+    async (transport) => {
+      const files = (clause: string): Parameters<typeof memoryFs>[1] =>
+        Array.from({ length: 9 }, (_, position) => ({
+          relativePath: `n${String(position)}.txt`,
+          content: `Alpha refund policy ${String(position)}. Alpha ${clause} applies.`,
+        }));
+      const store = await indexedPod(files("old"), { chunkingOptions: SHORT_PASSAGES });
+      const passages = podIndex(store).vectors;
+      const asked: string[] = [];
+      const unanswered = { ok: false, kind: "transport" } as const;
+      const gone = (inputs: readonly string[]): boolean => {
+        const changed = inputs.filter((input) => input.includes("new"));
+        asked.push(...changed);
+        return changed.length > 0;
+      };
+      const adapter = adapterFor(NEXT);
+      const events = await drain(store, {
+        ...REBUILD,
+        workspaceFs: memoryFs(ROOT, files("new")),
+        chunkingOptions: SHORT_PASSAGES,
+        batchSize: 1,
+        concurrency: 1,
+        embeddingAdapter: {
+          ...scalar(adapter),
+          request: (request): ReturnType<OpenAIEmbeddingAdapter["request"]> =>
+            gone([request.input]) ? Promise.resolve(unanswered) : adapter.request(request),
+          ...(transport === "scalar"
+            ? {}
+            : {
+                requestBatch: (request): Promise<OpenAIEmbeddingBatchOutcome> =>
+                  gone(request.inputs) ? Promise.resolve(unanswered) : batchOf(adapter, request),
+              }),
+        },
+      });
+
+      expect(events.at(-1)).toMatchObject({
+        kind: "job-failed",
+        error: { code: "EMBEDDING_GATEWAY_UNAVAILABLE" },
+      });
+      expect(asked).toHaveLength(5);
+      // Every document answers from its previous version, on the new model.
+      expect(podIndex(store)).toEqual({ ...MOVED, vectors: passages });
+      expect(getCapsule(store, POD)?.lifecycleState).toBe("ready");
+    },
+  );
 });
 
 describe("runIndexingJob — one writer per pod", () => {

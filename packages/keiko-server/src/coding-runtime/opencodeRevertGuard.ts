@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  type Stats,
+} from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -190,18 +198,29 @@ export async function fileSignature(root: string, relative: string): Promise<str
 /** Largest file the synchronous admission-time fingerprint reads (4 MiB). */
 const ADMISSION_BYTES_MAX = 4_194_304;
 
+function provableAtAdmission(probed: Stats, unchangedSinceMs: number): boolean {
+  // The change time, unlike the modification time, is not one a program can simply put back.
+  const unchanged = Math.trunc(probed.ctimeMs) <= unchangedSinceMs;
+  return probed.isFile() && probed.size <= ADMISSION_BYTES_MAX && unchanged;
+}
+
 /**
  * The fingerprint of a file as `fileSignature` reads it, synchronously, for the one moment it
  * matters: a native edit is admitted and has not run yet. `undefined` for a path that cannot be
- * proven or a file over the bound.
+ * proven, a file over the bound, or one the file system says changed after `unchangedSinceMs`. A
+ * change within the same millisecond does not show.
  */
-export function fileSignatureSync(root: string, relative: string): string | undefined {
+export function fileSignatureSync(
+  root: string,
+  relative: string,
+  unchangedSinceMs = Number.POSITIVE_INFINITY,
+): string | undefined {
   if (!isPortableWorkspaceRelativePath(relative)) return undefined;
   if (!ancestorsAreDirect(root, relative)) return undefined;
   const path = join(root, ...relative.split("/"));
   const probed = lstatSync(path, { throwIfNoEntry: false });
   if (probed === undefined) return "absent";
-  if (!probed.isFile() || probed.size > ADMISSION_BYTES_MAX) return undefined;
+  if (!provableAtAdmission(probed, unchangedSinceMs)) return undefined;
   const descriptor = openSync(path, NO_FOLLOW_READ);
   try {
     const opened = fstatSync(descriptor);

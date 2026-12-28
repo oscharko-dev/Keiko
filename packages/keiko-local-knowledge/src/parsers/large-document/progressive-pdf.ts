@@ -191,6 +191,7 @@ function recordPageReadFailure(
     stage,
     pageNumber,
     failureKind: knowledgeErrorKind(cause),
+    cause,
   });
 }
 

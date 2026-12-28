@@ -14,7 +14,7 @@ import {
 } from "react";
 import type {
   WorkspaceReplaceApplyConflict,
-  WorkspaceReplaceApplyFile,
+  WorkspaceReplaceApplyRequest,
   WorkspaceReplacePreviewFileEdit,
   WorkspaceReplacePreviewResponse,
   WorkspaceSearchMode,
@@ -26,6 +26,7 @@ import {
   WORKSPACE_REPLACE_MAX_FILES,
   WORKSPACE_SEARCH_MAX_RESULTS,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
+import { iterateSequentialResults } from "@oscharko-dev/keiko-contracts/runtime/bounded-concurrency";
 import type { PatchPreviewModel, PatchPreviewSource } from "@oscharko-dev/keiko-editor";
 import {
   applyWorkspaceReplace,
@@ -84,8 +85,12 @@ interface SearchAggregate {
   readonly successfulRootCount: number;
 }
 
+type ReplaceTerms = Omit<WorkspaceReplaceApplyRequest, "files">;
+
 interface RootReplacePreview {
   readonly target: WorkspaceRootTarget;
+  /** The terms this preview was computed from; apply sends these, not the form's current ones. */
+  readonly terms: ReplaceTerms;
   readonly response: WorkspaceReplacePreviewResponse;
   readonly model: PatchPreviewModel;
 }
@@ -332,15 +337,18 @@ async function previewReplaceTarget(args: {
   readonly isCurrent: () => boolean;
   readonly t: OptionalWidgetTranslate;
 }): Promise<TargetReplacePreviewResult> {
+  const terms: ReplaceTerms = {
+    root: args.target.root,
+    query: args.query,
+    mode: args.mode,
+    caseSensitive: args.caseSensitive,
+    replacement: args.replacement,
+  };
   try {
     const response = await fetchWorkspaceReplacePreview({
-      root: args.target.root,
-      query: args.query,
-      mode: args.mode,
-      caseSensitive: args.caseSensitive,
+      ...terms,
       includeGlobs: globArray(args.includeText),
       excludeGlobs: globArray(args.excludeText),
-      replacement: args.replacement,
       maxFiles: WORKSPACE_REPLACE_MAX_FILES,
     });
     if (!args.isCurrent()) return { status: "stale" };
@@ -350,6 +358,7 @@ async function previewReplaceTarget(args: {
       status: "preview",
       preview: {
         target: args.target,
+        terms,
         response,
         model: buildWorkspaceReplacePatchModel(response, sources),
       },
@@ -436,30 +445,34 @@ function conflictSummary(
 }
 
 async function applyReviewedReplace(args: {
-  readonly root: string;
-  readonly files: readonly WorkspaceReplaceApplyFile[];
+  readonly terms: ReplaceTerms;
+  readonly files: readonly WorkspaceReplacePreviewFileEdit[];
   readonly openBuffers: ReturnType<typeof useWorkspaceReplaceBuffers>;
 }): Promise<{
   readonly appliedCount: number;
   readonly conflictCount: number;
   readonly conflicts: readonly WorkspaceReplaceApplyConflict[];
 }> {
-  const closedFiles: WorkspaceReplaceApplyFile[] = [];
+  const closedFiles: WorkspaceReplaceApplyRequest["files"][number][] = [];
   const conflicts: WorkspaceReplaceApplyConflict[] = [];
   let openAppliedCount = 0;
-  for (const file of args.files) {
-    const openResult =
+  // Finish each editor write before the next, and only send closed files after those results.
+  const bufferResults = iterateSequentialResults(args.files, async (file) => ({
+    file,
+    openResult:
       args.openBuffers === null
         ? { status: "not-open" as const }
-        : await args.openBuffers.apply(args.root, file);
+        : await args.openBuffers.apply(args.terms.root, file),
+  }));
+  for await (const { file, openResult } of bufferResults) {
     if (openResult.status === "applied") openAppliedCount += 1;
     else if (openResult.status === "conflict") conflicts.push(openResult.conflict);
-    else closedFiles.push(file);
+    else closedFiles.push({ path: file.path, baseContentHash: file.baseContentHash });
   }
   const closedResult =
     closedFiles.length === 0
       ? { appliedCount: 0, conflictCount: 0, conflicts: [] }
-      : await applyWorkspaceReplace({ root: args.root, files: closedFiles });
+      : await applyWorkspaceReplace({ ...args.terms, files: closedFiles });
   return {
     appliedCount: openAppliedCount + closedResult.appliedCount,
     conflictCount: conflicts.length + closedResult.conflictCount,
@@ -965,7 +978,7 @@ async function runApplyReplacePreview(
   args.replace.setApplyingRootId(preview.target.id);
   try {
     const result = await applyReviewedReplace({
-      root: preview.target.root,
+      terms: preview.terms,
       openBuffers: args.openBuffers,
       files: preview.response.files,
     });

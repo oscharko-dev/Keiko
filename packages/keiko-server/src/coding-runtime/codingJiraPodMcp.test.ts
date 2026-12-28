@@ -527,7 +527,10 @@ describe("serving the bound Pod through the relay", () => {
   it("gives the shared Jira rules once as server instructions, not in each tool", async () => {
     const h = harness();
     const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
-    expect((await client.initialize()).instructions).toBe(JIRA_TOOL_GUIDANCE);
+    expect((await client.initialize()).instructions?.split(JIRA_TOOL_GUIDANCE)).toEqual([
+      "",
+      expect.stringContaining("For identityConflict, ask the user"),
+    ]);
     const descriptions = await client.descriptions();
     expect(descriptions).toHaveLength(2);
     for (const description of descriptions)
@@ -1219,6 +1222,78 @@ describe("the customer's issue templates bind a Coding run's Jira writes (#4177)
     expect(h.dispatched).not.toHaveBeenCalled();
     expect(h.released).toHaveBeenCalledOnce();
     expect(h.recover).not.toHaveBeenCalled();
+  });
+
+  it("keeps native Jira duplicate guidance in the server instructions and keys in the receipt", async () => {
+    const template = EDIT_TEMPLATE.replace("activateOn: [edit]", "activateOn: [create]").replace(
+      "summaryMinLength: 40",
+      "summaryMinLength: 1",
+    );
+    const h = retainingHarness(harness({ template }));
+    const fields = {
+      summary: "Fix the reported problem",
+      description: "Review the reported result.",
+    };
+    const transport = h.http.getMockImplementation();
+    if (transport === undefined) throw new Error("Expected Jira transport");
+    h.http.mockImplementation((request) => {
+      const path = new URL(request.url).pathname;
+      if (path.includes("createmeta"))
+        return Promise.resolve(
+          response({
+            values: [
+              field("summary", "string", true),
+              field("description", "string"),
+              {
+                ...field("labels", "array"),
+                operations: ["set", "add", "remove"],
+                schema: { type: "array", items: "string", system: "labels" },
+              },
+            ],
+            start: 0,
+            size: 100,
+            last: true,
+            total: 3,
+          }),
+        );
+      if (path.endsWith("/project/10000"))
+        return Promise.resolve(response({ id: "10000", key: "SYN" }));
+      if (path.endsWith("/issuetype/10001"))
+        return Promise.resolve(response({ id: "10001", name: "Story" }));
+      if (path.endsWith("/search"))
+        return Promise.resolve(
+          response({
+            startAt: 0,
+            maxResults: 50,
+            total: 2,
+            issues: [
+              { key: "SYN-1", id: "10001", fields },
+              { key: "SYN-2", id: "10002", fields },
+            ],
+          }),
+        );
+      return transport(request);
+    });
+    const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
+    const result = await client.call("jira.create", {
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent, JSON.stringify(result.structuredContent)).toMatchObject({
+      outcome: "rejected",
+      identityConflict: { issueKeys: ["SYN-1", "SYN-2"], moreCount: 0 },
+    });
+    expect(result.structuredContent).toEqual(h.retained[0]?.data);
+    expect(result.structuredContent).not.toHaveProperty("guidance");
+    expect(result.content).toMatchObject([
+      { type: "text", text: JSON.stringify(result.structuredContent) },
+    ]);
+    expect((await client.initialize()).instructions).toContain(
+      "For identityConflict, ask the user",
+    );
+    expect(writes(h)).toBe(0);
   });
 
   function descriptionTransport(h: Harness, refuseWrite = false): void {

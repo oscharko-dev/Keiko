@@ -1297,6 +1297,10 @@ export type {
   JiraLiveSearchRequest,
   JiraLiveSearchResult,
   JiraSyncScope,
+  ResyncConnectorPodInput,
+  StartAtlassianSyncInput,
+  StartConfluenceSyncInput,
+  StartJiraSyncInput,
 } from "./atlassian-connectors.js";
 export type {
   ATLASSIAN_CITATION_FIELD_MAX_CHARS,

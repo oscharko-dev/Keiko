@@ -40,23 +40,31 @@ import {
   type ProgressiveExtractionWindow,
   type ProgressiveExtractor,
 } from "../parsers/index.js";
+import { withFailureCause } from "../failure-cause.js";
+import { rootErrorKind } from "../root-error-kind.js";
 import { encryptedPdfDiagnostic, isPdfProtectionFailure } from "../parsers/pdf-parser.js";
 import {
   selectExtractionCheckpoint,
   upsertExtractionCheckpoint,
 } from "../indexing/checkpoint-persist.js";
-import { pageReadDocumentDigest } from "../indexing/page-read-activity.js";
 import {
-  copyRows,
-  EXTRACTION_TABLES,
-  rollBackFailedTransaction,
-} from "../indexing/document-version.js";
+  LARGE_READING_RETRY_LIMIT,
+  startLargeReading,
+  type LargeReadingStart,
+} from "../indexing/large-reading-retry.js";
+import { failedToStoreReading, failedWhileEmbedding } from "../indexing/checkpoint-resume.js";
+import {
+  emitIndexingActivity,
+  type ResumeRetryDecision,
+} from "../indexing/orchestrator-activity-log.js";
+import { pageReadDocumentDigest } from "../indexing/page-read-activity.js";
+import { copyRows, EXTRACTION_TABLES } from "../indexing/document-version.js";
 import { recognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
 import { openStagingStore, type KnowledgeStore } from "../store.js";
 import { basenameOf, extensionOf, mediaTypeFor } from "./media-type.js";
 import {
-  READ_STARTED_CODE,
   deleteDependentRows,
+  READ_STARTED_CODE,
   insertDiagnosticRow,
   insertDocumentRow,
   insertDocumentTextWindowRow,
@@ -68,6 +76,7 @@ import { documentIdFor, type DiscoveryErrorCode, type ExtractionResult } from ".
 import type { ExtractDocumentDeps, ExtractDocumentParams } from "./extract.js";
 import { redactDiagnosticMessage } from "../privacy/diagnostic-redactor.js";
 import { hasRetainedText, REFUSED_READING_SUFFIX } from "./recognition-reading.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 export interface ProgressiveExtractContext {
   readonly policy: LargeDocumentResourcePolicy;
@@ -77,6 +86,10 @@ export interface ProgressiveExtractContext {
   readonly chunkingStrategyVersion: string;
   readonly absolutePath: string;
   readonly relativePath: string;
+  readonly persistProtectedFailure: (
+    document: DocumentRecord,
+    diagnostic: ParserDiagnostic,
+  ) => void;
   readonly signal?: AbortSignal;
 }
 
@@ -96,9 +109,10 @@ interface SinkDeps {
   readonly jobId: string;
   readonly strategy: LargeDocumentExtractionStrategy;
   readonly fingerprint: CheckpointFingerprint;
-  readonly retryCount: number;
   readonly createdAt: number;
   readonly now: () => number;
+  readonly persistProtectedFailure: ProgressiveExtractContext["persistProtectedFailure"];
+  readonly recordReadProgress?: (pageCursor: number) => void;
 }
 
 interface SinkState {
@@ -110,6 +124,9 @@ interface SinkState {
   extractedTextBytes: number;
   learnedFurniture: readonly string[];
   totalPages?: number;
+  /** Goes on behind the pages that are stored, so every window adds pages the store does not hold. */
+  readonly resumed: boolean;
+  retryCount: number;
 }
 
 function checkpointFor(
@@ -132,7 +149,7 @@ function checkpointFor(
     extractedTextBytes: state.extractedTextBytes,
     chunkCursor: 0,
     embeddedChunkCursor: 0,
-    retryCount: deps.retryCount,
+    retryCount: state.retryCount,
     coverage,
     fingerprint: deps.fingerprint,
     terminalDiagnostics: diagnostics,
@@ -143,6 +160,8 @@ function checkpointFor(
   });
 }
 
+// A window's own ids: no other window of the document has them, whichever run stored it, and the end
+// of the run replaces them with the rest (`persistDiagnostics`).
 function insertWindowDiagnostics(
   deps: SinkDeps,
   params: ExtractDocumentParams,
@@ -158,8 +177,10 @@ function insertWindowDiagnostics(
   });
 }
 
-// Persist the window and its diagnostics with the cursor. A resumed reader starts after that
-// cursor, so it needs the earlier refusals even when the previous process never finalized.
+// Persists one window in its own transaction: pages + parsed units + the bounded text window + what
+// the window reported, then advances the checkpoint. A resumed run never reads these pages again, so
+// a report that waited for the end of the run would be lost with a killed process. Never retains more
+// than this window's text.
 function persistWindow(
   deps: SinkDeps,
   params: ExtractDocumentParams,
@@ -200,19 +221,23 @@ function persistWindow(
     state.learnedFurniture = window.learnedFurniture ?? [];
     if (window.totalPages !== undefined) state.totalPages = window.totalPages;
     checkpointFor(deps, state, "extracting", "partial", []);
+    if (window.pages.length > 0) deps.recordReadProgress?.(state.pageCursor);
     db.exec("COMMIT");
   } catch (cause) {
     rollBackFailedTransaction(db);
     throw cause;
   }
+  // The failure path writes the last committed checkpoint, including any charged retry.
   Object.assign(committed, state);
 }
 
-// A resumed run finishes what a stopped one began, so what the stopped one reported at its end is
-// replaced, not added to: its numbering starts over, and "cancelled" is no longer true. What it
+// The end of a run brings together everything its windows stored one by one. A resumed run finishes
+// what a stopped one began, so what the stopped one reported at its end is replaced as well, not
+// added to: its numbering starts over, and "cancelled" is no longer true. What it
 // reported about single pages still is; the resumed run brings it along (`selectPageDiagnostics`).
 function persistDiagnostics(deps: SinkDeps, diagnostics: readonly ParserDiagnostic[]): void {
   const db = deps.store._internal.db;
+  removeProgressiveFailureDiagnostic(deps);
   const prefix = `${String(deps.documentId)}#d`;
   db.prepare(
     "DELETE FROM parser_diagnostics WHERE capsule_id = :capsule AND document_id = :document " +
@@ -272,7 +297,7 @@ function finalize(
     );
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw cause;
   }
 }
@@ -340,7 +365,7 @@ function checkpointIncompatibleDiagnostic(
 function retryLimitDiagnostic(documentId: DocumentId): ParserDiagnostic {
   return parserDiagnostic(
     LARGE_DOCUMENT_DIAGNOSTIC_CODES.RESOURCE_POLICY_EXCEEDED,
-    "large-document retry count exceeded the configured resource policy",
+    LARGE_READING_RETRY_LIMIT,
     documentId,
     "error",
   );
@@ -534,29 +559,22 @@ function insertPendingDocument(
   state: SinkState,
 ): void {
   const db = sinkDeps.store._internal.db;
-  db.exec("BEGIN");
-  try {
-    insertDocumentRow(db, {
-      id: sinkDeps.documentId,
-      capsuleId: params.capsuleId,
-      sourceId: sinkDeps.sourceId,
-      documentPath: params.file.relativePath,
-      sizeBytes: params.file.sizeBytes,
-      mediaType: mediaTypeFor(extensionOf(params.file.relativePath)),
-      contentHash,
-      parserId: extractor.strategyId,
-      parserVersion: extractor.parserVersion,
-      lastExtractedAt: sinkDeps.now(),
-      status: "pending",
-      safeDisplayName: basenameOf(params.file.relativePath),
-    });
-    deleteDependentRows(db, params.capsuleId, sinkDeps.documentId);
-    checkpointFor(sinkDeps, state, "extracting", "none", []);
-    db.exec("COMMIT");
-  } catch (cause) {
-    db.exec("ROLLBACK");
-    throw cause;
-  }
+  insertDocumentRow(db, {
+    id: sinkDeps.documentId,
+    capsuleId: params.capsuleId,
+    sourceId: sinkDeps.sourceId,
+    documentPath: params.file.relativePath,
+    sizeBytes: params.file.sizeBytes,
+    mediaType: mediaTypeFor(extensionOf(params.file.relativePath)),
+    contentHash,
+    parserId: extractor.strategyId,
+    parserVersion: extractor.parserVersion,
+    lastExtractedAt: sinkDeps.now(),
+    status: "pending",
+    safeDisplayName: basenameOf(params.file.relativePath),
+  });
+  deleteDependentRows(db, params.capsuleId, sinkDeps.documentId);
+  checkpointFor(sinkDeps, state, "extracting", "none", []);
 }
 
 function persistStandaloneDiagnostic(
@@ -599,21 +617,23 @@ function insertProgressiveFailureRows(
       status: "failed",
       safeDisplayName: basenameOf(params.file.relativePath),
     });
-    insertDiagnosticRow(db, {
-      id: `${String(deps.documentId)}#progressive-failure`,
-      capsuleId: params.capsuleId,
-      diagnostic: redactedDiagnostic,
-      createdAt: now,
-    });
+    removeProgressiveFailureDiagnostic(deps);
+    persistStandaloneDiagnostic(deps, redactedDiagnostic, "progressive-failure");
     checkpointFor(deps, state, "failed", state.pageCursor > 0 ? "partial" : "none", [
       redactedDiagnostic,
     ]);
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw cause;
   }
   return redactedDiagnostic;
+}
+
+function removeProgressiveFailureDiagnostic(deps: SinkDeps): void {
+  deps.store._internal.db
+    .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
+    .run({ c: deps.capsuleId, id: `${String(deps.documentId)}#progressive-failure` });
 }
 
 // What ended a progressive extraction, carried as one value so the persisted diagnostic and the
@@ -622,6 +642,8 @@ function insertProgressiveFailureRows(
 interface ProgressiveFailure {
   readonly diagnostic: ParserDiagnostic;
   readonly code: DiscoveryErrorCode;
+  /** What was thrown, where a throw ended it. */
+  readonly cause?: unknown;
 }
 
 function parserFailure(diagnostic: ParserDiagnostic): ProgressiveFailure {
@@ -651,11 +673,14 @@ function progressiveFailureResult(
     outcome: {
       kind: "failed",
       document,
-      error: {
-        code: failure.code,
-        message: diagnostic.message,
-        relativePath: params.file.relativePath,
-      },
+      error: withFailureCause(
+        {
+          code: failure.code,
+          message: diagnostic.message,
+          relativePath: params.file.relativePath,
+        },
+        failure.cause,
+      ),
     },
     diagnostics: [diagnostic],
   };
@@ -669,14 +694,31 @@ function persistProgressiveFailure(
   state: SinkState,
   failure: ProgressiveFailure,
 ): ExtractionResult {
-  const redactedDiagnostic = insertProgressiveFailureRows(
-    deps,
-    params,
-    extractor,
-    contentHash,
-    state,
-    failure.diagnostic,
-  );
+  if (failure.code === "ENCRYPTED_DOCUMENT") {
+    const diagnostic = redactDiagnostic(failure.diagnostic, params);
+    const result = progressiveFailureResult(deps, params, extractor, contentHash, {
+      ...failure,
+      diagnostic,
+    });
+    // A definitive refusal is written to the live store, where it withdraws the previous
+    // version and any held progress before the extractor returns.
+    deps.persistProtectedFailure(result.outcome.document, diagnostic);
+    return result;
+  }
+  let redactedDiagnostic = redactDiagnostic(failure.diagnostic, params);
+  try {
+    redactedDiagnostic = insertProgressiveFailureRows(
+      deps,
+      params,
+      extractor,
+      contentHash,
+      state,
+      failure.diagnostic,
+    );
+  } catch (cause) {
+    // SQLite can refuse the failure receipt too. The last committed checkpoint is still there.
+    if (failure.code !== "PERSISTENCE_FAILED" || rootErrorKind(cause) !== "SQLITE_13") throw cause;
+  }
   return progressiveFailureResult(deps, params, extractor, contentHash, {
     ...failure,
     diagnostic: redactedDiagnostic,
@@ -689,7 +731,6 @@ function extractionOptionsFor(
   documentId: DocumentId,
   now: () => number,
   state: SinkState,
-  resume: boolean,
   log: ProgressiveExtractionLog | undefined,
 ): ProgressiveExtractionOptions {
   const extension = extensionOf(params.file.relativePath);
@@ -700,7 +741,7 @@ function extractionOptionsFor(
     policy: context.policy,
     now,
     ...(context.signal === undefined ? {} : { signal: context.signal }),
-    ...(resume
+    ...(state.resumed && state.pageCursor > 0
       ? {
           resumeFromPage: state.pageCursor,
           resumeCharacterStart: state.characterCursor,
@@ -739,13 +780,11 @@ interface BuildSinkDepsOptions {
   readonly extractor: ProgressiveExtractor;
   readonly documentId: DocumentId;
   readonly contentHash: string;
-  readonly retryCount: number;
   readonly createdAt: number;
 }
 
 function buildSinkDeps(options: BuildSinkDepsOptions): SinkDeps {
-  const { deps, params, context, extractor, documentId, contentHash, retryCount, createdAt } =
-    options;
+  const { deps, params, context, extractor, documentId, contentHash, createdAt } = options;
   const capsule = getCapsule(deps.store, params.capsuleId);
   if (capsule === undefined) {
     throw new Error(
@@ -760,19 +799,17 @@ function buildSinkDeps(options: BuildSinkDepsOptions): SinkDeps {
     jobId: context.jobId,
     strategy: extractor.strategyId,
     fingerprint: buildFingerprint(context, extractor, contentHash, capsule.embeddingModelIdentity),
-    retryCount,
     createdAt,
     now: deps.store._internal.now,
+    persistProtectedFailure: context.persistProtectedFailure,
   };
 }
 
 interface ExistingCheckpointPlan {
   readonly state: SinkState;
-  readonly retryCount: number;
   readonly createdAt: number;
-  readonly resume: boolean;
   readonly startupDiagnostics: readonly ParserDiagnostic[];
-  readonly failure?: ExtractionResult;
+  readonly earlierStop?: ResumeRetryDecision["reason"];
 }
 
 function emptySinkState(): SinkState {
@@ -784,6 +821,8 @@ function emptySinkState(): SinkState {
     characterCursor: 0,
     extractedTextBytes: 0,
     learnedFurniture: [],
+    resumed: false,
+    retryCount: 0,
   };
 }
 
@@ -791,17 +830,19 @@ function checkpointSinkState(
   store: KnowledgeStore,
   params: ExtractDocumentParams,
   documentId: DocumentId,
-  checkpoint: ReturnType<typeof selectExtractionCheckpoint>,
+  checkpoint: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>,
 ): SinkState {
   return {
     unitIndex: countRows(store, "parsed_units", params.capsuleId, documentId),
     windowIndex: countRows(store, "document_text_windows", params.capsuleId, documentId),
-    pageCursor: checkpoint?.pageCursor ?? 0,
-    objectCursor: checkpoint?.objectCursor ?? 0,
+    pageCursor: checkpoint.pageCursor,
+    objectCursor: checkpoint.objectCursor,
     characterCursor: maxWindowCharacterEnd(store, params.capsuleId, documentId),
-    extractedTextBytes: checkpoint?.extractedTextBytes ?? 0,
-    learnedFurniture: checkpoint?.learnedFurniture ?? [],
-    ...knownTotalPages(checkpoint?.totalPages),
+    extractedTextBytes: checkpoint.extractedTextBytes,
+    learnedFurniture: checkpoint.learnedFurniture ?? [],
+    ...knownTotalPages(checkpoint.totalPages),
+    resumed: true,
+    retryCount: 0,
   };
 }
 
@@ -813,61 +854,8 @@ function knownTotalPages(totalPages: number | undefined): { readonly totalPages?
 function planForMissingCheckpoint(createdAt: number): ExistingCheckpointPlan {
   return {
     state: emptySinkState(),
-    retryCount: 0,
     createdAt,
-    resume: false,
     startupDiagnostics: [],
-  };
-}
-
-interface RetryExceededPlanOptions {
-  readonly deps: ExtractDocumentDeps;
-  readonly params: ExtractDocumentParams;
-  readonly context: ProgressiveExtractContext;
-  readonly extractor: ProgressiveExtractor;
-  readonly contentHash: string;
-  readonly provisional: SinkDeps;
-  readonly existing: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>;
-  readonly state: SinkState;
-  readonly retryCount: number;
-}
-
-function retryExceededPlan(options: RetryExceededPlanOptions): ExistingCheckpointPlan {
-  const {
-    deps,
-    params,
-    context,
-    extractor,
-    contentHash,
-    provisional,
-    existing,
-    state,
-    retryCount,
-  } = options;
-  const sinkDeps = buildSinkDeps({
-    deps,
-    params,
-    context,
-    extractor,
-    documentId: provisional.documentId,
-    contentHash,
-    retryCount,
-    createdAt: existing.createdAt,
-  });
-  return {
-    state,
-    retryCount,
-    createdAt: existing.createdAt,
-    resume: false,
-    startupDiagnostics: [],
-    failure: persistProgressiveFailure(
-      sinkDeps,
-      params,
-      extractor,
-      contentHash,
-      state,
-      parserFailure(retryLimitDiagnostic(provisional.documentId)),
-    ),
   };
 }
 
@@ -882,62 +870,76 @@ function checkpointRefusals(
   return existing.learnedFurniture === undefined ? [...reasons, "learned-state"] : reasons;
 }
 
-// `embedding`: a crash or an internal error interrupted the document while its passages were embedded.
-// The document goes on from there; its passages stay unless pages are left to read or the run is forced.
-const RESUMABLE_PHASES: ReadonlySet<ExtractionPhase> = new Set([
-  "extracting",
-  "embedding",
-  "cancelled",
-]);
+// An ordinary run whose pages are already stored can go straight to the passage checkpoint.
+// A rebuild may still enter page extraction with a checkpoint from embedding.
+function hasReadingAttemptToRetry(
+  existing: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>,
+): boolean {
+  const { phase, pageCursor } = existing;
+  // A crash before page one spends a retry. A clean pause keeps retries already spent, even
+  // before the reader has anything to skip when it resumes.
+  return (
+    phase === "extracting" ||
+    phase === "cancelled" ||
+    failedToStoreReading(existing) ||
+    (pageCursor > 0 && (phase === "embedding" || failedWhileEmbedding(existing)))
+  );
+}
+
+// A document that was read whole has no place to go on from: its checkpoint is never an unfinished one.
+function isCompleted(
+  existing: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>,
+): boolean {
+  return existing.phase === "complete" || existing.strategy === "standard-buffer";
+}
+
+// Whether an earlier run left work on the document. One without any text rests at "extracted": there was
+// nothing to cut or embed after its pages.
+function isUnfinished(
+  existing: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>,
+): boolean {
+  const withoutText = existing.phase === "extracted" && existing.extractedTextBytes === 0;
+  return !isCompleted(existing) && !withoutText;
+}
+
+function stopReason(
+  existing: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>,
+): "interrupted" | "cancelled" | "model-failed" {
+  if (existing.phase === "cancelled") return "cancelled";
+  return failedWhileEmbedding(existing) ? "model-failed" : "interrupted";
+}
 
 function planForExistingCheckpoint(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
-  context: ProgressiveExtractContext,
-  extractor: ProgressiveExtractor,
-  contentHash: string,
   provisional: SinkDeps,
   existing: NonNullable<ReturnType<typeof selectExtractionCheckpoint>>,
 ): ExistingCheckpointPlan {
+  const fromStart = planForMissingCheckpoint(provisional.createdAt);
   const reasons = checkpointRefusals(existing, provisional.fingerprint);
   if (reasons.length > 0) {
     return {
-      ...planForMissingCheckpoint(provisional.createdAt),
+      ...fromStart,
+      ...(isUnfinished(existing) ? { earlierStop: "incompatible" as const } : {}),
       startupDiagnostics: [checkpointIncompatibleDiagnostic(provisional.documentId, reasons)],
     };
   }
-  if (!RESUMABLE_PHASES.has(existing.phase) || existing.pageCursor <= 0) {
-    return planForMissingCheckpoint(provisional.createdAt);
+  if (!hasReadingAttemptToRetry(existing)) {
+    return isUnfinished(existing) ? { ...fromStart, earlierStop: "not-resumable" } : fromStart;
   }
-  // A run that a crash, a killed process or an internal error stopped spends one of the bounded
-  // retries: a document that brings the reader down each time must not do so forever. Passages
-  // embedded by an ordinary run, or a completed document, give them back. A run that was paused
-  // or shut down cleanly stopped on purpose; resuming it is ordinary work and spends nothing, so a
-  // person who pauses a large document often never loses it (owner decision 2026-11-24).
-  const retryCount = existing.phase === "cancelled" ? existing.retryCount : existing.retryCount + 1;
-  const state = checkpointSinkState(deps.store, params, provisional.documentId, existing);
-  if (retryCount > context.policy.maxRetryCount) {
-    return retryExceededPlan({
-      deps,
-      params,
-      context,
-      extractor,
-      contentHash,
-      provisional,
-      existing,
-      state,
-      retryCount,
-    });
+  const earlierStop = stopReason(existing);
+  if (existing.pageCursor === 0 || deps.rereadUnchanged === true) {
+    return { ...fromStart, earlierStop };
   }
+  const { documentId } = provisional;
   return {
-    state,
-    retryCount,
+    state: checkpointSinkState(deps.store, params, documentId, existing),
+    earlierStop,
     createdAt: existing.createdAt,
-    resume: true,
     startupDiagnostics: selectPageDiagnostics(
       deps.store._internal.db,
       params.capsuleId,
-      provisional.documentId,
+      documentId,
     ),
   };
 }
@@ -949,7 +951,7 @@ function persistProgressiveStartup(
   contentHash: string,
   plan: ExistingCheckpointPlan,
 ): void {
-  if (plan.resume) {
+  if (plan.state.resumed) {
     checkpointFor(sinkDeps, plan.state, "extracting", "partial", plan.startupDiagnostics);
     return;
   }
@@ -972,6 +974,58 @@ function persistProgressiveStartup(
   }
 }
 
+function persistStagedStartup(
+  sink: SinkDeps,
+  params: ExtractDocumentParams,
+  run: PlannedProgressiveRun,
+): void {
+  const { db } = sink.store._internal;
+  db.exec("BEGIN");
+  try {
+    persistProgressiveStartup(sink, params, run.extractor, run.contentHash, run.plan);
+    db.exec("COMMIT");
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw cause;
+  }
+}
+
+// Written once the store holds the count the line names, and before the reader is asked for a page: a
+// process that the document brings down leaves the line behind.
+function logRetryDecision(
+  log: ProgressiveExtractionLog | undefined,
+  decision: Exclude<LargeReadingStart, { kind: "cancelled" }>,
+  earlierStop: ExistingCheckpointPlan["earlierStop"],
+  resumed: boolean,
+  maxRetryCount: number,
+): void {
+  if (log === undefined || (earlierStop === undefined && decision.retryCount === 0)) return;
+  const reason = earlierStop ?? "interrupted";
+  const retry: ResumeRetryDecision = {
+    decision:
+      decision.kind === "exhausted"
+        ? "exhausted"
+        : continuedReadingDecision(reason, decision.retryCount),
+    reason,
+    resumed: decision.kind === "started" && resumed,
+    retryCount: decision.retryCount,
+    maxRetryCount,
+  };
+  emitIndexingActivity(log.sink, {
+    op: "indexing.document.resume-decided",
+    context: log.context,
+    retry,
+  });
+}
+
+function continuedReadingDecision(
+  reason: ResumeRetryDecision["reason"],
+  retryCount: number,
+): "started-over" | "spent" | "kept" {
+  if (reason === "incompatible" || reason === "not-resumable") return "started-over";
+  return reason === "interrupted" && retryCount > 0 ? "spent" : "kept";
+}
+
 // The window reads below are pinned to one file generation, so this catch has to tell the two
 // failure causes apart: the parser rejecting the document, and the document being replaced under
 // the parser. Both end the extraction, but they are diagnosed — and acted on — differently.
@@ -979,10 +1033,20 @@ type ProgressiveRunOutcome =
   | { readonly kind: "summary"; readonly summary: ProgressiveExtractionSummary }
   | { readonly kind: "failed"; readonly failure: ProgressiveFailure };
 
+class ProgressiveWindowWriteError extends Error {
+  constructor(cause: unknown) {
+    super("A progressive extraction window could not be stored", { cause });
+  }
+}
+
 // A pin break gets the SAME classification the hash path already returns for this cause: the file
 // left the pinned generation, which is a read-surface failure, not a malformed document.
 // A protected file is not damaged either: the text of the unprotected version must not stay behind.
 function progressiveRunFailure(cause: unknown, documentId: DocumentId): ProgressiveFailure {
+  if (cause instanceof ProgressiveWindowWriteError) {
+    const code = "PERSISTENCE_FAILED";
+    return { code, diagnostic: parserDiagnostic(code, cause.message, documentId, "error") };
+  }
   if (cause instanceof PinnedGenerationChangedError) {
     return { diagnostic: pinnedGenerationChangedDiagnostic(documentId), code: "READ_FAILED" };
   }
@@ -1003,14 +1067,18 @@ async function tryRunProgressiveExtraction(
   try {
     const summary = await runProgressiveExtraction(extractor, source, options, {
       onWindow: (window): void => {
-        persistWindow(sinkDeps, params, state, window);
+        try {
+          persistWindow(sinkDeps, params, state, window);
+        } catch (cause) {
+          throw new ProgressiveWindowWriteError(cause);
+        }
       },
     });
     return { kind: "summary", summary };
   } catch (cause) {
     return {
       kind: "failed",
-      failure: progressiveRunFailure(cause, sinkDeps.documentId),
+      failure: { ...progressiveRunFailure(cause, sinkDeps.documentId), cause },
     };
   }
 }
@@ -1057,9 +1125,6 @@ function progressiveDocumentId(
 function planForCheckpoint(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
-  context: ProgressiveExtractContext,
-  extractor: ProgressiveExtractor,
-  contentHash: string,
   provisional: SinkDeps,
 ): ExistingCheckpointPlan {
   const existing = selectExtractionCheckpoint(
@@ -1067,16 +1132,9 @@ function planForCheckpoint(
     params.capsuleId,
     provisional.documentId,
   );
-  if (existing === undefined) return planForMissingCheckpoint(provisional.createdAt);
-  return planForExistingCheckpoint(
-    deps,
-    params,
-    context,
-    extractor,
-    contentHash,
-    provisional,
-    existing,
-  );
+  return existing === undefined
+    ? planForMissingCheckpoint(provisional.createdAt)
+    : planForExistingCheckpoint(deps, params, provisional, existing);
 }
 
 function buildProgressiveStart(
@@ -1094,13 +1152,12 @@ function buildProgressiveStart(
     extractor,
     documentId,
     contentHash,
-    retryCount: 0,
     createdAt: deps.store._internal.now(),
   });
   return {
     documentId,
     provisionalSinkDeps,
-    plan: planForCheckpoint(deps, params, context, extractor, contentHash, provisionalSinkDeps),
+    plan: planForCheckpoint(deps, params, provisionalSinkDeps),
   };
 }
 
@@ -1113,12 +1170,7 @@ function sinkDepsForPlan(
   start: ProgressiveStart,
 ): SinkDeps {
   const { plan, provisionalSinkDeps } = start;
-  if (
-    plan.retryCount === provisionalSinkDeps.retryCount &&
-    plan.createdAt === provisionalSinkDeps.createdAt
-  ) {
-    return provisionalSinkDeps;
-  }
+  if (plan.createdAt === provisionalSinkDeps.createdAt) return provisionalSinkDeps;
   return buildSinkDeps({
     deps,
     params,
@@ -1126,7 +1178,6 @@ function sinkDepsForPlan(
     extractor,
     documentId: start.documentId,
     contentHash,
-    retryCount: plan.retryCount,
     createdAt: plan.createdAt,
   });
 }
@@ -1188,15 +1239,7 @@ async function runPlannedProgressiveExtraction(
   const outcome = await tryRunProgressiveExtraction(
     extractor,
     source,
-    extractionOptionsFor(
-      params,
-      context,
-      sinkDeps.documentId,
-      sinkDeps.now,
-      plan.state,
-      plan.resume,
-      log,
-    ),
+    extractionOptionsFor(params, context, sinkDeps.documentId, sinkDeps.now, plan.state, log),
     sinkDeps,
     params,
     plan.state,
@@ -1259,7 +1302,10 @@ function publishProgressiveReading(
     deleteDependentRows(db, capsuleId, id);
     const stagedDb = staged._internal.db;
     for (const table of [...EXTRACTION_TABLES, "parsed_units", "parser_diagnostics"]) {
-      copyRows(stagedDb, db, table, "WHERE capsule_id = :c AND document_id = :d", {
+      const scope = "WHERE capsule_id = :c AND document_id = :d";
+      const where =
+        table === "parser_diagnostics" ? `${scope} AND code <> '${READ_STARTED_CODE}'` : scope;
+      copyRows(stagedDb, db, table, where, {
         c: capsuleId,
         d: id,
       });
@@ -1271,134 +1317,30 @@ function publishProgressiveReading(
   }
 }
 
-// The one limit on reads that end the process, for a new document and for a replacement. The live
-// store notes each start against the bytes and the reader. A read that ends by itself drops the
-// note. An aborted one (a pause, or Keiko closing) keeps what was counted before, at once, because
-// the process may end before the read has unwound. Above the limit nothing is read; the note stays.
-function readNoteId(sinkDeps: SinkDeps): string {
-  return `${String(sinkDeps.documentId)}#read-start`;
-}
-
-function clearReadNote(sinkDeps: SinkDeps): void {
-  sinkDeps.store._internal.db
-    .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
-    .run({ c: sinkDeps.capsuleId, id: readNoteId(sinkDeps) });
-}
-
-function unfinishedReads(sinkDeps: SinkDeps, reading: string): number {
-  const row = sinkDeps.store._internal.db
-    .prepare("SELECT message FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
-    .get({ c: sinkDeps.capsuleId, id: readNoteId(sinkDeps) }) as
-    { readonly message: string } | undefined;
-  const [noted, count] = row?.message.split(" ") ?? [];
-  return noted === reading ? Number(count) : 0;
-}
-
-// One transaction: a note that cannot be written leaves the earlier count in place.
-function noteReadStart(sinkDeps: SinkDeps, reading: string, starts: number): void {
-  const { db } = sinkDeps.store._internal;
-  db.exec("BEGIN");
-  try {
-    clearReadNote(sinkDeps);
-    persistStandaloneDiagnostic(
-      sinkDeps,
-      parserDiagnostic(
-        READ_STARTED_CODE,
-        `${reading} ${String(starts)}`,
-        sinkDeps.documentId,
-        "info",
-      ),
-      "read-start",
-    );
-    db.exec("COMMIT");
-  } catch (cause) {
-    rollBackFailedTransaction(db);
-    throw cause;
-  }
-}
-
-interface CountedRead {
-  readonly run: PlannedProgressiveRun;
-  readonly read: () => Promise<ExtractionResult>;
-  readonly refuse: (failure: ProgressiveFailure) => ExtractionResult;
-}
-
-async function runCountedRead(
-  sinkDeps: SinkDeps,
-  params: ExtractDocumentParams,
-  context: ProgressiveExtractContext,
-  { run, read, refuse }: CountedRead,
-): Promise<ExtractionResult> {
-  const reading = `${run.contentHash}:${run.extractor.parserVersion}`;
-  const earlier = unfinishedReads(sinkDeps, reading);
-  if (earlier > context.policy.maxRetryCount) {
-    return refuse(parserFailure(retryLimitDiagnostic(sinkDeps.documentId)));
-  }
-  noteReadStart(sinkDeps, reading, earlier + 1);
-  const uncount = (): void => {
-    if (earlier > 0) noteReadStart(sinkDeps, reading, earlier);
-    else clearReadNote(sinkDeps);
-  };
-  const signal = params.parserOptions?.signal;
-  // A listener that throws ends the process. As a promise the write still happens at once, and a
-  // failure of it ends this read in the finally below, like any other.
-  let atAbort = Promise.resolve();
-  const uncountAtAbort = (): void => {
-    atAbort = new Promise<void>((resolve) => {
-      uncount();
-      resolve();
-    });
-    void atAbort.catch(() => undefined);
-  };
-  signal?.addEventListener("abort", uncountAtAbort, { once: true });
-  try {
-    return await read();
-  } finally {
-    signal?.removeEventListener("abort", uncountAtAbort);
-    await atAbort;
-    if (signal?.aborted === true) uncount();
-    else clearReadNote(sinkDeps);
-  }
-}
-
-// A large document read straight into the live store: its row exists before the read starts.
-async function runDirectExtraction(
-  sinkDeps: SinkDeps,
-  params: ExtractDocumentParams,
-  context: ProgressiveExtractContext,
-  run: PlannedProgressiveRun,
-): Promise<ExtractionResult> {
-  persistProgressiveStartup(sinkDeps, params, run.extractor, run.contentHash, run.plan);
-  return runCountedRead(sinkDeps, params, context, {
-    run,
-    read: () => runPlannedProgressiveExtraction(sinkDeps, params, context, run),
-    refuse: (failure) =>
-      persistProgressiveFailure(
-        sinkDeps,
-        params,
-        run.extractor,
-        run.contentHash,
-        run.plan.state,
-        failure,
-      ),
-  });
-}
-
 async function runProgressiveReplacement(
   sinkDeps: SinkDeps,
   params: ExtractDocumentParams,
   context: ProgressiveExtractContext,
   run: PlannedProgressiveRun,
   checkReading: CheckReplacementReading,
+  beforeReplace: ExtractDocumentDeps["beforeReplace"],
 ): Promise<ExtractionResult> {
   const staged = openStagingStore(sinkDeps.store);
   try {
     prepareReadingStore(sinkDeps.store, staged, params);
     const stagedDeps = { ...sinkDeps, store: staged };
-    persistProgressiveStartup(stagedDeps, params, run.extractor, run.contentHash, run.plan);
+    persistStagedStartup(stagedDeps, params, run);
     const replacement = await runPlannedProgressiveExtraction(stagedDeps, params, context, run);
+    // The protected-file path already committed its withdrawal and diagnostics in the live store.
+    if (
+      replacement.outcome.kind === "failed" &&
+      replacement.outcome.error.code === "ENCRYPTED_DOCUMENT"
+    ) {
+      return replacement;
+    }
     const retained = checkReading(replacement, staged);
     if (retained !== undefined) return retained;
+    beforeReplace?.(sinkDeps.documentId);
     publishProgressiveReading(sinkDeps.store, staged, replacement.outcome.document);
     return replacement;
   } finally {
@@ -1420,34 +1362,154 @@ export async function extractDocumentProgressive(
   checkReading: CheckReplacementReading,
 ): Promise<ExtractionResult> {
   const start = buildProgressiveStart(deps, params, context, contentHash, extractor);
-  if (start.plan.failure !== undefined) return start.plan.failure;
   const sinkDeps = sinkDepsForPlan(deps, params, context, extractor, contentHash, start);
   const run = {
-    log: progressiveLogFor(deps, sinkDeps.documentId),
+    log: progressiveLogFor(deps, start.documentId),
     source,
     contentHash,
     extractor,
     plan: start.plan,
   };
-  if (
-    !start.plan.resume &&
-    hasRetainedText(deps.store._internal.db, params.capsuleId, sinkDeps.documentId)
-  ) {
-    return runCountedRead(sinkDeps, params, context, {
-      run,
-      read: () => runProgressiveReplacement(sinkDeps, params, context, run, checkReading),
-      // The kept reading stays as it is: the refusal is only judged, never written over it.
-      refuse: (failure) => {
-        const refused = progressiveFailureResult(
-          sinkDeps,
-          params,
-          run.extractor,
-          run.contentHash,
-          failure,
-        );
-        return checkReading(refused, sinkDeps.store) ?? refused;
+  return runCountedExtraction(deps, params, context, sinkDeps, run, checkReading);
+}
+
+interface CountedExtraction {
+  readonly counted: LargeReadingStart;
+  readonly replacesReading: boolean;
+  readonly durable: boolean;
+}
+
+function startCountedExtraction(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  context: ProgressiveExtractContext,
+  sink: SinkDeps,
+  run: PlannedProgressiveRun,
+): CountedExtraction {
+  const { state, earlierStop } = run.plan;
+  const store = deps.largeReadingStore ?? deps.store;
+  const replacesReading =
+    !state.resumed && hasRetainedText(deps.store._internal.db, params.capsuleId, sink.documentId);
+  const durable = store === deps.store && !replacesReading;
+  const maxRetryCount = context.policy.maxRetryCount;
+  const counted = startLargeReading(
+    { ...sink, store },
+    {
+      maxRetryCount,
+      signal: params.parserOptions?.signal,
+      ...(durable && state.resumed
+        ? { resumesAt: { kind: "page", cursor: state.pageCursor } }
+        : {}),
+      beforeStart: (retryCount) => {
+        state.retryCount = retryCount;
+        if (replacesReading) return;
+        deps.beforeReplace?.(sink.documentId);
       },
+      ...(durable
+        ? {
+            prepareLiveStore: (): void => {
+              persistProgressiveStartup(sink, params, run.extractor, run.contentHash, run.plan);
+            },
+          }
+        : {}),
+    },
+  );
+  if (counted.kind !== "cancelled") {
+    logRetryDecision(run.log, counted, earlierStop, durable && state.resumed, maxRetryCount);
+  }
+  return { counted, replacesReading, durable };
+}
+
+function refuseCountedExtraction(
+  sink: SinkDeps,
+  params: ExtractDocumentParams,
+  run: PlannedProgressiveRun,
+  gate: CountedExtraction,
+  checkReading: CheckReplacementReading,
+): ExtractionResult {
+  const { counted, durable } = gate;
+  if (counted.kind === "cancelled") {
+    const code = "CANCELLED";
+    const diagnostic = parserDiagnostic(
+      code,
+      "caller stopped document extraction before publication",
+      sink.documentId,
+    );
+    return progressiveFailureResult(sink, params, run.extractor, run.contentHash, {
+      code,
+      diagnostic,
     });
   }
-  return runDirectExtraction(sinkDeps, params, context, run);
+  const failure = parserFailure(retryLimitDiagnostic(sink.documentId));
+  if (durable && counted.kind === "exhausted") {
+    run.plan.state.retryCount = counted.retryCount;
+    return persistProgressiveFailure(
+      sink,
+      params,
+      run.extractor,
+      run.contentHash,
+      run.plan.state,
+      failure,
+    );
+  }
+  const refused = progressiveFailureResult(sink, params, run.extractor, run.contentHash, failure);
+  return checkReading(refused, sink.store) ?? refused;
+}
+
+async function runCountedExtraction(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  context: ProgressiveExtractContext,
+  sink: SinkDeps,
+  run: PlannedProgressiveRun,
+  checkReading: CheckReplacementReading,
+): Promise<ExtractionResult> {
+  const gate = startCountedExtraction(deps, params, context, sink, run);
+  const { counted } = gate;
+  if (counted.kind !== "started")
+    return refuseCountedExtraction(sink, params, run, gate, checkReading);
+  let handedOver = false;
+  try {
+    const result = await readCountedPages(deps, params, context, sink, run, checkReading, {
+      ...gate,
+      counted,
+    });
+    if (
+      deps.holdLargeReading !== undefined &&
+      result.outcome.kind === "persisted" &&
+      result.outcome.document.status === "extracted"
+    ) {
+      deps.holdLargeReading(sink.documentId, counted);
+      handedOver = true;
+    }
+    return result;
+  } finally {
+    if (!handedOver) await counted.finish();
+  }
+}
+
+async function readCountedPages(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  context: ProgressiveExtractContext,
+  sink: SinkDeps,
+  run: PlannedProgressiveRun,
+  checkReading: CheckReplacementReading,
+  gate: Omit<CountedExtraction, "counted"> & {
+    readonly counted: Extract<LargeReadingStart, { kind: "started" }>;
+  },
+): Promise<ExtractionResult> {
+  if (gate.replacesReading) {
+    return runProgressiveReplacement(sink, params, context, run, checkReading, deps.beforeReplace);
+  }
+  if (!gate.durable) persistStagedStartup(sink, params, run);
+  const working = gate.durable
+    ? {
+        ...sink,
+        recordReadProgress: (cursor: number): void => {
+          gate.counted.recordProgress({ kind: "page", cursor });
+        },
+      }
+    : sink;
+  return runPlannedProgressiveExtraction(working, params, context, run);
 }

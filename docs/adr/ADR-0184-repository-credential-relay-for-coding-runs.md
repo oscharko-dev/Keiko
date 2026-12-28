@@ -97,8 +97,10 @@ authenticates the capability itself.
   person's `settings-security.xml`, and the npm auth keys scoped to a registry (`_authToken`,
   `_auth`, `username` with `_password`). Environment reads use a filtered copy of Keiko's
   environment: names starting with `KEIKO_` and the names of model providers and gateways are
-  never visible to a resolver. The resolved credential stays in the relay; the run's settings carry
-  the capability instead.
+  never visible to a `${…}` reference. uv's `UV_INDEX_<NAME>_USERNAME`/`_PASSWORD` are read by that
+  fixed form instead, so an index may be named `aws` or `gateway` and still reaches no other
+  variable. The resolved credential stays in the relay; the run's settings carry the capability
+  instead.
 - **An environment credential is as private as Keiko's exec environment.** `${env.NAME}` (Maven)
   and `${NAME}` (npm) are read from Keiko's own process environment. A variable the person exported
   in the shell that starts Keiko sits in the server's exec environment, and Node cannot scrub that

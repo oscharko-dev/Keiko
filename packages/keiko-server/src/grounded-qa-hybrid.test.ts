@@ -6806,3 +6806,281 @@ describe("createHybridAnswerer correlation threading", () => {
     expect(seenRequests[0]?.logContext?.correlationId).toBe("cid-hybrid-answerer-000001");
   });
 });
+
+// A Pod passage joins a hybrid prompt whole; a window too small for it says so.
+describe("hybrid grounded ask — a long Pod passage", () => {
+  const VALUE = "QX-7731-HALDE";
+  const PASSAGE = `Betriebsanweisung. ${"Die Anlage wird von der Schicht geprueft und notiert. ".repeat(30)}Der Code lautet ${VALUE}.`;
+  const REFUSAL = "No evidence found in the selected knowledge scope.";
+
+  interface LongPassageReply {
+    readonly system: string;
+    readonly user: string;
+    readonly answer: string;
+    readonly kinds: readonly string[];
+    readonly claims: string;
+    readonly instructionTokens: number;
+    readonly activityReasons: readonly string[];
+    readonly declarations: HybridGroundedAnswer["insufficiencyDeclarations"];
+  }
+
+  function declarationFolder(declaredPath: string | undefined): {
+    readonly scopes: readonly ChatConnectedScope[];
+    readonly retrieval: Pick<HybridSeam, "folderRetriever">;
+  } {
+    if (declaredPath === undefined) return { scopes: [], retrieval: {} };
+    const root = tempRoot("declaration");
+    mkdirSync(join(root, "src"), { recursive: true });
+    return {
+      scopes: [{ kind: "directory", root, relativePaths: ["src"], connectedAtMs: NOW }],
+      retrieval: {
+        folderRetriever: (): Promise<RetrievalOnlyOutput> =>
+          Promise.resolve({
+            pack: folderPack("src/read.ts", 0.6, "declaration"),
+            elapsedMs: 1,
+            plan: { state: "ready" } as never,
+            declarationScopeIndexFor: (
+              paths: readonly string[],
+            ): ReadonlyMap<string, "unread-in-scope"> =>
+              new Map(paths.includes(declaredPath) ? [[declaredPath, "unread-in-scope"]] : []),
+          }),
+      },
+    };
+  }
+
+  function passageReply(
+    result: Awaited<ReturnType<typeof handleGroundedAsk>>,
+    sent: Pick<LongPassageReply, "system" | "user">,
+  ): LongPassageReply {
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const wire = result.body as GroundedAnswer;
+    const answer = asHybrid(wire);
+    return {
+      ...sent,
+      answer: answer.content,
+      kinds: answer.uncertainty.map((marker) => marker.kind),
+      claims: answer.uncertainty.map((marker) => marker.claim).join("\n"),
+      instructionTokens: wire.promptContext?.instructionTokens ?? 0,
+      activityReasons: answer.retrievalActivity?.pods.flatMap((pod) => pod.reasonCodes) ?? [],
+      declarations: answer.insufficiencyDeclarations,
+    };
+  }
+
+  async function ask(
+    contextWindow: number,
+    {
+      passage = PASSAGE,
+      chatToolTurn,
+      reply = REFUSAL,
+      question = "What is the code?",
+      maxExcerptChars,
+      declaredPath,
+    }: {
+      passage?: string;
+      chatToolTurn?: object;
+      reply?: string;
+      question?: string;
+      maxExcerptChars?: number;
+      declaredPath?: string;
+    } = {},
+  ): Promise<LongPassageReply> {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const name = `Long Passage ${String(contextWindow)} ${String(passage.length)}`;
+    const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+      displayName: name,
+      ...seedIds(name),
+      documentId: `doc-long-${String(contextWindow)}-${String(passage.length)}`,
+      text: passage,
+      chunkingOptions: { maxTokens: 512, minTokens: 0, overlapTokens: 0 },
+    });
+    updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
+    knowledgeStore.close();
+    const reference = connectorReference(seeded.capsuleId, 1, "anweisung.md");
+    // Two Pods make the hybrid path; only the long one returns a passage.
+    const other = await seedReadyCapsule(`${name} other`);
+    const folder = declarationFolder(declaredPath);
+    const chatId = makeHybridChat(folder.scopes, [
+      { kind: "capsule", capsuleId: seeded.capsuleId, connectedAtMs: NOW },
+      { kind: "capsule", capsuleId: other.capsuleId, connectedAtMs: NOW },
+    ]);
+    const sent = { system: "", user: "" };
+    const result = await handleGroundedAsk(
+      routeCtx(JSON.stringify({ chatId, content: question })),
+      hybridDeps({
+        config: parseGatewayConfig({
+          ...(maxExcerptChars === undefined ? {} : { grounding: { maxExcerptChars } }),
+          providers: [
+            {
+              modelId: CHAT_MODEL,
+              baseUrl: "https://provider.example/v1",
+              apiKey: "test-key",
+              capability: {
+                kind: "chat",
+                contextWindow,
+                maxOutputTokens: 256,
+                toolCalling: false,
+                structuredOutput: true,
+                streaming: true,
+              },
+            },
+          ],
+        }),
+        configPresent: true,
+        ...(chatToolTurn === undefined ? {} : { chatToolTurn: chatToolTurn as never }),
+      }),
+      undefined,
+      undefined,
+      {
+        ...folder.retrieval,
+        connectorRetrieve: (_store, scope) =>
+          Promise.resolve({
+            references:
+              scope.kind === "capsule" && scope.capsuleId !== seeded.capsuleId
+                ? []
+                : [
+                    {
+                      ...reference,
+                      chunkId: seeded.chunkIds[0] ?? reference.chunkId,
+                      citation: {
+                        ...reference.citation,
+                        documentId: seeded.documentId,
+                        sourceId: seeded.sourceId,
+                        characterStart: 0,
+                        characterEnd: passage.length,
+                      },
+                    },
+                  ],
+            noEvidence: false,
+          }),
+        answer: (system, user) => {
+          sent.system = system;
+          sent.user = user;
+          return Promise.resolve(reply);
+        },
+      },
+    );
+    return passageReply(result, sent);
+  }
+
+  it("sends the whole passage and keeps the plain refusal", async () => {
+    const sent = await ask(64_000);
+    expect(sent.user).toContain(VALUE);
+    expect(sent.system).not.toContain("cut short");
+    expect(sent.answer).toBe(REFUSAL);
+  });
+
+  it("marks a passage cut for a small window and says so instead of the refusal", async () => {
+    const sent = await ask(1_850);
+    expect(sent.user).not.toContain(VALUE);
+    expect(sent.system).toContain("cut short");
+    expect(sent.answer).toContain("shortened passages");
+    expect(sent.kinds).toContain("passages-shortened");
+    expect(sent.kinds).not.toContain("no-evidence");
+    // The context meter counts the prompt that was sent, the shortening rule included.
+    const whole = await ask(64_000);
+    expect(sent.instructionTokens).toBeGreaterThan(whole.instructionTokens);
+  });
+
+  it("keeps a German refusal in the question's language", async () => {
+    const sent = await ask(64_000, {
+      question: "Was steht im Vertrag zur Kündigung?",
+      reply: "Keine Belege in den gelieferten Dokumenten gefunden.",
+      maxExcerptChars: 900,
+    });
+    expect(sent.answer).toContain("gekürzten Textstellen");
+    expect(sent.kinds).toContain("passages-shortened");
+  });
+
+  it("records a qualified refusal even when the configured cut fits the window without a refit", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const sent = await ask(64_000, { maxExcerptChars: 900 });
+    expect(sink.events.some((event) => event.op === "search.prompt.window-fitted")).toBe(false);
+    expect(sent.activityReasons).toContain("passages-shortened");
+    const reconciliation = sink.events.find((event) => event.op === "search.citations.reconciled");
+    const record = expectActivityLogProof(
+      "search.citations.reconciled.line",
+      formatActivityLogProofLine(reconciliation ?? {}),
+    );
+    expect(record).toHaveProperty("correlationId", expect.any(String));
+    expect(record).toMatchObject({ passagesShortened: true, shortenedRefusal: true });
+    expect(JSON.stringify(record)).not.toContain(REFUSAL);
+  });
+
+  it("retains an in-scope evidence declaration in the shortened answer", async () => {
+    const declaredPath = "src/a.ts";
+    const reply = `No evidence found in the excerpts.\nMissing evidence: [${declaredPath}]`;
+    const sent = await ask(64_000, { reply, maxExcerptChars: 900, declaredPath });
+    expect(sent.answer).toBe(reply);
+    expect(sent.declarations).toEqual([{ scopePath: declaredPath, state: "unread-in-scope" }]);
+    expect(sent.kinds).toContain("passages-shortened");
+  });
+
+  it.each([
+    "No evidence found for the payment date. However, the contract runs through December.",
+    "No evidence found for the payment date. The contract runs through December.",
+  ])("retains the partial answer %s", async (reply) => {
+    const sent = await ask(64_000, { reply, maxExcerptChars: 900 });
+    expect(sent.answer).toBe(reply);
+    expect(sent.kinds).toContain("passages-shortened");
+  });
+
+  it("keeps the model's own assessment beside the qualified refusal", async () => {
+    const reply = `${REFUSAL}\n\n<assessment>\nLikely 1234.\n</assessment>`;
+    const sent = await ask(1_850, { reply });
+    expect(sent.answer).toContain("shortened passages");
+    expect(sent.answer).toContain("Likely 1234.");
+  });
+
+  it("keeps the plain refusal for an ellipsis the document wrote itself", async () => {
+    const sent = await ask(64_000, { passage: `${PASSAGE} Weiteres folgt…` });
+    expect(sent.system).not.toContain("cut short");
+    expect(sent.answer).toBe(REFUSAL);
+  });
+
+  it("qualifies the refusal when a follow-up search of the turn was shortened", async () => {
+    const chatToolTurn = {
+      knowledgeCitations: {
+        open: (): void => undefined,
+        base: (): undefined => undefined,
+        passages: (): readonly [] => [],
+        shortened: (): boolean => true,
+      },
+      bindEvidenceSources: (): void => undefined,
+      call: (model: ModelPort, request: unknown, signal: AbortSignal): unknown =>
+        model.call(request as never, signal),
+      endedEarly: false,
+      reportsToolAction: false,
+      hasUsableObservation: (): boolean => false,
+    };
+    const sent = await ask(64_000, { chatToolTurn });
+    expect(sent.answer).toContain("shortened passages");
+  });
+
+  it("never copies the model's assessment, and with it a secret, into the marker", async () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const reply = `${REFUSAL}\n\n<assessment>\nUse Authorization: Bearer ${secret} now.\n</assessment>`;
+    const sent = await ask(1_850, { reply });
+    expect(sent.kinds).toContain("passages-shortened");
+    expect(sent.claims).not.toContain(secret);
+  });
+
+  it("leaves the short report of a tool action as it is", async () => {
+    const reply = "Report created. No evidence found for requirement 3.";
+    const chatToolTurn = {
+      knowledgeCitations: {
+        open: (): void => undefined,
+        base: (): undefined => undefined,
+        passages: (): readonly [] => [],
+        shortened: (): boolean => true,
+      },
+      endedEarly: false,
+      reportsToolAction: true,
+      hasUsableObservation: (): boolean => false,
+    };
+    const sent = await ask(64_000, { chatToolTurn, reply });
+    expect(sent.answer).toBe(reply);
+  });
+});

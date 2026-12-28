@@ -20,11 +20,16 @@ const STAGED: CodingWorkbenchRuntimeRevertState = { ...NEWEST, staged: true };
 
 function renderBar(
   revert: CodingWorkbenchRuntimeRevertState | null,
-  options: { readonly busy?: boolean } = {},
+  options: { readonly busy?: boolean; readonly settled?: boolean } = {},
 ): ReturnType<typeof vi.fn> & { readonly view: ReturnType<typeof render> } {
   const onRevert = vi.fn();
   const view = render(
-    <CodingWorkbenchRevertBar revert={revert} busy={options.busy ?? false} onRevert={onRevert} />,
+    <CodingWorkbenchRevertBar
+      revert={revert}
+      busy={options.busy ?? false}
+      settled={options.settled ?? false}
+      onRevert={onRevert}
+    />,
   );
   return Object.assign(onRevert, { view });
 }
@@ -225,6 +230,76 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
+  // FU-1224-09.12: Undo also takes back what somebody else changed while Keiko worked.
+  describe("with files that may hold somebody else's changes", () => {
+    const paths = ["send.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts", "src/f.ts"];
+    const MIXED = { ...NEWEST, fileCount: 9, unattributed: { count: 8, paths } };
+
+    async function askFor(
+      revert: CodingWorkbenchRuntimeRevertState,
+      settled = true,
+    ): Promise<HTMLElement> {
+      render(
+        <CodingWorkbenchRevertBar
+          revert={revert}
+          settled={settled}
+          busy={false}
+          onRevert={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+      return screen.getByRole("group");
+    }
+
+    it("names them in the question, to the ear as well, with Cancel still focused", async () => {
+      const group = await askFor(MIXED);
+
+      expect(group).toHaveAccessibleName(
+        /^9 files return .* a command, an agent, another run or you may have changed them too\./u,
+      );
+      expect(group).toHaveAccessibleDescription(/send\.ts/u);
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+      expect(await axe(group)).toHaveNoViolations();
+    });
+
+    it("reaches every one by keyboard, and counts those it cannot name", async () => {
+      const group = await askFor(MIXED);
+      expect(group).not.toHaveTextContent("f.ts");
+
+      await userEvent.tab({ shift: true });
+      expect(screen.getByRole("button", { name: "Show 1 more" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(group).toHaveTextContent("f.ts");
+      expect(group).toHaveTextContent("Not listed here: 2.");
+    });
+
+    it("says that there are some even when none can be named", async () => {
+      const group = await askFor({ ...NEWEST, unattributed: { count: 1, paths: [] } });
+      expect(group).toHaveAccessibleDescription(/^Not listed here: 1\./u);
+    });
+
+    it.each([true, false])("promises no Restore (settled: %s)", async (settled) => {
+      const group = await askFor(MIXED, settled);
+      expect(group).not.toHaveTextContent("You can restore the changes");
+      expect(group).toHaveTextContent("you may not be able to restore anything afterwards");
+      expect(group.textContent.includes("it stops first")).toBe(!settled);
+    });
+
+    it("says it in German", () => {
+      expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.undo.unattributed"]).toContain(
+        "Auch ein Befehl, ein Agent, ein anderer Lauf oder du können sie geändert haben.",
+      );
+    });
+
+    it("asks as before when Keiko's own edits explain every file", async () => {
+      const group = await askFor(NEWEST);
+      expect(group).toHaveTextContent("You can restore the changes until your next request");
+      expect(group).not.toHaveTextContent("Look at these files first");
+      expect(group).not.toHaveAttribute("aria-describedby");
+    });
+  });
+
   it("retires the confirmation when a newer revision still offers undo", async () => {
     const onRevert = vi.fn();
     const { rerender } = render(
@@ -259,6 +334,18 @@ describe("CodingWorkbenchRevertBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Restore now" }));
 
     expect(onRevert).toHaveBeenCalledExactlyOnceWith("restore");
+  });
+
+  it.each([false, true])("shows a staged undo without a Restore action (settled %s)", (settled) => {
+    const revert = { ...STAGED, restoreUnavailable: true } as const;
+    renderBar(revert, { settled });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo is staged. Keiko could not verify the file state needed to restore the changes.",
+    );
+    expect(screen.queryByRole("button", { name: "Restore changes" })).toBeNull();
+    expect(screen.getByRole("status").textContent?.includes("Stop the run to keep the undo.")).toBe(
+      !settled,
+    );
   });
 
   it("says what the undo did to the staged changes, and never claims more than it did", () => {

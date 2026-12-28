@@ -282,6 +282,7 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.composer.commands.init.description",
     "codingWorkbench.composer.commands.review.description",
     "codingWorkbench.composer.blocked.commandsLoading",
+    "codingWorkbench.composer.enterIgnored",
     "codingWorkbench.event.failure.invalid-intent",
     "codingWorkbench.event.failure.workspace-unqualified",
     "codingWorkbench.event.failure.runtime-supervisor-grants-acl",

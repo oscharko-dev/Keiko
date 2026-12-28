@@ -10,7 +10,7 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { ApiError } from "@/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CapsuleDetail, resumeButtonLabel, staleChunksTone } from "./capsule-detail";
-import { contextualStatusText, runErrorText } from "../run-reason-text";
+import { compatibilityReasonLabel, contextualStatusText, runErrorText } from "../run-reason-text";
 import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
 import type {
   CapsuleContextualRetrievalHealth,
@@ -891,6 +891,104 @@ describe("CapsuleDetail — embedding compatibility section", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The cards of Technical details say in words what the server names with a code (FU-1223-04.55)
+// ---------------------------------------------------------------------------
+
+/** The small line of the card with this label: the place that showed the server's code. */
+function cardMeta(section: HTMLElement, label: string): string {
+  const card = within(section).getByText(label).closest(".lkd-metric-card");
+  return card?.querySelector(".lkd-metric-meta")?.textContent ?? "";
+}
+
+async function renderTechnicalDetails(
+  health: CapsuleHealth,
+  locale: "en" | "de",
+  t: I18nTranslate,
+): Promise<void> {
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  await loadLocaleMessages(locale);
+  render(
+    <I18nProvider>
+      <CapsuleDetail fetchDetailImpl={resolveDetail({ ...FULL_DETAIL, health })} />
+    </I18nProvider>,
+  );
+  await openAdvanced(userEvent.setup(), t);
+}
+
+describe.each([
+  ["en", englishT],
+  ["de", germanT],
+] as const)("CapsuleDetail — technical detail cards in words (%s)", (locale, t) => {
+  it.each([
+    ["compatible", "current-model-matches-pinned"],
+    ["unknown", "gateway-config-missing"],
+    ["unknown", "no-current-embedding-model"],
+    ["incompatible", "pinned-model-not-configured"],
+    ["incompatible", "configured-model-not-embedding"],
+    ["incompatible", "gateway-provider-mismatch"],
+    ["incompatible", "pinned-model-not-central"],
+  ] as const)("names the cause of %s without the code %s", async (status, reason) => {
+    const embeddingCompatibility: CapsuleHealth["embeddingCompatibility"] = {
+      status,
+      reason,
+      pinnedModelId: "old",
+      pinnedProvider: "openai",
+      pinnedVectorDimensions: 8,
+      pinnedVectorMetric: "cosine",
+      message: "server sentence",
+    };
+    await renderTechnicalDetails({ ...BASE_HEALTH, embeddingCompatibility }, locale, t);
+    const section = await screen.findByRole("region", {
+      name: t("localKnowledge.detail.compatibility.title"),
+    });
+    expect(section).not.toHaveTextContent(reason);
+    expect(cardMeta(section, t("localKnowledge.detail.compatibility.metric"))).toBe(
+      compatibilityReasonLabel(reason, t),
+    );
+  });
+
+  it("shows no code when the server names no cause", async () => {
+    const { embeddingCompatibility: _named, ...unnamed } = BASE_HEALTH;
+    void _named;
+    await renderTechnicalDetails(unnamed, locale, t);
+    const section = await screen.findByRole("region", {
+      name: t("localKnowledge.detail.compatibility.title"),
+    });
+    expect(section).not.toHaveTextContent(/legacy-health/iu);
+    expect(cardMeta(section, t("localKnowledge.detail.compatibility.metric"))).toBe(
+      compatibilityReasonLabel(undefined, t),
+    );
+  });
+
+  it.each(["capsule", "env", "default"] as const)(
+    "says in words where the %s retrieval settings come from",
+    async (source) => {
+      const contextualRetrieval: CapsuleContextualRetrievalHealth = {
+        enabled: false,
+        source,
+        status: "disabled",
+        strict: false,
+        rebuildRequired: false,
+        staleChunkCount: 0,
+        degradedChunkCount: 0,
+        message: "server sentence",
+      };
+      await renderTechnicalDetails({ ...BASE_HEALTH, contextualRetrieval }, locale, t);
+      const section = await screen.findByRole("region", {
+        name: t("localKnowledge.detail.context.title"),
+      });
+      const words = {
+        en: { capsule: "this pod", env: "environment variable", default: "default" },
+        de: { capsule: "dieser Pod", env: "Umgebungsvariable", default: "Standard" },
+      };
+      expect(cardMeta(section, t("localKnowledge.detail.context.retrievalContext"))).toBe(
+        t("localKnowledge.detail.context.settingsSource", { source: words[locale][source] }),
+      );
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Contextual retrieval section
 // ---------------------------------------------------------------------------
 
@@ -1128,12 +1226,12 @@ describe("CapsuleDetail — sources section", () => {
 
     await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(2));
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/local-knowledge/capsules/cap-test-1/connection",
+      "/api/local-knowledge/capsules/cap-test-1/sources/src-1",
       expect.objectContaining({ method: "DELETE" }),
     );
   });
 
-  it("offers no removal for one of several document rows", async () => {
+  it("offers removal for one of several document rows", async () => {
     const user = userEvent.setup();
     const twoSources: CapsuleDetailData = {
       ...FULL_DETAIL,
@@ -1146,7 +1244,7 @@ describe("CapsuleDetail — sources section", () => {
 
     await user.click(await screen.findByRole("button", { name: "More actions for Project Docs" }));
     expect(screen.getByRole("menuitem", { name: /Choose folder again/u })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Remove from pod" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Remove from pod" })).toBeInTheDocument();
   });
 });
 
@@ -1629,7 +1727,10 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
     });
   });
 
-  it("shows no error when the person pauses the resumed run", async () => {
+  it.each([
+    ["the person pauses the resumed run", "indexing-cancelled"],
+    ["the search model changed under the resumed run", "SEARCH_MODEL_CHANGED"],
+  ])("shows no error when %s", async (_name, code) => {
     const detail: CapsuleDetailData = {
       ...FULL_DETAIL,
       health: {
@@ -1642,9 +1743,7 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
         },
       },
     };
-    const resumeImpl = vi
-      .fn()
-      .mockRejectedValue(new ApiError("indexing-cancelled", "Indexing job was cancelled.", 409));
+    const resumeImpl = vi.fn().mockRejectedValue(new ApiError(code, "Indexing job ended.", 409));
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} resumeImpl={resumeImpl} />);
 
     await userEvent.click(
@@ -1655,7 +1754,39 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
     });
     await (resumeImpl.mock.results[0]?.value as Promise<unknown>).catch(() => undefined);
     await screen.findByRole("button", { name: "Resume interrupted processing" });
-    expect(screen.queryByText(/Indexing job was cancelled/u)).toBeNull();
+    expect(screen.queryByText(/Indexing job ended/u)).toBeNull();
+  });
+
+  it("asks to wait when an open search model change refuses Continue", async () => {
+    const detail: CapsuleDetailData = {
+      ...FULL_DETAIL,
+      health: {
+        ...FULL_DETAIL.health,
+        indexingRecovery: {
+          jobId: "job-kept",
+          state: "resumable",
+          sourceCount: 1,
+          processedDocuments: 0,
+        },
+      },
+    };
+    const resumeImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("search-model-change-open", "Being changed.", 409));
+    render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} resumeImpl={resumeImpl} />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Resume interrupted processing" }),
+    );
+
+    const notice = await screen.findByRole("region", {
+      name: "The search model was being changed",
+    });
+    expect(notice).toHaveAttribute("data-tone", "warn");
+    expect(notice).toHaveTextContent(
+      "Finish or repeat it in the Knowledge Pods hub, or discard it there.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

@@ -18,15 +18,16 @@
 // already persisted for completed documents are kept (the source-of-truth for resume is
 // the chunks/vectors tables, not the in-flight buffer).
 //
-// Force mode: passes `force=true` into the chunker per document so existing chunks are
-// replaced from the current source text, then re-embeds. Discovery's incremental
-// fast-path is bypassed (the skipped outcome is re-shaped to persisted in
-// handleFileExtracted) so chunk-and-embed re-runs even for unchanged file hashes.
+// Force mode: every file is read again (`rereadsUnchanged`), and `force=true` in the chunker
+// replaces its chunks, which are then embedded, except for passages whose text this run embedded when
+// it moved the pod onto another search model. A forced run that only renews vectors
+// (`replacementIdentity.reembedOnly`) keeps the stored text of an unchanged file instead: its
+// skipped outcome is re-shaped to persisted in handleFileExtracted, so chunk-and-embed re-runs.
 // Recovery mode (partial vector coverage, non-force): re-embeds using existing chunks
 // only — the chunker runs with force=false so it reuses the already-correct chunk rows.
 
-import { recognitionRefusal, type RecognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
 import { randomUUID } from "node:crypto";
+import { recognitionRefusal, type RecognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
 import type { DatabaseSync } from "node:sqlite";
 
 import type {
@@ -48,6 +49,7 @@ import {
   DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
   LARGE_DOCUMENT_DIAGNOSTIC_CODES,
   largeDocumentPolicyFingerprint,
+  parseLearnedFurniture,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
   assertCompatibleEmbeddingIdentity,
@@ -57,7 +59,8 @@ import {
   type OpenAIEmbeddingAdapter,
 } from "@oscharko-dev/keiko-model-gateway";
 
-import { chunkDocument } from "../chunking/chunker-runner.js";
+import { chunkDocument, chunkDocumentOverTurns } from "../chunking/chunker-runner.js";
+import { isTabularParser } from "../parsers/tabular.js";
 import {
   countChunksForDocument,
   deleteChunksForDocument,
@@ -73,9 +76,24 @@ import {
 import {
   getCapsule,
   updateCapsuleEmbeddingModelIdentity,
-  updateCapsuleState,
+  writeCapsuleState,
 } from "../capsule-lifecycle.js";
+import {
+  capsuleAnswersWhileIndexing,
+  PUBLISHED_INDEX_EXISTS_SQL,
+} from "../capsule-answerability.js";
 import { discoverAndExtract } from "../discovery/discovery-runner.js";
+import {
+  LARGE_READING_RETRY_LIMIT,
+  startLargeReading,
+  type LargeReadingStart,
+  type StartedLargeReading,
+} from "./large-reading-retry.js";
+import {
+  keepsUnchangedTextAfterEmptyExtraction,
+  retainsTextAfterExtractionFailure,
+} from "../discovery/extract.js";
+import { inTransaction } from "../embedding-migration-record.js";
 import {
   DEFAULT_DISCOVERY_OPTIONS,
   MAX_DISCOVERY_DEPTH_CEILING,
@@ -90,25 +108,33 @@ import {
   insertDiagnosticRow,
   listPersistedDocumentsForSource,
   readDocumentTextRow,
+  readExistingDocumentRow,
+  selectPageDiagnostics,
   updateDocumentStatusRow,
 } from "../discovery/persist.js";
-import type {
-  DiscoveryError,
-  ExtractionEvent,
-  ExtractionOutcome,
-  ExtractionResult,
+import {
+  ExtractionWithdrawalWriteError,
+  type DiscoveryError,
+  type ExtractionEvent,
+  type ExtractionOutcome,
+  type ExtractionResult,
+  type ExtractionWithdrawal,
 } from "../discovery/types.js";
 import { listCapsuleSources } from "../source-lifecycle.js";
+import type { KnowledgeStore } from "../store.js";
 import { LEXICAL_ANALYZER_KEY } from "../retrieval/lexical-normalization.js";
 import { settleEmbeddingSpacePin } from "./embedding-space-pin.js";
 import {
   BoundedIndexingCancelledError,
   BoundedIndexingPolicyError,
+  boundedPassageFrontier,
   chunkDocumentBounded,
   embedDocumentChunksBounded,
+  type BoundedEmbedDeps,
 } from "./bounded-indexing.js";
 import { resolveCapsuleModelUsePolicy } from "../model-use-policy.js";
 import { selectExtractionCheckpoint, upsertExtractionCheckpoint } from "./checkpoint-persist.js";
+import { failedWhileEmbedding, isLargeDocumentCheckpoint } from "./checkpoint-resume.js";
 
 import {
   finalizeJobRow,
@@ -121,20 +147,32 @@ import {
 } from "./job-persist.js";
 import { embedChunkBatch, embeddingEndpointHost } from "./embedding-batcher.js";
 import {
+  NO_GATEWAY_EVIDENCE,
+  followedBy,
+  gatewayEvidenceOf,
+  streakAfter,
+  type GatewayEvidence,
+} from "./gateway-evidence.js";
+import {
   dropPodIndexForModel,
   POD_INDEX_INCOMPLETE_CODE,
   POD_INDEX_TEXT_UNAVAILABLE_CODE,
   readActiveCentralEmbeddingEpoch,
   replacePodIndexModel,
   SEARCH_MODEL_CHANGED_CODE,
+  storedVectorOf,
   type PodIndexReplacement,
 } from "../embedding-migration.js";
 import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
 import {
   captureDocumentVersion,
-  rollBackFailedTransaction,
+  holdDocumentVersion,
+  insertRawRows,
+  versionInPlace,
   writeDocumentVersion,
   type DocumentVersion,
+  type PreparedIndexRows,
+  type VersionInPlace,
   type RawTableRow,
 } from "./document-version.js";
 import {
@@ -143,6 +181,7 @@ import {
   logDigest,
   startKnowledgeLogTimer,
 } from "../knowledge-log.js";
+import { failureCauseOf, withFailureCause } from "../failure-cause.js";
 import { rootErrorKind } from "../root-error-kind.js";
 import {
   countVectorsForCapsule,
@@ -153,6 +192,26 @@ import {
   selectChunksForDocument,
   type VectorInsertRow,
 } from "./vector-persist.js";
+import {
+  deleteRunningIndexRecord,
+  holdCheckpoint,
+  putBackCheckpoint,
+  readRunningIndexRecord,
+  recordedIndexIsComplete,
+  restorableHeldCheckpoint,
+  writeRunningIndexRecord,
+  type HeldCheckpoint,
+  type RunningIndexRecord,
+} from "./running-index-record.js";
+import { settledPodState, type SettledPodState } from "./settled-pod-state.js";
+import {
+  discardStagedRows,
+  prepareStagedIndexRows,
+  publishStagedRows,
+  stageVersion,
+  type StageOptions,
+  type StagedVersion,
+} from "./staged-version.js";
 import {
   countLexicalRowsForDocument,
   deleteLexicalRowsForDocument,
@@ -170,7 +229,8 @@ import {
   type IndexingResult,
   type PodReplacementIdentity,
 } from "./types.js";
-import { emitIndexingActivity } from "./orchestrator-activity-log.js";
+import { splitOffStoredVectors, type ReusedVectors } from "./reused-vectors.js";
+import { emitIndexingActivity, type StoredLargeDocument } from "./orchestrator-activity-log.js";
 import {
   emitPreflightActivity,
   type PreflightActivity,
@@ -186,6 +246,7 @@ import {
   readStoredAugmentedText,
   type StoredChunkIndexedTextColumns,
 } from "./chunk-indexed-text-persist.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 // ─── Abort helper ─────────────────────────────────────────────────────────────
 // Reads `signal?.aborted` through a function call so TypeScript's control-flow analysis
@@ -308,7 +369,8 @@ interface RunState {
   // same run would only double the cost.
   force: boolean;
   // Whether this run renewed the vectors of every stored chunk before it looked at the files. A
-  // document found unchanged afterwards was processed by this run, not skipped.
+  // document found unchanged afterwards was processed by this run, not skipped, and a passage that
+  // comes out the same when a document is cut again keeps its vector (`storedVectorReader`).
   vectorsRenewed: boolean;
   totalDocuments: number;
   processedDocuments: number;
@@ -318,7 +380,7 @@ interface RunState {
   vectorsPersisted: number;
   lastResumeToken: ChunkId | null;
   lastError?: IndexingJobError;
-  // Circuit breaker: transient adapter failures since the last successfully embedded document.
+  // Circuit breaker: unanswered embedding calls since the last answer (gateway-evidence.ts).
   // A dead or saturated gateway produces ONLY transient failures, so this climbing without an
   // intervening success is outage evidence; deterministic failures (parse errors, unsupported
   // formats) and skips say nothing about the gateway and leave the count untouched.
@@ -333,24 +395,31 @@ interface RunState {
   // Walk-level scope errors within failedDocuments. They are diagnostics about the WALK, not
   // attempted documents, so the honest-status ratio subtracts them from its numerator.
   discoveryFailedDocuments: number;
-  // Pre-run per-document snapshots captured at "file-discovered" time (see the "Per-document
-  // restore snapshot" section below), keyed by DocumentId. Restored only if that same
-  // document's re-processing ends this run in failure.
-  readonly restoreSnapshots: Map<string, DocumentVersion>;
+  // The version each document had before this run replaces it, keyed by DocumentId (see the
+  // "Per-document versions" section below). It comes back unless the new version is completed. One
+  // that never left its place is only known here, so it cannot be written over itself.
+  readonly restoreSnapshots: Map<string, DocumentVersion | VersionInPlace>;
   releaseHold?: () => void;
   // This run wrote the terminal state of its job row; the row is not read again to learn that.
   jobRowClosed?: true;
   readonly parkedVersions: Map<string, ParkedVersion>;
+  // New versions of large documents, built beside the stored ones.
+  readonly stagedVersions: Map<string, StagedVersion>;
+  largeReading:
+    { readonly documentId: DocumentId; readonly attempt: StartedLargeReading } | undefined;
   // Documents that had a complete index when the run reached them and are not settled yet.
   readonly replacing: Set<DocumentId>;
-  // Whether the pod answered questions when the run began.
+  // The pod's state when the run began.
+  readonly lifecycleAtStart: KnowledgeCapsule["lifecycleState"];
+  // What the store says about the index in place; see `running-index-record.ts`.
+  indexRecord: RunningIndexRecord;
+  // The pod answered when the run began: it was ready, or an interrupted run left its index complete.
   readonly answeredAtStart: boolean;
   // The run had to drop the pod's index to move it onto another search model.
   indexDropped: boolean;
-  // Why a document failed on an unexpected throw, kept until its failure line is written.
-  readonly internalCauseKinds: Map<string, string>;
   // Documents in a row that failed on the same unexpected throw; see INTERNAL_FAILURE_LIMIT.
-  repeatedInternalFailure: { readonly causeKind: string; readonly count: number } | undefined;
+  repeatedInternalFailure:
+    { readonly causeKind: string; readonly count: number; readonly cause: unknown } | undefined;
   // Chunked documents waiting for a shared embedding flush (#4780), in discovery order. Their
   // restore snapshots stay captured until the flush finalizes them.
   readonly pendingEmbedding: PendingEmbeddingDocument[];
@@ -388,6 +457,12 @@ function emitProgress(options: IndexingOptions, event: IndexingEvent): void {
   } catch {
     // intentionally swallowed — progress sinks must not affect run correctness
   }
+}
+
+// Whether the run reads unchanged files again. A forced run does, except when its caller only wants
+// the vectors renewed: then the stored text of an unchanged file is good enough.
+function rereadsUnchanged({ force, replacementIdentity }: IndexingOptions): boolean {
+  return force === true && replacementIdentity?.reembedOnly !== true;
 }
 
 // ─── Activity log ─────────────────────────────────────────────────────────────
@@ -443,25 +518,31 @@ function documentLogContext(
 // the change's rows now: the run, pinned to the earlier model, never deletes them and cannot add
 // rows of its own, so it ends with the identity-drift error instead of continuing.
 function refuseWhenPodMoved(state: RunState): void {
-  const db = state.options.store._internal.db;
-  if (podMovedSinceRunStart(state, readPodModel(db, state.capsule.id))) {
-    throw new IndexingError(
+  if (podIsMoved(state)) throw new PodMovedError();
+}
+
+// An intended stop, not a defect: the job ends with this code and this sentence (`thrownJobFailure`).
+class PodMovedError extends IndexingError {
+  public constructor() {
+    super(
       "INCOMPATIBLE_EMBEDDING_IDENTITY",
-      "the pod moved to another embedding model during the run",
+      "The pod was moved to another search model while it was being indexed, so this run stopped. " +
+        "Start indexing again.",
     );
   }
 }
 
 // Counted where a document's outcome is settled, so documents that shared one embedding call count in
 // the order they settle, and every outcome other than an internal error ends the streak.
-function trackInternalFailure(state: RunState, causeKind: string | undefined): void {
+function trackInternalFailure(state: RunState, failure: IndexingJobError | undefined): void {
+  const causeKind = internalCauseKind(failure);
   if (causeKind === undefined) {
     state.repeatedInternalFailure = undefined;
     return;
   }
   const previous = state.repeatedInternalFailure;
   const count = previous?.causeKind === causeKind ? previous.count + 1 : 1;
-  state.repeatedInternalFailure = { causeKind, count };
+  state.repeatedInternalFailure = { causeKind, count, cause: failureCauseOf(failure) };
 }
 
 function clearDocumentArtifacts(
@@ -470,10 +551,11 @@ function clearDocumentArtifacts(
   options: { readonly deleteChunks: boolean },
 ): void {
   refuseWhenPodMoved(state);
-  deleteVectorsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
+  const { db } = storeInWork(state, documentId)._internal;
+  deleteVectorsForDocument(db, state.capsule.id, documentId);
   if (options.deleteChunks) {
-    deleteLexicalRowsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
-    deleteChunksForDocument(state.options.store._internal.db, state.capsule.id, documentId);
+    deleteLexicalRowsForDocument(db, state.capsule.id, documentId);
+    deleteChunksForDocument(db, state.capsule.id, documentId);
   }
 }
 
@@ -482,19 +564,10 @@ function markDocumentFailed(state: RunState, documentId: DocumentId): void {
 }
 
 // ─── Per-document versions ─────────────────────────────────────────────────────
-// A changed page's previous chunks/vectors are destroyed before its re-embed is attempted
-// (real re-extraction cascade-deletes parsed_units -> chunks -> vectors; a force/stale
-// re-chunk deletes chunks -> vectors directly) — a per-page embed failure used to leave the
-// page with zero vectors instead of its previous (good) ones. This section captures a raw,
-// column-exact snapshot of a document's dependent rows synchronously at "file-discovered"
-// time (before extraction or re-chunking can touch anything). The previous version is put back as
-// soon as the new one only waits for its context texts and vectors, so the pod keeps answering from it; the new one is
-// published complete, in one transaction (see `document-version.ts`). It is also what a document
-// whose processing fails or is stopped returns to.
-// Only a document that already has confirmed vectors from a prior run is worth protecting, and
-// only outside the progressive/bounded large-document path — that path owns its own
-// checkpointed resume semantics (partial progress is meant to be resumed, not reverted) and
-// must not be disturbed by an unrelated restore.
+// A complete index stays live while a replacement is extracted, chunked and embedded in a
+// staging store. A document with partial vectors can still use the in-place retry path. A
+// snapshot lets an in-place failure restore what was already usable.
+// Asked only for a document without a complete index: a complete one stays live beside the new one.
 function eligibleForRestoreSnapshot(
   db: DatabaseSync,
   capsuleId: KnowledgeCapsuleId,
@@ -512,11 +585,336 @@ function captureRestoreSnapshotIfEligible(state: RunState, documentId: DocumentI
   if (version !== undefined) state.restoreSnapshots.set(String(documentId), version);
 }
 
-// The document reached its outcome for this run: nothing of it waits or can be restored any more.
-function discardRestoreSnapshot(state: RunState, documentId: DocumentId): void {
+/** The store that the document's version in work is written to. */
+function storeInWork(state: RunState, documentId: DocumentId): KnowledgeStore {
+  return state.stagedVersions.get(String(documentId))?.store ?? state.options.store;
+}
+
+// Legacy stores may still carry vectors from an earlier model. The in-place repair path filters
+// them on restore; an incompatible index cannot be the version kept live during replacement.
+function liveVectorsMatchModel(state: RunState, documentId: DocumentId): boolean {
+  const { db } = state.options.store._internal;
+  const { provider, modelId, vectorDimensions } = state.capsule.embeddingModelIdentity;
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM vectors WHERE capsule_id = :capsule AND document_id = :document
+       AND (embedding_model_provider <> :provider OR embedding_model_id <> :model
+         OR vector_dimensions <> :dimensions) LIMIT 1`,
+      )
+      .get({
+        capsule: String(state.capsule.id),
+        document: String(documentId),
+        provider,
+        model: modelId,
+        dimensions: vectorDimensions,
+      }) === undefined
+  );
+}
+
+// A document without a complete index keeps its combined extraction and embedding progress in
+// place. A replacement keeps the complete previous index there and writes new rows beside it.
+function stageNewVersion(
+  state: RunState,
+  documentId: DocumentId,
+  { keepsText, mirrorsProgress }: Pick<StageOptions, "keepsText" | "mirrorsProgress">,
+): KnowledgeStore | undefined {
+  if (!state.replacing.has(documentId)) return undefined;
+  refuseWhenPodMoved(state);
+  const key = String(documentId);
+  const alreadyStaged = state.stagedVersions.get(key);
+  if (alreadyStaged !== undefined) return alreadyStaged.store;
+  if (!liveVectorsMatchModel(state, documentId)) return undefined;
+  const { store } = state.options;
+  const previous = versionInPlace(store._internal.db, state.capsule.id, documentId);
+  if (previous === undefined) return undefined;
+  const interrupted = state.indexRecord.progress?.find((entry) => entry.documentId === key);
+  let staged: StagedVersion;
+  try {
+    staged = stageVersion(store, state.capsule.id, documentId, {
+      keepsText,
+      mirrorsProgress,
+      interrupted,
+    });
+  } catch (cause) {
+    // Nothing was published. Let the run report a store failure without changing the prior status.
+    throw new SettlementFailedError(
+      new IndexingError(
+        "PERSISTENCE_FAILED",
+        "the document's staging store could not be prepared",
+        { cause },
+      ),
+    );
+  }
+  state.restoreSnapshots.set(key, previous);
+  state.stagedVersions.set(key, staged);
+  if (staged.held !== undefined) {
+    recordIndexInPlace(state, { ...state.indexRecord, held: staged.held });
+  }
+  return staged.store;
+}
+
+// A buffered document may finish while another document's bounded run is starting. Only the
+// owner of the mirrored checkpoint may release it.
+function indexRecordAfterStaging(
+  record: RunningIndexRecord,
+  documentId: DocumentId,
+  published: boolean,
+  retained?: HeldCheckpoint,
+): RunningIndexRecord {
+  const key = String(documentId);
+  const { held, progress = [], ...rest } = record;
+  const releasesHeld = held?.documentId === key;
+  const replacesProgress = [published, retained !== undefined].some(Boolean);
+  const other = replacesProgress ? progress.filter((entry) => entry.documentId !== key) : progress;
+  const changed = [releasesHeld, other.length !== progress.length, retained !== undefined].some(
+    Boolean,
+  );
+  if (!changed) return record;
+  const remaining = retained === undefined ? other : [...other, retained];
+  return {
+    ...rest,
+    held: releasesHeld ? undefined : held,
+    progress: remaining.length === 0 ? undefined : remaining,
+  };
+}
+
+// Publish the complete replacement or discard it along with its staged checkpoint. A refused
+// write leaves the staging store available to settle the same version on retry.
+function settleStagedVersion(
+  state: RunState,
+  documentId: DocumentId,
+  decision: "publish" | "discard" | "keep-reading",
+  preparedIndex?: PreparedIndexRows,
+): void {
+  const key = String(documentId);
+  const staged = state.stagedVersions.get(key);
+  if (staged === undefined) return;
+  const published = decision === "publish";
+  if (published) refuseWhenPodMoved(state);
+  const { store } = state.options;
+  const { db } = store._internal;
+  const earlier = state.indexRecord.progress?.find((entry) => entry.documentId === key);
+  const discardsRetriedVersion = [
+    !published,
+    earlier !== undefined,
+    staged.held !== undefined,
+  ].every(Boolean);
+  const row = discardsRetriedVersion ? holdCheckpoint(db, state.capsule.id, key).row : null;
+  const retained =
+    row?.job_id === state.jobId
+      ? {
+          documentId: key,
+          row: cancellationRequested(state) ? { ...row, phase: "cancelled" } : row,
+        }
+      : undefined;
+  const record = indexRecordAfterStaging(state.indexRecord, documentId, published, retained);
+  inWriteTransaction(db, "the staged document version could not be settled", () => {
+    if (published) {
+      publishStagedRows(store, staged, state.capsule.id, documentId, preparedIndex);
+      invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
+      preparedIndex?.release();
+    } else {
+      discardStagedRows(store, staged, state.capsule.id, documentId, decision === "keep-reading");
+    }
+    if (record !== state.indexRecord) writeRunningIndexRecord(db, state.capsule.id, record);
+  });
+  preparedIndex?.committed();
+  if (published) state.restoreSnapshots.delete(key);
+  state.stagedVersions.delete(key);
+  state.indexRecord = record;
+  staged.store.close();
+}
+
+// A store that refused to discard a staged version until the end: its previous one is in place, and
+// the end of the run puts the checkpoint back.
+function closeLeftStagedVersions(state: RunState): void {
+  const left = [...state.stagedVersions.values()];
+  state.stagedVersions.clear();
+  for (const staged of left) staged.store.close();
+}
+
+function recordIndexInPlace(state: RunState, record: RunningIndexRecord): void {
+  writeRunningIndexRecord(state.options.store._internal.db, state.capsule.id, record);
+  state.indexRecord = record;
+}
+
+// Right before the first write that takes the rows of a document with a complete index away.
+function recordIndexGap(state: RunState, documentId: DocumentId): void {
+  if (!state.indexRecord.complete || !state.replacing.has(documentId)) return;
+  recordIndexInPlace(state, { ...state.indexRecord, complete: false });
+}
+
+// Once a document has its previous or its new version in place.
+function recordIndexWithoutGap(state: RunState): void {
+  if (state.indexRecord.complete || !podIndexIsComplete(state)) return;
+  recordIndexInPlace(state, { ...state.indexRecord, complete: true });
+}
+
+// The large document is about to be replaced where it is after all, by a read that failed before or
+// while its new version was built: that one goes, and the previous one is held like any other.
+function replaceInPlace(state: RunState, documentId: DocumentId): void {
+  if (state.stagedVersions.has(String(documentId))) {
+    settleStagedVersion(state, documentId, "discard");
+    state.restoreSnapshots.delete(String(documentId));
+  }
+  holdLargeVersion(state, documentId);
+  recordIndexGap(state, documentId);
+}
+
+// Runs right before the first write that replaces a document's rows, on every path that does so. What
+// is held is the complete index of a large document; a partial one is progress, which its checkpoint
+// resumes. `replacing` holds only documents this run discovered and has not settled, so the text of
+// a path that the walk refuses is never held and cannot come back.
+function holdLargeVersion(state: RunState, documentId: DocumentId): void {
+  if (!state.replacing.has(documentId)) return;
+  if (state.restoreSnapshots.has(String(documentId))) return;
+  const { db } = state.options.store._internal;
+  const version = holdDocumentVersion(db, state.capsule.id, documentId);
+  if (version !== undefined) state.restoreSnapshots.set(String(documentId), version);
+}
+
+function takeRestoreSnapshot(
+  state: RunState,
+  documentId: DocumentId,
+): DocumentVersion | VersionInPlace | undefined {
+  settleStagedVersion(state, documentId, "discard");
+  return forgetRestoreSnapshot(state, documentId);
+}
+
+function forgetRestoreSnapshot(
+  state: RunState,
+  documentId: DocumentId,
+): DocumentVersion | VersionInPlace | undefined {
+  const snapshot = state.restoreSnapshots.get(String(documentId));
   state.restoreSnapshots.delete(String(documentId));
   state.parkedVersions.delete(String(documentId));
   state.replacing.delete(documentId);
+  return snapshot;
+}
+
+function releaseWithdrawnVersion(state: RunState, documentId: DocumentId): void {
+  const key = String(documentId);
+  const staged = state.stagedVersions.get(key);
+  state.stagedVersions.delete(key);
+  forgetRestoreSnapshot(state, documentId)?.release?.();
+  staged?.store.close();
+}
+
+function commitDocumentWithdrawal(
+  state: RunState,
+  documentId: DocumentId,
+  write: () => void,
+): void {
+  const { db } = state.options.store._internal;
+  const { withdrawal, inspections, ...current } = state.indexRecord;
+  const inspected = inspections?.filter(({ jobId }) => jobId !== withdrawal?.inspectionJobId);
+  const remaining = indexRecordAfterStaging(
+    {
+      ...current,
+      ...(inspections === null ? { inspections } : {}),
+      ...(inspected !== undefined && inspected.length > 0 ? { inspections: inspected } : {}),
+    },
+    documentId,
+    true,
+  );
+  try {
+    try {
+      inWriteTransaction(db, "the document withdrawal could not be settled", () => {
+        write();
+        writeRunningIndexRecord(db, state.capsule.id, remaining);
+      });
+      state.indexRecord = remaining;
+    } finally {
+      releaseWithdrawnVersion(state, documentId);
+    }
+  } catch (cause) {
+    throw new ExtractionWithdrawalWriteError(cause);
+  }
+}
+
+function logDocumentWithdrawal(
+  state: RunState,
+  documentId: DocumentId,
+  reason: ExtractionWithdrawal,
+  intentWriteFailure?: { readonly cause: unknown },
+): void {
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.document.withdrawn",
+    context: documentLogContext(state, documentId),
+    reason,
+    ...(intentWriteFailure === undefined ? {} : { intentWriteFailure }),
+  });
+}
+
+function withdrawDocumentVersion(
+  state: RunState,
+  documentId: DocumentId,
+  reason: ExtractionWithdrawal,
+  write: () => void,
+): void {
+  const { db } = state.options.store._internal;
+  let previous: ReturnType<typeof readExistingDocumentRow>;
+  try {
+    refuseWhenPodMoved(state);
+    previous = readExistingDocumentRow(db, state.capsule.id, documentId);
+  } catch (cause) {
+    throw new ExtractionWithdrawalWriteError(cause);
+  }
+  if (previous !== undefined) {
+    // Keep an explicit refusal across a restart if the removal transaction cannot complete.
+    const inspectionJobId =
+      state.indexRecord.inspections?.some(({ jobId }) => jobId === state.jobId) === true
+        ? state.jobId
+        : undefined;
+    state.indexRecord = {
+      ...state.indexRecord,
+      withdrawal: {
+        documentId: String(documentId),
+        contentHash: previous.content_hash,
+        reason,
+        ...(inspectionJobId === undefined ? {} : { inspectionJobId }),
+      },
+    };
+    try {
+      writeRunningIndexRecord(db, state.capsule.id, state.indexRecord);
+    } catch (cause) {
+      // The store may refuse the intent payload while accepting the atomic withdrawal itself.
+      commitDocumentWithdrawal(state, documentId, write);
+      logDocumentWithdrawal(state, documentId, reason, { cause });
+      return;
+    }
+  }
+  commitDocumentWithdrawal(state, documentId, write);
+  logDocumentWithdrawal(state, documentId, reason);
+}
+
+function finishPendingWithdrawal(state: RunState): void {
+  const { withdrawal } = state.indexRecord;
+  if (withdrawal === undefined) return;
+  if (withdrawal === null) {
+    throw new ExtractionWithdrawalWriteError(new Error("The withdrawal record is unreadable"));
+  }
+  refuseWhenPodMoved(state);
+  const { db } = state.options.store._internal;
+  const { id: capsuleId } = state.capsule;
+  const documentId = withdrawal.documentId as DocumentId;
+  commitDocumentWithdrawal(state, documentId, () => {
+    const previous = readExistingDocumentRow(db, capsuleId, documentId);
+    if (previous === undefined) return;
+    if (previous.content_hash !== withdrawal.contentHash) {
+      throw new Error("The stored document changed while its withdrawal was pending");
+    }
+    deleteDocumentRow(db, capsuleId, documentId);
+    invalidateVectorIndexStateForCapsules(db, [capsuleId]);
+  });
+  logDocumentWithdrawal(state, documentId, withdrawal.reason);
+}
+
+// The document reached its outcome for this run: nothing of it waits or can be restored any more.
+function discardRestoreSnapshot(state: RunState, documentId: DocumentId): void {
+  takeRestoreSnapshot(state, documentId)?.release?.();
+  recordIndexWithoutGap(state);
 }
 
 // Why the snapshot is put back. A failed update keeps answering from the previous version but is
@@ -531,6 +929,8 @@ interface ParkedVersion {
   readonly version: DocumentVersion;
   /** By vector id: a document embedded again on its own replaces what a shared call returned. */
   readonly vectors: Map<string, VectorInsertRow>;
+  /** The vectors of the previous version whose passages came out the same. */
+  readonly reused: readonly RawTableRow[];
 }
 
 // The snapshot's vectors that belong to the pod's current embedding model. A run that
@@ -560,17 +960,25 @@ function podMovedSinceRunStart(state: RunState, pod: PodModelRow | undefined): b
   return pod.p !== pinned.provider || pod.m !== pinned.modelId || pod.d !== pinned.vectorDimensions;
 }
 
-function vectorsOfCurrentModel(
+function podIsMoved(state: RunState): boolean {
+  const { db } = state.options.store._internal;
+  return podMovedSinceRunStart(state, readPodModel(db, state.capsule.id));
+}
+
+function* vectorsOfCurrentModel(
   pod: PodModelRow | undefined,
-  vectors: readonly RawTableRow[],
-): readonly RawTableRow[] {
-  if (pod === undefined) return [];
-  return vectors.filter(
-    (row) =>
+  vectors: Iterable<RawTableRow>,
+): Generator<RawTableRow> {
+  if (pod === undefined) return;
+  for (const row of vectors) {
+    if (
       row.embedding_model_provider === pod.p &&
       row.embedding_model_id === pod.m &&
-      Number(row.vector_dimensions) === pod.d,
-  );
+      Number(row.vector_dimensions) === pod.d
+    ) {
+      yield row;
+    }
+  }
 }
 
 // Reverts a document to its last known-good state after this run's (re-)processing of it
@@ -606,13 +1014,12 @@ function writeRestoredRows(
   const pod = readPodModel(db, state.capsule.id);
   // Checked before the DELETE, whose cascade would otherwise remove the vectors the change wrote.
   if (podMovedSinceRunStart(state, pod)) return undefined;
-  const vectors = vectorsOfCurrentModel(pod, snapshot.vectors);
-  writeDocumentVersion(db, state.capsule.id, documentId, snapshot, {
-    vectors,
+  const vectorCount = writeDocumentVersion(db, state.capsule.id, documentId, snapshot, {
+    vectors: vectorsOfCurrentModel(pod, snapshot.vectors),
     ...(reason === "failed" ? { status: "failed" } : {}),
   });
   invalidateVectorIndexStateForCapsules(db, [state.capsule.id]);
-  return vectors.length;
+  return vectorCount;
 }
 
 // The previous version could not be put back. The run ends here with the failed attempt's rows as
@@ -623,6 +1030,22 @@ class RestoreFailedError extends IndexingError {
   }
 }
 
+/** The new version waits or is built elsewhere, so what is stored is the previous one. */
+function keepsPreviousInPlace(state: RunState, documentId: DocumentId): boolean {
+  const key = String(documentId);
+  return (
+    state.parkedVersions.has(key) ||
+    state.stagedVersions.has(key) ||
+    state.restoreSnapshots.get(key)?.inPlace === true
+  );
+}
+
+/** The previous version as a copy that can be written back; none for one that never left its place. */
+function previousCopy(state: RunState, documentId: DocumentId): DocumentVersion | undefined {
+  const previous = state.restoreSnapshots.get(String(documentId));
+  return previous?.inPlace === true ? undefined : previous;
+}
+
 // The document answers with its previous version again, if it had one. A new version that was still
 // waiting for its texts or vectors never replaced it: then only the document's status is settled.
 function returnToPreviousVersion(
@@ -630,19 +1053,53 @@ function returnToPreviousVersion(
   documentId: DocumentId,
   reason: RestoreReason,
 ): void {
-  const snapshot = state.restoreSnapshots.get(String(documentId));
-  const inPlace = state.parkedVersions.has(String(documentId));
-  discardRestoreSnapshot(state, documentId);
-  if (snapshot === undefined) return;
-  let restoredVectorCount: number | undefined;
-  if (inPlace) {
-    const status = reason === "failed" ? "failed" : restoredDocumentStatus(snapshot.document);
-    updateDocumentStatusRow(state.options.store._internal.db, state.capsule.id, documentId, status);
-    restoredVectorCount = snapshot.vectors.length;
-  } else {
-    restoredVectorCount = restoreDocumentSnapshot(state, documentId, snapshot, reason);
+  const key = String(documentId);
+  const previous = state.restoreSnapshots.get(key);
+  if (previous === undefined) {
+    takeRestoreSnapshot(state, documentId);
+    return;
   }
-  logPreviousVersionKept(state, documentId, snapshot, reason, restoredVectorCount);
+  const restoredVectorCount =
+    previous.inPlace === true || keepsPreviousInPlace(state, documentId)
+      ? leavePreviousInPlace(state, documentId, previous, reason)
+      : putBackPreviousCopy(state, documentId, previous, reason);
+  // The document is forgotten last. Were a write refused before that, whoever handles the failure
+  // would otherwise clear the rows of a document that is settled already.
+  const { document, vectorCount } = previous;
+  state.restoreSnapshots.set(key, { inPlace: true, document, vectorCount });
+  state.replacing.delete(documentId);
+  previous.release?.();
+  recordIndexWithoutGap(state);
+  takeRestoreSnapshot(state, documentId);
+  logPreviousVersionKept(state, documentId, previous, reason, restoredVectorCount);
+}
+
+function leavePreviousInPlace(
+  state: RunState,
+  documentId: DocumentId,
+  previous: DocumentVersion | VersionInPlace,
+  reason: RestoreReason,
+): number {
+  const { db } = state.options.store._internal;
+  const status = reason === "failed" ? "failed" : restoredDocumentStatus(previous.document);
+  updateDocumentStatusRow(db, state.capsule.id, documentId, status);
+  settleStagedVersion(state, documentId, "discard");
+  return countVectorsForDocument(db, state.capsule.id, documentId);
+}
+
+// A copy that cannot be written ends the run; it is not tried again.
+function putBackPreviousCopy(
+  state: RunState,
+  documentId: DocumentId,
+  previous: DocumentVersion,
+  reason: RestoreReason,
+): number | undefined {
+  try {
+    return restoreDocumentSnapshot(state, documentId, previous, reason);
+  } catch (cause) {
+    takeRestoreSnapshot(state, documentId)?.release?.();
+    throw cause;
+  }
 }
 
 function restoreDocumentSnapshot(
@@ -666,7 +1123,7 @@ function restoreDocumentSnapshot(
 function logPreviousVersionKept(
   state: RunState,
   documentId: DocumentId,
-  snapshot: DocumentVersion,
+  snapshot: DocumentVersion | VersionInPlace,
   reason: RestoreReason,
   restoredVectorCount: number | undefined,
 ): void {
@@ -708,7 +1165,8 @@ function inWriteTransaction(db: DatabaseSync, message: string, write: () => void
 // version waits now; a document without a previous version is written in place.
 function parkNewVersion(state: RunState, documentId: DocumentId): boolean {
   if (state.parkedVersions.has(String(documentId))) return true;
-  const previous = state.restoreSnapshots.get(String(documentId));
+  if (state.stagedVersions.has(String(documentId))) return false;
+  const previous = previousCopy(state, documentId);
   if (previous === undefined) return false;
   refuseWhenPodMoved(state);
   const { db } = state.options.store._internal;
@@ -722,7 +1180,8 @@ function parkNewVersion(state: RunState, documentId: DocumentId): boolean {
     rollBackFailedTransaction(db);
     throw new RestoreFailedError(cause);
   }
-  state.parkedVersions.set(String(documentId), { version, vectors: new Map() });
+  state.parkedVersions.set(String(documentId), { version, vectors: new Map(), reused: [] });
+  recordIndexWithoutGap(state);
   return true;
 }
 
@@ -730,7 +1189,7 @@ function parkNewVersion(state: RunState, documentId: DocumentId): boolean {
 // passage ids can be the same in both versions.
 function amendParkedVersion(state: RunState, documentId: DocumentId, amend: () => void): void {
   const parked = state.parkedVersions.get(String(documentId));
-  const previous = state.restoreSnapshots.get(String(documentId));
+  const previous = previousCopy(state, documentId);
   if (parked === undefined || previous === undefined) return;
   refuseWhenPodMoved(state);
   const { db } = state.options.store._internal;
@@ -746,10 +1205,58 @@ function amendParkedVersion(state: RunState, documentId: DocumentId, amend: () =
   }
 }
 
-function takeParkedVector(state: RunState, row: VectorInsertRow): boolean {
-  const parked = state.parkedVersions.get(String(row.documentId));
+function takeReplacementVector(state: RunState, row: VectorInsertRow): boolean {
+  const key = String(row.documentId);
+  const staged = state.stagedVersions.get(key);
+  if (staged !== undefined) {
+    const { db, contentCipher } = staged.store._internal;
+    insertVectorRow(db, contentCipher, row, { invalidateIndexState: false });
+    return true;
+  }
+  const parked = state.parkedVersions.get(key);
   parked?.vectors.set(String(row.id), row);
   return parked !== undefined;
+}
+
+// A model move has already sent the stored text during this run. An incremental reread can also use
+// the kept revision when its embedding space is verified. A same-model rebuild embeds anew.
+function storedVectorReader(
+  state: RunState,
+  keptChunkingMatches = false,
+): Pick<BoundedEmbedDeps, "storedVector" | "hasStoredVector"> {
+  const identity = state.capsule.embeddingModelIdentity;
+  const incremental =
+    keptChunkingMatches && !state.force && identity.embeddingSpaceFingerprint !== undefined;
+  if (!state.vectorsRenewed && !incremental) return {};
+  const { store } = state.options;
+  const { id } = state.capsule;
+  return {
+    storedVector: (chunk) => storedVectorOf(store, chunk, identity),
+    hasStoredVector: (chunkId): boolean =>
+      store._internal.db
+        .prepare(
+          "SELECT 1 FROM vectors WHERE capsule_id = ? AND chunk_id = ? " +
+            "AND embedding_space_fingerprint IS ?",
+        )
+        .get(id, chunkId, identity.embeddingSpaceFingerprint ?? null) !== undefined,
+  };
+}
+
+// The previous version is in the document's place, so its vectors can be looked up while the new version
+// waits. Returns the passages of the new version that still need the search model.
+function reuseStoredVectors(
+  state: RunState,
+  documentId: DocumentId,
+  chunks: readonly ChunkToEmbed[],
+): ReusedVectors {
+  const key = String(documentId);
+  const staged = state.stagedVersions.get(key);
+  const parked = state.parkedVersions.get(key);
+  if (staged === undefined && parked === undefined) return { reused: [], missing: chunks };
+  const split = splitOffStoredVectors(chunks, storedVectorReader(state).storedVector);
+  if (staged !== undefined) insertRawRows(staged.store._internal.db, "vectors", split.reused);
+  if (parked !== undefined) state.parkedVersions.set(key, { ...parked, reused: split.reused });
+  return split;
 }
 
 function publishParkedVersion(state: RunState, documentId: DocumentId): void {
@@ -758,7 +1265,9 @@ function publishParkedVersion(state: RunState, documentId: DocumentId): void {
   refuseWhenPodMoved(state);
   const { db, contentCipher } = state.options.store._internal;
   inWriteTransaction(db, "the new document version could not be published", () => {
-    writeDocumentVersion(db, state.capsule.id, documentId, parked.version, { vectors: [] });
+    writeDocumentVersion(db, state.capsule.id, documentId, parked.version, {
+      vectors: parked.reused,
+    });
     for (const row of parked.vectors.values()) {
       insertVectorRow(db, contentCipher, row, { invalidateIndexState: false });
     }
@@ -771,34 +1280,33 @@ function publishParkedVersion(state: RunState, documentId: DocumentId): void {
 }
 
 // Whether questions may still use the pod while this run writes it: it answered before, and every
-// document that had an index has a complete one right now, the previous or the new. A large
-// page-windowed document is rebuilt in place, so the pod waits for that one.
+// document that had an index has a complete one right now, the previous or the new.
 function podIndexIsComplete(state: RunState): boolean {
+  const { withdrawal, inspections } = state.indexRecord;
   return (
     state.answeredAtStart &&
     !state.indexDropped &&
+    withdrawal === undefined &&
+    (inspections === undefined ||
+      inspections?.every(({ jobId }) => jobId === state.jobId) === true) &&
     [...state.replacing].every((documentId) => hasCompleteVectorCoverage(state, documentId))
   );
 }
 
-// Checked once a document's standard chunk/embed processing reaches a terminal outcome for this
-// run: if it failed AND a pre-run snapshot was captured, restore it so the document keeps
-// returning its previous (still valid) hits instead of going dark until some future refresh
-// happens to succeed. Always clears the snapshot afterward — a success needs no restore, and a
-// failure with no snapshot (first-ever index of this document) has nothing to revert to.
-function restoreSnapshotOnFailure(
+// Called once with the outcome of a document's chunk/embed processing, whichever lane it took and
+// before any of the events leave. Only a completed new version replaces the previous one; every other
+// outcome, a failure or a stop, returns to it. A document without one (its first index) has nothing to
+// return to and keeps what it has.
+function settlePreviousVersion(
   state: RunState,
   documentId: DocumentId,
   events: readonly IndexingEvent[],
 ): void {
-  if (events.some((event) => event.kind === "document-failed")) {
-    returnToPreviousVersion(
-      state,
-      documentId,
-      cancellationRequested(state) ? "cancelled" : "failed",
-    );
+  if (events.some((event) => event.kind === "document-embedded")) {
+    discardRestoreSnapshot(state, documentId);
+    return;
   }
-  discardRestoreSnapshot(state, documentId);
+  returnToPreviousVersion(state, documentId, cancellationRequested(state) ? "cancelled" : "failed");
 }
 
 function restoreSnapshotOnCancellation(state: RunState, documentId: DocumentId): boolean {
@@ -846,8 +1354,8 @@ function selectChunkProjections(
   state: RunState,
   documentId: DocumentId,
 ): readonly ChunkProjectionRow[] {
-  const rows = state.options.store._internal.db
-    .prepare(SELECT_CHUNKS_WITH_OFFSETS_SQL)
+  const rows = storeInWork(state, documentId)
+    ._internal.db.prepare(SELECT_CHUNKS_WITH_OFFSETS_SQL)
     .all({ c: state.capsule.id, d: documentId });
   return rows as unknown as readonly ChunkProjectionRow[];
 }
@@ -931,7 +1439,7 @@ async function contextualizedChunkToEmbed(
     },
     state.options.contextualRetrieval,
   );
-  const { db, contentCipher } = state.options.store._internal;
+  const { db, contentCipher } = storeInWork(state, documentId)._internal;
   storeIndexedText(() => {
     persistChunkIndexedText(db, contentCipher, {
       capsuleId: state.capsule.id,
@@ -958,8 +1466,8 @@ function persistContextualRetrievalDiagnostic(
   degradedCount: number,
 ): void {
   if (degradedCount <= 0) return;
-  state.options.store._internal.db
-    .prepare(
+  storeInWork(state, documentId)
+    ._internal.db.prepare(
       [
         "INSERT OR REPLACE INTO parser_diagnostics (",
         "  id, capsule_id, document_id, severity, code, message, created_at",
@@ -998,8 +1506,8 @@ async function prepareChunksToEmbed(
 }
 
 function countDegraded(state: RunState, documentId: DocumentId): number {
-  const degraded = state.options.store._internal.db
-    .prepare(
+  const degraded = storeInWork(state, documentId)
+    ._internal.db.prepare(
       "SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c AND document_id = :d AND context_status = 'degraded'",
     )
     .get({ c: String(state.capsule.id), d: String(documentId) }) as { readonly n: number };
@@ -1013,7 +1521,7 @@ function replaceLexicalRowsForChunks(
 ): void {
   const updatedAt = state.now();
   replaceLexicalRowsForDocument(
-    state.options.store._internal.db,
+    storeInWork(state, documentId)._internal.db,
     state.capsule.id,
     documentId,
     chunks.map((chunk) => ({
@@ -1093,12 +1601,8 @@ function resolveChunkSourceText(
   source: KnowledgeSource,
   relativePath: string,
 ): string {
-  const persistedText = readDocumentTextRow(
-    state.options.store._internal.db,
-    state.options.store._internal.contentCipher,
-    state.capsule.id,
-    documentId,
-  );
+  const { db, contentCipher } = storeInWork(state, documentId)._internal;
+  const persistedText = readDocumentTextRow(db, contentCipher, state.capsule.id, documentId);
   if (persistedText !== undefined) {
     return persistedText;
   }
@@ -1108,15 +1612,15 @@ function resolveChunkSourceText(
 // ─── Batch boundaries ─────────────────────────────────────────────────────────
 // ─── Per-document embedding step ──────────────────────────────────────────────
 interface EmbedDocumentResult {
+  /** What the search model answered. Only these say that it is there; see `trackGatewayEvidence`. */
   readonly vectorCount: number;
+  /** The vectors this run had already made of the same texts. */
+  readonly reusedVectorCount?: number;
   readonly errors: readonly IndexingJobError[];
   readonly lastChunkId: ChunkId | null;
-  // True for every document after the first that one failed shared call failed: the outage
-  // breaker counts failed gateway calls, so that call is already counted (audit of #4831).
-  readonly outageAlreadyCounted?: true;
-  // True for a document a failed shared call still answered in full. That answer reset the breaker
-  // before any retry alone, so settling it must not erase a later retry's failure (#4831).
-  readonly answerAlreadyCounted?: true;
+  // What this document's embedding calls prove to the outage breaker. NO_GATEWAY_EVIDENCE when
+  // another result or the shared call already counted it (#4831); absent when no call was made.
+  readonly evidence?: GatewayEvidence | undefined;
 }
 
 function cancellationError(): IndexingJobError {
@@ -1130,16 +1634,19 @@ function recordCancellationIfRequested(state: RunState, errors: IndexingJobError
 }
 
 // A stop makes the open model call fail: that is no failure of the document.
-function contextualRetrievalFailureResult(state: RunState): EmbedDocumentResult {
+function contextualRetrievalFailureResult(state: RunState, cause: unknown): EmbedDocumentResult {
   return {
     vectorCount: 0,
     errors: [
       cancellationRequested(state)
         ? cancellationError()
-        : {
-            code: "CONTEXTUAL_RETRIEVAL_FAILED",
-            message: "contextual retrieval generation failed",
-          },
+        : withFailureCause(
+            {
+              code: "CONTEXTUAL_RETRIEVAL_FAILED",
+              message: "contextual retrieval generation failed",
+            },
+            cause,
+          ),
     ],
     lastChunkId: null,
   };
@@ -1149,11 +1656,11 @@ async function prepareChunksToEmbedSafely(
   state: RunState,
   documentId: DocumentId,
   passages: PassagesToPrepare,
-): Promise<readonly ChunkToEmbed[] | null> {
+): Promise<readonly ChunkToEmbed[] | EmbedDocumentResult> {
   try {
     return await prepareChunksToEmbed(state, documentId, passages);
   } catch (cause) {
-    // The caller converts `null` into a CONTEXTUAL_RETRIEVAL_FAILED document error, which tells
+    // The document fails with CONTEXTUAL_RETRIEVAL_FAILED, which tells
     // an operator that a document failed but not which stage threw. The error KIND is the one
     // fact that separates a chat-gateway outage from a chunker defect, and it is lost here
     // unless this line records it. The message is never read — it can carry document text, and
@@ -1164,11 +1671,12 @@ async function prepareChunksToEmbedSafely(
       op: "indexing.chunking.failed",
       context: documentLogContext(state, documentId),
       failureKind: knowledgeErrorKind(cause),
+      cause,
       sourceTextLength: passages.sourceText.length,
       lane: "standard",
       ...(cancellationRequested(state) ? { cancelled: true } : {}),
     });
-    return null;
+    return contextualRetrievalFailureResult(state, cause);
   }
 }
 
@@ -1194,7 +1702,7 @@ async function embedOneChunkBatch(
     now: state.now,
     idSource: state.idSource,
     tokenizer: state.tokenizer,
-    takeRow: (row) => takeParkedVector(state, row),
+    takeRow: (row) => takeReplacementVector(state, row),
     // The batcher's lines are the ones an operator reads during a stall, and with concurrency 4
     // they interleave across documents — so they carry the same correlation context as the
     // orchestrator's own, down to the document.
@@ -1233,6 +1741,7 @@ async function embedChunkBatches(
   const errors: IndexingJobError[] = [];
   let vectorCount = 0;
   let lastChunkId: ChunkId | null = null;
+  let evidence: GatewayEvidence | undefined;
   // Each window is sized when it starts, so a document fills every slot once the gateway answers.
   for (let offset = 0; offset < chunks.length;) {
     if (cancellationRequested(state)) break;
@@ -1241,6 +1750,10 @@ async function embedChunkBatches(
     const result = await embedOneChunkBatch(state, documentId, batch);
     vectorCount += result.vectors.length;
     errors.push(...result.errors);
+    evidence = followedBy(
+      evidence,
+      gatewayEvidenceOf(batch.length, result.vectors.length, result.errors),
+    );
     const batchLastChunkId = lastChunkIdOfBatch(result.vectors);
     if (batchLastChunkId !== null) lastChunkId = batchLastChunkId;
     // Identity-incompatibility is detected by the batcher — stop emitting further batches
@@ -1251,7 +1764,7 @@ async function embedChunkBatches(
     if (cancellationRequested(state)) break;
   }
   recordCancellationIfRequested(state, errors);
-  return { vectorCount, errors, lastChunkId };
+  return { vectorCount, errors, lastChunkId, evidence };
 }
 
 interface EmbeddingFlushInfo {
@@ -1317,7 +1830,7 @@ async function prepareDocumentEmbedding(
   };
   const passages: PassagesToPrepare = { rows, sourceText, storeIndexedText };
   const chunks = await prepareChunksToEmbedSafely(state, documentId, passages);
-  if (chunks === null) return { failed: contextualRetrievalFailureResult(state) };
+  if ("errors" in chunks) return { failed: chunks };
   const complete = (): void => {
     for (const write of waiting) write();
     persistContextualRetrievalDiagnostic(state, documentId, countDegraded(state, documentId));
@@ -1337,7 +1850,9 @@ async function prepareDocumentEmbedding(
 interface PendingEmbeddingDocument {
   readonly result: ExtractionResult;
   readonly documentId: DocumentId;
+  /** The passages the search model is asked for. */
   readonly chunks: readonly ChunkToEmbed[];
+  readonly reusedVectorCount: number;
 }
 
 const NO_CHUNKS_EMBEDDED: EmbedDocumentResult = Object.freeze({
@@ -1399,7 +1914,7 @@ function isBatchWideError(error: IndexingJobError): boolean {
 }
 
 // A shared flush that failed only transiently (gateway down, rate limit) fails each incomplete
-// document with those errors, so the outage breaker counts documents as before. A deterministic
+// document with those errors; the outage breaker counts the call, not the documents. A deterministic
 // failure may belong to one input only: each incomplete document is then embedded alone.
 async function settleFailedFlush(
   state: RunState,
@@ -1407,30 +1922,21 @@ async function settleFailedFlush(
   batch: EmbedBatchResult,
   flush: EmbeddingFlushInfo,
 ): Promise<readonly EmbedDocumentResult[]> {
-  const transientOnly = sharedCallUnanswered(state, group, batch);
+  countSharedCall(state, group, batch);
+  const transientOnly = batch.errors.every((error) => error.transient === true);
   const results: EmbedDocumentResult[] = [];
   let fatal: readonly IndexingJobError[] = [];
-  let sharedCallCounted = false;
   const outage: RetryOutage = {
-    counted: state.consecutiveTransientEmbedFailures,
-    failedCalls: 0,
+    streak: state.consecutiveTransientEmbedFailures,
     errors: [],
   };
   for (const entry of group) {
+    const own = documentResultFrom(batch.vectors, entry.documentId);
     if (hasEveryVector(batch.vectors, entry)) {
-      results.push({
-        ...documentResultFrom(batch.vectors, entry.documentId),
-        answerAlreadyCounted: true,
-      });
+      results.push({ ...own, evidence: NO_GATEWAY_EVIDENCE });
     } else if (fatal.length > 0 || transientOnly || cancellationRequested(state)) {
-      const shared = fatal.length === 0;
-      const errors = shared ? batch.errors : fatal;
-      results.push({
-        ...documentResultFrom(batch.vectors, entry.documentId),
-        errors,
-        ...(shared && sharedCallCounted ? { outageAlreadyCounted: true as const } : {}),
-      });
-      sharedCallCounted ||= shared;
+      const errors = fatal.length > 0 ? fatal : batch.errors;
+      results.push({ ...own, errors, evidence: NO_GATEWAY_EVIDENCE });
     } else {
       const result = await retryAlone(state, entry, flush, outage); // NOSONAR typescript:S9382 -- a batch-wide error of one document stops the calls for the rest
       results.push(result);
@@ -1440,19 +1946,20 @@ async function settleFailedFlush(
   return results;
 }
 
-// Whether the shared call failed only transiently. A deterministic rejection, or a document the
-// call still answered in full, is an answer: the gateway is alive, so the streak an earlier outage
-// left ends here, for this group's retries and for the run, before any document is retried alone.
-// Retries come after that answer, so their failures count from zero and are never reset by it.
-function sharedCallUnanswered(
+// Counts a failed shared call for the outage breaker: once, by all the chunks it carried. One
+// document's share proves nothing, because a short document can lose everything in a call that was
+// mostly answered (FU-1219-06.1). A document answered in full is an answer too and ends the streak
+// first. The call is counted before any retry alone, so the retries count on from it, and its
+// documents carry no evidence of their own, so settling them never erases a retry's failure (#4831).
+function countSharedCall(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
   batch: EmbedBatchResult,
-): boolean {
-  const transientOnly = batch.errors.every((error) => error.transient === true);
-  const answeredOne = group.some((entry) => hasEveryVector(batch.vectors, entry));
-  if (!transientOnly || answeredOne) state.consecutiveTransientEmbedFailures = 0;
-  return transientOnly;
+): void {
+  const chunkCount = group.reduce((sum, entry) => sum + entry.chunks.length, 0);
+  const call = gatewayEvidenceOf(chunkCount, batch.vectors.length, batch.errors);
+  const answered = call.answered || group.some((entry) => hasEveryVector(batch.vectors, entry));
+  countGatewayEvidence(state, { ...call, answered });
 }
 
 // One document's own call after a failed shared one, unless the breaker's limit of failed calls
@@ -1465,7 +1972,7 @@ async function retryAlone(
   outage: RetryOutage,
 ): Promise<EmbedDocumentResult> {
   if (breakerReachedDuringRetries(outage)) {
-    return { ...NO_CHUNKS_EMBEDDED, errors: outage.errors, outageAlreadyCounted: true };
+    return { ...NO_CHUNKS_EMBEDDED, errors: outage.errors, evidence: NO_GATEWAY_EVIDENCE };
   }
   const alone = { ...flush, isolationRetry: true };
   const result = await embedDocumentChunks(state, entry.documentId, entry.chunks, alone);
@@ -1473,36 +1980,26 @@ async function retryAlone(
   return result;
 }
 
-// A retry alone that the gateway did not answer: no vector and only transient errors. Counted
-// here so the breaker stops the retries of one group before they settle (trackGatewayEvidence
-// counts the same calls again in order when the group settles, so the run still trips once).
+// The retries alone of one group, counted here so the breaker stops them before they settle
+// (trackGatewayEvidence counts the same evidence again in order when the group settles, so the run
+// still trips once).
 interface RetryOutage {
-  /** The breaker's count before this group, or 0 once a retry here was answered (it resets). */
-  counted: number;
-  failedCalls: number;
+  /** The breaker's count before this group, carried on through its retries. */
+  streak: number;
+  /** The errors of the last retry the gateway left unanswered; empty before the first one. */
   errors: readonly IndexingJobError[];
 }
 
 function noteRetryOutcome(outage: RetryOutage, result: EmbedDocumentResult): void {
-  const evidential = result.errors.filter((error) => error.code !== "CANCELLED");
-  const unanswered =
-    result.vectorCount === 0 &&
-    evidential.length > 0 &&
-    evidential.every((error) => error.transient === true);
-  if (unanswered) {
-    outage.failedCalls += 1;
-    outage.errors = evidential;
-  } else if (evidential.length > 0 || result.vectorCount > 0) {
-    outage.counted = 0;
-    outage.failedCalls = 0;
+  const evidence = evidenceOfResult(result);
+  outage.streak = streakAfter(outage.streak, evidence);
+  if (evidence.unanswered) {
+    outage.errors = result.errors.filter((error) => error.code !== "CANCELLED");
   }
 }
 
 function breakerReachedDuringRetries(outage: RetryOutage): boolean {
-  return (
-    outage.failedCalls > 0 &&
-    outage.counted + outage.failedCalls >= CONSECUTIVE_TRANSIENT_FAILURE_LIMIT
-  );
+  return outage.errors.length > 0 && outage.streak >= CONSECUTIVE_TRANSIENT_FAILURE_LIMIT;
 }
 
 async function embedFlushGroup(
@@ -1539,7 +2036,7 @@ function* finalizeEmbeddedDocument(
     return;
   }
   const handling = applyEmbedResult(state, result, documentId, [], embedResult);
-  restoreSnapshotOnFailure(state, documentId, handling.events);
+  settlePreviousVersion(state, documentId, handling.events);
   yield* persistedEvents(handling);
 }
 
@@ -1582,7 +2079,7 @@ async function embedFlushGroupContained(
     if (endsTheRun(cause)) throw cause;
     const [only] = group;
     if (group.length === 1 && only !== undefined) {
-      const error = documentInternalError(state, only.documentId, cause);
+      const error = documentInternalError(cause);
       return [{ ...NO_CHUNKS_EMBEDDED, errors: [error] }];
     }
   }
@@ -1606,7 +2103,9 @@ function settleEntry(
   result: EmbedDocumentResult,
 ): readonly IndexingEvent[] {
   try {
-    return [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, result)];
+    const { reusedVectorCount } = entry;
+    const settled = { ...result, reusedVectorCount };
+    return [...finalizeEmbeddedDocument(state, entry.result, entry.documentId, settled)];
   } catch (cause) {
     const { sourceId, relativePath } = entry.result;
     const document = { sourceId, documentId: entry.documentId, relativePath };
@@ -1681,6 +2180,13 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
 }
 
 // ─── Document handlers ────────────────────────────────────────────────────────
+function recognitionEvidence(diagnostics: readonly ParserDiagnostic[]): {
+  readonly recognitionRefusal?: RecognitionRefusal;
+} {
+  const refusal = recognitionRefusal(diagnostics);
+  return refusal === undefined ? {} : { recognitionRefusal: refusal };
+}
+
 function handleExtractionSkipped(
   state: RunState,
   result: ExtractionResult,
@@ -1689,13 +2195,12 @@ function handleExtractionSkipped(
   state.skippedDocuments += 1;
   trackInternalFailure(state, undefined);
   const documentId = outcome.document.id;
-  const refusal = recognitionRefusal(result.diagnostics);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.skipped",
     context: documentLogContext(state, documentId),
     reason: outcome.reason,
     skippedDocuments: state.skippedDocuments,
-    ...(refusal === undefined ? {} : { recognitionRefusal: refusal }),
+    ...recognitionEvidence(result.diagnostics),
   });
   return {
     kind: "document-skipped",
@@ -1721,16 +2226,16 @@ const TRANSIENT_DISCOVERY_CODES: ReadonlySet<string> = new Set(["READ_FAILED", "
 function logExtractionFailed(
   state: RunState,
   documentId: DocumentId,
-  discoveryCode: string,
+  failure: DiscoveryError,
   diagnostics: readonly ParserDiagnostic[],
 ): void {
-  const refusal = recognitionRefusal(diagnostics);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extraction-failed",
     context: documentLogContext(state, documentId),
-    failureKind: discoveryCode,
+    failureKind: failure.code,
+    cause: failureCauseOf(failure),
     failedDocuments: state.failedDocuments,
-    ...(refusal === undefined ? {} : { recognitionRefusal: refusal }),
+    ...recognitionEvidence(diagnostics),
   });
 }
 
@@ -1744,7 +2249,7 @@ function transientRereadSkip(
   state: RunState,
   result: ExtractionResult,
   documentId: DocumentId,
-  discoveryCode: string,
+  failure: DiscoveryError,
   preservedChunkCount: number,
 ): IndexingEvent {
   state.skippedDocuments += 1;
@@ -1752,7 +2257,8 @@ function transientRereadSkip(
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.skipped",
     context: documentLogContext(state, documentId),
-    failureKind: discoveryCode,
+    failureKind: failure.code,
+    cause: failureCauseOf(failure),
     reason: "transient-read-failure",
     preservedChunkCount,
     skippedDocuments: state.skippedDocuments,
@@ -1767,30 +2273,19 @@ function transientRereadSkip(
   };
 }
 
-// The file's new content could not be read as a document: half-saved, damaged, too large, or a scan
-// text recognition did not read. It fails,
-// and its previous version keeps answering, as after a failed embedding. A file that is protected now
-// or in an old Office format, a path the workspace policy withholds or that leads out of the source, and a format that
-// is no longer accepted are not on this list: their old text goes. A file the system refuses to open
-// never gets here, it counts as a transient read failure (TRANSIENT_DISCOVERY_CODES).
-const UNREADABLE_VERSION_CODES: ReadonlySet<string> = new Set([
-  "MALFORMED_INPUT",
-  "PARSER_FAILED",
-  "PARSER_TIMEOUT",
-  "OVERSIZED_FILE",
-]);
+// A file or folder that could not be read, as the run reports it.
+function discoveryJobError(failure: DiscoveryError): IndexingJobError {
+  return withFailureCause(
+    { code: `DISCOVERY_FAILED:${failure.code}`, message: failure.message },
+    failureCauseOf(failure),
+  );
+}
 
-function failExtractedDocument(
-  state: RunState,
-  result: ExtractionResult,
-  outcome: FailedExtractionOutcome,
-): IndexingEvent {
-  const documentId = outcome.document.id;
-  const { code: discoveryCode, message } = outcome.error;
-  countFailedDocument(state, documentId);
-  trackInternalFailure(state, undefined);
-  logExtractionFailed(state, documentId, discoveryCode, result.diagnostics);
+function settleFailedExtraction(state: RunState, outcome: FailedExtractionOutcome): void {
+  const { id: documentId } = outcome.document;
   if (outcome.retainedPrevious === true) {
+    settleStagedVersion(state, documentId, "keep-reading");
+    markDocumentFailed(state, documentId);
     discardRestoreSnapshot(state, documentId);
     emitIndexingActivity(state.options.logSink, {
       op: "indexing.document.restored",
@@ -1804,16 +2299,33 @@ function failExtractedDocument(
       outcome: "kept-in-place",
       documentStatus: outcome.document.status,
     });
-  } else {
-    clearDocumentArtifacts(state, documentId, { deleteChunks: true });
-    markDocumentFailed(state, documentId);
-    if (UNREADABLE_VERSION_CODES.has(discoveryCode)) {
-      returnToPreviousVersion(state, documentId, "failed");
-    } else {
-      discardRestoreSnapshot(state, documentId);
-    }
+    return;
   }
-  const error: IndexingJobError = { code: `DISCOVERY_FAILED:${discoveryCode}`, message };
+  const keepsText = retainsTextAfterExtractionFailure(outcome.error.code);
+  if (!keepsText) settleStagedVersion(state, documentId, "publish");
+  if (!keepsPreviousInPlace(state, documentId)) {
+    clearDocumentArtifacts(state, documentId, { deleteChunks: true });
+  }
+  markDocumentFailed(state, documentId);
+  if (keepsText) {
+    returnToPreviousVersion(state, documentId, "failed");
+  } else {
+    discardRestoreSnapshot(state, documentId);
+  }
+}
+
+function failExtractedDocument(
+  state: RunState,
+  result: ExtractionResult,
+  outcome: FailedExtractionOutcome,
+): IndexingEvent {
+  const { error: failure, document } = outcome;
+  const { id: documentId } = document;
+  countFailedDocument(state, documentId);
+  trackInternalFailure(state, undefined);
+  logExtractionFailed(state, documentId, failure, result.diagnostics);
+  settleFailedExtraction(state, outcome);
+  const error = discoveryJobError(failure);
   state.lastError = error;
   return {
     kind: "document-failed",
@@ -1824,6 +2336,15 @@ function failExtractedDocument(
     relativePath: result.relativePath,
     error,
   };
+}
+
+// A file that changed while its pages were read has already lost its rows; they come back first.
+function preservedChunkCount(state: RunState, documentId: DocumentId): number {
+  const { db } = state.options.store._internal;
+  const kept = countChunksForDocument(db, state.capsule.id, documentId);
+  if (kept > 0) return kept;
+  returnToPreviousVersion(state, documentId, "stopped");
+  return countChunksForDocument(db, state.capsule.id, documentId);
 }
 
 // The failed outcome is threaded in already narrowed, rather than re-tested here. The old shape
@@ -1844,10 +2365,10 @@ function handleExtractionFailed(
   // failure — the retrievable content survives until a successful re-extraction. The chunk
   // count is only read for a transient code, exactly as before.
   const preservedChunks = TRANSIENT_DISCOVERY_CODES.has(errCode)
-    ? countChunksForDocument(state.options.store._internal.db, state.capsule.id, documentId)
+    ? preservedChunkCount(state, documentId)
     : 0;
   if (preservedChunks > 0) {
-    return transientRereadSkip(state, result, documentId, errCode, preservedChunks);
+    return transientRereadSkip(state, result, documentId, outcome.error, preservedChunks);
   }
   return failExtractedDocument(state, result, outcome);
 }
@@ -1868,8 +2389,11 @@ function resolveChunkCount(
   if (!skippedExisting) return freshChunkIds.length;
   // When skippedExisting, the chunks table already holds the rows from a prior run; count
   // them so the chunked event still reports an accurate number.
-  return selectChunksForDocument(state.options.store._internal.db, state.capsule.id, documentId)
-    .length;
+  return selectChunksForDocument(
+    storeInWork(state, documentId)._internal.db,
+    state.capsule.id,
+    documentId,
+  ).length;
 }
 
 interface EmbeddingCoverage {
@@ -1877,23 +2401,23 @@ interface EmbeddingCoverage {
   readonly vectorCount: number;
 }
 
-function embeddingCoverage(state: RunState, documentId: DocumentId): EmbeddingCoverage {
+function embeddingCoverage(
+  state: RunState,
+  documentId: DocumentId,
+  db = state.options.store._internal.db,
+): EmbeddingCoverage {
   return {
-    chunkCount: countChunksForDocument(
-      state.options.store._internal.db,
-      state.capsule.id,
-      documentId,
-    ),
-    vectorCount: countVectorsForDocument(
-      state.options.store._internal.db,
-      state.capsule.id,
-      documentId,
-    ),
+    chunkCount: countChunksForDocument(db, state.capsule.id, documentId),
+    vectorCount: countVectorsForDocument(db, state.capsule.id, documentId),
   };
 }
 
-function hasCompleteVectorCoverage(state: RunState, documentId: DocumentId): boolean {
-  const coverage = embeddingCoverage(state, documentId);
+function hasCompleteVectorCoverage(
+  state: RunState,
+  documentId: DocumentId,
+  db = state.options.store._internal.db,
+): boolean {
+  const coverage = embeddingCoverage(state, documentId, db);
   return coverage.chunkCount > 0 && coverage.vectorCount === coverage.chunkCount;
 }
 
@@ -1924,7 +2448,7 @@ function chunkPersistedDocument(
   );
   refuseWhenPodMoved(state);
   const chunkResult = chunkDocument(
-    state.options.store,
+    storeInWork(state, documentId),
     {
       capsuleId: state.capsule.id,
       sourceId: result.sourceId,
@@ -1948,11 +2472,51 @@ function chunkPersistedDocument(
       documentId,
       result.relativePath,
       chunkCount,
-      { recognitionRefusal: recognitionRefusal(result.diagnostics) },
+      recognitionEvidence(result.diagnostics),
     ),
     documentId,
     chunkCount,
   };
+}
+
+/** What the store knows about the pages of a progressive document, for its Activity Log line. */
+function storedPageCounts(
+  state: RunState,
+  documentId: DocumentId,
+  checkpoint: ExtractionCheckpointRecord,
+): { readonly totalPages?: number; readonly pageWarningCount: number } {
+  const { db } = storeInWork(state, documentId)._internal;
+  const reported = selectPageDiagnostics(db, state.capsule.id, documentId);
+  return {
+    ...(checkpoint.totalPages === undefined ? {} : { totalPages: checkpoint.totalPages }),
+    pageWarningCount: reported.filter(({ severity }) => severity === "warning").length,
+  };
+}
+
+function logChunkedDocument(
+  state: RunState,
+  documentId: DocumentId,
+  chunkCount: number,
+  pages: {
+    readonly totalPages?: number;
+    readonly pageWarningCount?: number;
+    readonly recognitionRefusal?: RecognitionRefusal;
+  } = {},
+): void {
+  // The per-document half of the spine. `chunkCount` is the denominator of the "0 of 36 vectors"
+  // the operator sees: with this line an operator can say the chunker produced 36 and embedding
+  // never returned, which is a different bug from the chunker producing nothing. The relative
+  // path is deliberately absent — it is a customer file name; the document digest identifies it.
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.document.extracted",
+    context: documentLogContext(state, documentId),
+    ...pages,
+  });
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.document.chunked",
+    context: documentLogContext(state, documentId),
+    chunkCount,
+  });
 }
 
 function chunkedDocumentEvents(
@@ -1961,28 +2525,13 @@ function chunkedDocumentEvents(
   documentId: DocumentId,
   relativePath: string,
   chunkCount: number,
-  extracted: {
-    readonly totalPages?: number | undefined;
-    readonly recognitionRefusal?: RecognitionRefusal | undefined;
+  pages: {
+    readonly totalPages?: number;
+    readonly pageWarningCount?: number;
+    readonly recognitionRefusal?: RecognitionRefusal;
   } = {},
 ): readonly IndexingEvent[] {
-  // The per-document half of the spine. `chunkCount` is the denominator of the "0 of 36 vectors"
-  // the operator sees: with this line an operator can say the chunker produced 36 and embedding
-  // never returned, which is a different bug from the chunker producing nothing. The relative
-  // path is deliberately absent — it is a customer file name; the document digest identifies it.
-  emitIndexingActivity(state.options.logSink, {
-    op: "indexing.document.extracted",
-    context: documentLogContext(state, documentId),
-    ...(extracted.totalPages === undefined ? {} : { totalPages: extracted.totalPages }),
-    ...(extracted.recognitionRefusal === undefined
-      ? {}
-      : { recognitionRefusal: extracted.recognitionRefusal }),
-  });
-  emitIndexingActivity(state.options.logSink, {
-    op: "indexing.document.chunked",
-    context: documentLogContext(state, documentId),
-    chunkCount,
-  });
+  logChunkedDocument(state, documentId, chunkCount, pages);
   return [
     {
       kind: "document-extracted",
@@ -2047,6 +2596,7 @@ function applyIncrementalFastPath(
   result: ExtractionResult,
   documentId: DocumentId,
 ): PersistedHandling | undefined {
+  if (state.stagedVersions.has(String(documentId))) return undefined;
   const staleChunks = hasStaleChunksForDocument(
     state.options.store._internal.db,
     state.capsule.id,
@@ -2088,6 +2638,10 @@ function applyIncrementalFastPath(
   return undefined;
 }
 
+function chunkingFailed(cause: unknown): IndexingJobError {
+  return withFailureCause({ code: "CHUNKING_FAILED", message: "document chunking failed" }, cause);
+}
+
 // Runs the chunker and returns its result, or a PersistedHandling failure event on throw.
 function tryChunkDocument(
   state: RunState,
@@ -2108,6 +2662,7 @@ function tryChunkDocument(
       op: "indexing.chunking.failed",
       context: documentLogContext(state, documentId),
       failureKind: knowledgeErrorKind(cause),
+      cause,
       lane: "standard-chunker",
     });
     // Routed through the shared failure sink rather than a hand-built copy of it: this branch
@@ -2120,7 +2675,7 @@ function tryChunkDocument(
       result.sourceId,
       documentId,
       result.relativePath,
-      { code: "CHUNKING_FAILED", message: "document chunking failed" },
+      chunkingFailed(cause),
       { deleteChunks: true },
     );
   }
@@ -2161,6 +2716,15 @@ function documentRunError(
   return previous !== undefined && errorRank(previous) > errorRank(next) ? previous : next;
 }
 
+// How many vectors the next run of a failed document goes on from. Nothing is kept for a document that
+// returns to its previous version. A pod that moved to another model ends the run here, as it does
+// where a failure removes the vectors.
+function keptProgress(state: RunState, documentId: DocumentId): number | undefined {
+  refuseWhenPodMoved(state);
+  if (state.restoreSnapshots.has(String(documentId))) return undefined;
+  return countVectorsForDocument(state.options.store._internal.db, state.capsule.id, documentId);
+}
+
 function appendDocumentFailure(
   state: RunState,
   events: IndexingEvent[],
@@ -2171,12 +2735,13 @@ function appendDocumentFailure(
   options: { readonly deleteChunks: boolean; readonly keepProgress?: boolean },
 ): PersistedHandling {
   countFailedDocument(state, documentId);
-  // What is stored while a new version waits is the previous one, which stays.
-  if (options.keepProgress !== true && !state.parkedVersions.has(String(documentId))) {
+  const keptVectorCount =
+    options.keepProgress === true ? keptProgress(state, documentId) : undefined;
+  if (options.keepProgress !== true && !keepsPreviousInPlace(state, documentId)) {
     clearDocumentArtifacts(state, documentId, options);
   }
-  const causeKind = takeInternalCauseKind(state, documentId);
-  trackInternalFailure(state, causeKind);
+  const causeKind = internalCauseKind(error);
+  trackInternalFailure(state, error);
   markDocumentFailed(state, documentId);
   state.lastError = documentRunError(state.lastError, error);
   // Every POST-EXTRACTION lane funnels through here — standard, bounded, identity gate and
@@ -2190,9 +2755,11 @@ function appendDocumentFailure(
     op: "indexing.document.failed",
     context: documentLogContext(state, documentId),
     failureKind: error.code,
+    cause: failureCauseOf(error),
     failureClass: error.transient === true ? "transient" : "terminal",
     consecutiveTransientEmbedFailures: state.consecutiveTransientEmbedFailures,
     ...(causeKind === undefined ? {} : { causeKind }),
+    ...(keptVectorCount === undefined ? {} : { keptVectorCount }),
   });
   events.push({
     kind: "document-failed",
@@ -2206,23 +2773,51 @@ function appendDocumentFailure(
   return { events };
 }
 
+interface EmbeddedReadingPublication {
+  readonly preparedIndex?: PreparedIndexRows;
+  readonly recoveredReading?: boolean;
+}
+
+function publishEmbeddedReading(
+  state: RunState,
+  documentId: DocumentId,
+  options: EmbeddedReadingPublication,
+): number | undefined {
+  publishParkedVersion(state, documentId);
+  const { db } = storeInWork(state, documentId)._internal;
+  if (options.recoveredReading === true && hasCompleteVectorCoverage(state, documentId, db)) {
+    updateDocumentStatusRow(db, state.capsule.id, documentId, "extracted");
+  }
+  const elapsed = options.preparedIndex === undefined ? undefined : startKnowledgeLogTimer();
+  settleStagedVersion(state, documentId, "publish", options.preparedIndex);
+  return elapsed?.();
+}
+
 function completeEmbeddedDocument(
   state: RunState,
   events: IndexingEvent[],
   sourceId: KnowledgeSourceId,
   documentId: DocumentId,
   embedResult: EmbedDocumentResult,
+  options: EmbeddedReadingPublication = {},
 ): PersistedHandling {
+  const replaced = state.restoreSnapshots.get(String(documentId));
+  const { reusedVectorCount = 0 } = embedResult;
+  const vectorCount = embedResult.vectorCount + reusedVectorCount;
+  const publicationDurationMs = publishEmbeddedReading(state, documentId, options);
   state.processedDocuments += 1;
   trackInternalFailure(state, undefined);
-  state.vectorsPersisted += embedResult.vectorCount;
+  state.vectorsPersisted += vectorCount;
   if (embedResult.lastChunkId !== null) state.lastResumeToken = embedResult.lastChunkId;
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.embedded",
     context: documentLogContext(state, documentId),
-    vectorCount: embedResult.vectorCount,
+    vectorCount,
     vectorsPersistedSoFar: state.vectorsPersisted,
     processedDocuments: state.processedDocuments,
+    ...(reusedVectorCount === 0 ? {} : { reusedVectorCount }),
+    ...(replaced === undefined ? {} : { replacedVectorCount: replaced.vectorCount }),
+    ...(publicationDurationMs === undefined ? {} : { publicationDurationMs }),
   });
   events.push({
     kind: "document-embedded",
@@ -2230,7 +2825,7 @@ function completeEmbeddedDocument(
     capsuleId: state.capsule.id,
     sourceId,
     documentId,
-    vectorCount: embedResult.vectorCount,
+    vectorCount,
     resumeToken: embedResult.lastChunkId ?? (`${String(documentId)}#empty` as ChunkId),
   });
   return { events };
@@ -2258,29 +2853,26 @@ function isCancellationOnlyEmbedResult(state: RunState, embedResult: EmbedDocume
   );
 }
 
+// A result that made no embedding call is judged by its errors; one without either (a document
+// with no chunks) proves nothing.
+function evidenceOfResult(result: EmbedDocumentResult): GatewayEvidence {
+  return result.evidence ?? gatewayEvidenceOf(0, result.vectorCount, result.errors);
+}
+
 // Gateway-outage evidence for the circuit breaker (2026-08 field review, adversarially
-// re-verified): only a document that proves NOTHING answered may lengthen the streak. Any
-// persisted vector and any DETERMINISTIC (answered) rejection prove the gateway is alive and
-// reset it — a live-but-flaky gateway whose documents fail on one chunk out of dozens must
-// never trip the outage abort. Zero-chunk documents contact no gateway and are no evidence
-// either way; cancellations are the caller's own doing and are ignored. Both embed paths
-// (standard flushes and bounded large documents) route through applyEmbedResult, so this is
-// the single owning site.
+// re-verified). What counts as an answer is decided in one place, gatewayEvidenceOf. Both embed
+// paths (standard flushes and bounded large documents) route through applyEmbedResult, which counts
+// here; a failed shared call is counted before that, by countSharedCall.
 function trackGatewayEvidence(state: RunState, embedResult: EmbedDocumentResult): void {
-  if (embedResult.answerAlreadyCounted === true) return;
-  const evidential = embedResult.errors.filter((error) => error.code !== "CANCELLED");
-  if (evidential.length === 0) {
-    if (embedResult.vectorCount > 0) state.consecutiveTransientEmbedFailures = 0;
-    return;
-  }
-  const answered =
-    embedResult.vectorCount > 0 || evidential.some((error) => error.transient !== true);
-  if (answered) {
-    state.consecutiveTransientEmbedFailures = 0;
-    return;
-  }
-  if (embedResult.outageAlreadyCounted === true) return;
-  state.consecutiveTransientEmbedFailures += 1;
+  countGatewayEvidence(state, evidenceOfResult(embedResult));
+}
+
+// The single owning site of the streak.
+function countGatewayEvidence(state: RunState, evidence: GatewayEvidence): void {
+  state.consecutiveTransientEmbedFailures = streakAfter(
+    state.consecutiveTransientEmbedFailures,
+    evidence,
+  );
 }
 
 // Maps an EmbedDocumentResult into PersistedHandling events, mutating run-state counters.
@@ -2290,6 +2882,7 @@ function applyEmbedResult(
   documentId: DocumentId,
   priorEvents: readonly IndexingEvent[],
   embedResult: EmbedDocumentResult,
+  preparedIndex?: PreparedIndexRows,
 ): PersistedHandling {
   const { sourceId, relativePath } = result;
   const events: IndexingEvent[] = [...priorEvents];
@@ -2313,18 +2906,13 @@ function applyEmbedResult(
     };
     return appendDocumentFailure(state, events, sourceId, documentId, relativePath, firstErr, {
       deleteChunks: false,
+      keepProgress: resumesFromCheckpoint(state, documentId),
     });
   }
-  publishParkedVersion(state, documentId);
-  if (result.outcome.document.status === "failed" && hasCompleteVectorCoverage(state, documentId)) {
-    updateDocumentStatusRow(
-      state.options.store._internal.db,
-      state.capsule.id,
-      documentId,
-      "extracted",
-    );
-  }
-  return completeEmbeddedDocument(state, events, sourceId, documentId, embedResult);
+  return completeEmbeddedDocument(state, events, sourceId, documentId, embedResult, {
+    ...(preparedIndex === undefined ? {} : { preparedIndex }),
+    recoveredReading: result.outcome.document.status === "failed",
+  });
 }
 
 function* persistedEvents(handling: PersistedHandling): Generator<IndexingEvent> {
@@ -2360,7 +2948,6 @@ interface WriteBoundedCheckpointInput {
   readonly embeddedChunkCursor: number;
   readonly lastEmbeddedChunkId: ChunkId | null;
   readonly terminalDiagnostics?: ExtractionCheckpointRecord["terminalDiagnostics"];
-  readonly retryCount?: number;
 }
 
 function writeBoundedCheckpoint(input: WriteBoundedCheckpointInput): void {
@@ -2374,10 +2961,10 @@ function writeBoundedCheckpoint(input: WriteBoundedCheckpointInput): void {
     lastEmbeddedChunkId,
     terminalDiagnostics = checkpoint.terminalDiagnostics,
   } = input;
-  const db = state.options.store._internal.db;
+  const { db } = storeInWork(state, checkpoint.documentId)._internal;
   // `checkpoint` was read before this run embedded anything; the count may be lower by now.
   const stored = selectExtractionCheckpoint(db, checkpoint.capsuleId, checkpoint.documentId);
-  const retryCount = input.retryCount ?? stored?.retryCount ?? checkpoint.retryCount;
+  const retryCount = stored?.retryCount ?? checkpoint.retryCount;
   upsertExtractionCheckpoint(db, {
     capsuleId: checkpoint.capsuleId,
     documentId: checkpoint.documentId,
@@ -2406,7 +2993,7 @@ function persistCheckpointIncompatibleDiagnostic(
   documentId: DocumentId,
   reasons: readonly string[],
 ): void {
-  insertDiagnosticRow(state.options.store._internal.db, {
+  insertDiagnosticRow(storeInWork(state, documentId)._internal.db, {
     id: `${String(documentId)}#checkpoint-incompatible`,
     capsuleId: state.capsule.id,
     diagnostic: {
@@ -2425,13 +3012,18 @@ function boundedNeedsRechunk(
   fingerprint: CheckpointFingerprint,
   incompatible: boolean,
 ): boolean {
-  const db = state.options.store._internal.db;
+  const { db } = storeInWork(state, documentId)._internal;
   return (
     incompatible ||
     state.force ||
     countChunksForDocument(db, state.capsule.id, documentId) === 0 ||
     hasStaleChunksForDocument(db, state.capsule.id, documentId, fingerprint.chunkingStrategyVersion)
   );
+}
+
+function tableSourceText(store: KnowledgeStore, checkpoint: ExtractionCheckpointRecord): string {
+  const { db, contentCipher } = store._internal;
+  return readDocumentTextRow(db, contentCipher, checkpoint.capsuleId, checkpoint.documentId) ?? "";
 }
 
 function boundedEmbedDeps(
@@ -2441,8 +3033,15 @@ function boundedEmbedDeps(
   checkpoint: ExtractionCheckpointRecord,
   chunkCount: number,
 ): Parameters<typeof embedDocumentChunksBounded>[0] {
+  const kept = state.stagedVersions.get(String(documentId))?.held?.row;
+  const store = storeInWork(state, documentId);
+  const canReuseVectors = kept?.chunking_strategy_version === fingerprint.chunkingStrategyVersion;
+  const { contextualRetrieval, embedRetry, signal, logSink } = state.options;
   return {
-    store: state.options.store,
+    store,
+    ...(checkpoint.strategy === "standard-buffer"
+      ? { sourceText: tableSourceText(store, checkpoint) }
+      : {}),
     capsuleId: state.capsule.id,
     documentId,
     adapter: state.options.embeddingAdapter,
@@ -2452,12 +3051,14 @@ function boundedEmbedDeps(
     now: state.now,
     idSource: state.idSource,
     tokenizer: state.tokenizer,
-    policy: boundedPolicy(state),
-    ...(state.options.contextualRetrieval !== undefined
-      ? { contextualRetrieval: state.options.contextualRetrieval }
-      : {}),
-    ...(state.options.embedRetry !== undefined ? { retry: state.options.embedRetry } : {}),
-    ...(state.options.signal !== undefined ? { signal: state.options.signal } : {}),
+    ...(checkpoint.strategy === "progressive-pdf" ? { policy: boundedPolicy(state) } : {}),
+    ...storedVectorReader(state, canReuseVectors),
+    ...(contextualRetrieval === undefined ? {} : { contextualRetrieval }),
+    ...(embedRetry === undefined ? {} : { retry: embedRetry }),
+    ...(signal === undefined ? {} : { signal }),
+    ...(logSink === undefined
+      ? {}
+      : { logSink, logContext: documentLogContext(state, documentId) }),
     onBatch: (cursor, lastId): void => {
       writeBoundedCheckpoint({
         state,
@@ -2467,9 +3068,6 @@ function boundedEmbedDeps(
         chunkCursor: chunkCount,
         embeddedChunkCursor: cursor,
         lastEmbeddedChunkId: lastId,
-        // The retries bound a document that brings each run down at once, not one that gets on. A
-        // forced run starts over each time, so its passages are no progress.
-        ...(state.force ? {} : { retryCount: 0 }),
       });
       // The job stays resumable while one long document is under way: a restart between batches
       // finds a resume token and continues from the checkpoint instead of failing the run.
@@ -2485,27 +3083,38 @@ function boundedEmbedDeps(
 // Reconciles existing chunks/vectors against the current fingerprint: refuses an incompatible
 // checkpoint (diagnostic + delete vectors) and re-chunks when stale/forced/missing. Returns the
 // chunk count.
-function prepareBoundedChunks(
+async function prepareBoundedChunks(
   state: RunState,
   result: ExtractionResult,
   documentId: DocumentId,
   checkpoint: ExtractionCheckpointRecord,
   fingerprint: CheckpointFingerprint,
-): number {
-  const db = state.options.store._internal.db;
+): Promise<number> {
+  const store = storeInWork(state, documentId);
+  const { db } = store._internal;
   const compat = checkpointCompatibility(checkpoint.fingerprint, fingerprint);
   if (!compat.compatible) {
     persistCheckpointIncompatibleDiagnostic(state, documentId, compat.reasons);
     deleteVectorsForDocument(db, state.capsule.id, documentId);
   }
   if (boundedNeedsRechunk(state, documentId, fingerprint, !compat.compatible)) {
-    chunkDocumentBounded(
-      state.options.store,
-      { capsuleId: state.capsule.id, sourceId: result.sourceId, documentId },
-      chunkingOptionsForState(state),
-      state.options.signal,
-      boundedPolicy(state),
-    );
+    const params = { capsuleId: state.capsule.id, sourceId: result.sourceId, documentId };
+    const options = chunkingOptionsForState(state);
+    const { signal } = state.options;
+    if (checkpoint.strategy === "standard-buffer") {
+      await chunkDocumentOverTurns(
+        store,
+        {
+          ...params,
+          sourceText: tableSourceText(store, checkpoint),
+          force: true,
+          ...(signal === undefined ? {} : { signal }),
+        },
+        options,
+      );
+    } else {
+      chunkDocumentBounded(store, params, options, signal, boundedPolicy(state));
+    }
     deleteVectorsForDocument(db, state.capsule.id, documentId);
   }
   return countChunksForDocument(db, state.capsule.id, documentId);
@@ -2522,6 +3131,7 @@ function logBoundedChunkFailure(state: RunState, documentId: DocumentId, cause: 
     op: "indexing.chunking.failed",
     context: documentLogContext(state, documentId),
     failureKind: knowledgeErrorKind(cause),
+    cause,
     lane: "bounded",
     cancelled: cause instanceof BoundedIndexingCancelledError || cancellationRequested(state),
     policyRejection: cause instanceof BoundedIndexingPolicyError,
@@ -2536,7 +3146,7 @@ function boundedChunkPreparationFailure(
   fingerprint: CheckpointFingerprint,
   cause: unknown,
 ): PersistedHandling {
-  const db = state.options.store._internal.db;
+  const { db } = storeInWork(state, documentId)._internal;
   logBoundedChunkFailure(state, documentId, cause);
   if (cause instanceof BoundedIndexingCancelledError || cancellationRequested(state)) {
     updateDocumentStatusRow(db, state.capsule.id, documentId, "pending");
@@ -2553,15 +3163,16 @@ function boundedChunkPreparationFailure(
   }
   const error =
     cause instanceof BoundedIndexingPolicyError
-      ? cause.toIndexingError()
-      : ({ code: "CHUNKING_FAILED", message: "document chunking failed" } as IndexingJobError);
+      ? withFailureCause(cause.toIndexingError(), cause)
+      : chunkingFailed(cause);
   writeBoundedCheckpoint({
     state,
     checkpoint,
     fingerprint,
     phase: "failed",
-    chunkCursor: countChunksForDocument(db, state.capsule.id, documentId),
-    embeddedChunkCursor: countVectorsForDocument(db, state.capsule.id, documentId),
+    // The failure below removes whatever passages there are.
+    chunkCursor: 0,
+    embeddedChunkCursor: 0,
     lastEmbeddedChunkId: null,
     terminalDiagnostics: [
       { severity: "error", code: error.code, message: error.message, documentId },
@@ -2572,15 +3183,22 @@ function boundedChunkPreparationFailure(
   });
 }
 
-function prepareBoundedChunksSafely(
+async function prepareBoundedChunksSafely(
   state: RunState,
   result: ExtractionResult,
   documentId: DocumentId,
   checkpoint: ExtractionCheckpointRecord,
   fingerprint: CheckpointFingerprint,
-): { readonly chunkCount: number } | PersistedHandling {
+): Promise<{ readonly chunkCount: number } | PersistedHandling> {
   try {
-    return { chunkCount: prepareBoundedChunks(state, result, documentId, checkpoint, fingerprint) };
+    const chunkCount = await prepareBoundedChunks(
+      state,
+      result,
+      documentId,
+      checkpoint,
+      fingerprint,
+    );
+    return { chunkCount };
   } catch (cause) {
     return boundedChunkPreparationFailure(
       state,
@@ -2606,7 +3224,6 @@ function persistBoundedEmbedCheckpoint(
     checkpoint,
     fingerprint,
     phase: embedResult.errors.length === 0 ? "complete" : "failed",
-    ...(embedResult.errors.length === 0 ? { retryCount: 0 } : {}),
     chunkCursor: chunkCount,
     embeddedChunkCursor: embedResult.embeddedCursor,
     lastEmbeddedChunkId: embedResult.lastChunkId,
@@ -2627,12 +3244,8 @@ function persistBoundedEmbedCancellation(
   chunkCount: number,
   embedResult: Awaited<ReturnType<typeof embedDocumentChunksBounded>>,
 ): void {
-  updateDocumentStatusRow(
-    state.options.store._internal.db,
-    state.capsule.id,
-    documentId,
-    "pending",
-  );
+  const { db } = storeInWork(state, documentId)._internal;
+  updateDocumentStatusRow(db, state.capsule.id, documentId, "pending");
   writeBoundedCheckpoint({
     state,
     checkpoint,
@@ -2657,7 +3270,7 @@ async function persistBoundedEmbeddingResult(
   checkpoint: ExtractionCheckpointRecord,
   fingerprint: CheckpointFingerprint,
   chunkCount: number,
-): Promise<PersistedHandling | undefined> {
+): Promise<PersistedHandling> {
   // The bounded embed self-resumes from chunks that have no vector yet.
   const embedResult = await embedDocumentChunksBounded(
     boundedEmbedDeps(state, documentId, fingerprint, checkpoint, chunkCount),
@@ -2671,7 +3284,7 @@ async function persistBoundedEmbeddingResult(
       chunkCount,
       embedResult,
     );
-    return undefined;
+    return { events: [] };
   }
   persistBoundedEmbedCheckpoint(
     state,
@@ -2681,36 +3294,60 @@ async function persistBoundedEmbeddingResult(
     chunkCount,
     embedResult,
   );
-  return applyEmbedResult(state, result, documentId, [], {
-    vectorCount: embedResult.vectorCount,
-    errors: embedResult.errors,
-    lastChunkId: embedResult.lastChunkId,
-  });
+  if (
+    checkpoint.strategy === "standard-buffer" &&
+    state.options.contextualRetrieval?.enabled === true
+  ) {
+    persistContextualRetrievalDiagnostic(state, documentId, countDegraded(state, documentId));
+  }
+  return applyBoundedEmbedResult(state, result, documentId, checkpoint.strategy, embedResult);
 }
 
-async function* handleBoundedDocument(
+async function applyBoundedEmbedResult(
   state: RunState,
   result: ExtractionResult,
   documentId: DocumentId,
-  checkpoint: ExtractionCheckpointRecord,
-): AsyncGenerator<IndexingEvent> {
-  const db = state.options.store._internal.db;
-  const sourceId = result.sourceId;
-  const fingerprint = boundedCurrentFingerprint(state, checkpoint);
-  // The preparation below deletes chunks and vectors without another await in between.
-  refuseWhenPodMoved(state);
-  const prepared = prepareBoundedChunksSafely(state, result, documentId, checkpoint, fingerprint);
-  if (!("chunkCount" in prepared)) {
-    yield* persistedEvents(prepared);
-    return;
+  strategy: ExtractionCheckpointRecord["strategy"],
+  embedResult: EmbedDocumentResult,
+): Promise<PersistedHandling> {
+  const staged =
+    strategy === "standard-buffer" && embedResult.errors.length === 0
+      ? state.stagedVersions.get(String(documentId))
+      : undefined;
+  if (staged === undefined) {
+    return applyEmbedResult(state, result, documentId, [], embedResult);
   }
-  const { chunkCount } = prepared;
-  yield* chunkedDocumentEvents(state, sourceId, documentId, result.relativePath, chunkCount, {
-    totalPages: checkpoint.totalPages,
-    recognitionRefusal: recognitionRefusal(result.diagnostics),
-  });
+  const prepared = await prepareStagedIndexRows(
+    state.options.store,
+    staged,
+    state.capsule.id,
+    documentId,
+    () => cancellationRequested(state),
+  );
+  try {
+    if (cancellationRequested(state)) return { events: [] };
+    return applyEmbedResult(state, result, documentId, [], embedResult, prepared);
+  } finally {
+    prepared.release();
+  }
+}
+
+function startBoundedEmbedding(
+  state: RunState,
+  documentId: DocumentId,
+  checkpoint: ExtractionCheckpointRecord,
+  fingerprint: CheckpointFingerprint,
+  chunkCount: number,
+): void {
   persistJobProgress(state);
+  const { db } = storeInWork(state, documentId)._internal;
   const alreadyEmbedded = countVectorsForDocument(db, state.capsule.id, documentId);
+  const { largeReading, options } = state;
+  if (largeReading?.documentId === documentId && storeInWork(state, documentId) === options.store) {
+    largeReading.attempt.continueWithPassages(
+      boundedPassageFrontier(options.store, state.capsule.id, documentId),
+    );
+  }
   writeBoundedCheckpoint({
     state,
     checkpoint,
@@ -2720,6 +3357,42 @@ async function* handleBoundedDocument(
     embeddedChunkCursor: alreadyEmbedded,
     lastEmbeddedChunkId: null,
   });
+}
+
+async function* readBoundedPassages(
+  state: RunState,
+  result: ExtractionResult,
+  documentId: DocumentId,
+  checkpoint: ExtractionCheckpointRecord,
+): AsyncGenerator<IndexingEvent> {
+  const fingerprint = boundedCurrentFingerprint(state, checkpoint);
+  refuseWhenPodMoved(state);
+  const prepared = await prepareBoundedChunksSafely(
+    state,
+    result,
+    documentId,
+    checkpoint,
+    fingerprint,
+  );
+  if (!("chunkCount" in prepared)) {
+    settlePreviousVersion(state, documentId, prepared.events);
+    await finishLargeReading(state);
+    yield* persistedEvents(prepared);
+    return;
+  }
+  const { chunkCount } = prepared;
+  yield* chunkedDocumentEvents(
+    state,
+    result.sourceId,
+    documentId,
+    result.relativePath,
+    chunkCount,
+    {
+      ...storedPageCounts(state, documentId, checkpoint),
+      ...recognitionEvidence(result.diagnostics),
+    },
+  );
+  startBoundedEmbedding(state, documentId, checkpoint, fingerprint, chunkCount);
   const embedded = await persistBoundedEmbeddingResult(
     state,
     result,
@@ -2728,7 +3401,128 @@ async function* handleBoundedDocument(
     fingerprint,
     chunkCount,
   );
-  if (embedded !== undefined) yield* persistedEvents(embedded);
+  settlePreviousVersion(state, documentId, embedded.events);
+  await finishLargeReading(state);
+  yield* persistedEvents(embedded);
+}
+
+function refuseBoundedReading(
+  state: RunState,
+  result: ExtractionResult,
+  checkpoint: ExtractionCheckpointRecord,
+): IndexingEvent {
+  const { document } = result.outcome;
+  return failExtractedDocument(state, result, {
+    kind: "failed",
+    document,
+    ...(state.restoreSnapshots.has(String(checkpoint.documentId))
+      ? { retainedPrevious: true as const }
+      : {}),
+    error: { code: "PARSER_FAILED", message: LARGE_READING_RETRY_LIMIT },
+  });
+}
+
+function startBoundedReading(
+  state: RunState,
+  checkpoint: ExtractionCheckpointRecord,
+): LargeReadingStart {
+  const { capsuleId, documentId } = checkpoint;
+  const { store, signal } = state.options;
+  const fingerprint = boundedCurrentFingerprint(state, checkpoint);
+  const durable = storeInWork(state, documentId) === store;
+  const maxRetryCount = boundedPolicy(state).maxRetryCount;
+  const compatible = checkpointCompatibility(checkpoint.fingerprint, fingerprint).compatible;
+  const recuts = boundedNeedsRechunk(state, documentId, fingerprint, !compatible);
+  const start = durable && !recuts ? boundedPassageFrontier(store, capsuleId, documentId) : 0;
+  const attempt = startLargeReading(
+    { store, capsuleId, documentId, fingerprint },
+    {
+      signal,
+      maxRetryCount,
+      ...(durable ? { resumesAt: { kind: "passage", cursor: start } } : {}),
+    },
+  );
+  if (attempt.kind !== "cancelled" && hasEarlierBoundedRead(checkpoint, attempt)) {
+    logBoundedReadDecision(state, checkpoint, attempt, maxRetryCount, durable && !recuts);
+  }
+  return attempt;
+}
+
+function hasEarlierBoundedRead(
+  checkpoint: ExtractionCheckpointRecord,
+  attempt: Exclude<LargeReadingStart, { kind: "cancelled" }>,
+): boolean {
+  return (
+    attempt.kind === "exhausted" ||
+    attempt.hadUnfinishedRead ||
+    checkpoint.phase === "embedding" ||
+    checkpoint.phase === "cancelled" ||
+    failedWhileEmbedding(checkpoint)
+  );
+}
+
+function logBoundedReadDecision(
+  state: RunState,
+  checkpoint: ExtractionCheckpointRecord,
+  attempt: Exclude<LargeReadingStart, { kind: "cancelled" }>,
+  maxRetryCount: number,
+  resumed: boolean,
+): void {
+  const interruptedReason = failedWhileEmbedding(checkpoint) ? "model-failed" : "interrupted";
+  const reason = checkpoint.phase === "cancelled" ? "cancelled" : interruptedReason;
+  const continuedDecision = attempt.retryCount > 0 ? "spent" : "kept";
+  const decision = attempt.kind === "exhausted" ? "exhausted" : continuedDecision;
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.document.resume-decided",
+    context: documentLogContext(state, checkpoint.documentId),
+    retry: {
+      decision,
+      reason,
+      resumed: attempt.kind === "started" && resumed,
+      retryCount: attempt.retryCount,
+      maxRetryCount,
+    },
+  });
+}
+
+async function* handleBoundedDocument(
+  state: RunState,
+  result: ExtractionResult,
+  documentId: DocumentId,
+  checkpoint: ExtractionCheckpointRecord,
+): AsyncGenerator<IndexingEvent> {
+  if (checkpoint.strategy === "standard-buffer" || state.largeReading?.documentId === documentId) {
+    yield* readBoundedPassages(state, result, documentId, checkpoint);
+    return;
+  }
+  const attempt = startBoundedReading(state, checkpoint);
+  if (attempt.kind === "cancelled") return;
+  if (attempt.kind === "exhausted") {
+    yield refuseBoundedReading(state, result, checkpoint);
+    return;
+  }
+  state.largeReading = { documentId, attempt };
+  try {
+    yield* readBoundedPassages(state, result, documentId, checkpoint);
+  } finally {
+    await finishLargeReading(state);
+  }
+}
+
+const TEXT_LOST_MESSAGE =
+  "no text could be read from the unchanged file this time; its previous text is kept";
+
+// The same bytes gave text before, so what is missing now is a capability (text recognition that is
+// switched off or fails), not the text. The document fails and keeps its previous version, as after
+// every other failed read. A changed parser may withdraw what an earlier version read.
+function lostTextOfUnchangedFile(state: RunState, result: ExtractionResult): boolean {
+  const { document } = result.outcome;
+  const hash = state.restoreSnapshots.get(String(document.id))?.document.content_hash;
+  return keepsUnchangedTextAfterEmptyExtraction(
+    document,
+    typeof hash === "string" ? hash : undefined,
+    result.diagnostics.some(({ code }) => code === "PARSER_VERSION_CHANGED"),
+  );
 }
 
 // Wraps the chunk-then-embed pipeline for a single persisted document. Extraction/chunking
@@ -2739,6 +3533,15 @@ function* handleUnsupportedDocument(
   result: ExtractionResult,
   documentId: DocumentId,
 ): Generator<IndexingEvent> {
+  if (lostTextOfUnchangedFile(state, result)) {
+    yield failExtractedDocument(state, result, {
+      kind: "failed",
+      document: result.outcome.document,
+      error: { code: "PARSER_FAILED", message: TEXT_LOST_MESSAGE },
+    });
+    return;
+  }
+  settleStagedVersion(state, documentId, "publish");
   clearDocumentArtifacts(state, documentId, { deleteChunks: true });
   state.skippedDocuments += 1;
   trackInternalFailure(state, undefined);
@@ -2747,7 +3550,6 @@ function* handleUnsupportedDocument(
   // scanned PDF or an image saw a run that looked identical to one wedged in the gateway. The
   // `extracted` line keeps this lane countable next to the chunked lane's own; `documentStatus`
   // is the closed enum the extractor assigned, never a file name.
-  const refusal = recognitionRefusal(result.diagnostics);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extracted",
     context: documentLogContext(state, documentId),
@@ -2758,7 +3560,7 @@ function* handleUnsupportedDocument(
     reason: "unsupported",
     documentStatus: result.outcome.document.status,
     skippedDocuments: state.skippedDocuments,
-    ...(refusal === undefined ? {} : { recognitionRefusal: refusal }),
+    ...recognitionEvidence(result.diagnostics),
   });
   yield {
     kind: "document-extracted",
@@ -2801,16 +3603,102 @@ async function* embedAndFinalizeChunkedDocument(
     return;
   }
   parkNewVersion(state, documentId);
+  const { reused, missing: chunks } = reuseStoredVectors(state, documentId, prepared.chunks);
+  const reusedVectorCount = reused.length;
+  if (chunks.length === 0) {
+    const lastChunkId = prepared.chunks.at(-1)?.id ?? null;
+    const complete = { ...NO_CHUNKS_EMBEDDED, reusedVectorCount, lastChunkId };
+    yield* finalizeEmbeddedDocument(state, result, documentId, complete);
+    return;
+  }
   // Only an array-batch transport turns a shared flush into fewer calls. A scalar one would send
   // the same number of requests and, against a dead gateway, more of them before the breaker
   // trips, so it keeps the per-document path.
   if (typeof state.options.embeddingAdapter.requestBatch !== "function") {
-    const embedded = await embedDocumentChunks(state, documentId, prepared.chunks);
-    yield* finalizeEmbeddedDocument(state, result, documentId, embedded);
+    const embedded = await embedDocumentChunks(state, documentId, chunks);
+    const settled = { ...embedded, reusedVectorCount };
+    yield* finalizeEmbeddedDocument(state, result, documentId, settled);
     return;
   }
-  state.pendingEmbedding.push({ result, documentId, chunks: prepared.chunks });
+  state.pendingEmbedding.push({ result, documentId, chunks, reusedVectorCount });
   if (pendingChunkCount(state) >= embeddingWindow(state)) yield* flushPendingEmbedding(state);
+}
+
+// Pages this run read are worth nothing to the next one without passages: a checkpoint that failed
+// without any starts over. A document that returns to its previous version keeps nothing of the new
+// one, so it is not cut. Returns the fingerprint its passages were cut under, now or by an earlier
+// run, or the failure of the document itself when its pages cannot be cut.
+async function keepPagesOfStoppedRun(
+  state: RunState,
+  result: ExtractionResult,
+  documentId: DocumentId,
+  checkpoint: ExtractionCheckpointRecord,
+): Promise<{ readonly fingerprint: CheckpointFingerprint } | PersistedHandling> {
+  const { db } = state.options.store._internal;
+  if (
+    state.restoreSnapshots.has(String(documentId)) ||
+    countChunksForDocument(db, state.capsule.id, documentId) > 0
+  ) {
+    return { fingerprint: checkpoint.fingerprint };
+  }
+  refuseWhenPodMoved(state);
+  const fingerprint = boundedCurrentFingerprint(state, checkpoint);
+  const prepared = await prepareBoundedChunksSafely(
+    state,
+    result,
+    documentId,
+    checkpoint,
+    fingerprint,
+  );
+  if (!("chunkCount" in prepared)) return prepared;
+  logChunkedDocument(state, documentId, prepared.chunkCount, {
+    ...storedPageCounts(state, documentId, checkpoint),
+    ...recognitionEvidence(result.diagnostics),
+  });
+  return { fingerprint };
+}
+
+// Settled as failed with the stop's error, never left extracted without vectors: a later run would
+// otherwise take its unchanged content for an indexed document. The first event of a stopped run ends
+// it, so everything is stored before one leaves.
+async function* settleStoppedProgressiveDocument(
+  state: RunState,
+  result: ExtractionResult,
+  documentId: DocumentId,
+  checkpoint: ExtractionCheckpointRecord,
+  stopped: IndexingJobError,
+): AsyncGenerator<IndexingEvent> {
+  const kept = await keepPagesOfStoppedRun(state, result, documentId, checkpoint);
+  if (!("fingerprint" in kept)) {
+    settlePreviousVersion(state, documentId, kept.events);
+    await finishLargeReading(state);
+    yield* persistedEvents(kept);
+    return;
+  }
+  const { db } = storeInWork(state, documentId)._internal;
+  persistBoundedEmbedCheckpoint(
+    state,
+    checkpoint,
+    kept.fingerprint,
+    documentId,
+    countChunksForDocument(db, state.capsule.id, documentId),
+    {
+      ...NO_CHUNKS_EMBEDDED,
+      reusedVectorCount: 0,
+      errors: [stopped],
+      embeddedCursor: countVectorsForDocument(db, state.capsule.id, documentId),
+      cancelled: false,
+      evidence: NO_GATEWAY_EVIDENCE,
+    },
+  );
+  const events = [
+    ...finalizeEmbeddedDocument(state, result, documentId, {
+      ...NO_CHUNKS_EMBEDDED,
+      errors: [stopped],
+    }),
+  ];
+  await finishLargeReading(state);
+  yield* events;
 }
 
 // The bounded lane embeds on its own; documents waiting for a shared flush go first, and a run
@@ -2827,36 +3715,39 @@ async function* handleProgressiveDocument(
     yield* handleBoundedDocument(state, result, documentId, checkpoint);
     return;
   }
-  // Settled as failed with the stop's error, never left extracted without vectors: a later run
-  // would otherwise take its unchanged content for an indexed document.
-  yield* finalizeEmbeddedDocument(state, result, documentId, {
-    ...NO_CHUNKS_EMBEDDED,
-    errors: [stopped],
-  });
+  yield* settleStoppedProgressiveDocument(state, result, documentId, checkpoint, stopped);
+}
+
+// Page-windowed and tabular documents use the bounded embedding batches. Tables retain the
+// standard chunking strategy and their full-buffer string offsets.
+function boundedCheckpointForDocument(
+  state: RunState,
+  documentId: DocumentId,
+  parserId: string,
+): ExtractionCheckpointRecord | undefined {
+  const checkpoint = selectExtractionCheckpoint(
+    storeInWork(state, documentId)._internal.db,
+    state.capsule.id,
+    documentId,
+  );
+  return checkpoint?.strategy === "progressive-pdf" || isTabularParser(parserId)
+    ? checkpoint
+    : undefined;
 }
 
 async function* handlePersistedDocument(
   state: RunState,
   result: ExtractionResult,
 ): AsyncGenerator<IndexingEvent> {
-  const documentId = result.outcome.kind === "persisted" ? result.outcome.document.id : null;
-  if (documentId === null) return;
-  if (
-    result.outcome.document.status === "unsupported" ||
-    result.outcome.document.status === "extracted-image"
-  ) {
+  if (result.outcome.kind !== "persisted") return;
+  const { id: documentId, status, parser } = result.outcome.document;
+  if (status === "unsupported" || status === "extracted-image") {
     yield* handleUnsupportedDocument(state, result, documentId);
     return;
   }
 
-  // Progressive checkpoints take the page-windowed bounded chunk/embed pass. Standard checkpoints
-  // are content-free extraction metadata only; ordinary documents still use the normal chunker.
-  const checkpoint = selectExtractionCheckpoint(
-    state.options.store._internal.db,
-    state.capsule.id,
-    documentId,
-  );
-  if (checkpoint?.strategy === "progressive-pdf") {
+  const checkpoint = boundedCheckpointForDocument(state, documentId, parser.parserId);
+  if (checkpoint !== undefined) {
     yield* handleProgressiveDocument(state, result, documentId, checkpoint);
     return;
   }
@@ -2869,7 +3760,7 @@ async function* handlePersistedDocument(
 
   const chunkStep = tryChunkDocument(state, result, documentId);
   if (!("chunked" in chunkStep)) {
-    restoreSnapshotOnFailure(state, documentId, chunkStep.events);
+    settlePreviousVersion(state, documentId, chunkStep.events);
     yield* persistedEvents(chunkStep);
     return;
   }
@@ -2880,61 +3771,81 @@ async function* handlePersistedDocument(
   yield* embedAndFinalizeChunkedDocument(state, result, documentId);
 }
 
-function* handleExtractionFailedEvents(
+async function* handleExtractionFailedEvents(
   state: RunState,
   result: ExtractionResult,
   outcome: FailedExtractionOutcome,
-): Generator<IndexingEvent> {
-  if (outcome.error.code !== "CANCELLED") yield handleExtractionFailed(state, result, outcome);
+): AsyncGenerator<IndexingEvent> {
+  if (outcome.error.code === "CANCELLED") return;
+  const event = handleExtractionFailed(state, result, outcome);
+  await finishLargeReading(state);
+  yield event;
 }
 
-// Routes a file-extracted event: force-skipped docs are re-shaped to persisted so the
-// standard chunk-and-embed pipeline runs on them.
+// A recut also keeps a complete prior index in place. Only bounded work publishes live progress.
+function startVersionFromStoredText(
+  state: RunState,
+  documentId: DocumentId,
+  parserId: string,
+): void {
+  const mirrorsProgress = resumesFromCheckpoint(state, documentId) || isTabularParser(parserId);
+  const staged = stageNewVersion(state, documentId, { keepsText: true, mirrorsProgress });
+  if (staged === undefined) {
+    holdLargeVersion(state, documentId);
+    recordIndexGap(state, documentId);
+  }
+}
+
+// A force or recovery run can reuse stored text and still needs the indexing pipeline.
+async function* handleSkippedReading(
+  state: RunState,
+  result: ExtractionResult,
+  outcome: Extract<ExtractionOutcome, { readonly kind: "skipped" }>,
+): AsyncGenerator<IndexingEvent> {
+  const { db } = state.options.store._internal;
+  const { document } = outcome;
+  const documentId = document.id;
+  const staleChunks = hasStaleChunksForDocument(
+    db,
+    state.capsule.id,
+    documentId,
+    chunkingStrategyKey(chunkingOptionsForState(state)),
+  );
+  const retainedReading = outcome.reason === "recognition-retained";
+  const hasReading = document.status === "extracted" || retainedReading;
+  const missingVectors = hasReading && !hasCompleteVectorCoverage(state, documentId);
+  if (retainedReading) {
+    settleStagedVersion(state, documentId, "keep-reading");
+    await finishLargeReading(state);
+  }
+  if (state.force || staleChunks || missingVectors) {
+    startVersionFromStoredText(state, documentId, document.parser.parserId);
+    yield* handlePersistedDocument(state, { ...result, outcome: { kind: "persisted", document } });
+    return;
+  }
+  if (state.vectorsRenewed && countVectorsForDocument(db, state.capsule.id, documentId) > 0) {
+    yield* persistedEvents(renewedDocument(state, result.sourceId, documentId));
+    return;
+  }
+  const stored = indexRecordAfterStaging(state.indexRecord, documentId, true);
+  if (stored !== state.indexRecord) recordIndexInPlace(state, stored);
+  yield handleExtractionSkipped(state, result, outcome);
+}
+
 async function* handleFileExtracted(
   state: RunState,
   result: ExtractionResult,
 ): AsyncGenerator<IndexingEvent> {
-  if (result.outcome.kind === "skipped") {
-    // In force mode, an "unchanged" document still needs chunk-and-embed because the
-    // caller explicitly requested a fresh embedding pass. Re-shape the skipped outcome as
-    // a persisted outcome (the document row exists and is valid) so the standard pipeline
-    // runs. An unpublishable OCR candidate leaves the stored reading eligible for that recovery.
-    const { db } = state.options.store._internal;
-    const staleChunks = hasStaleChunksForDocument(
-      db,
-      state.capsule.id,
-      result.outcome.document.id,
-      chunkingStrategyKey(chunkingOptionsForState(state)),
-    );
-    const hasReading =
-      result.outcome.document.status === "extracted" ||
-      result.outcome.reason === "recognition-retained";
-    const missingVectors =
-      hasReading && !hasCompleteVectorCoverage(state, result.outcome.document.id);
-    if (state.force || staleChunks || missingVectors) {
-      const synthetic: ExtractionResult = {
-        capsuleId: result.capsuleId,
-        sourceId: result.sourceId,
-        relativePath: result.relativePath,
-        outcome: { kind: "persisted", document: result.outcome.document },
-        diagnostics: result.diagnostics,
-      };
-      yield* handlePersistedDocument(state, synthetic);
+  switch (result.outcome.kind) {
+    case "skipped":
+      yield* handleSkippedReading(state, result, result.outcome);
       return;
-    }
-    const documentId = result.outcome.document.id;
-    if (state.vectorsRenewed && countVectorsForDocument(db, state.capsule.id, documentId) > 0) {
-      yield* persistedEvents(renewedDocument(state, result.sourceId, documentId));
+    case "failed":
+      yield* handleExtractionFailedEvents(state, result, result.outcome);
       return;
-    }
-    yield handleExtractionSkipped(state, result, result.outcome);
-    return;
+    case "persisted":
+      yield* handlePersistedDocument(state, result);
   }
-  if (result.outcome.kind === "failed") {
-    yield* handleExtractionFailedEvents(state, result, result.outcome);
-    return;
-  }
-  yield* handlePersistedDocument(state, result);
 }
 
 // ─── Per-document containment ─────────────────────────────────────────────────
@@ -2954,23 +3865,22 @@ function endsTheRun(cause: unknown): boolean {
   );
 }
 
-function documentInternalError(
-  state: RunState,
-  documentId: DocumentId,
-  cause: unknown,
-): IndexingJobError {
-  state.internalCauseKinds.set(String(documentId), rootErrorKind(cause));
-  return {
-    code: DOCUMENT_INTERNAL_ERROR_CODE,
-    message: `the document failed on an internal error (${unexpectedErrorClass(cause)})`,
-  };
+function documentInternalError(cause: unknown): IndexingJobError {
+  return withFailureCause(
+    {
+      code: DOCUMENT_INTERNAL_ERROR_CODE,
+      message: `the document failed on an internal error (${unexpectedErrorClass(cause)})`,
+    },
+    cause,
+  );
 }
 
-// The class of the throw for the document's one failure line; the error itself keeps a closed code.
-function takeInternalCauseKind(state: RunState, documentId: DocumentId): string | undefined {
-  const causeKind = state.internalCauseKinds.get(String(documentId));
-  state.internalCauseKinds.delete(String(documentId));
-  return causeKind;
+// The class of an unexpected throw that failed one document; undefined for every other failure. The
+// error itself keeps a closed code.
+function internalCauseKind(failure: IndexingJobError | undefined): string | undefined {
+  return failure?.code === DOCUMENT_INTERNAL_ERROR_CODE
+    ? rootErrorKind(failureCauseOf(failure))
+    : undefined;
 }
 
 interface DocumentRef {
@@ -2994,20 +3904,38 @@ function recordContainedError(
     sourceId,
     documentId,
     relativePath,
-    documentInternalError(state, documentId, cause),
+    documentInternalError(cause),
     { deleteChunks: true, keepProgress },
   );
-  restoreSnapshotOnFailure(state, documentId, events);
+  settlePreviousVersion(state, documentId, events);
   return events;
 }
 
 // A large page-windowed document continues from its checkpoint, so the passages it has already embedded
-// stay. They are the new version's: preparing it removed those of the previous one.
+// stay, whether a model or an internal error ended it. They are the new version's: preparing it removed
+// those of the previous one, which comes back in their place when there is one.
 function resumesFromCheckpoint(state: RunState, documentId: DocumentId): boolean {
-  const { db } = state.options.store._internal;
+  const { db } = storeInWork(state, documentId)._internal;
   return (
     selectExtractionCheckpoint(db, state.capsule.id, documentId)?.strategy === "progressive-pdf"
   );
+}
+
+async function finishLargeReading(state: RunState): Promise<void> {
+  const active = state.largeReading;
+  state.largeReading = undefined;
+  await active?.attempt.finish();
+}
+
+async function* handleFileWithReading(
+  state: RunState,
+  result: ExtractionResult,
+): AsyncGenerator<IndexingEvent> {
+  try {
+    yield* handleFileExtracted(state, result);
+  } finally {
+    await finishLargeReading(state);
+  }
 }
 
 async function* handleFileContained(
@@ -3015,7 +3943,7 @@ async function* handleFileContained(
   result: ExtractionResult,
 ): AsyncGenerator<IndexingEvent> {
   try {
-    yield* handleFileExtracted(state, result);
+    yield* handleFileWithReading(state, result);
   } catch (cause) {
     const { sourceId, relativePath } = result;
     const documentId = result.outcome.document.id;
@@ -3036,8 +3964,8 @@ async function* handleDiscoveryEvent(
       sourceId: source.id,
       relativePath: evt.relativePath,
     });
-    captureRestoreSnapshotIfEligible(state, documentId);
     if (hasCompleteVectorCoverage(state, documentId)) state.replacing.add(documentId);
+    else captureRestoreSnapshotIfEligible(state, documentId);
     logDocumentExtractionStarted(state, documentId, evt.sizeBytes);
     yield {
       kind: "document-discovered",
@@ -3055,6 +3983,7 @@ async function* handleDiscoveryEvent(
   }
   if (evt.kind === "file-error") {
     const { documentId, relativePath, cause } = evt;
+    await finishLargeReading(state);
     yield* recordContainedError(
       state,
       { sourceId: source.id, documentId, relativePath },
@@ -3077,6 +4006,28 @@ async function* handleDiscoveryEvent(
   if (!isPendingEmbedding(state, documentId)) discardRestoreSnapshot(state, documentId);
 }
 
+function storedLargeDocument(checkpoint: ExtractionCheckpointRecord): StoredLargeDocument {
+  const { pageCursor: pageCount, retryCount, learnedFurniture } = checkpoint;
+  return {
+    pageCount,
+    retryCount,
+    ...(learnedFurniture === undefined ? {} : { learnedFurnitureCount: learnedFurniture.length }),
+  };
+}
+
+// The stored row's checkpoint, with what the cut-off run beside it had got to.
+function cutOffCheckpoint(
+  stored: ExtractionCheckpointRecord,
+  left: NonNullable<HeldCheckpoint["row"]>,
+): ExtractionCheckpointRecord {
+  return {
+    ...stored,
+    pageCursor: Number(left.page_cursor),
+    retryCount: Number(left.retry_count),
+    learnedFurniture: parseLearnedFurniture(String(left.learned_furniture_json)),
+  };
+}
+
 // The discovery lane's progress tick AND the extraction-start marker, deliberately one line.
 // `discoverAndExtract` yields `file-discovered` and only THEN awaits that file's extraction, so
 // the instant this runs is both "the walk found another file" and "extraction of that file is
@@ -3097,11 +4048,25 @@ function logDocumentExtractionStarted(
   documentId: DocumentId,
   sizeBytes: number,
 ): void {
+  const { db } = state.options.store._internal;
+  // For a new version, what the cut-off run had got to; the stored version's row says nothing of it.
+  const cutOff = state.indexRecord.progress?.find(
+    (entry) => entry.documentId === String(documentId),
+  );
+  const left = cutOff?.row ?? null;
+  const checkpoint = selectExtractionCheckpoint(db, state.capsule.id, documentId);
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.document.extraction-started",
     context: documentLogContext(state, documentId),
     discoveredCount: state.totalDocuments,
     sizeBytes,
+    ...(checkpoint === undefined || !isLargeDocumentCheckpoint(checkpoint)
+      ? {}
+      : {
+          stored: storedLargeDocument(
+            left === null ? checkpoint : cutOffCheckpoint(checkpoint, left),
+          ),
+        }),
   });
 }
 
@@ -3116,6 +4081,7 @@ function logDiscoveryScopeError(state: RunState, error: DiscoveryError): void {
     op: "indexing.discovery.scope-error",
     context: state.logContext,
     failureKind: error.code,
+    cause: failureCauseOf(error),
     scopedToFile: error.relativePath !== undefined,
     discoveryFailedDocuments: state.discoveryFailedDocuments,
   });
@@ -3136,10 +4102,7 @@ function scopeErrorEvent(
   if (error.code === "LIMIT_REACHED") {
     persistDiscoveryLimitWarning(state);
   }
-  const err: IndexingJobError = {
-    code: `DISCOVERY_FAILED:${error.code}`,
-    message: error.message,
-  };
+  const err = discoveryJobError(error);
   state.lastError = documentRunError(state.lastError, err);
   return {
     kind: "document-failed",
@@ -3193,6 +4156,22 @@ function discoveryStreamFor(
         : {}),
       largeDocumentJobId: state.jobId,
       chunkingStrategyVersion: chunkingStrategyKey(chunkingOptionsForState(state)),
+      rereadUnchanged: rereadsUnchanged(state.options),
+      beforeReplace: (documentId): void => {
+        refuseWhenPodMoved(state);
+        replaceInPlace(state, documentId);
+      },
+      withdrawVersion: (documentId, reason, write): void => {
+        withdrawDocumentVersion(state, documentId, reason, write);
+      },
+      holdLargeReading: (documentId, attempt): void => {
+        state.largeReading = { documentId, attempt };
+      },
+      storeForNewVersion: (documentId, lane) =>
+        stageNewVersion(state, documentId, {
+          keepsText: false,
+          mirrorsProgress: lane === "bounded",
+        }),
       ...(state.options.logSink === undefined
         ? {}
         : { logSink: state.options.logSink, logContext: state.logContext }),
@@ -3223,6 +4202,7 @@ function logSourceCompleted(
     readonly sourceDigest: string;
     readonly failedCount: number;
     readonly durationMs: number;
+    readonly inspectionResolved?: boolean;
   },
 ): void {
   emitIndexingActivity(state.options.logSink, {
@@ -3237,6 +4217,9 @@ function logSourceCompleted(
     sawScopeError: progress.sawScopeError,
     vanishedEntryCount: progress.vanishedEntries,
     directoryRetryCount: progress.directoryRetries,
+    ...(counts.inspectionResolved === undefined
+      ? {}
+      : { inspectionResolved: counts.inspectionResolved }),
   });
 }
 
@@ -3247,7 +4230,22 @@ async function* streamSourceEvents(
   stream: ReturnType<typeof discoverAndExtract>,
   progress: SourceRunProgress,
 ): AsyncGenerator<IndexingEvent, boolean> {
+  // Neither an intent nor its outcome can be recorded when SQLite loses write access. Put the
+  // observation on record before discovery can make a source decision. A returned event settles
+  // that step; a thrown write or a process exit leaves the observation for a later full scan.
+  const inherited = state.indexRecord.inspections;
+  const previous = inherited ?? [];
+  const sourceId = String(source.id);
+  const inspect = [...previous, { sourceId, jobId: state.jobId }];
+  const shouldInspect = [
+    inherited !== null,
+    previous.every((entry) => entry.sourceId !== sourceId),
+  ].every(Boolean);
+  if (shouldInspect) recordIndexInPlace(state, { ...state.indexRecord, inspections: inspect });
   for await (const evt of stream) {
+    if (state.indexRecord.inspections === inspect) {
+      recordIndexInPlace(state, { ...state.indexRecord, inspections: inherited });
+    }
     observeSourceEvent(progress, evt);
     if (cancellationRequested(state)) {
       progress.cancelled = true;
@@ -3260,8 +4258,32 @@ async function* streamSourceEvents(
       progress.cancelled = true;
       return false;
     }
+    if (shouldInspect && !["completed", "cancelled"].includes(evt.kind)) {
+      recordIndexInPlace(state, { ...state.indexRecord, inspections: inspect });
+    }
   }
   return false;
+}
+
+function releaseSourceInspectionAfterError(state: RunState, error: unknown): void {
+  // Keep the observation if SQLite could not store an authoritative withdrawal.
+  if (error instanceof ExtractionWithdrawalWriteError) return;
+  const { inspections, ...record } = state.indexRecord;
+  const inherited = inspections?.filter(({ jobId }) => jobId !== state.jobId);
+  if (inherited?.length !== inspections?.length) {
+    state.indexRecord = inherited?.length ? { ...record, inspections: inherited } : record;
+  }
+}
+
+function restoreUnsettledSourceWork(state: RunState): void {
+  try {
+    abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
+    returnUnsettledDocuments(state);
+  } finally {
+    closeLeftStagedVersions(state);
+  }
+  // The documents now hold their final versions. Remove original blobs they no longer reference.
+  collectGarbageDocumentBlobs(state.options.store._internal.db, state.capsule.id);
 }
 
 async function* runOneSource(
@@ -3273,7 +4295,9 @@ async function* runOneSource(
     cancelled: false,
     sawScopeError: false,
     completed: false,
+    hadUnverifiedRead: false,
     vanishedEntries: 0,
+    vanishedPaths: new Set(),
     directoryRetries: 0,
     discoveredPaths: new Set<string>(),
     refusedPaths: new Set<string>(),
@@ -3290,27 +4314,37 @@ async function* runOneSource(
     if (stopped) return;
     // The source's last documents are still waiting for their shared flush.
     yield* flushPendingEmbedding(state);
+  } catch (error) {
+    releaseSourceInspectionAfterError(state, error);
+    throw error;
   } finally {
-    abandonPendingEmbedding(state, state.pendingEmbedding.splice(0));
-    returnUnsettledDocuments(state);
-    // Every document holds its final version now, so the stored file of a replaced or refused one is
-    // referenced by nothing and goes with its text.
-    collectGarbageDocumentBlobs(state.options.store._internal.db, state.capsule.id);
+    try {
+      await finishLargeReading(state);
+    } finally {
+      restoreUnsettledSourceWork(state);
+    }
   }
   const failedCount = state.failedDocuments - failedDocumentsBefore;
-  logSourceCompleted(state, progress, {
-    sourceDigest,
-    failedCount,
-    durationMs: sourceElapsed(),
-  });
-  finalizeSourceRun(state, source, progress, failedCount);
+  let inspectionResolved: boolean | undefined;
+  try {
+    inspectionResolved = finalizeSourceRun(state, source, progress, failedCount);
+  } finally {
+    logSourceCompleted(state, progress, {
+      sourceDigest,
+      failedCount,
+      durationMs: sourceElapsed(),
+      ...(inspectionResolved === undefined ? {} : { inspectionResolved }),
+    });
+  }
 }
 
 interface SourceRunProgress {
   cancelled: boolean;
   sawScopeError: boolean;
   completed: boolean;
+  hadUnverifiedRead: boolean;
   vanishedEntries: number;
+  vanishedPaths: ReadonlySet<string>;
   directoryRetries: number;
   readonly discoveredPaths: Set<string>;
   /** Entries that lead out of the source. They count as seen, but not against the file cap. */
@@ -3329,34 +4363,53 @@ function sourceDiscoveryParams(
 }
 
 function observeSourceEvent(progress: SourceRunProgress, evt: ExtractionEvent): void {
-  if (evt.kind === "file-discovered") {
-    progress.discoveredPaths.add(evt.relativePath);
-    return;
-  }
-  if (evt.kind === "scope-error") {
-    // One entry that leads out of the source is refused by name; the walk around it is complete.
-    if (evt.error.code === "PATH_ESCAPE" && evt.error.relativePath !== undefined) {
-      progress.refusedPaths.add(evt.error.relativePath);
+  switch (evt.kind) {
+    case "file-error":
+      progress.hadUnverifiedRead = true;
+      return;
+    case "file-extracted": {
+      if (evt.result.outcome.kind !== "failed") return;
+      const { code } = evt.result.outcome.error;
+      progress.hadUnverifiedRead = [
+        progress.hadUnverifiedRead,
+        [
+          "READ_FAILED",
+          "STAT_FAILED",
+          "PERSISTENCE_FAILED",
+          "INTERNAL_ERROR",
+          "CANCELLED",
+        ].includes(code),
+      ].some(Boolean);
       return;
     }
-    progress.sawScopeError = true;
-    return;
-  }
-  if (evt.kind === "cancelled") {
-    progress.cancelled = true;
-    return;
-  }
-  if (evt.kind === "completed") {
-    progress.completed = true;
-    progress.vanishedEntries = evt.totalVanished ?? 0;
-    progress.directoryRetries = evt.totalDirectoryRetries ?? 0;
+    case "file-discovered":
+      progress.discoveredPaths.add(evt.relativePath);
+      return;
+    case "scope-error":
+      // One entry that leads out of the source is refused by name; the walk around it is complete.
+      if (evt.error.code === "PATH_ESCAPE" && evt.error.relativePath !== undefined) {
+        progress.refusedPaths.add(evt.error.relativePath);
+        return;
+      }
+      progress.sawScopeError = true;
+      return;
+    case "cancelled":
+      progress.cancelled = true;
+      return;
+    case "completed": {
+      const counts = { totalVanished: 0, totalDirectoryRetries: 0, ...evt };
+      progress.completed = true;
+      progress.vanishedEntries = counts.totalVanished;
+      progress.vanishedPaths = new Set(evt.vanishedPaths);
+      progress.directoryRetries = counts.totalDirectoryRetries;
+    }
   }
 }
 
 function pruneDeletedSourceDocuments(
   state: RunState,
   source: KnowledgeSource,
-  { discoveredPaths, refusedPaths }: SourceRunProgress,
+  { discoveredPaths, refusedPaths, vanishedPaths }: SourceRunProgress,
 ): void {
   const persisted = listPersistedDocumentsForSource(
     state.options.store._internal.db,
@@ -3365,9 +4418,15 @@ function pruneDeletedSourceDocuments(
   );
   for (const document of persisted) {
     const path = document.document_path;
-    if (discoveredPaths.has(path) || refusedPaths.has(path)) continue;
+    if (discoveredPaths.has(path) || refusedPaths.has(path) || vanishedPaths.has(path)) continue;
     deleteDocumentRow(state.options.store._internal.db, state.capsule.id, document.id);
+    const record = indexRecordAfterStaging(state.indexRecord, document.id, true);
+    if (record !== state.indexRecord) recordIndexInPlace(state, record);
   }
+}
+
+function sourceTraversalComplete(progress: SourceRunProgress): boolean {
+  return progress.completed && !progress.cancelled && !progress.sawScopeError;
 }
 
 function finalizeSourceRun(
@@ -3375,18 +4434,52 @@ function finalizeSourceRun(
   source: KnowledgeSource,
   progress: SourceRunProgress,
   failedDocumentsThisSource: number,
-): void {
-  // An incremental connector re-sync (#2243) mounts only re-fetched items: undiscovered
-  // documents are deliberately alive and removal is owned by the caller's enumeration diff.
-  if (state.options.retainUndiscoveredDocuments === true) return;
-  if (progress.cancelled) return;
-  if (!progress.completed || progress.sawScopeError) return;
-  if (progress.discoveredPaths.size >= resolvedDiscoveryOptions(state).maxFiles) return;
-  if (state.options.retainUndiscoveredOnFailure === true && failedDocumentsThisSource > 0) return;
-  // A document that failed does not make a folder walk incomplete: its path was discovered before it
-  // was processed, so it stays. Waiting for a run without any failure kept the text of deleted files
-  // searchable for as long as one damaged file lay in the source.
-  pruneDeletedSourceDocuments(state, source, progress);
+): boolean | undefined {
+  state.options.onVanishedPaths?.(source.id, progress.vanishedPaths);
+  // Connector deltas retain undiscovered documents. Their own enumeration owns deletions.
+  const keepUndiscovered = [
+    state.options.retainUndiscoveredDocuments === true,
+    !sourceTraversalComplete(progress),
+    state.options.retainUndiscoveredOnFailure === true && failedDocumentsThisSource > 0,
+    progress.discoveredPaths.size >= resolvedDiscoveryOptions(state).maxFiles,
+  ].some(Boolean);
+  if (!keepUndiscovered) pruneDeletedSourceDocuments(state, source, progress);
+  return settleSourceInspection(state, source, progress);
+}
+
+function settleSourceInspection(
+  state: RunState,
+  source: KnowledgeSource,
+  progress: SourceRunProgress,
+): boolean | undefined {
+  const { inspections, ...record } = state.indexRecord;
+  if (inspections == null) return undefined;
+  const remaining = inspections.filter((entry) => entry.sourceId !== source.id);
+  if (remaining.length === inspections.length) return undefined;
+  if (
+    !sourceTraversalComplete(progress) ||
+    progress.hadUnverifiedRead ||
+    progress.vanishedEntries > 0
+  ) {
+    return false;
+  }
+  // Every remaining published path must have been checked. A delta can verify them all, and a
+  // traversal that omits a still-stored path cannot settle a lost observation for the entire source.
+  const stored = listPersistedDocumentsForSource(
+    state.options.store._internal.db,
+    state.capsule.id,
+    source.id,
+  );
+  const complete = stored.every(
+    ({ document_path: path }) =>
+      progress.discoveredPaths.has(path) || progress.refusedPaths.has(path),
+  );
+  if (!complete) return false;
+  recordIndexInPlace(state, {
+    ...record,
+    inspections: remaining.length === 0 ? undefined : remaining,
+  });
+  return true;
 }
 
 // ─── Capsule resolution + job lifecycle ───────────────────────────────────────
@@ -3398,6 +4491,45 @@ function resolveCapsule(options: IndexingOptions): KnowledgeCapsule {
   return capsule;
 }
 
+function indexAtStart(
+  db: DatabaseSync,
+  capsule: KnowledgeCapsule,
+): Pick<RunState, "indexRecord" | "answeredAtStart"> {
+  const left = readRunningIndexRecord(db, capsule.id);
+  const ready = capsule.lifecycleState === "ready";
+  if (left === undefined) return { indexRecord: { complete: ready }, answeredAtStart: ready };
+  const { held, inspections, progress = [] } = left;
+  const canRecover = [
+    capsule.lifecycleState === "indexing",
+    left.withdrawal !== undefined,
+    inspections !== undefined,
+  ].some(Boolean);
+  const answeredAtStart = ready || (left.complete && canRecover);
+  const interrupted = new Map(progress.map((entry) => [entry.documentId, entry]));
+  if (held !== undefined) {
+    const lost = holdCheckpoint(db, capsule.id, held.documentId, held);
+    if (lost.row !== null) {
+      interrupted.delete(lost.documentId);
+      interrupted.set(lost.documentId, lost);
+    }
+  }
+  // An unreadable observation cannot name which source needs a read. Recheck all attached
+  // sources in this case, retaining each one until its own verified traversal finishes.
+  const toRecheck =
+    inspections === null
+      ? capsule.sourceIds.map((sourceId) => ({ sourceId: String(sourceId), jobId: null }))
+      : inspections;
+  return {
+    indexRecord: {
+      ...left,
+      complete: answeredAtStart,
+      progress: interrupted.size === 0 ? undefined : [...interrupted.values()],
+      inspections: toRecheck,
+    },
+    answeredAtStart,
+  };
+}
+
 function buildInitialState(
   options: IndexingOptions,
   capsule: KnowledgeCapsule,
@@ -3407,8 +4539,7 @@ function buildInitialState(
   startedAt: number,
   tokenizer: LocalKnowledgeTokenizer,
 ): RunState {
-  const sourcesById = new Map<string, KnowledgeSource>();
-  for (const source of sources) sourcesById.set(String(source.id), source);
+  const sourcesById = new Map(sources.map((source) => [String(source.id), source] as const));
   return {
     jobId,
     capsule,
@@ -3433,10 +4564,12 @@ function buildInitialState(
     failedDocumentIds: new Set(),
     restoreSnapshots: new Map(),
     parkedVersions: new Map(),
+    stagedVersions: new Map(),
+    largeReading: undefined,
     replacing: new Set(),
-    answeredAtStart: capsule.lifecycleState === "ready",
+    lifecycleAtStart: capsule.lifecycleState,
+    ...indexAtStart(options.store._internal.db, capsule),
     indexDropped: false,
-    internalCauseKinds: new Map(),
     repeatedInternalFailure: undefined,
     pendingEmbedding: [],
     yieldingSettledFlush: false,
@@ -3733,15 +4866,19 @@ function preflightThrowFailure(
     op: "embedding.preflight.failed",
     failureKind: cancelled ? "CANCELLED" : knowledgeErrorKind(cause),
     failureSource: "throw",
+    cause,
     ...endpointDigestExtra(state),
   });
   if (cancelled) {
     return { code: "CANCELLED", message: "indexing aborted via AbortSignal" };
   }
-  return {
-    code: "EMBEDDING_ADAPTER_FAILED",
-    message: "embedding capability preflight failed before indexing started",
-  };
+  return withFailureCause(
+    {
+      code: "EMBEDDING_ADAPTER_FAILED",
+      message: "embedding capability preflight failed before indexing started",
+    },
+    cause,
+  );
 }
 
 async function verifyEmbeddingPreflight(state: RunState): Promise<IndexingJobError | undefined> {
@@ -3849,20 +4986,30 @@ function clearDiscoveryLimitWarning(state: RunState): void {
   }
 }
 
+// Admit the job and record what it can keep answering from in the same commit.
 function persistStartedJob(state: RunState, sources: readonly KnowledgeSource[]): void {
-  insertJobRow(state.options.store._internal.db, {
-    id: state.jobId,
-    capsuleId: state.capsule.id,
-    sourceIds: sources.map((source) => source.id),
-    startedAt: state.startedAt,
-  });
-  clearDiscoveryLimitWarning(state);
+  const { db } = state.options.store._internal;
+  const restore = restorableHeldCheckpoint(state.indexRecord);
+  const { held, ...record } = state.indexRecord;
+  const entering = restore === undefined && held !== undefined ? state.indexRecord : record;
   try {
-    updateCapsuleState(state.options.store, state.capsule.id, "indexing");
-  } catch {
-    // The capsule state column is informational — failing to flip it must not abort the
-    // run. The events stream remains the source of truth.
+    inTransaction(db, () => {
+      insertJobRow(db, {
+        id: state.jobId,
+        capsuleId: state.capsule.id,
+        sourceIds: sources.map((source) => source.id),
+        startedAt: state.startedAt,
+      });
+      if (restore !== undefined) putBackCheckpoint(db, state.capsule.id, restore);
+      writeRunningIndexRecord(db, state.capsule.id, entering);
+      writeCapsuleState(db, state.capsule.id, "indexing", state.startedAt);
+    });
+  } catch (error) {
+    logJobWriteFailure(state, error, error);
+    throw error;
   }
+  state.indexRecord = entering;
+  clearDiscoveryLimitWarning(state);
 }
 
 function sourceIdsForState(state: RunState): readonly KnowledgeSourceId[] {
@@ -3894,7 +5041,12 @@ function emitJobStarted(state: RunState, sources: readonly KnowledgeSource[]): I
     batchSize: state.batchSize,
     concurrency: state.concurrency,
     force: state.force,
+    rereadUnchanged: rereadsUnchanged(state.options),
     resume: state.options.resume === true,
+    answersMeanwhile: capsuleAnswersWhileIndexing(state.options.store, {
+      ...state.capsule,
+      lifecycleState: "indexing",
+    }),
     contextualRetrieval: state.options.contextualRetrieval?.enabled === true,
     ...chunkerConfigExtra(state),
     ...endpointDigestExtra(state),
@@ -4020,7 +5172,10 @@ export async function* runIndexingJob(options: IndexingOptions): AsyncIterable<I
   let running: RunState | undefined;
   const release = holdPodForIndexing(
     options.capsuleId,
-    () => running !== undefined && podIndexIsComplete(running),
+    () =>
+      running === undefined
+        ? recordedIndexIsComplete(options.store._internal.db, options.capsuleId)
+        : podIndexIsComplete(running),
     options.searchModel,
   );
   let thrown = false;
@@ -4082,11 +5237,14 @@ async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
   } catch (error_) {
     const error = error_ instanceof SettlementFailedError ? error_.reason : error_;
     // Once the job row says `running`, an escaping throw leaves it there: the next store open
-    // finalizes it as INDEXING_INTERRUPTED and the real cause is gone. Every unexpected failure
-    // after the row exists therefore closes the job HERE, with a body-free classification. A row
+    // finalizes it as INDEXING_INTERRUPTED and the real cause is gone. Every throw after the row
+    // exists therefore closes the job HERE, with a body-free classification. A row
     // that is already terminal (the throw came after finalize wrote it) is never rewritten.
     if (!jobRowIsOpen(state)) throw error;
-    const failure = cancellationRequested(state) ? undefined : unexpectedJobFailure(error);
+    const failure =
+      cancellationRequested(state) && !(error instanceof ExtractionWithdrawalWriteError)
+        ? undefined
+        : thrownJobFailure(error);
     if (failure !== undefined) state.lastError = failure;
     // The throw may come from closing a run whose consumer left. That consumer never takes the
     // terminal event, so the pod is released before it is offered.
@@ -4111,14 +5269,24 @@ function unexpectedErrorClass(error: unknown): string {
   return "unclassified";
 }
 
-function unexpectedJobFailure(error: unknown): IndexingJobError {
-  return {
-    code: INDEXING_INTERNAL_ERROR_CODE,
-    message:
-      `Indexing stopped on an internal error (${unexpectedErrorClass(error)}). ` +
-      "Documents indexed before it are kept. Start indexing again; if it fails again, " +
-      "export a support report from Keiko and send it to your administrator.",
-  };
+// What a throw that ended the run is recorded as. A run stopped because its pod was moved says so;
+// everything else is unexpected and stays an internal error.
+function thrownJobFailure(error: unknown): IndexingJobError {
+  // A withdrawal that found the pod moved carries that reason as its cause.
+  const stopped = error instanceof ExtractionWithdrawalWriteError ? error.cause : error;
+  if (stopped instanceof PodMovedError) {
+    return withFailureCause({ code: stopped.code, message: stopped.message }, error);
+  }
+  return withFailureCause(
+    {
+      code: INDEXING_INTERNAL_ERROR_CODE,
+      message:
+        `Indexing stopped on an internal error (${unexpectedErrorClass(error)}). ` +
+        "Documents indexed before it are kept. Start indexing again; if it fails again, " +
+        "export a support report from Keiko and send it to your administrator.",
+    },
+    error,
+  );
 }
 
 // ─── Full re-index onto another search model ──────────────────────────────────
@@ -4160,11 +5328,12 @@ function settleModelReplacement(
   }
   if (!outcome.ok) {
     // Only a new extraction can build an index now. The old one answers no question any more.
-    dropPodIndexForModel(state.options.store, state.capsule.id, identity);
     state.indexDropped = true;
-  } else if (reembedOnly) {
-    state.force = false;
+    recordIndexInPlace(state, { ...state.indexRecord, complete: false });
+    dropPodIndexForModel(state.options.store, state.capsule.id, identity);
+  } else {
     state.vectorsRenewed = true;
+    if (reembedOnly) state.force = false;
   }
   state.capsule = resolveCapsule(state.options);
   logPodModelReplaced(state, outcome);
@@ -4237,6 +5406,7 @@ async function* runStartedJob(
     yield* finishRun(state, policyFailure);
     return;
   }
+  finishPendingWithdrawal(state);
   const preflightFailure =
     (await moveOntoReplacementModel(state)) ?? (await verifyEmbeddingPreflight(state));
   if (cancellationRequested(state)) {
@@ -4256,8 +5426,8 @@ async function* runStartedJob(
 // Gateway-outage circuit breaker (2026-08 field review): with a dead or saturated embedding
 // gateway, EVERY remaining document grinds through the full transient-retry ladder (attempts x
 // provider timeout + backoff — minutes per document), so a large corpus "runs" for days doing
-// nothing. Once this many transient adapter failures accumulate WITHOUT an intervening
-// successfully embedded document, the run aborts with a distinct terminal error instead.
+// nothing. Once this many unanswered calls accumulate WITHOUT an intervening answer
+// (gatewayEvidenceOf), the run aborts with a distinct terminal error instead.
 // Deterministic failures and skips never count — they say nothing about the gateway. The breaker
 // counts failed gateway calls: one failed shared flush (#4780) fails each of its documents but
 // counts once, so five failed calls trip it whether each carried one document or many. A call is
@@ -4272,13 +5442,15 @@ export const CONSECUTIVE_TRANSIENT_FAILURE_LIMIT = 5;
 export const EMBEDDING_GATEWAY_UNAVAILABLE_CODE =
   "EMBEDDING_GATEWAY_UNAVAILABLE" satisfies (typeof INDEXING_EMBEDDING_STOPPED_ERROR_CODES)[number];
 
+// "At least": several unanswered calls of one document count once (followedBy).
 function gatewayUnavailableError(state: RunState): IndexingJobError {
   return {
     code: EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
     message:
-      `The embedding model did not answer ${String(state.consecutiveTransientEmbedFailures)} ` +
-      "requests in a row, so indexing stopped. Documents indexed before it are kept. Start " +
-      "indexing again when the model is reachable.",
+      `At least ${String(state.consecutiveTransientEmbedFailures)} embedding calls in a row were ` +
+      "left at least half unanswered, not counting mostly answered calls in between, so indexing " +
+      "stopped. Documents indexed before them are kept. Start indexing again when the model " +
+      "answers reliably.",
     transient: true,
   };
 }
@@ -4287,21 +5459,26 @@ function gatewayUnavailableError(state: RunState): IndexingJobError {
 // of the store or of Keiko (a full disk, a broken table), and going on would only fail the rest.
 export const INTERNAL_FAILURE_LIMIT = 5;
 
-function repeatedInternalFailure(): IndexingJobError {
-  return {
-    code: INDEXING_INTERNAL_ERROR_CODE,
-    message:
-      `${String(INTERNAL_FAILURE_LIMIT)} documents in a row failed on an internal error, so ` +
-      "indexing stopped. Documents indexed before them are kept. Start indexing again; if it " +
-      "fails again, export a support report from Keiko and send it to your administrator.",
-  };
+function repeatedInternalFailure(cause: unknown): IndexingJobError {
+  return withFailureCause(
+    {
+      code: INDEXING_INTERNAL_ERROR_CODE,
+      message:
+        `${String(INTERNAL_FAILURE_LIMIT)} documents in a row failed on an internal error, so ` +
+        "indexing stopped. Documents indexed before them are kept. Start indexing again; if it " +
+        "fails again, export a support report from Keiko and send it to your administrator.",
+    },
+    cause,
+  );
 }
 
-// Trip check only — the evidence itself is tracked at the single owning site
-// (trackGatewayEvidence in applyEmbedResult), which both embed paths route through.
+// Trip check only — the evidence itself is counted at the single owning site
+// (countGatewayEvidence), which both embed paths route through.
 function breakerTripError(state: RunState): IndexingJobError | undefined {
-  const repeated = state.repeatedInternalFailure?.count ?? 0;
-  if (repeated >= INTERNAL_FAILURE_LIMIT) return repeatedInternalFailure();
+  const repeated = state.repeatedInternalFailure;
+  if (repeated !== undefined && repeated.count >= INTERNAL_FAILURE_LIMIT) {
+    return repeatedInternalFailure(repeated.cause);
+  }
   return state.consecutiveTransientEmbedFailures >= CONSECUTIVE_TRANSIENT_FAILURE_LIMIT
     ? gatewayUnavailableError(state)
     : undefined;
@@ -4335,16 +5512,30 @@ function emit(state: RunState, event: IndexingEvent): IndexingEvent {
 // capsule whose persisted vectors survived a failed or cancelled RUN intact takes a healthy
 // corpus out of retrieval over a run-scoped problem — a five-document gateway blip during a
 // nightly refresh must not black out thousands of indexed manuals. "error" is reserved for an
-// index that cannot be trusted or used: an identity violation, or no persisted vectors at all.
+// index that cannot be trusted or used: an identity violation, or no complete document index.
 // The failed run itself stays fully visible in the job history, counters, and health warnings.
+// The same holds the other way round: a run can succeed and leave nothing to answer from
+// (`settledPodState`).
+// A pod moved to another model during the run holds the index of that move, which this run's identity
+// violation says nothing about: only whether it has vectors decides.
 function terminalCapsuleState(
   state: RunState,
   status: IndexingResult["status"],
-): "ready" | "error" {
-  if (status === "succeeded") return "ready";
-  if (state.lastError?.code === "INCOMPATIBLE_EMBEDDING_IDENTITY") return "error";
-  const vectors = countVectorsForCapsule(state.options.store._internal.db, state.capsule.id);
-  return vectors > 0 ? "ready" : "error";
+  podMoved: boolean,
+): SettledPodState {
+  if (state.indexRecord.withdrawal !== undefined || state.indexRecord.inspections !== undefined)
+    return "error";
+  const { db } = state.options.store._internal;
+  if (status === "succeeded") {
+    return settledPodState(db, state.capsule.id, {
+      before: state.lifecycleAtStart,
+      readNothing: state.options.readsNoSource === true,
+    });
+  }
+  if (!podMoved && state.lastError?.code === "INCOMPATIBLE_EMBEDDING_IDENTITY") return "error";
+  return db.prepare(PUBLISHED_INDEX_EXISTS_SQL).get({ capsule_id: state.capsule.id }) !== undefined
+    ? "ready"
+    : "error";
 }
 
 function resolveJobStatus(
@@ -4397,18 +5588,21 @@ function resolveJobStatus(
 // six minutes with zero vectors" is a single greppable line rather than an inference across the
 // whole file. `warn` for a cancellation and `error` for a failure: a run that did not succeed
 // must be visible at a level an operator filters TO, not one they filter out.
-function logJobFinished(state: RunState, result: IndexingResult): void {
+function logJobFinished(state: RunState, result: IndexingResult, podState?: SettledPodState): void {
   emitIndexingActivity(state.options.logSink, {
     op: "indexing.job.finished",
     context: state.logContext,
     durationMs: state.elapsed(),
-    ...(state.lastError === undefined ? {} : { failureKind: state.lastError.code }),
+    ...(state.lastError === undefined
+      ? {}
+      : { failureKind: state.lastError.code, cause: failureCauseOf(state.lastError) }),
     jobStatus: result.status,
     totalDocuments: result.totalDocuments,
     processedDocuments: result.processedDocuments,
     failedDocuments: result.failedDocuments,
     skippedDocuments: result.skippedDocuments,
     vectorsPersisted: result.vectorsPersisted,
+    ...(podState === undefined ? {} : { podState }),
   });
 }
 
@@ -4422,31 +5616,49 @@ function settlePin(state: RunState): void {
 
 // The durable end of a run: the job row, the pod's state and the closing line of the log.
 function finalize(state: RunState, status: IndexingResult["status"]): IndexingResult {
+  // Asked first: settling the pin reads the pod again, with the model it was moved to.
+  const podMoved = podIsMoved(state);
   settlePin(state);
   const finishedAt = state.now();
-  finalizeJobRow(state.options.store._internal.db, {
-    id: state.jobId,
-    status,
-    finishedAt,
-    counters: buildCounters(state),
-    ...(state.lastError !== undefined ? { lastError: state.lastError } : {}),
+  const { db } = state.options.store._internal;
+  const podState = inTransaction(db, () => {
+    const next = terminalCapsuleState(state, status, podMoved);
+    // Keep the job open for startup recovery if the preceding version's checkpoint cannot return.
+    const held = restorableHeldCheckpoint(state.indexRecord);
+    if (held !== undefined) putBackCheckpoint(db, state.capsule.id, held);
+    const { withdrawal, progress, inspections } = state.indexRecord;
+    if (withdrawal === undefined && progress === undefined && inspections === undefined) {
+      deleteRunningIndexRecord(db, state.capsule.id);
+    } else {
+      writeRunningIndexRecord(db, state.capsule.id, state.indexRecord);
+    }
+    writeCapsuleState(db, state.capsule.id, next, finishedAt);
+    finalizeJobRow(db, {
+      id: state.jobId,
+      status,
+      finishedAt,
+      counters: buildCounters(state),
+      ...(state.lastError !== undefined ? { lastError: state.lastError } : {}),
+    });
+    return next;
   });
   state.jobRowClosed = true;
-
-  try {
-    updateCapsuleState(state.options.store, state.capsule.id, terminalCapsuleState(state, status));
-  } catch {
-    // informational only — see the started block for the rationale
-  }
-
   const result = buildResult(state, status, finishedAt);
-  logJobFinished(state, result);
+  logJobFinished(state, result, podState);
   return result;
 }
 
 function jobRowIsOpen(state: RunState): boolean {
   if (state.jobRowClosed === true) return false;
   return selectJobById(state.options.store._internal.db, state.jobId)?.status === "running";
+}
+
+function logJobWriteFailure(state: RunState, cause: unknown, writeError: unknown): void {
+  state.lastError = withFailureCause(
+    { ...thrownJobFailure(cause), code: knowledgeErrorKind(writeError) },
+    writeError,
+  );
+  logJobFinished(state, buildResult(state, "failed", state.now()));
 }
 
 // Closes the row of a run that ends without finishing: a throw, or a consumer that left. When the
@@ -4457,8 +5669,9 @@ function closeRunJob(state: RunState, thrown: { readonly error: unknown } | unde
     closeOpenJob(state, thrown);
   } catch (closeError) {
     const cause = thrown === undefined ? closeError : thrown.error;
-    state.lastError = { ...unexpectedJobFailure(cause), code: knowledgeErrorKind(closeError) };
-    logJobFinished(state, buildResult(state, "failed", state.now()));
+    // The line's code is the store's refusal, so its evidence is too; the first error goes on to the
+    // caller.
+    logJobWriteFailure(state, cause, closeError);
     if (thrown === undefined) throw closeError;
   }
 }
@@ -4469,7 +5682,7 @@ function closeRunJob(state: RunState, thrown: { readonly error: unknown } | unde
 // ends here, as cancelled or failed, without offering another event.
 function closeOpenJob(state: RunState, thrown: { readonly error: unknown } | undefined): void {
   if (!jobRowIsOpen(state)) return;
-  if (thrown !== undefined) state.lastError = unexpectedJobFailure(thrown.error);
+  if (thrown !== undefined) state.lastError = thrownJobFailure(thrown.error);
   finalize(state, thrown === undefined ? "cancelled" : "failed");
 }
 

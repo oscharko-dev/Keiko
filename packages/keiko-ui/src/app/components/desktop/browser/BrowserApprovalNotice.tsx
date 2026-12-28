@@ -314,6 +314,19 @@ function bannerText(
   return key === "browserApproval.launchNotice" ? "browserApproval.notice" : key;
 }
 
+/**
+ * What a narrow header shows in place of the line: beside "Retry" the mark alone names no state
+ * (messages.html#banners).
+ */
+const SHORT_LINE = {
+  "browserApproval.launchNotice": "browserApproval.short.notConnected",
+  "browserApproval.restarted": "browserApproval.short.restarted",
+  "browserApproval.failed": "browserApproval.short.failed",
+  "browserApproval.launchFailed": "browserApproval.short.launchFailed",
+  "browserApproval.launchOpenedElsewhere": "browserApproval.short.launchOpenedElsewhere",
+  "browserApproval.heldByRun": "browserApproval.heldByRunCompact",
+} as const satisfies Record<NoticeMessageKey, string>;
+
 function actionKey(
   working: boolean,
   failed: boolean,
@@ -366,7 +379,6 @@ function BrowserApprovalBanner({
       {t(actionKey(working, failed || launchFailed))}
     </Button>
   );
-  const roleProps = liveRegionProps(messageKey);
   if (compact) {
     return (
       <Banner
@@ -375,6 +387,7 @@ function BrowserApprovalBanner({
         aria-label={t("browserApproval.title")}
         icon={<Mark size={17} />}
         action={action}
+        shortLine={<span title={t(messageKey)}>{t(SHORT_LINE[messageKey])}</span>}
       >
         <BannerLine messageKey={messageKey} />
       </Banner>
@@ -385,7 +398,7 @@ function BrowserApprovalBanner({
       tone={tone}
       icon={<Mark size={26} />}
       title={t("browserApproval.title")}
-      body={<span {...roleProps}>{t(messageKey)}</span>}
+      body={<span {...liveRegionProps(messageKey)}>{t(messageKey)}</span>}
       actions={action}
     />
   );

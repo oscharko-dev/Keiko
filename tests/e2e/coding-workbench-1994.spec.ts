@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 
 async function dropFirstWorkbenchLauncherClick(page: Page): Promise<void> {
@@ -136,6 +137,9 @@ test.describe("slow MCP servers", () => {
       initialState: "running",
       startingMcpServerCount: 1,
     });
+    const questionsRead = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/questions`),
+    );
     await fixture.open();
     await expect(fixture.workbench).toHaveAttribute("data-state", "running");
     // The transcript's wait line says it, once and in place of the wait for the model.
@@ -143,10 +147,10 @@ test.describe("slow MCP servers", () => {
       fixture.workbench.getByRole("log").getByText("Waiting for 1 MCP server to start"),
     ).toBeVisible();
     await expect(fixture.workbench.getByText(/Waiting for the model/u)).toHaveCount(0);
-    // A calm fact, never an alert. This fixture serves no questions channel, whose own failure is one.
-    await expect(
-      fixture.workbench.getByRole("alert").filter({ hasNotText: /^Questions could not/u }),
-    ).toHaveCount(0);
+    // A calm fact, never an alert, also once the run's questions were read: it has none to show.
+    expect((await questionsRead).ok()).toBe(true);
+    await expect(fixture.workbench.getByTestId("coding-workbench-questions")).toHaveCount(0);
+    await expect(fixture.workbench.getByRole("alert")).toHaveCount(0);
     const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;
     if (directory !== undefined && directory !== "") {
       await fixture.workbench.screenshot({ path: `${directory}/workbench-mcp-starting.png` });

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readAppContainerDirectories } from "./windows-appcontainer-directory-read.js";
-import { runBoundedPowerShellProgramAsync } from "./windows-powershell-program.js";
+import {
+  runBoundedPowerShellProgramAsync,
+  type BoundedPowerShellResult,
+} from "./windows-powershell-program.js";
 import { resolveWindowsPowerShellExecutable } from "./windows-system-directory.js";
 
 vi.mock("./windows-powershell-program.js", async (importOriginal) => {
@@ -14,7 +17,13 @@ vi.mock("./windows-system-directory.js", async (importOriginal) => {
 });
 
 const PACKAGE_READ = "O:SYG:SYD:(A;OICI;0x1200a9;;;AC)";
-const fixture = ["C:\\allowed", "C:\\denied", "C:\\unavailable", "C:\\invalid", "C:\\unanswered"];
+const fixture = [
+  "C:\\allowed",
+  "C:\\denied",
+  "C:\\unavailable",
+  "C:\\invalid",
+  "C:\\unanswered",
+] as const;
 
 describe("the AppContainer directory ACL batch", () => {
   afterEach(() => {
@@ -22,7 +31,11 @@ describe("the AppContainer directory ACL batch", () => {
     vi.resetAllMocks();
   });
 
-  function runResult(stdout: string, status = 0): void {
+  function runResult(
+    stdout: string,
+    status = 0,
+    failure: Partial<BoundedPowerShellResult> = {},
+  ): void {
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     vi.mocked(resolveWindowsPowerShellExecutable).mockReturnValue("C:\\Windows\\powershell.exe");
     vi.mocked(runBoundedPowerShellProgramAsync).mockResolvedValue({
@@ -32,6 +45,7 @@ describe("the AppContainer directory ACL batch", () => {
       durationMs: 1,
       stdout,
       stderr: "",
+      ...failure,
     });
   }
 
@@ -60,6 +74,23 @@ describe("the AppContainer directory ACL batch", () => {
       ).rejects.toThrow(reason);
     },
   );
+
+  it.each([
+    ["an incomplete reply", { started: false }],
+    ["a program failure", { error: new Error("private-path") }],
+  ] as const)("rejects %s even with a successful exit status", async (_label, failure) => {
+    runResult(`S|0|${PACKAGE_READ}\r\n`, 0, failure);
+    await expect(
+      readAppContainerDirectories([fixture[0]], new AbortController().signal),
+    ).rejects.toThrow("appcontainer-directory-read-unavailable");
+  });
+
+  it("returns no grant and no unavailable descriptor for a completed denial", async () => {
+    runResult("S|0|O:SYG:SYD:(A;;FR;;;BU)\r\n");
+    await expect(
+      readAppContainerDirectories([fixture[1]], new AbortController().signal),
+    ).resolves.toEqual({ readable: new Set(), unavailableCount: 0 });
+  });
 
   it("propagates a host refusal so the caller can account for the whole batch", async () => {
     runResult("");

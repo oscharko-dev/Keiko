@@ -5,6 +5,7 @@ import {
   repairAndBindVerifiedTaskWorkspace,
 } from "./verified-task-workspace-binding";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
+import { ApiError } from "./api-shared-primitives";
 
 const api = vi.hoisted(() => ({
   provision: vi.fn(),
@@ -60,6 +61,21 @@ describe("bindVerifiedTaskWorkspace", () => {
     resetClientDiagnosticWriter();
   });
 
+  it("passes on that a worktree may only be gone on in, and only then", async () => {
+    const refusal = Object.assign(new Error("gone"), { code: "PLACE_CHOICE_REQUIRED" });
+    setClientDiagnosticWriter(vi.fn());
+    api.provision.mockRejectedValue(refusal);
+    await expect(bindVerifiedTaskWorkspace({ ...INPUT, resumeOnly: true })).resolves.toEqual({
+      ok: false,
+      stage: "provision",
+      code: "PLACE_CHOICE_REQUIRED",
+    });
+    expect(api.provision).toHaveBeenLastCalledWith({ ...INPUT, resumeOnly: true });
+    await bindVerifiedTaskWorkspace(INPUT);
+    expect(api.provision.mock.lastCall?.[0]).not.toHaveProperty("resumeOnly");
+    expect(api.activate).not.toHaveBeenCalled();
+  });
+
   it.each(["drifted", "missing"])("correlates the %s reconciliation refusal", async (status) => {
     const diagnostics = vi.fn();
     setClientDiagnosticWriter(diagnostics);
@@ -79,6 +95,28 @@ describe("bindVerifiedTaskWorkspace", () => {
     );
     expect(api.activate).not.toHaveBeenCalled();
   });
+
+  it.each([true, undefined] as const)(
+    "reports a proven missing worktree without activating it (resume only %s)",
+    async (resumeOnly) => {
+      setClientDiagnosticWriter(vi.fn());
+      api.provision.mockResolvedValue({ instance: { workspaceId: "ws-1" } });
+      api.reconcile.mockResolvedValue({
+        entries: [{ workspaceId: "ws-1", status: "missing", driftMarkers: ["worktree-missing"] }],
+      });
+      const result = await bindVerifiedTaskWorkspace({
+        ...INPUT,
+        ...(resumeOnly === true ? { resumeOnly } : {}),
+      });
+      expect(result).toEqual({
+        ok: false,
+        stage: "verify",
+        ...(resumeOnly === true ? { code: "PLACE_CHOICE_REQUIRED" } : {}),
+      });
+      expect(api.provision).toHaveBeenCalledOnce();
+      expect(api.activate).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses a retired owner before dispatching provision", async () => {
     await expect(bindVerifiedTaskWorkspace({ ...INPUT, isCurrent: () => false })).resolves.toEqual({
@@ -130,16 +168,51 @@ describe("bindVerifiedTaskWorkspace", () => {
         onProvisioned: () => {
           order.push("provisioned");
         },
+        onActivating: (workspaceId) => {
+          order.push(`activating ${workspaceId}`);
+          return undefined;
+        },
       }),
     ).resolves.toEqual({ ok: true });
 
-    expect(order).toEqual(["provision", "provisioned", "verify", "activate"]);
+    expect(order).toEqual(["provision", "provisioned", "verify", "activating ws-1", "activate"]);
     expect(api.reconcile).toHaveBeenCalledWith({ root: "/repo" });
     expect(api.activate).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       requestedBy: "studio-operator",
     });
   });
+
+  it.each([
+    { error: new ApiError("RUN_ACTIVE", "Run is active", 409), confirmed: true },
+    { error: new TypeError("Connection lost after dispatch"), confirmed: false },
+  ])(
+    "withdraws automatic binding evidence after a confirmed refusal ($confirmed)",
+    async ({ error, confirmed }) => {
+      api.provision.mockResolvedValue({ instance: { workspaceId: "ws-1" } });
+      api.reconcile.mockResolvedValue({ entries: [{ workspaceId: "ws-1", status: "healthy" }] });
+      api.activate.mockRejectedValue(error);
+      const diagnostic = vi.fn();
+      setClientDiagnosticWriter(diagnostic);
+      const withdraw = vi.fn();
+      const onActivating = vi.fn(() => withdraw);
+      const bind = { ...INPUT, onActivating, correlationId: "activation-attempt" };
+      await expect(bindVerifiedTaskWorkspace(bind)).resolves.toMatchObject({
+        ok: false,
+        stage: "activate",
+      });
+      expect(onActivating).toHaveBeenCalledExactlyOnceWith("ws-1");
+      expect(withdraw).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      expect(diagnostic).toHaveBeenCalledWith(
+        expect.stringContaining("task workspace bind activate failed"),
+        expect.objectContaining({
+          correlationId: "activation-attempt",
+          errorKind: expect.any(String),
+          errorEvidence: expect.any(Object),
+        }),
+      );
+    },
+  );
 
   it("fails closed when reconciliation does not confirm the provisioned workspace", async () => {
     const diagnostics: string[] = [];

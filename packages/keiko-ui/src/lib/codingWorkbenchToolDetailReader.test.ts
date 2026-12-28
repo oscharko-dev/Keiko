@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingSafeActivityToolDetail } from "@oscharko-dev/keiko-contracts";
+import {
+  CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS,
+  validateCodingSafeActivityToolDetail,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 
 import { getCodingAppSessionToolDetail } from "./coding-app-session-channel-api";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
@@ -60,6 +64,7 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     await settled();
     expect(latest.get(toolDetailKey(RUN, "call-1"))).toEqual({
       status: "read",
+      version: "",
       detail: detail("call-1"),
     });
     reader.want(RUN, "call-1");
@@ -79,10 +84,42 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     await settled();
     expect(latest.get(toolDetailKey(RUN, "call-1"))).toEqual({
       status: "read",
+      version: "succeeded",
       detail: detail("call-1"),
     });
     reader.want(RUN, "call-1", "succeeded");
     expect(detailRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets a shown row reload its details after eviction without starting an automatic read", async () => {
+    const fullDiff =
+      "--- a/notes.txt\n+++ b/notes.txt\n@@ -0,0 +1,500 @@\n" +
+      ("+" + "a".repeat(1_021) + "\n").repeat(500);
+    const large = { schemaVersion: "1", runId: RUN, callId: "test", fullDiff } as const;
+    expect(validateCodingSafeActivityToolDetail(large).ok).toBe(true);
+    detailRequest.mockImplementation(async ({ runId, callId }) => ({
+      schemaVersion: "1",
+      detail: callId === "first" ? detail(callId) : { ...large, runId, callId },
+    }));
+    reader.want(RUN, "first", "succeeded");
+    const count =
+      Math.floor(CODING_SAFE_ACTIVITY_MAX_RETAINED_TOOL_DETAIL_CHARS / fullDiff.length) + 1;
+    for (let index = 0; index < count; index += 1) {
+      reader.want("earlier-run", `edit-${index}`);
+    }
+    await vi.waitFor(() =>
+      expect(latest.get(toolDetailKey("earlier-run", `edit-${count - 1}`))?.status).toBe("read"),
+    );
+    expect(latest.get(toolDetailKey(RUN, "first"))).toEqual({ status: "evicted" });
+    expect(detailRequest).toHaveBeenCalledTimes(count + 1);
+    reader.retry(RUN, "first");
+    await vi.waitFor(() =>
+      expect(latest.get(toolDetailKey(RUN, "first"))).toMatchObject({
+        status: "read",
+        version: "succeeded",
+      }),
+    );
+    expect(detailRequest).toHaveBeenCalledTimes(count + 2);
   });
 
   it("reads a call again when its row moved while the first read was in flight", async () => {
@@ -103,6 +140,7 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     expect(detailRequest).toHaveBeenCalledTimes(2);
     expect(latest.get(toolDetailKey(RUN, "call-1"))).toEqual({
       status: "read",
+      version: "succeeded",
       detail: detail("call-1"),
     });
   });
@@ -130,6 +168,7 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     await settled();
     expect(latest.get(toolDetailKey(RUN, "call-1"))).toEqual({
       status: "read",
+      version: "failed",
       detail: detail("call-1"),
     });
     expect(reports.join("")).not.toContain("call-1");
@@ -157,6 +196,7 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     await settled();
     expect(latest.get(toolDetailKey(RUN, "call-1"))).toEqual({
       status: "read",
+      version: "",
       detail: detail("call-1"),
     });
     // A retry of a call that did not fail asks nothing.
@@ -207,10 +247,12 @@ describe("CodingWorkbenchToolDetailReader (#4586)", () => {
     ]);
     expect(latest.get(toolDetailKey("run-0", "call-1"))).toEqual({
       status: "read",
+      version: "",
       detail: { ...detail("call-1"), runId: "run-0" },
     });
     expect(latest.get(toolDetailKey(RUN, "call-1"))).toEqual({
       status: "read",
+      version: "",
       detail: detail("call-1"),
     });
   });

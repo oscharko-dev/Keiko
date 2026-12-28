@@ -680,6 +680,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "modal-focus-restoration",
   "browser-approval",
   "knowledge-pod-selection",
+  "knowledge-pod-count-refresh",
   "jira-human-input",
   "jira-starter-draft",
   "chat-connector-selection",

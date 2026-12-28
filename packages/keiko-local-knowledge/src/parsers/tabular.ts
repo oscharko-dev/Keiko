@@ -23,6 +23,7 @@ import type { ParsedUnit, ParserDiagnostic } from "@oscharko-dev/keiko-contracts
 
 import { diagnostic, shouldStop } from "./_internal.js";
 import { joinedLines } from "./block-text.js";
+import { runAtOnce, type SteppedWork } from "./stepped-work.js";
 import type { ParserOptions, ParserSelectionInput } from "./types.js";
 
 export interface TabularCell {
@@ -247,21 +248,31 @@ function roleOf(
   return index < firstHeader ? "plain" : laterRoleOf(rows, index, state);
 }
 
+function rowLength(row: TabularRow): number {
+  return row.cells.reduce((length, cell) => length + cell.value.length, 1);
+}
+
+function* firstHeaderIndex(rows: readonly TabularRow[]): SteppedWork<number> {
+  for (const [index, row] of rows.entries()) {
+    if (isHeaderRow(rows, index, true) && !isPreamble(rows, index)) return index;
+    yield rowLength(row);
+  }
+  return -1;
+}
+
 /**
  * Projects the non-empty rows of one table-bearing source (a sheet, a CSV file) into lines. Rows
  * must be in source order; a missing row number between two rows is a blank row.
  */
-export function projectTable(
+export function* projectTableInSteps(
   tableName: string,
   rows: readonly TabularRow[],
   fallbackLabel: (columnIndex: number) => string,
-): readonly ProjectedLine[] {
+): SteppedWork<readonly ProjectedLine[]> {
   const lines: ProjectedLine[] = [];
-  const firstHeader = rows.findIndex(
-    (_row, index) => isHeaderRow(rows, index, true) && !isPreamble(rows, index),
-  );
+  const firstHeader = yield* firstHeaderIndex(rows);
   const state: TableState = { headers: new Map(), pendingHeader: undefined };
-  rows.forEach((row, index) => {
+  for (const [index, row] of rows.entries()) {
     const role = roleOf(rows, index, firstHeader, state);
     if (role === "header") {
       if (state.pendingHeader !== undefined) lines.push(plainLine(tableName, state.pendingHeader));
@@ -273,9 +284,19 @@ export function projectTable(
       state.pendingHeader = undefined;
       lines.push(labelledLine(tableName, row, state.headers, fallbackLabel));
     }
-  });
+    yield rowLength(row);
+  }
   if (state.pendingHeader !== undefined) lines.push(plainLine(tableName, state.pendingHeader));
   return lines;
+}
+
+/** {@link projectTableInSteps} in one piece, for a synchronous parser. */
+export function projectTable(
+  tableName: string,
+  rows: readonly TabularRow[],
+  fallbackLabel: (columnIndex: number) => string,
+): readonly ProjectedLine[] {
+  return runAtOnce(projectTableInSteps(tableName, rows, fallbackLabel));
 }
 
 export interface EmittedLines {
@@ -300,12 +321,12 @@ function limitDiagnostic(
  * One `csv-row` unit per projected line; `rowIndex` is the 0-based source row for every format.
  * `startedAt` is when the document was first touched: decoding and scanning spent the same deadline.
  */
-export function emitProjectedLines(
+export function* emitProjectedLinesInSteps(
   lines: readonly ProjectedLine[],
   input: ParserSelectionInput,
   options: ParserOptions,
   startedAt: number,
-): EmittedLines {
+): SteppedWork<EmittedLines> {
   const units: ParsedUnit[] = [];
   const parts: string[] = [];
   let offset = 0;
@@ -328,6 +349,22 @@ export function emitProjectedLines(
       characterStart: start,
       characterEnd: offset,
     });
+    yield line.text.length;
   }
   return { units, diagnostics, normalizedText: parts.join("") };
+}
+
+/** {@link emitProjectedLinesInSteps} in one piece, for a synchronous parser. */
+export function emitProjectedLines(
+  lines: readonly ProjectedLine[],
+  input: ParserSelectionInput,
+  options: ParserOptions,
+  startedAt: number,
+): EmittedLines {
+  return runAtOnce(emitProjectedLinesInSteps(lines, input, options, startedAt));
+}
+
+/** Both table adapters produce full-buffer text with row anchors. */
+export function isTabularParser(parserId: string): boolean {
+  return parserId === "xlsx" || parserId === "csv";
 }

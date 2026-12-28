@@ -2113,7 +2113,17 @@ describe("body-free Workbench verifier metadata", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(enriched)).toMatchObject({ ok: false });
   });
 
+  it("accepts a changed check script only as the plain fact", () => {
+    const enriched = {
+      ...event,
+      verificationSummary: { ...verificationSummary, scriptChanged: true },
+    };
+    expect(validateCodingWorkbenchRuntimeSseEvent(enriched)).toEqual({ ok: true, value: enriched });
+  });
+
   it.each([
+    { scriptChanged: false },
+    { scriptChanged: "npm test" },
     { stdout: "private verifier output" },
     { path: "/private/workspace/test.ts" },
     { verifierId: "unimplemented" },

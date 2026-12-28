@@ -104,6 +104,45 @@ async function keepHoverScreenshot(chat: Locator, name: string): Promise<void> {
   await chat.page().mouse.move(0, 0);
 }
 
+test("keeps an accepted question only in the conversation after Stop and immediate reload", async ({
+  page,
+  request,
+}) => {
+  const chat = await openChat(page, request, "Stopped chat reload");
+  const composer = chat.getByRole("textbox", { name: "Chat message" });
+  const text = "KEIKO_E2E_PACED delay=14000 cps=12 chars=360 Keep this accepted question.";
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/draft") && response.request().method() === "PUT" && response.ok(),
+  );
+  await composer.fill(text);
+  await saved;
+  const sent = page.waitForRequest((outgoing) =>
+    outgoing.url().endsWith("/api/desktop/chat/stream"),
+  );
+  await chat.getByRole("button", { name: "Send message" }).click();
+  const { chatId, projectPath } = (await sent).postDataJSON() as {
+    chatId: string;
+    projectPath: string;
+  };
+  const messages = `/api/chats/messages?${new URLSearchParams({ chatId, projectPath }).toString()}`;
+  await expect
+    .poll(async () => {
+      const response = await request.get(messages);
+      const payload = (await response.json()) as { messages?: { role: string; content: string }[] };
+      return payload.messages?.filter(
+        (message) => message.role === "user" && message.content === text,
+      ).length;
+    })
+    .toBe(1);
+  await chat.getByRole("button", { name: "Cancel response", exact: true }).click();
+  await page.reload();
+  await expect(chat.getByRole("log").getByText(text, { exact: true })).toBeVisible();
+  await expect(composer).toHaveText("");
+  const draft = await request.get(`/api/chats/${chatId}/draft`);
+  expect(await draft.json()).toMatchObject({ text: "" });
+});
+
 test("waits calmly for a slow first token, then shows the slow model's speed", async ({
   page,
   request,
@@ -125,7 +164,7 @@ test("waits calmly for a slow first token, then shows the slow model's speed", a
   await expect(gauge).toHaveAttribute("data-level", "slow", { timeout: 15_000 });
   await expect(speedButton(chat)).toHaveAttribute(
     "aria-label",
-    /Slow, about (2\.[7-9]|3(\.[0-3])?) tokens per second\. First output after 1[45](\.\d)? s/u,
+    /Slow, about (2\.[7-9]|3(\.[0-3])?) tokens per second\. First output of the measured step after 1[45](\.\d)? s/u,
   );
   await keepHoverScreenshot(chat, "chat-gauge-slow");
   await expect(notice).toBeHidden();

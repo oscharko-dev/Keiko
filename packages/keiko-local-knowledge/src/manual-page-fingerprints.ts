@@ -11,6 +11,7 @@ import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-
 
 import { compareFingerprintKeys } from "./fingerprint-diff.js";
 import type { KnowledgeStore } from "./store.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 // Opaque content fingerprint of a crawled page's raw bytes. `sha256:<base64url>` mirrors the
 // section-path-hash idiom; it is a one-way digest — content-free and redaction-safe.
@@ -112,7 +113,7 @@ export function replaceManualPageFingerprints(
     }
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
 }

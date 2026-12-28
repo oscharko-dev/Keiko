@@ -140,11 +140,14 @@ export type JiraLiveSearchOutcome =
   | { readonly ok: true; readonly result: JiraLiveSearchResult }
   | { readonly ok: false; readonly reason: JiraLiveSearchFailureReason };
 
-// `scope-exceeded`, `cancelled` and `indexing-failed` cannot arise from the shared list classifier
-// or the budgeted port; the defensive collapse keeps the executor's vocabulary closed without a cast.
+// Sync-only reasons cannot arise from the list classifier or its budgeted port. Keep the
+// executor's vocabulary closed at this boundary.
 function liveFailureReason(reason: AtlassianSyncFailureReason): JiraLiveSearchFailureReason {
   const notLive =
-    reason === "scope-exceeded" || reason === "cancelled" || reason === "indexing-failed";
+    reason === "scope-exceeded" ||
+    reason === "cancelled" ||
+    reason === "indexing-failed" ||
+    reason === "search-model-change-open";
   return notLive ? "unavailable" : reason;
 }
 

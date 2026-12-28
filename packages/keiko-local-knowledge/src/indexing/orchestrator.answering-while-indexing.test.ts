@@ -9,19 +9,25 @@ import type {
   OpenAIEmbeddingAdapter,
   OpenAIEmbeddingBatchOutcome,
 } from "@oscharko-dev/keiko-model-gateway";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
 import { capsuleCanAnswer } from "../capsule-answerability.js";
-import { createCapsule, getCapsule } from "../capsule-lifecycle.js";
+import {
+  createCapsule,
+  getCapsule,
+  updateCapsuleEmbeddingModelIdentity,
+} from "../capsule-lifecycle.js";
 import { documentIdFor } from "../discovery/index.js";
 import { folderScope, memoryFs } from "../discovery/test-support.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { createDefaultParserRegistry } from "../parsers/index.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import type { KnowledgeStore } from "../store.js";
+import * as knowledgeStores from "../store.js";
 
 import { holdPodForIndexing } from "./active-runs.js";
+import { selectJobById } from "./job-persist.js";
 import { deterministicVector } from "./_support.js";
 import {
   DOCUMENT_INTERNAL_ERROR_CODE,
@@ -38,6 +44,28 @@ const NAMES = ["a.txt", "b.txt", "c.txt"] as const;
 type Files = readonly { readonly relativePath: string; readonly content: string }[];
 const files = (edition: string, names: readonly string[] = NAMES): Files =>
   names.map((name) => ({ relativePath: name, content: `Document ${name}, ${edition} edition.` }));
+
+const tableFile = (edition: string): Files => [
+  {
+    relativePath: "orders.csv",
+    content: [
+      "order,description",
+      ...Array.from({ length: 600 }, (_, index) => `${String(index)},${edition} warehouse entry`),
+    ].join("\n"),
+  },
+];
+
+function tableMatches(store: KnowledgeStore, term: string): unknown {
+  return store._internal.db
+    .prepare("SELECT COUNT(*) AS n FROM chunk_lexical_fts WHERE chunk_lexical_fts MATCH ?")
+    .get(term);
+}
+
+function openPublicationTables(store: KnowledgeStore): unknown {
+  return store._internal.db
+    .prepare("SELECT name FROM sqlite_temp_master WHERE name LIKE 'publish_%'")
+    .all();
+}
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -279,30 +307,150 @@ describe("a pod that is processed again", () => {
     expect(asked).toBe(NAMES.length);
   });
 
-  // The new version could not be set aside. Going on would clear its rows and leave the document with
-  // neither version; the run ends instead, with the new rows in place.
-  // A full disk also ends the transaction itself (`ROLLBACK`), and that must not hide the cause.
-  it.each(["ABORT", "ROLLBACK"])("ends the run when putting back ends in %s", async (raised) => {
-    const store = openPod();
-    await run(store, files("first"));
-    store._internal.db.exec(
-      "CREATE TRIGGER fail_restore BEFORE INSERT ON document_texts " +
-        `WHEN NEW.normalized_text LIKE '%first edition%' BEGIN SELECT RAISE(${raised}, 'injected'); END`,
-    );
-    const events = await run(store, files("second"));
+  // Both a refused statement and a rolled-back transaction must preserve the live index.
+  it.each(["ABORT", "ROLLBACK"])(
+    "keeps the previous index when publication meets %s",
+    async (raised) => {
+      const store = openPod();
+      await run(store, files("first"));
+      const previous = index(store);
+      store._internal.db.exec(
+        "CREATE TRIGGER fail_publication BEFORE INSERT ON document_texts " +
+          `WHEN NEW.normalized_text LIKE '%second edition%' BEGIN SELECT RAISE(${raised}, 'injected'); END`,
+      );
+      const events = await run(store, files("second"));
 
-    expect(events.at(-1)).toMatchObject({
-      kind: "job-failed",
-      error: { code: INDEXING_INTERNAL_ERROR_CODE },
+      expect(events.at(-1)?.kind).toBe("job-failed");
+      expect(events.filter((event) => event.kind === "document-failed")).toHaveLength(NAMES.length);
+      expect(index(store)).toEqual(previous);
+      expect(answers(store)).toBe(true);
+    },
+  );
+
+  it("publishes a table replacement without binding lexical rows or vectors one at a time", async () => {
+    const store = openPod();
+    await run(store, tableFile("original"));
+    const db = store._internal.db;
+    const log: KnowledgeLogEvent[] = [];
+    const prepare = vi.spyOn(db, "prepare");
+    const events = await run(store, tableFile("replacement"), {
+      logSink: { write: (event): void => void log.push(event) },
     });
-    expect(events.filter((event) => event.kind === "document-failed")).toEqual([]);
-    expect(index(store)["a.txt"]).toMatch(/^second/u);
-    const chunks = store._internal.db
-      .prepare("SELECT COUNT(*) AS n FROM chunks WHERE document_id = :d")
-      .get({
-        d: String(documentIdFor({ capsuleId: POD, sourceId: SOURCE, relativePath: "a.txt" })),
+    const publication = prepare.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => /^INSERT INTO (?:chunk_lexical_index|vectors) \(/u.test(sql));
+    prepare.mockRestore();
+
+    expect(events.at(-1)?.kind).toBe("job-completed");
+    expect(answers(store)).toBe(true);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM vectors").get()).toEqual({ n: 600 });
+    expect(tableMatches(store, "replacement")).toEqual({ n: 600 });
+    expect(tableMatches(store, "original")).toEqual({ n: 0 });
+    expect(openPublicationTables(store)).toEqual([]);
+    expect(publication).toHaveLength(2);
+    expect(publication.every((sql) => /SELECT .+ FROM temp\./u.test(sql))).toBe(true);
+    const embedded = log.find((event) => event.op === "indexing.document.embedded");
+    expect(embedded).toMatchObject({
+      correlationId: events[0]?.jobId,
+      extra: { vectorCount: 600, replacedVectorCount: 600 },
+    });
+    expect(embedded?.durationMs).toEqual(expect.any(Number));
+  });
+
+  it.each(["signal", "pause"])(
+    "keeps the previous table searchable after %s during preparation",
+    async (stop) => {
+      const store = openPod();
+      await run(store, tableFile("original"));
+      const controller = new AbortController();
+      const db = store._internal.db;
+      const originalPrepare = db.prepare.bind(db);
+      const observed: unknown[] = [];
+      let queued = false;
+      const prepare = vi.spyOn(db, "prepare").mockImplementation((sql) => {
+        if (!queued && sql.startsWith("INSERT INTO temp.publish_")) {
+          queued = true;
+          setImmediate(() => {
+            observed.push({
+              activeWrite: db.isTransaction,
+              matches: tableMatches(store, "original"),
+            });
+            if (stop === "signal") {
+              controller.abort();
+            } else {
+              originalPrepare(
+                "UPDATE indexing_jobs SET cancellation_requested = 1 WHERE capsule_id = ? AND status = 'running'",
+              ).run(POD);
+            }
+          });
+        }
+        return originalPrepare(sql);
       });
-    expect(chunks).toEqual({ n: 1 });
+      const events = await run(store, tableFile("replacement"), { signal: controller.signal });
+      const preparedVectors = prepare.mock.calls.some(([sql]) =>
+        /^INSERT INTO temp\.publish_\d+_vectors /u.test(sql),
+      );
+      prepare.mockRestore();
+      expect(events.at(-1)?.kind).toBe("job-cancelled");
+      expect(observed).toEqual([{ activeWrite: false, matches: { n: 600 } }]);
+      expect(tableMatches(store, "original")).toEqual({ n: 600 });
+      expect(tableMatches(store, "replacement")).toEqual({ n: 0 });
+      expect(openPublicationTables(store)).toEqual([]);
+      expect(answers(store)).toBe(true);
+      expect(preparedVectors).toBe(false);
+    },
+  );
+
+  it("rolls back a prepared table swap if the live store refuses its vectors", async () => {
+    const store = openPod();
+    await run(store, tableFile("original"));
+    store._internal.db.exec(
+      "CREATE TRIGGER refuse_table_vectors BEFORE INSERT ON vectors " +
+        "BEGIN SELECT RAISE(ROLLBACK, 'injected'); END",
+    );
+    const events = await run(store, tableFile("replacement"));
+
+    expect(events.at(-1)?.kind).toBe("job-failed");
+    expect(tableMatches(store, "original")).toEqual({ n: 600 });
+    expect(tableMatches(store, "replacement")).toEqual({ n: 0 });
+    expect(store._internal.db.prepare("SELECT COUNT(*) AS n FROM vectors").get()).toEqual({
+      n: 600,
+    });
+    expect(openPublicationTables(store)).toEqual([]);
+    expect(answers(store)).toBe(true);
+  });
+
+  it("keeps the previous table if a temporary index write is refused", async () => {
+    const store = openPod();
+    await run(store, tableFile("original"));
+    const db = store._internal.db;
+    const originalPrepare = db.prepare.bind(db);
+    const prepare = vi.spyOn(db, "prepare").mockImplementation((sql) => {
+      if (/^INSERT INTO temp\.publish_\d+_chunks /u.test(sql)) {
+        throw new Error("injected temporary table write failure");
+      }
+      return originalPrepare(sql);
+    });
+    const log: KnowledgeLogEvent[] = [];
+    const events = await run(store, tableFile("replacement"), {
+      logSink: { write: (event): void => void log.push(event) },
+    });
+    prepare.mockRestore();
+
+    expect(events.at(-1)?.kind).toBe("job-failed");
+    expect(tableMatches(store, "original")).toEqual({ n: 600 });
+    expect(tableMatches(store, "replacement")).toEqual({ n: 0 });
+    expect(openPublicationTables(store)).toEqual([]);
+    expect(answers(store)).toBe(true);
+    expect(log.find((event) => event.op === "indexing.document.failed")).toMatchObject({
+      correlationId: events[0]?.jobId,
+      errorKind: "internal",
+      extra: { failureKind: DOCUMENT_INTERNAL_ERROR_CODE, failureClass: "terminal" },
+    });
+    expect(log.find((event) => event.op === "indexing.document.restored")).toMatchObject({
+      correlationId: events[0]?.jobId,
+      extra: { outcome: "restored", restoredVectorCount: 600 },
+    });
   });
 
   it("does not answer during its first processing", async () => {
@@ -426,17 +574,25 @@ describe("a pod that is processed again", () => {
     const store = openPod();
     const names = Array.from({ length: 12 }, (_, position) => `n${String(position + 10)}.txt`);
     await run(store, files("first", names));
-    store._internal.db.exec(
-      "CREATE TRIGGER fail_changed BEFORE INSERT ON document_texts " +
-        "WHEN NEW.normalized_text LIKE '%Changed.%' BEGIN SELECT RAISE(ABORT, 'injected'); END",
-    );
+    const { openStagingStore } = knowledgeStores;
+    const staging = vi.spyOn(knowledgeStores, "openStagingStore").mockImplementation((live) => {
+      const stage = openStagingStore(live);
+      stage._internal.db.exec(
+        "CREATE TRIGGER fail_changed BEFORE INSERT ON document_texts " +
+          "WHEN NEW.normalized_text LIKE '%Changed.%' BEGIN SELECT RAISE(ABORT, 'injected'); END",
+      );
+      return stage;
+    });
     const changed = files("first", names).map((file, position) =>
       position % 2 === 0 ? { ...file, content: `${file.content} Changed.` } : file,
     );
-    const events = await run(store, changed);
-
-    expect(events.filter((event) => event.kind === "document-failed")).toHaveLength(6);
-    expect(events.at(-1)?.kind).not.toBe("job-failed");
+    try {
+      const events = await run(store, changed);
+      expect(events.filter((event) => event.kind === "document-failed")).toHaveLength(6);
+      expect(events.at(-1)?.kind).not.toBe("job-failed");
+    } finally {
+      staging.mockRestore();
+    }
   });
 
   // A document that is skipped, damaged or of an unknown kind proves the store works, too.
@@ -526,5 +682,117 @@ describe("a pod that is processed again", () => {
       "two:job-completed",
     ]);
     expect(index(store)).toEqual(all("third"));
+  });
+});
+
+// The search-model change waits for a pod that a run writes. Another writer of the store can still move
+// the pod: a start request renews the model name of a pod before it is refused. The run then stops.
+describe("a pod that is moved to another search model while a run writes it", () => {
+  const MOVED = { ...DEFAULT_EMBEDDING, modelId: "moved-model" };
+
+  /** What a cutover does: the pod takes the new model, and only vectors of that model remain. */
+  function movePod(store: KnowledgeStore): void {
+    const { db } = store._internal;
+    const rows = db.prepare("SELECT * FROM vectors WHERE capsule_id = ?").all(POD) as Record<
+      string,
+      string | number | null | Uint8Array
+    >[];
+    db.prepare("DELETE FROM vectors WHERE capsule_id = ?").run(POD);
+    updateCapsuleEmbeddingModelIdentity(store, POD, MOVED);
+    for (const row of rows) {
+      const columns = Object.keys(row);
+      db.prepare(
+        `INSERT INTO vectors (${columns.join(", ")}) VALUES (${columns.map((c) => `:${c}`).join(", ")})`,
+      ).run({ ...row, embedding_model_id: MOVED.modelId });
+    }
+  }
+
+  function once(action: () => void): () => void {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      action();
+    };
+  }
+
+  const whileReading = (move: () => void): Partial<IndexingOptions> => ({
+    workspaceFs: fsWithReads(files("second"), move),
+  });
+  const whileEmbedding = (move: () => void): Partial<IndexingOptions> => ({
+    embeddingAdapter: adapterWith(move),
+  });
+
+  it.each([
+    ["a document is read", true, whileReading, "ready"],
+    ["the new versions are embedded", true, whileEmbedding, "ready"],
+    // Nothing is stored that could answer, so the pod is not called ready.
+    ["its first documents are read", false, whileReading, "error"],
+    ["its first documents are embedded", false, whileEmbedding, "error"],
+  ] as const)(
+    "ends the run with the typed reason when %s",
+    async (_when, indexed, at, podState) => {
+      const store = openPod();
+      if (indexed) await run(store, files("first"));
+      const log: KnowledgeLogEvent[] = [];
+      const audited: unknown[] = [];
+      const events = await run(store, files("second"), {
+        ...at(
+          once(() => {
+            movePod(store);
+          }),
+        ),
+        idSource: () => "job-moved",
+        logSink: { write: (event): void => void log.push(event) },
+        auditSink: { emit: (event): void => void audited.push(event) },
+      });
+
+      const code = "INCOMPATIBLE_EMBEDDING_IDENTITY";
+      const terminal = events.at(-1);
+      expect(terminal).toMatchObject({ kind: "job-failed", error: { code } });
+      const message = terminal?.kind === "job-failed" ? terminal.error.message : "";
+      expect(message).toContain("another search model");
+      expect(message).not.toContain("internal error");
+      expect(selectJobById(store._internal.db, "job-moved")).toMatchObject({
+        status: "failed",
+        last_error_code: code,
+        last_error_message: message,
+      });
+      expect(audited.at(-1)).toMatchObject({ kind: "indexing-job-failed", errorCode: code });
+      const finished = log.filter((event) => event.op === "indexing.job.finished");
+      expect(finished).toHaveLength(1);
+      expect(finished[0]).toMatchObject({
+        correlationId: "job-moved",
+        extra: { failureKind: code, jobStatus: "failed", podState },
+      });
+      expect(getCapsule(store, POD)).toMatchObject({
+        lifecycleState: podState,
+        embeddingModelIdentity: { modelId: MOVED.modelId },
+      });
+      expect(answers(store)).toBe(indexed);
+      // The index the change put in place is whole, and it goes on answering.
+      if (indexed) expect(index(store)).toEqual(all("first"));
+    },
+  );
+
+  // Closing the run puts the pin back onto the space of the oldest vectors and reads the pod again for
+  // it. The pod then looks as if it had been on the new model from the start.
+  it("keeps the pod ready when its pin is settled as the run ends", async () => {
+    const store = openPod();
+    await run(store, files("first"));
+    const { db } = store._internal;
+    const renewPod = once(() => {
+      movePod(store);
+      db.prepare("UPDATE vectors SET embedding_space_fingerprint = 'earlier-space'").run();
+      const renewed = { ...MOVED, embeddingSpaceFingerprint: "renewed-space" };
+      updateCapsuleEmbeddingModelIdentity(store, POD, renewed);
+    });
+    const events = await run(store, files("second"), whileEmbedding(renewPod));
+
+    expect(events.at(-1)).toMatchObject({ error: { code: "INCOMPATIBLE_EMBEDDING_IDENTITY" } });
+    expect(getCapsule(store, POD)).toMatchObject({
+      lifecycleState: "ready",
+      embeddingModelIdentity: { embeddingSpaceFingerprint: "earlier-space" },
+    });
   });
 });

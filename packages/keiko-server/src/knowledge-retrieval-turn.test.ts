@@ -26,7 +26,7 @@ function openedTurn(
   readout.open(base);
   for (const name of passages) {
     citationNumberFor(turn, { passageId: name, reference: reference(name) });
-    turn.delivered.set(name, `text of ${name}`);
+    turn.delivered.set(name, { text: `text of ${name}`, shortened: false });
   }
   return readout;
 }
@@ -57,7 +57,7 @@ describe("citableReferencesFor", () => {
     readout.open(1);
     citationNumberFor(turn, { passageId: "s1", reference: reference("s1") });
     citationNumberFor(turn, { passageId: "s2", reference: reference("s2") });
-    turn.delivered.set("s2", "text of s2");
+    turn.delivered.set("s2", { text: "text of s2", shortened: false });
     const citable = citableReferencesFor([reference("p1")], readout);
     expect(citable[1]).toBeUndefined();
     expect(citable[2]?.chunkId).toBe("s2");
@@ -124,6 +124,37 @@ describe("recordDeliveredPassages", () => {
       { passageId: "s1", text: "first" },
     ]);
     recordDeliveredPassages(turn, [{ passageId: "s1", text: "second" }]);
-    expect([...turn.delivered]).toEqual([["s1", "first"]]);
+    expect([...turn.delivered]).toEqual([["s1", { text: "first", shortened: false }]]);
   });
+
+  it("takes the longer text of a passage that was delivered cut before", () => {
+    const turn = createKnowledgeRetrievalTurn();
+    recordDeliveredPassages(turn, [{ passageId: "s1", text: "Der Code…", shortened: true }]);
+    recordDeliveredPassages(turn, [{ passageId: "s1", text: "Der Code lautet 7." }]);
+    recordDeliveredPassages(turn, [{ passageId: "s1", text: "Der…", shortened: true }]);
+    expect([...turn.delivered]).toEqual([["s1", { text: "Der Code lautet 7.", shortened: false }]]);
+  });
+});
+
+it("uses a complete copy that restores the last character of a delivered passage", () => {
+  const turn = createKnowledgeRetrievalTurn();
+  const readout = knowledgeCitationReadout(turn);
+  readout.open(1);
+  citationNumberFor(turn, { passageId: "s1", reference: reference("s1") });
+  recordDeliveredPassages(turn, [{ passageId: "s1", text: "abcd…", shortened: true }]);
+  expect(readout.shortened?.()).toBe(true);
+  recordDeliveredPassages(turn, [{ passageId: "s1", text: "abcde" }]);
+  expect(readout.passages()[0]?.excerpt).toBe("abcde");
+  expect(readout.shortened?.()).toBe(false);
+});
+
+it("keeps the first complete source when its own final character is an ellipsis", () => {
+  const turn = createKnowledgeRetrievalTurn();
+  const readout = knowledgeCitationReadout(turn);
+  readout.open(1);
+  citationNumberFor(turn, { passageId: "s1", reference: reference("s1") });
+  recordDeliveredPassages(turn, [{ passageId: "s1", text: "abcd…" }]);
+  recordDeliveredPassages(turn, [{ passageId: "s1", text: "abcdef…", shortened: true }]);
+  expect(readout.passages()[0]?.excerpt).toBe("abcd…");
+  expect(readout.shortened?.()).toBe(false);
 });

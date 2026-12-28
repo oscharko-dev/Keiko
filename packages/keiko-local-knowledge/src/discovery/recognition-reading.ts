@@ -38,7 +38,7 @@ export function readablePagesInStore(
 }
 
 interface ReadingPolicyInput {
-  readonly previous?: { readonly pages: ReadonlySet<number>; readonly partial: boolean };
+  readonly previous: { readonly pages: ReadonlySet<number>; readonly partial: boolean } | undefined;
   readonly pages: ReadonlySet<number>;
   readonly changed: boolean;
   readonly refusal: RecognitionRefusal | undefined;

@@ -200,7 +200,9 @@ posix(
     ])("runs the script alone under %s", (_name, file, text) => {
       const ws = makeWorkspace({ scripts });
       ws.writeFile(file, text);
-      expect(run(ws, bind(ws, scripts))).toEqual({ status: 0, stdout: "main\n" });
+      const bound = bind(ws, scripts);
+      expect(bound).toMatchObject({ kind: "bound", scriptNames: ["test"] });
+      expect(run(ws, bound)).toEqual({ status: 0, stdout: "main\n" });
     });
 
     it("runs the script alone under package.json config, and a later false restores the pair", () => {

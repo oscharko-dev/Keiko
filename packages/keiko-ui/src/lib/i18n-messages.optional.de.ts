@@ -2601,6 +2601,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Anforderungen konnten aus keinem Knowledge Pod gelesen werden. Wähle den Knowledge Pod mit dem Lastenheft. In Jira wurde nichts angelegt.",
   "chat.jira.outcome.failure.sourceChanged":
     "Die Quellanforderungen haben sich geändert. Lies sie erneut und bereite den Entwurf neu vor. In Jira wurde nichts geändert.",
+  "chat.jira.outcome.identityConflict":
+    "Prüfe in Jira, ob es einen passenden Vorgang gibt, bevor du mit dieser Änderung fortfährst.",
+  "chat.jira.outcome.identityConflictKeys":
+    "Prüfe {issues} in Jira auf einen möglichen Treffer, bevor du mit dieser Änderung fortfährst.",
+  "chat.jira.outcome.identityConflictMoreOne":
+    "Prüfe {issues} und einen weiteren möglichen Treffer in Jira, bevor du mit dieser Änderung fortfährst.",
+  "chat.jira.outcome.identityConflictMore":
+    "Prüfe {issues} und {count} weitere mögliche Treffer in Jira, bevor du mit dieser Änderung fortfährst.",
   "chat.jira.outcome.failure.conflict":
     "Der Jira-Stand hat sich geändert. Lies den aktuellen Vorgang, bevor du eine weitere Änderung anforderst.",
   "chat.jira.outcome.failure.transition":
@@ -2824,7 +2832,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub-Pods",
   "chat.connectors.githubModelUnavailable":
-    "GitHub-Werkzeuge stehen erst zur Verfügung, wenn dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat.",
+    "Mit ausgewähltem GitHub-Pod werden Fragen erst beantwortet, wenn dieses Modell die Werkzeugprüfung unter Einstellungen > Modelle bestanden hat, du ein Modell wählst, das sie bestanden hat, oder du den GitHub-Pod ausschaltest.",
   "chat.connectors.githubUnavailable": "GitHub-Pod nicht verfügbar",
   "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
   "chat.connectors.knowledge": "Knowledge Pods",
@@ -3715,6 +3723,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko konnte diesen Browser nicht verbinden. Versuche es erneut oder öffne Keiko über den Starter.",
   "browserApproval.launchOpenedElsewhere":
     "Keiko hat die Verbindung in einem neuen Browserfenster oder Tab geöffnet. Falls sie in einem anderen Browser oder Profil erschienen ist, mach dort weiter.",
+  "browserApproval.short.notConnected": "Nicht verbunden",
+  "browserApproval.short.restarted": "Keiko wurde neu gestartet",
+  "browserApproval.short.failed": "Verbindung nicht bestätigt",
+  "browserApproval.short.launchFailed": "Verbindung fehlgeschlagen",
+  "browserApproval.short.launchOpenedElsewhere": "Anderswo geöffnet",
   "browserApproval.heldByRun":
     "Solange ein Lauf mit Shell oder eine Projektprüfung ohne Sandbox arbeitet, verbindet Keiko keinen neuen Browser. Mach im bereits verbundenen Browser weiter oder versuch es nach dem Abschluss erneut. Ein Lauf mit Shell zählt auch nach seinem Ende noch eine Weile. Ist kein Browser mehr verbunden oder lehnt Keiko dauerhaft ab, starte Keiko neu. Deine Dateien bleiben erhalten. Warte nach dem Neustart bis zu einer Minute und versuch es erneut. Vom Lauf gestartete Programme können weiterarbeiten. Prüfe den Task-Manager oder starte Windows neu.",
   "browserApproval.heldByRunCompact": "Neue Browser können sich noch nicht verbinden.",
@@ -3833,8 +3846,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.draft.title.conflict": "Wähle, welchen Entwurf du behältst",
   "chat.grounding.sourceUpdatePendingTitle": "Verbundene Quellen werden aktualisiert",
   "chat.grounding.sourceUpdateFailedTitle": "Quellen nicht aktualisiert",
+  "chat.draft.tooLarge":
+    "Dieser Entwurf ist zu lang zum Speichern. Kürze ihn, um deine Änderungen zu speichern.",
   "chat.draft.conflict":
-    "Ein anderes Fenster hat den gespeicherten Entwurf geändert. Behalte diesen Entwurf, um ihn zu ersetzen, oder ersetze diesen Text durch den gespeicherten Entwurf.",
+    "Es gibt zwei Versionen dieses Entwurfs. Behalte deine Änderungen oder verwende den gespeicherten Entwurf.",
   "chat.draft.retry": "Erneut speichern",
   "chat.draft.retryLoad": "Entwurf erneut laden",
   "chat.draft.keepLocal": "Diesen Entwurf behalten",
@@ -5788,6 +5803,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.activity.reason.answer-grounding-rejected": "Belegprüfung abgelehnt",
   "grounded.activity.reason.no-evidence-stated": "Keine Belege angegeben",
   "grounded.activity.reason.no-evidence": "Keine Belege",
+  "grounded.activity.reason.passages-shortened": "Textstellen gekürzt",
   "grounded.activity.reason.empty-query": "Leere Anfrage",
   "grounded.activity.reason.empty-answer": "Leere Antwort",
   "grounded.activity.reason.embedding-failed": "Embedding fehlgeschlagen",
@@ -5847,6 +5863,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.detail.incomplete":
     "Die Antwort wurde vor dem Ende abgebrochen und ist möglicherweise unvollständig.",
   "grounded.detail.noEvidence": "Für diesen Teil der Antwort liegen keine passenden Belege vor.",
+  "grounded.detail.passagesShortened":
+    "Einige Textstellen waren gekürzt. Öffne das Dokument, um den vollständigen Text zu lesen.",
   "grounded.detail.staleEvidence":
     "Ein Teil der Belege ist möglicherweise veraltet. Prüfe diese Angaben anhand der aktuellen Quelle.",
   "grounded.detail.scopeIncomplete":
@@ -5864,6 +5882,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.uncertainty.original": "Technische Originaldetails",
   "grounded.uncertainty.summary": "Unsicherheit ({count}) — {kinds}",
   "grounded.uncertainty.kind.noEvidence": "keine Evidenz",
+  "grounded.uncertainty.kind.passagesShortened": "gekürzte Textstellen",
   "grounded.uncertainty.kind.staleEvidence": "veraltete Evidenz",
   "grounded.uncertainty.kind.scopeIncomplete": "Umfang unvollständig",
   "grounded.uncertainty.kind.budgetClipped": "Budget gekürzt",
@@ -6991,7 +7010,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.sync.reason.malformed-payload":
     "Einige Elemente lieferten unerwartete Daten und wurden übersprungen.",
   "atlassianConnectors.sync.reason.indexing-failed":
-    "Ein Teil der Inhalte konnte nicht indexiert werden. Synchronisieren Sie erneut. Bleibt es dabei, prüfen Sie das Suchmodell in den Einstellungen.",
+    "Ein Teil der Inhalte konnte nicht indexiert werden. Synchronisiere erneut. Bleibt es dabei, prüfe das Suchmodell in den Einstellungen.",
+  "atlassianConnectors.sync.reason.search-model-change-open":
+    "Starte den Sync erneut, sobald der Suchmodellwechsel beendet ist.",
   "atlassianConnectors.approvals.title": "Freigaben für Schreibaktionen",
   "atlassianConnectors.approvals.empty": "Keine Schreibaktionen warten auf Prüfung.",
   "atlassianConnectors.approvals.target": "Ziel",
@@ -8070,10 +8091,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.level.slow": "Langsam",
   "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
   "modelSpeed.detailsWithFirst":
-    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe nach {firstToken}.",
+    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe des gemessenen Schritts nach {firstToken}.",
   "modelSpeed.gauge.title": "Modellgeschwindigkeit",
   "modelSpeed.gauge.rate": "{rate} Token/s",
-  "modelSpeed.gauge.firstText": "Erste Ausgabe nach {time}",
+  "modelSpeed.gauge.firstText": "Erste Ausgabe des gemessenen Schritts nach {time}",
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
   "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",

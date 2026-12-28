@@ -31,6 +31,7 @@ import {
   deleteCapsuleSet,
   updateCapsuleDetails,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
 import {
   sealedLocalPodModelUsePolicy,
   standardPodModelUsePolicy,
@@ -1890,6 +1891,44 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(lines.join()).not.toContain("Schadenmeldungen");
   });
 
+  it("records the count of passages actually shortened in the registered result line", async () => {
+    const ending = "Freigabecode folgt…";
+    const docs = [
+      {
+        capsuleId: "cap-shortened",
+        text: `Betriebsanweisung. ${"Freigabecode wird notiert. ".repeat(60)}`,
+        maxChunkTokens: 512,
+      },
+      { capsuleId: "cap-ellipsis", text: `Betriebsanweisung. ${ending}`, maxChunkTokens: 512 },
+    ];
+    const f = await podFixture(docs, { redactor: (value) => value });
+    fixtures.push(f);
+    const turn = createKnowledgeRetrievalTurn();
+    turn.modelWindowTokens = 1_200;
+    const found = await retrieve(f, "Freigabecode Betriebsanweisung", turn);
+    expect(items(found)).toHaveLength(2);
+    expect(
+      describeCatalogSchemaMismatch(compileExternalCatalogSchema(KNOWLEDGE_RESULT_SCHEMA), found),
+    ).toBeUndefined();
+    expect(items(found).filter((item) => item.shortened === true)).toHaveLength(1);
+    const naturallyPunctuated = items(found).find(
+      (item) => typeof item.text === "string" && item.text.includes(ending),
+    );
+    expect(naturallyPunctuated).toBeDefined();
+    expect(naturallyPunctuated?.shortened).toBeUndefined();
+    const event = sink.events.find((line) => line.op === "knowledge.documents.operation");
+    const record = expectActivityLogProof(
+      "knowledge.documents.operation.line",
+      formatActivityLogProofLine(event ?? {}),
+    );
+    expect(record).toMatchObject({
+      correlationId: "documents-correlation",
+      operation: "retrieve",
+      returnedCount: 2,
+      shortenedPassageCount: 1,
+    });
+  });
+
   it("names the revision a following read needs beside each passage's document", async () => {
     const f = await fixture();
     const found = await retrieve(
@@ -2032,6 +2071,20 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(turn.inFlight).toBe(0);
   });
 
+  // A long task gets its whole budget back for a new passage, less the places others still hold.
+  it("keeps a second search's place out of the budget a long task reports", async () => {
+    const f = await fixture();
+    const turn = createKnowledgeRetrievalTurn("run");
+
+    const results = await Promise.all([
+      retrieve(f, "Schadenmeldungen telefonisch erfasst", turn),
+      retrieve(f, "Bearbeitung innerhalb von Minuten abgeschlossen", turn),
+    ]);
+
+    const reported = results.map((result) => Number(result.remainingSearches));
+    expect(Math.min(...reported)).toBe(KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - 1);
+  });
+
   // Once the search has settled but is not counted yet, its place must still be taken: a search
   // that starts in between would otherwise go over the budget.
   it("holds a search's place until the search is counted", async () => {
@@ -2075,6 +2128,157 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
     expect(await retrieve(unbound, "Geheime Notiz", createKnowledgeRetrievalTurn())).toMatchObject({
       outcome: "failed",
     });
+  });
+});
+
+// FU-1217-03.3: a search that only matched keywords must not read like one that also searched by
+// meaning. What the model is told and what the Activity Log records come from the same search.
+describe("a follow-up search says whether it searched by meaning", () => {
+  const HIT = "Schadenmeldungen telefonisch erfasst";
+  const MISS = "Xylophon Quarzuhr Zebrastreifen";
+  const DENIES_CONTENT = /say that the attached documents do not contain it/u;
+  // The model the fixture's Pods are indexed with.
+  const EMBEDDING_MODEL = "text-embedding-3-small";
+
+  function gateway(embedding: boolean): Pick<UiHandlerDeps, "config" | "configPresent"> {
+    const chat = {
+      modelId: "chat-model",
+      baseUrl: "https://models.example.invalid/v1",
+      apiKey: "synthetic-chat-key",
+    };
+    const embeddings = {
+      modelId: EMBEDDING_MODEL,
+      baseUrl: "https://embeddings.example.invalid/v1",
+      apiKey: "synthetic-embedding-key",
+    };
+    const config = parseGatewayConfig({
+      providers: embedding ? [chat, embeddings] : [chat],
+      ...(embedding ? { capabilities: [createDefaultEmbeddingCapability(EMBEDDING_MODEL)] } : {}),
+    });
+    return { config, configPresent: true };
+  }
+
+  /** The configured embedding model proves itself; its answer to a question is up or down. */
+  async function embedded(answers: "up" | "down", pods = fixture()): Promise<PodFixture> {
+    const f = await pods;
+    const up = scriptedAdapter();
+    const request: UiHandlerDeps["localKnowledgeEmbeddingRequest"] = (asked) =>
+      answers === "down" && (asked.input === HIT || asked.input === MISS)
+        ? Promise.resolve({ ok: false, kind: "transport" })
+        : up.request(asked);
+    return {
+      ...f,
+      deps: { ...f.deps, ...gateway(true), localKnowledgeEmbeddingRequest: request },
+    };
+  }
+
+  async function keywordOnly(setup: "no gateway" | "chat model only"): Promise<PodFixture> {
+    const f = await fixture();
+    return setup === "no gateway" ? f : { ...f, deps: { ...f.deps, ...gateway(false) } };
+  }
+
+  function retrieve(f: PodFixture, query: string): Promise<CatalogJsonObject> {
+    const turn = createKnowledgeRetrievalTurn();
+    // A grounded answer owns the turn: its next step is the longest the result schema must hold.
+    knowledgeCitationReadout(turn).open(3);
+    return call(
+      f,
+      "knowledge.documents",
+      { view: "retrieve", query },
+      { knowledgeRetrievalTurn: turn },
+    );
+  }
+
+  function loggedModes(): readonly unknown[] {
+    return sink.events
+      .filter((event) => event.op === "knowledge.documents.operation")
+      .map(formatActivityLogProofLine)
+      .map((line) => expectActivityLogProof("knowledge.documents.operation.line", line))
+      .map((proof) => (proof as { readonly retrievalMode?: unknown }).retrievalMode);
+  }
+
+  it.each(["no gateway", "chat model only"] as const)(
+    "names a keyword-only search without an embedding model (%s)",
+    async (setup) => {
+      const f = await keywordOnly(setup);
+
+      const found = await retrieve(f, HIT);
+      const none = await retrieve(f, MISS);
+
+      expect(found).toMatchObject({ evidence: "found", retrievalMode: "keyword-only" });
+      expect(found.nextStep).toMatch(/keywords only/u);
+      expect(none).toMatchObject({
+        outcome: "succeeded",
+        evidence: "none-found",
+        retrievalMode: "keyword-only",
+      });
+      expect(none.nextStep).toMatch(/keywords only/u);
+      expect(none.nextStep).not.toMatch(DENIES_CONTENT);
+      expect(loggedModes()).toEqual(["keyword-only", "keyword-only"]);
+    },
+  );
+
+  it("names a keyword-only search when the configured embedding model did not answer", async () => {
+    const f = await embedded("down");
+
+    const found = await retrieve(f, HIT);
+
+    expect(found).toMatchObject({ evidence: "found", retrievalMode: "keyword-only" });
+    expect(found.nextStep).toMatch(/keywords only/u);
+    // Nothing found while a configured model failed stays a failed search, not an empty one.
+    expect(await retrieve(f, MISS)).toMatchObject({
+      outcome: "failed",
+      reason: "retrieval-unavailable",
+    });
+  });
+
+  it("names a search by meaning and words, without a limit on what it shows", async () => {
+    const f = await embedded("up");
+
+    const found = await retrieve(f, HIT);
+
+    expect(found).toMatchObject({ evidence: "found", retrievalMode: "hybrid" });
+    expect(found.nextStep).not.toMatch(/keywords only/u);
+    expect(loggedModes()).toEqual(["hybrid"]);
+  });
+
+  // Pods on the same embedding model share one lane, so the lane alone hides the one without vectors.
+  async function podsOfOneModel(withoutVectors?: string): Promise<PodFixture> {
+    const { text } = specification(5);
+    const pods = [
+      { capsuleId: "cap-first", text },
+      { capsuleId: "cap-second", text },
+    ];
+    const created = await podFixture(pods, { redactor: (value) => value });
+    fixtures.push(created);
+    if (withoutVectors !== undefined)
+      created.withStore((store) => {
+        const { changes } = store._internal.db
+          .prepare("DELETE FROM vectors WHERE capsule_id = ?")
+          .run(withoutVectors);
+        expect(changes).toBeGreaterThan(0);
+      });
+    return created;
+  }
+
+  it.each(["cap-first", "cap-second"])(
+    "names the limit when one of two Pods on the same model has no vectors (%s)",
+    async (withoutVectors) => {
+      const f = await embedded("up", podsOfOneModel(withoutVectors));
+
+      const found = await retrieve(f, HIT);
+
+      expect(found).toMatchObject({ evidence: "found", retrievalMode: "partly-keyword-only" });
+      expect(found.nextStep).toMatch(/Some of the Knowledge Pods were searched by keywords only/u);
+      expect(loggedModes()).toEqual(["partly-keyword-only"]);
+    },
+  );
+
+  it("stays hybrid when both Pods on the same model have vectors", async () => {
+    const found = await retrieve(await embedded("up", podsOfOneModel()), HIT);
+
+    expect(found).toMatchObject({ evidence: "found", retrievalMode: "hybrid" });
+    expect(found.nextStep).not.toMatch(/keywords only/u);
   });
 });
 

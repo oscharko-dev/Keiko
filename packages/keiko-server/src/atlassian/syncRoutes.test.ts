@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createAtlassianCredentialCustody,
   createInMemoryConfluenceFixture,
+  createInMemoryJiraFixture,
   type AtlassianCredentialMetadata,
   type AtlassianHttpBodyPort,
   type AtlassianHttpBodyResult,
@@ -26,11 +27,20 @@ import {
   type ConfluenceFixtureSpace,
 } from "@oscharko-dev/keiko-connectors";
 import { ATLASSIAN_SYNC_ITEM_MAX_BYTES } from "@oscharko-dev/keiko-connectors";
-import type { AtlassianSyncJobState, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type {
+  AtlassianSyncJobState,
+  KnowledgeCapsuleId,
+  KnowledgeSourceId,
+} from "@oscharko-dev/keiko-contracts";
 import {
+  addSourceToCapsule,
+  capsuleCanAnswer,
   getCapsule,
+  readConnectorItemFingerprints,
+  readConnectorSourceMetadata,
   resolveConnectorCitationTarget,
   runLocalKnowledgeRetrieval,
+  startEmbeddingMigration,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
   GatewayConfig,
@@ -38,13 +48,20 @@ import type {
   OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { UiHandlerDeps } from "../deps.js";
+import { deferred } from "../_support.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import { buildRedactor } from "../deps.js";
 import { createRunRegistry } from "../runs.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { openKnowledgeStoreForDeps } from "../local-knowledge-store-open.js";
 import {
+  awaitDetachedCapsuleIndexing,
   configuredProviderForCapsule,
+  handleDisconnectLocalKnowledgeCapsule,
+  handleGetLocalKnowledgeCapsule,
+  handleListLocalKnowledgeCapsules,
+  handleRemoveLocalKnowledgeCapsuleSource,
+  handleStartLocalKnowledgeCapsuleIndexing,
   localKnowledgeEmbeddingAdapterForProvider,
 } from "../local-knowledge-handlers.js";
 import {
@@ -54,6 +71,7 @@ import {
   handleStartAtlassianConnectorSync,
 } from "./syncRoutes.js";
 import {
+  AtlassianSyncJobRegistry,
   atlassianSyncJobRegistry,
   connectorIdForAuthRef,
   connectorSourceIdFor,
@@ -316,6 +334,69 @@ describe("Confluence sync — initial run over the AC fixture space", () => {
     }
   });
 
+  it("refuses a re-sync before contacting the provider when no search model is configured", async () => {
+    const port = vi.fn(
+      createInMemoryConfluenceFixture({ baseUrl: BASE_URL, spaces: [fixtureSpace()] }),
+    );
+    const { deps, credential } = depsFor(port);
+    const started = await startSync(deps, credential, { spaceKeys: ["ENG"] });
+    await awaitTerminal(started.job.jobId);
+    port.mockClear();
+
+    const rejected = await handleStartAtlassianConnectorSync(
+      ctxFor("POST", { authRef: credential.authRef }, { capsuleId: started.capsuleId }),
+      { ...deps, config: { ...gatewayConfig(), providers: [] } },
+    );
+    if (rejected.status === 202) await awaitTerminal(startedJob(rejected).job.jobId);
+
+    expect(rejected).toMatchObject({
+      status: 409,
+      body: { error: { code: "EMBEDDING_UNAVAILABLE" } },
+    });
+    expect(port).not.toHaveBeenCalled();
+  });
+
+  it("projects the active connector job on fresh Pod reads so another window can pause it", async () => {
+    const entered = deferred<undefined>();
+    const release = deferred<undefined>();
+    const fixture = createInMemoryConfluenceFixture({
+      baseUrl: BASE_URL,
+      spaces: [fixtureSpace()],
+    });
+    const { deps, credential } = depsFor(async (request) => {
+      entered.resolve(undefined);
+      await release.promise;
+      return fixture(request);
+    });
+    const { job, capsuleId } = await startSync(deps, credential, { spaceKeys: ["ENG"] });
+    const overview = (): RouteContext => ctxFor("GET", {});
+    const detail = (): RouteContext => ctxFor("GET", { capsuleId });
+    const otherGraph = { ...deps, atlassianSyncJobRegistry: new AtlassianSyncJobRegistry() };
+    try {
+      await entered.promise;
+      expect((await handleListLocalKnowledgeCapsules(overview(), deps)).body).toMatchObject({
+        capsules: [{ id: capsuleId, activeSyncJobId: job.jobId }],
+      });
+      expect((await handleGetLocalKnowledgeCapsule(detail(), deps)).body).toMatchObject({
+        activeSyncJobId: job.jobId,
+      });
+      expect((await handleGetLocalKnowledgeCapsule(detail(), otherGraph)).body).not.toHaveProperty(
+        "activeSyncJobId",
+      );
+    } finally {
+      const paused = await handleCancelAtlassianConnectorSyncJob(
+        ctxFor("POST", { jobId: job.jobId }),
+        deps,
+      );
+      release.resolve(undefined);
+      expect(paused.status).toBe(202);
+      expect((await awaitTerminal(job.jobId)).status).toBe("cancelled");
+    }
+    expect((await handleGetLocalKnowledgeCapsule(detail(), deps)).body).not.toHaveProperty(
+      "activeSyncJobId",
+    );
+  });
+
   it("re-syncs through the persisted approved scope and refuses scope input on re-sync", async () => {
     const port = createInMemoryConfluenceFixture({ baseUrl: BASE_URL, spaces: [fixtureSpace()] });
     const { deps, credential } = depsFor(port);
@@ -344,6 +425,150 @@ describe("Confluence sync — initial run over the AC fixture space", () => {
       unchangedItems: 30,
     });
     expect(terminal.progress.indexedItems).toBe(0);
+  });
+
+  it("rechecks the whole approved Jira scope when its last index needs revalidation", async () => {
+    const port = vi.fn(
+      createInMemoryJiraFixture({
+        baseUrl: BASE_URL,
+        projects: [
+          {
+            key: "ENG",
+            issues: [
+              {
+                issueId: "101",
+                key: "ENG-1",
+                summary: "Previous work",
+                updated: "2025-11-07T10:00:00.000+0000",
+              },
+              {
+                issueId: "102",
+                key: "ENG-2",
+                summary: "Current work",
+                updated: "2025-11-09T10:00:00.000+0000",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const { deps } = depsFor(port);
+    const jira = deps.atlassianConnectorCredentials?.custody.create({
+      provider: "jira",
+      displayName: "Team Jira",
+      baseUrl: BASE_URL,
+      authScheme: "basic-api-token",
+      accountEmail: SYNTHETIC_EMAIL,
+      apiToken: SYNTHETIC_TOKEN,
+    });
+    if (jira === undefined) throw new Error("the Jira credential was never stored");
+    const started = await startSync(deps, jira, { projectKeys: ["ENG"] });
+    expect((await awaitTerminal(started.job.jobId)).status).toBe("succeeded");
+    port.mockClear();
+
+    const healthy = await startSync(deps, jira, { capsuleId: started.capsuleId });
+    await awaitTerminal(healthy.job.jobId);
+    expect(
+      port.mock.calls.some(([request]) => new URL(request.url).pathname.endsWith("/issue/101")),
+    ).toBe(false);
+    port.mockClear();
+
+    const opened = openKnowledgeStoreForDeps(deps);
+    try {
+      opened.store._internal.db
+        .prepare("UPDATE capsules SET lifecycle_state = 'error' WHERE id = ?")
+        .run(started.capsuleId);
+    } finally {
+      opened.close();
+    }
+
+    const recheck = await startSync(deps, jira, { capsuleId: started.capsuleId });
+    expect((await awaitTerminal(recheck.job.jobId)).status).toBe("succeeded");
+    expect(
+      port.mock.calls.some(([request]) => new URL(request.url).pathname.endsWith("/issue/101")),
+    ).toBe(true);
+  });
+
+  it.each(["timeout", "missing"] as const)(
+    "keeps the previous index available only on a known temporary enumeration failure (%s)",
+    async (failure) => {
+      const space = fixtureSpace();
+      const provider = createInMemoryConfluenceFixture({
+        baseUrl: BASE_URL,
+        spaces: [{ ...space, pages: space.pages.slice(0, 1) }],
+      });
+      let refresh = false;
+      const { deps, credential } = depsFor((request) => {
+        if (!refresh) return provider(request);
+        const outcome: AtlassianHttpBodyResult =
+          failure === "timeout"
+            ? { kind: "timeout" }
+            : { kind: "response", status: 404, bodyText: "", bodyBytes: 0, truncated: false };
+        return Promise.resolve(outcome);
+      });
+      const initial = await startSync(deps, credential, { spaceKeys: ["ENG"] });
+      expect((await awaitTerminal(initial.job.jobId)).status).toBe("succeeded");
+      refresh = true;
+      const { job } = await startSync(deps, credential, { capsuleId: initial.capsuleId });
+      expect((await awaitTerminal(job.jobId)).status).toBe("failed");
+      const opened = openKnowledgeStoreForDeps(deps);
+      try {
+        const capsule = getCapsule(opened.store, initial.capsuleId as KnowledgeCapsuleId);
+        expect(capsule).toBeDefined();
+        expect(capsule !== undefined && capsuleCanAnswer(opened.store, capsule)).toBe(
+          failure === "timeout",
+        );
+      } finally {
+        opened.close();
+      }
+    },
+  );
+
+  it("keeps a removed source disconnected when its outstanding fetch finishes", async () => {
+    const space = fixtureSpace();
+    const port = createInMemoryConfluenceFixture({
+      baseUrl: BASE_URL,
+      spaces: [{ ...space, pages: space.pages.slice(0, 1) }],
+    });
+    const fetching = deferred<undefined>();
+    const proceed = deferred<undefined>();
+    let holdFetch = false;
+    const { deps, credential } = depsFor(async (request) => {
+      if (holdFetch) {
+        fetching.resolve(undefined);
+        await proceed.promise;
+      }
+      return port(request);
+    });
+    const initial = await startSync(deps, credential, { spaceKeys: ["ENG"] });
+    expect((await awaitTerminal(initial.job.jobId)).status).toBe("succeeded");
+    const capsuleId = initial.capsuleId as KnowledgeCapsuleId;
+    const sourceId = connectorSourceIdFor(capsuleId);
+    holdFetch = true;
+    const refresh = await startSync(deps, credential, { capsuleId });
+    await fetching.promise;
+    let removed: RouteResult;
+    try {
+      removed = await handleRemoveLocalKnowledgeCapsuleSource(
+        ctxFor("DELETE", { capsuleId, sourceId }, { confirm: true }),
+        deps,
+      );
+    } finally {
+      proceed.resolve(undefined);
+    }
+    expect(removed.status).toBe(200);
+    expect((await awaitTerminal(refresh.job.jobId)).status).toBe("failed");
+    const opened = openKnowledgeStoreForDeps(deps);
+    try {
+      expect(getCapsule(opened.store, capsuleId)).toMatchObject({
+        sourceIds: [],
+        lifecycleState: "draft",
+      });
+      expect(readConnectorSourceMetadata(opened.store, capsuleId, sourceId)).toBeUndefined();
+      expect(readConnectorItemFingerprints(opened.store, capsuleId, sourceId).size).toBe(0);
+    } finally {
+      opened.close();
+    }
   });
 });
 
@@ -855,4 +1080,204 @@ it("retains a malformed item failure in the registered partial-sync outcome", as
     failureReason: "malformed-payload",
   });
   expect(analyzeLogText(line).timelines).toHaveLength(1);
+});
+
+// A synced pod has no folder on disk, so the interface offers its sync instead of Process now. It
+// learns that, and the connection to sync over, from the pod's list entry and detail (FU-1223-04.75).
+describe("Confluence sync — the connection a pod is synced over", () => {
+  async function syncedPod(): Promise<{
+    readonly deps: UiHandlerDeps;
+    readonly credential: AtlassianCredentialMetadata;
+    readonly capsuleId: string;
+  }> {
+    const pages = [{ pageId: "1", title: "Guide", storageBody: "<p>The pipeline runs.</p>" }];
+    const { deps, credential } = depsFor(
+      createInMemoryConfluenceFixture({
+        baseUrl: BASE_URL,
+        spaces: [{ key: "ENG", id: "100", pages }],
+      }),
+    );
+    const { job, capsuleId } = await startSync(deps, credential, { spaceKeys: ["ENG"] });
+    expect((await awaitTerminal(job.jobId)).status).toBe("succeeded");
+    return { deps, credential, capsuleId };
+  }
+
+  function inStore(
+    deps: UiHandlerDeps,
+    work: (store: ReturnType<typeof openKnowledgeStoreForDeps>["store"]) => void,
+  ): void {
+    const opened = openKnowledgeStoreForDeps(deps);
+    try {
+      work(opened.store);
+    } finally {
+      opened.close();
+    }
+  }
+
+  it("keeps the approved connector scope when the person clears its documents", async () => {
+    const { deps, credential, capsuleId: id } = await syncedPod();
+    const capsuleId = id as KnowledgeCapsuleId;
+    const sourceId = connectorSourceIdFor(capsuleId);
+    const removed = await handleDisconnectLocalKnowledgeCapsule(
+      ctxFor("DELETE", { capsuleId }, { confirm: true }),
+      deps,
+    );
+    expect(removed.status).toBe(200);
+    inStore(deps, (store) => {
+      expect(readConnectorSourceMetadata(store, capsuleId, sourceId)).toMatchObject({
+        connectorId: connectorIdForAuthRef(credential.authRef),
+        scopeKeys: ["ENG"],
+      });
+      expect(readConnectorItemFingerprints(store, capsuleId, sourceId).size).toBe(0);
+      expect(getCapsule(store, capsuleId)?.lifecycleState).toBe("draft");
+      expect(
+        store._internal.db.prepare("SELECT id FROM vectors WHERE capsule_id = ?").all(capsuleId),
+      ).toEqual([]);
+    });
+    const refill = await startSync(deps, credential, { capsuleId });
+    expect((await awaitTerminal(refill.job.jobId)).status).toBe("succeeded");
+  });
+
+  it.each([false, true])(
+    "reports the open model change with a working connection, page omitted: %s",
+    async (pageOmitted) => {
+      const { deps, credential, capsuleId: id } = await syncedPod();
+      const capsuleId = id as KnowledgeCapsuleId;
+      const config = gatewayConfig();
+      const modelId = "text-embedding-3-large";
+      const sourceId = connectorSourceIdFor(capsuleId);
+      inStore(deps, (store) => {
+        const current = getCapsule(store, capsuleId);
+        if (current === undefined) throw new Error("Missing test pod");
+        expect(readConnectorItemFingerprints(store, capsuleId, sourceId).size).toBe(1);
+        startEmbeddingMigration(store, { ...current.embeddingModelIdentity, modelId }, [
+          { capsuleId, choice: "reindex" },
+        ]);
+      });
+      const credentials = deps.atlassianConnectorCredentials;
+      if (credentials === undefined) throw new Error("Missing test credential port");
+      const survivingScope = createInMemoryConfluenceFixture({
+        baseUrl: BASE_URL,
+        spaces: [{ key: "ENG", id: "100", pages: [] }],
+      });
+      const changed: UiHandlerDeps = {
+        ...deps,
+        atlassianConnectorCredentials: pageOmitted
+          ? { ...credentials, httpBodyPortFactory: () => survivingScope }
+          : credentials,
+        config: {
+          ...config,
+          providers: config.providers.map((provider) => ({ ...provider, modelId })),
+        },
+      };
+      const sync = await startSync(changed, credential, { capsuleId });
+      expect(await awaitTerminal(sync.job.jobId)).toMatchObject({
+        status: "partial",
+        failureReasons: ["search-model-change-open"],
+        progress: { indexedItems: 0 },
+      });
+      inStore(deps, (store) => {
+        expect(readConnectorSourceMetadata(store, capsuleId, sourceId)?.lastFailureReason).toBe(
+          "search-model-change-open",
+        );
+        expect(readConnectorItemFingerprints(store, capsuleId, sourceId).size).toBe(
+          pageOmitted ? 0 : 1,
+        );
+        const documents = store._internal.db
+          .prepare("SELECT id FROM documents WHERE capsule_id = ?")
+          .all(capsuleId);
+        expect(documents).toHaveLength(pageOmitted ? 0 : 1);
+      });
+    },
+  );
+
+  interface ShownPod {
+    readonly lifecycleState?: string;
+    readonly connectorAuthRef?: string;
+  }
+
+  /** The pod as its row reads it, after checking that its page names the same connection. */
+  async function shown(deps: UiHandlerDeps, capsuleId: string): Promise<ShownPod | undefined> {
+    const list = await handleListLocalKnowledgeCapsules(ctxFor("GET", {}), deps);
+    const detail = await handleGetLocalKnowledgeCapsule(ctxFor("GET", { capsuleId }), deps);
+    expect([list.status, detail.status]).toEqual([200, 200]);
+    const [pod] = (list.body as { readonly capsules: readonly ShownPod[] }).capsules;
+    expect((detail.body as ShownPod).connectorAuthRef).toBe(pod?.connectorAuthRef);
+    return pod;
+  }
+
+  it("leads back out of the error a run over the missing folder ends in", async () => {
+    const { deps, credential, capsuleId } = await syncedPod();
+    // The state a dropped index leaves behind when the sync fetched nothing.
+    inStore(deps, (store) => {
+      store._internal.db.exec(
+        "DELETE FROM vectors; DELETE FROM chunks; UPDATE documents SET status = 'pending'; " +
+          "UPDATE capsules SET lifecycle_state = 'stale'",
+      );
+    });
+    const before = await shown(deps, capsuleId);
+    expect(before).toMatchObject({
+      lifecycleState: "stale",
+      connectorAuthRef: credential.authRef,
+    });
+
+    const run = await handleStartLocalKnowledgeCapsuleIndexing(
+      ctxFor("POST", { capsuleId }, { confirm: true }),
+      deps,
+    );
+    expect(run.status).toBe(202);
+    await awaitDetachedCapsuleIndexing(capsuleId);
+    expect((await shown(deps, capsuleId))?.lifecycleState).toBe("error");
+
+    const authRef = before?.connectorAuthRef ?? "";
+    const resync = await handleStartAtlassianConnectorSync(
+      ctxFor("POST", { authRef }, { capsuleId }),
+      deps,
+    );
+    expect((await awaitTerminal(startedJob(resync).job.jobId)).status).toBe("succeeded");
+    expect((await shown(deps, capsuleId))?.lifecycleState).toBe("ready");
+  });
+
+  it("shows Start sync's connection even when the first successful sync has no items", async () => {
+    const port = createInMemoryConfluenceFixture({
+      baseUrl: BASE_URL,
+      spaces: [{ key: "ENG", id: "100", pages: [] }],
+    });
+    const { deps, credential } = depsFor(port);
+    const { capsuleId, job } = await startSync(deps, credential, { spaceKeys: ["ENG"] });
+    expect((await awaitTerminal(job.jobId)).status).toBe("succeeded");
+    expect(await shown(deps, capsuleId)).toMatchObject({
+      lifecycleState: "draft",
+      connectorAuthRef: credential.authRef,
+    });
+  });
+
+  it("is not named for a pod that also holds a folder of the person", async () => {
+    const { deps, capsuleId } = await syncedPod();
+    inStore(deps, (store) => {
+      addSourceToCapsule(store, capsuleId as KnowledgeCapsuleId, {
+        id: "own-folder" as KnowledgeSourceId,
+        displayName: "Own",
+        tags: [],
+        scope: { kind: "folder", rootPath: tmp, recursive: true },
+      });
+    });
+    expect(await shown(deps, capsuleId)).not.toHaveProperty("connectorAuthRef");
+  });
+
+  it("is not named for a pod whose one source is a folder beside an unused sync scope", async () => {
+    const { deps, capsuleId } = await syncedPod();
+    inStore(deps, (store) => {
+      store._internal.db.exec("UPDATE connector_sources SET source_id = 'never-attached'");
+    });
+    expect(await shown(deps, capsuleId)).not.toHaveProperty("connectorAuthRef");
+  });
+
+  it("keeps a pod with an unreadable sync scope in the list and on its page", async () => {
+    const { deps, capsuleId } = await syncedPod();
+    inStore(deps, (store) => {
+      store._internal.db.exec("UPDATE connector_sources SET scope_keys_json = 'not json'");
+    });
+    expect(await shown(deps, capsuleId)).not.toHaveProperty("connectorAuthRef");
+  });
 });

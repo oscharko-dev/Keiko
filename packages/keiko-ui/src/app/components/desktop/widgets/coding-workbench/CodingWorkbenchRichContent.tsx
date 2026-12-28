@@ -214,8 +214,9 @@ interface ShownDiff {
 
 // The files a model-written diff shows. A diff whose headers parse but carry no hunk (a mode change,
 // a bare rename) has nothing to review and keeps its code view; so does anything that is not a diff.
-function diffFiles(text: string, unnamedPath: string): ShownDiff | null {
+function diffFiles(text: string, unnamedPath: string, requireComplete: boolean): ShownDiff | null {
   const parsed = parseUnifiedDiff(text);
+  if (requireComplete && (parsed.truncated || parsed.files.length === 0)) return null;
   if (parsed.files.length === 0) {
     const plain = plainDiffFile(text, unnamedPath);
     return plain === null ? null : { files: [plain], unnamed: new Set([plain]) };
@@ -280,12 +281,14 @@ export function DiffBlockView({
   standard,
   surface = "answer-diff",
   regionLabel,
+  requireComplete = false,
 }: {
   readonly text: string;
   readonly standard: ReactNode;
   readonly surface?: ClientCodingWorkbenchDiffSurface;
   /** The frame's accessible name; the model-answer wording when absent. */
   readonly regionLabel?: string;
+  readonly requireComplete?: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const idPrefix = `coding-workbench-${surface}-${useId()}`;
@@ -293,7 +296,7 @@ export function DiffBlockView({
   const unnamedPath = t("codingWorkbench.richContent.diff.unnamedFile");
   // Parsed and laid out once per distinct block: the element tree is memoized with its source.
   const body = useMemo(() => {
-    const diff = diffFiles(text, unnamedPath);
+    const diff = diffFiles(text, unnamedPath, requireComplete);
     return diff === null
       ? null
       : {
@@ -302,7 +305,7 @@ export function DiffBlockView({
             <DiffSections surface={surface} diff={diff} labels={labels} idPrefix={idPrefix} />
           ),
         };
-  }, [surface, text, unnamedPath, labels, idPrefix]);
+  }, [surface, text, unnamedPath, labels, idPrefix, requireComplete]);
   if (body === null) return standard;
   return (
     <CopyFrame {...body.copy}>

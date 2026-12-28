@@ -231,6 +231,30 @@ describe("local knowledge remediation wires the process activity log", () => {
     expect(embeddingLines.length).toBeGreaterThan(0);
   });
 
+  it("renews the index from stored text without rereading the file", async () => {
+    const { runtimeStateDir } = seedWorkspace();
+    const port = createLocalKnowledgeRemediationPort({
+      runtimeStateDir,
+      currentConfig: () => config(),
+      env: {},
+      embeddingRequest: (request) =>
+        Promise.resolve({
+          ok: true as const,
+          value: { vector: vectorFor(request.input), modelId: MODEL_ID },
+        }),
+      embeddingBatchRequest: batchRequest,
+    });
+    const sink = capture();
+
+    const result = await port.reindexAll();
+
+    expect(result.status).toBe("completed");
+    // It renews the index from the stored text: without text recognition here, a scan that is read
+    // again would give none (FU-1219-27.6).
+    const started = sink.events.find((event) => event.op === "indexing.job.started");
+    expect(started?.extra).toMatchObject({ force: true, rereadUnchanged: false });
+  });
+
   // Repair keeps the pod on its own model and publishes the identity it verified with the finished
   // run. A change of the search model that completes while the repair checks its model wins over it.
   it("publishes the verified identity, unless the search model changed during the check", async () => {
@@ -264,6 +288,33 @@ describe("local knowledge remediation wires the process activity log", () => {
       }),
     ).toBe("failed");
     expect(remediatedPod(runtimeStateDir)).toEqual(verified);
+  });
+
+  // FU-1223-04.5: the repair takes the pod before it checks the model, so no other run starts meanwhile.
+  it("runs one of two repairs of a pod and records why the other did not run", async () => {
+    const { runtimeStateDir } = seedWorkspace();
+    const port = createLocalKnowledgeRemediationPort({
+      runtimeStateDir,
+      currentConfig: () => config(),
+      env: {},
+      embeddingRequest: (request) =>
+        Promise.resolve({
+          ok: true as const,
+          value: { vector: vectorFor(request.input), modelId: MODEL_ID },
+        }),
+      embeddingBatchRequest: batchRequest,
+    });
+    const sink = capture();
+
+    const results = await Promise.all([port.reindexAll(), port.reindexAll()]);
+
+    expect(results.map((result) => result.status)).toEqual(["completed", "failed"]);
+    expect(sink.events.filter((event) => event.op === "indexing.job.received")).toHaveLength(1);
+    expect(sink.events.find((event) => event.op === "indexing.start.refused")).toMatchObject({
+      errorKind: "conflict",
+      extra: { reason: "run-already-starting" },
+    });
+    expect((await port.reindexAll()).status).toBe("completed");
   });
 
   it("puts a rejected capability probe on the record through the real embedding transport", async () => {

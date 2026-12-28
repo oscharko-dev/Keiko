@@ -180,3 +180,44 @@ describe("resolvePythonIndexes user info decoding (#4877)", () => {
     }
   });
 });
+
+// FU-1219-61.11: the provider names withheld from an arbitrary `${NAME}` of a repository file must
+// not withhold uv's own variables, whose middle part is the name the person gave the index.
+describe("resolvePythonIndexes uv index names that are also provider names", () => {
+  const uvToml = (name: string): string =>
+    `[[index]]\nname = "${name}"\nurl = "${NEXUS}"\ndefault = true\n`;
+
+  it.each([
+    ["aws", "AWS"],
+    ["gateway", "GATEWAY"],
+    ["azure-artifacts", "AZURE_ARTIFACTS"],
+    ["corp.google", "CORP_GOOGLE"],
+    ["keiko", "KEIKO"],
+  ])("reads the credential of a uv index named %s", (name, key) => {
+    const env = { [`UV_INDEX_${key}_USERNAME`]: "bob", [`UV_INDEX_${key}_PASSWORD`]: SECRET };
+    const credential = { kind: "basic", username: "bob", password: SECRET };
+    const fromFile = resolvePythonIndexes({ pip: [], uv: [uvToml(name)] }, env);
+    expect(fromFile.uv.index).toEqual({ url: NEXUS, name, credential });
+    expect(fromFile.refusals).toEqual({});
+    const fromEnvironment = resolvePythonIndexes(NO_FILES, {
+      ...env,
+      UV_INDEX: `${name}=${NEXUS}`,
+    });
+    expect(fromEnvironment.uv.extras).toEqual([{ url: NEXUS, name, credential }]);
+  });
+
+  it("never takes a provider's or Keiko's own variable for such an index", () => {
+    const resolved = resolvePythonIndexes(
+      { pip: [], uv: [uvToml("aws")] },
+      {
+        AWS_USERNAME: "bob",
+        AWS_PASSWORD: SECRET,
+        AWS_SECRET_ACCESS_KEY: SECRET,
+        KEIKO_GATEWAY_API_KEY: SECRET,
+        UV_INDEX_GATEWAY_USERNAME: "bob",
+        UV_INDEX_GATEWAY_PASSWORD: SECRET,
+      },
+    );
+    expect(resolved.uv.index).toEqual({ url: NEXUS, name: "aws" });
+  });
+});

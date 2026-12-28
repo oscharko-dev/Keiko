@@ -3,7 +3,7 @@
 // Issue #197 — Connector graph render layer.
 // State lives in connector-graph-state.ts; types in connector-graph-types.ts.
 
-import { Button } from "@/app/components/desktop/widgets/shared/Button";
+import { Button, type ButtonProps } from "@/app/components/desktop/widgets/shared/Button";
 import Link from "next/link";
 import {
   Fragment,
@@ -11,6 +11,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type SubmitEvent,
@@ -25,7 +26,12 @@ import type {
   ManualRefreshReasonCode,
 } from "@oscharko-dev/keiko-contracts";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
-import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
+import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
+import { useFocusHandOver } from "@/app/components/desktop/useFocusHandOver";
+import {
+  restoreModalTriggerFocus,
+  useModalInteractionLock,
+} from "@/app/components/desktop/hooks/useModalInteractionLock";
 import { KnowledgePodDialog } from "./knowledge-pod-dialog";
 import {
   knowledgePodGuidanceText,
@@ -40,6 +46,7 @@ import type {
   CapsuleListEntry,
   CapsuleSetListEntry,
   ConnectorGraphProps,
+  OpenPodBinding,
   RowActionKind,
 } from "./connector-graph-types";
 import { useLocale } from "@/lib/i18n";
@@ -61,6 +68,7 @@ import {
   capsuleNeedsNewSearchModel,
   capsuleRowState,
   capsuleSetRowLevel,
+  deletingPodRowState,
   type PodNextStep,
   type PodRowState,
 } from "./pod-row-state";
@@ -77,6 +85,8 @@ import { CapsuleSetComposeDialog } from "./capsule-set-compose";
 import { EmbeddingMigrationPanel } from "./embedding-migration-panel";
 import { GitHubPodsPanel } from "@/app/components/desktop/widgets/connectors/GitHubPodsPanel";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
+import type { PodCount } from "@/app/components/desktop/widgets/connectors/UnreadList";
+import { useWindowStageEvidence } from "@/app/components/desktop/hooks/useWindowStageEvidence";
 import podStyles from "@/app/components/desktop/widgets/connectors/connectors.module.css";
 import {
   ActionsMenu,
@@ -91,7 +101,10 @@ import manualRefreshStyles from "./manual-refresh-panel.module.css";
 import setCountsStyles from "./set-counts.module.css";
 import detailStyles from "./capsule-detail.module.css";
 import { NATIVE_BLOCK_STYLE } from "../components/desktop/native-element-styles";
+import type { ActionFailure } from "./format-error";
 import { PodErrorNotice } from "./pod-error-notice";
+import { pausePodSync, startPodSync, type PodSyncs } from "./pod-sync";
+import { PodSyncNotice } from "./pod-sync-notice";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { back: BackIcon, chevron: ChevronIcon, plus: PlusIcon } = Icons;
@@ -100,14 +113,30 @@ const { back: BackIcon, chevron: ChevronIcon, plus: PlusIcon } = Icons;
 // AlertBanner
 // ---------------------------------------------------------------------------
 
+/** A banner leaves once its button has done its work; the page's heading takes the focus it held. */
+function BannerButton({
+  headingRef,
+  ...button
+}: ButtonProps & { readonly headingRef: RefObject<HTMLHeadingElement | null> }): ReactNode {
+  const ref = useFocusHandOver(() => headingRef.current?.focus());
+  return <Button ref={ref} size="sm" {...button} />;
+}
+
 function AlertBanner({
   failed,
   message,
+  waits = false,
+  retrying = false,
+  headingRef,
   onRetry,
   onDismiss,
 }: {
   readonly failed: "loadList" | "create" | "action";
   readonly message: string;
+  readonly waits?: boolean;
+  /** Retry is at work: it stays in place, inert, and the banner says that the list is being read. */
+  readonly retrying?: boolean;
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly onRetry?: () => void;
   readonly onDismiss?: () => void;
 }): ReactNode {
@@ -115,24 +144,26 @@ function AlertBanner({
   return (
     <PodErrorNotice
       failed={failed}
-      message={message}
+      message={retrying ? t("localKnowledge.overview.loadingPods") : message}
+      waits={waits}
       actions={
         <>
           {onRetry !== undefined ? (
-            <Button
-              size="sm"
+            <BannerButton
+              headingRef={headingRef}
               variant="primary"
+              working={retrying}
               onClick={onRetry}
               aria-label={t("localKnowledge.overview.retryLoadingPods")}
             >
               {t("common.retry")}
-            </Button>
+            </BannerButton>
           ) : null}
           {/* Without a retry the person can still put the message away (uiux-fix F032, C230). */}
           {onDismiss !== undefined ? (
-            <Button size="sm" variant="ghost" onClick={onDismiss}>
-              {t("common.dismissError")}
-            </Button>
+            <BannerButton headingRef={headingRef} variant="ghost" onClick={onDismiss}>
+              {t(waits ? "common.dismiss" : "common.dismissError")}
+            </BannerButton>
           ) : null}
         </>
       }
@@ -143,11 +174,14 @@ function AlertBanner({
 function CreateCapsuleDialog({
   busy,
   error,
+  fallbackFocusRef,
   onCancel,
   onSubmit,
 }: {
   readonly busy: boolean;
   readonly error: string | null;
+  /** Takes the focus when the button that opened the dialog left while it was open. */
+  readonly fallbackFocusRef: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onSubmit: (name: string) => Promise<void>;
 }): ReactNode {
@@ -160,7 +194,10 @@ function CreateCapsuleDialog({
   const [validationError, setValidationError] = useState<string | null>(null);
   const t = useTranslate();
   useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: inputRef });
+  useModalInteractionLock({
+    initialFocusRef: inputRef,
+    returnFocusFallback: () => fallbackFocusRef.current,
+  });
 
   // The modal lock only focuses the input on the next animation frame; text typed in the gap was
   // lost (#4335). Focus on mount, synchronously, so the name field owns the keyboard at once.
@@ -561,6 +598,10 @@ interface RowActionProps {
   // Which action is in flight on THIS row (null while idle) — the triggered button swaps its
   // label and announces aria-busy (uiux-fix F048, C233).
   readonly busyKind: RowActionKind | null;
+  /** This pod's sync is under way: its step says so, the rest of the row stays usable. */
+  readonly syncing: boolean;
+  readonly canPauseSync: boolean;
+  readonly pausingSync: boolean;
   /** About how long the run still needs, when the estimate rules allow one. */
   readonly remainingMs?: number | undefined;
 }
@@ -598,34 +639,56 @@ const NEXT_STEP_LABELS: Readonly<
     kind: "index",
   },
   show: { label: "localKnowledge.pod.action.show" },
+  sync: { label: "localKnowledge.pod.action.sync", busy: "localKnowledge.pod.action.syncing" },
 };
 
 function runNextStep(step: PodNextStep, props: RowActionProps): void {
-  const { id } = props.capsule;
-  if (step === "add-documents" || step === "show") props.handlers.onOpen(id);
+  const { id, connectorAuthRef } = props.capsule;
+  if (step === "pause") {
+    if (connectorAuthRef === undefined) props.handlers.onCancel(id);
+    else void pausePodSync(id);
+    return;
+  }
+  // The state offers the sync only to a pod that names its connection.
+  if (connectorAuthRef !== undefined && step === "sync") void startPodSync(id, connectorAuthRef);
+  else if (step === "add-documents" || step === "show") props.handlers.onOpen(id);
   else if (step === "continue") props.handlers.onContinue(id, props.capsule.latestRun?.resumeJobId);
-  else if (step === "pause") props.handlers.onCancel(id);
   else if (step === "use-in-chat") openInChat(capsulePayload(props.capsule));
   else props.handlers.onStart(id);
 }
 
+function connectorRunStep(
+  props: RowActionProps,
+  suggestedStep: PodNextStep | undefined,
+): "sync" | "pause" | undefined {
+  if (props.canPauseSync) return "pause";
+  if (props.syncing || (props.capsule.connectorAuthRef !== undefined && suggestedStep === "pause"))
+    return "sync";
+  return undefined;
+}
+
 function capsuleNextAction(
-  step: PodNextStep | undefined,
+  suggestedStep: PodNextStep | undefined,
   props: RowActionProps,
   t: I18nTranslate,
 ): PodNextAction | undefined {
+  const syncStep = connectorRunStep(props, suggestedStep);
+  const step = syncStep ?? suggestedStep;
   if (step === undefined) return undefined;
   const view = NEXT_STEP_LABELS[step];
-  const busy = view.kind !== undefined && props.busyKind === view.kind;
-  const label = t(busy && view.busy !== undefined ? view.busy : view.label);
+  // A refresh can bring the following step before the request answers: the button stays inert.
+  const syncing = syncStep === "sync" || props.pausingSync;
+  const working = [syncing, props.busyKind === "index", props.busyKind === "cancel"].some(Boolean);
+  const underWay = syncing || props.busyKind === view.kind;
+  const label = t(underWay ? (view.busy ?? view.label) : view.label);
   return {
     label,
     ariaLabel: t("localKnowledge.pod.action.named", {
       action: label,
       name: props.capsule.displayName,
     }),
-    busy,
-    disabled: props.busy,
+    working,
+    disabled: props.busy && !working,
     onClick: () => runNextStep(step, props),
   };
 }
@@ -657,7 +720,7 @@ function CapsuleRow(props: RowActionProps): ReactNode {
   const t = useTranslate();
   const locale = useLocale();
   const manualRefreshHeadingId = useId();
-  const state = capsuleRowState(capsule, props.busyKind === "delete");
+  const state = props.busyKind === "delete" ? deletingPodRowState : capsuleRowState(capsule);
   const menuItems = useCapsuleMenuItems(props);
   const name = capsule.displayName;
   return (
@@ -709,12 +772,16 @@ function CapsuleRow(props: RowActionProps): ReactNode {
 
 function EmptyState({
   creating,
+  headingRef,
   onCreateCapsule,
 }: {
   readonly creating: boolean;
+  /** The page heading, which stays when a refresh makes the empty state leave. */
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly onCreateCapsule: () => void;
 }): ReactNode {
   const t = useTranslate();
+  const createFirst = useFocusHandOver(() => headingRef.current?.focus());
   return (
     <div data-testid="empty-state" className="lk-empty">
       <span aria-hidden="true" className="lk-empty-icon">
@@ -724,7 +791,13 @@ function EmptyState({
         <p className="lk-empty-title">{t("localKnowledge.overview.emptyTitle")}</p>
         <p className="lk-empty-body">{t("localKnowledge.overview.emptyBody")}</p>
       </div>
-      <Button type="button" disabled={creating} onClick={onCreateCapsule} variant="primary">
+      <Button
+        ref={createFirst}
+        type="button"
+        disabled={creating}
+        onClick={onCreateCapsule}
+        variant="primary"
+      >
         {creating ? t("localKnowledge.create.creating") : t("localKnowledge.overview.createFirst")}
       </Button>
     </div>
@@ -741,6 +814,9 @@ interface CapsuleSectionProps {
   readonly isLoading: boolean;
   readonly actionBusy: KnowledgeCapsuleId | null;
   readonly actionKind: RowActionKind | null;
+  readonly continuing: ReadonlySet<KnowledgeCapsuleId>;
+  readonly syncs: PodSyncs;
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
 /** The Documents group; a group shows only while it has a pod. */
@@ -748,7 +824,10 @@ function CapsuleSection(props: CapsuleSectionProps): ReactNode {
   const { capsules, isLoading } = props;
   const t = useTranslate();
   const headingId = useId();
-  if (isLoading) {
+  // A row's step can leave with its pod, or because the pod is being deleted: the heading stays.
+  const focus = useFocusFallback<HTMLDivElement>(() => props.headingRef.current);
+  // Rows that are already here stay while the list is read again, and so does the focus in them.
+  if (isLoading && capsules.length === 0) {
     return (
       <p role="status" aria-live="polite" className="lk-loading">
         {t("localKnowledge.overview.loadingPods")}
@@ -757,36 +836,53 @@ function CapsuleSection(props: CapsuleSectionProps): ReactNode {
   }
   if (capsules.length === 0) return null;
   return (
-    <>
+    <div {...focus}>
       <PodGroupHeading id={headingId}>{t("localKnowledge.hub.group.documents")}</PodGroupHeading>
       <CapsuleList
         capsules={capsules}
         actionBusy={props.actionBusy}
         actionKind={props.actionKind}
+        continuing={props.continuing}
+        syncs={props.syncs}
         handlers={props.handlers}
       />
-    </>
+    </div>
   );
 }
 
+/** What is at work on a pod's row; a continued run counts until the list shows it. */
+function rowActionKind(
+  id: KnowledgeCapsuleId,
+  props: Pick<CapsuleSectionProps, "actionBusy" | "actionKind" | "continuing">,
+): RowActionKind | null {
+  if (props.actionBusy === id) return props.actionKind;
+  return props.continuing.has(id) ? "index" : null;
+}
+
 /** The rows; the estimate per pod follows the overview's own 2 s refresh. */
-function CapsuleList(props: Omit<CapsuleSectionProps, "isLoading">): ReactNode {
-  const { capsules, actionBusy, actionKind } = props;
+function CapsuleList(props: Omit<CapsuleSectionProps, "isLoading" | "headingRef">): ReactNode {
+  const { capsules } = props;
   const t = useTranslate();
   const estimates = useRunEstimates(measuredPodSteps(capsules), capsules);
   return (
     <ul aria-label={t("localKnowledge.overview.podList")} className={podRowStyles.cmpPodList}>
-      {capsules.map((capsule) => (
-        <li key={capsule.id}>
-          <CapsuleRow
-            capsule={capsule}
-            busy={actionBusy === capsule.id}
-            busyKind={actionBusy === capsule.id ? actionKind : null}
-            remainingMs={estimates.get(String(capsule.id))}
-            handlers={props.handlers}
-          />
-        </li>
-      ))}
+      {capsules.map((capsule) => {
+        const busyKind = rowActionKind(capsule.id, props);
+        return (
+          <li key={capsule.id}>
+            <CapsuleRow
+              capsule={capsule}
+              busy={busyKind !== null}
+              busyKind={busyKind}
+              remainingMs={estimates.get(String(capsule.id))}
+              syncing={props.syncs.running.has(capsule.id)}
+              canPauseSync={props.syncs.running.get(capsule.id) !== undefined}
+              pausingSync={props.syncs.pausing.has(capsule.id)}
+              handlers={props.handlers}
+            />
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -1070,7 +1166,7 @@ interface GraphPageHeaderProps {
   readonly showBackToWorkspace: boolean;
   readonly loadStatus: string;
   readonly loadError: string | null;
-  readonly actionError: string | null;
+  readonly actionError: ActionFailure | null;
   readonly createError: string | null;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly reload: () => void;
@@ -1079,14 +1175,49 @@ interface GraphPageHeaderProps {
   readonly onDismissActionError: () => void;
 }
 
+/** What went wrong on the page, each with its way on. */
+function PageBanners(props: GraphPageHeaderProps): ReactNode {
+  const { loadError, actionError, createError, headingRef } = props;
+  return (
+    <>
+      {/* The failure stands until the list was read, so Retry stays in place while it is read. */}
+      {loadError !== null ? (
+        <AlertBanner
+          failed="loadList"
+          message={loadError}
+          retrying={props.loadStatus === "loading"}
+          headingRef={headingRef}
+          onRetry={props.reload}
+        />
+      ) : null}
+      {/* While the create dialog is open the same message already shows inside it (C230). */}
+      {createError !== null && !props.createDialogOpen ? (
+        <AlertBanner
+          failed="create"
+          message={createError}
+          headingRef={headingRef}
+          onDismiss={props.onDismissCreateError}
+        />
+      ) : null}
+      {actionError !== null ? (
+        <AlertBanner
+          failed="action"
+          {...actionError}
+          headingRef={headingRef}
+          onDismiss={props.onDismissActionError}
+        />
+      ) : null}
+    </>
+  );
+}
+
 function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
-  const { loadStatus, loadError, actionError, createError, headingRef } = props;
   const t = useTranslate();
   return (
     <>
       <header className={`lk-header ${podStyles.cmpEmbeddedToolbar}`}>
         <div className={`${podRowStyles.cmpHeadText} ${podRowStyles.cmpOverviewHeadText}`}>
-          <h1 ref={headingRef} tabIndex={-1} className={`lk-title ${podStyles.cmpPodTitle}`}>
+          <h1 ref={props.headingRef} tabIndex={-1} className={`lk-title ${podStyles.cmpPodTitle}`}>
             {t("localKnowledge.overview.sectionLabel")}
           </h1>
           <p className={podRowStyles.cmpSubtitle}>{t("localKnowledge.hub.subtitle")}</p>
@@ -1106,16 +1237,7 @@ function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
           />
         </div>
       </header>
-      {loadStatus === "error" && loadError !== null ? (
-        <AlertBanner failed="loadList" message={loadError} onRetry={props.reload} />
-      ) : null}
-      {/* While the create dialog is open the same message already shows inside it (C230). */}
-      {createError !== null && !props.createDialogOpen ? (
-        <AlertBanner failed="create" message={createError} onDismiss={props.onDismissCreateError} />
-      ) : null}
-      {actionError !== null ? (
-        <AlertBanner failed="action" message={actionError} onDismiss={props.onDismissActionError} />
-      ) : null}
+      <PageBanners {...props} />
     </>
   );
 }
@@ -1125,13 +1247,18 @@ function GraphPageHeader(props: GraphPageHeaderProps): ReactNode {
 // ---------------------------------------------------------------------------
 
 // Summary for the single persistent live region (uiux-fix F032, C226):
-// announces reload results without re-reading every row.
+// announces reload results without re-reading every row. It counts the pods of every kind; "0"
+// speaks for every kind too, so it waits until no Jira or GitHub list is unread.
 function catalogAnnouncement(
-  capsules: readonly CapsuleListEntry[],
-  capsuleSets: readonly CapsuleSetListEntry[],
-): string {
+  { capsules, capsuleSets, loadStatus, loadError }: GraphState,
+  connectorCounts: readonly PodCount[],
+): string | null {
+  if (loadStatus === "loading" || loadError !== null) return null;
+  const known = connectorCounts.filter((count) => typeof count === "number");
+  const pods = known.reduce((sum, count) => sum + count, capsules.length);
+  if (pods === 0 && known.length < connectorCounts.length) return null;
   const indexing = capsules.filter((c) => c.lifecycleState === "indexing").length;
-  const base = `${capsules.length.toString()} Knowledge Pod${capsules.length === 1 ? "" : "s"}`;
+  const base = `${pods.toString()} Knowledge Pod${pods === 1 ? "" : "s"}`;
   const setBase = `${capsuleSets.length.toString()} Knowledge Pod Set${
     capsuleSets.length === 1 ? "" : "s"
   }`;
@@ -1197,22 +1324,65 @@ function useOverviewDialogs(): {
 type OverviewDialogs = ReturnType<typeof useOverviewDialogs>;
 type GraphState = ReturnType<typeof useConnectorGraph>;
 
+/** The two destructive questions of the overview. */
+function ConfirmDialogs({
+  dialogs,
+  graph,
+  headingRef,
+}: {
+  readonly dialogs: OverviewDialogs;
+  readonly graph: GraphState;
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
+}): ReactNode {
+  const { disconnectTarget, deleteRequest } = dialogs;
+  return (
+    <>
+      {disconnectTarget === null ? null : (
+        <DisconnectConfirmDialog
+          capsuleName={disconnectTarget.displayName}
+          // The row is inactive at once and may go, so the page's heading takes the focus.
+          confirmedFocusRef={headingRef}
+          onCancel={() => dialogs.setDisconnectTarget(null)}
+          onConfirm={() => {
+            graph.handleDisconnect(disconnectTarget.id);
+            dialogs.setDisconnectTarget(null);
+          }}
+        />
+      )}
+      {deleteRequest === null ? null : (
+        <DeletePodDialog
+          target={deleteDialogTarget(deleteRequest)}
+          confirmedFocusRef={headingRef}
+          onCancel={() => dialogs.setDeleteRequest(null)}
+          onConfirm={() => {
+            if (deleteRequest.kind === "pod") graph.handleDeleteCapsule(deleteRequest.capsule.id);
+            else graph.handleDeleteCapsuleSet(deleteRequest.capsuleSet.id);
+            dialogs.setDeleteRequest(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function OverviewDialogsHost({
   dialogs,
   graph,
+  headingRef,
   onCreateCapsule,
 }: {
   readonly dialogs: OverviewDialogs;
   readonly graph: GraphState;
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly onCreateCapsule: (name: string) => Promise<void>;
 }): ReactNode {
-  const { disconnectTarget, deleteRequest } = dialogs;
   return (
     <>
       {dialogs.createDialogOpen ? (
         <CreateCapsuleDialog
           busy={graph.creating}
           error={graph.createError}
+          fallbackFocusRef={headingRef}
           onCancel={() => {
             // Abandoning the dialog also drops its error (C230).
             dialogs.setCreateDialogOpen(false);
@@ -1231,46 +1401,36 @@ function OverviewDialogsHost({
           }}
         />
       ) : null}
-      {disconnectTarget === null ? null : (
-        <DisconnectConfirmDialog
-          capsuleName={disconnectTarget.displayName}
-          onCancel={() => dialogs.setDisconnectTarget(null)}
-          onConfirm={() => {
-            graph.handleDisconnect(disconnectTarget.id);
-            dialogs.setDisconnectTarget(null);
-          }}
-        />
-      )}
-      {deleteRequest === null ? null : (
-        <DeletePodDialog
-          target={deleteDialogTarget(deleteRequest)}
-          onCancel={() => dialogs.setDeleteRequest(null)}
-          onConfirm={() => {
-            if (deleteRequest.kind === "pod") graph.handleDeleteCapsule(deleteRequest.capsule.id);
-            else graph.handleDeleteCapsuleSet(deleteRequest.capsuleSet.id);
-            dialogs.setDeleteRequest(null);
-          }}
-        />
-      )}
+      <ConfirmDialogs dialogs={dialogs} graph={graph} headingRef={headingRef} />
     </>
   );
+}
+
+interface OverviewListProps {
+  readonly graph: GraphState;
+  readonly dialogs: OverviewDialogs;
+  /** The page's heading; it takes the focus of a row control that leaves. */
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
 /** The person's own document pods, the first group of the overview list. */
 function OwnPodsGroup({
   graph,
   dialogs,
-}: {
-  readonly graph: GraphState;
-  readonly dialogs: OverviewDialogs;
-}): ReactNode {
+  headingRef,
+  isLoading,
+}: OverviewListProps & { readonly isLoading: boolean }): ReactNode {
   const { capsules } = graph;
   return (
     <CapsuleSection
       capsules={capsules}
-      isLoading={graph.loadStatus === "loading"}
+      // The failed list's banner already says that the list is being read again.
+      isLoading={isLoading && graph.loadError === null}
       actionBusy={graph.actionBusy}
       actionKind={graph.actionKind}
+      continuing={graph.continuing}
+      syncs={graph.syncs}
+      headingRef={headingRef}
       handlers={{
         onStart: graph.handleStartIndexing,
         onContinue: graph.handleContinue,
@@ -1284,43 +1444,128 @@ function OwnPodsGroup({
   );
 }
 
+/** What the last sync of each listed pod left to say. */
+function PodSyncNotices({
+  graph,
+  headingRef,
+  onOpenModelSettings,
+}: Pick<OverviewListProps, "graph" | "headingRef"> & {
+  readonly onOpenModelSettings: (() => void) | undefined;
+}): ReactNode {
+  return graph.capsules.map((capsule) => {
+    const problem = graph.syncs.problems.get(capsule.id);
+    return problem === undefined ? null : (
+      <PodSyncNotice
+        key={capsule.id}
+        capsuleId={capsule.id}
+        name={capsule.displayName}
+        problem={problem}
+        onOpenModelSettings={onOpenModelSettings}
+        onClosed={() => headingRef.current?.focus()}
+      />
+    );
+  });
+}
+
+/**
+ * What the overview may say about its pods. "No Knowledge Pods yet" speaks for every kind, so it
+ * needs every list read: one still being read is loading, and one that could not be read says so
+ * itself, in its group or in the page's error banner.
+ */
+function overviewState(
+  graph: GraphState,
+  connectorCounts: readonly PodCount[],
+): { readonly hasPods: boolean; readonly isLoading: boolean; readonly isEmpty: boolean } {
+  const counts = [graph.capsules.length, graph.capsuleSets.length, ...connectorCounts];
+  const hasPods = counts.some((count) => typeof count === "number" && count > 0);
+  const ownListRead = graph.loadStatus === "ready";
+  return {
+    hasPods,
+    isLoading:
+      graph.loadStatus === "loading" || (ownListRead && !hasPods && counts.includes("reading")),
+    isEmpty: ownListRead && counts.every((count) => count === 0 || count === "refreshing-empty"),
+  };
+}
+
+interface OverviewProps {
+  readonly graph: GraphState;
+  readonly dialogs: OverviewDialogs;
+  readonly headingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+function EmptyCatalogRefreshEvidence(): null {
+  useWindowStageEvidence("knowledge pod count refresh");
+  return null;
+}
+
+/** The pods of every kind: their summary for screen readers, then the list itself. */
+function Overview(props: OverviewProps): ReactNode {
+  // Jira and GitHub pods are read by their own groups, which report here.
+  const [jiraCount, setJiraCount] = useState<PodCount>("reading");
+  const [gitHubCount, setGitHubCount] = useState<PodCount>("reading");
+  const connectorCounts = [jiraCount, gitHubCount];
+  const announcement = catalogAnnouncement(props.graph, connectorCounts);
+  return (
+    <>
+      {/* Compact live region instead of aria-live on the whole list (C226; S6819; #2721). It stays
+          outside the list region, whose aria-busy would hold its words back. */}
+      <output className="visually-hidden" style={NATIVE_BLOCK_STYLE}>
+        {announcement}
+      </output>
+      {announcement === null && connectorCounts.includes("refreshing-empty") ? (
+        <EmptyCatalogRefreshEvidence />
+      ) : null}
+      <OverviewList
+        {...props}
+        connectorCounts={connectorCounts}
+        onJiraCount={setJiraCount}
+        onGitHubCount={setGitHubCount}
+      />
+    </>
+  );
+}
+
 function OverviewList({
   graph,
   dialogs,
-}: {
-  readonly graph: GraphState;
-  readonly dialogs: OverviewDialogs;
+  headingRef,
+  connectorCounts,
+  onJiraCount,
+  onGitHubCount,
+}: OverviewProps & {
+  readonly connectorCounts: readonly PodCount[];
+  readonly onJiraCount: (count: PodCount) => void;
+  readonly onGitHubCount: (count: PodCount) => void;
 }): ReactNode {
   const t = useTranslate();
-  const { capsules, loadStatus } = graph;
-  const isLoading = loadStatus === "loading";
-  // Jira and GitHub pods load in their own groups; the empty state shows only when no pod of any
-  // kind exists.
-  const [jiraCount, setJiraCount] = useState(0);
-  const [gitHubCount, setGitHubCount] = useState(0);
-  const noPods =
-    capsules.length === 0 && graph.capsuleSets.length === 0 && jiraCount + gitHubCount === 0;
+  const { hasPods, isLoading, isEmpty } = overviewState(graph, connectorCounts);
   return (
     <section
       aria-label={t("localKnowledge.overview.listRegion")}
       aria-busy={isLoading}
       style={{ flex: 1, minHeight: 0, overflowY: "auto" }}
     >
-      {!isLoading && noPods && loadStatus !== "error" ? (
+      {isEmpty ? (
         <EmptyState
           creating={graph.creating}
+          headingRef={headingRef}
           onCreateCapsule={() => dialogs.setCreateDialogOpen(true)}
         />
       ) : null}
-      <div className={noPods ? undefined : podRowStyles.cmpFrame} data-testid="pod-list-frame">
-        <OwnPodsGroup graph={graph} dialogs={dialogs} />
+      <div className={hasPods ? podRowStyles.cmpFrame : undefined} data-testid="pod-list-frame">
+        <OwnPodsGroup
+          graph={graph}
+          dialogs={dialogs}
+          headingRef={headingRef}
+          isLoading={isLoading}
+        />
         {/* Jira and GitHub pods follow the person's own document pods, each as its own group. */}
         <AtlassianConnectorsPanel
           jiraLive
           createRequest={dialogs.jiraCreateRequest}
-          onPodCount={setJiraCount}
+          onPodCount={onJiraCount}
         />
-        <GitHubPodsPanel createRequest={dialogs.gitHubCreateRequest} onPodCount={setGitHubCount} />
+        <GitHubPodsPanel createRequest={dialogs.gitHubCreateRequest} onPodCount={onGitHubCount} />
         <CapsuleSetSection
           capsuleSets={graph.capsuleSets}
           podNames={podNamesById(graph.capsules)}
@@ -1344,10 +1589,18 @@ function useOverviewRequest(enabled: boolean, returnToOverview: () => void): voi
   }, [enabled]);
 }
 
+// One owner for the open pod page: the host's binding when there is one, else this view.
+function useOpenPod(
+  binding: OpenPodBinding | undefined,
+): [KnowledgeCapsuleId | null, (id: KnowledgeCapsuleId | null) => void] {
+  const [localId, setLocalId] = useState<KnowledgeCapsuleId | null>(null);
+  return binding === undefined ? [localId, setLocalId] : [binding.id, binding.onChange];
+}
+
 export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
   const { onOpenCapsule: externalOpenCapsule, showBackToWorkspace = true } = props;
   const t = useTranslate();
-  const [activeCapsuleId, setActiveCapsuleId] = useState<KnowledgeCapsuleId | null>(null);
+  const [activeCapsuleId, setActiveCapsuleId] = useOpenPod(props.openPod);
   const handleOpenCapsule = useCallback(
     (id: KnowledgeCapsuleId): void => {
       try {
@@ -1361,14 +1614,21 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         });
       }
     },
-    [externalOpenCapsule],
+    [externalOpenCapsule, setActiveCapsuleId],
   );
   const graph = useConnectorGraph({ ...props, onOpenCapsule: handleOpenCapsule });
   const dialogs = useOverviewDialogs();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [overviewRevision, setOverviewRevision] = useState(0);
+  const returnFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (activeCapsuleId !== null || !returnFocus.current) return;
+    returnFocus.current = false;
+    if (document.activeElement === document.body) restoreModalTriggerFocus(headingRef.current);
+  }, [activeCapsuleId]);
 
   function returnToOverview(): void {
+    returnFocus.current = activeCapsuleId !== null;
     setOverviewRevision((revision) => revision + 1);
     setActiveCapsuleId(null);
     graph.reload();
@@ -1409,6 +1669,7 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
             ? { onOpenModelSettings: props.onOpenModelSettings }
             : {})}
           onDeleted={returnToOverview}
+          onBackToPods={returnToOverview}
         />
       </div>
     );
@@ -1437,26 +1698,31 @@ export function ConnectorGraph(props: ConnectorGraphProps): ReactNode {
         onDismissCreateError={graph.clearCreateError}
         onDismissActionError={graph.clearActionError}
       />
-      {/* Compact live region instead of aria-live on the whole list (C226; S6819; #2721). */}
-      <output className="visually-hidden" style={NATIVE_BLOCK_STYLE}>
-        {!isLoading && graph.loadError === null
-          ? catalogAnnouncement(graph.capsules, graph.capsuleSets)
-          : null}
-      </output>
       {graph.capsuleSetActionError !== null ? (
         <AlertBanner
           failed="action"
           message={graph.capsuleSetActionError}
+          headingRef={headingRef}
           onDismiss={graph.clearCapsuleSetActionError}
         />
       ) : null}
+      <PodSyncNotices
+        graph={graph}
+        headingRef={headingRef}
+        onOpenModelSettings={props.onOpenModelSettings}
+      />
       <EmbeddingMigrationPanel
         onPodsChanged={graph.reload}
         overviewRevision={overviewRevision}
         fallbackFocusRef={headingRef}
       />
-      <OverviewList graph={graph} dialogs={dialogs} />
-      <OverviewDialogsHost dialogs={dialogs} graph={graph} onCreateCapsule={submitCreateCapsule} />
+      <Overview graph={graph} dialogs={dialogs} headingRef={headingRef} />
+      <OverviewDialogsHost
+        dialogs={dialogs}
+        graph={graph}
+        headingRef={headingRef}
+        onCreateCapsule={submitCreateCapsule}
+      />
     </div>
   );
 }

@@ -103,6 +103,11 @@ export interface DraftDeliveryDependencies {
     context: IssueBoundDraftDeliveryRunContext,
   ) => Promise<readonly number[]>;
   /**
+   * The Jira issues this run's task is about, as the server knows them (never model-written text):
+   * the pull request names them on a plain, non-closing "Jira" line.
+   */
+  readonly resolveJiraIssueKeys?: (context: DraftDeliveryRunContext) => readonly string[];
+  /**
    * The repository a pull request opens in. An issue-bound run re-reads its frozen issue; an
    * issue-free run on a GitHub origin is re-verified against its admitted identity and the
    * checkout's GitHub grant, and no issue is read.

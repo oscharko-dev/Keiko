@@ -39,6 +39,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.pod.action.pause": "Anhalten",
   "localKnowledge.pod.action.pausing": "Wird angehalten…",
   "localKnowledge.pod.action.processNow": "Jetzt einlesen",
+  "localKnowledge.pod.action.sync": "Sync starten",
+  "localKnowledge.pod.action.syncing": "Sync läuft…",
   "localKnowledge.pod.action.retry": "Erneut versuchen",
   "localKnowledge.pod.action.starting": "Wird gestartet…",
   "localKnowledge.pod.action.useInChat": "Im Chat verwenden",
@@ -125,13 +127,17 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.add.folder": "Ordner…",
   "localKnowledge.add.files": "Dateien…",
   "localKnowledge.add.adding": "Wird hinzugefügt…",
-  "localKnowledge.add.broad.title.location":
-    "„{folder}“ ist ein ganzer Benutzer- oder Laufwerksordner",
+  "localKnowledge.add.broad.title.location": "„{folder}“ ist ein ganzer Hauptordner",
   "localKnowledge.add.broad.title.count": "„{folder}“ enthält sehr viele Dateien",
+  "localKnowledge.add.broad.title.partial": "Keiko konnte „{folder}“ nur teilweise prüfen",
   "localKnowledge.add.broad.text.exact":
     "Mit allen Unterordnern sind das {count} Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+  "localKnowledge.add.broad.text.exact.one":
+    "Mit allen Unterordnern ist das {count} Datei. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
   "localKnowledge.add.broad.text.more":
     "Mit allen Unterordnern sind das mindestens {count} Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+  "localKnowledge.add.broad.text.more.one":
+    "Mit allen Unterordnern ist das mindestens {count} Datei. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
   "localKnowledge.add.broad.text.unknown":
     "Der Ordner ist zu groß, um seine Dateien schnell zu zählen. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
   "localKnowledge.add.broad.confirm": "Ordner hinzufügen",
@@ -469,7 +475,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Die Regeln dieses Pods erlauben nicht, dass ein Modell seine Inhalte verarbeitet.",
   "localKnowledge.runError.unreadable":
     "Ein Dokument ließ sich nicht öffnen. Prüfe, ob es noch existiert und ob du es lesen darfst.",
-  "localKnowledge.runError.oversized": "Ein Dokument ist größer, als Keiko verarbeiten kann.",
+  "localKnowledge.runError.oversized":
+    "Ein Dokument oder sein entpackter Inhalt ist größer, als Keiko verarbeiten kann. Teile es in kleinere Dokumente auf und lies den Pod dann erneut ein.",
   "localKnowledge.runError.unsupported": "Ein Dokument hat ein Format, das Keiko nicht lesen kann.",
   "localKnowledge.runError.notParsed":
     "Der Text eines Dokuments ließ sich nicht lesen. Die Datei ist möglicherweise beschädigt.",
@@ -497,6 +504,21 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Das Modell, mit dem dieser Pod eingelesen wurde, ist eingerichtet, aber nicht als Suchmodell.",
   "localKnowledge.compatibility.endpointChanged":
     "Die Verbindung des Suchmodells hat sich geändert. Lies den Pod erneut ein.",
+  "localKnowledge.compatibility.label.ready": "Das Suchmodell des Pods ist eingerichtet",
+  "localKnowledge.compatibility.label.noGateway": "Keine Modellverbindung eingerichtet",
+  "localKnowledge.compatibility.label.noModel": "Kein Suchmodell aktiv",
+  "localKnowledge.compatibility.label.notConfigured":
+    "Das Suchmodell des Pods ist nicht mehr eingerichtet",
+  "localKnowledge.compatibility.label.notASearchModel":
+    "Das Modell des Pods ist nicht als Suchmodell eingerichtet",
+  "localKnowledge.compatibility.label.endpointChanged":
+    "Die Verbindung des Suchmodells hat sich geändert",
+  "localKnowledge.compatibility.label.notActive": "Jetzt ist ein anderes Suchmodell aktiv",
+  "localKnowledge.compatibility.label.unnamed": "Keine Einzelheiten verfügbar",
+  "localKnowledge.contextual.source.pod": "dieser Pod",
+  "localKnowledge.contextual.source.environment": "Umgebungsvariable",
+  "localKnowledge.contextual.source.default": "Standard",
+  "localKnowledge.contextual.source.unknown": "unbekannt",
   "localKnowledge.contextual.disabled": "Kontextuelles Retrieval ist aus.",
   "localKnowledge.contextual.ready":
     "Kontextuelles Retrieval ist an und gilt ab dem nächsten Einlesen.",
@@ -529,6 +551,22 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.failed.refresh": "Die Ansicht konnte nicht aktualisiert werden",
   "localKnowledge.failed.create": "Der Pod konnte nicht erstellt werden",
   "localKnowledge.failed.createSet": "Das Knowledge Pod Set konnte nicht erstellt werden",
+  "localKnowledge.sync.failed.title": "Der Sync von „{name}“ ist fehlgeschlagen",
+  "localKnowledge.sync.refused.title": "Der Sync von „{name}“ konnte nicht gestartet werden",
+  "localKnowledge.sync.paused.title": "Sync für „{name}“ pausiert",
+  "localKnowledge.sync.paused.description": "Du kannst den Sync jederzeit erneut starten.",
+  "localKnowledge.sync.modelChangeOpen.description":
+    "Schließe den Suchmodellwechsel in Knowledge Pods ab, wiederhole oder verwirf ihn. Starte dann den Sync erneut.",
+  "localKnowledge.sync.incomplete.title": "Der Sync von „{name}“ ist unvollständig",
+  "localKnowledge.sync.statusUnavailable.title": "Sync-Status für „{name}“ ist nicht verfügbar",
+  "localKnowledge.sync.statusUnavailable.description":
+    "Keiko konnte den Sync-Status nicht lesen. Die verfügbaren Dokumente stehen im Pod.",
+  "localKnowledge.sync.running.title": "„{name}“ wird bereits synchronisiert",
+  "localKnowledge.sync.running.description":
+    "Keiko führt je Pod einen Sync zur selben Zeit aus. Starte ihn erneut, sobald dieser beendet ist.",
+  "localKnowledge.sync.noConnection.title": "„{name}“ lässt sich nicht mehr synchronisieren",
+  "localKnowledge.sync.noConnection.description":
+    "Die Verbindung, über die dieser Pod synchronisiert wurde, gibt es nicht mehr. Ein Sync über eine neue Verbindung legt einen neuen Pod an.",
   "localKnowledge.failed.action": "Die Aktion wurde nicht abgeschlossen",
   "localKnowledge.failed.resume": "Das Einlesen konnte nicht fortgesetzt werden",
   "localKnowledge.failed.settings": "Die Einstellungen konnten nicht gespeichert werden",
@@ -540,6 +578,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.failed.manual": "Das Handbuch konnte nicht aktualisiert werden",
   "localKnowledge.error.unreachable":
     "Keiko hat nicht geantwortet. Prüfe, ob Keiko noch läuft, und versuche es erneut.",
+  "localKnowledge.error.searchModelChangeOpen":
+    "Der Wechsel des Suchmodells für alle Pods war noch offen. Schließe ihn unter Knowledge Pods ab, wiederhole ihn oder verwirf ihn dort. Lies diesen Pod erneut ein, sobald der Wechsel beendet ist.",
   "localKnowledge.error.unexpected": "Ein unerwarteter Fehler ist aufgetreten.",
   "localKnowledge.nativeDialog.busy":
     "Es ist bereits ein nativer Dialog geöffnet. Schließe ihn zuerst.",
@@ -782,7 +822,6 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.detail.compatibility.pinnedModel": "Fixiertes Modell",
   "localKnowledge.detail.compatibility.currentModel": "Aktuelles Embedding-Modell",
   "localKnowledge.detail.compatibility.metric": "Kompatibilität",
-  "localKnowledge.detail.compatibility.legacyHealth": "Legacy-Health",
   "localKnowledge.detail.overview.title": "Überblick",
   "localKnowledge.detail.overview.name": "Name",
   "localKnowledge.detail.overview.description": "Beschreibung",
@@ -1006,6 +1045,10 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Das eingestellte Suchmodell ist schon in Gebrauch. Es muss nichts gewechselt werden.",
   "localKnowledge.migration.refused.choices":
     "Die Auswahl passt nicht mehr zu den Pods. Prüfe sie und starte erneut.",
+  "localKnowledge.migration.refused.missingPod":
+    "Einen ausgewählten Knowledge Pod gibt es nicht mehr. Prüfe deine Auswahl und starte erneut.",
+  "localKnowledge.migration.refused.upToDatePod":
+    "Ein ausgewählter Knowledge Pod braucht diese Reparatur nicht mehr. Prüfe deine Auswahl und starte erneut.",
   "localKnowledge.migration.refused.cancelled":
     "Der Wechsel wurde angehalten, bevor er begonnen hat.",
   "localKnowledge.migration.refused.targetChanged":

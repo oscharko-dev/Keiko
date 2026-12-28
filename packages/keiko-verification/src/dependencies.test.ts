@@ -1389,6 +1389,9 @@ describe("runDependencyBootstrap — registry egress", () => {
         lstatSync(file, { bigint: true }).ctimeNs <= lstatSync(record, { bigint: true }).mtimeNs
       );
       const before = lstatSync(record, { bigint: true }).mtimeNs;
+      // A renewal stamps the current millisecond plus one. Within the millisecond the record was
+      // written in, that is less than the margin below, so the clock the product reads stands later.
+      vi.spyOn(Date, "now").mockReturnValue(Number(before / 1_000_000n) + 5_000);
       const rec = recordingSpawn();
       scriptChildClose(rec.child, { exitCode });
       const outcome = await runDependencyBootstrap(planFor(root), {
@@ -2046,6 +2049,101 @@ describe("dependency bootstrap for the run's own shell", () => {
       consumer: "host-shell",
     });
     expect(isVerificationDependencySummary(outcome.summary)).toBe(true);
+  });
+
+  // FU-1219-52.3: npm records in its hidden lockfile only the platform packages it installed, so a
+  // tree a Linux container left names the variants of Linux and none of this host.
+  function writePlatformTree(root: string, os: string): void {
+    const variants = { [`@tool/${os}-arm64`]: "1.3.0", "@tool/other-arm64": "1.3.0" };
+    writeInstalledTree(root, {
+      "node_modules/left-pad": { ...registryEntry("left-pad"), optionalDependencies: variants },
+      [`node_modules/@tool/${os}-arm64`]: { ...registryEntry("tool"), optional: true, os: [os] },
+    });
+  }
+  const OTHER_OS = process.platform === "linux" ? "darwin" : "linux";
+
+  it("refuses a finished tree built for another operating system, and leaves it alone", async () => {
+    const root = installedTargetFixture();
+    writePlatformTree(root, OTHER_OS);
+    const marker = join(root, "node_modules", ".package-lock.json");
+    const before = readFileSync(marker, "utf8");
+    const plan = planDependencyBootstrap(
+      workspaceAt(root),
+      nodeWorkspaceFs,
+      undefined,
+      undefined,
+      "host-shell",
+    );
+    expect(plan).toEqual({
+      kind: "refused",
+      reason: "installed-platform-foreign",
+      lockfile: "absent",
+    });
+    const rec = recordingSpawn();
+    const outcome = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, rec.fn),
+      consumer: "host-shell",
+    });
+    expect(outcome.summary).toMatchObject({
+      state: "refused",
+      refusalReason: "installed-platform-foreign",
+      consumer: "host-shell",
+    });
+    expect(isVerificationDependencySummary(outcome.summary)).toBe(true);
+    expect(rec.calls()).toEqual([]);
+    expect(readFileSync(marker, "utf8")).toBe(before);
+    // The person installs again on this computer: nothing of the refusal stays behind.
+    writePlatformTree(root, process.platform);
+    expect(shellPlan(root)).toMatchObject({ kind: "foreign-tree" });
+  });
+
+  it("refuses a tree that npm rewrote for another operating system after this process's install", async () => {
+    const root = installedTargetFixture();
+    await shellBootstrap(root, { kind: "install", lockfile: "absent" });
+    writePlatformTree(root, OTHER_OS);
+    expect(shellPlan(root)).toMatchObject({
+      kind: "refused",
+      reason: "installed-platform-foreign",
+    });
+  });
+
+  // The other way into the same defect: npm exits 0 over a tree older than its manifest and leaves
+  // the packages of the other system in place.
+  it.each(["host-shell", "verification-steps"] as const)(
+    "refuses an install that leaves another system's packages behind (%s)",
+    async (consumer) => {
+      const root = installedTargetFixture();
+      writePlatformTree(root, OTHER_OS);
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const outcome = await runDependencyBootstrap(
+        { kind: "install", lockfile: "absent" },
+        { ...bootstrapDepsFor(root, rec.fn), consumer },
+      );
+      expect(outcome.summary).toMatchObject({
+        state: "refused",
+        refusalReason: "installed-platform-foreign",
+        completionRecorded: false,
+      });
+      expect(isVerificationDependencySummary(outcome.summary)).toBe(true);
+    },
+  );
+
+  it("judges an install for a measured target by that target, not by this host", async () => {
+    const root = installedTargetFixture();
+    writePlatformTree(root, "linux");
+    const install = async (os: "linux" | "darwin"): Promise<string | undefined> => {
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const target = installTarget({ os, libc: os === "linux" ? "glibc" : "none" });
+      const outcome = await runDependencyBootstrap(
+        { kind: "install", lockfile: "absent" },
+        { ...bootstrapDepsFor(root, rec.fn), dependencyInstallTarget: target },
+      );
+      return outcome.summary.refusalReason ?? outcome.summary.state;
+    };
+    expect(await install("linux")).toBe("installed");
+    expect(await install("darwin")).toBe("installed-platform-foreign");
   });
 
   // npm may write its hidden lockfile before an install fails: that tree stays this process's.

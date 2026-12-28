@@ -21,6 +21,13 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["chat", "coding-workbench"],
     },
+    // Present only for a request a turn summary offered; the window's own composer has no entry.
+    workbenchDraft: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["request"],
+    },
     saveOperation: {
       type: "string",
       dataClass: "closed-enum",
@@ -32,6 +39,12 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: ["acknowledged", "stale-revision", "pending-review", "rejected", "failed"],
+    },
+    submission: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["accepted-turn"],
     },
     phase: {
       type: "string",
@@ -52,6 +65,11 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
 });
 
 export type PrivateDraftSurface = "chat" | "coding-workbench";
+/** The draft owner a line names: its surface, and whether it is a turn summary's request. */
+export interface PrivateDraftOwner {
+  readonly surface: PrivateDraftSurface;
+  readonly request: boolean;
+}
 export type WorkbenchCloseDecision =
   (typeof CHAT_DRAFT_OPERATION.fields.closeDecision.values)[number];
 
@@ -60,8 +78,9 @@ export function logChatDraftOperation(
   action: "read" | "save",
   phase: "started" | "completed" | "rejected" | "failed",
   httpStatus: number,
-  surface: PrivateDraftSurface,
+  owner: PrivateDraftOwner,
   closeDecision?: WorkbenchCloseDecision,
+  submissionSettled = false,
 ): void {
   processServerLogSink().write(
     activityLogEvent(
@@ -69,9 +88,11 @@ export function logChatDraftOperation(
       { correlationId: correlationIdOrUnknown(correlationId) },
       {
         action,
-        surface,
+        surface: owner.surface,
+        ...(owner.request ? { workbenchDraft: "request" } : {}),
         phase,
         httpStatus,
+        ...(submissionSettled ? { submission: "accepted-turn" } : {}),
         completeness: "complete",
         loss: "none",
         ...(closeDecision === undefined ? {} : { saveOperation: "close", closeDecision }),

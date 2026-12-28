@@ -790,6 +790,7 @@ const ACTIVITY_REASON_LABELS: Record<KnowledgePodRetrievalActivityReasonCode, Me
   "answer-grounding-rejected": "grounded.activity.reason.answer-grounding-rejected",
   "no-evidence-stated": "grounded.activity.reason.no-evidence-stated",
   "no-evidence": "grounded.activity.reason.no-evidence",
+  "passages-shortened": "grounded.activity.reason.passages-shortened",
   "empty-query": "grounded.activity.reason.empty-query",
   "empty-answer": "grounded.activity.reason.empty-answer",
   "embedding-failed": "grounded.activity.reason.embedding-failed",
@@ -1361,6 +1362,7 @@ function KnowledgeCitationChip({
 
 const UNCERTAINTY_KIND_LABEL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
   ["no-evidence", "grounded.uncertainty.kind.noEvidence"],
+  ["passages-shortened", "grounded.uncertainty.kind.passagesShortened"],
   ["stale-evidence", "grounded.uncertainty.kind.staleEvidence"],
   ["scope-incomplete", "grounded.uncertainty.kind.scopeIncomplete"],
   ["budget-clipped", "grounded.uncertainty.kind.budgetClipped"],
@@ -1376,6 +1378,7 @@ const UNCERTAINTY_KIND_LABEL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
 
 const RETRIEVAL_UNCERTAINTY_DETAIL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
   ["no-evidence", "grounded.detail.noEvidence"],
+  ["passages-shortened", "grounded.detail.passagesShortened"],
   ["stale-evidence", "grounded.detail.staleEvidence"],
   ["scope-incomplete", "grounded.detail.scopeIncomplete"],
   ["budget-clipped", "grounded.detail.budgetClipped"],
@@ -1848,8 +1851,14 @@ function needsGenericNoEvidenceWarning(
     reindexPodNames(answer).length > 0;
   return (
     !hasNamedRefusal &&
+    !readShortenedPassagesOnly(answer) &&
     (markerHasNoEvidence || (answer.groundingKind === "local-knowledge" && answer.noEvidence))
   );
+}
+
+// No evidence in cut passages is not "no evidence in the documents": it has its own line.
+function readShortenedPassagesOnly(answer: GroundedAnswer): boolean {
+  return answer.uncertainty.some((marker) => marker.kind === "passages-shortened");
 }
 
 function groundedSummaryWarnings(answer: GroundedAnswer, t: I18nTranslate): readonly string[] {
@@ -1953,20 +1962,26 @@ function GroundedAnswerWarnings({ answer }: { readonly answer: GroundedAnswer })
     );
   }
   const warnings = groundedSummaryWarnings(answer, t);
-  if (warnings.length === 0) {
-    return null;
-  }
   return (
-    <div className="grounded-uncertainty" role="alert">
-      <div>
-        <span className="grounded-evidence-summary-badge">{t("grounded.reviewBadge")}</span>
-      </div>
-      <ul className="grounded-uncertainty-list">
-        {warnings.map((warning, index) => (
-          <li key={`grounded-warning-${String(index)}`}>{warning}</li>
-        ))}
-      </ul>
-    </div>
+    <>
+      {readShortenedPassagesOnly(answer) ? (
+        <p className="grounded-meta" role="status" aria-live="polite">
+          {t("grounded.detail.passagesShortened")}
+        </p>
+      ) : null}
+      {warnings.length === 0 ? null : (
+        <div className="grounded-uncertainty" role="alert">
+          <div>
+            <span className="grounded-evidence-summary-badge">{t("grounded.reviewBadge")}</span>
+          </div>
+          <ul className="grounded-uncertainty-list">
+            {warnings.map((warning, index) => (
+              <li key={`grounded-warning-${String(index)}`}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 

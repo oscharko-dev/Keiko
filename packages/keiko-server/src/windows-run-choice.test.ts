@@ -209,6 +209,126 @@ describe("the choice of how a project runs on Windows", () => {
     }
   });
 
+  it("shares the Windows choice with an exact verified Workbench execution root", async () => {
+    const checkout = join(root, "checkout");
+    const registration = join(root, "linked");
+    mkdirSync(checkout);
+    symlinkSync(checkout, registration, "junction");
+    store.createProject(registration, "linked project");
+    const projectId = deriveRepositoryId(checkout);
+    expect(read(checkout)).toMatchObject({
+      status: 200,
+      body: { offered: true, repositoryId: projectId, choice: "sandbox", revision: 0 },
+    });
+    const unregistered = join(root, "unregistered");
+    symlinkSync(checkout, unregistered, "junction");
+    expect(read(unregistered).status).toBe(409);
+    expect((await write(choose("standalone", 0, unregistered))).status).toBe(409);
+    const updated = await write(choose("standalone", 0, checkout));
+    expect(updated).toMatchObject({
+      status: 200,
+      body: { offered: true, repositoryId: projectId, choice: "standalone", revision: 1 },
+    });
+    expect(read(registration).body).toEqual(updated.body);
+    const remove = context("");
+    remove.url.searchParams.set("path", registration);
+    const deps = { store, diagnostics: { record: vi.fn() } } as unknown as UiHandlerDeps;
+    expect(await handleDeleteProject(remove, deps)).toMatchObject({ status: 204 });
+    expect(store.readWindowsRunChoice(projectId)?.choice).not.toBe("standalone");
+  });
+
+  it("binds a linked Workbench approval to the folder shown and allows offline withdrawal", async () => {
+    const checkout = join(root, "active");
+    const registration = join(root, "linked");
+    mkdirSync(checkout);
+    symlinkSync(checkout, registration, "junction");
+    store.createProject(registration, "linked project");
+    const { folder } = shownFolder(checkout);
+    expect(folder).toMatch(/^[a-f0-9]{64}$/u);
+    const missing = { repositoryPath: checkout, choice: "standalone", expectedRevision: 0 };
+    expect(await write(missing)).toMatchObject({
+      status: 409,
+      body: { error: { code: "CONFLICT" } },
+    });
+    expect(sink.events).toEqual([]);
+    const admitted = await write({ ...missing, folder });
+    expect(admitted).toMatchObject({ status: 200, body: { folder, revision: 1 } });
+    renameSync(checkout, join(root, "moved"));
+    const offline = read(checkout);
+    expect(offline.body).toMatchObject({ choice: "standalone", revision: 1 });
+    expect(offline.body).not.toHaveProperty("folder");
+    const withdrawal = await write({ ...missing, choice: "sandbox", expectedRevision: 1 });
+    expect(withdrawal).toMatchObject({ status: 200, body: { choice: "sandbox", revision: 2 } });
+    expect(withdrawal.body).not.toHaveProperty("folder");
+  });
+
+  it("refuses a stale Workbench execution root before read and apply", async () => {
+    const checkout = join(root, "prior");
+    const registration = join(root, "linked");
+    const replacement = join(root, "replacement");
+    mkdirSync(checkout);
+    mkdirSync(replacement);
+    symlinkSync(checkout, registration, "junction");
+    store.createProject(registration, "linked project");
+    expect(read(checkout)).toMatchObject({ status: 200, body: { revision: 0 } });
+
+    rmSync(registration, { recursive: true });
+    symlinkSync(replacement, registration, "junction");
+
+    expect(read(checkout).status).toBe(409);
+    expect((await write(choose("standalone", 0, checkout))).status).toBe(409);
+    expect(store.readWindowsRunChoice(deriveRepositoryId(checkout))).toBeUndefined();
+    expect(store.readWindowsRunChoice(deriveRepositoryId(replacement))).toBeUndefined();
+    expect(sink.events).toEqual([]);
+  });
+
+  it("requires the same filesystem object at a verified Workbench execution root", async () => {
+    const checkout = join(root, "prior");
+    const registration = join(root, "linked");
+    mkdirSync(checkout);
+    symlinkSync(checkout, registration, "junction");
+    store.createProject(registration, "linked project");
+    renameSync(checkout, join(root, "saved"));
+    mkdirSync(checkout);
+
+    expect(read(checkout).status).toBe(409);
+    expect((await write(choose("standalone", 0, checkout))).status).toBe(409);
+    expect(store.readWindowsRunChoice(deriveRepositoryId(checkout))).toBeUndefined();
+  });
+
+  it("keeps the verified Workbench root when managed-worktree lookup sees a replaced path", async () => {
+    const checkout = join(root, "checkout");
+    const registration = join(root, "linked");
+    const otherRepository = join(root, "other");
+    const otherWorktree = join(otherRepository, "worktree");
+    mkdirSync(checkout);
+    mkdirSync(otherWorktree, { recursive: true });
+    symlinkSync(checkout, registration, "junction");
+    store.createProject(registration, "linked project");
+    store.createProject(otherRepository, "other project");
+    let changed = false;
+    const deps = {
+      store,
+      activityLog: sink,
+      windowsRunChoiceOffered: true,
+      get workspaceLifecycle(): Lifecycle {
+        if (!changed) {
+          changed = true;
+          renameSync(checkout, join(root, "saved"));
+          symlinkSync(otherWorktree, checkout, "junction");
+        }
+        return lifecycleOf(otherWorktree, otherRepository);
+      },
+    };
+
+    const body = JSON.stringify(choose("standalone", 0, checkout));
+    expect(await handlePutWindowsRunChoice(context(body), deps)).toMatchObject({ status: 409 });
+    expect(changed).toBe(true);
+    expect(store.readWindowsRunChoice(deriveRepositoryId(checkout))).toBeUndefined();
+    expect(store.readWindowsRunChoice(deriveRepositoryId(otherRepository))).toBeUndefined();
+    expect(sink.events).toEqual([]);
+  });
+
   it("stores the choice of a managed worktree for its repository", async () => {
     const worktree = join(root, "worktree");
     mkdirSync(worktree);
@@ -275,6 +395,74 @@ describe("the choice of how a project runs on Windows", () => {
       renameSync(unavailable, root);
     }
     expect(read(root).body).toMatchObject({ choice: "sandbox", revision: 2 });
+  });
+
+  it("lets a verified linked Workbench withdraw its saved choice after the checkout goes offline", async () => {
+    const checkout = join(root, "checkout");
+    const registration = join(root, "linked");
+    const offline = join(root, "offline");
+    mkdirSync(checkout);
+    symlinkSync(checkout, registration, "junction");
+    store.createProject(registration, "linked project");
+    const projectId = deriveRepositoryId(checkout);
+    expect(await write(choose("standalone", 0, checkout))).toMatchObject({
+      status: 200,
+      body: { repositoryId: projectId, choice: "standalone", revision: 1 },
+    });
+
+    renameSync(checkout, offline);
+    const run = { runId: "run-choice-offline", projectId, workspaceRoot: checkout };
+    expect(isolationOf()(run)).not.toBe("standalone");
+    expect(read(checkout)).toMatchObject({
+      status: 200,
+      body: { repositoryId: projectId, choice: "standalone", revision: 1 },
+    });
+    expect(await write(choose("standalone", 1, checkout))).toMatchObject({
+      status: 409,
+      body: { error: { code: "WINDOWS_RUN_CHOICE_FOLDER_UNPROVEN" } },
+    });
+    expect(await write(choose("sandbox", 1, checkout))).toMatchObject({
+      status: 200,
+      body: { repositoryId: projectId, choice: "sandbox", revision: 2 },
+    });
+    renameSync(offline, checkout);
+    expect(isolationOf()(run)).toBe("sandbox");
+  });
+
+  it("uses the saved choice of the offline checkout after its registration reconnects", async () => {
+    const first = join(root, "first");
+    const second = join(root, "second");
+    const registration = join(root, "linked");
+    mkdirSync(first);
+    mkdirSync(second);
+    symlinkSync(first, registration, "junction");
+    store.createProject(registration, "linked project");
+    expect(await write(choose("standalone", 0, first))).toMatchObject({ status: 200 });
+    expect(await write(choose("standalone", 1, first))).toMatchObject({ status: 200 });
+
+    rmSync(registration, { recursive: true });
+    symlinkSync(second, registration, "junction");
+    store.reconnectProject(registration);
+    const repositoryId = deriveRepositoryId(second);
+    expect(await write(choose("sandbox", 0, second))).toMatchObject({
+      status: 200,
+      body: { repositoryId, choice: "sandbox", revision: 1 },
+    });
+    expect(store.readWindowsRunChoice(deriveRepositoryId(first))).toMatchObject({
+      choice: "sandbox",
+      revision: 3,
+    });
+
+    renameSync(second, join(root, "offline"));
+    expect(read(second)).toMatchObject({
+      status: 200,
+      body: { repositoryId, choice: "sandbox", revision: 1 },
+    });
+    expect(await write(choose("sandbox", 1, second))).toMatchObject({
+      status: 200,
+      body: { repositoryId, choice: "sandbox", revision: 2 },
+    });
+    expect(store.readWindowsRunChoice(deriveRepositoryId(first))?.revision).toBe(3);
   });
 
   it("answers only for a project the person opened", async () => {

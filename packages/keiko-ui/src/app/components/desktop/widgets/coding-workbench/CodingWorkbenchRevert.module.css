@@ -59,6 +59,16 @@
   overflow-wrap: anywhere;
 }
 
+/* The files Keiko cannot vouch for, between the question and its buttons. */
+.cmpRevertUnattributed {
+  display: grid;
+  /* A long path wraps inside the card instead of setting its width. */
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 100%;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .cmpRevertActions {
   display: flex;
   flex-wrap: wrap;

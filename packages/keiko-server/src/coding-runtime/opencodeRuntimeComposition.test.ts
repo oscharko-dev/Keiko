@@ -4617,7 +4617,13 @@ describe("private OpenCode run control", () => {
         await producer.refresh(failed);
         await producer.refresh(failed);
         expect(ingest).toHaveBeenCalledWith(
-          expect.objectContaining({ tool: "docs_search", state: "failed" }),
+          expect.objectContaining({
+            tool: "docs_search",
+            state: "failed",
+            presentation: expect.objectContaining({
+              mcpTool: { text: "docs_search", truncated: false },
+            }) as unknown,
+          }),
         );
         expect(settled).toHaveBeenCalledExactlyOnceWith(undefined, "failed");
       } finally {
@@ -8079,6 +8085,9 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         activityLog,
       });
       try {
+        if (process.platform === "darwin") {
+          expect(fixture.preparation.env.OPENCODE_DISABLE_FILEWATCHER).toBe("true");
+        }
         expect(fixture.preparation.env.OPENCODE_DISABLE_FREE_MODELS).toBe("1");
         const bound = activityLog.events.filter(
           (event) => event.op === "coding-runtime.provider-policy.bound",
@@ -8536,6 +8545,85 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
     }
   });
 
+  // Neither a failed edit nor one of a child agent reports back. Waiting for it would hide what
+  // another editor saved in the file before the turn's next edit of it (FU-1224-09.12).
+  it.each([
+    ["an edit that failed", "ses_tool", [part("call_first", "edit", "error")]],
+    ["a child agent's edit", "ses_child", []],
+  ] as const)(
+    "names a file saved outside Keiko between %s and the turn's next edit",
+    async (_name, sessionID, firstSettles) => {
+      const settled: string[] = [];
+      const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+      const childSessions: Record<string, unknown>[] = [];
+      const changed = { file: "a.txt", patch: "", additions: 1, deletions: 1, status: "modified" };
+      const revert = { requests: [], diff: [changed], messages: [] as unknown[], staged: {} };
+      const fixture = await startBridgeFixture(
+        {
+          execute: vi.fn(() => Promise.resolve(completed)),
+          nativeEffect: { admit: () => ({ ok: true, charge: "charged" }) },
+          nativeSettlement: createCodingToolNativeSettlementFacet((_action, status) => {
+            settled.push(status);
+          }),
+        },
+        undefined,
+        {
+          mode: "autonomous-delivery",
+          readToolProfile: () => "native",
+          childSessions,
+          onSseStart: (controller): void => {
+            streams.push(controller);
+          },
+          runControl: { promptBodies: [], abortSessions: [], statusResponses: [{}], revert },
+        },
+      );
+      const root = fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT ?? "";
+      childSessions.push({ id: "ses_child", parentID: "ses_tool", location: { directory: root } });
+      const file = join(root, "a.txt");
+      const admitEdit = async (session: string, id: string): Promise<void> => {
+        const ask = await fixture.runtime.toolBridge.handle({
+          method: "POST",
+          headers: new Headers(authorized),
+          body: JSON.stringify({
+            action: "native-policy",
+            runId: FIXTURE_RUN_ID,
+            sessionID: session,
+            permission: "edit",
+            resources: ["a.txt"],
+            source: { type: "tool", messageID: "msg_assistant", id },
+            configured: "allow",
+          }),
+        });
+        expect(ask.body).toBe('{"effect":"allow"}');
+      };
+      const settle = async (
+        parts: readonly Record<string, unknown>[],
+        sequence: number,
+      ): Promise<void> => {
+        revert.messages = [...history([...parts])].reverse();
+        streams[0]?.enqueue(frame("session.step.ended", sequence));
+        await vi.waitFor(() => {
+          expect(settled).toHaveLength(parts.length);
+        });
+      };
+      try {
+        writeFileSync(file, "before\n");
+        await admitEdit(sessionID, "call_first");
+        if (firstSettles.length > 0) await settle(firstSettles, 1);
+        writeFileSync(file, "saved in another editor\n");
+        await admitEdit("ses_tool", "call_next");
+        writeFileSync(file, "keiko's edit on top\n");
+        await settle([...firstSettles, part("call_next", "edit", "completed")], 2);
+
+        await expect(fixture.runtime.runPort.revertState?.(FIXTURE_RUN_ID)).resolves.toMatchObject({
+          unattributed: { count: 1, paths: ["a.txt"] },
+        });
+      } finally {
+        await fixture.stop();
+      }
+    },
+  );
+
   it("says where the runtime's Undo record is when a turn is not recorded", async () => {
     const activityLog = createBufferedServerLogSink();
     const settled: string[] = [];
@@ -8699,7 +8787,12 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
           expect(toolState()).toBe(exitCode === 0 ? "succeeded" : "failed");
         });
         expect(settled).toHaveBeenCalledWith(
-          expect.objectContaining({ exitCode, exitStatusCheck: "test", ownWorkdir: true }),
+          expect.objectContaining({
+            exitCode,
+            exitStatusCheck: "test",
+            ownWorkdir: true,
+            workdir: "packages/app",
+          }),
         );
         const terminal = ingest.mock.calls
           .map(([signal]) => signal)
@@ -8711,6 +8804,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
         expect(terminal).not.toHaveProperty("exitCode");
         expect(terminal).not.toHaveProperty("exitStatusCheck");
         expect(terminal).not.toHaveProperty("ownWorkdir");
+        expect(terminal).not.toHaveProperty("workdir");
         expect(terminal).not.toHaveProperty("checkScopeDigest");
         expect(
           settled.mock.calls.find(([value]) => value.exitStatusCheck === "test")?.[0]
@@ -13360,6 +13454,8 @@ describe("turn revert on the run port (B3, S04)", () => {
         additions: 3,
         deletions: 1,
         files: [{ path: "a.txt", additions: 3, deletions: 1 }],
+        // No edit of Keiko's wrote it, so the question before Undo names it.
+        unattributed: { count: 1, paths: ["a.txt"] },
       });
       expect(revert.requests).toEqual([{ method: "GET", path: "/api/session/ses_tool/diff" }]);
       expect(JSON.stringify(activityLog.events)).not.toContain("SECRET-PATCH");
@@ -15671,11 +15767,15 @@ describe.skipIf(process.platform !== "darwin")(
           },
           { timeout: SECURE_WORKSPACE_TEXT_READ_TIMEOUT_MS },
         );
+        // The helper has exited and the manager still owns the held response and run folder.
         expect(await fixture.runtime.manager.stop(FIXTURE_RUN_ID)).toEqual({
           ok: true,
           status: "stopped",
         });
-        expect(fixture.runtime.manager.health()).toMatchObject({ cleanupPending: true });
+        expect(fixture.runtime.manager.health()).toMatchObject({
+          status: "stopping",
+          cleanupPending: true,
+        });
         expect(await reading).toEqual({ ok: false, reason: "cancelled" });
         expect(existsSync(runRoot)).toBe(true);
         expect(onRelease).not.toHaveBeenCalled();
@@ -15792,8 +15892,14 @@ describe.skipIf(process.platform !== "darwin")(
           ),
         ).toEqual({ ok: false });
         expect(onRelease).not.toHaveBeenCalled();
-        expect(await manager.stop(FIXTURE_RUN_ID)).toEqual({ ok: true, status: "stopped" });
-        expect(manager.health()).toMatchObject({ cleanupPending: true });
+        expect(await manager.stop(FIXTURE_RUN_ID)).toEqual({
+          ok: true,
+          status: "stopped",
+        });
+        expect(manager.health()).toMatchObject({
+          status: "stopping",
+          cleanupPending: true,
+        });
         expect(await manager.reconcile(FIXTURE_RUN_ID)).toEqual({
           ok: false,
           failureCode: "runtime-reap-unproven",

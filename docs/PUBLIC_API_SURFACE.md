@@ -119,7 +119,9 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
-- Pending (#3897): The UI store upgrades to schema 116 on first start. The authenticated route
+- Pending (#3897): The UI store upgrades to schema 117 on first start. Migration 116 records the
+  Windows run choice and sandbox-declined marker. Migration 117 adds opaque Chat composer
+  write ownership, retained draft text and message-scoped draft recovery. The authenticated route
   `/api/coding-workbench/windows-run-choice` returns `offered: false` while the per-project
   Windows run choice is off.
 - 1.8.1: CLI entrypoints and root exports are unchanged. `@oscharko-dev/keiko-contracts` adds

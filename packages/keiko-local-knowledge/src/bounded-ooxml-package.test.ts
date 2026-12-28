@@ -55,6 +55,14 @@ describe("readBoundedOoxmlPackage (#4176)", () => {
     });
   });
 
+  it("returns a highly compressed part within the bound (FU-1223-01.3)", async () => {
+    const content = `<a>${"x".repeat(500_000)}</a>`;
+    const bytes = zipTextEntries([{ name: "big.xml", content }]);
+    expect(content.length / bytes.byteLength).toBeGreaterThan(100);
+    const result = await readBoundedOoxmlPackage(bytes, OPTIONS);
+    expect(result.ok ? result.parts.get("big.xml")?.toString("utf8") : result.reason).toBe(content);
+  });
+
   it("refuses a part that inflates past the bound", async () => {
     const bytes = zipTextEntries([{ name: "big.xml", content: "x".repeat(4096) }]);
     expect(await readBoundedOoxmlPackage(bytes, { ...OPTIONS, maxInflatedBytes: 1024 })).toEqual({

@@ -142,7 +142,7 @@ import {
 } from "./widgets/panels/settingsPanelEvents";
 import { leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
-import { useWorkspaceConnectorWindows } from "./connector-windows-context";
+import { POD_LIST_VIEW, useWorkspaceConnectorWindows } from "./connector-windows-context";
 import "./widgets";
 import { WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
 import type { AppWindow, Connection } from "./windows/types";
@@ -3324,7 +3324,8 @@ function AppShellInner(): ReactNode {
 
   // uiux-fix F008 C220 — some tool surfaces used to be full pages. Once the workspace is hydrated,
   // open their singleton window via the existing tool seam (idempotent: only when not already open)
-  // and normalize the URL back to "/".
+  // and normalize the URL back to "/". A /local-knowledge link asks for the pod list, so it leaves a
+  // pod page the saved layout still holds.
   const deepLinkHandled = useRef(false);
   useEffect(() => {
     if (deepLinkHandled.current || ws.wins === null) return;
@@ -3332,9 +3333,13 @@ function AppShellInner(): ReactNode {
     const path = stripTrailingSlashRun(window.location.pathname);
     const deepLinkTool = deepLinkToolFor(path);
     if (deepLinkTool === null) return;
-    if (!ws.wins.some((w) => w.type === deepLinkTool)) onTool(deepLinkTool);
+    const open = ws.wins.find((w) => w.type === deepLinkTool);
+    if (open === undefined) onTool(deepLinkTool);
+    else if (deepLinkTool === "localKnowledge") {
+      ws.api.update(open.id, { cfg: { ...open.cfg, ...POD_LIST_VIEW } });
+    }
     window.history.replaceState(null, "", "/");
-  }, [ws.wins, onTool]);
+  }, [ws.api, ws.wins, onTool]);
 
   // Epic #518 / ADR-0028 — shell chords route through useKeyboardShortcuts so conflict detection
   // and editable-target guards apply to the command palette.

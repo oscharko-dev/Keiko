@@ -1,6 +1,7 @@
 import type { ParserDiagnostic, ParserResult } from "@oscharko-dev/keiko-contracts";
 import { LOCAL_KNOWLEDGE_XLSX_FILE_EXTENSIONS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 
+import { withFailureCause } from "../failure-cause.js";
 import {
   decodeXmlEntities,
   diagnostic,
@@ -8,16 +9,18 @@ import {
   encryptedOoxmlRefusal,
   objectLimitDiagnostic,
   oversizeDiagnostic,
+  oversizedOoxmlDiagnostic,
   readAttribute,
   shouldStop,
 } from "./_internal.js";
 import {
   classifyOoxmlZipError,
   ooxmlEntryInflatedLimit,
-  readOoxmlZipEntries,
+  readOoxmlZipEntryBytes,
   type OoxmlZipReadPlan,
 } from "./ooxml-zip.js";
-import { emitProjectedLines, projectTable, type ProjectedLine } from "./tabular.js";
+import { runAtOnce, runOverTurns, type SteppedWork } from "./stepped-work.js";
+import { emitProjectedLinesInSteps, projectTableInSteps, type ProjectedLine } from "./tabular.js";
 import {
   applyMergedCells,
   type MergeCell,
@@ -189,13 +192,22 @@ function withoutSpreadsheetPrefix(xml: string): string {
   return out;
 }
 
+function* decodeEntries(parts: ReadonlyMap<string, Buffer>): SteppedWork<readonly XlsxEntry[]> {
+  const entries: XlsxEntry[] = [];
+  for (const [name, part] of parts) {
+    entries.push({ name, xml: withoutSpreadsheetPrefix(part.toString("utf8")) });
+    yield part.byteLength;
+  }
+  return entries;
+}
+
 async function readRelevantEntries(
   bytes: Uint8Array,
   options: ParserOptions,
   startedAt: number,
 ): Promise<readonly XlsxEntry[]> {
-  const parts = await readOoxmlZipEntries(bytes, options, startedAt, xlsxZipPlan(options));
-  return [...parts].map(([name, xml]) => ({ name, xml: withoutSpreadsheetPrefix(xml) }));
+  const plan = xlsxZipPlan(options);
+  return runOverTurns(decodeEntries(await readOoxmlZipEntryBytes(bytes, options, startedAt, plan)));
 }
 
 // GRD-027: delegate to the shared decoder so cell text resolves numeric character references
@@ -448,19 +460,28 @@ function leadingTag(elementXml: string): string {
   return end === -1 ? elementXml : elementXml.slice(0, end + 1);
 }
 
+interface SharedStrings {
+  readonly strings: readonly string[];
+  readonly diagnostics: readonly ParserDiagnostic[];
+}
+
 // Exported (module-local only — not re-exported from the package barrel) so the S8786
-// regression below can call it directly with a crafted adversarial shared-strings XML instead
-// of routing it through zip inflation, which would otherwise trip the compression-ratio guard
-// before the vulnerable code path is even reached.
+// regression below can call it directly with a crafted adversarial shared-strings XML,
+// without building a workbook package around it.
 export function parseSharedStrings(
   xml: string,
   input: ParserSelectionInput,
   options: ParserOptions,
-  startedAt = options.now(),
-): {
-  readonly strings: readonly string[];
-  readonly diagnostics: readonly ParserDiagnostic[];
-} {
+): SharedStrings {
+  return runAtOnce(readSharedStrings(xml, input, options, options.now()));
+}
+
+function* readSharedStrings(
+  xml: string,
+  input: ParserSelectionInput,
+  options: ParserOptions,
+  startedAt: number,
+): SteppedWork<SharedStrings> {
   const strings: string[] = [];
   const diagnostics: ParserDiagnostic[] = [];
   for (const itemXml of iterateXmlElements(xml, "si")) {
@@ -478,6 +499,7 @@ export function parseSharedStrings(
     }
     const parts = richTextParts(itemXml);
     strings.push(parts.length > 0 ? parts.join("") : xmlTextContent(itemXml));
+    yield itemXml.length;
   }
   return { strings, diagnostics };
 }
@@ -659,9 +681,10 @@ function readCell(cellXml: string, context: CellContext): CellRead {
 
 // ─── Merged cells ──────────────────────────────────────────────────────────────
 
-function parseMergeRanges(xml: string): readonly MergeRange[] {
+function* parseMergeRanges(xml: string): SteppedWork<readonly MergeRange[]> {
   const ranges: MergeRange[] = [];
   for (const tag of iterateXmlStartTags(xml, "mergecell")) {
+    yield tag.length;
     const match = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/iu.exec(attribute(tag, "ref") ?? "");
     if (match === null) continue;
     const [, firstCol = "", firstRow = "", lastCol = "", lastRow = ""] = match;
@@ -700,10 +723,10 @@ function hiddenColumnRanges(xml: string): readonly (readonly [number, number])[]
   return ranges;
 }
 
-function countHiddenColumns(
+function* countHiddenColumns(
   rows: readonly MutableRow[],
   ranges: readonly (readonly [number, number])[],
-): number {
+): SteppedWork<number> {
   if (ranges.length === 0) return 0;
   const seen = new Set<number>();
   for (const row of rows) {
@@ -712,6 +735,7 @@ function countHiddenColumns(
         seen.add(cell.columnIndex);
       }
     }
+    yield row.cells.length * ranges.length;
   }
   return seen.size;
 }
@@ -723,7 +747,7 @@ interface RowRead {
   readonly uncachedFormulaCount: number;
 }
 
-function readRowCells(rowXml: string, context: CellContext): RowRead {
+function* readRowCells(rowXml: string, context: CellContext): SteppedWork<RowRead> {
   const cells: MutableCell[] = [];
   let uncachedFormulaCount = 0;
   let fallbackCol = 0;
@@ -736,13 +760,52 @@ function readRowCells(rowXml: string, context: CellContext): RowRead {
     if (read.uncachedFormula) uncachedFormulaCount += 1;
     const value = read.value.trim();
     if (value.length > 0) cells.push({ column, columnIndex, value });
+    yield cellXml.length;
   }
   return { cells, uncachedFormulaCount };
 }
 
 const ROWS_PER_INTERRUPTION_CHECK = 1024;
 
-function readSheet(sheetName: string, xml: string, context: CellContext): SheetReadResult {
+const MARKUP_END = new Map([
+  ["<!--", "-->"],
+  ["<![CDATA[", "]]>"],
+  ["<?", "?>"],
+]);
+
+// Find a sheetData boundary outside comments, processing instructions and CDATA text.
+function sheetDataBoundary(xml: string, from: number, closing: boolean): number {
+  const markup = /<!--|<!\[CDATA\[|<\?|<\/?sheetData(?=[\s/>])/giu;
+  markup.lastIndex = from;
+  for (let match = markup.exec(xml); match !== null; match = markup.exec(xml)) {
+    const token = match[0];
+    const endMarker = MARKUP_END.get(token);
+    if (endMarker === undefined) {
+      if (token.startsWith("</") === closing) return match.index;
+      continue;
+    }
+    const end = xml.indexOf(endMarker, markup.lastIndex);
+    if (end === -1) return -1;
+    markup.lastIndex = end + endMarker.length;
+  }
+  return -1;
+}
+
+// Column definitions and merged ranges are outside sheetData, so skip the cells for layout queries.
+function worksheetLayout(xml: string): string {
+  const start = sheetDataBoundary(xml, 0, false);
+  if (start === -1) return xml;
+  const data = readOpenTag(xml, "sheetdata", start);
+  if (data === undefined || data.selfClosing) return xml;
+  const close = sheetDataBoundary(xml, data.tagEnd + 1, true);
+  const end = close === -1 ? -1 : findTagEnd(xml, close);
+  return end === -1 ? xml : xml.slice(0, start) + xml.slice(end + 1);
+}
+
+function* readRows(
+  xml: string,
+  context: CellContext,
+): SteppedWork<{ readonly rows: MutableRow[]; readonly uncachedFormulaCount: number }> {
   const rows: MutableRow[] = [];
   let fallbackRow = 1;
   let uncachedFormulaCount = 0;
@@ -751,7 +814,7 @@ function readSheet(sheetName: string, xml: string, context: CellContext): SheetR
     const rowTag = leadingTag(rowXml);
     const number = rowNumber(rowTag, fallbackRow);
     fallbackRow = number + 1;
-    const read = readRowCells(rowXml, context);
+    const read = yield* readRowCells(rowXml, context);
     uncachedFormulaCount += read.uncachedFormulaCount;
     if (read.cells.length > 0) {
       rows.push({
@@ -761,11 +824,23 @@ function readSheet(sheetName: string, xml: string, context: CellContext): SheetR
         folded: false,
       });
     }
+    // A row without cells is a step as well: a sheet may hold a million formatted, empty rows.
+    yield rowTag.length;
   }
   rows.sort((a, b) => a.rowNumber - b.rowNumber);
+  return { rows, uncachedFormulaCount };
+}
+
+function* readSheet(
+  sheetName: string,
+  xml: string,
+  context: CellContext,
+): SteppedWork<SheetReadResult> {
+  const { rows, uncachedFormulaCount } = yield* readRows(xml, context);
+  const layoutXml = worksheetLayout(xml);
   const hiddenRowCount = rows.filter((row) => row.hidden).length;
-  const hiddenColumnCount = countHiddenColumns(rows, hiddenColumnRanges(xml));
-  applyMergedCells(rows, parseMergeRanges(xml), mutableCell);
+  const hiddenColumnCount = yield* countHiddenColumns(rows, hiddenColumnRanges(layoutXml));
+  yield* applyMergedCells(rows, yield* parseMergeRanges(layoutXml), mutableCell);
   return {
     rows: rows
       .filter((row) => !row.folded)
@@ -777,9 +852,8 @@ function readSheet(sheetName: string, xml: string, context: CellContext): SheetR
 }
 
 // Exported (module-local only — not re-exported from the package barrel) so the S8786
-// regression below can call it directly with a crafted adversarial worksheet XML instead of
-// routing it through zip inflation, which would otherwise trip the compression-ratio guard
-// before the vulnerable code path is even reached.
+// regression below can call it directly with a crafted adversarial worksheet XML, without
+// building a workbook package around it.
 export function readSheetRows(
   sheetName: string,
   xml: string,
@@ -787,7 +861,7 @@ export function readSheetRows(
   styles: XlsxStyles,
   date1904 = false,
 ): readonly SheetRow[] {
-  return readSheet(sheetName, xml, { sharedStrings, styles, date1904 }).rows;
+  return runAtOnce(readSheet(sheetName, xml, { sharedStrings, styles, date1904 })).rows;
 }
 
 // ─── Workbook ───────────────────────────────────────────────────────────────────
@@ -829,12 +903,17 @@ function totalsDiagnostics(
   return found;
 }
 
-function readWorkbookSheets(
+interface WorkbookSheets {
+  readonly lines: readonly ProjectedLine[];
+  readonly totals: WorkbookTotals;
+}
+
+function* readWorkbookSheets(
   workbook: WorkbookInfo,
   byName: ReadonlyMap<string, string>,
   context: CellContext,
   maxLines: number,
-): { readonly lines: readonly ProjectedLine[]; readonly totals: WorkbookTotals } | undefined {
+): SteppedWork<WorkbookSheets | undefined> {
   const totals: WorkbookTotals = {
     hiddenSheets: 0,
     hiddenRows: 0,
@@ -845,14 +924,14 @@ function readWorkbookSheets(
   for (const sheet of workbook.sheets) {
     const xml = byName.get(sheet.entryName);
     if (xml === undefined) continue;
-    const read = readSheet(sheet.name, xml, context);
+    const read = yield* readSheet(sheet.name, xml, context);
     if (sheet.hidden && read.rows.length > 0) totals.hiddenSheets += 1;
     totals.hiddenRows += read.hiddenRowCount;
     totals.hiddenColumns += read.hiddenColumnCount;
     totals.uncachedFormulas += read.uncachedFormulaCount;
     // One push per line: spreading a sheet's lines into one call overflows the argument limit at a
     // few hundred thousand rows and failed the whole workbook as malformed.
-    for (const line of projectTable(
+    for (const line of yield* projectTableInSteps(
       sheet.name,
       read.rows,
       (columnIndex) => `Column ${columnLetters(columnIndex)}`,
@@ -864,18 +943,18 @@ function readWorkbookSheets(
   return { lines, totals };
 }
 
-function parseWorkbook(
+function* parseWorkbook(
   entries: readonly XlsxEntry[],
   input: ParserSelectionInput,
   options: ParserOptions,
   startedAt: number,
-): InternalParserResult {
+): SteppedWork<InternalParserResult> {
   const byName = new Map(entries.map((entry) => [entry.name, entry.xml] as const));
   const shared = byName.get("xl/sharedStrings.xml");
   const sharedResult =
     shared === undefined
       ? { strings: [], diagnostics: [] }
-      : parseSharedStrings(shared, input, options, startedAt);
+      : yield* readSharedStrings(shared, input, options, startedAt);
   if (sharedResult.diagnostics.some((entry) => entry.severity === "error")) {
     return emptyResult(xlsxParser.capability, input.documentId, options, sharedResult.diagnostics);
   }
@@ -890,13 +969,13 @@ function parseWorkbook(
     date1904: workbook.date1904,
     interrupted: () => shouldStop(startedAt, options, 0).stop,
   };
-  const read = readWorkbookSheets(workbook, byName, context, options.maxObjectsPerDocument);
+  const read = yield* readWorkbookSheets(workbook, byName, context, options.maxObjectsPerDocument);
   if (read === undefined) {
     return emptyResult(xlsxParser.capability, input.documentId, options, [
       objectLimitDiagnostic(input.documentId, options.maxObjectsPerDocument),
     ]);
   }
-  const emitted = emitProjectedLines(read.lines, input, options, startedAt);
+  const emitted = yield* emitProjectedLinesInSteps(read.lines, input, options, startedAt);
   return {
     ...emptyResult(
       xlsxParser.capability,
@@ -922,11 +1001,14 @@ function workbookFailureDiagnostic(error: unknown, input: ParserSelectionInput):
   if (failure === "budget") {
     return diagnostic("PARSER_TIMEOUT", "xlsx zip scan exceeded budget", input.documentId, "info");
   }
-  return diagnostic(
-    "MALFORMED_INPUT",
-    "xlsx parser rejected malformed or unsupported workbook",
-    input.documentId,
-    "error",
+  return (
+    oversizedOoxmlDiagnostic(error, input.documentId, "xlsx") ??
+    diagnostic(
+      "MALFORMED_INPUT",
+      "xlsx parser rejected malformed or unsupported workbook",
+      input.documentId,
+      "error",
+    )
   );
 }
 
@@ -957,10 +1039,10 @@ export const xlsxParser: AsyncParserAdapter = Object.freeze({
     const startedAt = options.now();
     try {
       const entries = await readRelevantEntries(input.bytes, options, startedAt);
-      return parseWorkbook(entries, input, options, startedAt);
+      return await runOverTurns(parseWorkbook(entries, input, options, startedAt));
     } catch (error) {
       return emptyResult(xlsxParser.capability, input.documentId, options, [
-        workbookFailureDiagnostic(error, input),
+        withFailureCause(workbookFailureDiagnostic(error, input), error),
       ]);
     }
   },

@@ -6,11 +6,13 @@
 
 import {
   getCapsule,
-  readCitationExcerpt,
+  readCappedCitationExcerpt,
+  type CappedExcerpt,
   searchVectorsForScope,
   type KnowledgeStore,
   type SearchOutcome,
   type VectorIndexOptions,
+  capExcerpt,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
   findConfiguredCapability,
@@ -25,13 +27,21 @@ import type {
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { effectiveContextWindow } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { excerptRedactor } from "./content-redactor.js";
 import type { GroundingLimits } from "./deps.js";
 import {
   knowledgeDocumentRevision,
   knowledgeDocumentScope,
+  readKnowledgeDocumentPassage,
   readKnowledgeDocumentText,
+  type KnowledgeDocumentReadProof,
   type KnowledgeDocumentSnapshot,
 } from "./knowledge-document-source.js";
+import {
+  knowledgeRetrievalMode,
+  withRetrievalLimit,
+  type KnowledgeRetrievalMode,
+} from "./knowledge-retrieval-mode.js";
 import {
   bindTurnEmbeddingEpoch,
   citationNumberFor,
@@ -44,19 +54,22 @@ import {
   type KnowledgeEmbeddingEpoch,
 } from "./knowledge-embedding-epoch.js";
 import {
-  KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX,
+  KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX,
   knowledgeAdmissionRefusal,
   knowledgeToolFailure,
   type KnowledgeToolEnvironment,
   type KnowledgeToolRead,
 } from "./knowledge-tool-execution.js";
+import { longestPassageChars } from "./knowledge-passage-budget.js";
 
 // A search returns as many of the best passages as a grounded answer is written from, as far as the
 // reading model's window and the tool result hold them: never fewer than the floor, which a small
 // window takes too, and never more than one result page.
 export const KNOWLEDGE_RETRIEVE_PASSAGES = 8;
 export const KNOWLEDGE_RETRIEVE_PASSAGES_MAX = 20;
-export const KNOWLEDGE_RETRIEVE_EXCERPT_CHARS = 1200;
+// The model window and result size can shorten passages to this floor. A configured smaller
+// excerpt limit also applies.
+export const KNOWLEDGE_RETRIEVE_PASSAGE_CHARS_MIN = 1200;
 /** Room for the result's own fields beside its passages. */
 const RESULT_ENVELOPE_BYTES = 1024;
 /** Two searches in a row that add nothing new end the follow-ups of the turn. */
@@ -66,16 +79,29 @@ const QUERY_CHARS_MAX = 200;
 
 const SEARCH_FURTHER =
   "If they do not answer the question, search again with a different wording, a narrower term or one part of the question; the same words return the next best passages. Use view read with a passage's documentScope and revisionDigest for more of its document.";
+const LISTING_CHANGED =
+  "The attached documents changed while this search ran, so it is not complete and passages may be missing.";
+const LISTING_CHANGED_AGAIN = `${LISTING_CHANGED} Do not conclude from it that the documents do not contain the answer. Search again with the same words for the documents as they are now, or say that the search was not complete.`;
 const NEXT_STEP = {
   foundCitable: `Answer from these passages and cite each with its cite marker. ${SEARCH_FURTHER}`,
   found: `Answer from these passages and name their documents. ${SEARCH_FURTHER}`,
+  shortened:
+    " Passages marked shortened were shortened to fit. Read the corresponding documents before saying they lack the answer.",
   stale:
     "No passage you had not seen. Answer from what you have, or search once more with clearly different words: one more search without new passages ends the searches of this turn.",
   staleInRun:
     "No passage you had not seen. Answer from what you have, or search with clearly different words.",
   none: "No passage matched. Search again with other words, or say that the attached documents do not contain it.",
+  noneByKeyword:
+    "No passage matched. Search again with synonyms, other word forms or the documents' own terms. If nothing matches, say that the keyword search found nothing, not that the attached documents do not contain it.",
   spent:
     "The searches of this turn are used up. Answer from the passages you have and say what is still missing.",
+} as const;
+const LISTING_CHANGED_STEP = {
+  foundCitable: `Cite each passage you use with its cite marker. ${LISTING_CHANGED_AGAIN}`,
+  found: `Name the documents of the passages you use. ${LISTING_CHANGED_AGAIN}`,
+  none: LISTING_CHANGED_AGAIN,
+  spent: `${LISTING_CHANGED} ${NEXT_STEP.spent} Say that the last search was not complete.`,
 } as const;
 
 interface ScopeGroup {
@@ -139,13 +165,18 @@ function location(citation: CitationReference): string | undefined {
 type SnapshotDocument = KnowledgeDocumentSnapshot["documents"][number];
 
 /** The complete safe projection of each document read once per search, with its source text. */
-type Projections = Map<string, { readonly source: string; readonly projected: string } | undefined>;
+type Projections = Map<string, PassageProjection | undefined>;
+interface PassageProjection {
+  readonly source: string;
+  readonly projected: string;
+  readonly proof: KnowledgeDocumentReadProof;
+}
 
 function projectionOf(
   environment: KnowledgeToolEnvironment,
   document: SnapshotDocument,
   projections: Projections,
-): { readonly source: string; readonly projected: string } | undefined {
+): PassageProjection | undefined {
   const key = String(document.documentId);
   if (!projections.has(key)) {
     const read = readKnowledgeDocumentText(
@@ -157,7 +188,7 @@ function projectionOf(
       key,
       read === undefined
         ? undefined
-        : { source: read.text, projected: environment.redact(read.text) },
+        : { source: read.text, projected: environment.redact(read.text), proof: read.proof },
     );
   }
   return projections.get(key);
@@ -169,48 +200,58 @@ function projectionOf(
  * would leave unmasked.
  */
 export function validatedExcerpt(
-  raw: string,
+  raw: CappedExcerpt,
   whole: { readonly source: string; readonly projected: string },
   redact: (value: string) => string,
-): string | undefined {
-  const clipped = raw.endsWith("…");
-  const body = clipped ? raw.slice(0, -1) : raw;
+): CappedExcerpt | undefined {
+  const body = raw.shortened ? raw.text.slice(0, -1) : raw.text;
   if (body.length === 0 || !whole.source.includes(body)) return undefined;
   if (whole.projected === whole.source) return raw;
   const fragment = redact(body);
   if (!whole.projected.includes(fragment)) return undefined;
-  return clipped ? `${fragment}…` : fragment;
+  return { text: raw.shortened ? `${fragment}…` : fragment, shortened: raw.shortened };
 }
 
-// The excerpt is clipped before it is redacted, so a credential cut by the clip could escape the
-// redactor. It is returned only when the complete redacted document contains it, as the read view
-// does; otherwise the passage comes without text and the model reads the document instead.
+// A small document keeps its complete redacted projection check. If a whole read is unavailable,
+// the guarded citation reader validates the admitted document and redacts the bounded span with
+// its neighboring text before clipping it.
 function safeExcerpt(
   environment: KnowledgeToolEnvironment,
   reference: Reference,
   document: SnapshotDocument | undefined,
   projections: Projections,
-): string | undefined {
+  passageChars: number,
+): (CappedExcerpt & { readonly proof: KnowledgeDocumentReadProof }) | undefined {
   if (document === undefined) return undefined;
-  const whole = projectionOf(environment, document, projections);
-  if (whole === undefined) return undefined;
-  const { store, redact } = environment;
+  const { store, redact, deps, snapshot } = environment;
   const { citation } = reference;
-  const raw = readCitationExcerpt(
-    store,
-    reference.capsuleId,
-    citation,
-    KNOWLEDGE_RETRIEVE_EXCERPT_CHARS,
-  );
-  return validatedExcerpt(raw, whole, redact);
+  const whole = projectionOf(environment, document, projections);
+  if (whole === undefined)
+    return readKnowledgeDocumentPassage(
+      store,
+      snapshot.scopes,
+      document,
+      { citation, maxChars: passageChars },
+      excerptRedactor(deps, redact),
+    );
+  const raw = readCappedCitationExcerpt(store, reference.capsuleId, citation, passageChars);
+  const excerpt = validatedExcerpt(raw, whole, redact);
+  return excerpt === undefined ? undefined : { ...excerpt, proof: whole.proof };
 }
 
-function passageData(
+interface PassageRead {
+  readonly fields: CatalogJsonObject;
+  readonly proof: KnowledgeDocumentReadProof | undefined;
+}
+
+// Everything of a passage but its cite marker, which only a passage that is sent may reserve.
+function passageFields(
   environment: KnowledgeToolEnvironment,
   reference: Reference,
   turn: KnowledgeRetrievalTurn,
   projections: Projections,
-): CatalogJsonObject {
+  passageChars: number,
+): PassageRead {
   const { redact, snapshot } = environment;
   const { citation } = reference;
   const id = passageId(reference);
@@ -218,13 +259,9 @@ function passageData(
     (candidate) => String(candidate.documentId) === String(citation.documentId),
   );
   const where = location(citation);
-  const text = safeExcerpt(environment, reference, document, projections);
-  // A withheld passage is never citable: nothing of it reached the model to cite.
-  const cite =
-    text === undefined ? undefined : citationNumberFor(turn, { passageId: id, reference });
-  return {
+  const text = safeExcerpt(environment, reference, document, projections, passageChars);
+  const fields: CatalogJsonObject = {
     passageId: id,
-    ...(cite === undefined ? {} : { cite: `[${String(cite)}]` }),
     documentName: redact(citation.safeDisplayName).slice(0, 180),
     ...(document === undefined
       ? {}
@@ -233,9 +270,28 @@ function passageData(
           revisionDigest: knowledgeDocumentRevision(document),
         }),
     ...(where === undefined ? {} : { location: redact(where).slice(0, 180) }),
-    ...(text === undefined ? { sourceUnavailable: true } : { text }),
+    ...(text === undefined
+      ? { sourceUnavailable: true }
+      : {
+          text: text.text,
+          ...(text.shortened ? { shortened: true } : {}),
+        }),
     isNew: !turn.seen.has(id),
   };
+  return { fields, proof: text?.proof };
+}
+
+function passageData(
+  fields: CatalogJsonObject,
+  reference: Reference,
+  turn: KnowledgeRetrievalTurn,
+): CatalogJsonObject {
+  // A withheld passage is never citable: nothing of it reached the model to cite.
+  const cite =
+    typeof fields.text === "string"
+      ? citationNumberFor(turn, { passageId: passageId(reference), reference })
+      : undefined;
+  return cite === undefined ? fields : { ...fields, cite: `[${String(cite)}]` };
 }
 
 // Loaded on first use: the grounded-answer module reaches the Knowledge tools at load time, and a
@@ -332,23 +388,46 @@ function stoppedWithoutNewPassages(turn: KnowledgeRetrievalTurn): boolean {
   return !turn.longTask && turn.emptyStreak >= EMPTY_SEARCH_STREAK_MAX;
 }
 
-// What is left once this result is delivered: in a run a new passage gives the whole budget back.
-function remainingSearches(turn: KnowledgeRetrievalTurn, fresh: number): number {
-  const spent = turn.longTask && fresh > 0 ? 0 : spentSearches(turn);
+// What is left once this result is delivered: in a run a new passage gives the whole budget back,
+// and a search over a changed list gives its own place back, because it does not count as empty.
+function remainingSearches(
+  turn: KnowledgeRetrievalTurn,
+  fresh: number,
+  listingChanged: boolean,
+): number {
+  // This search's own place comes back with the budget; the places of searches still out do not.
+  if (turn.longTask && fresh > 0)
+    return KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - Math.max(0, turn.inFlight - 1);
+  const spent = spentSearches(turn) - (turn.longTask && listingChanged ? 1 : 0);
   return Math.max(0, KNOWLEDGE_RETRIEVE_TURN_SEARCHES_MAX - spent);
 }
 
-function nextStep(
-  turn: KnowledgeRetrievalTurn,
-  returned: number,
-  fresh: number,
-  remaining: number,
-): string {
+interface SettledSearch {
+  readonly returned: number;
+  readonly fresh: number;
+  readonly remaining: number;
+  readonly mode: KnowledgeRetrievalMode;
+}
+
+function nextStep(turn: KnowledgeRetrievalTurn, search: SettledSearch): string {
+  const { returned, fresh, remaining, mode } = search;
   if (remaining === 0) return NEXT_STEP.spent;
-  if (returned === 0) return NEXT_STEP.none;
+  if (returned === 0) return mode === "hybrid" ? NEXT_STEP.none : NEXT_STEP.noneByKeyword;
   if (fresh === 0) return staleStep(turn);
   // Only a turn a grounded answer owns gives passages a cite marker to name.
   return turn.citationBase === undefined ? NEXT_STEP.found : NEXT_STEP.foundCitable;
+}
+
+function listingChangedStep(
+  turn: KnowledgeRetrievalTurn,
+  returned: number,
+  remaining: number,
+): string {
+  if (remaining === 0) return LISTING_CHANGED_STEP.spent;
+  if (returned === 0) return LISTING_CHANGED_STEP.none;
+  return turn.citationBase === undefined
+    ? LISTING_CHANGED_STEP.found
+    : LISTING_CHANGED_STEP.foundCitable;
 }
 
 function queryOf(args: CatalogJsonObject): string | undefined {
@@ -422,6 +501,8 @@ async function rankedReferences(
 ): Promise<readonly Reference[]> {
   if (!RERANK_MODEL_SEARCH || candidates.length === 0) return candidates;
   const { deps, store, context, snapshot } = environment;
+  const sent = new Set(candidates.map((candidate) => String(candidate.citation.documentId)));
+  const documents = snapshot.documents.filter((document) => sent.has(String(document.documentId)));
   const { referenceRerankerForScope } = await groundedAnswerModule();
   const capsules = snapshot.scopes
     .flatMap((scope) => scope.capsuleIds)
@@ -438,7 +519,7 @@ async function rankedReferences(
       correlationId: context.correlationId,
       // Before every send: a detached Pod or a removed source sends nothing to the reranker.
       assertCurrent: (): void => {
-        const refusal = knowledgeAdmissionRefusal(environment);
+        const refusal = knowledgeAdmissionRefusal(environment, documents);
         if (refusal !== undefined) throw new KnowledgeAdmissionLost(refusal);
         assertKnowledgeEmbeddingEpoch(deps, store, search.epoch);
       },
@@ -475,7 +556,7 @@ function modelWindowTokens(
   return capability === undefined ? undefined : effectiveContextWindow(capability);
 }
 
-// A passage of the excerpt length per as many tokens keeps the result near a quarter of the window.
+// A passage of the shortest length per as many tokens keeps the result near a quarter of the window.
 function passageCount(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
@@ -485,31 +566,94 @@ function passageCount(
   const most = Math.min(limits.maxPromptReferences, KNOWLEDGE_RETRIEVE_PASSAGES_MAX);
   const window = modelWindowTokens(environment, turn, config);
   if (window === undefined) return most;
-  const fits = Math.floor(window / KNOWLEDGE_RETRIEVE_EXCERPT_CHARS);
+  const fits = Math.floor(window / KNOWLEDGE_RETRIEVE_PASSAGE_CHARS_MIN);
   return Math.min(most, Math.max(KNOWLEDGE_RETRIEVE_PASSAGES, fits));
+}
+
+interface PageSize {
+  readonly count: number;
+  readonly passageChars: number;
+  readonly window: number | undefined;
 }
 
 interface Page {
   readonly references: readonly Reference[];
   readonly items: readonly CatalogJsonObject[];
+  readonly passageReadProofs: readonly KnowledgeDocumentReadProof[];
+  readonly shortenedCount: number;
 }
 
-// Whole passages only, in ranking order, as far as the tool result holds them.
+/** Room for the comma and a citation marker, assigned only after a row fits. */
+const CITE_BYTES = 20;
+
+function clipPassage(fields: CatalogJsonObject, chars: number): CatalogJsonObject {
+  if (typeof fields.text !== "string") return fields;
+  const cut = capExcerpt(fields.text, chars);
+  return cut.shortened ? { ...fields, text: cut.text, shortened: true } : fields;
+}
+
+function serializedBytes(fields: CatalogJsonObject): number {
+  return Buffer.byteLength(JSON.stringify(fields), "utf8");
+}
+
+// A quarter of the model window in approximate characters, with the original passage floor.
+// Share it across the text the page actually holds. Short passages leave room for longer ones.
+function pagePassageChars(
+  fields: readonly CatalogJsonObject[],
+  { passageChars, window }: PageSize,
+): number {
+  const floorTextChars = fields.reduce((total, item) => {
+    const { text } = clipPassage(item, KNOWLEDGE_RETRIEVE_PASSAGE_CHARS_MIN);
+    return typeof text === "string" ? total + text.length : total;
+  }, 0);
+  const textBudget = Math.max(window ?? Infinity, floorTextChars);
+  const fits = (chars: number): boolean => {
+    let bytes = RESULT_ENVELOPE_BYTES;
+    let textChars = 0;
+    for (const fieldsOfPassage of fields) {
+      const clipped = clipPassage(fieldsOfPassage, chars);
+      bytes += serializedBytes(clipped) + CITE_BYTES;
+      if (typeof clipped.text === "string") textChars += clipped.text.length;
+    }
+    return bytes <= KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX && textChars <= textBudget;
+  };
+  return longestPassageChars(fits, KNOWLEDGE_RETRIEVE_PASSAGE_CHARS_MIN, passageChars);
+}
+
+// Passages in ranking order, reading and checking the stored copy only once per passage.
 function fittedPassages(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   references: readonly Reference[],
+  size: PageSize,
 ): Page {
   const projections: Projections = new Map();
+  const passages = references.map((reference) =>
+    passageFields(environment, reference, turn, projections, size.passageChars),
+  );
+  const chars = pagePassageChars(
+    passages.map(({ fields }) => fields),
+    size,
+  );
   const items: CatalogJsonObject[] = [];
+  const proofs = new Set<KnowledgeDocumentReadProof>();
   let bytes = RESULT_ENVELOPE_BYTES;
-  for (const reference of references) {
-    const item = passageData(environment, reference, turn, projections);
-    bytes += Buffer.byteLength(JSON.stringify(item), "utf8") + 1;
-    if (bytes > KNOWLEDGE_TOOL_PAYLOAD_BYTES_MAX && items.length > 0) break;
-    items.push(item);
+  for (const [index, reference] of references.entries()) {
+    const source = passages[index];
+    if (source === undefined) break;
+    const item = clipPassage(source.fields, chars);
+    if (bytes + serializedBytes(item) + CITE_BYTES > KNOWLEDGE_RETRIEVE_PAYLOAD_BYTES_MAX) break;
+    const numbered = passageData(item, reference, turn);
+    bytes += serializedBytes(numbered) + 1;
+    items.push(numbered);
+    if (typeof numbered.text === "string" && source.proof !== undefined) proofs.add(source.proof);
   }
-  return { references: references.slice(0, items.length), items };
+  return {
+    references: references.slice(0, items.length),
+    items,
+    passageReadProofs: [...proofs],
+    shortenedCount: items.filter((item) => item.shortened === true).length,
+  };
 }
 
 // The best passages; once the model has all of those, the next best it has not seen. "Has all of
@@ -518,29 +662,37 @@ function nextPage(
   environment: KnowledgeToolEnvironment,
   turn: KnowledgeRetrievalTurn,
   ranked: readonly Reference[],
-  count: number,
+  size: PageSize,
 ): Page {
+  const { count } = size;
   const unseen = (reference: Reference): boolean => !turn.seen.has(passageId(reference));
-  const best = fittedPassages(environment, turn, ranked.slice(0, count));
+  const best = fittedPassages(environment, turn, ranked.slice(0, count), size);
   if (best.references.some(unseen)) return best;
   const next = ranked.filter(unseen).slice(0, count);
-  return next.length === 0 ? best : fittedPassages(environment, turn, next);
+  return next.length === 0 ? best : fittedPassages(environment, turn, next, size);
 }
 
-/**
- * Records the passages of a result that reached the model. Only a passage whose text the model
- * received becomes citable, and under that text: a withheld copy in a later result never delivers
- * a number that an earlier, unsent result reserved.
- */
+// The first text stands, unless it was cut and a later result delivered more of it.
+function replaces(delivered: CappedExcerpt | undefined, next: CappedExcerpt): boolean {
+  if (delivered === undefined) return true;
+  return (
+    delivered.shortened &&
+    next.text.startsWith(delivered.text.slice(0, -1)) &&
+    (next.text.length > delivered.text.length ||
+      (!next.shortened && next.text.length === delivered.text.length))
+  );
+}
+
+/** Records only text that reached the model and keeps the best delivered copy under its marker. */
 export function recordDeliveredPassages(
   turn: KnowledgeRetrievalTurn,
   items: readonly CatalogJsonObject[],
 ): void {
   for (const item of items) {
     const { passageId: id, text } = item;
-    if (typeof id === "string" && typeof text === "string" && !turn.delivered.has(id)) {
-      turn.delivered.set(id, text);
-    }
+    if (typeof id !== "string" || typeof text !== "string") continue;
+    const excerpt = { text, shortened: item.shortened === true };
+    if (replaces(turn.delivered.get(id), excerpt)) turn.delivered.set(id, excerpt);
   }
 }
 
@@ -556,8 +708,11 @@ async function searchForTurn(
     turn.embeddingEpoch ??
     bindTurnEmbeddingEpoch(turn, captureScopedKnowledgeEmbeddingEpoch(deps, store));
   const created = createEmbeddingAdapter(deps);
-  // Keep the keyword lane available when there is no configured embedding adapter.
-  const adapter = "status" in created ? NO_EMBEDDINGS : created;
+  // Keep the keyword lane available when no embedding model is configured: a gateway that serves
+  // chat models only has an adapter too, but no model behind it that could fail.
+  const { configuredEmbeddingModelIds } = await import("./local-knowledge-handlers.js");
+  const embeddable = configuredEmbeddingModelIds(await currentModelConfig(environment)).length > 0;
+  const adapter = "status" in created || !embeddable ? NO_EMBEDDINGS : created;
   const redacted = environment.redact(query);
   const result = await searchGroups(environment, {
     store,
@@ -590,8 +745,71 @@ async function rankedPage(
     if (error instanceof KnowledgeAdmissionLost) return error;
     throw error;
   }
-  const count = passageCount(environment, turn, limits, await currentModelConfig(environment));
-  return nextPage(environment, turn, ranked, count);
+  const config = await currentModelConfig(environment);
+  const count = passageCount(environment, turn, limits, config);
+  const window = modelWindowTokens(environment, turn, config);
+  return nextPage(environment, turn, ranked, {
+    count,
+    window,
+    passageChars: limits.maxExcerptChars,
+  });
+}
+
+/**
+ * The result of a search and what it counts. The search reads the live index: once the document list
+ * changed during the call, a document of the snapshot may have been missed while a run rebuilt it.
+ * The passages then stand, but the search proves no absence, so it neither says "none-found" nor
+ * counts as a search without a new passage (FU-1223-04.3).
+ */
+function retrieveResult(
+  turn: KnowledgeRetrievalTurn,
+  page: Page,
+  outcomes: readonly SearchOutcome[],
+  listingChanged: boolean,
+): NonNullable<KnowledgeToolRead["whenListingChanged"]> {
+  const { references, items } = page;
+  const bounded = page.passageReadProofs.filter((proof) => proof.passage !== undefined).length;
+  const fresh = items.filter((item) => item.isNew === true).length;
+  const remaining = remainingSearches(turn, fresh, listingChanged);
+  const mode = knowledgeRetrievalMode(outcomes);
+  const step = listingChanged
+    ? listingChangedStep(turn, items.length, remaining)
+    : nextStep(turn, { returned: items.length, fresh, remaining, mode });
+  // The closed signal a later "Ask Human" tool acts on when the documents hold no answer.
+  const none = listingChanged ? {} : { evidence: "none-found" };
+  return {
+    data: {
+      outcome: "succeeded",
+      view: "retrieve",
+      contentTrust: "untrusted-document-text",
+      ...(items.length === 0 ? none : { evidence: "found" }),
+      ...(listingChanged ? { coverage: { searchComplete: false } } : {}),
+      ...(somePodsNeedReindex(outcomes) ? { somePodsNeedReindex: true } : {}),
+      newPassageCount: fresh,
+      remainingSearches: remaining,
+      retrievalMode: mode,
+      nextStep: withRetrievalLimit(
+        page.shortenedCount === 0 ? step : `${step}${NEXT_STEP.shortened}`,
+        mode,
+      ),
+      items,
+    },
+    // The turn counts the search and its passages only once the result reached the model.
+    confirmModelOperation: (): void => {
+      turn.searches += 1;
+      if (fresh > 0) turn.emptyStreak = 0;
+      else if (!listingChanged) turn.emptyStreak += 1;
+      for (const reference of references) turn.seen.add(passageId(reference));
+      recordDeliveredPassages(turn, items);
+    },
+    retrieveObservation: {
+      newPassageCount: fresh,
+      remainingSearchCount: remaining,
+      retrievalMode: mode,
+      shortenedPassageCount: page.shortenedCount,
+      ...(bounded === 0 ? {} : { boundedPassageCount: bounded }),
+    },
+  };
 }
 
 async function settledRetrieve(
@@ -606,32 +824,12 @@ async function settledRetrieve(
   if (searchUnavailable(search)) return knowledgeToolFailure("retrieval-unavailable");
   const page = await rankedPage(environment, turn, search);
   if (page instanceof KnowledgeAdmissionLost) return knowledgeToolFailure(page.reason);
-  const { references, items } = page;
-  const fresh = items.filter((item) => item.isNew === true).length;
-  const remaining = remainingSearches(turn, fresh);
   return {
-    data: {
-      outcome: "succeeded",
-      view: "retrieve",
-      contentTrust: "untrusted-document-text",
-      // The closed signal a later "Ask Human" tool acts on when the documents hold no answer.
-      evidence: items.length === 0 ? "none-found" : "found",
-      ...(somePodsNeedReindex(outcomes) ? { somePodsNeedReindex: true } : {}),
-      newPassageCount: fresh,
-      remainingSearches: remaining,
-      nextStep: nextStep(turn, items.length, fresh, remaining),
-      items,
-    },
+    ...retrieveResult(turn, page, outcomes, false),
+    passageReadProofs: page.passageReadProofs,
+    whenListingChanged: retrieveResult(turn, page, outcomes, true),
     assertEvidenceCurrent: (): void => {
       assertKnowledgeEmbeddingEpoch(environment.deps, environment.store, search.epoch);
     },
-    // The turn counts the search and its passages only once the result reached the model.
-    confirmModelOperation: (): void => {
-      turn.searches += 1;
-      turn.emptyStreak = fresh === 0 ? turn.emptyStreak + 1 : 0;
-      for (const reference of references) turn.seen.add(passageId(reference));
-      recordDeliveredPassages(turn, items);
-    },
-    retrieveObservation: { newPassageCount: fresh, remainingSearchCount: remaining },
   };
 }

@@ -663,6 +663,20 @@ export async function disconnectCapsule(
 }
 
 // ---------------------------------------------------------------------------
+// DELETE /api/local-knowledge/capsules/:id/sources/:sourceId
+// ---------------------------------------------------------------------------
+
+export async function removeCapsuleSource(
+  capsuleId: KnowledgeCapsuleId,
+  sourceId: string,
+): Promise<CapsuleActionResponse> {
+  return fetchJson<CapsuleActionResponse>(
+    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/sources/${encodeURIComponent(sourceId)}`,
+    { method: "DELETE", body: JSON.stringify({ confirm: true }) },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // PATCH /api/local-knowledge/capsules/:id/sources/:sourceId/root
 // ---------------------------------------------------------------------------
 
@@ -696,6 +710,10 @@ export interface SourceIndexStats {
 
 export interface CapsuleDetail {
   readonly capsule: KnowledgeCapsule;
+  /** The connection of a pod that only a sync fills, as in the pod list. */
+  readonly connectorAuthRef?: string;
+  /** The current connection's pending or running Sync job. */
+  readonly activeSyncJobId?: string;
   readonly health: CapsuleHealth;
   readonly sources: readonly SourceIndexStats[];
   readonly parserDiagnostics: readonly ParserDiagnostic[];

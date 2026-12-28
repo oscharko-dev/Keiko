@@ -876,6 +876,17 @@ describe("production journey CI reader (issue-to-PR handoff readiness renewal)",
   });
 });
 
+describe("names the run's Jira issues for the pull request body (#4974)", () => {
+  it("reads them from the run's coding history", async () => {
+    const f = await fixture();
+    const history = f.store.codingHistory;
+    if (history === undefined) throw new Error("Fixture coding history required");
+    const read = vi.spyOn(history, "jiraIssuesNamedAndRead").mockReturnValue(["SHOP-12"]);
+    expect(f.factory.resolveJiraIssueKeys?.(f.context)).toEqual(["SHOP-12"]);
+    expect(read).toHaveBeenCalledWith(f.context.runId);
+  });
+});
+
 describe("resolves and logs related issues for the pull request body (#3452)", () => {
   it("returns unavailable and logs zero count when the checkout cannot be resolved", async () => {
     const f = await fixture();

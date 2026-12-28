@@ -109,6 +109,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
   "codingWorkbench.turnSummary.temporaryDraft":
     "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
+  "codingWorkbench.turnSummary.earlierDraftPending":
+    "Ein früherer Entwurf aus der Zusammenfassung muss noch gespeichert werden.",
+  "codingWorkbench.turnSummary.earlierDraftReview": "Früheren Entwurf prüfen",
+  "codingWorkbench.turnSummary.earlierDraftText": "Früherer Entwurf aus der Zusammenfassung",
   "codingWorkbench.turnSummary.draftBlocked": "Sende oder leere zuerst den Text im Eingabefeld.",
   "codingWorkbench.turnSummary.draftTitle": "Übernimmt die Anfrage in das Eingabefeld",
   "codingWorkbench.turnSummary.help": "Was tun?",
@@ -138,6 +142,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.check": "Prüfung",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} bestanden",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} fehlgeschlagen",
+  "codingWorkbench.turnSummary.checkScriptChanged":
+    "Beim Abschluss der Prüfung wich eine Skriptdefinition vom Beginn des Laufs ab.",
   "codingWorkbench.turnSummary.checkPartial": "{verifier} nur teilweise gelaufen",
   "codingWorkbench.turnSummary.checkNotRun": "{verifier} lief nicht",
   "codingWorkbench.turnSummary.checkNotRun.plural": "{verifier} liefen nicht",
@@ -151,6 +157,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein Schritt wurde übersprungen, abgelehnt oder abgebrochen.",
   "codingWorkbench.turnSummary.checkWhy.isolation-unavailable":
     "Keiko konnte die Prüfung auf diesem Computer nicht starten.",
+  "codingWorkbench.turnSummary.checkWhy.runner-unavailable":
+    "Keiko konnte das Prüfprogramm nicht starten.",
+  "codingWorkbench.turnSummary.checkWhy.runner-refused":
+    "Keiko hat die Prüfung abgelehnt, bevor sie ausgeführt wurde.",
   "codingWorkbench.turnSummary.checkWhy.scripts-refused":
     "Windows hat eine Skriptdatei nicht ausgeführt, die diese Prüfung braucht.",
   "codingWorkbench.turnSummary.checkWhy.dependencies-unavailable":
@@ -271,6 +281,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.previewTools":
     "Öffne den Arbeitsbereich der Aufgabe, um die Werkzeugdetails zu sehen.",
   "codingWorkbench.history.loading": "Aufgabe wird geladen…",
+  "codingWorkbench.history.newWaiting": "Neue Aufgabe wird nach Abschluss der Prüfungen geöffnet…",
   "codingWorkbench.history.listError":
     "Die Aufgabenliste konnte nicht geladen werden. Versuche es mit Aktualisieren erneut.",
   "codingWorkbench.history.renameError":
@@ -663,6 +674,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.task.help":
     "Aufgabentext ist eine flüchtige Absicht. Start wird erst freigeschaltet, wenn alle Bereitschaftsprüfungen bestätigt sind.",
   "codingWorkbench.task.starting": "Wird gestartet…",
+  "codingWorkbench.task.deferred": "Startet, sobald die Prüfungen abgeschlossen sind",
+  "codingWorkbench.task.cancelStart": "Start abbrechen",
+  "codingWorkbench.task.startCancelled": "Start abgebrochen",
   "codingWorkbench.task.start": "Coding-Lauf starten",
   "codingWorkbench.composer.pause": "Lauf pausieren",
   "codingWorkbench.composer.taskBranchMoved":
@@ -755,6 +769,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Agent soll das Projekt analysieren und einen Plan vorschlagen. Die gewählten Rechte gelten weiterhin.",
   "codingWorkbench.composer.agent.custom.description":
     "Ein Primär-Agent, den dieses Repository definiert; er arbeitet im gewählten Modus.",
+  "codingWorkbench.composer.enterIgnored":
+    "Die Frage, die du gerade beantwortet hast, ist nicht mehr offen. Enter hat hier deshalb nichts ausgelöst. Klicke in dieses Feld oder verlasse es und komm zurück, dann wirkt Enter wieder.",
   "codingWorkbench.composer.help":
     "Pausiere den Lauf, um die Rückfrage zu senden. Für diesen Lauf ist keine Warteschlange verfügbar.",
   "codingWorkbench.composer.taskSeedWaiting":
@@ -827,6 +843,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.questions.empty": "Keine ausstehenden Laufzeitfragen.",
   "codingWorkbench.questions.offline": "Der Fragedienst ist offline.",
   "codingWorkbench.questions.error": "Fragen konnten nicht aktualisiert werden.",
+  "codingWorkbench.questions.unchecked":
+    "Keiko konnte nicht prüfen, ob dieser Lauf eine Frage an dich hat.",
   "codingWorkbench.questions.stale": "Fragestatus geändert. Erneut prüfen, um fortzufahren.",
   "codingWorkbench.questions.submitting": "Deine Antwort wird übermittelt…",
   "codingWorkbench.questions.terminal": "Der Coding-Lauf ist beendet.",
@@ -871,6 +889,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.worktreeLostBodyWorktreeOnly":
     "Diese Coding Workbench hat den Worktree nicht mehr, in dem sie gearbeitet hat. Der nächste Lauf braucht einen neuen.",
   "codingWorkbench.repository.startPlaceTitle": "Wo soll der nächste Lauf arbeiten?",
+  "codingWorkbench.repository.startPlaceWorktreeOnly":
+    "Keiko konnte den bisherigen Worktree dieses Fensters nicht zuordnen. Beginne mit einem neuen Worktree.",
   "codingWorkbench.repository.startPlaceBody":
     "In deinem eigenen Ordner arbeitet Keiko hier erst, wenn du es wählst. Lokal ist dein eigener Ordner.",
   "codingWorkbench.repository.startFolderTitle": "Direkt in diesem Ordner arbeiten?",
@@ -1103,6 +1123,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.timeline.tool.execute": "Werkzeug ausgeführt",
   "codingWorkbench.timeline.tool.execute_command": "Befehl ausgeführt",
   "codingWorkbench.timeline.tool.execute_schedule": "Geplante Aufgabe",
+  "codingWorkbench.timeline.tool.mcp": "MCP-Aktion",
   "codingWorkbench.timeline.tool.unknown": "Werkzeug",
   "codingWorkbench.timeline.tool.shell": "Shell-Befehl",
   "codingWorkbench.timeline.tool.webfetch": "Webabruf",
@@ -1243,6 +1264,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.toolState.no-runnable-steps": "Nichts auszuführen",
   "codingWorkbench.activity.toolState.not-run": "Nicht ausgeführt",
   "codingWorkbench.activity.toolState.isolation-unavailable": "Hier nicht möglich",
+  "codingWorkbench.activity.toolState.runner-unavailable": "Prüfprogramm nicht verfügbar",
+  "codingWorkbench.activity.toolState.runner-refused": "Prüfung abgelehnt",
   "codingWorkbench.activity.toolState.scripts-refused": "Hier nicht möglich",
   "codingWorkbench.activity.toolState.dependencies-unavailable": "Abhängigkeiten fehlen",
   "codingWorkbench.activity.toolState.not-done": "Nicht durchgeführt",
@@ -1714,6 +1737,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help.worktree":
     "Legt einen neuen Aufgaben-Workspace auf eigenem Branch an; dieser Lauf bleibt hier.",
   "codingWorkbench.approval.native.help.jira": "Nimmt genau diese Änderung in Jira vor, einmalig.",
+  "codingWorkbench.approval.native.help.mcp": "Ruft dieses MCP-Tool einmal auf.",
   "codingWorkbench.approval.native.help.githubThread":
     "Markiert genau diese Review-Diskussion auf GitHub einmal als erledigt. Sonst ändert sich nichts, und die Diskussion lässt sich auf GitHub wieder öffnen.",
   "codingWorkbench.approval.native.githubThread.repository": "Repository",
@@ -1728,6 +1752,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help.schedule":
     "Ändert, wann Keiko diese Aufgabe selbst fortsetzt, im Modus, den du dafür gewählt hast.",
   "codingWorkbench.approval.native.resources": "Angeforderter Befehl, Pfade oder Adressen",
+  "codingWorkbench.approval.native.mcpTool": "Angefordertes MCP-Tool",
   "codingWorkbench.approval.native.noResources":
     "Weder Befehl noch Pfad noch Adresse wurde genannt.",
   "codingWorkbench.approval.native.nothingNamed":
@@ -1766,12 +1791,14 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.githubReply": "Antwort veröffentlichen?",
   "codingWorkbench.approval.native.permission.githubThread": "Review-Diskussion erledigen",
   "codingWorkbench.approval.native.permission.schedule": "Geplante Fortsetzung",
+  "codingWorkbench.approval.native.permission.mcp": "MCP-Aktion",
   "codingWorkbench.approval.native.permission.other": "Native Aktion",
   "codingWorkbench.approval.native.label.native-shell": "Nativer Shell-Befehl",
   "codingWorkbench.approval.native.label.native-edit": "Native Dateiänderung",
   "codingWorkbench.approval.native.label.native-egress": "Nativer Internetzugriff",
   "codingWorkbench.approval.native.label.native-execute": "Natives Code-Mode-Skript",
   "codingWorkbench.approval.native.label.native-read": "Natives Lesen",
+  "codingWorkbench.approval.native.label.native-mcp": "Native MCP-Aktion",
   "codingWorkbench.approval.native.label.native-schedule": "Nativer Zeitplan",
   "codingWorkbench.approval.evidenceRequired":
     "Die Genehmigung bleibt gesperrt, bis geladen ist, was diese Anfrage berühren würde. Wiederhole diesen Abruf oder lehne die Anfrage ab.",
@@ -2132,6 +2159,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnProgress.gateway-retrying":
     "Keiko versucht den Aufruf des Modell-Gateways automatisch erneut.",
   "codingWorkbench.verification.result": "{verifier}: {status}",
+  "codingWorkbench.verification.resultScriptChanged":
+    "{verifier}: {status} (Skriptdefinition wich vom Laufbeginn ab)",
   "codingWorkbench.verification.verifier.test": "Tests",
   "codingWorkbench.verification.verifier.targeted-test": "Gezielte Tests",
   "codingWorkbench.verification.verifier.typecheck": "Typprüfung",
@@ -2349,6 +2378,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.commandRow.readFailed":
     "Befehl und Ausgabe konnten nicht geladen werden.",
   "codingWorkbench.activity.commandRow.retry": "Erneut laden",
+  "codingWorkbench.activity.toolDetailReleased":
+    "Die Werkzeugdetails wurden aus diesem Fenster entfernt.",
   "codingWorkbench.activity.stepRow.unavailable":
     "Die Details dieses Schritts sind nicht mehr verfügbar.",
   "codingWorkbench.activity.stepRow.readFailed":
@@ -2440,6 +2471,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.skills.retry": "Erneut versuchen",
   "codingWorkbench.skills.reason.budgetExhausted": "Budget erschöpft",
   "codingWorkbench.mcp.summary": "MCP-Server ({count})",
+  "codingWorkbench.mcp.selectionHelp":
+    "Die nächste Aufgabe nutzt nur die hier eingeschalteten Server.",
   "codingWorkbench.memories.summary": "Genutzte Erinnerungen ({count})",
   "codingWorkbench.memories.help":
     "Dieser Lauf hat diese Erinnerungen aus MemoriaViva genutzt. Ändern oder vergessen kannst du sie in MemoriaViva.",
@@ -2676,6 +2709,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Stelle die Änderungen wieder her oder halte den Lauf an, um das Rückgängigmachen beizubehalten. Bis dahin startet in diesem Lauf keine neue Aufgabe.",
   "codingWorkbench.revert.staged.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
+  "codingWorkbench.revert.staged.restoreUnavailable":
+    "Das Rückgängigmachen ist vorgemerkt. Keiko konnte den für die Wiederherstellung nötigen Dateizustand nicht bestätigen.",
+  "codingWorkbench.revert.staged.keepUndo":
+    "Halte den Lauf an, um das Rückgängigmachen beizubehalten.",
   "codingWorkbench.revert.unavailable.windows": "Unter Windows gibt es kein Rückgängig.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
@@ -2689,6 +2726,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Arbeitet Keiko noch, hält es zuerst an. Solange der Lauf offen bleibt, kannst du die Änderungen wiederherstellen.",
   "codingWorkbench.revert.undo.confirm.settled":
     "Bis zu deiner nächsten Anfrage kannst du die Änderungen wiederherstellen, höchstens 30 Minuten nach dem Lauf.",
+  "codingWorkbench.revert.undo.confirm.stops": "Arbeitet Keiko noch, hält es zuerst an.",
+  "codingWorkbench.revert.undo.unattributed":
+    "Sieh dir zuerst diese Dateien an. Keiko weiß nicht, ob nur seine eigenen Änderungen darin stehen: Auch ein Befehl, ein Agent, ein anderer Lauf oder du können sie geändert haben. Rückgängig machen nimmt auch diese Änderungen zurück, und danach lässt sich vielleicht nichts wiederherstellen.",
   "codingWorkbench.revert.undo.confirmAction": "Jetzt rückgängig machen",
   "codingWorkbench.revert.restore": "Änderungen wiederherstellen",
   "codingWorkbench.revert.restore.confirm":

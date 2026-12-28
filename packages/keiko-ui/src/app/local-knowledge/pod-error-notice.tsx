@@ -25,19 +25,44 @@ const TITLE_KEYS = {
   remove: "localKnowledge.failed.remove",
 } as const;
 
-/** Every failed action of the Knowledge Pod screens, as the design system's inline message. */
+/**
+ * Every failed action of the Knowledge Pod screens, as the design system's inline message. An action
+ * that waits for a search model change or requires Sync is announced as guidance.
+ */
 export function PodErrorNotice({
   failed,
   message,
+  waits = false,
+  syncRequired = false,
   actions,
   id,
 }: {
   readonly id?: string;
   readonly failed: keyof typeof TITLE_KEYS;
   readonly message?: string | undefined;
+  readonly waits?: boolean;
+  readonly syncRequired?: boolean;
   readonly actions?: ReactNode;
 }): ReactNode {
   const t = useTranslate();
+  if (waits || syncRequired) {
+    const tone = syncRequired ? "info" : "warn";
+    return (
+      <InlineMessage
+        {...(id === undefined ? {} : { id })}
+        announce
+        tone={tone}
+        title={t(
+          syncRequired
+            ? "localKnowledge.pod.action.sync"
+            : "localKnowledge.detail.partial.modelChanging.title",
+        )}
+        body={message}
+        icon={<LevelGlyph level={tone} />}
+        actions={actions}
+      />
+    );
+  }
   return (
     <InlineMessage
       {...(id === undefined ? {} : { id })}

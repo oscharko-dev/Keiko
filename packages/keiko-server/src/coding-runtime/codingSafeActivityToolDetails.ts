@@ -1,14 +1,18 @@
-import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import {
+  codingSafeActivityToolDetailChars,
+  type CodingSafeActivityToolDetail,
+  type CodingSafeActivityToolPresentation,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 
 /** The texts a row sheds under byte pressure: what a call ran, sent, printed, failed with or asked. */
-export type HeldToolDetail = Pick<
-  CodingSafeActivityToolPresentation,
-  "command" | "input" | "output" | "errorText" | "taskPrompt"
+export type HeldToolDetail = Omit<
+  CodingSafeActivityToolDetail,
+  "schemaVersion" | "runId" | "callId"
 >;
 
 /**
- * The texts of every call whose row the feed shed (#4586), beside the feed, by call id. A row that
- * shed its detail says so (`detailOmitted`) and its texts are read from here; they leave with the
+ * Shed call texts (#4586) and complete edit diffs, beside the feed, by call id. A row that
+ * shed its detail says so (`detailOmitted`) and its texts are read from here. They leave with the
  * row. `chars` counts the held texts in UTF-16 code units against `maxChars`, a memory bound alone:
  * when it is reached the oldest held detail goes first and its row reads no detail.
  */
@@ -57,14 +61,15 @@ export function toolDetailTexts(
   return Object.keys(detail).length === 0 ? undefined : Object.freeze(detail);
 }
 
-function detailChars(detail: HeldToolDetail): number {
-  return (
-    (detail.command?.text.length ?? 0) +
-    (detail.input?.text.length ?? 0) +
-    (detail.output === undefined ? 0 : detail.output.head.length + detail.output.tail.length) +
-    (detail.errorText?.text.length ?? 0) +
-    (detail.taskPrompt?.text.length ?? 0)
-  );
+/** A detail read combines the visible or shed preview with the separately retained diff. */
+export function readableToolDetail(
+  presentation: CodingSafeActivityToolPresentation | undefined,
+  held: HeldToolDetail | undefined,
+): HeldToolDetail | undefined {
+  if (presentation?.textsWithheld === true) return undefined;
+  if (presentation?.detailOmitted === true) return held;
+  const texts = toolDetailTexts(presentation);
+  return held?.fullDiff === undefined ? texts : { ...texts, fullDiff: held.fullDiff };
 }
 
 /**
@@ -78,7 +83,7 @@ export function holdToolDetail(
   detail: HeldToolDetail,
 ): void {
   releaseToolDetail(store, callId);
-  const chars = detailChars(detail);
+  const chars = codingSafeActivityToolDetailChars(detail);
   if (chars > store.maxChars) return;
   store.byCall.set(callId, { detail, chars });
   store.chars += chars;

@@ -17,6 +17,8 @@
 // A row continues its anchor when the merged columns outnumber the cells the row holds itself.
 // A horizontal-only merge (a banner over several columns) is one cell and is left alone.
 
+import type { SteppedWork } from "./stepped-work.js";
+
 export interface MergeRange {
   readonly firstRow: number;
   readonly lastRow: number;
@@ -42,6 +44,8 @@ export interface MergeRow<TCell extends MergeCell> {
 const MERGE_WORK_BUDGET = 5_000_000;
 const MERGE_MAX_COLUMNS = 256;
 const MERGE_MAX_RANGES = 50_000;
+// What one budgeted cell counts as a step: about the time of reading this many characters.
+const WORK_PER_CELL = 4;
 
 function firstRowAtOrAfter<TCell extends MergeCell>(
   rows: readonly MergeRow<TCell>[],
@@ -149,13 +153,13 @@ function fillCovered<TCell extends MergeCell>(
   row.cells.sort((a, b) => a.columnIndex - b.columnIndex);
 }
 
-function projectGroup<TCell extends MergeCell>(
+function* projectGroup<TCell extends MergeCell>(
   rows: readonly MergeRow<TCell>[],
   anchor: MergeRow<TCell>,
   group: readonly MergeRange[],
   makeCell: (columnIndex: number, value: string) => TCell,
   budget: number,
-): number {
+): SteppedWork<number> {
   const spreads = spreadsOf(anchor, group);
   const lastRow = spreads.reduce((last, { range }) => Math.max(last, range.lastRow), 0);
   let remaining = budget;
@@ -170,6 +174,7 @@ function projectGroup<TCell extends MergeCell>(
     remaining -= cost;
     if (coveredColumns(live) > row.cells.length) foldIntoAnchor(anchor, row, makeCell);
     else fillCovered(row, live, makeCell);
+    yield cost * WORK_PER_CELL;
   }
   return remaining;
 }
@@ -178,16 +183,16 @@ function projectGroup<TCell extends MergeCell>(
  * Applies the merged ranges to rows sorted by row number. Grouping merges fill their covered
  * cells; continuation rows are folded into their anchor and marked `folded`.
  */
-export function applyMergedCells<TCell extends MergeCell>(
+export function* applyMergedCells<TCell extends MergeCell>(
   rows: readonly MergeRow<TCell>[],
   ranges: readonly MergeRange[],
   makeCell: (columnIndex: number, value: string) => TCell,
-): void {
+): SteppedWork<void> {
   let budget = MERGE_WORK_BUDGET;
   const groups = groupRanges(ranges);
   for (const anchorRowNumber of [...groups.keys()].sort((a, b) => a - b)) {
     const anchor = rows[firstRowAtOrAfter(rows, anchorRowNumber)];
     if (anchor?.rowNumber !== anchorRowNumber || anchor.folded) continue;
-    budget = projectGroup(rows, anchor, groups.get(anchorRowNumber) ?? [], makeCell, budget);
+    budget = yield* projectGroup(rows, anchor, groups.get(anchorRowNumber) ?? [], makeCell, budget);
   }
 }

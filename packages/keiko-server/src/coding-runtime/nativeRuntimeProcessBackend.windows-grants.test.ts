@@ -30,6 +30,7 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
+  persistedActivityLogLines,
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -196,6 +197,7 @@ describe("a confined Windows launch", () => {
     paths: ReturnType<typeof fixture>,
     env: RuntimeSupervisorLaunchRequest["env"],
     probeWindowsSearchPathAccess?: WindowsDirectoryAccessProbe,
+    persistedLog?: ServerLogSink,
   ): {
     readonly spawn: () => void;
     readonly spawnAsync: (
@@ -237,7 +239,12 @@ describe("a confined Windows launch", () => {
         gatewayConfinement: policy,
         windowsFilesystemGrants: [grant],
         probeWindowsSearchPathAccess,
-        activityLog,
+        activityLog: {
+          write(event): void {
+            activityLog.write(event);
+            persistedLog?.write(event);
+          },
+        },
         spawnHelper: (path): FakeHelper => {
           copyDirectory = realpathSync(dirname(path));
           return supervisorChild;
@@ -452,6 +459,65 @@ describe("a confined Windows launch", () => {
     attempt.spawn();
     attempt.expectPath("", 4);
   });
+
+  it.each([
+    ["async-directory", 1, 0],
+    ["sync-directory", 1, 0],
+    ["directory-identity", 1, 0],
+    ["package-acl", 0, 1],
+  ] as const)(
+    "persists a body-free disposition for %s and keeps the confined launch",
+    async (fault, missingCount, aclFailureCount) => {
+      const paths = fixture();
+      const node = searchProgram(paths.state, "tools", "node.exe");
+      const source = fault === "directory-identity" || fault === "package-acl";
+      const candidate = source
+        ? searchProgram(paths.root, "candidate/tools", "git.exe")
+        : join(paths.state, "missing");
+      const probe = source
+        ? vi.fn<WindowsDirectoryAccessProbe>((entries) => {
+            if (fault === "package-acl") return Promise.reject(new Error(candidate));
+            rmSync(candidate, { recursive: true, force: true });
+            return Promise.resolve({ readable: new Set(entries), unavailableCount: 0 });
+          })
+        : undefined;
+      try {
+        const attempt = searchPathLaunch(
+          paths,
+          { PATH: `${candidate};${node}`, PATHEXT: ".EXE" },
+          probe,
+          createFileServerLogSink(paths.state, { env: { KEIKO_LOG_LEVEL: "debug" } }),
+        );
+        if (fault === "sync-directory") attempt.spawn();
+        else await expect(attempt.spawnAsync()).resolves.toMatchObject({ ok: true });
+        attempt.expectPath(realpathSync.native(node), 1);
+
+        const raw = readPersistedActivityLog(paths.state);
+        expect(persistedActivityLogLines(raw, "server.diagnostic.failure")).toEqual([]);
+        const phases = persistedActivityLogLines(raw, "coding-runtime.launch.phase-settled");
+        const search = phases.filter((line) => line.includes('"phase":"windows-search-path"'));
+        expect(search).toHaveLength(1);
+        expect(
+          expectActivityLogProof(
+            "coding-runtime.launch.phase-settled.emitted-line",
+            search[0] ?? "",
+          ),
+        ).toMatchObject({
+          correlationId: "run-4068",
+          level: "info",
+          phase: "windows-search-path",
+          windowsPathOmittedCount: 1,
+          windowsPathMissingCount: missingCount,
+          windowsPathFilesystemFailureCount: 0,
+          windowsPathAclFailureCount: aclFailureCount,
+          windowsPathDeadlineExceeded: false,
+        });
+        expect(search[0]).not.toContain(paths.root);
+      } finally {
+        closeFileServerLogSinks();
+      }
+    },
+  );
 
   it("discards the verified copy if admission is cancelled during the optional ACL probe", async () => {
     const paths = fixture();

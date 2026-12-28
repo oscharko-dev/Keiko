@@ -336,6 +336,38 @@ describe("CodingWorkbenchNativeActionReview", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  // FU-1221-31.19: the ask of a read-only MCP tool read "Native action", listed the runtime's "*"
+  // under "Requested command, paths, or addresses" and showed the raw label `native-mcp`.
+  it.each([
+    [en, "MCP action", "Requested MCP tool", "Calls this MCP tool once.", "Native MCP action"],
+    [
+      de,
+      "MCP-Aktion",
+      "Angefordertes MCP-Tool",
+      "Ruft dieses MCP-Tool einmal auf.",
+      "Native MCP-Aktion",
+    ],
+  ] as const)("names an MCP tool as an MCP action", async (t, title, list, help, label) => {
+    const action = { permission: "docs_lookup", resources: ["*"] };
+    const { container } = render(<CodingWorkbenchNativeActionReview action={action} mcp t={t} />);
+
+    expect(nativeActionTitle(action, t, true)).toBe(title);
+    const entries = within(screen.getByRole("list", { name: list })).getAllByRole("listitem");
+    expect(entries.map((entry) => entry.textContent)).toEqual(["docs_lookup"]);
+    expect(screen.getByText(help)).toBeInTheDocument();
+    expect(nativeActionLabel("native-mcp", t)).toBe(label);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("keeps the resource an MCP action names beside its tool", () => {
+    const action = { permission: "opencode_read_mcp_resource", resources: ["docs:guide://start"] };
+    render(<CodingWorkbenchNativeActionReview action={action} mcp t={en} />);
+    expect(screen.getAllByRole("listitem").map((entry) => entry.textContent)).toEqual([
+      "opencode_read_mcp_resource",
+      "docs:guide://start",
+    ]);
+  });
+
   it("localizes only the closed native labels and passes anything else through", () => {
     expect(nativeActionLabel("native-shell", en)).toBe("Native shell command");
     expect(nativeActionLabel("native-shell", de)).toBe("Nativer Shell-Befehl");

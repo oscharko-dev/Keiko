@@ -4,6 +4,7 @@
 
 import { createHash } from "node:crypto";
 
+import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -11,6 +12,7 @@ import {
 
 import {
   emitKnowledgeLogEvent,
+  knowledgeFailureEvidence,
   knowledgeLogCorrelationId,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
@@ -24,6 +26,8 @@ export interface PageReadFailure {
   readonly stage: "window" | "resume";
   readonly pageNumber: number;
   readonly failureKind: string;
+  /** What was thrown; only its body-free evidence is written. */
+  readonly cause?: unknown;
 }
 
 const DOCUMENT_PAGE_READ_FAILED_OPERATION = defineActivityLogOperation({
@@ -44,6 +48,7 @@ const DOCUMENT_PAGE_READ_FAILED_OPERATION = defineActivityLogOperation({
     },
     pageNumber: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -77,6 +82,7 @@ export function emitPageReadFailure(
         stage: failure.stage,
         pageNumber: failure.pageNumber,
         failureKind: failure.failureKind,
+        ...knowledgeFailureEvidence(sink, failure.cause),
       },
     ),
   );

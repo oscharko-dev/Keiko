@@ -1158,9 +1158,15 @@ button.c-msg-link {
 .c-banner--in-header.c-banner--danger {
   border-color: var(--message-danger-border);
 }
-/* no room for the line: the mark keeps the level, the action stays (the slot is the container) */
+/* the state in a few words, seen only where the header has no room for the line */
+.c-banner--in-header .c-banner-short {
+  display: none;
+}
+/* no room for the line: the short line names the state between mark and action (the slot is the
+   container) */
 @container (max-width: 340px) {
   .c-banner--in-header {
+    gap: 6px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -1170,6 +1176,15 @@ button.c-msg-link {
     width: 1px;
     height: 1px;
     clip-path: inset(50%);
+  }
+  .c-banner--in-header .c-banner-short {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

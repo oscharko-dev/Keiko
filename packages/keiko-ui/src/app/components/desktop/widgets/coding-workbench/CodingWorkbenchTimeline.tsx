@@ -104,6 +104,7 @@ import {
   isFileChangeTool,
   changesetFiles,
   toolArgumentSubject,
+  shortenedFileDiff,
 } from "./codingWorkbenchToolSubject";
 import {
   CommandError,
@@ -348,6 +349,18 @@ interface ShownTool {
 
 type ToolDetailDemand = "summary" | "disclosed" | "closed";
 
+function requestsToolDetail(tool: CodingSafeActivityTool, demand: ToolDetailDemand): boolean {
+  if (demand === "closed") return false;
+  return (
+    tool.presentation?.detailOmitted === true || (demand === "disclosed" && shortenedFileDiff(tool))
+  );
+}
+
+function toolDetailVersion(tool: CodingSafeActivityTool): string {
+  const revision = tool.presentation?.fullDiffRevision;
+  return revision === undefined ? tool.state : `${tool.state}:${String(revision)}`;
+}
+
 // A shed call's texts are read under the run that made the call: a call id is unique within one run.
 function useShownTool(
   feedTool: CodingSafeActivityTool,
@@ -355,19 +368,19 @@ function useShownTool(
   demand: ToolDetailDemand = "summary",
 ): ShownTool {
   const { details, read, cancelQueued } = useContext(ToolDetailsContext);
-  const omitted = feedTool.presentation?.detailOmitted === true;
-  const requested = omitted && demand !== "closed";
+  const requested = requestsToolDetail(feedTool, demand);
+  const version = toolDetailVersion(feedTool);
   // A call shed while it ran holds other texts once it settled: its state is the read's version.
   useEffect(() => {
-    if (requested) read(runId, feedTool.callId, feedTool.state);
-  }, [requested, read, runId, feedTool.callId, feedTool.state]);
+    if (requested) read(runId, feedTool.callId, version);
+  }, [requested, read, runId, feedTool.callId, version]);
   useEffect(() => {
-    if (!omitted || demand !== "disclosed") return;
+    if (!requested || demand !== "disclosed") return;
     return (): void => cancelQueued(runId, feedTool.callId);
-  }, [omitted, demand, cancelQueued, runId, feedTool.callId]);
-  const state = requested
-    ? (details.get(toolDetailKey(runId, feedTool.callId)) ?? READING)
-    : undefined;
+  }, [requested, demand, cancelQueued, runId, feedTool.callId]);
+  const cached = details.get(toolDetailKey(runId, feedTool.callId));
+  const shown = cached?.status === "read" && cached.version !== version ? READING : cached;
+  const state = requested ? (shown ?? READING) : undefined;
   return useMemo(
     () => ({
       tool: state?.status === "read" ? withToolDetail(feedTool, state.detail) : feedTool,
@@ -384,7 +397,7 @@ function withToolDetail(
   detail: CodingSafeActivityToolDetail,
 ): CodingSafeActivityTool {
   const { detailOmitted: _omitted, ...facts } = tool.presentation ?? {};
-  const { schemaVersion: _version, runId: _run, callId: _call, ...texts } = detail;
+  const { schemaVersion: _version, runId: _run, callId: _call, fullDiff: _diff, ...texts } = detail;
   return { ...tool, presentation: { ...facts, ...texts } };
 }
 
@@ -2669,10 +2682,14 @@ function ToolDetailReadStatus({
   if (detail?.status === "gone") {
     return <p className={styles.cmpToolHint}>{t(DETAIL_READ_KEYS[kind].gone)}</p>;
   }
-  if (detail?.status !== "failed") return null;
+  if (detail?.status !== "failed" && detail?.status !== "evicted") return null;
+  const text =
+    detail.status === "evicted"
+      ? "codingWorkbench.activity.toolDetailReleased"
+      : DETAIL_READ_KEYS[kind].failed;
   return (
     <p className={styles.cmpToolHint}>
-      {t(DETAIL_READ_KEYS[kind].failed)}{" "}
+      {t(text)}{" "}
       <button
         type="button"
         className={styles.cmpCmdRetry}
@@ -2734,8 +2751,12 @@ function ToolRowBody({
         </>
       )}
       <ToolDetailReadStatus kind="step" tool={tool} runId={runId} detail={detail} t={t} />
-      {detail === undefined || detail.status === "read" ? (
-        <ToolTextDetail tool={tool} t={t} />
+      {detail === undefined || detail.status === "read" || shortenedFileDiff(tool) ? (
+        <ToolTextDetail
+          tool={tool}
+          fullDiff={detail?.status === "read" ? detail.detail.fullDiff : undefined}
+          t={t}
+        />
       ) : null}
       <ToolPresentationDetails tool={tool} t={t} />
     </>
@@ -2747,7 +2768,7 @@ function ToolRowBody({
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
   const path = tool.presentation?.relativePath;
   const task = subagentSubject(tool);
-  const subject = path ?? task ?? toolArgumentSubject(tool);
+  const subject = path ?? task ?? mcpSubject(tool) ?? toolArgumentSubject(tool);
   if (subject === undefined) return null;
   const Subject = path === undefined && task !== undefined ? "span" : "code";
   return (
@@ -2782,6 +2803,12 @@ function FileChangeStat({
       </span>
     </span>
   );
+}
+
+// An MCP action names the tool it called on the connected server, marked when the feed cut the list.
+function mcpSubject(tool: CodingSafeActivityTool): string | undefined {
+  const named = tool.presentation?.mcpTool;
+  return named?.truncated === true ? `${named.text}…` : named?.text;
 }
 
 // A subagent row names the agent it started and the task, as "explore — Count test files".
@@ -2896,6 +2923,8 @@ type UnrunVerificationOutcome = Extract<
   | "no-runnable-steps"
   | "not-run"
   | "isolation-unavailable"
+  | "runner-unavailable"
+  | "runner-refused"
   | "scripts-refused"
   | "dependencies-unavailable"
 >;
@@ -2934,6 +2963,8 @@ const UNRUN_VERIFICATION_OUTCOMES: ReadonlySet<CodingSafeActivityVerificationOut
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "runner-unavailable",
+  "runner-refused",
   "scripts-refused",
   "dependencies-unavailable",
 ]);
@@ -3232,13 +3263,15 @@ export function toolName(tool: CodingSafeActivityTool, t: CodingWorkbenchTransla
   return humanizeToolName(tool, toolLabelKey(tool.tool), t);
 }
 
-// A tool Keiko has no name for (an MCP server's, a newer runtime's) is a "Tool"; its raw id stays
-// in the row's tooltip, never in the row's text.
+// A tool of a connected MCP server is an "MCP action", and the row's subject names the tool. Any
+// other tool Keiko has no name for (a newer runtime's) is a "Tool"; its raw id stays in the row's
+// tooltip, never in the row's text.
 function humanizeToolName(
   tool: CodingSafeActivityTool,
   redeemed: CodingWorkbenchMessageKey | undefined,
   t: CodingWorkbenchTranslate,
 ): string {
+  if (tool.presentation?.mcpTool !== undefined) return t("codingWorkbench.timeline.tool.mcp");
   const files = changesetFiles(tool).length;
   if (files > 1) return t("codingWorkbench.timeline.tool.changeset_edit.many", { count: files });
   const key = redeemed ?? proposalLabelKey(tool);

@@ -1,11 +1,11 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AvailableCodingSafeActivityFeed,
   CodingSafeActivityTool,
 } from "@oscharko-dev/keiko-contracts";
 
-import { I18nProvider, I18N_STORAGE_KEY } from "@/lib/i18n";
+import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { Timeline } from "./CodingWorkbenchTimeline";
 
@@ -59,6 +59,35 @@ function titles(tools: readonly CodingSafeActivityTool[]): readonly string[] {
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem(I18N_STORAGE_KEY);
+});
+
+// FU-1221-31.19: a read-only MCP call read "Tool" (mapped profile) or "Ran a tool" (native profile).
+describe("the row of a call that ran an MCP server's tool", () => {
+  const mcpTool = { text: "docs_lookup", truncated: false };
+  const PROFILES = [
+    ["mapped", { ...call("docs_lookup"), presentation: { mcpTool } }],
+    ["native", { ...call("execute"), presentation: { mcpTool, programKind: "tool" } }],
+  ] as const;
+
+  it.each(PROFILES)("names the action and its tool in the %s profile", async (_profile, tool) => {
+    for (const [locale, title] of [
+      ["en", "MCP action"],
+      ["de", "MCP-Aktion"],
+    ] as const) {
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      expect(titles([tool])[0]).toBe(title);
+      const subject = screen.getByText("docs_lookup");
+      expect(subject).toHaveAttribute("translate", "no");
+      expect(subject.closest("summary")).not.toBeNull();
+      cleanup();
+    }
+  });
+
+  it("marks a list of tools the feed shortened", () => {
+    titles([{ ...call("execute"), presentation: { mcpTool: { ...mcpTool, truncated: true } } }]);
+    expect(screen.getByText("docs_lookup…")).toBeInTheDocument();
+  });
 });
 
 describe("the name of a Code Mode program row (U-56)", () => {

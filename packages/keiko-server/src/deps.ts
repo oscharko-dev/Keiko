@@ -828,6 +828,8 @@ export interface RuntimeGatewayConfig {
     (() => GatewayStorageRevision | null | undefined) | undefined;
   readonly recordStoredConfiguration?: ((revision: GatewayStorageRevision) => void) | undefined;
   current(): GatewayConfig | undefined;
+  /** True once Settings replaced the loaded configuration. A catalog refinement does not count. */
+  readonly replacedBySettings?: (() => boolean) | undefined;
   /** Accepted connection/source snapshot, retained when its active catalog becomes empty. */
   readonly configured?: (() => GatewayConfig | undefined) | undefined;
   /** Apply a persisted metadata-only source update while retaining the current active inventory. */
@@ -1365,6 +1367,8 @@ export interface UiHandlerDeps
   readonly githubPods?: GitHubPodRuntime | undefined;
   readonly githubChatCatalog?: ManagedChatCatalogRuntime<GitHubCatalogConsumer> | undefined;
   readonly chatGitHubSupplement?: GitHubChatSource | undefined;
+  /** A selected GitHub source that failed preparation for this turn. */
+  readonly chatGitHubUnavailableNotice?: string | undefined;
   /**
    * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
    * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
@@ -2086,6 +2090,7 @@ interface RuntimeGatewayState {
   present: boolean;
   verification: GatewayVerificationState;
   generation: number;
+  replacedBySettings?: true;
   readonly observations: Map<string, VerifiedModelCapabilityObservation>;
   readonly listeners: ReturnType<typeof gatewayConfigListeners>;
   /** Present once the installation identity is known; keeps activations across restarts. */
@@ -2303,6 +2308,7 @@ function setRuntimeGateway(
   state.config = next;
   state.configured = configured;
   state.present = present;
+  state.replacedBySettings = true;
   state.verification = UNVERIFIED_GATEWAY;
   state.observations.clear();
   state.generation++;
@@ -2454,6 +2460,7 @@ function createRuntimeGatewayConfig(
     releaseSpendBudget: spend.release,
     ...contextWindowReporterSlot(),
     current: (): GatewayConfig | undefined => state.config,
+    replacedBySettings: (): boolean => state.replacedBySettings === true,
     ...runtimeCatalogFacets(state),
     present: (): boolean => state.present,
     set(next, present, correlationId): void {
@@ -3123,24 +3130,15 @@ function buildVerificationRunner(options: {
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly pairingHold: PairingHold;
 }): VerificationRunnerManager {
+  const egress = liveEgressReader(options.runtimeConfig, options.env);
   return createVerificationRunnerManager({
     store: options.store,
     pairingHold: options.pairingHold,
     // #4877: the dependency install reads the registry the person's npm configuration names,
     // through Keiko's own proxy, decided once per run by the central package-source resolution.
-    dependencyRegistry: () =>
-      verifierDependencyRegistry(
-        options.env,
-        options.runtimeConfig.current()?.egress ??
-          resolveOutboundHttpEgressConfig(undefined, options.env),
-      ),
+    dependencyRegistry: () => verifierDependencyRegistry(options.env, egress()),
     // #4931: a Python check fetches its wheels from the index the person's pip or uv names.
-    pythonSource: () =>
-      verifierPythonSource(
-        options.env,
-        options.runtimeConfig.current()?.egress ??
-          resolveOutboundHttpEgressConfig(undefined, options.env),
-      ),
+    pythonSource: () => verifierPythonSource(options.env, egress()),
     evidenceStore: options.evidenceStore,
     diagnostics: options.diagnostics,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(
@@ -3219,7 +3217,7 @@ function buildUpdateSession(options: {
   readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
-  const egress = updateEgressReader(options.runtimeConfig, options.env);
+  const egress = liveEgressReader(options.runtimeConfig, options.env);
   return createUpdateSessionManager({
     processEnv: options.env,
     facts: options.runtimeFacts,
@@ -3271,11 +3269,34 @@ function buildKeikoRestarter(options: {
 }
 
 /** Keiko's current proxy and certificate authority, read at every use: Settings can change them. */
-function updateEgressReader(
+/** @internal Exported only for owning-layer regression coverage. */
+export function liveEgressReader(
   runtimeConfig: RuntimeGatewayConfig,
   env: EnvSource,
+  initialEgress?: GatewayEgressConfig,
 ): () => OutboundHttpEgressConfig | undefined {
-  return () => runtimeConfig.current()?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
+  return () => {
+    // An egress-only file can coexist with a model catalog built entirely from the environment.
+    // Once Settings takes ownership, removing the CA or proxy must also retire the initial values.
+    const current = runtimeConfig.current();
+    // Catalog discovery moves the generation too, so only a Settings change retires the file values.
+    const replaced = runtimeConfig.replacedBySettings?.() ?? runtimeConfig.generation() > 0;
+    if (initialEgress !== undefined && !replaced) return initialEgress;
+    return current?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
+  };
+}
+
+// A connector inherits transport settings only. Its own admission decides which targets it can
+// reach. In particular a model's host certificate and private-network grants stay with that model.
+function connectorEgressReader(
+  read: () => OutboundHttpEgressConfig | undefined,
+): () => OutboundHttpEgressConfig | undefined {
+  return () => {
+    const egress = read();
+    if (egress === undefined) return undefined;
+    const { caBundlePath, httpProxy, httpsProxy, noProxy } = egress;
+    return { caBundlePath, httpProxy, httpsProxy, noProxy };
+  };
 }
 
 /** @internal Exported only for owning-layer regression coverage. */
@@ -4087,13 +4108,15 @@ export function reconcileTaskWorkspacesAtStartup(
 }
 
 // Starting is not opening: registering a known folder again would make it the project opened
-// last, which is where a new tab starts a new chat. Only a folder the person names opens it.
+// last, which is where a new tab starts a new chat. Only a folder the person names opens it. Known
+// means the folder, not its spelling: registration resolves an alias to the same project.
 function seedLaunchProject(
   store: UiStore,
   path: string,
   explicit: boolean,
   correlationId: string,
 ): ReturnType<UiStore["createProject"]> {
+  // Check exact and verified registered paths before considering older launch projects.
   let unreadable = 0;
   const known = explicit
     ? undefined
@@ -4802,7 +4825,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
   });
   const packageUpdates = createPackageUpdates({
     env: args.options.env,
-    egress: updateEgressReader(args.runtimeConfig, args.options.env),
+    egress: liveEgressReader(args.runtimeConfig, args.options.env),
     runCommandImpl: args.options.updateRunCommandImpl,
     activityLog: processServerLogSink(),
     diagnostics: args.options.diagnostics,
@@ -5392,6 +5415,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly configPresent: boolean;
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly egress: GatewayEgressConfig | undefined;
+  readonly connectorEgress: () => OutboundHttpEgressConfig | undefined;
   readonly evidenceStore: EvidenceStore;
   readonly codingWorkbenchEvidenceStore: EvidenceStore;
   readonly redactString: (value: string) => string;
@@ -5784,7 +5808,7 @@ function mcpRelayDeps(args: UiHandlerDepsAssemblyArgs): Pick<UiHandlerDeps, "mcp
     mcpRelay: {
       relay: args.mcpCredentialRelay,
       upstream: egressMcpRelayUpstream(
-        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.connectorEgress,
         args.options.activityLog ?? processServerLogSink(),
       ),
     },
@@ -5801,7 +5825,7 @@ function repositoryRelayDeps(
     repositoryRelay: {
       relay: args.repositoryCredentialRelay,
       upstream: egressRepositoryRelayUpstream(
-        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.connectorEgress,
         args.options.activityLog ?? processServerLogSink(),
       ),
     },
@@ -5831,7 +5855,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
     env: args.options.env,
     settings: mcpSettings,
     log: args.options.activityLog ?? processServerLogSink(),
-    egress: () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+    egress: args.connectorEgress,
   });
   const mcpConnections = createConfiguredMcpConnections({
     authorization: mcpAuthorization,
@@ -5843,7 +5867,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
     settings: mcpSettings,
     stateDir: dirname(args.resolvedUiDbPath),
     log: args.options.activityLog ?? processServerLogSink(),
-    egress: () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+    egress: args.connectorEgress,
   });
   return {
     mcpSettings,
@@ -9050,6 +9074,7 @@ interface InitialGatewayState {
   readonly configPresent: boolean;
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly egress: ReturnType<typeof resolveConfiguredEgress>;
+  readonly connectorEgress: () => OutboundHttpEgressConfig | undefined;
 }
 
 function buildInitialGatewayState(
@@ -9064,11 +9089,14 @@ function buildInitialGatewayState(
     resolvedEvidenceDir,
     bootstrapCorrelationId,
   );
+  const runtimeConfig = createRuntimeGatewayConfig(loaded, options.env, bootstrapCorrelationId);
+  const egress = resolveConfiguredEgress(options.configPath, options.env, runtimeConfigPath);
   return {
     config: loaded.config,
     configPresent: loaded.configPresent,
-    runtimeConfig: createRuntimeGatewayConfig(loaded, options.env, bootstrapCorrelationId),
-    egress: resolveConfiguredEgress(options.configPath, options.env, runtimeConfigPath),
+    runtimeConfig,
+    egress,
+    connectorEgress: connectorEgressReader(liveEgressReader(runtimeConfig, options.env, egress)),
   };
 }
 
@@ -9256,7 +9284,6 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     resolvedEvidenceDir,
     bootstrapCorrelationId,
   );
-  const { runtimeConfig } = gateway;
   const evidenceStore = createNodeEvidenceStore(resolvedEvidenceDir);
   const projections = buildRedactionProjections(options.env, gateway, bootstrapCorrelationId);
   const bundle = buildPersistenceBundle(
@@ -9267,7 +9294,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     bootstrapCorrelationId,
     projections.contentRedactString,
   );
-  runStartupSteps(options, runtimeConfig, bundle, resolvedUiDbPath, bootstrapCorrelationId);
+  runStartupSteps(options, gateway.runtimeConfig, bundle, resolvedUiDbPath, bootstrapCorrelationId);
   return assembleUiHandlerDeps({
     options,
     resolvedUiDbPath,
@@ -9280,7 +9307,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contentRedactor: projections.contentRedactor,
     localKnowledgeKeyProvider: localKnowledgeKeys(options.env),
     bundle,
-    contextProfileForModel: buildContextProfileResolver(() => runtimeConfig.current()),
+    contextProfileForModel: buildContextProfileResolver(() => gateway.runtimeConfig.current()),
     bootstrapCorrelationId,
     contentPolicy: projections.contentPolicy,
     memoryOperatorSwitch: startupMemorySwitch(options, bootstrapCorrelationId),

@@ -22,6 +22,10 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  packageScriptCalls,
+  type PackageScriptRun,
+} from "@oscharko-dev/keiko-verification/internal/package-scripts";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
@@ -642,6 +646,22 @@ function invokedScriptName(tokens: readonly string[]): string | undefined {
   const [subcommand, script] = own;
   if (subcommand === "test" || subcommand === "t") return program === "bun" ? undefined : "test";
   return subcommand === "run" || subcommand === "run-script" ? script : undefined;
+}
+
+/**
+ * The package scripts an admitted check line runs and the folder each runs in, from the folder the
+ * line starts in. What the line does not say with certainty is not known (`packageScriptCalls`).
+ */
+export function openCodeNativeScriptRuns(
+  resources: readonly string[],
+  workspaceRoot: string,
+  startFolder: string | undefined,
+  windows = false,
+): readonly PackageScriptRun[] {
+  // A backslash separates folders in a Windows shell and escapes a character in any other.
+  const read = (text: string): string => (windows ? text.replaceAll("\\", "/") : text);
+  const start = startFolder === undefined ? undefined : read(startFolder);
+  return packageScriptCalls(resources.map(read).join("\n"), workspaceRoot, start);
 }
 
 /**

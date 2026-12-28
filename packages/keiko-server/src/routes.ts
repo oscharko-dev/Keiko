@@ -385,6 +385,7 @@ import {
   handleListLocalKnowledgeCapsules,
   handleListLocalKnowledgeCapsuleSets,
   handleRebindLocalKnowledgeCapsuleSource,
+  handleRemoveLocalKnowledgeCapsuleSource,
   handleReindexLocalKnowledgeCapsule,
   handleStartLocalKnowledgeCapsuleIndexing,
   handleUpdateLocalKnowledgeCapsule,
@@ -665,11 +666,18 @@ function dispatchGitChangeApplyDescription(
   return gitChangeApplyDescriptionHandler(ctx, deps);
 }
 
+const LOCAL_KNOWLEDGE_SOURCE_REMOVAL_ROUTE: HumanRouteTableEntry = {
+  method: "DELETE",
+  pattern: "/api/local-knowledge/capsules/:capsuleId/sources/:sourceId",
+  handler: handleRemoveLocalKnowledgeCapsuleSource,
+};
+
 // The full route contract: the twelve original (ADR-0011 D5), the first-run gateway setup
 // endpoint, the 10 additive UI-store routes (ADR-0013 D7), three Issue #66 run-summary routes,
 // two desktop chat routes, desktop terminal JSON routes, and read-only Files widget routes.
 // Terminal byte I/O uses a token-scoped WebSocket upgrade path.
 export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
+  LOCAL_KNOWLEDGE_SOURCE_REMOVAL_ROUTE,
   {
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization",

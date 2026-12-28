@@ -84,6 +84,7 @@ export {
   type EmbeddingMigrationTarget,
   type ReembedPodIntoShadowOptions,
 } from "./embedding-migration.js";
+export { settleInterruptedPod } from "./indexing/settled-pod-state.js";
 export {
   holdPodForIndexing,
   isPodBeingIndexed,
@@ -221,6 +222,10 @@ export {
   readCitationExcerpt,
   readRedactedCitationExcerpt,
   type ExcerptRedactor,
+  capExcerpt,
+  readCappedCitationExcerpt,
+  readCappedRedactedCitationExcerpt,
+  type CappedExcerpt,
 } from "./conversation/citation-excerpts.js";
 export {
   lookupCitationPreviewSnapshot,
@@ -381,10 +386,12 @@ export {
   createConnectorPodShell,
   recordUnappliedConnectorSyncRun,
   requireConnectorSourceMetadata,
+  withdrawConfirmedConnectorItems,
   type ConnectorPodDeps,
   type ConnectorPodIndexingDeps,
   type ConnectorSyncApplyResult,
   type ConnectorSyncContentItem,
+  type ConnectorSyncEnumeration,
   type ConnectorSyncRunInput,
   type CreateConnectorPodShellInput,
   type UnappliedConnectorSyncRunInput,

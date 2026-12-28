@@ -19,6 +19,7 @@ import {
 import { ContextOverflowError } from "@oscharko-dev/keiko-security/errors/gateway";
 
 import { correlationIdOrUnknown } from "./correlation.js";
+import { longestPassageChars } from "./knowledge-passage-budget.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -45,6 +46,8 @@ const KNOWLEDGE_PROMPT_WINDOW_OPERATION = defineActivityLogOperation({
     inputBudget: { type: "integer", dataClass: "count", required: true },
     // The estimate of the prompt that was sent (trimmed) or of the smallest one refused.
     promptTokens: { type: "integer", dataClass: "count", required: true },
+    // Set when passages were cut to one shared length so that more of them fit.
+    passageCharsLimit: { type: "integer", dataClass: "count", required: false },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
   },
@@ -63,6 +66,7 @@ export interface PromptWindowFit {
   readonly promptTokens: number;
   /** The input budget the prompt was fitted to. */
   readonly inputBudget: number;
+  readonly passageCharsLimit?: number;
 }
 
 /**
@@ -113,7 +117,22 @@ function refusal(context: KnowledgePromptWindowContext): ContextOverflowError {
 export interface FittedKnowledgePrompt<T> {
   readonly prompt: T;
   readonly referenceCount: number;
+  /** The length every passage of the prompt was cut to at most. */
+  readonly passageChars: number;
 }
+
+/** The passage lengths a prompt may be rendered with: whole, and the shortest before one drops. */
+export interface PassageRange {
+  readonly floor: number;
+  readonly ceiling: number;
+}
+
+export interface KnowledgePromptInput extends GatewayPromptTokenInput {
+  /** One entry per reference. Zero for anything that stays shortened or has no passage. */
+  readonly completePassageChars?: readonly number[];
+}
+
+const WHOLE_PASSAGES: PassageRange = { floor: 0, ceiling: 0 };
 
 function promptTokens(prompt: GatewayPromptTokenInput, profile: ContextProfile): number {
   return countGatewayPromptTokens(prompt, profile.tokenAccounting, {
@@ -126,53 +145,94 @@ function fitsBudget(prompt: GatewayPromptTokenInput, profile: ContextProfile): b
 }
 
 // Largest reference count in [1, available) whose prompt fits; 0 when not even one fits.
-function largestFittingCount(
-  available: number,
-  render: (referenceCount: number) => GatewayPromptTokenInput,
-  profile: ContextProfile,
-): number {
+function largestFittingCount(available: number, fits: (referenceCount: number) => boolean): number {
   let low = 0;
   let high = available - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (fitsBudget(render(mid), profile)) low = mid;
+    if (fits(mid)) low = mid;
     else high = mid - 1;
   }
   return low;
 }
 
-/**
- * Renders the prompt with the highest-ranked `available` references, dropping trailing references
- * until it fits the profile's input budget. Throws `ContextOverflowError` when the question with a
- * single reference already exceeds the budget: a grounded answer without evidence would read as
- * "nothing found" instead of the real cause.
- */
-export function fitKnowledgePrompt<T extends GatewayPromptTokenInput>(
+// Whole passages lose their shortening labels. Each such transition can make the prompt smaller
+// even as the excerpt grows, so search for a fitting interval before using the length bisection.
+function fittingPassageRange(
+  lengths: readonly number[],
+  { floor, ceiling }: PassageRange,
+  fits: (chars: number) => boolean,
+): PassageRange | undefined {
+  if (fits(ceiling)) return { floor: ceiling, ceiling };
+  const starts = new Set([floor, ...lengths.filter((chars) => chars > floor && chars < ceiling)]);
+  let end = ceiling - 1;
+  for (const start of [...starts].sort((a, b) => b - a)) {
+    if (start <= end && fits(start)) return { floor: start, ceiling: end };
+    end = start - 1;
+  }
+  return undefined;
+}
+
+function refuse(
   available: number,
-  render: (referenceCount: number) => T,
+  smallest: GatewayPromptTokenInput,
+  profile: ContextProfile,
+  context: KnowledgePromptWindowContext,
+): never {
+  logPromptWindowFit(
+    {
+      state: "refused",
+      referenceCount: available,
+      sentReferenceCount: 0,
+      promptTokens: promptTokens(smallest, profile),
+      inputBudget: profile.effectiveInputBudget,
+    },
+    context.correlationId,
+  );
+  throw refusal(context);
+}
+
+/**
+ * Renders the prompt with the highest-ranked `available` references and whole passages. A prompt
+ * over the profile's input budget first cuts its passages to one shared length, down to
+ * `passages.floor`, and only then drops trailing references. Throws `ContextOverflowError` when the
+ * question with a single reference already exceeds the budget: a grounded answer without evidence
+ * would read as "nothing found" instead of the real cause.
+ */
+export function fitKnowledgePrompt<T extends KnowledgePromptInput>(
+  available: number,
+  render: (referenceCount: number, passageChars: number) => T,
   profile: ContextProfile | undefined,
   context: KnowledgePromptWindowContext,
+  passages: PassageRange = WHOLE_PASSAGES,
 ): FittedKnowledgePrompt<T> {
-  const full = render(available);
+  const { ceiling } = passages;
+  const floor = Math.min(passages.floor, ceiling);
+  const full = render(available, ceiling);
   if (profile === undefined || available === 0 || fitsBudget(full, profile)) {
-    return { prompt: full, referenceCount: available };
+    return { prompt: full, referenceCount: available, passageChars: ceiling };
   }
-  const count = largestFittingCount(available, render, profile);
-  if (count === 0) {
-    const smallest = promptTokens(render(1), profile);
-    logPromptWindowFit(
-      {
-        state: "refused",
-        referenceCount: available,
-        sentReferenceCount: 0,
-        promptTokens: smallest,
-        inputBudget: profile.effectiveInputBudget,
-      },
-      context.correlationId,
+  const fits = (count: number, chars: number): boolean =>
+    fitsBudget(count === available && chars === ceiling ? full : render(count, chars), profile);
+  const rangeFor = (count: number): PassageRange | undefined =>
+    fittingPassageRange(
+      full.completePassageChars?.slice(0, count) ?? [],
+      { floor, ceiling },
+      (chars) => fits(count, chars),
     );
-    throw refusal(context);
-  }
-  const prompt = render(count);
+  const allRange = rangeFor(available);
+  const count =
+    allRange === undefined
+      ? largestFittingCount(available, (kept) => rangeFor(kept) !== undefined)
+      : available;
+  const range = allRange ?? (count === 0 ? undefined : rangeFor(count));
+  if (range === undefined) refuse(available, render(1, floor), profile, context);
+  const passageChars = longestPassageChars(
+    (chars) => fits(count, chars),
+    range.floor,
+    range.ceiling,
+  );
+  const prompt = render(count, passageChars);
   logPromptWindowFit(
     {
       state: "trimmed",
@@ -180,10 +240,11 @@ export function fitKnowledgePrompt<T extends GatewayPromptTokenInput>(
       sentReferenceCount: count,
       promptTokens: promptTokens(prompt, profile),
       inputBudget: profile.effectiveInputBudget,
+      ...(passageChars < ceiling ? { passageCharsLimit: passageChars } : {}),
     },
     context.correlationId,
   );
-  return { prompt, referenceCount: count };
+  return { prompt, referenceCount: count, passageChars };
 }
 
 /**

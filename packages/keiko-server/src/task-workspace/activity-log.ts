@@ -159,7 +159,7 @@ const TASK_WORKSPACE_LIFECYCLE_OPERATION = defineActivityLogOperation({
       values: ["unborn"],
     },
     // Present only when the request said that the person chose their own folder for this Workbench
-    // (#4931). A refusal without it is PLACE_CHOICE_REQUIRED.
+    // (#4931). A refused selection without it is PLACE_CHOICE_REQUIRED.
     placeChoice: {
       type: "string",
       dataClass: "closed-enum",

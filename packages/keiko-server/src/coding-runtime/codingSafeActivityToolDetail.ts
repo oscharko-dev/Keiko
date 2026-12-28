@@ -1,6 +1,7 @@
 import {
   type CodingSafeActivityOutputShortened,
   type CodingSafeActivityProgramKind,
+  CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS,
   CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS,
@@ -10,6 +11,7 @@ import {
   CODING_SAFE_ACTIVITY_MAX_TOOL_TASK_PROMPT_CHARS,
   CODING_SAFE_ACTIVITY_TOOL_OUTPUT_HEAD_LINES,
   CODING_SAFE_ACTIVITY_TOOL_OUTPUT_TAIL_LINES,
+  isCodingSafeActivityFullDiff,
   type CodingSafeActivityToolFailureOrigin,
   type CodingSafeActivityToolOutput,
   type CodingSafeActivityToolPresentation,
@@ -17,6 +19,7 @@ import {
   type CodingSafeActivityToolText,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import { stripUnsafeFormatChars } from "@oscharko-dev/keiko-contracts/runtime/text-safety";
+import { GIT_EDITOR_DIFF_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/git-editor";
 import { CODING_MEMORY_RECALL_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { redactContent } from "@oscharko-dev/keiko-security";
 
@@ -39,6 +42,7 @@ type ToolDetail = Pick<
   | "taskDescription"
   | "taskPrompt"
   | "programKind"
+  | "mcpTool"
   | "addedLineCount"
   | "removedLineCount"
   | "memoryRecallCount"
@@ -49,6 +53,8 @@ type ToolDetail = Pick<
 export interface OpenCodeToolDetailContext {
   /** `keiko-memory_` rows are Keiko's own recall, not a server the run configured under that name. */
   readonly managedMemoryRecall: boolean;
+  /** The policy action names of the run's MCP tools; absent names no call an MCP call. */
+  readonly mcpToolNames?: ReadonlySet<string> | undefined;
 }
 
 /** What one finished or running OpenCode tool part shows beside its state. */
@@ -71,6 +77,7 @@ export function openCodeToolDetail(
   // what ran (#4491).
   return {
     ...programDetail(name, state),
+    ...present("mcpTool", mcpToolText(name, state, context?.mcpToolNames)),
     ...present("outputShortened", shortenedOutput(state)),
     ...present("failureOrigin", failureOrigin(name, state, displayState)),
     ...present("durationMs", partDuration(part)),
@@ -255,6 +262,26 @@ function toolResult(
   return shown === undefined ? undefined : toolOutputPreview(shown);
 }
 
+/** Retain the originating file change only when its feed preview cannot show the whole diff. */
+export function openCodeFullToolDiff(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+  presentation: ToolDetail,
+): string | undefined {
+  const preview = presentation.output;
+  if (!FILE_CHANGE_TOOLS.has(name) || state.status !== "completed" || preview === undefined)
+    return undefined;
+  if (!preview.truncated && preview.hiddenLineCount === 0) return undefined;
+  const raw = record(state.metadata)?.diff;
+  return typeof raw === "string" ? presentFullToolDiff(raw) : undefined;
+}
+
+export function presentFullToolDiff(raw: string, secrets?: readonly string[]): string | undefined {
+  if (raw.length > GIT_EDITOR_DIFF_MAX_BYTES) return undefined;
+  const text = cleanToolText(raw, secrets).replaceAll("\r\n", "\n");
+  return /^@@ -\d/mu.test(text) && isCodingSafeActivityFullDiff(text) ? text : undefined;
+}
+
 function programDetail(
   name: string,
   state: Readonly<Record<string, unknown>>,
@@ -300,6 +327,39 @@ function nestedCallKind(
     return call?.status === "completed" ? "schedule" : "tool";
   }
   return tool === "shell" || tool === "bash" ? "command" : "tool";
+}
+
+/**
+ * The MCP tool a call ran, in both profiles: a mapped run calls it by its action name, a native run
+ * from a Code Mode program whose nested calls the runtime reports. Only a name of the run's own
+ * servers counts. A program that also ran a command or changed a schedule is named by that.
+ */
+function mcpToolText(
+  name: string,
+  state: Readonly<Record<string, unknown>>,
+  known: ReadonlySet<string> | undefined,
+): CodingSafeActivityToolText | undefined {
+  if (known === undefined || known.size === 0) return undefined;
+  if (name !== "execute") {
+    return known.has(name)
+      ? boundedToolText(name, CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS)
+      : undefined;
+  }
+  if (reportedProgramKind(state) !== "tool") return undefined;
+  const calls = record(state.metadata)?.toolCalls;
+  if (!Array.isArray(calls)) return undefined;
+  const ran = new Set(calls.flatMap((call) => nestedMcpTool(record(call)?.tool, known) ?? []));
+  return ran.size === 0
+    ? undefined
+    : boundedToolText([...ran].join(", "), CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS);
+}
+
+// The runtime reports a nested call as `<server>.<tool>`; the policy decided it as
+// `<server>_<tool>` (`mcpToolAction`), a name that never holds a dot.
+function nestedMcpTool(tool: unknown, known: ReadonlySet<string>): string | undefined {
+  if (typeof tool !== "string") return undefined;
+  const action = tool.replaceAll(".", "_");
+  return known.has(action) ? action : undefined;
 }
 
 // A subagent call says which agent it started, for what and with which prompt: the model's own
@@ -492,11 +552,11 @@ export function boundedToolText(
   return { text, truncated: text.length < cleaned.length };
 }
 
-function cleanToolText(raw: string): string {
+function cleanToolText(raw: string, secrets?: readonly string[]): string {
   // ANSI colour and cursor sequences carry no text a reader needs, and a bidi or zero-width mark
   // inside a token would hide it from the credential patterns: both go before the redactor runs.
   const plain = stripUnsafeFormatChars(stripTerminalSequences(raw));
-  return redactContent(plain, "preserve");
+  return redactContent(plain, "preserve", secrets);
 }
 
 const ESC = "\u001b";
@@ -586,15 +646,25 @@ export function redactToolTexts(
   secrets: readonly string[],
 ): CodingSafeActivityToolPresentation {
   if (secrets.length === 0) return presentation;
-  const { command, input, output, errorText, agentName, taskDescription, taskPrompt } =
+  const { command, input, output, errorText, mcpTool, agentName, taskDescription, taskPrompt } =
     presentation;
-  const texts = [command, input, output, errorText, agentName, taskDescription, taskPrompt];
+  const texts = [
+    command,
+    input,
+    output,
+    errorText,
+    mcpTool,
+    agentName,
+    taskDescription,
+    taskPrompt,
+  ];
   if (texts.every((text) => text === undefined)) return presentation;
   return {
     ...presentation,
     ...redacted("command", command, CODING_SAFE_ACTIVITY_MAX_TOOL_COMMAND_CHARS, secrets),
     ...redacted("input", input, CODING_SAFE_ACTIVITY_MAX_TOOL_INPUT_CHARS, secrets),
     ...redacted("errorText", errorText, CODING_SAFE_ACTIVITY_MAX_TOOL_ERROR_CHARS, secrets),
+    ...redacted("mcpTool", mcpTool, CODING_SAFE_ACTIVITY_MAX_MCP_TOOL_CHARS, secrets),
     ...redacted("agentName", agentName, CODING_SAFE_ACTIVITY_MAX_TOOL_AGENT_NAME_CHARS, secrets),
     ...redacted(
       "taskDescription",

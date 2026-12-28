@@ -3,6 +3,7 @@
 // when a fetchImpl is supplied), so no request leaves the process. Drives the full failure matrix.
 
 import { describe, expect, it } from "vitest";
+import { OutboundHttpEgressError } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import { createGatewayManualFetcher } from "./manual-crawl-fetcher.js";
 
 const HTTP_TARGET = { kind: "http", url: "https://manual.example.com/guide/index.html" } as const;
@@ -123,17 +124,25 @@ describe("createGatewayManualFetcher — fail-closed matrix", () => {
     }
   });
 
-  it("fails closed on a 4xx error page (never indexed)", async () => {
-    const { fetchImpl } = fetchFake(404, {
-      headers: { "content-type": "text/html" },
-      body: "<h1>not found</h1>",
-    });
-    const result = await createGatewayManualFetcher({ fetchImpl }).fetchManualPage(
-      HTTP_TARGET,
-      OPTIONS,
-    );
-    expect(result).toEqual({ ok: false, reason: "fetch-failed" });
-  });
+  it.each([
+    [401, "access-denied"],
+    [403, "access-denied"],
+    [404, "not-found"],
+    [410, "not-found"],
+  ])(
+    "records the source refusal for a %s response without its body",
+    async (status, sourceRefusal) => {
+      const { fetchImpl } = fetchFake(status, {
+        headers: { "content-type": "text/html" },
+        body: "<h1>not found</h1>",
+      });
+      const result = await createGatewayManualFetcher({ fetchImpl }).fetchManualPage(
+        HTTP_TARGET,
+        OPTIONS,
+      );
+      expect(result).toEqual({ ok: false, reason: "fetch-failed", sourceRefusal });
+    },
+  );
 
   it("fails closed on a 5xx error page", async () => {
     const { fetchImpl } = fetchFake(503, {
@@ -145,6 +154,21 @@ describe("createGatewayManualFetcher — fail-closed matrix", () => {
       OPTIONS,
     );
     expect(result).toEqual({ ok: false, reason: "fetch-failed" });
+  });
+
+  it("distinguishes a verified outbound refusal from an unavailable transport", async () => {
+    const policy = throwingFetch(
+      new OutboundHttpEgressError("PROXY_BLOCKED_BY_POLICY", "Synthetic access refusal"),
+    );
+    const unavailable = throwingFetch(
+      new OutboundHttpEgressError("PROXY_UNREACHABLE", "Synthetic transport failure"),
+    );
+    await expect(
+      createGatewayManualFetcher({ fetchImpl: policy }).fetchManualPage(HTTP_TARGET, OPTIONS),
+    ).resolves.toEqual({ ok: false, reason: "fetch-failed", sourceRefusal: "access-denied" });
+    await expect(
+      createGatewayManualFetcher({ fetchImpl: unavailable }).fetchManualPage(HTTP_TARGET, OPTIONS),
+    ).resolves.toEqual({ ok: false, reason: "fetch-failed" });
   });
 
   it("fails closed and drops the error text on a transport failure (SSRF/TLS/DNS/timeout)", async () => {

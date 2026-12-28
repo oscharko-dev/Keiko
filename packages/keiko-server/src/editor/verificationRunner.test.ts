@@ -2347,42 +2347,49 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
 
   // #4522: an install for the native runtime's own shell names that consumer and its closed refusal,
   // so the timeline tells it from the governed steps' own install.
-  it("names the host-shell consumer and its refusal on the dependencies line", async () => {
-    const events: ServerLogEvent[] = [];
-    const hostShell: VerificationReport = {
-      ...report(["targeted-test"]),
-      dependencies: {
-        state: "refused",
-        lockfile: "present",
-        exitCode: null,
-        durationMs: 3,
-        detail: "the lockfile does not record what package.json declares",
-        refusalReason: "lockfile-mismatch",
-        consumer: "host-shell",
-      },
-    };
-    const manager = makeManager({
-      activityLog: { write: (event): void => void events.push(event) },
-      execute: fakePort(hostShell).port,
-    });
+  it.each(["lockfile-mismatch", "installed-platform-foreign"] as const)(
+    "names the host-shell consumer and its refusal %s on the dependencies line",
+    async (refusalReason) => {
+      const events: ServerLogEvent[] = [];
+      const hostShell: VerificationReport = {
+        ...report(["targeted-test"]),
+        dependencies: {
+          state: "refused",
+          lockfile: "present",
+          exitCode: null,
+          durationMs: 3,
+          detail: "the lockfile does not record what package.json declares",
+          refusalReason,
+          consumer: "host-shell",
+        },
+      };
+      const manager = makeManager({
+        activityLog: { write: (event): void => void events.push(event) },
+        execute: fakePort(hostShell).port,
+      });
 
-    await manager.runToReport(
-      input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts", correlationId: "deps-shell" }),
-      new AbortController().signal,
-    );
+      await manager.runToReport(
+        input({
+          kinds: ["targeted-test"],
+          targetPath: "src/a.test.ts",
+          correlationId: "deps-shell",
+        }),
+        new AbortController().signal,
+      );
 
-    const line = events.find((event) => event.op === "editor.verification.dependencies");
-    expect(line).toMatchObject({
-      correlationId: "deps-shell",
-      extra: { state: "refused", refusalReason: "lockfile-mismatch", consumer: "host-shell" },
-    });
-    const proven = expectActivityLogProof(
-      "editor.verification.dependencies.emitted-line",
-      formatActivityLogProofLine(line ?? {}),
-    );
-    expect(proven).toMatchObject({ consumer: "host-shell", refusalReason: "lockfile-mismatch" });
-    expect(JSON.stringify(line)).not.toContain("package.json declares");
-  });
+      const line = events.find((event) => event.op === "editor.verification.dependencies");
+      expect(line).toMatchObject({
+        correlationId: "deps-shell",
+        extra: { state: "refused", refusalReason, consumer: "host-shell" },
+      });
+      const proven = expectActivityLogProof(
+        "editor.verification.dependencies.emitted-line",
+        formatActivityLogProofLine(line ?? {}),
+      );
+      expect(proven).toMatchObject({ consumer: "host-shell", refusalReason });
+      expect(JSON.stringify(line)).not.toContain("package.json declares");
+    },
+  );
 
   // #4522: a tree Keiko did not install is left alone, and the timeline says so: nothing installed,
   // no receipt of this process, for the run's own shell.

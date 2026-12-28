@@ -1,5 +1,16 @@
 import type { ProjectWithAvailability } from "@/lib/types";
 
+/** Look up a registration using its display spelling or its server-verified execution root. */
+export function repositoryRegistration(
+  repositories: readonly ProjectWithAvailability[],
+  root: string,
+): ProjectWithAvailability | undefined {
+  return (
+    repositories.find((entry) => entry.path === root) ??
+    repositories.find((entry) => entry.workspaceRoot === root)
+  );
+}
+
 /**
  * Whether a registered folder can hold a coding run: it exists, its workspace is current, and the
  * read surface lets the person use it. A folder the server lists as `readable: false` is never

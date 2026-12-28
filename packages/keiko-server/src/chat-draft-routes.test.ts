@@ -2,7 +2,10 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
-import type { CodingWorkbenchHandoffSource } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  codingWorkbenchRequestDraftId,
+  type CodingWorkbenchHandoffSource,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleReadChatDraft,
@@ -102,6 +105,60 @@ describe("private chat draft routes", () => {
       ).status,
     ).toBe(409);
     expect(deps.store.readChatDraft(chatId).text).toBe(TEXT);
+  });
+
+  it("records a late authenticated save settled by a canonical user row without its content", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId, db } = fixture();
+    const writeId = "88809b7e-3c90-4ce8-9d8b-5ba58fbf78a1";
+    const { store } = deps;
+    store.admitChatTurn(
+      "turn",
+      {
+        chatId,
+        role: "user",
+        content: TEXT,
+        timestamp: 100,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      },
+      { identityContent: TEXT, draftSubmission: { writeId } },
+    );
+    const saved = await handleSaveChatDraft(
+      context(cookie, chatId, {
+        text: TEXT,
+        expectedRevision: 0,
+        composerWrite: { id: writeId, retainedChars: 0 },
+      }),
+      deps,
+    );
+    expect(saved).toMatchObject({
+      status: 200,
+      body: { text: "", revision: 1, submissionSettled: true },
+    });
+    expect((await handleReadChatDraft(context(cookie, chatId), deps)).body).toEqual(saved.body);
+    const evidence = sink.events.filter(
+      (line) => line.op === "chat.draft.operation" && line.extra?.submission === "accepted-turn",
+    );
+    expect(evidence).toMatchObject([
+      {
+        correlationId: "draft-test",
+        extra: { action: "save", phase: "completed", httpStatus: 200 },
+      },
+      {
+        correlationId: "draft-test",
+        extra: { action: "read", phase: "completed", httpStatus: 200 },
+      },
+    ]);
+    expect(JSON.stringify(evidence)).not.toContain(TEXT);
+    expect(JSON.stringify(evidence)).not.toContain(writeId);
+    store.failChatTurn(chatId, "turn", "cancelled");
+    expect(db.prepare("SELECT text FROM chat_drafts WHERE chat_id = ?").get(chatId)?.text).toBe("");
+    expect(store.readChatDraft(chatId)).toEqual({ text: "", revision: 1 });
   });
 
   it("refuses unpaired and revoked sessions before accessing draft content", async () => {
@@ -669,6 +726,70 @@ describe("private Coding Workbench draft routes", () => {
         .status,
     ).toBe(404);
     expect((await handleReadCodingWorkbenchDraft(context("", reviewKey), deps)).status).toBe(404);
+  });
+
+  // FU-1222-04.12: a turn summary's edited request is kept with the task it was offered for.
+  it("keeps a task's request apart from the composer and removes it with the task", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId, db } = fixture();
+    const read = (key: string): Promise<RouteResult> =>
+      handleReadCodingWorkbenchDraft(context(cookie, key), deps);
+    const save = (key: string, value: unknown): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, key, value), deps);
+    const draft = { text: TEXT, expectedRevision: 0 };
+    const task = deps.store.codingHistory?.create({
+      projectPath: process.cwd(),
+      title: "Task",
+      modelId: "coding",
+      workspaceId: "ws_request",
+      taskId: "task_request",
+      branch: "keiko/task/request",
+      operatorDigest: "a".repeat(64),
+    });
+    if (task === undefined) throw new Error("Coding History fixture failed");
+    const request = codingWorkbenchRequestDraftId(task.id, "b".repeat(64));
+
+    expect((await save(request, draft)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await read(request)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await save(request, draft)).status).toBe(409);
+    for (const other of [WINDOW_ID, codingWorkbenchRequestDraftId(task.id, "c".repeat(64))])
+      expect((await read(other)).body).toEqual({ text: "", revision: 0 });
+    // Neither an unknown task nor an ordinary Chat owns a request.
+    for (const owner of ["00000000-0000-4000-8000-000000000000", chatId]) {
+      const foreign = codingWorkbenchRequestDraftId(owner, "b".repeat(64));
+      expect((await save(foreign, draft)).status).toBe(404);
+    }
+    for (const malformed of [
+      `coding-request-${task.id}`,
+      `${request}0`,
+      `${request}\n`,
+      "coding-request--",
+    ])
+      expect((await read(malformed)).status).toBe(404);
+    expect((await handleReadCodingWorkbenchDraft(context("", request), deps)).status).toBe(404);
+
+    await save(WINDOW_ID, { text: "Composer text", expectedRevision: 0 });
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    for (const event of events)
+      expectActivityLogProof("chat.draft.operation.lifecycle", formatActivityLogProofLine(event));
+    expect(
+      events.slice(0, 2).map(({ extra }) => [extra?.phase, extra?.surface, extra?.workbenchDraft]),
+    ).toEqual([
+      ["started", "coding-workbench", "request"],
+      ["completed", "coding-workbench", "request"],
+    ]);
+    expect(events.at(-1)?.extra?.workbenchDraft).toBeUndefined();
+    for (const privateValue of [TEXT, task.id, request])
+      expect(JSON.stringify(events)).not.toContain(privateValue);
+
+    deps.store.deleteProject(process.cwd());
+    expect((await read(request)).status).toBe(404);
+    // A save already under way when the task went cannot bring its text back.
+    expect((await save(request, { text: TEXT, expectedRevision: 1 })).status).toBe(404);
+    expect(db.prepare("SELECT window_id FROM coding_workbench_drafts").all()).toEqual([
+      { window_id: WINDOW_ID },
+    ]);
   });
 
   it("mounts authenticated reads and writes and restores the composer text after a reload", async () => {

@@ -497,6 +497,26 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  // `location` covers a home, a drive and every folder directly in home alike (source-breadth.ts), so
+  // its title may only say what is true for all of them.
+  it("does not call an ordinary folder in home a user or drive folder", async () => {
+    const { connectImpl } = renderAdd();
+    connectImpl.mockResolvedValueOnce({
+      confirmationRequired: { reason: "location", fileCount: 12, capped: false },
+    });
+
+    await pickFolder("/Users/dev/keiko-docs");
+
+    expect(
+      await screen.findByRole("region", { name: "“keiko-docs” is a whole top-level folder" }),
+    ).toHaveTextContent("With all its subfolders that is 12 files.");
+    expect(
+      translateLocalKnowledge("de", "localKnowledge.add.broad.title.location", {
+        folder: "keiko-docs",
+      }),
+    ).toBe("„keiko-docs“ ist ein ganzer Hauptordner");
+  });
+
   it("adds the folder with the confirmation once the person says Add all", async () => {
     const { connectImpl, onAdded } = renderAdd();
     connectImpl.mockResolvedValueOnce(BROAD);
@@ -598,7 +618,7 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
       await screen.findByText(t("localKnowledge.add.broad.text.more", { count: 500 })),
     ).toBeVisible();
     expect(
-      screen.getByText(t("localKnowledge.add.broad.title.count", { folder: "archive" })),
+      screen.getByText(t("localKnowledge.add.broad.title.partial", { folder: "archive" })),
     ).toBeVisible();
   });
 });

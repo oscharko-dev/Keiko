@@ -30,12 +30,15 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active" },
       { session: "active", revert: STATE },
       { session: "active", revert: { ...STATE, staged: true } },
+      { session: "active", revert: { ...STATE, staged: true, restoreUnavailable: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexPathCount: 3 } },
       { session: "active", revert: { ...STATE, fileCount: 0, unsettled: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
       { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
       { session: "active", revert: { ...STATE, fileCount: 0, unavailable: "windows" } },
       { session: "active", revert: { ...STATE, files: [] } },
+      { session: "active", revert: { ...STATE, unattributed: { count: 1, paths: [] } } },
+      { session: "active", revert: { ...STATE, unattributed: { count: 2, paths: ["a.ts"] } } },
       { session: "active", revert: { ...STATE, files: [FILE, { ...FILE, path: "Über uns.md" }] } },
       {
         session: "active",
@@ -66,6 +69,14 @@ describe("turn revert contract (B3, S04)", () => {
     ["revert state on an unpaired caller", { session: "unpaired", revert: STATE }],
     ["a non-object revert", { session: "active", revert: "staged" }],
     ["a missing count", { session: "active", revert: { staged: false, fileCount: 1 } }],
+    [
+      "unavailable Restore without an Undo",
+      { session: "active", revert: { ...STATE, restoreUnavailable: true } },
+    ],
+    [
+      "a nonliteral Restore refusal",
+      { session: "active", revert: { ...STATE, staged: true, restoreUnavailable: false } },
+    ],
     ["a path smuggled into the state", { session: "active", revert: { ...STATE, path: "a.ts" } }],
     ["a non-boolean staged flag", { session: "active", revert: { ...STATE, staged: "yes" } }],
     ["a negative count", { session: "active", revert: { ...STATE, additions: -1 } }],
@@ -115,6 +126,36 @@ describe("turn revert contract (B3, S04)", () => {
       `a file entry ${JSON.stringify(file).slice(0, 60)}`,
       { session: "active", revert: { ...STATE, files: [file] } },
     ]),
+    ...[
+      ["a.ts"],
+      { count: 0, paths: [] },
+      { count: STATE.fileCount + 1, paths: [] },
+      { count: 1, paths: ["a.ts", "b.ts"] },
+      { count: 1, paths: ["cod\u202eexe.ts"] },
+      { count: 1, paths: "a.ts" },
+      { count: 1 },
+      { count: 1, paths: [], reason: "x" },
+    ].map((unattributed): [string, unknown] => [
+      `unattributed files ${JSON.stringify(unattributed)}`,
+      { session: "active", revert: { ...STATE, unattributed } },
+    ]),
+    [
+      "more unattributed paths than the bound",
+      {
+        session: "active",
+        revert: {
+          ...STATE,
+          fileCount: 500,
+          unattributed: {
+            count: 500,
+            paths: Array.from(
+              { length: CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES + 1 },
+              () => FILE.path,
+            ),
+          },
+        },
+      },
+    ],
     ["a string count", { session: "active", revert: { ...STATE, fileCount: "2" } }],
     [
       "a count above the bound",

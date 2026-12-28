@@ -19,6 +19,7 @@ import {
   readActiveCentralEmbeddingEpoch,
   updateCapsuleState,
   addSourceToCapsule,
+  capsuleCanAnswer,
   createCapsule,
   createCapsuleSet,
   getCapsule,
@@ -26,7 +27,9 @@ import {
   openKnowledgeStore,
   resolveKnowledgeStorePath,
   updateCapsuleDetails,
+  updateSourceScopeInCapsule,
   upsertExtractionCheckpoint,
+  type KnowledgeStore,
   type OcrAdapter,
 } from "@oscharko-dev/keiko-local-knowledge";
 import { seedCapsuleWithVectors } from "@oscharko-dev/keiko-local-knowledge/testing";
@@ -54,7 +57,7 @@ import {
   type OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { UiHandlerDeps } from "./deps.js";
-import type { RouteContext, RouteResult } from "./routes.js";
+import { matchRoute, STREAMING, type RouteContext, type RouteResult } from "./routes.js";
 import {
   centralEmbeddingModel,
   configuredEmbeddingModelIds,
@@ -943,23 +946,81 @@ describe("local-knowledge handlers", () => {
       expect(body.sources[0]?.displayName).toBe(explicitName);
     });
 
-    it("refuses a credential file in an ordinary folder, typed or picked", async () => {
+    // FU-1219-44.2: the refusal named the location, so an allowed folder looked denied.
+    it("says that a selected file is refused, typed, picked or reconnected, and names no path", async () => {
       const { tmp, docsRoot } = seeded();
+      const elsewhere = join(tmp, "elsewhere");
+      mkdirSync(elsewhere);
       writeFileSync(join(docsRoot, ".env"), "TOKEN=x\n", "utf8");
-      const typed = await connectTyped(tmp, join(docsRoot, ".env"));
-      expect(typed.status).toBe(400);
-      expect(JSON.stringify(typed.body)).toContain("denied location");
-      const picked = await handleConnectLocalKnowledgeCapsule(
-        {
-          ...baseCtx(tmp, "POST", {
-            scope: { kind: "files", rootPath: docsRoot, files: ["alpha.md", ".env"] },
-            displayName: "Docs",
-          }),
-          params: { capsuleId: "cap-1" },
-        },
-        depsFor(tmp),
+      const env = openStoreForDeps(depsFor(tmp));
+      addSourceToCapsule(env.store, "cap-1" as KnowledgeCapsuleId, {
+        id: "src-files" as KnowledgeSourceId,
+        displayName: "Settings",
+        tags: [],
+        scope: { kind: "files", rootPath: elsewhere, files: [".env"] },
+      });
+      env.close();
+      const events: ServerLogEvent[] = [];
+      setServerLogger(
+        createServerLogger({ sink: { write: (event) => events.push(event) }, level: "info" }),
       );
-      expect(picked.status).toBe(400);
+      const picked = {
+        ...baseCtx(tmp, "POST", {
+          scope: { kind: "files", rootPath: docsRoot, files: ["alpha.md", ".env"] },
+          displayName: "Docs",
+        }),
+        params: { capsuleId: "cap-1" },
+        correlationId: "refused-file-0001",
+      };
+      const reconnected = {
+        ...baseCtx(tmp, "PATCH", { rootPath: docsRoot }),
+        params: { capsuleId: "cap-1", sourceId: "src-files" },
+        correlationId: "refused-file-0002",
+      };
+
+      const refusals = [
+        await connectTyped(tmp, join(docsRoot, ".env")),
+        await handleConnectLocalKnowledgeCapsule(picked, depsFor(tmp)),
+        await handleRebindLocalKnowledgeCapsuleSource(reconnected, depsFor(tmp)),
+      ];
+
+      for (const refusal of refusals) {
+        expect(refusal).toEqual({
+          status: 400,
+          body: {
+            error: {
+              code: "INVALID_REQUEST",
+              message: "At least one selected file is not allowed and cannot be indexed.",
+            },
+          },
+        });
+      }
+      // Each refusal is one body-free denial line of its own request.
+      const denials = events.filter((event) => event.op === "workspace.root.denied");
+      expect(denials).toHaveLength(3);
+      expect(denials.slice(1).map((event) => event.correlationId)).toEqual([
+        "refused-file-0001",
+        "refused-file-0002",
+      ]);
+      for (const denial of denials) {
+        const line = formatActivityLogProofLine(denial);
+        expect(expectActivityLogProof("workspace.root.denied.line", line)).toMatchObject({
+          reason: "denied-locus",
+          errorKind: "authority-denied",
+        });
+        expect(line).not.toContain(".env");
+        expect(line).not.toContain(tmp);
+      }
+    });
+
+    it("still names the location when the folder of a selected file is the denied part", async () => {
+      const { tmp } = seeded();
+      const deniedRoot = join(tmp, ".ssh");
+      mkdirSync(deniedRoot);
+      writeFileSync(join(deniedRoot, "notes.md"), "# Notes\n", "utf8");
+      const refused = await connectTyped(tmp, join(deniedRoot, "notes.md"));
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(refused.body)).toContain("denied location");
     });
 
     it("leaves a missing path and a folder with globs to the folder rules", async () => {
@@ -1146,6 +1207,52 @@ describe("local-knowledge handlers", () => {
         }),
       },
     ]);
+  });
+
+  it("keeps an indexed source answering after the user approves a new root", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-rebind-indexed-"));
+    tempDirs.push(tmp);
+    const oldRoot = join(tmp, "old-manual");
+    const newRoot = join(tmp, "new-manual");
+    mkdirSync(oldRoot);
+    mkdirSync(newRoot);
+    const pod = capsuleId("cap-1");
+    const source = "src-rebind" as KnowledgeSourceId;
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: pod,
+        sourceId: source,
+        text: "The old guide.",
+      });
+      updateCapsuleState(store, pod, "ready");
+      updateSourceScopeInCapsule(store, pod, source, {
+        kind: "folder",
+        rootPath: oldRoot,
+        recursive: true,
+      });
+      const vectors = store._internal.db.prepare("SELECT id FROM vectors WHERE capsule_id = ?");
+      const previous = vectors.all(pod);
+      expect(previous.length).toBeGreaterThan(0);
+      const response = await handleRebindLocalKnowledgeCapsuleSource(
+        {
+          ...baseCtx(tmp, "PATCH", { rootPath: newRoot }),
+          params: { capsuleId: pod, sourceId: source },
+        },
+        depsFor(tmp),
+      );
+      expect(response).toMatchObject({
+        status: 200,
+        body: { capsule: { lifecycleState: "ready" } },
+      });
+      const rebound = getCapsule(store, pod);
+      expect(rebound !== undefined && capsuleCanAnswer(store, rebound)).toBe(true);
+      expect(vectors.all(pod)).toEqual(previous);
+    } finally {
+      store.close();
+    }
   });
 
   it("rejects rebind when another source already uses the target root and scope", async () => {
@@ -3169,6 +3276,59 @@ describe("local-knowledge handlers", () => {
     expect(jobs[2]).toMatchObject({ status: "succeeded", processed_documents: 1 });
   });
 
+  // Both modes process every document, but only a rebuild reads the files again (FU-1219-27.6).
+  it.each([
+    ["full-reembed", "folder", false],
+    ["full-rebuild", "folder", true],
+    ["full-reembed", "repository", false],
+    ["full-rebuild", "repository", true],
+  ] as const)("%s of an unchanged %s pod reads its files again: %s", async (mode, kind, reads) => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const root = join(tmp, "docs");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "policy.md"), "# Policy\n\nAlpha beta gamma delta.\n", "utf8");
+    const { store, capId } = seedStore(tmp);
+    addSourceToCapsule(store, capId, {
+      id: "src-1" as never,
+      displayName: "Policies",
+      tags: [],
+      scope:
+        kind === "folder"
+          ? { kind, rootPath: root, recursive: true }
+          : { kind, repositoryRoot: root },
+    });
+    store.close();
+    const deps = depsFor(tmp);
+    const reindex = (requested: string): ReturnType<typeof handleReindexLocalKnowledgeCapsule> =>
+      handleReindexLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "POST", { mode: requested }), params: { capsuleId: "cap-1" } },
+        deps,
+      );
+    const inStore = <T>(read: (db: KnowledgeStore["_internal"]["db"]) => T): T => {
+      const opened = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      try {
+        return read(opened._internal.db);
+      } finally {
+        opened.close();
+      }
+    };
+
+    expect((await reindex("changed-files")).status).toBe(200);
+    inStore((db) => {
+      db.exec("UPDATE documents SET last_extracted_at = 1");
+    });
+    const result = await reindex(mode);
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const extractedAt = inStore(
+      (db) => db.prepare("SELECT last_extracted_at AS at FROM documents").get()?.at,
+    );
+    expect(extractedAt !== 1).toBe(reads);
+  });
+
   // "Retry failed files" on a pod an earlier model left behind, with no failed file: the pod still
   // has to be moved, or the button does nothing and the pod keeps refusing questions.
   it.each(["full-reembed", "repair-failed"])(
@@ -3256,7 +3416,11 @@ describe("local-knowledge handlers", () => {
     );
 
     expect(cutOver).toBe(true);
-    expect(result.status).toBe(409);
+    // The run's own closed code: the pod page tells a changed search model from a failed run by it.
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: { code: "SEARCH_MODEL_CHANGED" }, capsuleId: String(capId) },
+    });
     const inspect = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
     });
@@ -3383,6 +3547,49 @@ describe("local-knowledge handlers", () => {
       expect(centralEmbeddingModel(centralLargeConfig())).toEqual({
         modelId: "text-embedding-3-large",
         provider: embeddingProviderIdentityForTest("https://gateway.example.test/v1"),
+      });
+    },
+  );
+
+  it.each(["changed-files", "resume"] as const)(
+    "ends the %s request of a run its model answered with other vectors with that cause",
+    async (mode) => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+      tempDirs.push(tmp);
+      const docsRoot = join(tmp, "docs");
+      mkdirSync(docsRoot, { recursive: true });
+      writeFileSync(join(docsRoot, "policy.md"), "# Policy\n\nAlpha beta gamma.\n", "utf8");
+      const { store, capId } = seedStore(tmp);
+      addSourceToCapsule(store, capId, {
+        id: "src-1" as never,
+        displayName: "Policies",
+        tags: [],
+        scope: { kind: "folder", rootPath: docsRoot, recursive: true },
+      });
+      store.close();
+      const refresh = (deps: UiHandlerDeps): Promise<RouteResult> =>
+        handleReindexLocalKnowledgeCapsule(
+          { ...baseCtx(tmp, "POST", { mode }), params: { capsuleId: "cap-1" } },
+          deps,
+        );
+      expect((await refresh(depsFor(tmp))).status).toBe(200);
+      writeFileSync(join(docsRoot, "policy.md"), "# Policy\n\nAlpha beta delta.\n", "utf8");
+
+      const ended = await refresh({
+        ...depsFor(tmp),
+        localKnowledgeEmbeddingRequest: (request): Promise<OpenAIEmbeddingOutcome> =>
+          Promise.resolve({
+            ok: true as const,
+            value: {
+              vector: Float32Array.from({ length: 768 }, (_, index) => (index + 1) / 1000),
+              modelId: request.modelId,
+            },
+          }),
+      });
+
+      expect(ended).toMatchObject({
+        status: 409,
+        body: { error: { code: "INCOMPATIBLE_EMBEDDING_IDENTITY" }, capsuleId: String(capId) },
       });
     },
   );
@@ -4978,6 +5185,177 @@ describe("local-knowledge handlers", () => {
     expect(row.finished_at).not.toBeNull();
     expect(row.cancellation_requested).toBe(1);
   });
+
+  it.each([
+    ["src-1", "src-2", "stale", false],
+    ["src-2", "src-1", "ready", true],
+  ] as const)(
+    "removes only %s and keeps the remaining Pod state truthful",
+    async (removed, kept, state, searchable) => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-remove-source-"));
+      tempDirs.push(tmp);
+      const dbPath = resolveKnowledgeStorePath({ runtimeStateDir: tmp });
+      const store = openKnowledgeStore({ dbPath });
+      try {
+        await seedCapsuleWithVectors(store, { capsuleId: "cap-1", sourceId: "src-1" });
+        addSourceToCapsule(store, capsuleId("cap-1"), {
+          id: "src-2" as KnowledgeSourceId,
+          displayName: "Notes",
+          tags: [],
+          scope: { kind: "folder", rootPath: join(tmp, "docs-b"), recursive: true },
+        });
+        updateCapsuleState(store, capsuleId("cap-1"), "ready");
+        const events: ServerLogEvent[] = [];
+        setServerLogger(
+          createServerLogger({ sink: { write: (event) => events.push(event) }, level: "info" }),
+        );
+        const route = matchRoute(
+          "DELETE",
+          `/api/local-knowledge/capsules/cap-1/sources/${removed}`,
+        );
+        if (route === undefined || route === "method-not-allowed")
+          throw new Error("Source removal route is missing");
+        const result = await route.definition.handler(
+          { ...baseCtx(tmp, "DELETE", { confirm: true }), params: route.params },
+          depsFor(tmp),
+        );
+        expect(result).toMatchObject({ status: 200 });
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            op: "local-knowledge.source.connect",
+            extra: expect.objectContaining({ route: "remove", outcome: "removed" }) as unknown,
+          }),
+        );
+        expect(getCapsule(store, capsuleId("cap-1"))).toMatchObject({
+          lifecycleState: state,
+          sourceIds: [kept],
+        });
+        const removedVectors = store._internal.db
+          .prepare("SELECT id FROM vectors WHERE source_id = ?")
+          .all(removed);
+        expect(removedVectors).toEqual([]);
+        expect(
+          store._internal.db.prepare("SELECT id FROM vectors WHERE source_id = ?").all(kept)
+            .length > 0,
+        ).toBe(searchable);
+      } finally {
+        store.close();
+      }
+    },
+  );
+
+  function sourceRemovalRequest(
+    tmp: string,
+    endpoint: string,
+  ): (confirm: boolean) => Promise<RouteResult> {
+    const route = matchRoute("DELETE", `/api/local-knowledge/capsules/cap-1/${endpoint}`);
+    if (route === undefined || route === "method-not-allowed") throw new Error("Missing route");
+    return async (confirm): Promise<RouteResult> => {
+      const outcome = await route.definition.handler(
+        { ...baseCtx(tmp, "DELETE", { confirm }), params: route.params },
+        depsFor(tmp),
+      );
+      if (outcome === STREAMING) throw new Error("Source removal returned a stream");
+      return outcome;
+    };
+  }
+
+  it.each([
+    ["sources/src-1", true],
+    ["connection", true],
+    ["connection", false],
+  ] as const)(
+    "requires confirmation and removes an interrupted source through %s, second source: %s",
+    async (endpoint, secondSource) => {
+      const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-interrupted-remove-"));
+      tempDirs.push(tmp);
+      const store = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      const pod = capsuleId("cap-1");
+      try {
+        await seedCapsuleWithVectors(store, { capsuleId: pod, sourceId: "src-1" });
+        const linked = secondSource ? ["src-1", "src-2"] : ["src-1"];
+        if (secondSource) {
+          addSourceToCapsule(store, pod, {
+            id: "src-2" as KnowledgeSourceId,
+            displayName: "Unrelated source",
+            tags: [],
+            scope: { kind: "folder", rootPath: join(tmp, "other"), recursive: true },
+          });
+        }
+        const remove = sourceRemovalRequest(tmp, endpoint);
+        expect((await remove(false)).status).toBe(400);
+        const release = holdPodForIndexing(pod);
+        try {
+          expect((await remove(true)).status).toBe(409);
+          expect(getCapsule(store, pod)).toMatchObject({ sourceIds: linked });
+        } finally {
+          release();
+        }
+        const events: ServerLogEvent[] = [];
+        setServerLogger(
+          createServerLogger({ sink: { write: (event) => events.push(event) }, level: "info" }),
+        );
+        const settledJobLines = (): readonly ServerLogEvent[] =>
+          events.filter(
+            (line) =>
+              line.op === "indexing.pod.state-settled" &&
+              line.correlationId === "interrupted-remove",
+          );
+        store._internal.db
+          .prepare(
+            "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, status, total_documents, processed_documents, failed_documents, skipped_documents, resume_token, cancellation_requested) " +
+              "VALUES ('interrupted-remove', ?, '[\"src-1\"]', 10, 'running', 2, 1, 0, 0, 'doc-1#u0#c3', 0)",
+          )
+          .run(pod);
+        store._internal.db
+          .prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)")
+          .run(
+            `interrupted_index:${pod}`,
+            JSON.stringify({
+              complete: true,
+              inspections: [{ sourceId: "src-1", jobId: "interrupted-remove" }],
+            }),
+          );
+        store._internal.db.exec(
+          "CREATE TRIGGER fixture_refuse_source_removal BEFORE DELETE ON main.capsule_sources " +
+            "WHEN OLD.id = 'src-1' BEGIN SELECT RAISE(ABORT, 'fixture removal refused'); END",
+        );
+        await expect(remove(true)).rejects.toThrow("fixture removal refused");
+        expect(settledJobLines()).toEqual([]);
+        expect(getCapsule(store, pod)).toMatchObject({ sourceIds: linked });
+        expect(
+          store._internal.db
+            .prepare("SELECT status FROM indexing_jobs WHERE id = 'interrupted-remove'")
+            .get(),
+        ).toEqual({ status: "running" });
+        store._internal.db.exec("DROP TRIGGER fixture_refuse_source_removal");
+        expect((await remove(true)).status).toBe(200);
+        expect(settledJobLines()).toHaveLength(1);
+        expect(settledJobLines()[0]).toMatchObject({
+          extra: {
+            capsuleIdDigest: expect.stringMatching(/^[0-9a-f]+$/u) as unknown,
+            podState: secondSource ? "error" : "draft",
+          },
+        });
+        expect(settledJobLines()[0]).not.toHaveProperty("extra.sourceInspectionPending");
+        expect(getCapsule(store, pod)).toMatchObject({
+          sourceIds: endpoint === "connection" ? [] : linked.slice(1),
+        });
+        expect(
+          store._internal.db
+            .prepare("SELECT status FROM indexing_jobs WHERE id = 'interrupted-remove'")
+            .get(),
+        ).toEqual({ status: "failed" });
+        expect(
+          store._internal.db.prepare("SELECT id FROM vectors WHERE capsule_id = ?").all(pod),
+        ).toEqual([]);
+      } finally {
+        store.close();
+      }
+    },
+  );
 
   it("disconnects a capsule by removing its linked sources and resetting it to draft", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));

@@ -15,15 +15,13 @@ import type { ChatMessage } from "./store/index.js";
 import {
   bindChatToolCatalog,
   ChatToolTurn,
-  chatModelToolReadiness,
+  requireChatToolModel,
   type ChatToolTurnPort,
   type ChatToolTurnOptions,
 } from "./chat-tool-turn.js";
 import { requireNoJiraPodRefusal } from "./chat-jira-pod-refusal.js";
 import { requireDispatch } from "./tool-catalog/catalogToolErrors.js";
 import { correlationIdOrUnknown } from "./correlation.js";
-import { logConversationAdmission } from "./conversation-readiness-log.js";
-import { ConversationModelNotReadyError } from "./conversation-readiness-admission.js";
 import {
   isJiraEnvelope,
   prepareAcceptedJiraChatAuthority,
@@ -406,18 +404,7 @@ async function openChatSourcesToolTurn(
   primaryKind: "jira" | "knowledge",
 ): Promise<ChatSourcesToolTurn> {
   const correlation = correlationIdOrUnknown(correlationId);
-  const readinessFailure = chatModelToolReadiness(deps, modelId);
-  if (readinessFailure !== undefined) {
-    const generation = deps.gatewayConfig?.generation();
-    logConversationAdmission(
-      "observation-unavailable",
-      correlation,
-      generation,
-      generation,
-      readinessFailure,
-    );
-    throw new ConversationModelNotReadyError("tool-calling", readinessFailure);
-  }
+  requireChatToolModel(deps, modelId, correlation);
   const jira = await primaryCatalog(deps, message.chatId, primaryKind);
   requireDispatch(jira !== undefined, "denied", "authority-invalid");
   const {

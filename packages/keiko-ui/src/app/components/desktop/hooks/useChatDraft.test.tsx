@@ -1,6 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatDraft, ChatDraftUpdate } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  MAX_DESKTOP_CHAT_INPUT_BYTES,
+  MAX_DESKTOP_CHAT_INPUT_CHARS,
+  type ChatDraft,
+  type ChatDraftUpdate,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
 import {
   readChatDraft,
@@ -46,6 +51,10 @@ function controller(): ChatDraftController {
   return new ChatDraftController(vi.fn());
 }
 
+const composerWrite = (retainedChars = 0): object => ({
+  composerWrite: { id: expect.stringMatching(/^[0-9a-f-]{36}$/u), retainedChars },
+});
+
 describe("private chat drafts", () => {
   it("hydrates a saved draft and never persists the body in browser storage", async () => {
     const local = vi.spyOn(Object.getPrototypeOf(window.localStorage) as Storage, "setItem");
@@ -69,6 +78,31 @@ describe("private chat drafts", () => {
     act(() => result.current.setText("B pending"));
     rerender({ id: "a" });
     expect(result.current.text).toBe("A pending");
+  });
+
+  it("reports a replacement only to the composer that owns the visible draft", async () => {
+    const remote = deferred<ChatDraft>();
+    const replaced = vi.fn();
+    vi.mocked(readChatDraft).mockImplementation((id) =>
+      id === "a" ? remote.promise : Promise.resolve({ text: "Visible chat B", revision: 1 }),
+    );
+    const { result, rerender } = renderHook(({ id }) => useChatDraft(id, replaced), {
+      initialProps: { id: "a" },
+    });
+    act(() => result.current.setText("Typed in chat A"));
+    rerender({ id: "b" });
+    await waitFor(() => expect(result.current.text).toBe("Visible chat B"));
+    replaced.mockClear();
+
+    await act(async () => remote.resolve({ text: "Stored chat A", revision: 2 }));
+    await act(async () => result.current.controller.save("a"));
+
+    expect(writeChatDraft).toHaveBeenCalledWith(
+      "a",
+      expect.objectContaining({ text: "Stored chat A\n\nTyped in chat A" }),
+    );
+    expect(result.current.text).toBe("Visible chat B");
+    expect(replaced).not.toHaveBeenCalled();
   });
 
   it("distinguishes an unsuccessful initial read from an unsaved user edit", async () => {
@@ -98,6 +132,7 @@ describe("private chat drafts", () => {
     expect(writeChatDraft).toHaveBeenLastCalledWith("a", {
       text: "newer local",
       expectedRevision: 0,
+      ...composerWrite(),
     });
     expect(draft.entry("a").phase).toBe("saved");
     expect(draft.hasUnsaved()).toBe(false);
@@ -117,9 +152,113 @@ describe("private chat drafts", () => {
     expect(writeChatDraft).toHaveBeenCalledExactlyOnceWith("a", {
       text: "latest",
       expectedRevision: 8,
+      ...composerWrite(),
     });
     expect(draft.entry("a").phase).toBe("saved");
     expect(draft.hasUnsaved()).toBe(false);
+  });
+
+  it("saves identical text as a new edit while the first submission still holds its draft", async () => {
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "Same words");
+    await draft.save("a");
+    const first = vi.mocked(writeChatDraft).mock.lastCall?.[1].composerWrite;
+    draft.holdJoin("a", "first turn");
+    draft.setText("a", "Same words", true);
+    draft.releaseJoin("a", "first turn");
+    await draft.save("a");
+    const second = vi.mocked(writeChatDraft).mock.lastCall?.[1];
+    expect(first?.id).toBeDefined();
+    expect(second).toMatchObject({ text: "Same words", expectedRevision: 1 });
+    expect(second?.composerWrite?.id).toBeDefined();
+    expect(second?.composerWrite?.id).not.toBe(first?.id);
+  });
+
+  it("keeps the active edit through a late save and reread that project the submitted text out", async () => {
+    const replaced = vi.fn();
+    const draft = new ChatDraftController(vi.fn(), replaced);
+    await draft.refresh("a");
+    draft.setText("a", "Recoverable question");
+    draft.holdJoin("a", "pending turn");
+    const projected = { text: "", revision: 1, submissionSettled: true } as const;
+    vi.mocked(writeChatDraft).mockResolvedValueOnce(projected);
+    await draft.save("a");
+    vi.mocked(readChatDraft).mockResolvedValueOnce(projected);
+    await draft.refresh("a");
+    expect(draft.entry("a").text).toBe("Recoverable question");
+    expect(replaced).not.toHaveBeenCalled();
+    expect(draft.hasUnsaved()).toBe(false);
+  });
+
+  it.each([false, true])(
+    "drops the retired older text when the combined write is acknowledged (submitted %s)",
+    async (submitted) => {
+      vi.useFakeTimers();
+      const draft = controller();
+      const initial = deferred<ChatDraft>();
+      vi.mocked(readChatDraft).mockReturnValueOnce(initial.promise);
+      const loading = draft.refresh("a");
+      draft.setText("a", "Sent text");
+      draft.holdJoin("a", "send");
+      initial.resolve({ text: "Earlier draft", revision: 3 });
+      await loading;
+      vi.mocked(writeChatDraft).mockResolvedValueOnce(
+        submitted
+          ? { text: "", revision: 4, submissionSettled: true }
+          : { text: "Sent text", revision: 4 },
+      );
+      await draft.save("a");
+      expect(draft.entry("a").text).toBe("Sent text");
+      draft.setText("a", "");
+      draft.releaseJoin("a", "send");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(draft.entry("a").text).toBe("");
+      expect(
+        vi
+          .mocked(writeChatDraft)
+          .mock.calls.slice(1)
+          .map(([, update]) => update.text),
+      ).not.toContain("Earlier draft");
+    },
+  );
+
+  it("keeps a recovered question returned by the save that emptied another draft", async () => {
+    vi.useFakeTimers();
+    const draft = controller();
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text: "Other draft", revision: 3 });
+    await draft.refresh("a");
+    draft.setText("a", "");
+    vi.mocked(writeChatDraft).mockResolvedValueOnce({ text: "Recovered question", revision: 5 });
+    await draft.save("a");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(draft.entry("a")).toMatchObject({ text: "Recovered question", phase: "saved" });
+    expect(draft.hasUnsaved()).toBe(false);
+    expect(writeChatDraft).toHaveBeenCalledExactlyOnceWith("a", { text: "", expectedRevision: 3 });
+  });
+
+  it("joins a recovered question with typing that arrived while an earlier clear was pending", async () => {
+    vi.useFakeTimers();
+    const draft = controller();
+    vi.mocked(readChatDraft).mockResolvedValueOnce({ text: "Other draft", revision: 3 });
+    await draft.refresh("a");
+    draft.setText("a", "");
+    const result = deferred<ChatDraft>();
+    vi.mocked(writeChatDraft).mockReturnValueOnce(result.promise);
+    const clearing = draft.save("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeChatDraft).toHaveBeenCalledOnce();
+    draft.setText("a", "New words");
+    result.resolve({ text: "Recovered question", revision: 5 });
+    await clearing;
+    expect(draft.entry("a").text).toBe("New words");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(writeChatDraft).toHaveBeenLastCalledWith("a", {
+      text: "Recovered question\n\nNew words",
+      expectedRevision: 5,
+      ...composerWrite(),
+    });
+    expect(draft.entry("a").text).toBe("Recovered question\n\nNew words");
   });
 
   it("preserves newer typing while an earlier save is pending", async () => {
@@ -135,11 +274,16 @@ describe("private chat drafts", () => {
     expect(draft.entry("a").text).toBe("newer");
     expect(draft.hasUnsaved()).toBe(true);
     await draft.save("a");
-    expect(writeChatDraft).toHaveBeenLastCalledWith("a", { text: "newer", expectedRevision: 1 });
+    expect(writeChatDraft).toHaveBeenLastCalledWith("a", {
+      text: "newer",
+      expectedRevision: 1,
+      ...composerWrite(),
+    });
     expect(draft.hasUnsaved()).toBe(false);
   });
 
   it("preserves an explicit clear while the initial saved draft is still loading", async () => {
+    vi.useFakeTimers();
     const draft = controller();
     const pending = deferred<ChatDraft>();
     vi.mocked(readChatDraft).mockReturnValueOnce(pending.promise);
@@ -148,12 +292,14 @@ describe("private chat drafts", () => {
     draft.setText("a", "");
     pending.resolve({ text: "remote", revision: 3 });
     await loading;
-    expect(draft.entry("a")).toMatchObject({ text: "", phase: "conflict" });
+    expect(draft.entry("a")).toMatchObject({ text: "", phase: "unsaved" });
     await draft.save("a");
+    expect(draft.entry("a")).toMatchObject({ text: "remote", phase: "saved" });
     expect(writeChatDraft).not.toHaveBeenCalled();
   });
 
   it("keeps typing during initial load without overwriting an existing saved draft", async () => {
+    vi.useFakeTimers();
     const draft = controller();
     const pending = deferred<ChatDraft>();
     vi.mocked(readChatDraft).mockReturnValueOnce(pending.promise);
@@ -161,18 +307,282 @@ describe("private chat drafts", () => {
     draft.setText("a", "local");
     pending.resolve({ text: "remote", revision: 3 });
     await loading;
-    expect(draft.entry("a")).toMatchObject({ text: "local", phase: "conflict" });
-    await draft.save("a");
+    expect(draft.entry("a")).toMatchObject({ text: "local", phase: "unsaved" });
     expect(writeChatDraft).not.toHaveBeenCalled();
+    await draft.save("a");
+    expect(writeChatDraft).toHaveBeenCalledExactlyOnceWith("a", {
+      text: "remote\n\nlocal",
+      expectedRevision: 3,
+      ...composerWrite(),
+    });
   });
+
+  // Text typed before the saved draft was read met a base nobody had seen. That is not
+  // another window's change, so both texts are kept and saved, and nobody is asked to choose.
+  describe.each(["chat", "coding-workbench"] as const)(
+    "typing before the saved draft is read (%s)",
+    (surface) => {
+      const read = surface === "chat" ? readChatDraft : readCodingWorkbenchDraft;
+      const write = surface === "chat" ? writeChatDraft : writeCodingWorkbenchDraft;
+      const replaced = vi.fn();
+      const saved = { text: "Saved text", revision: 3 };
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        replaced.mockReset();
+        vi.mocked(reportClientDiagnostic).mockClear();
+        vi.mocked(read).mockReset().mockResolvedValue(saved);
+        vi.mocked(write)
+          .mockReset()
+          .mockImplementation(async (_id: string, update: ChatDraftUpdate): Promise<ChatDraft> => ({
+            text: update.text,
+            revision: update.expectedRevision + 1,
+          }));
+      });
+
+      async function typeWhileReading(...texts: readonly string[]): Promise<ChatDraftController> {
+        const draft = new ChatDraftController(vi.fn(), replaced, surface);
+        const pending = deferred<ChatDraft>();
+        vi.mocked(read).mockReturnValueOnce(pending.promise);
+        const loading = draft.refresh("coding");
+        for (const text of texts) draft.setText("coding", text);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(write).not.toHaveBeenCalled();
+        pending.resolve(saved);
+        await loading;
+        return draft;
+      }
+
+      it("keeps and saves both texts, without a conflict", async () => {
+        const draft = await typeWhileReading("New", "New text");
+        expect(draft.entry("coding").phase).toBe("unsaved");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+          text: "Saved text\n\nNew text",
+          expectedRevision: 3,
+          ...(surface === "chat" ? composerWrite() : {}),
+        });
+        expect(draft.entry("coding")).toMatchObject({
+          text: "Saved text\n\nNew text",
+          phase: "saved",
+          conflict: false,
+        });
+        expect(replaced).toHaveBeenCalledOnce();
+        expect(draft.hasUnsaved()).toBe(false);
+        expect(vi.mocked(reportClientDiagnostic).mock.calls).toEqual([
+          [expect.any(String), { composerActivity: "saved-draft-joined" }],
+        ]);
+      });
+
+      it.each([
+        { held: false, wide: false },
+        { held: true, wide: false },
+        { held: false, wide: true },
+        { held: true, wide: true },
+      ])("keeps oversized combined drafts separate ($held, $wide)", async ({ held, wide }) => {
+        const draft = new ChatDraftController(vi.fn(), replaced, surface);
+        const pending = deferred<ChatDraft>();
+        const remote = {
+          text: wide
+            ? "é".repeat(MAX_DESKTOP_CHAT_INPUT_BYTES / 2 - 1)
+            : "a".repeat(MAX_DESKTOP_CHAT_INPUT_CHARS - 1),
+          revision: 3,
+        };
+        vi.mocked(read).mockReturnValueOnce(pending.promise);
+        const loading = draft.refresh("coding");
+        draft.setText("coding", "xy");
+        if (held) draft.holdJoin("coding", "pending turn");
+        pending.resolve(remote);
+        await loading;
+        await vi.advanceTimersByTimeAsync(300);
+        expect(vi.mocked(write).mock.calls).toHaveLength(0);
+        const entry = draft.entry("coding");
+        expect(entry.text).toBe("xy");
+        expect(entry.phase).toBe("conflict");
+        expect(entry.base).toBe(remote);
+        expect(replaced).not.toHaveBeenCalled();
+        expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
+          composerActivity: "saved-draft-size-conflict",
+        });
+      });
+
+      it("leaves the field alone until the typing pauses, then joins once", async () => {
+        const draft = await typeWhileReading("New");
+        await vi.advanceTimersByTimeAsync(299);
+        draft.setText("coding", "New text");
+        await vi.advanceTimersByTimeAsync(299);
+        expect(draft.entry("coding").text).toBe("New text");
+        await vi.advanceTimersByTimeAsync(1);
+        draft.setText("coding", "Saved text\n\nNew text goes on");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(write).toHaveBeenLastCalledWith("coding", {
+          text: "Saved text\n\nNew text goes on",
+          expectedRevision: 4,
+          ...(surface === "chat" ? composerWrite() : {}),
+        });
+      });
+
+      it("restores the saved draft when the typing was taken back before it was read", async () => {
+        const draft = await typeWhileReading("x", "");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding")).toMatchObject({ text: "Saved text", phase: "saved" });
+        expect(draft.hasUnsaved()).toBe(false);
+        expect(write).not.toHaveBeenCalled();
+        expect(reportClientDiagnostic).not.toHaveBeenCalled();
+      });
+
+      it("does not double a text typed again exactly as it was saved", async () => {
+        const draft = await typeWhileReading("Saved text");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding")).toMatchObject({ text: "Saved text", phase: "saved" });
+        expect(write).not.toHaveBeenCalled();
+      });
+
+      it("joins the current saved draft when it is read again before the join", async () => {
+        const draft = await typeWhileReading("New text");
+        vi.mocked(read).mockResolvedValue({ text: "Newer saved text", revision: 4 });
+        await draft.refresh("coding");
+        await expect(draft.prepareClose()).resolves.toBe(true);
+        expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+          text: "Newer saved text\n\nNew text",
+          expectedRevision: 4,
+          ...(surface === "chat" ? composerWrite() : {}),
+        });
+      });
+
+      it("joins after a first read that failed", async () => {
+        const draft = new ChatDraftController(vi.fn(), replaced, surface);
+        vi.mocked(read).mockRejectedValueOnce(new TypeError("offline"));
+        await draft.refresh("coding");
+        draft.setText("coding", "New text");
+        await draft.refresh("coding");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+          text: "Saved text\n\nNew text",
+          expectedRevision: 3,
+          ...(surface === "chat" ? composerWrite() : {}),
+        });
+      });
+
+      it("saves both texts but shows only the sent one while a send holds it", async () => {
+        const draft = await typeWhileReading("Sent text");
+        draft.holdJoin("coding", "send");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+          text: "Saved text\n\nSent text",
+          expectedRevision: 3,
+          ...(surface === "chat" ? composerWrite(saved.text.length) : {}),
+        });
+        expect(draft.entry("coding").text).toBe("Sent text");
+        // Focus reads the draft again while the send is still under way.
+        vi.mocked(read).mockResolvedValue({ text: "Saved text\n\nSent text", revision: 4 });
+        await draft.refresh("coding");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding").text).toBe("Sent text");
+        expect(draft.hasUnsaved()).toBe(false);
+        await expect(draft.prepareClose()).resolves.toBe(true);
+        expect(replaced).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["taken by the send", "", "Saved text"],
+        ["kept after a failure", "Sent text", "Saved text\n\nSent text"],
+      ])("shows and saves what is left once the text was %s", async (_case, left, expected) => {
+        const draft = await typeWhileReading("Sent text");
+        draft.holdJoin("coding", "send");
+        await vi.advanceTimersByTimeAsync(300);
+        draft.setText("coding", left);
+        draft.releaseJoin("coding", "send");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding")).toMatchObject({ text: expected, phase: "saved" });
+        expect(vi.mocked(write).mock.lastCall?.[1].text).toBe(expected);
+        expect(draft.hasUnsaved()).toBe(false);
+      });
+
+      it("waits for the last of two holds", async () => {
+        const draft = await typeWhileReading("Sent text");
+        draft.holdJoin("coding", 1);
+        draft.holdJoin("coding", 2);
+        draft.releaseJoin("coding", 1);
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding").text).toBe("Sent text");
+        draft.releaseJoin("coding");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding").text).toBe("Saved text\n\nSent text");
+      });
+
+      it("does not repeat the text when only the answer of its save was lost", async () => {
+        const draft = await typeWhileReading("Sent text");
+        draft.holdJoin("coding", "send");
+        vi.mocked(write).mockRejectedValueOnce(new TypeError("offline"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding").phase).toBe("failed");
+        vi.mocked(read).mockResolvedValue({ text: "Saved text\n\nSent text", revision: 4 });
+        await draft.refresh("coding");
+        draft.releaseJoin("coding", "send");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding")).toMatchObject({
+          text: "Saved text\n\nSent text",
+          phase: "saved",
+        });
+        expect(write).toHaveBeenCalledOnce();
+      });
+
+      it("asks when another window changes the draft while a send holds the text", async () => {
+        const draft = await typeWhileReading("Sent text");
+        draft.holdJoin("coding", "send");
+        vi.mocked(write).mockRejectedValueOnce(new ApiError("INVALID_REQUEST", "Conflict", 409));
+        await vi.advanceTimersByTimeAsync(300);
+        vi.mocked(read).mockResolvedValue({ text: "Other window", revision: 4 });
+        await draft.refresh("coding");
+        draft.releaseJoin("coding", "send");
+        expect(draft.entry("coding")).toMatchObject({ text: "Sent text", phase: "conflict" });
+        await draft.keepLocal("coding");
+        expect(write).toHaveBeenLastCalledWith("coding", {
+          text: "Saved text\n\nSent text",
+          expectedRevision: 4,
+          ...(surface === "chat" ? composerWrite() : {}),
+        });
+      });
+
+      it("ignores the release of a draft that was removed meanwhile", async () => {
+        const draft = await typeWhileReading("Sent text");
+        draft.holdJoin("coding", "send");
+        draft.forget("coding");
+        draft.releaseJoin("coding", "send");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(write).not.toHaveBeenCalled();
+        expect(draft.hasUnsaved()).toBe(false);
+      });
+
+      it("still asks when another window changes the draft after it was joined", async () => {
+        const draft = await typeWhileReading("New text");
+        vi.mocked(write).mockRejectedValueOnce(new ApiError("INVALID_REQUEST", "Conflict", 409));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(draft.entry("coding")).toMatchObject({
+          text: "Saved text\n\nNew text",
+          phase: "conflict",
+        });
+        await draft.restoreSaved("coding");
+        draft.setText("coding", "Saved text, edited");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(write).toHaveBeenLastCalledWith("coding", {
+          text: "Saved text, edited",
+          expectedRevision: 3,
+          ...(surface === "chat" ? composerWrite() : {}),
+        });
+      });
+    },
+  );
 
   it("keeps typing the window has not drawn yet when a saved draft arrives", async () => {
     const drawn = vi.fn();
     const draft = new ChatDraftController(drawn);
+    await draft.refresh("a");
     const pending = deferred<ChatDraft>();
     vi.mocked(readChatDraft).mockReturnValueOnce(pending.promise);
     const loading = draft.refresh("a");
-    await waitFor(() => expect(readChatDraft).toHaveBeenCalledOnce());
+    await waitFor(() => expect(readChatDraft).toHaveBeenCalledTimes(2));
     drawn.mockClear();
     vi.mocked(reportClientDiagnostic).mockClear();
     draft.noteText("a", "local");
@@ -205,6 +615,45 @@ describe("private chat drafts", () => {
     result.current.controller.setText("a", "typed");
     expect(result.current.text).toBe("saved again");
     await waitFor(() => expect(result.current.text).toBe("typed"));
+  });
+
+  it("draws a replacement in a shared draft without replacing the other composer", async () => {
+    const replaceComposer = vi.fn();
+    vi.mocked(readCodingWorkbenchDraft).mockResolvedValue({ text: "", revision: 1 });
+    const { result } = renderHook(() => {
+      const composer = usePrivateDraft("composer", "coding-workbench", replaceComposer);
+      const summary = usePrivateDraft(
+        "summary",
+        "coding-workbench",
+        undefined,
+        composer.controller,
+      );
+      return { composer, summary };
+    });
+    await waitFor(() => expect(result.current.summary.persistence.phase).toBe("saved"));
+    vi.mocked(readCodingWorkbenchDraft).mockResolvedValueOnce({
+      text: "Recovered summary",
+      revision: 2,
+    });
+    await result.current.summary.controller.refresh("summary");
+    expect(result.current.summary.text).toBe("Recovered summary");
+    expect(result.current.composer.text).toBe("");
+    expect(replaceComposer).not.toHaveBeenCalled();
+  });
+
+  it("saves undrawn typing under its own composer write identity", async () => {
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "Same words");
+    await draft.save("a");
+    const first = vi.mocked(writeChatDraft).mock.lastCall?.[1].composerWrite;
+    draft.holdJoin("a", "first turn");
+    draft.noteText("a", "Same words", true);
+    await draft.save("a");
+    const next = vi.mocked(writeChatDraft).mock.lastCall?.[1];
+    expect(first?.id).toBeDefined();
+    expect(next).toMatchObject({ text: "Same words", expectedRevision: 1, ...composerWrite() });
+    expect(next?.composerWrite?.id).not.toBe(first?.id);
   });
 
   it("draws noted typing exactly once when it is published", () => {
@@ -240,7 +689,11 @@ describe("private chat drafts", () => {
     pending.resolve({ text: "", revision: 2 });
     await loading;
     await draft.save("a");
-    expect(writeChatDraft).toHaveBeenCalledWith("a", { text: "local", expectedRevision: 2 });
+    expect(writeChatDraft).toHaveBeenCalledWith("a", {
+      text: "local",
+      expectedRevision: 2,
+      ...composerWrite(),
+    });
   });
 
   it("never replays a conflicting mutation on focus or repeated refresh", async () => {
@@ -291,6 +744,7 @@ describe("private chat drafts", () => {
     expect(writeChatDraft).toHaveBeenCalledExactlyOnceWith("a", {
       text: "local",
       expectedRevision: 9,
+      ...composerWrite(),
     });
     expect(draft.entry("a").phase).toBe("saved");
   });
@@ -395,6 +849,7 @@ describe("private chat drafts", () => {
     expect(writeChatDraft).toHaveBeenCalledWith("a", {
       text: "Keep the latest edit on reload",
       expectedRevision: 0,
+      ...composerWrite(),
     });
     view.unmount();
   });
@@ -447,6 +902,7 @@ describe("private chat drafts", () => {
     expect(writeChatDraft).toHaveBeenCalledWith("a", {
       text: "Typed during load",
       expectedRevision: 4,
+      ...composerWrite(),
     });
   });
 
@@ -477,6 +933,7 @@ describe("private chat drafts", () => {
       expect(writeChatDraft).toHaveBeenLastCalledWith(editedChat, {
         text: "Typed during close",
         expectedRevision: 0,
+        ...composerWrite(),
       });
     },
   );
@@ -501,6 +958,26 @@ describe("private Coding Workbench drafts", () => {
       }),
     ).resolves.toBe(true);
     expect(draft.entry(key)).toMatchObject({ text: local, phase: "conflict", base: remote });
+  });
+
+  // The review was composed from the typed text alone, so committing it would drop the saved text.
+  it("refuses a handoff composed before the saved draft was joined", async () => {
+    vi.useFakeTimers();
+    vi.mocked(readCodingWorkbenchDraft)
+      .mockReset()
+      .mockResolvedValue({ text: "Saved text", revision: 3 });
+    vi.mocked(writeCodingWorkbenchDraft).mockReset();
+    const draft = new ChatDraftController(vi.fn(), undefined, "coding-workbench");
+    draft.setText("coding", "New text");
+    await draft.refresh("coding");
+    await expect(
+      draft.commitHandoff("coding", "New text", "New text\n\nExcerpt", {
+        binding: "a".repeat(64),
+        expectedReviewRevision: 1,
+        action: "add",
+      }),
+    ).resolves.toBe(false);
+    expect(writeCodingWorkbenchDraft).not.toHaveBeenCalled();
   });
 
   it("restores the window's unsent text after a reload and saves edits to that window", async () => {
@@ -531,6 +1008,7 @@ describe("private Coding Workbench drafts", () => {
 
   it("keeps words typed while the window's saved text is still loading", async () => {
     const pending = deferred<ChatDraft>();
+    vi.mocked(writeCodingWorkbenchDraft).mockClear();
     vi.mocked(readCodingWorkbenchDraft).mockReturnValueOnce(pending.promise);
     const { result } = renderHook(() => usePrivateDraft("window-1", "coding-workbench"));
     await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
@@ -540,8 +1018,14 @@ describe("private Coding Workbench drafts", () => {
       pending.resolve({ text: "saved", revision: 4 });
       await pending.promise;
     });
-    await waitFor(() => expect(result.current.persistence.phase).toBe("conflict"));
+    expect(result.current.persistence.phase).toBe("unsaved");
     expect(result.current.text).toBe("typed");
+    await act(async () => result.current.controller.save("window-1"));
+    expect(writeCodingWorkbenchDraft).toHaveBeenCalledExactlyOnceWith("window-1", {
+      text: "saved\n\ntyped",
+      expectedRevision: 4,
+    });
+    expect(result.current.text).toBe("saved\n\ntyped");
   });
 
   it("stays local without a window identity", async () => {

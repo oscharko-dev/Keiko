@@ -37,6 +37,7 @@ import {
   workspaceEntryAvailabilityFailure,
 } from "@oscharko-dev/keiko-workspace/internal/fs";
 
+import { failureCauseOf, withFailureCause } from "../failure-cause.js";
 import { compileGlobList, matchesAny, type CompiledGlob } from "./glob.js";
 import {
   DEFAULT_DISCOVERY_OPTIONS,
@@ -163,6 +164,8 @@ interface Inspection<T> {
   readonly vanished: boolean;
   // Set when the entry exists but is locked or protected (#4434).
   readonly unavailable: boolean;
+  // What the inspection threw; absent when it succeeded.
+  readonly cause?: unknown;
 }
 
 function inspectionFailure<T>(result: T, error: unknown): Inspection<T> {
@@ -171,6 +174,7 @@ function inspectionFailure<T>(result: T, error: unknown): Inspection<T> {
     result,
     vanished: availability === "vanished",
     unavailable: availability === "unavailable",
+    cause: error,
   };
 }
 
@@ -205,12 +209,15 @@ function resolveAdmittedRealRoot(fs: WorkspaceFs, rootPath: string): string | Di
     return resolveExistingAllowedWorkspaceRealRoot(fs, rootPath);
   } catch (error) {
     if (error instanceof PathDeniedError) {
-      return {
-        code: "PATH_ESCAPE",
-        message: "selected source root is a denied workspace root",
-      };
+      return withFailureCause<DiscoveryError>(
+        { code: "PATH_ESCAPE", message: "selected source root is a denied workspace root" },
+        error,
+      );
     }
-    return { code: "READ_FAILED", message: "realPath failed for selected source root" };
+    return withFailureCause<DiscoveryError>(
+      { code: "READ_FAILED", message: "realPath failed for selected source root" },
+      error,
+    );
   }
 }
 
@@ -221,6 +228,7 @@ interface WalkContext {
   readonly rootStat: WorkspaceStat;
   readonly options: DiscoveryOptions;
   readonly gitIgnore: IgnoreMatcher | undefined;
+  readonly onVanishedFile: ((relativePath: string) => void) | undefined;
   filesYielded: number;
 }
 
@@ -310,17 +318,20 @@ function resolveFileSnapshot(
   const inspected = safeStatFile(ctx.fs, realPath);
   const stat = inspected.result;
   if ("code" in stat) {
-    if (inspected.vanished) return vanishedEntry(ctx);
-    return { kind: "error", error: { ...stat, relativePath } };
+    if (inspected.vanished) return vanishedEntry(ctx, relativePath);
+    return {
+      kind: "error",
+      error: withFailureCause({ ...stat, relativePath }, inspected.cause),
+    };
   }
   return stat.isFile ? { kind: "ready", realPath, stat } : { kind: "skip" };
 }
 
-// A listed entry that no longer exists is skipped and counted: it is gone, so a later prune of
-// its document is correct. A locked or protected entry stays a per-entry READ_FAILED, which keeps
-// the earlier document and marks the scan incomplete instead of inferring deletion (#4434).
-function vanishedEntry(ctx: WalkContext): FileSnapshotResolution {
+// A listed entry that vanished mid-walk leaves the scan uncertain; a clean subsequent walk can
+// establish that it was deleted. A locked entry stays a per-entry READ_FAILED (#4434).
+function vanishedEntry(ctx: WalkContext, relativePath: string): FileSnapshotResolution {
   observeChurn(ctx, "vanished-entry");
+  ctx.onVanishedFile?.(relativePath);
   return { kind: "skip" };
 }
 
@@ -329,11 +340,12 @@ function unresolvedFileSnapshot(
   inspected: Inspection<string | undefined>,
   relativePath: string,
 ): FileSnapshotResolution {
-  if (inspected.vanished) return vanishedEntry(ctx);
+  if (inspected.vanished) return vanishedEntry(ctx, relativePath);
   const message = inspected.unavailable
     ? "entry is locked or not permitted"
     : "entry realpath failed";
-  return { kind: "error", error: { code: "READ_FAILED", message, relativePath } };
+  const error: DiscoveryError = { code: "READ_FAILED", message, relativePath };
+  return { kind: "error", error: withFailureCause(error, inspected.cause) };
 }
 
 function* yieldFileIfAllowed(
@@ -408,10 +420,10 @@ function directorySnapshot(ctx: WalkContext, absolutePath: string): DirectorySna
   return { realPath, stat };
 }
 
-function directoryReadFailure(): DirectoryRead {
+function directoryReadFailure(cause?: unknown): DirectoryRead {
   return {
     ok: false,
-    error: { code: "READ_FAILED", message: "directory read failed" },
+    error: withFailureCause({ code: "READ_FAILED", message: "directory read failed" }, cause),
   };
 }
 
@@ -478,8 +490,8 @@ function safeReadDir(ctx: WalkContext, absolutePath: string): DirectoryRead {
       };
     }
     return { ok: true, entries };
-  } catch {
-    return directoryReadFailure();
+  } catch (cause) {
+    return directoryReadFailure(cause);
   }
 }
 
@@ -566,7 +578,8 @@ function* walkFilesScope(ctx: WalkContext, files: readonly string[]): Generator<
     }
     const exists = pathExists(ctx.fs, abs, "explicit entry presence check failed");
     if (typeof exists !== "boolean") {
-      yield { kind: "error", error: { ...exists, relativePath: rel } };
+      const error = withFailureCause({ ...exists, relativePath: rel }, failureCauseOf(exists));
+      yield { kind: "error", error };
       continue;
     }
     if (!rootSnapshotIsCurrent(ctx)) {
@@ -594,8 +607,11 @@ function pathExists(
 ): boolean | DiscoveryError {
   try {
     return fs.exists(absolutePath);
-  } catch {
-    return { code: "READ_FAILED", message: failureMessage };
+  } catch (cause) {
+    return withFailureCause<DiscoveryError>(
+      { code: "READ_FAILED", message: failureMessage },
+      cause,
+    );
   }
 }
 
@@ -667,6 +683,7 @@ export function* walkSource(
   fs: WorkspaceFs,
   scope: KnowledgeSourceScope,
   options: DiscoveryOptions = DEFAULT_DISCOVERY_OPTIONS,
+  onVanishedFile?: (relativePath: string) => void,
 ): Generator<WalkYield> {
   const bounds = deriveScopeBounds(scope);
   if ("code" in bounds) {
@@ -679,11 +696,14 @@ export function* walkSource(
     return;
   }
   const realRootPath = admittedRoot;
-  const rootStat = safeStatFile(fs, realRootPath).result;
+  const { result: rootStat, cause } = safeStatFile(fs, realRootPath);
   if ("code" in rootStat || !rootStat.isDirectory || rootStat.isSymbolicLink) {
     yield {
       kind: "error",
-      error: { code: "READ_FAILED", message: "selected source root is not a stable directory" },
+      error: withFailureCause(
+        { code: "READ_FAILED", message: "selected source root is not a stable directory" },
+        cause,
+      ),
     };
     return;
   }
@@ -699,6 +719,7 @@ export function* walkSource(
     rootStat,
     options,
     gitIgnore,
+    onVanishedFile,
     filesYielded: 0,
   };
   if (scope.kind === "files") {

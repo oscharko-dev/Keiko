@@ -328,7 +328,7 @@ function nativeVerificationTracker(
       // check's own. A line whose status another command decided proves nothing either way.
       if (input.exitStatusCheck !== entry.kind) return;
       const exitCode = input.exitCode;
-      const result = nativeResult(entry, exitCode, scopeOfCheck(input.checkScopeDigest));
+      const result = nativeResult(entry, exitCode, input);
       const { passed, durationMs, arrivedAtMs, checkScopeDigest } = result;
       hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
       const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
@@ -351,10 +351,11 @@ function nativeVerificationTracker(
 function nativeResult(
   entry: PendingNativeVerification,
   exitCode: number,
-  checked: ReturnType<typeof scopeOfCheck>,
+  { checkScopeDigest, ownWorkdir, workdir }: CodingToolNativeSettlementInput,
 ): Omit<CodingToolNativeVerificationResult, "kind" | "executed" | "creditedBy"> {
   return {
-    ...checked,
+    ...scopeOfCheck(checkScopeDigest),
+    line: { resources: entry.resources, startFolder: ownWorkdir === true ? workdir : "." },
     passed: exitCode === 0,
     editRevision: entry.editRevision,
     admittedAtMs: entry.admittedAtMs,

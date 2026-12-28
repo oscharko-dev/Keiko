@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { errorMonitor } from "node:events";
 // The local UI BFF binds 127.0.0.1 only, applies security headers and CSP to every response,
 // rejects non-loopback Host/Origin headers, dispatches API routes through injected handlers,
 // and serves the static export from a contained root.
@@ -839,8 +840,13 @@ function uiSurface(deps: UiServerDeps): ListenerSurface {
 // closed, lets each one take back the start it noted: a quit is not a crash.
 function abortIndexingOnClose(server: Server): Server {
   const close = server.close.bind(server);
+  let fatal = false;
+  server.on(errorMonitor, () => {
+    // The CLI also closes the listener after a fatal post-listen error.
+    fatal ||= server.listening;
+  });
   server.close = (callback?: (error?: Error) => void): Server => {
-    localKnowledgeIndexingRegistry.reset();
+    if (!fatal) localKnowledgeIndexingRegistry.reset();
     return close(callback);
   };
   return server;

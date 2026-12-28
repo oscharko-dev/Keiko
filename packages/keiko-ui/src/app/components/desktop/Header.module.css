@@ -10,7 +10,7 @@
   flex: 1 1 0;
   min-width: 0;
   height: 32px;
-  /* The banner in this slot keeps only its action where the line has no room. */
+  /* The banner in this slot shortens its line where the whole one has no room. */
   container-type: inline-size;
 }
 

@@ -8,6 +8,7 @@ import {
   type CodingWorkbenchRuntimeRevertIndexOutcome,
   type CodingWorkbenchRuntimeRevertUnavailable,
   type CodingWorkbenchRuntimeTurnFile,
+  type CodingWorkbenchRuntimeUnattributedFiles,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 
@@ -68,8 +69,12 @@ export interface CodingRuntimeRevertCounts {
 
 export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly staged: boolean;
+  /** A staged Undo whose file witness cannot support Restore. */
+  readonly restoreUnavailable?: true | undefined;
   /** The first files of the newest turn a list can name; absent for a staged undo. */
   readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
+  /** Files of the turn its own edits do not explain; absent when none, and for a staged undo. */
+  readonly unattributed?: CodingWorkbenchRuntimeUnattributedFiles | undefined;
   /** What the undo did to the Git index of the paths the turn staged; absent when none (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /** Index paths of the newest turn an undo can still take back; absent when none. */
@@ -94,6 +99,13 @@ export function listedTurnFiles(
     .filter(({ file }) => isCodingWorkbenchTurnFilePath(file))
     .slice(0, CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES)
     .map(({ file, additions, deletions }) => ({ path: file, additions, deletions }));
+}
+
+/** The same bounds for files that are only named. */
+export function listedPaths(files: readonly string[]): readonly string[] {
+  return files
+    .filter(isCodingWorkbenchTurnFilePath)
+    .slice(0, CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES);
 }
 
 export type CodingRuntimeRevertResult =

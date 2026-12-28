@@ -261,22 +261,21 @@ function parseProvisionBody(body: Record<string, unknown>): {
   readonly taskId: string;
   readonly baseBranch: string;
   readonly requestedBy: string;
+  readonly resumeOnly: boolean;
 } {
   const root = boundedString(body.root);
   const taskId = boundedString(body.taskId);
   const baseBranch = boundedString(body.baseBranch);
   const requestedBy = boundedString(body.requestedBy);
-  const missing: string[] = [];
-  if (root === undefined) missing.push("root");
-  if (taskId === undefined) missing.push("taskId");
-  if (baseBranch === undefined) missing.push("baseBranch");
-  if (requestedBy === undefined) missing.push("requestedBy");
   if (
     root === undefined ||
     taskId === undefined ||
     baseBranch === undefined ||
     requestedBy === undefined
   ) {
+    const missing = Object.entries({ root, taskId, baseBranch, requestedBy })
+      .filter(([, value]) => value === undefined)
+      .map(([field]) => field);
     throw new TaskWorkspaceError(
       "INVALID_REQUEST",
       `missing or invalid fields: ${missing.join(", ")}`,
@@ -285,7 +284,10 @@ function parseProvisionBody(body: Record<string, unknown>): {
   // The free-form identity fields additionally reject control / zero-width / bidi code points.
   assertSafeFieldValue(taskId, "taskId");
   assertSafeFieldValue(requestedBy, "requestedBy");
-  return { root, taskId, baseBranch, requestedBy };
+  if (body.resumeOnly !== undefined && body.resumeOnly !== true) {
+    throw new TaskWorkspaceError("INVALID_REQUEST", "resumeOnly must be true when supplied");
+  }
+  return { root, taskId, baseBranch, requestedBy, resumeOnly: body.resumeOnly === true };
 }
 
 async function resolveProvisionBody(
@@ -325,6 +327,7 @@ async function provisionRequestFor(
     taskId: parsed.taskId,
     baseBranch: parsed.baseBranch,
     requestedBy: parsed.requestedBy,
+    resumeOnly: parsed.resumeOnly,
     correlationId: ctx.correlationId,
   };
 }

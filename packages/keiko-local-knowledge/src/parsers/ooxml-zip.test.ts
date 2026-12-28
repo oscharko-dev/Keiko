@@ -1,6 +1,13 @@
+import { deflateRawSync } from "node:zlib";
+
 import { describe, expect, it } from "vitest";
 
-import { classifyOoxmlZipError, readOoxmlZipEntries, type OoxmlZipReadPlan } from "./ooxml-zip.js";
+import {
+  classifyOoxmlZipError,
+  isOoxmlEntryOversized,
+  readOoxmlZipEntries,
+  type OoxmlZipReadPlan,
+} from "./ooxml-zip.js";
 import { zipTextEntries } from "./parser-test-fixtures.js";
 import { buildParserOptions } from "./registry.js";
 
@@ -56,6 +63,25 @@ describe("readOoxmlZipEntries plan options", () => {
       readOoxmlZipEntries(bytes, options, options.now(), { ...PLAN, maxTotalInflatedBytes: 60 }),
     );
     expect(classifyOoxmlZipError(total)).toBe("malformed");
+  });
+
+  // FU-1223-01.3: repeated markup deflates far beyond 100:1 in a valid package; only the inflated
+  // size, never the ratio, decides whether a part is read.
+  it.each([
+    ["about 114:1", "<c/>".repeat(700)],
+    ["about 1000:1, the most deflate reaches", "x".repeat(1024 * 1024)],
+  ])("reads a valid part compressed %s", async (_label, content) => {
+    const bytes = zipTextEntries([{ name: "a/one.xml", content }]);
+    const plan = { ...PLAN, maxEntryInflatedBytes: content.length };
+    expect(content.length / deflateRawSync(content).byteLength).toBeGreaterThan(100);
+    const parts = await readOoxmlZipEntries(bytes, options, options.now(), plan);
+    expect(parts.get("a/one.xml")).toBe(content);
+  });
+
+  it("refuses a highly compressed part above the size ceiling as oversized", async () => {
+    const bytes = zipTextEntries([{ name: "a/one.xml", content: "x".repeat(1024 * 1024) }]);
+    const error = await failureOf(readOoxmlZipEntries(bytes, options, options.now(), PLAN));
+    expect(isOoxmlEntryOversized(error)).toBe(true);
   });
 
   it("honours an abort signal", async () => {

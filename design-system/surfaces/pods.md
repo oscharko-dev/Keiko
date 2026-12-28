@@ -30,6 +30,7 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - [capsule-set-compose.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule-set-compose.tsx)
 - [capsule-detail-page-body.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule/capsule-detail-page-body.tsx)
 - [error.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule/error.tsx)
+- [layout.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule/layout.tsx)
 - [page.tsx](../../packages/keiko-ui/src/app/local-knowledge/capsule/page.tsx)
 - [connector-graph.tsx](../../packages/keiko-ui/src/app/local-knowledge/connector-graph.tsx)
 - [delete-pod-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/delete-pod-dialog.tsx)
@@ -47,4 +48,5 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - [pod-icon.tsx](../../packages/keiko-ui/src/app/local-knowledge/pod-icon.tsx)
 - [pod-row.module.css](../../packages/keiko-ui/src/app/local-knowledge/pod-row.module.css)
 - [pod-row.tsx](../../packages/keiko-ui/src/app/local-knowledge/pod-row.tsx)
+- [pod-sync-notice.tsx](../../packages/keiko-ui/src/app/local-knowledge/pod-sync-notice.tsx)
 - [set-counts.module.css](../../packages/keiko-ui/src/app/local-knowledge/set-counts.module.css)

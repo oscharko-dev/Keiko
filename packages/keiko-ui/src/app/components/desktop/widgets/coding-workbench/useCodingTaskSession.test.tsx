@@ -849,6 +849,74 @@ describe("coding task selection", () => {
       expectWorkspaceUntouched();
     });
 
+    it("honors a completed task transition during a refresh of the same workspace", async () => {
+      const completed = deferred<void>();
+      update.mockReturnValueOnce(completed.promise);
+      const resetDraft = vi.fn();
+      const provision = vi.fn(async (): Promise<boolean> => false);
+      const { result, rerender } = renderHook(
+        ({ loading }: { readonly loading: boolean }) =>
+          useCodingTaskSession({
+            snapshot: snapshot("chat-one"),
+            active: false,
+            root: "/repo",
+            workspace: { ...workspace, loading, provision },
+            location: "worktree",
+            selection: undefined,
+            onDraftReset: resetDraft,
+          }),
+        { initialProps: { loading: false } },
+      );
+      await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+      let finishing: Promise<void> = Promise.resolve();
+      act(() => {
+        finishing = result.current.finish();
+      });
+      rerender({ loading: true });
+      await act(async () => {
+        completed.resolve();
+        await finishing;
+      });
+
+      expect(update).toHaveBeenCalledWith("chat-one", { status: "completed" });
+      expect(resetDraft).toHaveBeenCalledOnce();
+      expect(provision).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the newer draft alone when an earlier completion settles in the same checkout", async () => {
+      const completed = deferred<void>();
+      update.mockReturnValueOnce(completed.promise);
+      const resetDraft = vi.fn();
+      const { result, rerender } = renderHook(
+        ({ loading }: { readonly loading: boolean }) =>
+          useCodingTaskSession({
+            snapshot: snapshot("chat-one"),
+            active: false,
+            root: "/repo",
+            workspace: { ...workspace, loading },
+            location: "local",
+            selection: undefined,
+            onDraftReset: resetDraft,
+          }),
+        { initialProps: { loading: true } },
+      );
+      await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+      let finishing = Promise.resolve();
+      act(() => {
+        finishing = result.current.finish();
+        void result.current.newTask();
+      });
+      rerender({ loading: false });
+      await waitFor(() => expect(resetDraft).toHaveBeenCalledOnce());
+      await act(async () => {
+        completed.resolve();
+        await finishing;
+      });
+      expect(update).toHaveBeenCalledOnce();
+      expect(resetDraft).toHaveBeenCalledOnce();
+      expect(result.current.pending).toBe(false);
+    });
+
     it("keeps the retry through a transient empty detail of the same scope", async () => {
       const { result } = await failedCompletion(vi.fn());
       act(() => {
@@ -1451,13 +1519,40 @@ describe("leaving the shown task for another existing one", () => {
         }),
       { initialProps: { waitingForDraft: true } },
     );
-    await act(async () => result.current.newTask());
     expect(result.current.draftHeld).toBe(true);
     expect(read).not.toHaveBeenCalled();
     expect(handled).not.toHaveBeenCalled();
     expect(reset).not.toHaveBeenCalled();
     rerender({ waitingForDraft: false });
     await waitFor(() => expect(result.current.conversationId).toBe("chat-two"));
+    expect(handled).toHaveBeenCalledOnce();
+    expect(reset).toHaveBeenCalledOnce();
+  });
+
+  it("uses the later New task click when a Coding History selection is waiting for its draft", async () => {
+    const reset = vi.fn();
+    const handled = vi.fn();
+    const workspace = activeWorkspace();
+    const { result, rerender } = renderHook(
+      ({ waitingForDraft }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root: "/repo",
+          workspace,
+          location: "worktree",
+          selection: "chat-two",
+          waitingForDraft,
+          onSelectionHandled: handled,
+          onDraftReset: reset,
+        }),
+      { initialProps: { waitingForDraft: true } },
+    );
+    act(() => void result.current.newTask());
+    expect(reset).not.toHaveBeenCalled();
+    await act(() => rerender({ waitingForDraft: false }));
+    expect(workspace.provision).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
     expect(handled).toHaveBeenCalledOnce();
     expect(reset).toHaveBeenCalledOnce();
   });
@@ -1781,7 +1876,7 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
           // The window hands the pick over once.
           selection: picking ? input.selection : undefined,
           workspace: current,
-          onOwnFolderRefused: refused,
+          onPlaceRefused: refused,
         }),
       {
         initialProps: { current: at(picks ? "ws-other" : undefined), picking: picks } as {
@@ -1790,7 +1885,8 @@ describe("read-only history after a refused workspace switch (#4944)", () => {
         },
       },
     );
-    if (picks) await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo"));
+    if (picks)
+      await waitFor(() => expect(refused).toHaveBeenCalledExactlyOnceWith("/repo", "local"));
     if (settles === "after") rerender({ current: at(undefined) });
     await act(async () => settled.resolve(false));
     // A task accepted before the window sees the release is read again then: that is no answer.
@@ -2090,9 +2186,86 @@ describe("pending history activation scope", () => {
     expect(workspace.provision).toHaveBeenCalledOnce();
   });
 
+  it("opens a later New task from Coding History after the earlier workspace binds", async () => {
+    const workspace = activeWorkspace();
+    const first = deferred<boolean>();
+    const handled = vi.fn();
+    vi.mocked(workspace.provision).mockReturnValueOnce(first.promise);
+    const { result, rerender } = renderHook(
+      ({ selection }: { readonly selection?: string }) =>
+        useCodingTaskSession({
+          snapshot: null,
+          active: false,
+          root: "/repo",
+          workspace,
+          location: "worktree",
+          selection,
+          onSelectionHandled: handled,
+        }),
+      { initialProps: {} },
+    );
+    act(() => void result.current.newTask());
+    expect(workspace.provision).toHaveBeenCalledOnce();
+    rerender({ selection: "new:later" });
+    expect(handled).not.toHaveBeenCalled();
+    await act(async () => first.resolve(true));
+    expect(handled).toHaveBeenCalledOnce();
+    expect(workspace.provision).toHaveBeenCalledTimes(2);
+    expect(result.current.pending).toBe(false);
+  });
+
+  it.each(["loading", "switching"] as const)(
+    "waits for the verified worktree before a direct New task (%s)",
+    async (phase) => {
+      const provision = vi.fn(async (): Promise<boolean> => false);
+      const workspace = { ...activeWorkspace(), provision };
+      const resetDraft = vi.fn();
+      const savePlace = vi.fn();
+      const { result, rerender } = renderHook(
+        ({ verifying }: { readonly verifying: boolean }) =>
+          useCodingTaskSession({
+            snapshot: null,
+            active: false,
+            root: "/repo",
+            workspace: {
+              ...workspace,
+              activeInstance: verifying ? null : workspace.activeInstance,
+              [phase]: verifying,
+            },
+            location: "worktree",
+            placeOpen: verifying,
+            selection: undefined,
+            onDraftReset: resetDraft,
+            onSaveNewPlace: savePlace,
+          }),
+        { initialProps: { verifying: true } },
+      );
+
+      let requested = Promise.resolve();
+      act(() => {
+        requested = result.current.newTask();
+      });
+      expect(resetDraft).not.toHaveBeenCalled();
+      expect(result.current.newTaskWaiting).toBe(true);
+      expect(result.current.newTaskPending).toBe(true);
+      expect(provision).not.toHaveBeenCalled();
+
+      rerender({ verifying: false });
+      await act(() => requested);
+
+      expect(result.current.newTaskWaiting).toBe(false);
+      expect(result.current.newTaskPending).toBe(false);
+      expect(resetDraft).toHaveBeenCalledOnce();
+      expect(provision).toHaveBeenCalledOnce();
+      expect(savePlace).toHaveBeenCalledWith(expect.stringContaining('"previous":"ws-one"'));
+      expect(result.current.newPlace).toBeDefined();
+    },
+  );
+
   it("writes no workspace for New task while the window asks where to work", async () => {
     const workspace = activeWorkspace();
     const handled = vi.fn();
+    const resetDraft = vi.fn();
     const { result } = renderHook(() =>
       useCodingTaskSession({
         snapshot: null,
@@ -2103,10 +2276,12 @@ describe("pending history activation scope", () => {
         workspace,
         selection: "new:1",
         onSelectionHandled: handled,
+        onDraftReset: resetDraft,
       }),
     );
     await waitFor(() => expect(handled).toHaveBeenCalled());
     await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(resetDraft).toHaveBeenCalledOnce();
     expect(workspace.provision).not.toHaveBeenCalled();
     expect(workspace.clearActive).not.toHaveBeenCalled();
   });

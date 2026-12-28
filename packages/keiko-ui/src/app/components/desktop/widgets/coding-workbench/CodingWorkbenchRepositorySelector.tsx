@@ -1,7 +1,16 @@
 "use client";
 
 import { useHeldNotice } from "./codingWorkbenchPairingHold";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -14,7 +23,11 @@ import {
   type RepositoryBranchState,
 } from "../../hooks/useRepositoryBranchState";
 import { selectableRepositories } from "./codingWorkbenchRepositories";
-import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
+import {
+  locallyAvailable,
+  needsReconnect,
+  repositoryRegistration,
+} from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
 import {
   notifyChatDeleted,
@@ -55,6 +68,12 @@ interface CatalogState {
   readonly read: boolean;
   readonly error: boolean;
   readonly reload: () => void;
+  readonly selection?: { readonly root: string; readonly registration: string };
+  readonly acceptReconnect?: (
+    registration: string,
+    previousRoot: string,
+    workspaceRoot: string,
+  ) => boolean;
 }
 
 // #C review: body-free, but closed — the class of failure, the originating request's correlation
@@ -71,7 +90,12 @@ function reportCatalogFailure(error: unknown): void {
 
 // `refreshKey` reloads the catalog when the Workbench learns a folder's workspace came back (#4491),
 // so a recovered repository no longer reads as unavailable until the window is reopened.
-function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
+export const WorkbenchRepositoryCatalog = createContext<CatalogState | null>(null);
+
+export function useGitRepositoryCatalog(
+  refreshKey: string | undefined,
+  enabled = true,
+): CatalogState {
   const [repositories, setRepositories] = useState<readonly ProjectWithAvailability[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -99,11 +123,15 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
     );
   }, []);
   useEffect(() => {
+    if (!enabled) return;
     reload();
+    const onFocus = (): void => reload();
+    window.addEventListener("focus", onFocus);
     return (): void => {
       request.current += 1;
+      window.removeEventListener("focus", onFocus);
     };
-  }, [reload, refreshKey, sessions]);
+  }, [enabled, reload, refreshKey, sessions]);
   return { repositories, loading, read, error, reload };
 }
 
@@ -160,7 +188,7 @@ function registeredOption(
 
 /** A registered repository that cannot be worked in because its folder is gone. */
 function unavailableRegistration(catalog: CatalogState, path: string): boolean {
-  const project = catalog.repositories.find((candidate) => candidate.path === path);
+  const project = repositoryRegistration(catalog.repositories, path);
   return project !== undefined && !locallyAvailable(project) && !needsReconnect(project);
 }
 
@@ -216,6 +244,12 @@ interface RepositoryChipProps {
   readonly placement: SelectorPlacement;
 }
 
+function selectedRegistrationPath(catalog: CatalogState, root: string | null): string | null {
+  if (root === null) return null;
+  if (catalog.selection?.root === root) return catalog.selection.registration;
+  return repositoryRegistration(catalog.repositories, root)?.path ?? root;
+}
+
 function RepositoryMenu({
   root,
   locked,
@@ -225,16 +259,18 @@ function RepositoryMenu({
   t,
   placement,
 }: RepositoryChipProps): ReactNode {
-  const options = repositoryOptions(catalog, root, t);
-  const removable =
-    root !== null && !locked && catalog.repositories.some((project) => project.path === root);
-  const selected = options.find((option) => option.value === root);
+  const picked = selectedRegistrationPath(catalog, root);
+  const registration =
+    picked === null ? undefined : repositoryRegistration(catalog.repositories, picked);
+  const options = repositoryOptions(catalog, picked, t);
+  const removable = !locked && registration !== undefined;
+  const selected = options.find((option) => option.value === picked);
   const label =
     selected?.label ??
     t(catalog.loading ? "codingWorkbench.repository.loading" : "codingWorkbench.repository.none");
   return (
     <WorkspaceContextSelect
-      value={root ?? ""}
+      value={picked ?? ""}
       sections={[
         { options },
         {
@@ -315,7 +351,7 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
 }
 
 function repositoryNameIn(catalog: CatalogState, path: string): string {
-  const listed = catalog.repositories.find((project) => project.path === path)?.name;
+  const listed = repositoryRegistration(catalog.repositories, path)?.name;
   return listed === undefined || listed === "" ? repositoryName(path) : listed;
 }
 
@@ -503,7 +539,7 @@ function LocationChip({
 // reconnect it in one step, so the notice offers that instead of only naming the problem.
 function repositoryReconnectable(root: string | null, catalog: CatalogState): boolean {
   if (root === null || catalog.loading || catalog.error) return false;
-  const selected = catalog.repositories.find((project) => project.path === root);
+  const selected = repositoryRegistration(catalog.repositories, root);
   return selected !== undefined && selected.available && selected.workspaceAvailable === false;
 }
 
@@ -519,8 +555,8 @@ function unavailableHelpKey(
   root: string | null,
   catalog: CatalogState,
 ): UnavailableHelpKey | undefined {
-  if (!repositoryUnavailable(root, catalog)) return undefined;
-  const selected = catalog.repositories.find((project) => project.path === root);
+  if (root === null || !repositoryUnavailable(root, catalog)) return undefined;
+  const selected = repositoryRegistration(catalog.repositories, root);
   if (selected === undefined) return "codingWorkbench.repository.unregisteredHelp";
   return needsReconnect(selected)
     ? "codingWorkbench.repository.changedHelp"
@@ -529,7 +565,7 @@ function unavailableHelpKey(
 
 function repositoryUnavailable(root: string | null, catalog: CatalogState): boolean {
   if (root === null || catalog.loading || catalog.error) return false;
-  const selected = catalog.repositories.find((project) => project.path === root);
+  const selected = repositoryRegistration(catalog.repositories, root);
   return selected === undefined || !locallyAvailable(selected);
 }
 
@@ -833,29 +869,31 @@ interface RepositorySelectorState {
   readonly reconnecting: boolean;
 }
 
-// Extracted so the exported component stays under the lint bar's max-lines-per-function: the
-// catalog and branch reads, and the derived "cannot proceed with Git" flags (#B, #D, #3873 F1),
-// belong together as one unit of state the component's JSX only renders.
-function useRepositorySelectorState(
+function useSelectorCatalog(catalogRefreshKey: string | undefined): CatalogState {
+  const shared = useContext(WorkbenchRepositoryCatalog);
+  const standalone = useGitRepositoryCatalog(catalogRefreshKey, shared === null);
+  const sharedReload = shared?.reload;
+  useEffect(() => {
+    if (catalogRefreshKey !== undefined) sharedReload?.();
+  }, [catalogRefreshKey, sharedReload]);
+  return shared ?? standalone;
+}
+
+function useSelectorBranch(
   root: string | null,
   locked: boolean,
-  {
-    offeredLocations: offered,
-    catalogRefreshKey,
-    onSelect,
-    onReconnected,
-  }: CodingWorkbenchRepositorySelectorProps,
-  t: CodingWorkbenchTranslate,
-): RepositorySelectorState {
-  const catalog = useGitRepositoryCatalog(catalogRefreshKey);
-  const removal = useSelectorRemoval(root, catalog, onSelect, t);
-  const reconnect = useRepositoryReconnect(
-    catalog.repositories,
-    catalog.reload,
-    onSelect,
-    onReconnected,
-  );
-  const unavailable = repositoryUnavailable(root, catalog);
+  unavailable: boolean,
+  catalog: CatalogState,
+  offered: CodingWorkbenchRepositorySelectorProps["offeredLocations"],
+): Pick<
+  RepositorySelectorState,
+  | "branchLocked"
+  | "branchState"
+  | "branchUnavailable"
+  | "branchDenied"
+  | "folderMode"
+  | "folderUnsupported"
+> {
   const branchLocked = locked || unavailable;
   const branchState = useRepositoryBranchState(branchLocked ? null : root);
   const branchUnavailable = repositoryBranchUnavailable(root, unavailable, catalog, branchState);
@@ -863,19 +901,53 @@ function useRepositorySelectorState(
   const folderMode = repositoryFolderMode(root, unavailable, catalog, branchState);
   const folderUnsupported = folderMode && offered !== undefined && !offered.includes("local");
   return {
-    catalog,
-    removal,
-    unavailable,
-    unavailableHelp: unavailableHelpKey(root, catalog),
     branchLocked,
     branchState,
     branchUnavailable,
     branchDenied,
     folderMode,
     folderUnsupported,
-    reconnectable: repositoryReconnectable(root, catalog),
+  };
+}
+
+function useRepositorySelectorState(
+  root: string | null,
+  locked: boolean,
+  {
+    offeredLocations,
+    catalogRefreshKey,
+    onSelect,
+    onReconnected,
+  }: CodingWorkbenchRepositorySelectorProps,
+  t: CodingWorkbenchTranslate,
+): RepositorySelectorState {
+  const catalog = useSelectorCatalog(catalogRefreshKey);
+  const registeredRoot = selectedRegistrationPath(catalog, root);
+  const removal = useSelectorRemoval(registeredRoot, catalog, onSelect, t);
+  const reconnect = useRepositoryReconnect(
+    catalog.repositories,
+    catalog.reload,
+    onSelect,
+    (registration, workspaceRoot): void => {
+      if (
+        root === null ||
+        workspaceRoot === undefined ||
+        catalog.acceptReconnect?.(registration, root, workspaceRoot) !== true
+      )
+        onReconnected?.();
+    },
+  );
+  const unavailable = repositoryUnavailable(registeredRoot, catalog);
+  const branch = useSelectorBranch(root, locked, unavailable, catalog, offeredLocations);
+  return {
+    catalog,
+    removal,
+    unavailable,
+    unavailableHelp: unavailableHelpKey(registeredRoot, catalog),
+    ...branch,
+    reconnectable: repositoryReconnectable(registeredRoot, catalog),
     choose: reconnect.choose,
-    reconnectSelected: reconnect.reconnectSelected,
+    reconnectSelected: (path): void => reconnect.reconnectSelected(registeredRoot ?? path),
     reconnectFailed: reconnect.failed,
     reconnectFailedFrom: reconnect.failedFrom,
     reconnectFailedPath: reconnect.failedPath,

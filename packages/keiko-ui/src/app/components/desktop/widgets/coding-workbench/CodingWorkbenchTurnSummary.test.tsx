@@ -226,6 +226,54 @@ describe("the result card", () => {
 
   describe("says what was checked", () => {
     it.each([
+      [
+        "en",
+        "Tests passed",
+        "Tests failed",
+        "At check completion, a script definition differed from the start of the run.",
+      ],
+      [
+        "de",
+        "Tests bestanden",
+        "Tests fehlgeschlagen",
+        "Beim Abschluss der Prüfung wich eine Skriptdefinition vom Beginn des Laufs ab.",
+      ],
+    ] as const)(
+      "says in %s when a script of the check changed during the run, and keeps the verdict",
+      async (locale, passed, failed, why) => {
+        await loadLocaleMessages(locale);
+        window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+        try {
+          const checks = [
+            check({ key: "a", verifierId: "test", passed: 1, scriptChanged: true }),
+            check({ key: "b", verifierId: "test", failed: 1, scriptChanged: true }),
+            check({ key: "c", verifierId: "lint", passed: 1 }),
+          ];
+          const { container } = render(
+            <I18nProvider>{card({ facts: { durationMs: null, checks } })}</I18nProvider>,
+          );
+          expect(row(passed)).toHaveTextContent(why);
+          expect(row(passed)).toHaveAttribute("data-tone", "success");
+          expect(row(failed)).toHaveTextContent(why);
+          expect(screen.getAllByText(why)).toHaveLength(2);
+          expect(await axe(container)).toHaveNoViolations();
+        } finally {
+          window.localStorage.removeItem(I18N_STORAGE_KEY);
+        }
+      },
+    );
+
+    it("keeps a check with a changed script apart from the same check without one", () => {
+      const checks = [
+        check({ key: "a", verifierId: "targeted-test", passed: 1 }),
+        check({ key: "b", verifierId: "targeted-test", passed: 1, scriptChanged: true }),
+      ];
+      render(card({ facts: { durationMs: null, checks } }));
+      expect(screen.getAllByText("Targeted tests passed")).toHaveLength(2);
+      expect(screen.getAllByText(/^At check completion/u)).toHaveLength(1);
+    });
+
+    it.each([
       [check({ passed: 3 }), "Type check passed", "success"],
       [check({ passed: 2, failed: 1, unchecked: 4 }), "Type check failed", "failure"],
       [check({ verifierId: undefined, failed: 1 }), "Check failed", "failure"],

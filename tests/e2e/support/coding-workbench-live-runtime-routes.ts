@@ -1,6 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import type {
   CodingWorkbenchMode,
+  CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
   CodingWorkbenchValidationResult,
   EditorAgentSnapshotResponse,
@@ -482,6 +483,16 @@ async function handleRuntimePost(
     if (options.startRefusalCode === undefined)
       await transition(route, fixture, "awaiting-approval");
     else await refuseStart(route, options.startRefusalCode);
+    return true;
+  }
+  // The fixture run never asks. Unanswered, this read reached the real server, which knows no
+  // fixture run, and every running fixture Workbench said its questions could not be read. A spec
+  // that needs a question or a refused read routes the path itself after the install.
+  if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/questions`)) {
+    await fulfillJson(route, {
+      session: "active",
+      questions: [],
+    } satisfies CodingWorkbenchRuntimeQuestionsChannelPayload);
     return true;
   }
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/approvals`))

@@ -147,6 +147,11 @@ interface ModifyState {
   missingFinalNewline: boolean;
 }
 
+// One line at a time: spread as call arguments, a file of about 120,000 lines overflows the stack.
+function appendLines(out: string[], lines: readonly string[]): void {
+  for (const line of lines) out.push(line);
+}
+
 function applyModifyHunk(
   original: Original,
   hunk: PatchHunk,
@@ -170,7 +175,8 @@ function applyModifyHunk(
     state.missingFinalNewline = false; // reported once; the tail check must not repeat it
     return;
   }
-  state.out.push(...between, ...result.outLines);
+  appendLines(state.out, between);
+  appendLines(state.out, result.outLines);
   state.cursor = anchor + result.consumed;
   state.missingFinalNewline = result.missingFinalNewline;
 }
@@ -190,7 +196,7 @@ function applyModify(original: Original, hunks: readonly PatchHunk[]): ApplyOutc
   if (state.conflicts.length > 0) {
     return { content: null, conflicts: state.conflicts };
   }
-  state.out.push(...tail);
+  appendLines(state.out, tail);
   const missingFinalNewline =
     tail.length > 0 ? original.missingFinalNewline : state.missingFinalNewline;
   return { content: render(state.out, missingFinalNewline), conflicts: [] };

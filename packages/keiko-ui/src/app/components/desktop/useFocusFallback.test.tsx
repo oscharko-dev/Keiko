@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { useFocusFallback } from "./useFocusFallback";
@@ -86,5 +86,52 @@ describe("useFocusFallback", () => {
     button("outside").focus();
     rerender(view(["two"]));
     expect(button("outside")).toHaveFocus();
+  });
+
+  describe("with a named place to go on", () => {
+    function Panel({ parts }: { readonly parts: readonly string[] }): ReactNode {
+      const heading = useRef<HTMLHeadingElement>(null);
+      const focus = useFocusFallback<HTMLDivElement>(() => heading.current);
+      return (
+        <>
+          <h1 ref={heading} tabIndex={-1}>
+            Page
+          </h1>
+          {parts.length === 0 ? null : (
+            <div {...focus}>
+              {parts.map((part) =>
+                part === "field" ? (
+                  <input key={part} aria-label={part} />
+                ) : (
+                  <button key={part} type="button">
+                    {part}
+                  </button>
+                ),
+              )}
+            </div>
+          )}
+        </>
+      );
+    }
+    const heading = (): HTMLElement => screen.getByRole("heading", { name: "Page" });
+
+    it("goes there and not to the neighbour, also when the whole section leaves", () => {
+      const { rerender } = render(<Panel parts={["one", "two"]} />);
+      button("one").focus();
+      rerender(<Panel parts={["two"]} />);
+      expect(heading()).toHaveFocus();
+      button("two").focus();
+      rerender(<Panel parts={[]} />);
+      expect(heading()).toHaveFocus();
+    });
+
+    it("covers a text field as well", () => {
+      const { rerender } = render(<Panel parts={["field", "one"]} />);
+      screen.getByRole("textbox").focus();
+      rerender(<Panel parts={["field", "one", "two"]} />);
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      rerender(<Panel parts={["one"]} />);
+      expect(heading()).toHaveFocus();
+    });
   });
 });

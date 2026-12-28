@@ -13,6 +13,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { readExistingDocumentRow } from "./discovery/persist.js";
 import type { KnowledgeStore } from "./store.js";
 import { mapChunkToCitation } from "./chunking/citation-mapper.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 interface ChunkRow {
   readonly id: string;
@@ -111,7 +112,7 @@ function readInSnapshot<T>(db: DatabaseSync, work: () => T): T {
     db.exec("COMMIT");
     return result;
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw cause;
   }
 }

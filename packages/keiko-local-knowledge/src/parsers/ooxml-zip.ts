@@ -1,8 +1,10 @@
 // The one bounded OOXML package reader, shared by the docx, xlsx and pptx parsers. Input stays in
-// memory and every inflated entry is capped by size and compression ratio. The central-directory walk
-// honours the entry count, the deadline and the caller's abort signal, the inflated total is capped,
-// and an archive that lists the same wanted part twice is rejected instead of guessing which one is
-// authoritative.
+// memory and every inflated entry is capped by size: by its declared size before anything is
+// inflated and by the bytes that really arrive while streaming. The compression ratio is no bound:
+// repeated markup in a valid document reaches the most deflate can do, and the size caps already
+// hold whatever the ratio is. The central-directory walk honours the entry count, the deadline and
+// the caller's abort signal, the inflated total is capped, and an archive that lists the same wanted
+// part twice is rejected instead of guessing which one is authoritative.
 
 import { Buffer } from "node:buffer";
 import { crc32 } from "node:zlib";
@@ -20,7 +22,6 @@ import {
 const OOXML_SCAN_BUDGET_EXCEEDED = Symbol("keiko:ooxml:scanBudgetExceeded");
 const OOXML_SCAN_CANCELLED = Symbol("keiko:ooxml:scanCancelled");
 const OOXML_ENTRY_OVERSIZED = Symbol("keiko:ooxml:entryOversized");
-const MAX_INFLATE_RATIO = 100;
 
 export interface OoxmlZipReadPlan {
   /** Closed submission admission; existing document parsing keeps its prior behavior. */
@@ -85,8 +86,7 @@ function hasMarker(error: unknown, marker: symbol): boolean {
 
 /**
  * True when a part (or the package) inflates beyond its size ceiling. This is a size refusal, not
- * a malformed package, so callers can report it as such; a compression-ratio breach stays
- * malformed.
+ * a malformed package, so callers can report it as such.
  */
 export function isOoxmlEntryOversized(error: unknown): boolean {
   return hasMarker(error, OOXML_ENTRY_OVERSIZED);
@@ -129,12 +129,6 @@ function assertEntryDeclaredSize(entry: yauzl.Entry, plan: OoxmlZipReadPlan, tot
     total + entry.uncompressedSize > plan.maxTotalInflatedBytes
   ) {
     throw markedError(`${plan.format} package inflated size exceeds limit`, OOXML_ENTRY_OVERSIZED);
-  }
-  if (
-    entry.compressedSize > 0 &&
-    entry.uncompressedSize / entry.compressedSize > MAX_INFLATE_RATIO
-  ) {
-    throw new Error(`${plan.format} entry compression ratio exceeds limit`);
   }
 }
 

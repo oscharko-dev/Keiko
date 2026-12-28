@@ -221,6 +221,27 @@ function currentRegisteredProjectPath(
   return registeredPath;
 }
 
+/**
+ * The registration that already covers this folder, also when it was registered under another
+ * spelling (a symlinked parent, another letter case). `undefined` leaves the decision to
+ * registration, which adds a new folder and refuses a changed identity.
+ */
+export function findRegisteredWorkspaceProjectPath(
+  index: ProjectIdentityIndex,
+  path: string,
+): string | undefined {
+  const isListed = (candidate: string): boolean =>
+    index.listProjects().some((project) => project.path === candidate);
+  if (isListed(path)) return path;
+  const rootRef = currentProjectRootReference(path);
+  if (rootRef === undefined) return undefined;
+  const registeredPath = index
+    .findWorkspaceManifestRecordByRoot(rootRef)
+    ?.rootProjects.find((root) => root.rootRef === rootRef)?.projectPath;
+  if (registeredPath === undefined || !isListed(registeredPath)) return undefined;
+  return currentProjectRootReference(registeredPath) === rootRef ? registeredPath : undefined;
+}
+
 /** Read-only registered project identity; this grants no governed workspace authority. */
 export function resolveRegisteredWorkspaceProjectPath(
   index: ProjectIdentityIndex,

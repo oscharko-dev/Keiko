@@ -808,6 +808,8 @@ describe("pinned native OpenCode undo semantics", () => {
       await withRun(async (run) => {
         const { port, state, aborts } = keikoRevertPort(run);
         await settledTurn(run, state, editCall("original", "first"), "First edit.");
+        const unrelated = join(run.fixture.workspace, "person-notes.txt");
+        writeFileSync(unrelated, "An independent note before the second turn.\n");
         await settledTurn(run, state, editCall("first", "second"), "Second edit.");
         expect(await port.revertState("run")).toEqual({
           staged: false,
@@ -816,6 +818,8 @@ describe("pinned native OpenCode undo semantics", () => {
           deletions: 1,
           files: [{ path: FIXTURE_FILE, additions: 1, deletions: 1 }],
         });
+        const unrelatedText = "A later edit to the independent note.\n";
+        writeFileSync(unrelated, unrelatedText);
         expect(await port.revertTurn("run", "undo")).toEqual({
           ok: true,
           fileCount: 1,
@@ -824,6 +828,7 @@ describe("pinned native OpenCode undo semantics", () => {
         });
         // Only the newest turn: the first turn's edit stays.
         expect(workspaceFile(run)).toBe("revert fixture first\n");
+        expect(readFileSync(unrelated, "utf8")).toBe(unrelatedText);
         expect(state.revert).toBeDefined();
         expect(aborts).toEqual([]);
         expect(await port.revertState("run")).toMatchObject({ staged: true, fileCount: 1 });
@@ -833,6 +838,7 @@ describe("pinned native OpenCode undo semantics", () => {
         });
         expect(await port.revertTurn("run", "restore")).toMatchObject({ ok: true, fileCount: 1 });
         expect(workspaceFile(run)).toBe("revert fixture second\n");
+        expect(readFileSync(unrelated, "utf8")).toBe(unrelatedText);
         expect(state.revert).toBeUndefined();
         expect(await port.revertTurn("run", "restore")).toEqual({
           ok: false,

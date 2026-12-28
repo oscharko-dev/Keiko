@@ -42,6 +42,7 @@ import {
   jiraDraftGuidance,
   JIRA_DRAFT_UNPROVEN_GUIDANCE,
   JIRA_DRAFT_MIXED_REFUSAL_GUIDANCE,
+  JIRA_DRAFT_NEEDS_PERSON_GUIDANCE,
   JIRA_DRAFT_PARTLY_LOCAL_REFUSAL_GUIDANCE,
   JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE,
   JIRA_DRAFT_UNTRACED_GUIDANCE,
@@ -451,6 +452,45 @@ describe("executeJiraChatDraft (#4178)", () => {
     await executeJiraChatDraft(input);
     expect(jira.posts()).toHaveLength(posts);
     expect(jira.issues).toHaveLength(4);
+  });
+
+  it("tells the model to ask the person when two issues could be the item (#4885)", async () => {
+    const jira = syntheticJira();
+    const args = { items: [item("a")] } as never;
+    await executeJiraChatDraft(execution(jira, args));
+    const [first] = jira.issues;
+    if (first === undefined) throw new Error("Missing issue");
+    jira.issues.push({ ...first, key: "SYN-2", id: "10002" });
+    const posts = jira.posts().length;
+    // A fresh journal is a later turn, so the identity search runs again.
+    const rerun = await executeJiraChatDraft(execution(jira, args));
+    expect(rerun.data.guidance).toBe(JIRA_DRAFT_NEEDS_PERSON_GUIDANCE);
+    expect(itemsOf(rerun)[0]).not.toHaveProperty("needsPerson");
+    expect(jira.posts()).toHaveLength(posts);
+  });
+
+  it("keeps the settled issue's key for review after its work changes", async () => {
+    const jira = syntheticJira();
+    const [root] = tree("root");
+    if (root === undefined) throw new Error("Expected a root issue");
+    const request = execution(jira, { items: [root] });
+    await executeJiraChatDraft(request);
+    const previous = jira.issues[0];
+    if (previous === undefined) throw new Error("Expected the approved issue");
+    jira.issues[0] = {
+      ...previous,
+      fields: { ...previous.fields, description: "Changed Jira work" },
+    };
+    const replay = await executeJiraChatDraft(request);
+    expect(itemsOf(replay)[0]).toMatchObject({
+      state: "created",
+      identityConflict: { issueKeys: ["SYN-1"], moreCount: 0 },
+    });
+    expect(replay.data.guidance).toContain("Report the saved state of each draft item");
+    expect(replay.data.guidance).toContain(
+      "Do not send the draft again until the user has answered.",
+    );
+    expect(jira.posts()).toHaveLength(1);
   });
 
   it("does not complete the item as existing on a new turn while its further link is still missing (review)", async () => {
@@ -1901,6 +1941,23 @@ describe("what a draft run tells the model about items it could not create (#435
     state: "created",
     issueKey: `SYN-${ref}`,
   });
+  it("asks for the person when only the person can settle an item, keeping what is not started", () => {
+    const settle = { ...failed("a", "keiko"), needsPerson: true as const };
+    expect(jiraDraftGuidance([settle])).toBe(JIRA_DRAFT_NEEDS_PERSON_GUIDANCE);
+    expect(jiraDraftGuidance([created("1"), settle, { ref: "b", state: "pending" }])).toBe(
+      `${JIRA_DRAFT_NEEDS_PERSON_GUIDANCE} Some other items were not started yet.`,
+    );
+  });
+  it.each(["link-read", "missing-links"] as const)(
+    "keeps person guidance beside %s recovery",
+    (recovery) => {
+      const needsPerson = { ...failed("twin", "keiko"), needsPerson: true as const };
+      const existing = { ...failed("existing", "keiko", "SYN-1"), recovery };
+      const guidance = jiraDraftGuidance([existing, needsPerson]);
+      expect(guidance).toContain("Do not recreate settled items.");
+      expect(guidance).toContain("Do not send the draft again until the user has answered.");
+    },
+  );
   it("says Keiko refused an item that only Keiko's checks refused", () => {
     expect(jiraDraftGuidance([failed("a", "keiko")])).toBe(JIRA_LOCAL_REFUSAL_GUIDANCE);
     expect(jiraDraftGuidance([created("1"), failed("a", "keiko")])).toBe(

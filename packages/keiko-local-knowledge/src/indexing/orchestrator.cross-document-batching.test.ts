@@ -523,6 +523,221 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     );
   });
 
+  // FU-1219-06.1: a document that got only some of its vectors back ended the outage streak, so a
+  // gateway that never completed a document again was asked for ever.
+  describe("a shared call that completed no document", () => {
+    // Three paragraphs, each its own passage; LOST marks an input whose request times out.
+    const passages = (name: string, marks: readonly string[]): string =>
+      marks
+        .map((mark, index) => `${mark} ${name} passage ${String(index)}. ${"alpha ".repeat(300)}`)
+        .join("\n\n");
+    const failLost = (inputs: readonly string[]): OpenAIEmbeddingBatchOutcome | undefined =>
+      inputs.some((input) => input.includes("LOST")) ? { ok: false, kind: "timeout" } : undefined;
+    // Requests of two passages, two in flight: each pair below fills exactly one shared flush.
+    const slots = { batchSize: 2, concurrency: 2 };
+
+    function terminalCode(run: Run): string | undefined {
+      const terminal = run.events.at(-1);
+      return terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind;
+    }
+
+    function streaks(run: Run): readonly unknown[] {
+      return run.logs
+        .filter((line) => line.op === "indexing.document.failed")
+        .map((line) => line.extra?.consecutiveTransientEmbedFailures);
+    }
+
+    it.each([
+      // [a1 a2] answered, [a3 b1] lost: the partly answered document settles first.
+      { order: "before", long: ["KEPT", "KEPT", "LOST"], longName: "a", shortName: "b" },
+      // [a1 b1] lost, [b2 b3] answered: it settles after the document that got nothing.
+      { order: "after", long: ["LOST", "KEPT", "KEPT"], longName: "b", shortName: "a" },
+    ])(
+      "counts as one failed call when the partly answered document settles $order the other",
+      async ({ long, longName, shortName }) => {
+        const files: Record<string, string> = {
+          // Answered, so that every later flush fills both slots.
+          "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
+        };
+        for (let pair = 1; pair <= 7; pair += 1) {
+          files[`${String(pair)}-${longName}.txt`] = passages(`long ${String(pair)}`, long);
+          files[`${String(pair)}-${shortName}.txt`] = passages(`short ${String(pair)}`, ["LOST"]);
+        }
+        const recorded = recordingAdapter(failLost);
+        const run = await indexFiles(files, recorded.adapter, slots);
+
+        expect(terminalCode(run)).toBe(EMBEDDING_GATEWAY_UNAVAILABLE_CODE);
+        // The warm-up call, then five flushes of two requests each; the last two pairs are spared.
+        expect(recorded.calls).toEqual(Array.from({ length: 11 }, () => 2));
+        expect(Math.max(...streaks(run).map(Number))).toBe(5);
+        // No document that lacks a vector is reported as embedded.
+        expect(embeddedIds(run.events)).toEqual([idOf("0-warm-up.txt")]);
+        expect(run.events.filter((event) => event.kind === "document-failed")).toHaveLength(10);
+      },
+    );
+
+    it("goes on when most of every document was answered", async () => {
+      const files: Record<string, string> = {
+        "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
+      };
+      for (let index = 1; index <= 7; index += 1) {
+        // Four passages fill one flush of four single-passage requests; one of them is lost.
+        files[`${String(index)}.txt`] = passages(`doc ${String(index)}`, [
+          "KEPT",
+          "KEPT",
+          "LOST",
+          "KEPT",
+        ]);
+      }
+      const recorded = recordingAdapter(failLost);
+      const run = await indexFiles(files, recorded.adapter, { batchSize: 1, concurrency: 4 });
+
+      expect(terminalCode(run)).toBe("EMBEDDING_ADAPTER_FAILED");
+      expect(streaks(run)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    });
+
+    // Four requests of two passages, one whole shared flush per pair: the long document has seven
+    // passages, of which the first `kept` are answered, and the short one gets nothing.
+    const eightPassages = { batchSize: 2, concurrency: 4 };
+    const pairOf = (name: string, kept: number): Record<string, string> => ({
+      [`${name}-long.txt`]: passages(
+        `${name} long`,
+        Array.from({ length: 7 }, (_, index) => (index < kept ? "KEPT" : "LOST")),
+      ),
+      [`${name}-short.txt`]: passages(`${name} short`, ["LOST"]),
+    });
+
+    it("goes on when most of every shared call was answered but one document got nothing", async () => {
+      const files: Record<string, string> = {
+        "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
+      };
+      for (let pair = 1; pair <= 7; pair += 1) Object.assign(files, pairOf(String(pair), 6));
+      const recorded = recordingAdapter(failLost);
+      const run = await indexFiles(files, recorded.adapter, eightPassages);
+
+      expect(terminalCode(run)).toBe("EMBEDDING_ADAPTER_FAILED");
+      expect(streaks(run)).toEqual(Array.from({ length: 14 }, () => 0));
+      // The warm-up call, then four requests for each of the seven pairs: every one is attempted.
+      expect(recorded.calls).toEqual(Array.from({ length: 29 }, () => 2));
+      expect(embeddedIds(run.events)).toEqual([idOf("0-warm-up.txt")]);
+    });
+
+    it("neither ends nor lengthens the streak by a mostly answered shared call", async () => {
+      const files: Record<string, string> = {
+        "0-warm-up.txt": passages("warm-up", ["KEPT", "KEPT"]),
+      };
+      // Four calls that answered two of eight passages, one that answered six, two more of two.
+      for (const [index, kept] of [2, 2, 2, 2, 6, 2, 2].entries())
+        Object.assign(files, pairOf(String(index + 1), kept));
+      const recorded = recordingAdapter(failLost);
+      const run = await indexFiles(files, recorded.adapter, eightPassages);
+
+      expect(streaks(run)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5]);
+      expect(terminalCode(run)).toBe(EMBEDDING_GATEWAY_UNAVAILABLE_CODE);
+    });
+
+    it("neither ends nor lengthens the streak by a mostly answered document", async () => {
+      const files: Record<string, string> = {};
+      // Four unanswered calls, one document of which one passage in three is lost, one more.
+      for (let index = 0; index < 4; index += 1)
+        files[`a-${String(index)}.txt`] = passages(`dead ${String(index)}`, ["LOST"]);
+      files["b.txt"] = passages("partly", ["KEPT", "LOST", "KEPT"]);
+      files["c.txt"] = passages("dead last", ["LOST"]);
+      files["d.txt"] = passages("never asked", ["LOST"]);
+      const recorded = recordingAdapter(failLost);
+      // Without the array transport one window of three passages is three requests.
+      const { requestBatch: _unused, ...scalar } = recorded.adapter;
+      const run = await indexFiles(files, scalar, { batchSize: 3 });
+
+      expect(streaks(run)).toEqual([1, 2, 3, 4, 4, 5]);
+      expect(terminalCode(run)).toBe(EMBEDDING_GATEWAY_UNAVAILABLE_CODE);
+    });
+
+    it("ends the streak by a call answered in full, even when a later call of the document fails", async () => {
+      const files: Record<string, string> = {};
+      for (let index = 0; index < 7; index += 1)
+        files[`${String(index)}.txt`] = passages(`doc ${String(index)}`, ["KEPT", "LOST"]);
+      const recorded = recordingAdapter(failLost);
+      const run = await indexFiles(files, recorded.adapter, { batchSize: 1, concurrency: 1 });
+
+      expect(streaks(run)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+      expect(recorded.calls).toHaveLength(14);
+      expect(terminalCode(run)).toBe("EMBEDDING_ADAPTER_FAILED");
+    });
+
+    // FU-1219-06.1: what the run reports when it stops has to hold for a gateway that still
+    // answered some requests, and for a document whose several unanswered calls count once.
+    it("says how many calls were left at least half unanswered when it stops the run", async () => {
+      const files: Record<string, string> = {
+        // Two unanswered calls of one document: a window of three passages, then the fourth.
+        "a-0.txt": passages("dead long", ["LOST", "LOST", "LOST", "LOST"]),
+      };
+      for (let index = 1; index < 4; index += 1)
+        files[`a-${String(index)}.txt`] = passages(`dead ${String(index)}`, ["LOST"]);
+      files["b.txt"] = passages("partly", ["KEPT", "LOST", "KEPT"]);
+      files["c.txt"] = passages("dead last", ["LOST"]);
+      const recorded = recordingAdapter(failLost);
+      const { requestBatch: _unused, ...scalar } = recorded.adapter;
+      const run = await indexFiles(files, scalar, { batchSize: 3 });
+
+      expect(recorded.calls).toHaveLength(11);
+      expect(streaks(run)).toEqual([1, 2, 3, 4, 4, 5]);
+      const terminal = run.events.at(-1);
+      expect(terminal?.kind === "job-failed" ? terminal.error : terminal?.kind).toEqual({
+        code: EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+        message:
+          "At least 5 embedding calls in a row were left at least half unanswered, not counting " +
+          "mostly answered calls in between, so indexing stopped. Documents indexed before them " +
+          "are kept. Start indexing again when the model answers reliably.",
+        transient: true,
+      });
+    });
+  });
+
+  // FU-1219-06.1: a shared call that lost half of its passages is unanswered, but a document it
+  // still answered in full is an answer, so a run that keeps completing documents goes on.
+  it.each([
+    { position: "first", answeredName: "a", lostName: "b" },
+    { position: "last", answeredName: "b", lostName: "a" },
+  ])(
+    "goes on while every half-lost shared call answers its $position document in full",
+    async ({ answeredName, lostName }) => {
+      const twoPassages = (mark: string, name: string): string =>
+        [1, 2]
+          .map((part) => `${mark} ${name} ${String(part)}. ${"alpha ".repeat(300)}`)
+          .join("\n\n");
+      // Answered, so that every later flush fills both slots: one request per document of a pair.
+      const files: Record<string, string> = { "0-warm-up.txt": twoPassages("KEPT", "warm-up") };
+      for (let pair = 1; pair <= 7; pair += 1) {
+        const name = String(pair);
+        files[`${name}-${answeredName}.txt`] = twoPassages("KEPT", `answered ${name}`);
+        files[`${name}-${lostName}.txt`] = twoPassages("LOST", `lost ${name}`);
+      }
+      const recorded = recordingAdapter((inputs) =>
+        inputs.some((input) => input.includes("LOST")) ? { ok: false, kind: "timeout" } : undefined,
+      );
+      const run = await indexFiles(files, recorded.adapter, { batchSize: 2, concurrency: 2 });
+
+      const terminal = run.events.at(-1);
+      expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).not.toBe(
+        EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
+      );
+      // The warm-up call, then two requests for each of the seven pairs: every one is attempted.
+      expect(recorded.calls).toEqual(Array.from({ length: 15 }, () => 2));
+      expect(startedLines(run.logs).at(-1)?.extra).toMatchObject({
+        flushDocumentCount: 2,
+        flushChunkCount: 4,
+      });
+      expect(embeddedIds(run.events)).toHaveLength(8);
+      // Each call ends the streak first and is then counted itself.
+      expect(
+        run.logs
+          .filter((line) => line.op === "indexing.document.failed")
+          .map((line) => line.extra?.consecutiveTransientEmbedFailures),
+      ).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    },
+  );
+
   // Audit of #4831: a document cancelled while it was embedded alone after a failed shared call
   // lost its stored vectors and kept no pre-run state.
   it("gives a document cancelled during its retry alone its stored vectors back", async () => {

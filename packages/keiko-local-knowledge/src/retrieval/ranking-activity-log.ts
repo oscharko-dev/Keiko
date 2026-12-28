@@ -50,6 +50,7 @@ const KNOWLEDGE_POD_RANKED = defineActivityLogOperation({
     refusedPodCount: COUNT,
     queryVariantCount: COUNT,
     denseCandidateCount: COUNT,
+    vectorRefreshFallbackCount: { ...COUNT, required: false },
     lexicalCandidateCount: COUNT,
     fusedCandidateCount: COUNT,
     returnedPassageCount: COUNT,
@@ -109,6 +110,7 @@ export interface KnowledgePodRanking extends RankingEffects {
   readonly activity: LexicalActivity;
   readonly durationMs: number;
   readonly admittedPodCount: number;
+  readonly vectorRefreshFallbackCount: number;
   readonly refusedPodCount: number;
   readonly returnedPassageCount: number;
   readonly noEvidenceReason: SearchEmptyReason | undefined;
@@ -140,6 +142,9 @@ export function logKnowledgePodRanking(
         lexicalIndex: diagnostics.lexicalIndex,
         queryVariantCount: diagnostics.queryVariantCount,
         denseCandidateCount: diagnostics.denseCandidateCount,
+        ...(ranking.vectorRefreshFallbackCount === 0
+          ? {}
+          : { vectorRefreshFallbackCount: ranking.vectorRefreshFallbackCount }),
         lexicalCandidateCount: diagnostics.lexicalCandidateCount,
         fusedCandidateCount: diagnostics.fusedCandidateCount,
         lexicalOrFallbackUsed: diagnostics.lexicalOrFallbackUsed,

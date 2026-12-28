@@ -116,6 +116,26 @@ describe("verification failure-location caps", () => {
 });
 
 describe("deep verification wire guards", () => {
+  it("accepts only the completed phases of the named passing script", () => {
+    const result = { ...guardedResult(), status: "passed", scriptName: "test" };
+    expect(isVerificationResult({ ...result, completedScriptNames: ["test"] })).toBe(true);
+    expect(
+      isVerificationResult({ ...result, completedScriptNames: ["pretest", "test", "posttest"] }),
+    ).toBe(true);
+    for (const names of [
+      [],
+      ["pretest"],
+      ["posttest", "test"],
+      ["test", "test"],
+      ["test", "other"],
+    ]) {
+      expect(isVerificationResult({ ...result, completedScriptNames: names })).toBe(false);
+    }
+    expect(
+      isVerificationResult({ ...result, status: "failed", completedScriptNames: ["test"] }),
+    ).toBe(false);
+  });
+
   it("accepts the canonical producer shape", () => {
     expect(isVerificationResult(guardedResult())).toBe(true);
     expect(isVerificationReport(guardedReport())).toBe(true);

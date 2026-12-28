@@ -472,13 +472,18 @@ export function buildOpenCodeLaunchProfile(
   };
 }
 
-/** Windows retains its launch configuration and uses the short data home of
- * `openCodeDataDirectory`. The native prompt hook reads the verified instructions independently.
+/**
+ * On macOS, releasing the native FSEvents stream can stall OpenCode 2.6.7 past EOF. Keiko
+ * refreshes the verified instructions before every turn on both desktop platforms (ADR-0137).
+ * Only Windows supplies tool isolation and needs a short data home.
  */
-function windowsRunEnvironment(
+function runHostEnvironment(
   stateRoot: string,
-  isolation: OpenCodeToolIsolation,
+  isolation: OpenCodeToolIsolation | undefined,
 ): Readonly<Record<string, string>> {
+  if (isolation === undefined) {
+    return process.platform === "darwin" ? { OPENCODE_DISABLE_FILEWATCHER: "true" } : {};
+  }
   return {
     OPENCODE_DISABLE_FILEWATCHER: "true",
     XDG_DATA_HOME: openCodeDataHome(stateRoot, isolation),
@@ -527,9 +532,7 @@ function launchEnvironment(
       ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(nativeServerOwnedBinding(configValue)) }
       : {}),
     ...packageManagerEnvironment(input, formatter),
-    ...(input.toolIsolation === undefined
-      ? {}
-      : windowsRunEnvironment(input.stateRoot, input.toolIsolation)),
+    ...runHostEnvironment(input.stateRoot, input.toolIsolation),
     // Keeps OpenCode's hosted free models out of the catalog (proven on the original executable);
     // the provider policy above refuses them too. The model catalog is never fetched from
     // models.dev: the one model is the gateway's, and a firewalled customer has no route there.

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e5790fe2b83d24caaaaa148d46f60299f13de99fbe42f652cc76697e3b753f9e"
+    "catalogDigest": "28dc521174e2396b304560c2d08061d6ddea163208cea25446e4ec8c84f599a0"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 906,
-    "proofCount": 932,
-    "resolvedProofCount": 932,
-    "failureClassCount": 466,
+    "operationCount": 912,
+    "proofCount": 938,
+    "resolvedProofCount": 938,
+    "failureClassCount": 467,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -733,11 +733,14 @@
         "indexing.document.failed",
         "indexing.document.page-read-failed",
         "indexing.document.restored",
+        "indexing.document.resume-decided",
         "indexing.document.skipped",
+        "indexing.document.withdrawn",
         "indexing.job.finished",
         "indexing.job.received",
         "indexing.job.started",
         "indexing.pod.model-replaced",
+        "indexing.pod.state-settled",
         "indexing.source.completed",
         "indexing.source.refresh-turn",
         "indexing.source.started",
@@ -751,7 +754,9 @@
         "knowledge.requirements.read",
         "knowledge.store.encryption-rejected",
         "knowledge.store.quarantined",
+        "knowledge.store.search-model-record-repair",
         "local-knowledge.source.confirmation-required",
+        "local-knowledge.source.connect",
         "memory-vault.log.sink-failed",
         "memory-vault.store.encryption-checkpoint-degraded",
         "memory-vault.store.encryption-migrated",
@@ -848,6 +853,7 @@
         "editor.verification.windows-step-supervisor",
         "editor.verification.windows-step-toolchain-roots",
         "editor.verification.workspace",
+        "editor.workspace-replace.completed",
         "editor.workspace-watch.authority-revoked",
         "editor.workspace-watch.health-changed",
         "git-change.chat.blocked",
@@ -1290,6 +1296,7 @@
     "editor-bridge-registration": ["editor-delivery.dependency-failure"],
     "editor-action-queue-refusal": ["editor-delivery.dependency-failure"],
     "editor-assured-copy-containment": ["editor-delivery.dependency-failure"],
+    "editor-workspace-replace-refusal": ["editor-delivery.dependency-failure"],
     "editor-workspace-watch-authority": ["editor-delivery.rejection"],
     "embedding-batch": ["memory-knowledge.rejection", "model-gateway.rejection"],
     "embedding-batch-grouping": ["memory-knowledge.dependency-failure"],
@@ -2635,6 +2642,9 @@
       "packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts",
       "packages/keiko-server/src/run-engine.test.ts"
     ],
+    "editor.workspace-replace.completed.line": [
+      "packages/keiko-server/src/editor/workspaceSearchRoutes.test.ts"
+    ],
     "editor.workspace-watch.authority-revoked.emitted-line": [
       "packages/keiko-server/src/editor/watch/workspaceWatchRoutes.test.ts"
     ],
@@ -3426,7 +3436,13 @@
     "indexing.document.restored.reason": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
+    "indexing.document.resume-decided.retry": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
     "indexing.document.skipped.reason": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
+    "indexing.document.withdrawn.reason": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.job.finished.counts": [
@@ -3439,6 +3455,9 @@
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.pod.model-replaced.outcome": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
+    "indexing.pod.state-settled.state": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.source.completed.counts": [
@@ -3540,6 +3559,7 @@
     ],
     "knowledge.documents.operation.line": [
       "packages/keiko-server/src/chat-tool-turn-coverage.test.ts",
+      "packages/keiko-server/src/knowledge-tools-while-indexing.test.ts",
       "packages/keiko-server/src/knowledgeDocumentsTool.test.ts"
     ],
     "knowledge.log.sink-failed.body-free": [
@@ -3557,7 +3577,13 @@
     "knowledge.store.quarantined.recovery": [
       "packages/keiko-local-knowledge/src/store.log-sink-safety.test.ts"
     ],
+    "knowledge.store.search-model-record-repair.outcome": [
+      "packages/keiko-local-knowledge/src/embedding-migration-repair.test.ts"
+    ],
     "local-knowledge.source.confirmation-required.line": [
+      "packages/keiko-server/src/local-knowledge-handlers.logging.test.ts"
+    ],
+    "local-knowledge.source.connect.line": [
       "packages/keiko-server/src/local-knowledge-handlers.logging.test.ts"
     ],
     "lsp.java.version-probe.completed.emitted-line": [
@@ -4303,6 +4329,7 @@
     "workspace.root.denied.line": [
       "packages/keiko-server/src/grounded-qa-hybrid.test.ts",
       "packages/keiko-server/src/grounded-qa-multi-source.test.ts",
+      "packages/keiko-server/src/local-knowledge-handlers.test.ts",
       "packages/keiko-server/src/workspace-root-denial-log.test.ts"
     ]
   },

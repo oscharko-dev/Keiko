@@ -38,7 +38,12 @@ import type { ComposedRetrievalScope } from "../composition.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { DEFAULT_EMBEDDING, freshStore, sampleSourceInput } from "../_support.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
-import { toScopeInput, type RetrievalScopeInput } from "./scoped-vector-search.js";
+import {
+  toScopeInput,
+  type RetrievalScopeInput,
+  type SearchOutcome,
+} from "./scoped-vector-search.js";
+import type { RetrievalEmbeddingLaneDiagnostics } from "./types.js";
 import type { VectorIndexAdapter } from "./vector-index.js";
 import { embeddingIdentityMatchesCentralModel } from "./central-embedding-model.js";
 import { QWEN3_QUERY_INSTRUCTION_TASK } from "./embedding-query-shaping.js";
@@ -855,6 +860,39 @@ describe("searchVectorsForScope — composed capsule set", () => {
 });
 
 describe("searchVectorsForScope — decoded vector cache", () => {
+  it("uses a covering vector stamp when the Pod has no unpublished index", async () => {
+    const { store } = getFixture();
+    const { capsuleId } = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-covering-stamp",
+      text: "alpha beta gamma delta",
+    });
+    const db = store._internal.db;
+    const prepared = vi.spyOn(db, "prepare");
+    try {
+      const result = await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds: [capsuleId] },
+        "unmatched covering probe",
+        { topK: 1 },
+      );
+      expect(result.references).toHaveLength(1);
+      const stamp = prepared.mock.calls
+        .map(([sql]) => sql)
+        .find((sql) => sql.includes("COUNT(*)") && sql.includes("MAX(created_at)"));
+      if (stamp === undefined)
+        throw new Error("The in-process search did not query its cache stamp.");
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${stamp}`).all({ capsule_id: capsuleId });
+      expect(plan.map((row) => row.detail)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("COVERING INDEX idx_vectors_capsule_created"),
+        ]),
+      );
+    } finally {
+      prepared.mockRestore();
+    }
+  });
+
   it("invalidates cached decoded vectors when a reindex changes the vector stamp", async () => {
     const { store } = getFixture();
     const seeded = await seedCapsuleWithVectors(store, {
@@ -4275,5 +4313,123 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
         CENTRAL,
       ),
     ).toBe(false);
+  });
+});
+
+// FU-1217-03.3: pods on the same embedding model share one lane, and one pod with vectors makes the
+// whole lane "searched". The lane names the pods beside it that only keywords could reach.
+describe("searchVectorsForScope — pods without vectors in a shared lane", () => {
+  const WITH_VECTORS = "cap-with-vectors";
+  const WITHOUT_VECTORS = "cap-without-vectors";
+
+  async function sharedLane(
+    change: (store: KnowledgeStore) => void,
+    options: {
+      readonly strategy?: "broad";
+      readonly policy?: KnowledgePodModelUsePolicy;
+      readonly limited?: true;
+    } = {},
+  ): Promise<SearchOutcome> {
+    const { store } = getFixture();
+    for (const capsuleId of [WITH_VECTORS, WITHOUT_VECTORS]) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId,
+        sourceId: `src-${capsuleId}`,
+        documentId: `doc-${capsuleId}`,
+        text:
+          options.limited === true && capsuleId === WITHOUT_VECTORS
+            ? "Facilities issue access cards."
+            : "treasury controls evidence",
+        chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+        ...(capsuleId === WITHOUT_VECTORS && options.policy !== undefined
+          ? { modelUsePolicy: options.policy }
+          : {}),
+      });
+    }
+    change(store);
+    return searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: [WITH_VECTORS, WITHOUT_VECTORS].map((id) => id as KnowledgeCapsuleId) },
+      "treasury controls",
+      {
+        topK: 5,
+        ...(options.limited === true
+          ? { maxExactVectorScanRows: 1, minScore: 2, vectorIndex: { mode: "disabled" as const } }
+          : {}),
+        ...(options.strategy === undefined
+          ? {}
+          : {
+              strategy: options.strategy,
+              queryTransformer: { rewrite: () => Promise.resolve(["controls evidence"]) },
+            }),
+      },
+    );
+  }
+
+  function remove(store: KnowledgeStore, table: "vectors" | "chunk_lexical_index"): void {
+    store._internal.db.prepare(`DELETE FROM ${table} WHERE capsule_id = ?`).run(WITHOUT_VECTORS);
+  }
+
+  function onlyLane(outcome: SearchOutcome): RetrievalEmbeddingLaneDiagnostics {
+    const lanes = outcome.diagnostics.embeddingLanes ?? [];
+    expect(lanes).toHaveLength(1);
+    const [lane] = lanes;
+    if (lane === undefined) throw new Error("Expected one shared lane.");
+    expect(lane.status).toBe("searched");
+    return lane;
+  }
+
+  it("names the pod once, however many wordings of the question ran", async () => {
+    const outcome = await sharedLane(
+      (store) => {
+        remove(store, "vectors");
+      },
+      { strategy: "broad" },
+    );
+
+    expect(outcome.diagnostics.queryVariantCount).toBeGreaterThan(1);
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toEqual([WITHOUT_VECTORS]);
+  });
+
+  it("names no pod when every pod has vectors", async () => {
+    const outcome = await sharedLane(() => undefined);
+
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toBeUndefined();
+  });
+
+  it("reports a completed search by meaning with no matches beside a skipped dense scan", async () => {
+    const outcome = await sharedLane(
+      (store) => {
+        duplicateFirstVectorRows(store, WITHOUT_VECTORS as KnowledgeCapsuleId, 1);
+      },
+      { limited: true },
+    );
+
+    expect(outcome.diagnostics.embeddingLanes).toMatchObject([
+      { status: "degraded", denseCandidateCount: 0, denseSearchRan: true },
+    ]);
+  });
+
+  it("does not name an empty pod, which holds nothing to miss", async () => {
+    const outcome = await sharedLane((store) => {
+      remove(store, "vectors");
+      remove(store, "chunk_lexical_index");
+    });
+
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toBeUndefined();
+  });
+
+  it("does not name a pod whose policy keeps its keywords from being searched", async () => {
+    const outcome = await sharedLane(
+      (store) => {
+        remove(store, "vectors");
+      },
+      {
+        policy: sealedLocalPodModelUsePolicy(),
+      },
+    );
+
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toBeUndefined();
   });
 });

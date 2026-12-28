@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createCapsule } from "../capsule-lifecycle.js";
 import { insertChunkRow } from "../chunking/chunker-persist.js";
+import { selectExtractionCheckpoint } from "../indexing/checkpoint-persist.js";
+import { stageVersion } from "../indexing/staged-version.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
 import { freshStore, sampleCapsuleInput } from "../_support.js";
 import type { PdfDocumentLike, PdfTextContentChunk } from "../parsers/pdf-parser.js";
@@ -27,7 +29,7 @@ import {
 } from "../parsers/index.js";
 import { readDocumentTextSpan } from "./persist.js";
 import type { KnowledgeStore } from "../store.js";
-import { extractDocument } from "./extract.js";
+import { extractDocument, type ExtractDocumentDeps } from "./extract.js";
 import { folderScope, memoryFs } from "./test-support.js";
 import { documentIdFor, type ExtractionResult } from "./types.js";
 
@@ -124,6 +126,7 @@ function readPdfInWindows(
   extractor = createProgressivePdfExtractor(),
   signal?: AbortSignal,
   resourcePolicy: Partial<LargeDocumentResourcePolicy> = {},
+  deps: Partial<ExtractDocumentDeps> = {},
 ): Promise<ExtractionResult> {
   const relativePath = "report.pdf";
   return extractDocument(
@@ -133,6 +136,7 @@ function readPdfInWindows(
       parserRegistry: createDefaultParserRegistry(),
       progressiveExtractors: [extractor],
       largeDocumentPolicy: policy({ extractionWindowPages: 1, ...resourcePolicy }),
+      ...deps,
     },
     {
       capsuleId,
@@ -150,6 +154,7 @@ async function readUntilProcessEnds(
   ending: "after a window" | "before a window" = "after a window",
   base: ProgressiveExtractor = createProgressivePdfExtractor(),
   closing?: AbortController,
+  deps?: Partial<ExtractDocumentDeps>,
 ): Promise<string> {
   let ended: () => void = () => undefined;
   const processEnd = new Promise<string>((resolve) => {
@@ -168,7 +173,7 @@ async function readUntilProcessEnds(
       }
     },
   };
-  const read = readPdfInWindows(content, dying, closing?.signal).then((result) =>
+  const read = readPdfInWindows(content, dying, closing?.signal, {}, deps).then((result) =>
     result.outcome.kind === "failed" ? result.outcome.error.message : result.outcome.kind,
   );
   return Promise.race([read, processEnd]);
@@ -185,13 +190,16 @@ function throwingExtractor(): ProgressiveExtractor {
   };
 }
 
-function abortingExtractor(controller: AbortController): ProgressiveExtractor {
+function abortingExtractor(
+  controller: AbortController,
+  ending: "after a window" | "before a window" = "after a window",
+): ProgressiveExtractor {
   const base = createProgressivePdfExtractor();
   return {
     ...base,
     async *extractWindows(input, options): AsyncIterable<ProgressiveExtractionWindow> {
       for await (const window of base.extractWindows(input, options)) {
-        yield window;
+        if (ending === "after a window") yield window;
         controller.abort();
       }
     },
@@ -244,18 +252,21 @@ describe("extractDocument — progressive large-document path", () => {
     const other = buildTextPdf(["a different file"]);
     const published = (): Promise<ExtractionResult> =>
       readPdfInWindows(buildTextPdf(["old one", "old two"]));
-    async function reachLimit(): Promise<void> {
+    const endingOf = (kind: string): "after a window" | "before a window" =>
+      kind === "a replacement" ? "after a window" : "before a window";
+    async function reachLimit(kind: string): Promise<void> {
+      const ending = endingOf(kind);
       for (let run = 0; run <= LIMIT; run += 1) {
-        expect(await readUntilProcessEnds(crashing)).toBe("process ended");
+        expect(await readUntilProcessEnds(crashing, ending)).toBe("process ended");
       }
-      expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+      expect(await readUntilProcessEnds(crashing, ending)).toBe(REFUSED);
     }
 
     it.each(["a new document", "a replacement"])(
       "keeps refusing %s once the limit is reached",
       async (kind) => {
         if (kind === "a replacement") await published();
-        await reachLimit();
+        await reachLimit(kind);
 
         expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
         expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
@@ -266,7 +277,7 @@ describe("extractDocument — progressive large-document path", () => {
       "reads %s again once the file changed",
       async (kind) => {
         if (kind === "a replacement") await published();
-        await reachLimit();
+        await reachLimit(kind);
 
         expect((await readPdfInWindows(other)).outcome.kind).toBe("persisted");
       },
@@ -276,7 +287,7 @@ describe("extractDocument — progressive large-document path", () => {
       "reads %s again with a newer reader",
       async (kind) => {
         if (kind === "a replacement") await published();
-        await reachLimit();
+        await reachLimit(kind);
         const newer = { ...createProgressivePdfExtractor(), parserVersion: "next" };
 
         expect((await readPdfInWindows(crashing, newer)).outcome.kind).toBe("persisted");
@@ -304,7 +315,7 @@ describe("extractDocument — progressive large-document path", () => {
     );
 
     it("ends the read, not the process, when the count cannot be written at abort", async () => {
-      await readUntilProcessEnds(crashing);
+      await readUntilProcessEnds(crashing, "before a window");
       const controller = new AbortController();
       const failing: ProgressiveExtractor = {
         ...createProgressivePdfExtractor(),
@@ -324,9 +335,164 @@ describe("extractDocument — progressive large-document path", () => {
       );
       // The two starts counted so far survive the write that failed.
       store._internal.db.exec("DROP TRIGGER full");
+      await readUntilProcessEnds(crashing, "before a window");
+      await readUntilProcessEnds(crashing, "before a window");
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe(REFUSED);
+    });
+
+    it("completes twelve PDF pages after six crashes that each advance the cursor", async () => {
+      const documentId = documentIdFor({
+        capsuleId,
+        sourceId: source.id,
+        relativePath: "report.pdf",
+      });
+      const cursors = [];
+      for (let run = 0; run < 6; run += 1) {
+        expect(await readUntilProcessEnds(crashing)).toBe("process ended");
+        cursors.push(
+          selectExtractionCheckpoint(store._internal.db, capsuleId, documentId)?.pageCursor,
+        );
+      }
+      expect(cursors).toEqual([1, 2, 3, 4, 5, 6]);
+      expect((await readPdfInWindows(crashing)).outcome.kind).toBe("persisted");
+      expect(
+        selectExtractionCheckpoint(store._internal.db, capsuleId, documentId)?.pageCursor,
+      ).toBe(12);
+    });
+
+    it("spends the renewed retries when subsequent crashes stay behind the same stored page", async () => {
+      await readUntilProcessEnds(crashing, "before a window");
+      await readUntilProcessEnds(crashing, "before a window");
+      expect(await readUntilProcessEnds(crashing)).toBe("process ended");
+      for (let run = 0; run <= LIMIT; run += 1) {
+        expect(await readUntilProcessEnds(crashing, "before a window")).toBe("process ended");
+      }
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe(REFUSED);
+    });
+
+    it("refuses after four abandoned staged reads even when live progress mirrored a new page", async () => {
+      const previous = await published();
+      const documentId = previous.outcome.document.id;
+      const { db, contentCipher } = store._internal;
+      let staged: KnowledgeStore | undefined;
+      const deps: Partial<ExtractDocumentDeps> = {
+        storeForNewVersion: () => {
+          staged = stageVersion(store, capsuleId, documentId, {
+            keepsText: false,
+            mirrorsProgress: true,
+            interrupted: undefined,
+          }).store;
+          return staged;
+        },
+      };
+      const abandonedStage = (): Promise<string> =>
+        readUntilProcessEnds(crashing, "after a window", undefined, undefined, deps);
+      for (let run = 0; run <= LIMIT; run += 1) {
+        expect(await abandonedStage()).toBe("process ended");
+        expect(selectExtractionCheckpoint(db, capsuleId, documentId)?.pageCursor).toBe(1);
+        staged?.close();
+      }
+      try {
+        expect(await abandonedStage()).toBe(REFUSED);
+        expect(readDocumentTextSpan(db, contentCipher, capsuleId, documentId, 0, 7)).toBe(
+          "old one",
+        );
+      } finally {
+        staged?.close();
+      }
+    });
+
+    it("keeps earlier crash debt through a pause with durable progress and a close before unwind", async () => {
+      await readUntilProcessEnds(crashing, "before a window");
+      await readUntilProcessEnds(crashing, "before a window");
+      const pause = new AbortController();
+      await readPdfInWindows(crashing, abortingExtractor(pause), pause.signal);
+      const close = new AbortController();
+      await readUntilProcessEnds(crashing, "before a window", undefined, close);
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe("process ended");
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe("process ended");
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe(REFUSED);
+    });
+
+    it("reports the earlier crash count after a paused resume unwinds", async () => {
+      await readUntilProcessEnds(crashing, "before a window");
+      await readUntilProcessEnds(crashing, "before a window");
       await readUntilProcessEnds(crashing);
+      const pause = new AbortController();
+      const result = await readPdfInWindows(
+        crashing,
+        abortingExtractor(pause, "before a window"),
+        pause.signal,
+      );
+
+      const { id } = result.outcome.document;
+      expect(selectExtractionCheckpoint(store._internal.db, capsuleId, id)).toMatchObject({
+        phase: "cancelled",
+        pageCursor: 1,
+        retryCount: 3,
+      });
+    });
+
+    it("refunds an initial close before unwind without importing a phantom crash", async () => {
+      await readUntilProcessEnds(crashing, "before a window", undefined, new AbortController());
+      for (let run = 0; run <= LIMIT; run += 1) {
+        expect(await readUntilProcessEnds(crashing, "before a window")).toBe("process ended");
+      }
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe(REFUSED);
+    });
+
+    it("does not leave an extracting checkpoint when the very first count write fails", async () => {
+      const { db } = store._internal;
+      db.exec(
+        "CREATE TRIGGER reject_read_start BEFORE INSERT ON parser_diagnostics " +
+          "WHEN NEW.code = 'READ_STARTED' BEGIN SELECT RAISE(ABORT, 'first start could not commit'); END",
+      );
+      await expect(readPdfInWindows(crashing)).rejects.toThrow("first start could not commit");
+      const documentId = documentIdFor({
+        capsuleId,
+        sourceId: source.id,
+        relativePath: "report.pdf",
+      });
+      expect(selectExtractionCheckpoint(db, capsuleId, documentId)).toBeUndefined();
+      db.exec("DROP TRIGGER reject_read_start");
+      for (let run = 0; run <= LIMIT; run += 1) {
+        expect(await readUntilProcessEnds(crashing, "before a window")).toBe("process ended");
+      }
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe(REFUSED);
+    });
+
+    it("preserves progress from an earlier crash across a paused forced read", async () => {
+      await readUntilProcessEnds(crashing, "before a window");
+      await readUntilProcessEnds(crashing, "before a window");
       await readUntilProcessEnds(crashing);
-      expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+      const pause = new AbortController();
+      await readPdfInWindows(
+        crashing,
+        abortingExtractor(pause, "before a window"),
+        pause.signal,
+        {},
+        { rereadUnchanged: true },
+      );
+      for (let run = 0; run <= LIMIT; run += 1) {
+        expect(await readUntilProcessEnds(crashing, "before a window")).toBe("process ended");
+      }
+      expect(await readUntilProcessEnds(crashing, "before a window")).toBe(REFUSED);
+    });
+
+    it("leaves the previous count intact when a start cannot commit it", async () => {
+      await readUntilProcessEnds(crashing, "before a window");
+      const { db } = store._internal;
+      const counted = (): unknown =>
+        db.prepare("SELECT message FROM parser_diagnostics WHERE code = 'READ_STARTED'").get();
+      const old = counted();
+      expect(old).toBeDefined();
+      db.exec(
+        "CREATE TRIGGER reject_read_start BEFORE INSERT ON parser_diagnostics " +
+          "WHEN NEW.code = 'READ_STARTED' BEGIN SELECT RAISE(ABORT, 'start could not commit'); END",
+      );
+      await expect(readPdfInWindows(crashing)).rejects.toThrow("start could not commit");
+      expect(counted()).toEqual(old);
+      expect(db.isTransaction).toBe(false);
     });
 
     it("counts a new document that ends the process before its first window", async () => {
@@ -342,14 +508,18 @@ describe("extractDocument — progressive large-document path", () => {
       "keeps the count of %s across a pause",
       async (kind) => {
         if (kind === "a replacement") await published();
-        await readUntilProcessEnds(crashing);
-        await readUntilProcessEnds(crashing);
+        await readUntilProcessEnds(crashing, endingOf(kind));
+        await readUntilProcessEnds(crashing, endingOf(kind));
         const controller = new AbortController();
-        await readPdfInWindows(crashing, abortingExtractor(controller), controller.signal);
-        await readUntilProcessEnds(crashing);
-        await readUntilProcessEnds(crashing);
+        await readPdfInWindows(
+          crashing,
+          abortingExtractor(controller, endingOf(kind)),
+          controller.signal,
+        );
+        await readUntilProcessEnds(crashing, endingOf(kind));
+        await readUntilProcessEnds(crashing, endingOf(kind));
 
-        expect(await readUntilProcessEnds(crashing)).toBe(REFUSED);
+        expect(await readUntilProcessEnds(crashing, endingOf(kind))).toBe(REFUSED);
       },
     );
 
@@ -357,11 +527,11 @@ describe("extractDocument — progressive large-document path", () => {
       "starts over once %s ended by itself",
       async (kind) => {
         if (kind === "a replacement") await published();
-        await readUntilProcessEnds(crashing);
-        await readUntilProcessEnds(crashing);
+        await readUntilProcessEnds(crashing, endingOf(kind));
+        await readUntilProcessEnds(crashing, endingOf(kind));
         await readPdfInWindows(crashing, throwingExtractor());
 
-        await reachLimit();
+        await reachLimit(kind);
       },
     );
   });
@@ -1050,13 +1220,286 @@ describe("extractDocument — progressive cancellation", () => {
   // A person paused a 146 MB report a fourth time and it ended as "failed": every pause had spent
   // one of the three retries meant for a reader that crashes.
   it("resumes a document paused more often than the retry bound allows", async () => {
-    await expect(pauseThenResume("cancelled", 3)).resolves.toEqual({ kind: "persisted", retry: 3 });
+    await expect(pauseThenResume("cancelled", 3)).resolves.toEqual({ kind: "persisted", retry: 0 });
   });
 
   it("still ends a document whose reader stopped mid-window more often than the bound", async () => {
     const result = await pauseThenResume("extracting", 3);
     expect(result.kind).toBe("failed");
     expect(result.retry).toBe(4);
+  });
+});
+
+describe("extractDocument — a reading process killed between two windows", () => {
+  const FILE = "killed.synthetic";
+  const MAX_RETRIES = 3;
+  const PAGES = { totalPages: 7, pageChars: 8, pagesPerWindow: 1 };
+
+  /** A warning on each of the first two pages, as an unreadable page leaves it; it names the folder. */
+  function warningExtractor(killedAfterPage?: number): {
+    readonly extractor: ProgressiveExtractor;
+    readonly killed: Promise<void>;
+  } {
+    const inner = syntheticProgressiveExtractor(PAGES, "killed-test@1");
+    let reportKilled = (): void => undefined;
+    const killed = new Promise<void>((resolve) => {
+      reportKilled = resolve;
+    });
+    // A killed process runs no further line: neither the end of the run nor its error path.
+    const kill = (): Promise<never> => {
+      reportKilled();
+      return new Promise<never>(() => undefined);
+    };
+    const extractor: ProgressiveExtractor = {
+      ...inner,
+      extractWindows: async function* (...args): AsyncIterable<ProgressiveExtractionWindow> {
+        for await (const window of inner.extractWindows(...args)) {
+          const pageNumber = window.lastPageNumber;
+          if (killedAfterPage !== undefined && pageNumber > killedAfterPage) await kill();
+          const warning = {
+            documentId: args[1].documentId,
+            severity: "warning",
+            code: "PARTIAL_COVERAGE",
+            message: `page of ${ROOT}/${FILE} could not be read`,
+            pageNumber,
+          } as const;
+          yield { ...window, diagnostics: pageNumber > 2 ? [] : [warning] };
+        }
+        if (killedAfterPage !== undefined) await kill();
+      },
+    };
+    return { extractor, killed };
+  }
+
+  function extractWith(
+    extractor: ProgressiveExtractor,
+    overrides: Partial<ExtractDocumentDeps> = {},
+    signal?: AbortSignal,
+  ): Promise<ExtractionResult> {
+    const content = syntheticDoc(PAGES.totalPages, PAGES.pageChars);
+    return extractDocument(
+      {
+        fs: memoryFs(ROOT, [{ relativePath: FILE, content }]),
+        store,
+        parserRegistry: createDefaultParserRegistry(),
+        largeDocumentPolicy: policy({ maxRetryCount: MAX_RETRIES }),
+        progressiveExtractors: [extractor],
+        ...overrides,
+      },
+      {
+        capsuleId,
+        source,
+        file: { relativePath: FILE, sizeBytes: content.length },
+        ...(signal === undefined ? {} : { parserOptions: buildParserOptions({ signal }) }),
+      },
+    );
+  }
+
+  /** How the run ended, and the retries its document is stored with then. */
+  async function killAfterPage(
+    page: number,
+    overrides: Partial<ExtractDocumentDeps> = {},
+  ): Promise<{ readonly end: string; readonly retries: number }> {
+    const { extractor, killed } = warningExtractor(page);
+    const end = await Promise.race([
+      killed.then(() => "killed"),
+      extractWith(extractor, overrides).then(({ outcome }) => outcome.kind),
+    ]);
+    return { end, retries: storedCheckpoint().retry_count };
+  }
+
+  function storedCheckpoint(): {
+    readonly phase: string;
+    readonly coverage: string;
+    readonly page_cursor: number;
+    readonly retry_count: number;
+  } {
+    return store._internal.db
+      .prepare(
+        "SELECT phase, coverage, page_cursor, retry_count FROM extraction_checkpoints " +
+          "WHERE document_id = :d",
+      )
+      .get({
+        d: String(documentIdFor({ capsuleId, sourceId: source.id, relativePath: FILE })),
+      }) as never;
+  }
+
+  function storedWarnings(): readonly { readonly page: number; readonly message: string }[] {
+    return store._internal.db
+      .prepare(
+        "SELECT page_number AS page, message FROM parser_diagnostics " +
+          "WHERE code = 'PARTIAL_COVERAGE' ORDER BY page_number",
+      )
+      .all() as never;
+  }
+
+  it("keeps the warnings of the pages it had stored, without the folder's path", async () => {
+    await killAfterPage(1);
+
+    expect(storedWarnings().map(({ page }) => page)).toEqual([1]);
+    expect(JSON.stringify(storedWarnings())).not.toContain(ROOT);
+  });
+
+  it("ends with every page warning once and partial coverage, however often it was killed", async () => {
+    await killAfterPage(1);
+    await killAfterPage(2);
+    expect(storedWarnings().map(({ page }) => page)).toEqual([1, 2]);
+
+    const resumed = await extractWith(warningExtractor().extractor);
+
+    expect(resumed.outcome.kind).toBe("persisted");
+    expect(resumed.diagnostics.map(({ pageNumber }) => pageNumber)).toEqual([1, 2]);
+    expect(storedWarnings().map(({ page }) => page)).toEqual([1, 2]);
+    expect(storedCheckpoint()).toEqual({
+      phase: "extracted",
+      coverage: "partial",
+      page_cursor: PAGES.totalPages,
+      retry_count: 0,
+    });
+  });
+
+  // A power cut or an abrupt process exit says nothing about a document that gets further with each run.
+  it("finishes a document killed more often than the bound when every run read new pages", async () => {
+    const runs = [];
+    for (let page = 1; page < PAGES.totalPages; page += 1) runs.push(await killAfterPage(page));
+    expect(runs).toEqual(Array(PAGES.totalPages - 1).fill({ end: "killed", retries: 0 }));
+    expect(runs.length).toBeGreaterThan(MAX_RETRIES + 1);
+
+    const finished = await extractWith(warningExtractor().extractor);
+    expect(finished.outcome.kind).toBe("persisted");
+    expect(storedCheckpoint()).toMatchObject({ phase: "extracted", page_cursor: 7 });
+  });
+
+  it.each([
+    ["before the first page", 0],
+    ["at the same page", 2],
+    ["once all pages are read", PAGES.totalPages],
+  ])("still ends a document that brings each run down %s", async (_name, page) => {
+    await killAfterPage(page);
+    const runs = [];
+    // Continuing past a committed page clears the debt once. Staying at it then spends retries.
+    if (page > 0) expect(await killAfterPage(page)).toEqual({ end: "killed", retries: 0 });
+    for (let again = 0; again <= MAX_RETRIES; again += 1) runs.push(await killAfterPage(page));
+
+    expect(runs).toEqual([
+      { end: "killed", retries: 1 },
+      { end: "killed", retries: 2 },
+      { end: "killed", retries: 3 },
+      { end: "failed", retries: 4 },
+    ]);
+  });
+
+  it("keeps the previous retry debt when a resumed reader pauses before its first page", async () => {
+    expect(await killAfterPage(0)).toEqual({ end: "killed", retries: 0 });
+    const controller = new AbortController();
+    const parser = warningExtractor().extractor;
+    const pause: ProgressiveExtractor = {
+      ...parser,
+      async *extractWindows(...args): AsyncIterable<ProgressiveExtractionWindow> {
+        controller.abort();
+        yield* parser.extractWindows(...args);
+      },
+    };
+    await extractWith(pause, {}, controller.signal);
+    expect(storedCheckpoint()).toMatchObject({
+      phase: "cancelled",
+      page_cursor: 0,
+      retry_count: 1,
+    });
+
+    expect(await killAfterPage(0)).toEqual({ end: "killed", retries: 1 });
+    expect(await killAfterPage(0)).toEqual({ end: "killed", retries: 2 });
+  });
+
+  it.each([0, 2])("gives all retries back when a run advances from page %d", async (page) => {
+    await killAfterPage(page);
+    if (page > 0) await killAfterPage(page);
+    for (let again = 1; again < MAX_RETRIES; again += 1) await killAfterPage(page);
+    expect(storedCheckpoint()).toMatchObject({ page_cursor: page, retry_count: MAX_RETRIES - 1 });
+
+    expect(await killAfterPage(page + 1)).toEqual({ end: "killed", retries: MAX_RETRIES });
+    expect(await killAfterPage(page + 1)).toEqual({ end: "killed", retries: 0 });
+  });
+
+  // A full rebuild starts at the first page each time, so its pages are no sign that it gets on.
+  it("still ends a full rebuild that is killed at the same page each time", async () => {
+    await killAfterPage(2);
+    const runs = [];
+    for (let again = 0; again <= MAX_RETRIES; again += 1) {
+      runs.push(await killAfterPage(2, { rereadUnchanged: true }));
+    }
+
+    expect(runs.map(({ retries }) => retries)).toEqual([1, 2, 3, 4]);
+    expect(runs.at(-1)?.end).toBe("failed");
+  });
+
+  it("stores no warning of a window whose rows did not reach the store", async () => {
+    const db = store._internal.db;
+    db.exec(
+      "CREATE TEMP TRIGGER refuse_window BEFORE INSERT ON main.document_text_windows " +
+        "WHEN NEW.window_index = 1 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    );
+    const failed = await extractWith(warningExtractor().extractor);
+
+    expect(failed.outcome.kind).toBe("failed");
+    expect(storedWarnings().map(({ page }) => page)).toEqual([1]);
+  });
+
+  it("keeps the cursor and bytes at the last committed window when a read ends on a write failure", async () => {
+    expect(await killAfterPage(1)).toEqual({ end: "killed", retries: 0 });
+    const db = store._internal.db;
+    const documentId = documentIdFor({ capsuleId, sourceId: source.id, relativePath: FILE });
+    const first = selectExtractionCheckpoint(db, capsuleId, documentId);
+    if (first === undefined) throw new Error("the first window was never committed");
+    db.exec(
+      "CREATE TEMP TRIGGER refuse_checkpoint BEFORE INSERT ON main.extraction_checkpoints " +
+        "WHEN NEW.phase = 'extracting' AND NEW.page_cursor > 1 " +
+        "BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    );
+
+    const failed = await extractWith(warningExtractor().extractor);
+
+    expect(failed.outcome.kind).toBe("failed");
+    expect(count(store, "document_text_windows", documentId)).toBe(1);
+    expect(selectExtractionCheckpoint(db, capsuleId, documentId)).toMatchObject({
+      phase: "failed",
+      pageCursor: first.pageCursor,
+      extractedTextBytes: first.extractedTextBytes,
+      retryCount: 0,
+    });
+  });
+
+  it("records a full store as a write failure and resumes behind the published page", async () => {
+    expect(await killAfterPage(1)).toEqual({ end: "killed", retries: 0 });
+    const { db } = store._internal;
+    db.exec("CREATE TABLE fixture_disk_pressure (payload BLOB)");
+    const before = db.prepare("PRAGMA page_count").get();
+    if (typeof before?.page_count !== "number") throw new Error("Expected a writable SQLite store");
+    db.exec(`PRAGMA max_page_count = ${String(before.page_count + 8)}`);
+    db.exec(
+      "CREATE TEMP TRIGGER fixture_fill_store BEFORE INSERT ON main.document_text_windows " +
+        "WHEN NEW.window_index = 1 BEGIN INSERT INTO fixture_disk_pressure VALUES (zeroblob(8388608)); END",
+    );
+    const parser = warningExtractor().extractor;
+    const first = await extractWith(parser);
+    expect(first.outcome).toMatchObject({ kind: "failed", error: { code: "PERSISTENCE_FAILED" } });
+    expect(storedCheckpoint()).toMatchObject({ page_cursor: 1, retry_count: 0 });
+    const again = await extractWith(parser);
+    expect(again.outcome).toMatchObject({ kind: "failed", error: { code: "PERSISTENCE_FAILED" } });
+    expect(storedCheckpoint()).toMatchObject({ page_cursor: 1, retry_count: 0 });
+    db.exec("DROP TRIGGER fixture_fill_store; PRAGMA max_page_count = 2147483646");
+
+    const starts: number[] = [];
+    const recovered = await extractWith({
+      ...parser,
+      extractWindows: async function* (...args): AsyncIterable<ProgressiveExtractionWindow> {
+        starts.push(args[1].resumeFromPage ?? 0);
+        yield* parser.extractWindows(...args);
+      },
+    });
+    expect(starts).toEqual([1]);
+    expect(recovered.outcome.kind).toBe("persisted");
+    expect(storedCheckpoint()).toMatchObject({ page_cursor: PAGES.totalPages, retry_count: 0 });
   });
 });
 

@@ -1,3 +1,4 @@
+import { sanitizeJiraMutationFailureDetail } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { describe, expect, it, vi } from "vitest";
 import {
   permissiveJiraTemplates,
@@ -54,6 +55,13 @@ function item(ref: string, extra: Record<string, unknown> = {}): Record<string, 
     fields: { summary: `Item ${ref}` },
     ...extra,
   };
+}
+function conflictFacts(issueKeys: readonly string[], moreCount = 0): object {
+  const identityConflict = { issueKeys, moreCount };
+  expect(
+    sanitizeJiraMutationFailureDetail({ needsPerson: true, identityConflict })?.identityConflict,
+  ).toEqual(identityConflict);
+  return identityConflict;
 }
 function draft(items: readonly Record<string, unknown>[]): JiraDraft {
   const parsed = parseJiraDraft({ items });
@@ -577,6 +585,10 @@ describe("executeJiraDraftItem", () => {
     await expect(runItem(jira, draft([item("a")]), 0)).resolves.toEqual({
       ok: false,
       reason: "conflict",
+      detail: {
+        needsPerson: true,
+        identityConflict: conflictFacts(["SYN-1", "SYN-2"]),
+      },
     });
     expect(jira.http.mock.calls.every(([request]) => request.method === "GET")).toBe(true);
   });
@@ -754,6 +766,48 @@ describe("a draft item's identity binds its relation scope", () => {
   const milestone = (ref: string, description: string): Record<string, unknown> =>
     item(ref, { fields: { summary: "Milestone", description } });
 
+  it("names only unresolved work among the same-title and phrase-search results", async () => {
+    const jira = syntheticJira({
+      labels: true,
+      description: true,
+      existing: [
+        { key: "SYN-2", id: "10002", fields: { summary: "Milestone", labels: [] } },
+        {
+          key: "SYN-3",
+          id: "10003",
+          fields: { summary: "Milestone", description: "Different work", labels: [] },
+        },
+        { key: "SYN-4", id: "10004", fields: { summary: "Milestone follow-up", labels: [] } },
+      ],
+    });
+    const result = await runItem(jira, draft([milestone("review", "Approved work")]), 0);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "conflict",
+      detail: { needsPerson: true, identityConflict: conflictFacts(["SYN-2"]) },
+    });
+    expect(writes(jira)).toBe(0);
+  });
+
+  it("names a journaled issue already assigned to another item without reusing it", async () => {
+    const jira = syntheticJira({ labels: true, description: true });
+    const [review] = draft([milestone("review", "Approved work")]).items;
+    if (review === undefined) throw new Error("Expected a reviewed draft item.");
+    const result = await findJiraDraftItem(
+      review,
+      new Map([["sibling", "SYN-1"]]),
+      DRAFT_CONTEXT,
+      draftConnection(jira),
+      { issueKey: "SYN-1", issueId: "10001" },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "conflict",
+      detail: { needsPerson: true, identityConflict: conflictFacts(["SYN-1"]) },
+    });
+    expect(writes(jira)).toBe(0);
+  });
+
   it.each([true, false])(
     "distinguishes a root from an existing child (labels: %s)",
     async (labels) => {
@@ -839,7 +893,11 @@ describe("a draft item's identity binds its relation scope", () => {
       const jira = syntheticJira({ labels: true, description: true, existing });
       expect(
         await runItem(jira, parsed, 1, assigned ? new Map([["one", "SYN-1"]]) : new Map()),
-      ).toMatchObject({ ok: false, reason: "conflict" });
+      ).toMatchObject({
+        ok: false,
+        reason: "conflict",
+        detail: { identityConflict: conflictFacts(["SYN-1"]) },
+      });
       expect(writes(jira)).toBe(0);
     },
   );
@@ -883,6 +941,38 @@ describe("a draft item's identity binds its relation scope", () => {
       expect(writes(jira)).toBe(3);
     },
   );
+
+  it.each([
+    [503, { ok: false, reason: "unavailable" }],
+    [404, { ok: false, reason: "conflict", detail: { needsPerson: true } }],
+  ])("retries or asks after a relation read answering %i", async (status, expected) => {
+    const linked = (ref: string): Record<string, unknown> => ({
+      ...milestone(ref, "Blue"),
+      links: [{ type: "Blocks", direction: "outward", ref: "p" }],
+    });
+    const parsed = draft([item("p"), linked("a"), linked("b"), linked("c")]);
+    const jira = syntheticJira({ labels: true, description: true });
+    const keys = new Map<string, string>();
+    for (const [index, entry] of parsed.items.entries()) {
+      const key = "SYN-" + String(index + 1);
+      expect(await runItem(jira, parsed, index, keys)).toMatchObject({ ok: true });
+      keys.set(entry.ref, key);
+    }
+    jira.issues.splice(2, 1);
+    const answer = jira.http.getMockImplementation();
+    let reads = 0;
+    jira.http.mockImplementation((request) => {
+      if (answer === undefined) throw new Error("Expected the synthetic Jira");
+      if (!request.url.includes("fields=labels")) return answer(request);
+      reads += 1;
+      return Promise.resolve(response({}, status));
+    });
+    const retry = draft([item("p"), linked("a"), linked("c")]);
+    const result = await runItem(jira, retry, 2, new Map([["p", "SYN-1"]]));
+    expect(reads).toBeGreaterThan(0);
+    expect(result).toMatchObject(expected);
+    expect(writes(jira)).toBe(4);
+  });
 
   it("refuses a shifted marker reserved by a remaining identical sibling", async () => {
     const parsed = draft(["a", "b", "c"].map((ref) => milestone(ref, "Blue")));
@@ -1248,6 +1338,8 @@ describe("a draft item's identity binds its relation scope", () => {
     expect(await runItem(jira, draft([item("a")]), 0)).toMatchObject({
       ok: false,
       reason: "conflict",
+      // FU-1219-35.1: the person learns which issue to check and how to go on.
+      detail: { identityConflict: conflictFacts(["SYN-1"]) },
     });
     expect(writes(jira)).toBe(0);
   });
@@ -2258,7 +2350,36 @@ describe("a draft item's identity search is complete or refused", () => {
     await expect(runItem(jira, draft([item("a")]), 0)).resolves.toEqual({
       ok: false,
       reason: "conflict",
+      detail: {
+        needsPerson: true,
+        identityConflict: conflictFacts(["SYN-1", "SYN-56"]),
+      },
     });
+    expect(writes(jira)).toBe(0);
+  });
+
+  it("names a bounded number of conflicting issues and keeps every word of the way on", async () => {
+    const jira = syntheticJira({
+      labels: false,
+      existing: Array.from({ length: 9 }, (_, index) => exact(index)),
+    });
+    await expect(runItem(jira, draft([item("a")]), 0)).resolves.toMatchObject({
+      detail: { identityConflict: conflictFacts(["SYN-1", "SYN-2", "SYN-3", "SYN-4", "SYN-5"], 4) },
+    });
+    expect(writes(jira)).toBe(0);
+  });
+
+  it("keeps each reported conflict key whole when the names are long", async () => {
+    const keys = Array.from(
+      { length: 5 },
+      (_, index) => `${"P".repeat(32)}-${String(100_000_000 + index)}`,
+    );
+    const jira = syntheticJira({
+      labels: false,
+      existing: keys.map((key, index) => ({ ...exact(index), key })),
+    });
+    const result = await runItem(jira, draft([item("a")]), 0);
+    expect(result).toMatchObject({ detail: { identityConflict: conflictFacts(keys) } });
     expect(writes(jira)).toBe(0);
   });
 

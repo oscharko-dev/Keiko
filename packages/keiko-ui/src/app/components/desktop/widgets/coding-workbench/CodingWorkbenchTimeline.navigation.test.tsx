@@ -556,7 +556,39 @@ describe("the model's speed in a run", () => {
         vi.advanceTimersByTime(1_000);
       });
     }
-    expect(speedButton()).toHaveAccessibleName(/First output after 3 s/u);
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 3 s/u);
+  });
+
+  // FU-1218-13.2: the run's first output came after 2 s, the shown step's after 5 s. The time
+  // belongs to the step the rate was measured in, so the details must not present it as the run's.
+  it("says the first output is the measured step's in a run of several steps", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 0));
+    const stream = (step: number, waitMs: number): void => {
+      view.rerender(providerFrame(step, 0));
+      act(() => {
+        vi.advanceTimersByTime(waitMs);
+      });
+      for (let index = 1; index <= 8; index += 1) {
+        view.rerender(providerFrame(step, 60 * index));
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+      }
+    };
+    stream(1, 2_000);
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 2 s\.$/u);
+    stream(2, 5_000);
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 5 s\.$/u);
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "First output of the measured step after 5 s",
+    );
+    // While the third step waits, the gauge keeps the second step's rate and its time.
+    view.rerender(providerFrame(3, 0));
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 5 s\.$/u);
   });
 
   it("does not read a long reasoning fetched on opening it as new model text", () => {

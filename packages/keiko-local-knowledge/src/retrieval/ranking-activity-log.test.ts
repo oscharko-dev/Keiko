@@ -13,6 +13,7 @@ import { openKnowledgeStore, type KnowledgeStore } from "../store.js";
 import { searchVectorsForScope, questionAdapter, seedPod, type PodDocument } from "./_support.js";
 import { MAX_SCAN_ROWS } from "./exact-lexical-scan.js";
 import type { SearchOutcome } from "./scoped-vector-search.js";
+import { VECTOR_INDEX_CHANGED_DURING_SEARCH, type VectorIndexOptions } from "./vector-index.js";
 
 const OP = "search.knowledge-pod.ranked";
 
@@ -35,6 +36,7 @@ async function ask(
   question: string,
   embeddings: "up" | "down" = "up",
   pod = "pod-private",
+  vectorIndex?: VectorIndexOptions,
 ): Promise<SearchOutcome> {
   return searchVectorsForScope(
     store,
@@ -43,6 +45,7 @@ async function ask(
     question,
     {
       topK: 3,
+      ...(vectorIndex === undefined ? {} : { vectorIndex }),
       logContext: { correlationId: "ranked-question", parentCorrelationId: "ranked-parent" },
     },
   );
@@ -88,6 +91,33 @@ describe(OP, () => {
     for (const body of ["pod-private", "doc-secret", "ZX-9", "zx-9", "Zentrion", "zebra"]) {
       expect(line).not.toContain(body);
     }
+  });
+
+  it("counts a vector index superseded by a refresh even when the fallback finds evidence", async () => {
+    await seedPod(store, "pod-private", [{ id: "doc-private", text: "ZX-9 rollout" }]);
+    const outcome = await ask("ZX-9", "up", "pod-private", {
+      adapter: {
+        searchCapsule: () =>
+          Promise.resolve({
+            ok: false,
+            candidates: [],
+            sawDimensionCompatible: false,
+            sawIdentityIncompatible: false,
+            diagnostics: {
+              provider: "usearch",
+              status: "fallback-unavailable",
+              reason: VECTOR_INDEX_CHANGED_DURING_SEARCH,
+            },
+          }),
+      },
+    });
+    expect(outcome.references.length).toBeGreaterThan(0);
+    const { line, proof } = rankedLine();
+    expect(proof).toMatchObject({
+      correlationId: "ranked-question",
+      vectorRefreshFallbackCount: 1,
+    });
+    expect(line).not.toContain("doc-private");
   });
 
   // FU-1217-02.7: comparing a passage's text with the question is the costly part of the ranking.

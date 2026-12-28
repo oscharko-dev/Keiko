@@ -9,10 +9,12 @@ import type {
   ChatMessage,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { CodingWorkbenchRuntimeFailureCode } from "@oscharko-dev/keiko-contracts";
+import { isRecord } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import type { NewChatMessage, UiStore } from "./types.js";
 import { invalidRequest, notFound } from "./errors.js";
 import { NEVER_WORKED_CODE, NEVER_WORKED_STATE } from "../coding-runtime/codingRunNeverWorked.js";
 import { listRecentMessageRows } from "./messages.js";
+import { decodeChatToolTranscriptForHistory } from "./chatToolTranscript.js";
 import {
   chatToolTranscriptOccupancy,
   type ChatToolTranscriptUpdate,
@@ -172,6 +174,8 @@ export interface CodingHistoryStore {
     | { readonly chatId: string; readonly userMessageId: string; readonly turnRef: string }
     | undefined;
   readonly currentNativeUserText: (runId: string) => string | undefined;
+  /** Jira issue keys the person named in this task that the task also read from Jira. */
+  readonly jiraIssuesNamedAndRead: (runId: string) => readonly string[];
   /** Private run/turn-bound access; generic Chat methods remain unable to reach Coding rows. */
   readonly nativeToolTranscript: (
     runId: string,
@@ -221,6 +225,7 @@ interface HistoryRow {
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 /** Run ids that hold an imported file's messages; no runtime run is ever given one. */
 const IMPORT_RUN_PREFIX = "import-";
+const INHERITED_RUN_PREFIX = "inherit-";
 export const CODING_HISTORY_MESSAGE_MAX_CHARS = 65_536;
 
 /**
@@ -437,6 +442,27 @@ const SCHEDULED_NOTE_SOURCE_PREFIX = "scheduled-note:";
  */
 export const CODING_HISTORY_KEIKO_TASK_TYPE = "keiko-continuation";
 const KEIKO_NOTE_SOURCE_PREFIX = "keiko-note:";
+/** The second source id that keeps a forked copy of imported history known as imported. */
+const IMPORTED_NOTE_SOURCE_PREFIX = "imported-note:";
+const TYPED_COPY_SOURCE_PREFIX = "typed-copy:";
+
+// Older forks do not attest the origin of each copy. Only a source verified when the fork was
+// created can contribute a Jira key from an inherited user row.
+const JIRA_UNTYPED_MESSAGE = `EXISTS (
+  SELECT 1 FROM coding_history_message_bindings bound
+    JOIN coding_history_runs owner ON owner.run_id = bound.run_id
+  WHERE owner.chat_id = message.chat_id AND bound.message_id = message.id
+    AND (bound.source_id = '${SCHEDULED_SOURCE_ID}'
+      OR bound.source_id LIKE '${SCHEDULED_NOTE_SOURCE_PREFIX}%'
+      OR bound.source_id LIKE '${KEIKO_NOTE_SOURCE_PREFIX}%'
+      OR bound.source_id LIKE '${IMPORTED_NOTE_SOURCE_PREFIX}%'
+      OR bound.run_id LIKE '${IMPORT_RUN_PREFIX}%'
+      OR (bound.run_id LIKE '${INHERITED_RUN_PREFIX}%' AND NOT EXISTS (
+        SELECT 1 FROM coding_history_message_bindings typed
+        WHERE typed.run_id = bound.run_id AND typed.message_id = bound.message_id
+          AND typed.source_id LIKE '${TYPED_COPY_SOURCE_PREFIX}%'
+      )))
+)`;
 
 /** The second source id that binds a message nobody typed, by who wrote it. */
 function automaticMessageMarker(
@@ -532,6 +558,11 @@ function historyProjection(db: DatabaseSync, id: string): CodingHistoryProjectio
       typeof message_id !== "string" ||
       typeof run_id !== "string" ||
       typeof source_id !== "string"
+    )
+      continue;
+    if (
+      source_id.startsWith(IMPORTED_NOTE_SOURCE_PREFIX) ||
+      source_id.startsWith(TYPED_COPY_SOURCE_PREFIX)
     )
       continue;
     if (source_id.startsWith(KEIKO_NOTE_SOURCE_PREFIX)) keikoNotes.add(message_id);
@@ -686,7 +717,7 @@ function selectFork(
 
 /** Run id of the synthetic run that holds a fork's copied conversation, ahead of its own run. */
 function inheritedRunId(runId: string): string {
-  return `inherit-${runId}`;
+  return `${INHERITED_RUN_PREFIX}${runId}`;
 }
 
 function forkTask(
@@ -706,6 +737,7 @@ function forkTask(
       forkedChunks(store, fork.source, entry, index),
     );
     appendMessages(db, store, now, { id: fork.target, runId: fork.runId }, inherited);
+    markTypedCopies(db, store, fork, selection.inherited);
     bindRun(db, store, task.id, input.runId, now);
     appendMessage(db, store, now, {
       id: task.id,
@@ -715,6 +747,30 @@ function forkTask(
       content: input.intent,
     });
     return { task: requireTask(db, store, task.id), ...selection.plan };
+  });
+}
+
+/** Both an original human message and a verified copy may name Jira work in the next fork. */
+function markTypedCopies(
+  db: DatabaseSync,
+  store: UiStore,
+  fork: { readonly source: string; readonly runId: string },
+  entries: readonly ForkMessage[],
+): void {
+  const typed = db.prepare(
+    `SELECT 1 FROM chat_messages message
+      WHERE message.chat_id = ? AND message.id = ? AND message.role = 'user'
+        AND NOT ${JIRA_UNTYPED_MESSAGE}`,
+  );
+  const mark = db.prepare(
+    `INSERT OR IGNORE INTO coding_history_message_bindings (run_id, source_id, message_id)
+       SELECT run_id, ? || source_id, message_id
+         FROM coding_history_message_bindings WHERE run_id = ? AND source_id = ?`,
+  );
+  entries.forEach((entry, index) => {
+    if (typed.get(fork.source, entry.id) === undefined) return;
+    for (const chunk of forkedChunks(store, fork.source, entry, index))
+      mark.run(TYPED_COPY_SOURCE_PREFIX, fork.runId, chunk.sourceId);
   });
 }
 
@@ -1133,6 +1189,61 @@ function currentNativeUserText(db: DatabaseSync, runId: string): string | undefi
   return typeof row?.content === "string" ? row.content : undefined;
 }
 
+const JIRA_ISSUE_KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,9}\b/giu;
+const JIRA_SINGLE_ISSUE_ALIAS = "jira_issue";
+
+function verifiedJiraIssueKey(data: unknown): string | undefined {
+  if (!isRecord(data) || data.outcome !== "succeeded") return undefined;
+  const items = data.items;
+  if (!Array.isArray(items) || items.length !== 1) return undefined;
+  const item: unknown = items[0];
+  const key = isRecord(item) ? item.key : undefined;
+  return typeof key === "string" && key.match(JIRA_ISSUE_KEY_IN_TEXT)?.[0] === key
+    ? key.toUpperCase()
+    : undefined;
+}
+
+function jiraKeysRead(row: Record<string, unknown>): readonly string[] {
+  if (typeof row.tool_transcript_json !== "string") return [];
+  const { transcript } = decodeChatToolTranscriptForHistory(row.tool_transcript_json, {
+    messageId: String(row.id),
+    chatId: String(row.chat_id),
+  });
+  return (transcript?.exchanges ?? []).flatMap(({ call, result }) => {
+    if (call.name !== JIRA_SINGLE_ISSUE_ALIAS || result?.status !== "completed") return [];
+    const key = verifiedJiraIssueKey(result.data);
+    return key === undefined ? [] : [key];
+  });
+}
+
+/** A verified Jira read must intersect a key the person named in this task, newest first. */
+function jiraIssuesNamedAndRead(db: DatabaseSync, runId: string): readonly string[] {
+  const messages = db.prepare(
+    `SELECT message.content FROM coding_history_runs run
+      JOIN chat_messages message ON message.chat_id = run.chat_id
+      WHERE run.run_id = ? AND message.role = 'user' AND NOT ${JIRA_UNTYPED_MESSAGE}
+      ORDER BY message.timestamp DESC, message.rowid DESC`,
+  );
+  const named = new Set<string>();
+  for (const row of messages.iterate(runId)) {
+    if (typeof row.content !== "string") continue;
+    for (const match of row.content.match(JIRA_ISSUE_KEY_IN_TEXT) ?? [])
+      named.add(match.toUpperCase());
+  }
+  if (named.size === 0) return [];
+  const results = db.prepare(
+    `SELECT message.id, message.chat_id, message.tool_transcript_json FROM coding_history_runs run
+      JOIN chat_messages message ON message.chat_id = run.chat_id
+      WHERE run.run_id = ? AND message.role = 'user' AND message.tool_transcript_json IS NOT NULL`,
+  );
+  const read = new Set<string>();
+  for (const row of results.iterate(runId)) {
+    for (const key of jiraKeysRead(row)) if (named.has(key)) read.add(key);
+    if (read.size === named.size) break;
+  }
+  return Array.from(named).filter((key) => read.has(key));
+}
+
 function bindNativeTurn(
   db: DatabaseSync,
   store: UiStore,
@@ -1334,6 +1445,7 @@ export function createCodingHistoryStore(
       bindNativeTurn(db, store, now, runId, nativeMessageId, text),
     nativeTurn: (runId) => nativeTurn(db, runId),
     currentNativeUserText: (runId) => currentNativeUserText(db, runId),
+    jiraIssuesNamedAndRead: (runId) => jiraIssuesNamedAndRead(db, runId),
     nativeToolTranscript: (runId, expected) => nativeToolTranscript(db, store, runId, expected),
     bindRun: (id, runId): void => {
       bindRun(db, store, id, runId, now);

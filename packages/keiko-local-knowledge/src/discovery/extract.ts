@@ -14,6 +14,8 @@
 //   6. Inside a single transaction: REPLACEs the documents row, deletes prior dependent
 //      rows, then inserts the new pages/sections/parsed_units/diagnostics.
 
+import type { StartedLargeReading } from "../indexing/large-reading-retry.js";
+import { isTabularParser } from "../parsers/tabular.js";
 import { createHash } from "node:crypto";
 
 import type {
@@ -66,6 +68,7 @@ import {
   usesProgressivePath,
   type ProgressiveExtractionSource,
 } from "../parsers/index.js";
+import { failureCauseOf, withFailureCause } from "../failure-cause.js";
 import { DEFAULT_CHUNKING_STRATEGY_KEY } from "../chunking/types.js";
 import {
   MAX_PDF_DOCUMENT_BLOB_BYTES,
@@ -84,6 +87,7 @@ import type { KnowledgeStore } from "../store.js";
 import { getCapsule } from "../capsule-lifecycle.js";
 import { upsertExtractionCheckpoint } from "../indexing/checkpoint-persist.js";
 import type { IndexingLogContext } from "../indexing/types.js";
+import { invalidateVectorIndexStateForCapsules } from "../indexing/vector-persist.js";
 import type { KnowledgeLogSink } from "../knowledge-log.js";
 import { basenameOf, extensionOf, mediaTypeFor } from "./media-type.js";
 import { compileGlobList, matchesAny, type CompiledGlob } from "./glob.js";
@@ -97,6 +101,7 @@ import {
   insertSectionRows,
   readExistingDocumentRow,
   updateDocumentStatusRow,
+  withdrawStoredDocumentBlob,
 } from "./persist.js";
 import {
   decideRecognitionReading,
@@ -112,6 +117,7 @@ import {
   type DiscoveryErrorCode,
   type ExtractionOutcome,
   type ExtractionResult,
+  type ExtractionWithdrawal,
 } from "./types.js";
 import {
   hasRecognisableExtension,
@@ -120,6 +126,7 @@ import {
   refusalDiagnostic,
   type RecognitionRefusal,
 } from "../parsers/ocr/ocr-pipeline-parser.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 export interface ExtractDocumentParams {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -127,6 +134,8 @@ export interface ExtractDocumentParams {
   readonly file: DiscoveredFile;
   readonly parserOptions?: ParserOptions;
 }
+
+type ExtractionWriteDisposition = "replace" | ExtractionWithdrawal;
 
 export interface ExtractDocumentDeps {
   readonly fs: WorkspaceFs;
@@ -143,6 +152,25 @@ export interface ExtractDocumentDeps {
   // The chunking strategy key the orchestrator will use; pinned into the checkpoint fingerprint so
   // resume refuses a checkpoint produced under a different chunking strategy.
   readonly chunkingStrategyVersion?: string;
+  // A full rebuild reads every file from its beginning, whatever is stored for it: neither an unchanged
+  // file nor the pages an interrupted run left are taken as read.
+  readonly rereadUnchanged?: boolean;
+  // Called right before the first write that replaces what is stored for the document.
+  readonly beforeReplace?: ((documentId: DocumentId) => void) | undefined;
+  readonly withdrawVersion?: (
+    documentId: DocumentId,
+    reason: ExtractionWithdrawal,
+    write: () => void,
+  ) => void;
+  // Where a replacement is built while the stored version stays in place. Bounded work may
+  // mirror its checkpoint. Buffered work can wait for a shared embedding request.
+  readonly storeForNewVersion?: (
+    documentId: DocumentId,
+    lane: "buffered" | "bounded",
+  ) => KnowledgeStore | undefined;
+  // The live store owns the read count even when the replacement is stored elsewhere.
+  readonly largeReadingStore?: KnowledgeStore;
+  readonly holdLargeReading?: (documentId: DocumentId, attempt: StartedLargeReading) => void;
   // Where the progressive route reports what it recovers from without failing the document.
   readonly logSink?: KnowledgeLogSink;
   readonly logContext?: IndexingLogContext;
@@ -221,10 +249,8 @@ function redactMessage(message: string, source: KnowledgeSource): string {
 }
 
 function redactDiagnostic(diagnostic: ParserDiagnostic, source: KnowledgeSource): ParserDiagnostic {
-  return {
-    ...diagnostic,
-    message: redactMessage(diagnostic.message, source),
-  };
+  const redacted = { ...diagnostic, message: redactMessage(diagnostic.message, source) };
+  return withFailureCause(redacted, failureCauseOf(diagnostic));
 }
 
 function redactDiagnostics(
@@ -245,43 +271,103 @@ function redactParserResult(
 }
 
 // ─── Failure / unsupported helpers ───────────────────────────────────────────
-function persistFailureRow(
-  deps: ExtractDocumentDeps,
-  params: ExtractDocumentParams,
-  documentId: DocumentId,
+const RETAINED_TEXT_FAILURES: ReadonlySet<DiscoveryError["code"]> = new Set([
+  "MALFORMED_INPUT",
+  "PARSER_FAILED",
+  "PARSER_TIMEOUT",
+  "PERSISTENCE_FAILED",
+  "OVERSIZED_FILE",
+  "INTERNAL_ERROR",
+]);
+
+/** A failed read can retain the prior index when the source's policy still permits the text. */
+export function retainsTextAfterExtractionFailure(code: DiscoveryError["code"]): boolean {
+  return RETAINED_TEXT_FAILURES.has(code);
+}
+
+function failureWriteDisposition(code: DiscoveryErrorCode): ExtractionWriteDisposition {
+  return code === "PATH_ESCAPE" ||
+    code === "POLICY_DENIED" ||
+    code === "ENCRYPTED_DOCUMENT" ||
+    code === "UNSUPPORTED_FORMAT"
+    ? code
+    : "replace";
+}
+
+function prepareDocumentWrite(
+  db: ExtractDocumentDeps["store"]["_internal"]["db"],
   document: DocumentRecord,
-  diagnostic: ParserDiagnostic,
-  now: () => number,
+  disposition: ExtractionWriteDisposition,
 ): void {
-  const db = deps.store._internal.db;
+  if (disposition === "replace") return;
+  withdrawStoredDocumentBlob(db, document.capsuleId, document.id);
+  invalidateVectorIndexStateForCapsules(db, [document.capsuleId]);
+}
+
+function insertExtractedDocument(
+  db: ExtractDocumentDeps["store"]["_internal"]["db"],
+  document: DocumentRecord,
+): void {
+  insertDocumentRow(db, {
+    id: document.id,
+    capsuleId: document.capsuleId,
+    sourceId: String(document.sourceId),
+    documentPath: document.documentPath,
+    sizeBytes: document.sizeBytes,
+    mediaType: document.mediaType,
+    contentHash: document.contentHash,
+    parserId: document.parser.parserId,
+    parserVersion: document.parser.parserVersion,
+    lastExtractedAt: document.lastExtractedAt,
+    status: document.status,
+    safeDisplayName: document.safeDisplayName,
+  });
+}
+
+function writeExtraction(
+  deps: ExtractDocumentDeps,
+  document: DocumentRecord,
+  disposition: ExtractionWriteDisposition,
+  persist: () => void,
+): void {
+  const { db } = deps.store._internal;
+  const write = (): void => {
+    prepareDocumentWrite(db, document, disposition);
+    persist();
+  };
+  if (disposition !== "replace" && deps.withdrawVersion !== undefined) {
+    deps.withdrawVersion(document.id, disposition, write);
+    return;
+  }
+  if (disposition === "replace") deps.beforeReplace?.(document.id);
   db.exec("BEGIN");
   try {
-    insertDocumentRow(db, {
-      id: documentId,
-      capsuleId: params.capsuleId,
-      sourceId: String(params.source.id),
-      documentPath: document.documentPath,
-      sizeBytes: document.sizeBytes,
-      mediaType: document.mediaType,
-      contentHash: document.contentHash,
-      parserId: document.parser.parserId,
-      parserVersion: document.parser.parserVersion,
-      lastExtractedAt: document.lastExtractedAt,
-      status: document.status,
-      safeDisplayName: document.safeDisplayName,
-    });
-    deleteDependentRows(db, params.capsuleId, documentId);
+    write();
+    db.exec("COMMIT");
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw cause;
+  }
+}
+
+function persistFailureRow(
+  deps: ExtractDocumentDeps,
+  document: DocumentRecord,
+  diagnostic: ParserDiagnostic,
+  disposition: ExtractionWriteDisposition,
+): void {
+  const { db, now } = deps.store._internal;
+  const { id, capsuleId } = document;
+  writeExtraction(deps, document, disposition, () => {
+    insertExtractedDocument(db, document);
+    deleteDependentRows(db, capsuleId, id);
     insertDiagnosticRow(db, {
-      id: `${String(documentId)}#d0`,
-      capsuleId: params.capsuleId,
+      id: `${String(id)}#d0`,
+      capsuleId,
       diagnostic,
       createdAt: now(),
     });
-    db.exec("COMMIT");
-  } catch (cause) {
-    db.exec("ROLLBACK");
-    throw cause;
-  }
+  });
 }
 
 // GRD-010: decide whether to persist a cascade-deleting failure row. A TRANSIENT IO failure
@@ -342,12 +428,18 @@ function buildFailureResult(
     safeDisplayName: safeDisplay(params.file.relativePath),
   };
   if (shouldPersistFailureRow(deps, params, documentId, error, options.persist)) {
-    persistFailureRow(deps, params, documentId, document, diagnostic, now);
+    const target = retainsTextAfterExtractionFailure(error.code)
+      ? stagedExtractionTarget(deps, documentId, "buffered")
+      : deps;
+    persistFailureRow(target, document, diagnostic, failureWriteDisposition(error.code));
   }
   const outcome: ExtractionOutcome = {
     kind: "failed",
     document,
-    error: { ...error, message: redactedMessage, relativePath: params.file.relativePath },
+    error: withFailureCause(
+      { ...error, message: redactedMessage, relativePath: params.file.relativePath },
+      failureCauseOf(error),
+    ),
   };
   return {
     capsuleId: params.capsuleId,
@@ -487,29 +579,15 @@ function persistStandardExtractionCheckpoint(
 function persistDocumentAndDependents(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
-  documentId: DocumentId,
   document: DocumentRecord,
   parserResult: InternalParserResult,
-  now: () => number,
+  disposition: ExtractionWriteDisposition,
   pdfBlobBytes?: Uint8Array,
 ): void {
-  const db = deps.store._internal.db;
-  db.exec("BEGIN");
-  try {
-    insertDocumentRow(db, {
-      id: documentId,
-      capsuleId: params.capsuleId,
-      sourceId: String(params.source.id),
-      documentPath: document.documentPath,
-      sizeBytes: document.sizeBytes,
-      mediaType: document.mediaType,
-      contentHash: document.contentHash,
-      parserId: document.parser.parserId,
-      parserVersion: document.parser.parserVersion,
-      lastExtractedAt: document.lastExtractedAt,
-      status: document.status,
-      safeDisplayName: document.safeDisplayName,
-    });
+  const { db, now } = deps.store._internal;
+  const { id: documentId } = document;
+  writeExtraction(deps, document, disposition, () => {
+    insertExtractedDocument(db, document);
     if (pdfBlobBytes !== undefined) {
       persistPdfDocumentBlobInTransaction(deps.store, {
         capsuleId: params.capsuleId,
@@ -523,11 +601,7 @@ function persistDocumentAndDependents(
     }
     persistDependentRows(deps, params.capsuleId, documentId, parserResult, now);
     persistStandardExtractionCheckpoint(deps, params, document, parserResult);
-    db.exec("COMMIT");
-  } catch (cause) {
-    db.exec("ROLLBACK");
-    throw cause;
-  }
+  });
 }
 
 // ─── Path/IO gate ────────────────────────────────────────────────────────────
@@ -661,8 +735,11 @@ function resolveRealPathTarget(
 ): string | TargetResolution {
   try {
     return deps.fs.realPath(path);
-  } catch {
-    return targetError({ code: "READ_FAILED", message, relativePath }, true);
+  } catch (cause) {
+    return targetError(
+      withFailureCause({ code: "READ_FAILED", message, relativePath }, cause),
+      true,
+    );
   }
 }
 
@@ -682,16 +759,22 @@ function resolveRootRealPath(
   } catch (error) {
     if (error instanceof PathDeniedError) {
       return targetError(
-        {
-          code: "PATH_ESCAPE",
-          message: "selected source root is a denied workspace root",
-          relativePath,
-        },
+        withFailureCause(
+          {
+            code: "PATH_ESCAPE",
+            message: "selected source root is a denied workspace root",
+            relativePath,
+          },
+          error,
+        ),
         true,
       );
     }
     return targetError(
-      { code: "READ_FAILED", message: "realPath failed for selected source root", relativePath },
+      withFailureCause(
+        { code: "READ_FAILED", message: "realPath failed for selected source root", relativePath },
+        error,
+      ),
       true,
     );
   }
@@ -764,12 +847,15 @@ function validateRequestedTarget(
   try {
     deps.fs.stat(target.requestedAbsolutePath);
     return undefined;
-  } catch {
-    return {
-      code: "STAT_FAILED",
-      message: "stat failed for selected file",
-      relativePath: params.file.relativePath,
-    };
+  } catch (cause) {
+    return withFailureCause<DiscoveryError>(
+      {
+        code: "STAT_FAILED",
+        message: "stat failed for selected file",
+        relativePath: params.file.relativePath,
+      },
+      cause,
+    );
   }
 }
 
@@ -788,12 +874,15 @@ function statResolvedTarget(
       };
     }
     return realStat;
-  } catch {
-    return {
-      code: "STAT_FAILED",
-      message: "stat failed for selected file",
-      relativePath: params.file.relativePath,
-    };
+  } catch (cause) {
+    return withFailureCause<DiscoveryError>(
+      {
+        code: "STAT_FAILED",
+        message: "stat failed for selected file",
+        relativePath: params.file.relativePath,
+      },
+      cause,
+    );
   }
 }
 
@@ -829,12 +918,15 @@ async function readBytes(
           message: "selected file changed during read",
           relativePath: params.file.relativePath,
         };
-  } catch {
-    return {
-      code: "READ_FAILED",
-      message: "readFileBytes failed for selected file",
-      relativePath: params.file.relativePath,
-    };
+  } catch (cause) {
+    return withFailureCause<DiscoveryError>(
+      {
+        code: "READ_FAILED",
+        message: "readFileBytes failed for selected file",
+        relativePath: params.file.relativePath,
+      },
+      cause,
+    );
   }
 }
 
@@ -980,6 +1072,7 @@ function readUnchangedFastPath(
   contentHash: string,
   input?: ParserSelectionInput,
 ): ExtractionResult | undefined {
+  if (deps.rereadUnchanged === true) return undefined;
   const existing = readExistingDocumentRow(deps.store._internal.db, params.capsuleId, documentId);
   if (existing === undefined) return undefined;
   if (existing.content_hash !== contentHash) return undefined;
@@ -1059,6 +1152,9 @@ function largeDocumentContextFor(
     chunkingStrategyVersion: deps.chunkingStrategyVersion ?? DEFAULT_CHUNKING_STRATEGY_KEY,
     absolutePath: resolved.absolutePath,
     relativePath: resolved.relativePath,
+    persistProtectedFailure: (document, diagnostic): void => {
+      persistFailureRow(deps, document, diagnostic, "ENCRYPTED_DOCUMENT");
+    },
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
 }
@@ -1131,12 +1227,15 @@ async function openPinnedReader(
         relativePath: params.file.relativePath,
       }
     );
-  } catch {
-    return {
-      code: "READ_FAILED",
-      message: "openFileReader failed for selected file",
-      relativePath: params.file.relativePath,
-    };
+  } catch (cause) {
+    return withFailureCause<DiscoveryError>(
+      {
+        code: "READ_FAILED",
+        message: "openFileReader failed for selected file",
+        relativePath: params.file.relativePath,
+      },
+      cause,
+    );
   }
 }
 
@@ -1299,11 +1398,14 @@ function parserFailureOutcome(
   return {
     kind: "failed",
     document,
-    error: {
-      code: discoveryErrorCodeForParserDiagnostic(diagnostic),
-      message: diagnostic.message,
-      relativePath,
-    },
+    error: withFailureCause(
+      {
+        code: discoveryErrorCodeForParserDiagnostic(diagnostic),
+        message: diagnostic.message,
+        relativePath,
+      },
+      failureCauseOf(diagnostic),
+    ),
   };
 }
 
@@ -1616,13 +1718,16 @@ function retainedReadingFailure(
   previous: DocumentRecord,
   diagnostic: ParserDiagnostic,
   diagnostics: readonly ParserDiagnostic[],
+  failure?: DiscoveryError,
 ): ExtractionResult {
   const { db, now } = deps.store._internal;
   const { id } = previous;
   const diagnosticId = `${String(id)}#replacement-read`;
   db.exec("BEGIN IMMEDIATE");
   try {
-    updateDocumentStatusRow(db, params.capsuleId, id, "failed");
+    // A run that manages staging settles the status after recording the failed attempt.
+    if (deps.storeForNewVersion === undefined)
+      updateDocumentStatusRow(db, params.capsuleId, id, "failed");
     db.prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id").run({
       c: params.capsuleId,
       id: diagnosticId,
@@ -1635,7 +1740,7 @@ function retainedReadingFailure(
     });
     db.exec("COMMIT");
   } catch (cause) {
-    if (db.isTransaction) db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw cause;
   }
   return {
@@ -1646,48 +1751,13 @@ function retainedReadingFailure(
       kind: "failed",
       retainedPrevious: true,
       document: { ...previous, status: "failed" },
-      error: {
+      error: failure ?? {
         code: discoveryErrorCodeForParserDiagnostic(diagnostic),
         message: diagnostic.message,
       },
     },
     diagnostics: [diagnostic, ...diagnostics],
   };
-}
-
-function keptDocument(
-  deps: ExtractDocumentDeps,
-  params: ExtractDocumentParams,
-  previous: NonNullable<ReturnType<typeof existingReadablePages>>,
-  { documentId, contentHash, pages }: RecognitionAttempt,
-): DocumentRecord {
-  const stored = storedReadingRecord(params, documentId, previous.row);
-  const recovered =
-    previous.row.content_hash === contentHash &&
-    [...previous.pages].every((page) => pages.has(page));
-  return recovered ? withoutEarlierFailure(deps, params, stored) : stored;
-}
-
-// A retry that reads every stored page of the same bytes ends the failure of an earlier retry.
-function withoutEarlierFailure(
-  deps: ExtractDocumentDeps,
-  params: ExtractDocumentParams,
-  document: DocumentRecord,
-): DocumentRecord {
-  const { db } = deps.store._internal;
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const removed = db
-      .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
-      .run({ c: params.capsuleId, id: `${String(document.id)}#replacement-read` });
-    const failedRead = Number(removed.changes) > 0;
-    if (failedRead) updateDocumentStatusRow(db, params.capsuleId, document.id, "extracted");
-    db.exec("COMMIT");
-    return failedRead ? { ...document, status: "extracted" } : document;
-  } catch (cause) {
-    if (db.isTransaction) db.exec("ROLLBACK");
-    throw cause;
-  }
 }
 
 interface RecognitionAttempt {
@@ -1720,9 +1790,9 @@ function failedParserRead(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
   documentId: DocumentId,
+  failure: DiscoveryError,
 ): ExtractionResult {
-  const code = "PARSER_FAILED";
-  const message = "parser adapter failed while extracting document";
+  const { code, message } = failure;
   const { db } = deps.store._internal;
   const previous = readExistingDocumentRow(db, params.capsuleId, documentId);
   if (previous !== undefined && hasRetainedText(db, params.capsuleId, documentId)) {
@@ -1732,13 +1802,32 @@ function failedParserRead(
       storedReadingRecord(params, documentId, previous),
       { code, message, documentId, severity: "error" },
       [],
+      failure,
     );
   }
-  return buildFailureResult(deps, params, documentId, {
-    code,
-    message,
-    relativePath: params.file.relativePath,
-  });
+  return buildFailureResult(deps, params, documentId, failure);
+}
+
+// A retry that reads every stored page of the same bytes resolves the previous read failure.
+function withoutEarlierReadFailure(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  document: DocumentRecord,
+): DocumentRecord {
+  const { db } = deps.store._internal;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const removed = db
+      .prepare("DELETE FROM parser_diagnostics WHERE capsule_id = :c AND id = :id")
+      .run({ c: params.capsuleId, id: `${String(document.id)}#replacement-read` });
+    const recovered = Number(removed.changes) > 0;
+    if (recovered) updateDocumentStatusRow(db, params.capsuleId, document.id, "extracted");
+    db.exec("COMMIT");
+    return recovered ? { ...document, status: "extracted" } : document;
+  } catch (cause) {
+    rollBackFailedTransaction(db);
+    throw cause;
+  }
 }
 
 function retainReadingWhenNeeded(
@@ -1749,7 +1838,7 @@ function retainReadingWhenNeeded(
   const { documentId, contentHash, pages, refusal, diagnostics, cancelled } = attempt;
   const previous = cancelled ? undefined : existingReadablePages(deps, params, documentId);
   const decision = decideRecognitionReading({
-    ...(previous === undefined ? {} : { previous }),
+    previous,
     changed: previous?.row.content_hash !== contentHash,
     pages,
     refusal,
@@ -1758,7 +1847,7 @@ function retainReadingWhenNeeded(
   if (decision === "store") return undefined;
   if (decision === "cancelled") return cancelledBeforePublication(deps, params, documentId);
   if (previous === undefined) return undefined;
-  const document = keptDocument(deps, params, previous, attempt);
+  const document = storedReadingRecord(params, documentId, previous.row);
   if (decision === "refused" && refusal !== undefined) {
     return retainedReadingFailure(
       deps,
@@ -1773,11 +1862,18 @@ function retainReadingWhenNeeded(
       diagnostics,
     );
   }
+  const recovered =
+    previous.row.content_hash === contentHash &&
+    [...previous.pages].every((page) => pages.has(page));
   return {
     capsuleId: params.capsuleId,
     sourceId: params.source.id,
     relativePath: params.file.relativePath,
-    outcome: { kind: "skipped", document, reason: "recognition-retained" },
+    outcome: {
+      kind: "skipped",
+      document: recovered ? withoutEarlierReadFailure(deps, params, document) : document,
+      reason: "recognition-retained",
+    },
     diagnostics,
   };
 }
@@ -1793,25 +1889,6 @@ async function applyImageOnlyPdfOcrIfNeeded(
   if (!isImageOnlyPdfResult(result) || firstParserFailureDiagnostic(result) !== undefined)
     return result;
   return runOcrForImageOnlyPdf(deps, documentId, params, bytes, options, result);
-}
-
-function persistExtractedDocument(
-  deps: ExtractDocumentDeps,
-  params: ExtractDocumentParams,
-  documentId: DocumentId,
-  document: DocumentRecord,
-  parserResult: InternalParserResult,
-  pdfBlobBytes?: Uint8Array,
-): void {
-  persistDocumentAndDependents(
-    deps,
-    params,
-    documentId,
-    document,
-    parserResult,
-    deps.store._internal.now,
-    pdfBlobBytes,
-  );
 }
 
 function pdfBlobBytesForPersistence(
@@ -1913,6 +1990,96 @@ function targetResolutionFailure(
   );
 }
 
+function parserAdapterFailure(params: ExtractDocumentParams, cause: unknown): DiscoveryError {
+  return withFailureCause<DiscoveryError>(
+    {
+      code: "PARSER_FAILED",
+      message: "parser adapter failed while extracting document",
+      relativePath: params.file.relativePath,
+    },
+    cause,
+  );
+}
+
+function stagedExtractionTarget(
+  deps: ExtractDocumentDeps,
+  documentId: DocumentId,
+  lane: "buffered" | "bounded",
+): ExtractDocumentDeps {
+  const staging = deps.storeForNewVersion?.(documentId, lane);
+  return staging === undefined ? deps : { ...deps, store: staging, beforeReplace: undefined };
+}
+
+// An unchanged file yielded text before, so an unavailable reader can keep that text.
+// The parser withdrawing support for the format or changing version ends that fallback.
+export function keepsUnchangedTextAfterEmptyExtraction(
+  document: DocumentRecord,
+  previousContentHash: string | undefined,
+  parserChanged: boolean,
+): boolean {
+  return (
+    previousContentHash === document.contentHash &&
+    !parserChanged &&
+    !isLegacyBinaryOfficeFormat(extensionOf(document.documentPath))
+  );
+}
+
+function isRecoverableEmptyExtraction(
+  deps: ExtractDocumentDeps,
+  document: DocumentRecord,
+  parserChange: ParserDiagnostic | undefined,
+): boolean {
+  if (document.status !== "unsupported" && document.status !== "extracted-image") return false;
+  const previous = readExistingDocumentRow(
+    deps.store._internal.db,
+    document.capsuleId,
+    document.id,
+  );
+  return keepsUnchangedTextAfterEmptyExtraction(
+    document,
+    previous?.content_hash,
+    parserChange !== undefined,
+  );
+}
+
+function planParserPersistence(
+  deps: ExtractDocumentDeps,
+  { outcome }: ExtractionResult,
+  parserChange: ParserDiagnostic | undefined,
+): { readonly target: ExtractDocumentDeps; readonly disposition: ExtractionWriteDisposition } {
+  const { id, status, parser } = outcome.document;
+  if (
+    status !== "extracted" &&
+    !(outcome.kind === "failed" && retainsTextAfterExtractionFailure(outcome.error.code)) &&
+    !isRecoverableEmptyExtraction(deps, outcome.document, parserChange)
+  ) {
+    return {
+      target: deps,
+      disposition:
+        outcome.kind === "failed" ? failureWriteDisposition(outcome.error.code) : "NO_TEXT",
+    };
+  }
+  return {
+    target: stagedExtractionTarget(
+      deps,
+      id,
+      isTabularParser(parser.parserId) ? "bounded" : "buffered",
+    ),
+    disposition: "replace",
+  };
+}
+
+async function parseBufferedDocument(
+  deps: ExtractDocumentDeps,
+  params: ExtractDocumentParams,
+  documentId: DocumentId,
+  bytes: Uint8Array,
+  options: ParserOptions,
+): Promise<InternalParserResult> {
+  const result = await runParserForPersistence(deps, documentId, params, bytes, options);
+  return applyImageOnlyPdfOcrIfNeeded(deps, documentId, params, bytes, options, result);
+}
+
 async function parseAndPersistDocument(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
@@ -1923,20 +2090,12 @@ async function parseAndPersistDocument(
 ): Promise<ExtractionResult> {
   let parserResult: InternalParserResult;
   try {
-    parserResult = await runParserForPersistence(deps, documentId, params, bytes, options);
-    parserResult = await applyImageOnlyPdfOcrIfNeeded(
-      deps,
-      documentId,
-      params,
-      bytes,
-      options,
-      parserResult,
-    );
-  } catch {
+    parserResult = await parseBufferedDocument(deps, params, documentId, bytes, options);
+  } catch (cause) {
     if (options.signal?.aborted === true) {
       return cancelledBeforePublication(deps, params, documentId);
     }
-    return failedParserRead(deps, params, documentId);
+    return failedParserRead(deps, params, documentId, parserAdapterFailure(params, cause));
   }
   return persistBoundedReading(deps, params, bytes, {
     documentId,
@@ -2001,15 +2160,37 @@ function storeBoundedReading(
     sizeBytes: bytes.byteLength,
     status,
   });
-  persistExtractedDocument(
-    deps,
+  const result = parserExtractionResult(params, document, reading, status);
+  const parserChange = pendingParserChange(deps, params, documentId);
+  const { target, disposition } = planParserPersistence(deps, result, parserChange);
+  persistDocumentAndDependents(
+    target,
     params,
-    documentId,
     document,
     reading,
+    disposition,
     pdfBlobBytesForPersistence(document, status, pdfBlobCandidateBytes(input.mediaType, bytes)),
   );
-  return parserExtractionResult(params, document, reading, status);
+  const withEvidence = withParserChangeEvidence(target, params, documentId, parserChange, result);
+  const extension = extensionOf(params.file.relativePath);
+  return isLegacyBinaryOfficeFormat(extension)
+    ? appendLegacyDiagnostic(target, params, documentId, extension, withEvidence)
+    : withEvidence;
+}
+
+function progressiveReadTarget(
+  deps: ExtractDocumentDeps,
+  staging: KnowledgeStore | undefined,
+): ExtractDocumentDeps {
+  // The replacement starts from the first page. The live store keeps the published reading.
+  if (staging === undefined) return deps;
+  return {
+    ...deps,
+    store: staging,
+    largeReadingStore: deps.store,
+    rereadUnchanged: true,
+    beforeReplace: undefined,
+  };
 }
 
 async function runPinnedProgressiveExtraction(
@@ -2024,14 +2205,15 @@ async function runPinnedProgressiveExtraction(
   try {
     contentHash = await hashProgressiveSource(pinned.source);
   } catch (cause) {
-    return buildFailureResult(deps, params, documentId, {
+    const failure: DiscoveryError = {
       code: "READ_FAILED",
       message:
         cause instanceof PinnedGenerationChangedError
           ? "selected file changed while the extraction hashed it"
           : "readFileRange failed for selected file",
       relativePath: params.file.relativePath,
-    });
+    };
+    return buildFailureResult(deps, params, documentId, withFailureCause(failure, cause));
   }
   const fast = readUnchangedFastPath(deps, params, documentId, contentHash);
   if (fast !== undefined) return fast;
@@ -2045,8 +2227,10 @@ async function runPinnedProgressiveExtraction(
       relativePath: params.file.relativePath,
     });
   }
+  const staging = deps.storeForNewVersion?.(documentId, "bounded");
+  const target = progressiveReadTarget(deps, staging);
   const result = await extractDocumentProgressive(
-    deps,
+    target,
     params,
     context,
     pinned.source,
@@ -2054,7 +2238,9 @@ async function runPinnedProgressiveExtraction(
     extractor,
     (replacement, staged) => checkProgressiveReading(deps, params, pinned, replacement, staged),
   );
-  return withParserChangeEvidence(deps, params, documentId, parserChange, result);
+  // The orchestrator's staging store is also where it will embed the accepted reading.
+  const retained = staging && checkProgressiveReading(deps, params, pinned, result, staging);
+  return retained ?? withParserChangeEvidence(target, params, documentId, parserChange, result);
 }
 
 function checkProgressiveReading(
@@ -2121,6 +2307,7 @@ function failedProgressiveReplacement(
       severity: "error",
     },
     diagnostics,
+    outcome.error,
   );
 }
 
@@ -2172,7 +2359,6 @@ async function standardExtractionResult(
   resolved: ResolvedTarget,
   documentId: DocumentId,
   options: ParserOptions,
-  extension: string,
 ): Promise<ExtractionResult> {
   if (params.file.sizeBytes > options.maxBytes) {
     return buildOversizedFailure(deps, params, documentId, options);
@@ -2183,19 +2369,7 @@ async function standardExtractionResult(
   const input = selectionInput(documentId, params.file.relativePath, bytes);
   const fast = readUnchangedFastPath(deps, params, documentId, contentHash, input);
   if (fast !== undefined) return fast;
-  const parserChange = pendingParserChange(deps, params, documentId);
-  const parsed = await parseAndPersistDocument(
-    deps,
-    params,
-    documentId,
-    bytes,
-    contentHash,
-    options,
-  );
-  const result = withParserChangeEvidence(deps, params, documentId, parserChange, parsed);
-  return isLegacyBinaryOfficeFormat(extension)
-    ? appendLegacyDiagnostic(deps, params, documentId, extension, result)
-    : result;
+  return parseAndPersistDocument(deps, params, documentId, bytes, contentHash, options);
 }
 
 export async function extractDocument(
@@ -2221,7 +2395,7 @@ export async function extractDocument(
     mediaType,
   );
   if (progressive !== undefined) return progressive;
-  return standardExtractionResult(deps, canonicalParams, resolved, documentId, options, extension);
+  return standardExtractionResult(deps, canonicalParams, resolved, documentId, options);
 }
 
 export function recordExtractionFailure(
@@ -2261,20 +2435,6 @@ function oversizedDocumentRecord(
   };
 }
 
-// Identical to `persistFailureRow` — the oversized-file path persists the same
-// document/diagnostic shape as any other extraction failure, so it delegates rather than
-// duplicating the transaction.
-function persistOversizedRow(
-  deps: ExtractDocumentDeps,
-  params: ExtractDocumentParams,
-  documentId: DocumentId,
-  document: DocumentRecord,
-  diagnostic: ParserDiagnostic,
-  now: () => number,
-): void {
-  persistFailureRow(deps, params, documentId, document, diagnostic, now);
-}
-
 function buildOversizedFailure(
   deps: ExtractDocumentDeps,
   params: ExtractDocumentParams,
@@ -2298,7 +2458,8 @@ function buildOversizedFailure(
     documentId,
   };
   const document = oversizedDocumentRecord(params, documentId, now(), observedSizeBytes);
-  persistOversizedRow(deps, params, documentId, document, diagnostic, now);
+  const target = stagedExtractionTarget(deps, documentId, "buffered");
+  persistFailureRow(target, document, diagnostic, "replace");
   return {
     capsuleId: params.capsuleId,
     sourceId: params.source.id,

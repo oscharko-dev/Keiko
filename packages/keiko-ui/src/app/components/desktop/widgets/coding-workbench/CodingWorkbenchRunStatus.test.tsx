@@ -193,6 +193,23 @@ describe("settled verification in the live announcement", () => {
     expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   });
 
+  it("says that a script of the check changed during the run", () => {
+    const changed = {
+      verifierId: "test",
+      status: "passed",
+      passedCount: 1,
+      failedCount: 0,
+      skippedCount: 0,
+      durationMs: 40,
+      scriptChanged: true,
+    } as const;
+    const state = runState(snapshot("succeeded", { latestChecks: [changed] }), []);
+    render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
+      "Run finished. Tests: Passed (script definition differed from run start)",
+    );
+  });
+
   it("keeps the latest result per check in this run and clears it on a new start", () => {
     const events: CodingWorkbenchRuntimeSseEvent[] = [
       result,

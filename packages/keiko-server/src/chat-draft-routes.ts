@@ -1,7 +1,9 @@
 import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
+  codingWorkbenchRequestDraftTask,
   parseCodingWorkbenchHandoffSource,
   type ChatDraft,
+  type ChatDraftComposerWrite,
   type ChatDraftUpdate,
   type CodingWorkbenchDraftUpdate,
   type CodingWorkbenchHandoffResolution,
@@ -10,6 +12,7 @@ import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionR
 import { readJsonRequestBodyOutcome } from "./bounded-request-body.js";
 import {
   logChatDraftOperation,
+  type PrivateDraftOwner,
   type PrivateDraftSurface,
   type WorkbenchCloseDecision,
 } from "./chat-draft-log.js";
@@ -23,10 +26,26 @@ type DraftAuthority = NonNullable<ReturnType<typeof resolveAppSessionReadAuthori
 // JSON can represent every one-byte control character as six bytes (\u0000).
 const MAX_DRAFT_BODY_BYTES = MAX_DESKTOP_CHAT_INPUT_BYTES * 6 + 1024;
 
-function draftInput(body: Record<string, unknown>): ChatDraftUpdate {
+function draftInput(body: Record<string, unknown>, surface: PrivateDraftSurface): ChatDraftUpdate {
   if (typeof body.text !== "string" || typeof body.expectedRevision !== "number")
     throw invalidRequest("Provide draft text and its current revision.");
-  return { text: body.text, expectedRevision: body.expectedRevision };
+  const draft = { text: body.text, expectedRevision: body.expectedRevision };
+  if (body.composerWrite === undefined) return draft;
+  if (surface !== "chat") throw invalidRequest("Invalid composer draft write.");
+  return { ...draft, composerWrite: composerWriteInput(body.composerWrite) };
+}
+
+function composerWriteInput(write: unknown): ChatDraftComposerWrite {
+  if (
+    typeof write !== "object" ||
+    write === null ||
+    !("id" in write) ||
+    typeof write.id !== "string" ||
+    !("retainedChars" in write) ||
+    typeof write.retainedChars !== "number"
+  )
+    throw invalidRequest("Invalid composer draft write.");
+  return { id: write.id, retainedChars: write.retainedChars };
 }
 
 function handoffInput(value: unknown): CodingWorkbenchHandoffResolution {
@@ -46,7 +65,7 @@ function codingDraftInput(body: Record<string, unknown>): CodingWorkbenchDraftUp
   const closeHandoff = body.closeHandoff;
   if (closeHandoff !== undefined && closeHandoff !== true)
     throw invalidRequest("Invalid Chat handoff close.");
-  const draft = draftInput(body);
+  const draft = draftInput(body, "coding-workbench");
   const update: CodingWorkbenchDraftUpdate =
     closeHandoff === undefined ? draft : { ...draft, closeHandoff };
   if (body.handoffClaim !== undefined) {
@@ -87,6 +106,20 @@ function refusedCloseDecision(error: UiStoreError): WorkbenchCloseDecision {
   return error.status >= 500 ? "failed" : "rejected";
 }
 
+function draftOwner(ctx: RouteContext, surface: PrivateDraftSurface): PrivateDraftOwner {
+  const task = codingWorkbenchRequestDraftTask(ctx.params.id ?? "");
+  return { surface, request: surface === "coding-workbench" && task !== undefined };
+}
+
+function responseSettledSubmission(body: unknown): boolean {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "submissionSettled" in body &&
+    body.submissionSettled === true
+  );
+}
+
 async function withDraftAccess(
   ctx: RouteContext,
   deps: DraftDeps,
@@ -97,7 +130,8 @@ async function withDraftAccess(
   ) => RouteResult | Promise<RouteResult>,
 ): Promise<RouteResult> {
   const { action, surface } = draft;
-  logChatDraftOperation(ctx.correlationId, action, "started", 0, surface);
+  const owner = draftOwner(ctx, surface);
+  logChatDraftOperation(ctx.correlationId, action, "started", 0, owner);
   let result: RouteResult;
   const lifecycle = { closing: false };
   let closeDecision: WorkbenchCloseDecision = "acknowledged";
@@ -112,7 +146,7 @@ async function withDraftAccess(
         action,
         "failed",
         500,
-        surface,
+        owner,
         lifecycle.closing ? "failed" : undefined,
       );
       throw error;
@@ -128,8 +162,9 @@ async function withDraftAccess(
     action,
     operationPhase(result.status),
     result.status,
-    surface,
+    owner,
     lifecycle.closing ? closeDecision : undefined,
+    responseSettledSubmission(result.body),
   );
   return { ...result, headers: { "Cache-Control": "no-store" } };
 }
@@ -171,7 +206,9 @@ function saveDraft(
     assertAuthority(ctx, deps, surface, authority);
     if (body.kind === "rejected") return body.response;
     const update =
-      surface === "coding-workbench" ? codingDraftInput(body.value) : draftInput(body.value);
+      surface === "coding-workbench"
+        ? codingDraftInput(body.value)
+        : draftInput(body.value, surface);
     if ("closeHandoff" in update && update.closeHandoff === true) markClose();
     return {
       status: 200,

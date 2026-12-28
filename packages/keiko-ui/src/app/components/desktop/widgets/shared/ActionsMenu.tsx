@@ -240,6 +240,7 @@ export function ActionsMenu({
   label,
   items,
   disabled,
+  working = false,
   testId,
   trigger: triggerContent,
   triggerClassName,
@@ -249,6 +250,8 @@ export function ActionsMenu({
   readonly label: string;
   readonly items: readonly ActionsMenuItem[];
   readonly disabled: boolean;
+  /** What was chosen here is under way: the trigger opens nothing and keeps the focus (Button). */
+  readonly working?: boolean;
   readonly testId?: string;
   /** Visible trigger content (the "Add documents" menu); the default is the quiet "⋯" button. */
   readonly trigger?: ReactNode;
@@ -274,8 +277,9 @@ export function ActionsMenu({
         open={open}
         controls={open ? id : undefined}
         disabled={disabled}
+        working={working}
         testId={testId}
-        onToggle={() => setOpen((value) => !value)}
+        onToggle={() => setOpen((value) => !value && !working)}
         describedBy={badge.describedBy}
       />
       {badge.mark}
@@ -290,6 +294,7 @@ interface TriggerProps {
   readonly open: boolean;
   readonly controls: string | undefined;
   readonly disabled: boolean;
+  readonly working: boolean;
   readonly testId: string | undefined;
   readonly onToggle: () => void;
   readonly describedBy?: string | undefined;
@@ -316,6 +321,8 @@ function MenuTrigger({
     "aria-expanded": props.open,
     "aria-controls": props.controls,
     "data-testid": props.testId,
+    "aria-disabled": props.working || undefined,
+    "aria-busy": props.working || undefined,
     disabled: props.disabled,
     onClick: props.onToggle,
   } as const;
@@ -334,6 +341,7 @@ function DotsTrigger({
   open,
   controls,
   disabled,
+  working,
   testId,
   onToggle,
   describedBy,
@@ -350,6 +358,7 @@ function DotsTrigger({
       aria-expanded={open}
       aria-controls={controls}
       disabled={disabled}
+      working={working}
       data-testid={testId}
       onClick={onToggle}
     >

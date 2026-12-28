@@ -93,6 +93,13 @@ const UPDATED = defineActivityLogOperation({
   releaseImpact: "minor",
 });
 
+export class McpServerAdmissionChangedError extends TypeError {
+  public constructor() {
+    super("MCP server is unavailable");
+    this.name = "McpServerAdmissionChangedError";
+  }
+}
+
 interface McpServerAdmission {
   readonly server: McpServerDefinition;
   readonly generation: AbortSignal;
@@ -113,6 +120,11 @@ export interface McpSettingsStore {
   ) => { readonly ok: boolean; readonly snapshot: McpSettingsSnapshot };
   readonly secret: (reference: string, server: McpServerDefinition) => string | undefined;
   readonly connectionSecrets: (
+    server: McpServerDefinition,
+    correlationId: string,
+  ) => ReadonlyMap<string, string>;
+  /** Proves the definition is still current and reads its credentials from that one verified read. */
+  readonly admittedSecrets: (
     server: McpServerDefinition,
     correlationId: string,
   ) => ReadonlyMap<string, string>;
@@ -469,15 +481,22 @@ class SettingsStore implements McpSettingsStore {
     return { server, generation: this.generationForServer(server.name, JSON.stringify(server)) };
   };
   readonly generation = (server: McpServerDefinition, correlationId: string): AbortSignal => {
-    const definition = JSON.stringify(server);
-    if (
-      !this.read(correlationId).servers.some(
-        (current) => current.enabled && JSON.stringify(current) === definition,
-      )
-    )
-      throw new TypeError("MCP server is unavailable");
-    return this.generationForServer(server.name, definition);
+    this.readCurrent(server, correlationId);
+    return this.generationForServer(server.name, JSON.stringify(server));
   };
+  readonly admittedSecrets: McpSettingsStore["admittedSecrets"] = (server, correlationId) =>
+    this.secretValues(
+      this.readCurrent(server, correlationId),
+      server,
+      mcpServerSecretReferences(server),
+    );
+  private readCurrent(server: McpServerDefinition, correlationId: string): McpSettingsSnapshot {
+    const state = this.read(correlationId);
+    const definition = JSON.stringify(server);
+    if (!state.servers.some((current) => current.enabled && JSON.stringify(current) === definition))
+      throw new McpServerAdmissionChangedError();
+    return state;
+  }
   private generationForServer(name: string, definition: string): AbortSignal {
     let generation = this.#generations.get(name);
     if (generation === undefined) {

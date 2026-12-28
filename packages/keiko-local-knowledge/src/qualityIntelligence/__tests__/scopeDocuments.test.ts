@@ -1,6 +1,6 @@
 // Tests for the whole-document read of a resolved scope (#4179).
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentId, KnowledgeCapsuleId, ParsedUnit } from "@oscharko-dev/keiko-contracts";
 
 import { freshStore } from "../../_support.js";
@@ -100,6 +100,40 @@ describe("readScopeDocuments", () => {
 
     expect(filtered.eligibleDocumentCount).toBe(0);
     expect(failed.eligibleDocumentCount).toBe(0);
+  });
+
+  it("refuses a windowed version that grows past the bound immediately before the text read", () => {
+    const { db, contentCipher } = store._internal;
+    db.exec("DELETE FROM document_texts");
+    const insert = db.prepare(
+      "INSERT INTO document_text_windows (capsule_id, document_id, window_index, character_start, character_end, normalized_text) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    insert.run(capsuleId, DOC, 0, 0, TEXT.length, contentCipher.sealText(TEXT));
+    const nativePrepare = db.prepare.bind(db);
+    let grew = false;
+    const prepare = vi.spyOn(db, "prepare").mockImplementation((query) => {
+      if (
+        !grew &&
+        query.startsWith(
+          "SELECT normalized_text, character_start, character_end FROM document_text_windows",
+        )
+      ) {
+        grew = true;
+        insert.run(capsuleId, DOC, 1, TEXT.length, TEXT.length + 1, contentCipher.sealText("!"));
+      }
+      return nativePrepare(query);
+    });
+    try {
+      const result = readScopeDocuments(
+        store,
+        { capsuleIds: [capsuleId] },
+        { maxCharsPerDocument: TEXT.length },
+      );
+      expect(grew).toBe(true);
+      expect(result).toMatchObject({ documents: [], omittedByTextCount: 1 });
+    } finally {
+      prepare.mockRestore();
+    }
   });
 
   it("joins the text windows of a large document and refuses a gap", () => {

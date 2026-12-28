@@ -39,15 +39,11 @@ export class KnowledgeChatToolTurn extends LocalChatSourceToolTurn {
   }
 }
 // A Pod question needs no tools: the route retrieves and the model answers in plain text
-// (docs/local-knowledge/knowledge-pods.md). Connected GitHub content does need them, and it is the
-// Chat's binding that says so: a model without tools never gets as far as the GitHub supplement.
-function answersInPlainText(
-  deps: UiHandlerDeps,
-  modelId: string,
-  readsGitHub: boolean,
-  correlationId: string,
-): boolean {
-  if (readsGitHub) return false;
+// (docs/local-knowledge/knowledge-pods.md). A turn that carries the GitHub supplement does need
+// them. `prepareGitHubChatSource` found the model's tool-calling proof current, but the proof can
+// lapse before this check: such a turn goes on to `mintAndBoundChatTurn`, which refuses the model.
+function answersInPlainText(deps: UiHandlerDeps, modelId: string, correlationId: string): boolean {
+  if (deps.chatGitHubSupplement !== undefined) return false;
   const reason = chatModelToolReadiness(deps, modelId);
   if (reason === undefined) return false;
   const generation = deps.gatewayConfig?.generation();
@@ -67,10 +63,7 @@ export async function createKnowledgeChatToolTurn(
   if (chatKnowledgeScopes(chat).length === 0) return undefined;
   if (deps.knowledgeChatCatalog === undefined) return undefined;
   const correlation = correlationIdOrUnknown(correlationId);
-  const readsGitHub = deps.githubChatCatalog !== undefined && chat?.githubPodBinding !== undefined;
-  if (answersWithoutTools && answersInPlainText(deps, modelId, readsGitHub, correlation)) {
-    return undefined;
-  }
+  if (answersWithoutTools && answersInPlainText(deps, modelId, correlation)) return undefined;
   const managed = await deps.knowledgeChatCatalog.get();
   const bound = mintAndBoundChatTurn<KnowledgeChatTurnOptions["authority"]>(
     deps,

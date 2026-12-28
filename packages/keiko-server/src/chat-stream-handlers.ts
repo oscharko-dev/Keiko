@@ -1,3 +1,4 @@
+import { withGitHubPodNotice } from "./github/chatSourceNotice.js";
 import { chatToolExchangeIdentity } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-server-question";
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
 import {
@@ -7,11 +8,7 @@ import {
 import { browserChatMessages } from "./chat-message-projection.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { hasMixedToolGroundingScope } from "./chat-grounding.js";
-import {
-  createChatToolTurn,
-  scopeChatToolTurn,
-  type ChatToolTurnPort,
-} from "./chat-tool-runtime.js";
+import { prepareScopedChatToolTurn, type ChatToolTurnPort } from "./chat-tool-runtime.js";
 import {
   currentContentRedactor,
   deploymentContentPolicy,
@@ -278,7 +275,13 @@ async function streamConversation(
     currentRedactionSecrets(deps),
     { releaseProse: deploymentContentPolicy(deps) === "preserve" },
   );
-  const publish = tokenPublisher(ctx, controller, termination);
+  const publishTokens = tokenPublisher(ctx, controller, termination);
+  const publish = (text: string): Promise<void> =>
+    publishTokens(
+      text.length > 0 && termination.tokenFrames === 0
+        ? withGitHubPodNotice(deps.chatGitHubUnavailableNotice, text)
+        : text,
+    );
   try {
     for (;;) {
       await waitForStreamDelivery(ctx.res);
@@ -1149,7 +1152,7 @@ async function prepareDesktopChatProviderStream(
   let memory: AdmittedDesktopChatStream["memory"];
   let toolTurn: ChatToolTurnPort | undefined;
   try {
-    toolTurn = await createChatToolTurn(
+    const scope = await prepareScopedChatToolTurn(
       deps,
       prepared.modelId,
       admitted.userMessage,
@@ -1157,7 +1160,7 @@ async function prepareDesktopChatProviderStream(
       correlationId,
       prepared.request,
     );
-    deps = scopeChatToolTurn(deps, toolTurn);
+    ({ deps, toolTurn } = scope);
     memory =
       deps.gatewayConfig === undefined
         ? undefined

@@ -79,6 +79,7 @@ import type {
 import {
   buildRedactor,
   buildUiHandlerDeps,
+  liveEgressReader,
   currentContextProfileForModel,
   currentConversationReady,
   currentConversationReadinessObservation,
@@ -2548,6 +2549,52 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  // The person registered the folder under another spelling of its path (a symlinked parent, on
+  // Windows and macOS also another letter case); the start names it by the path it really has.
+  it("does not count a start as opening a launch directory registered under another spelling", async () => {
+    const parent = realpathSync.native(tmp("launch-alias-"));
+    const launchDir = join(parent, "repository");
+    mkdirSync(launchDir);
+    const link = join(tmp("launch-alias-link-"), "linked");
+    symlinkSync(parent, link, "junction");
+    const registeredAs = join(link, "repository");
+    const workedIn = tmp("launch-alias-worked-in-");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-alias-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-alias-") },
+      uiDbPath: join(tmp("db-launch-alias-"), "keiko-ui.db"),
+    };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      first.store.createProject(registeredAs);
+      clock.mockReturnValue(2_000);
+      first.store.createProject(workedIn);
+      await first.dispose?.();
+
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps({ ...options, initialProjectPath: launchDir });
+      const opened = new Map(second.store.listProjects().map((p) => [p.path, p.lastOpenedAt]));
+      expect(opened).toEqual(
+        new Map([
+          [registeredAs, 1_000],
+          [workedIn, 2_000],
+        ]),
+      );
+      expect(second.preferredProjectPath).toBe(registeredAs);
+      await second.dispose?.();
+      const seeded = sink.events.filter((event) => event.op === "project.launch-directory.seeded");
+      expect(seeded.map((event) => event.extra?.outcome)).toEqual(["kept"]);
+      expect(seeded[0]?.correlationId).toEqual(expect.any(String));
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
+  });
+
   // #4371 F21: the launch directory is the default project only when the read surface lets the
   // person use it. One inside a tool's own state area (here `.claude`) is refused by every Git and
   // Files read, so seeding it made the first project a refused one.
@@ -3610,6 +3657,34 @@ describe("buildUiHandlerDeps — Gateway env fallback", () => {
     });
     expect(currentRedactionSecrets(deps)).toContain("http://proxy.example.invalid:8080/");
     expect(currentRedactionSecrets(deps)).toContain("/tmp/corp-root-ca.pem");
+    store.close();
+  });
+
+  it("keeps the file's egress after catalog discovery and drops it once Settings takes over", () => {
+    const store = createInMemoryUiStore();
+    const evidenceDir = tmp("ev-file-egress-catalog-");
+    const configPath = join(evidenceDir, "keiko.config.json");
+    const egress = { caBundlePath: "/etc/keiko/corp-root-ca.pem" };
+    writeFileSync(configPath, JSON.stringify({ egress }), "utf8");
+    const deps = buildUiHandlerDeps({ configPath, evidenceDir, env: {}, store });
+    const holder = deps.gatewayConfig;
+    if (holder?.replaceCatalog === undefined) throw new Error("expected the runtime holder");
+    const read = liveEgressReader(holder, {}, deps.egress);
+    const catalog = parseGatewayConfig({
+      providers: [
+        {
+          modelId: "example-chat",
+          baseUrl: "https://gateway.example.test/v1",
+          apiKey: "x".repeat(8),
+        },
+      ],
+    });
+
+    expect(holder.replaceCatalog(catalog, holder.generation())).toBe(true);
+    expect(read()?.caBundlePath).toBe(egress.caBundlePath);
+
+    holder.set(catalog, true);
+    expect(read()?.caBundlePath).toBeUndefined();
     store.close();
   });
 

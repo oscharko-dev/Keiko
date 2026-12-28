@@ -1,5 +1,6 @@
 import { CODING_WORKBENCH_BUILT_IN_SUBAGENTS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -68,6 +69,12 @@ import {
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
 import {
+  stopChild,
+  trackPendingResponse,
+  withRuntimeCleanup,
+  type ResumeWork,
+} from "../test-support/opencode-runtime-reap.js";
+import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
@@ -133,6 +140,7 @@ interface Recorded {
 }
 
 interface Stub {
+  readonly pending: ResumeWork;
   replyText?: string | undefined;
   /** The agent a delegating turn's `subagent` call names (#4546). */
   subagent?: string | undefined;
@@ -157,8 +165,13 @@ async function startStub(
   respond: (stub: Stub, recorded: Recorded, response: ServerResponse) => void,
 ): Promise<Stub> {
   const requests: Recorded[] = [];
-  const stub: { server?: Server; port: number; requests: Recorded[] } = { port: 0, requests };
+  const stub: { server?: Server; port: number; requests: Recorded[]; pending: ResumeWork } = {
+    port: 0,
+    requests,
+    pending: { gatewayPending: 0, facadePending: 0 },
+  };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    trackPendingResponse(stub.pending, request.url, response);
     void readRequestBody(request)
       .then((bytes) => {
         let body: unknown;
@@ -465,25 +478,6 @@ async function childEndpoint(
   });
 }
 
-/** Use the production stdin lifetime; a forced or failed exit cannot prove quiescent state. */
-async function stopChild(child: ChildProcessByStdio<Writable, Readable, Readable>): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise<void>((resolve, reject) => {
-    const force = setTimeout(() => {
-      child.kill("SIGKILL");
-    }, 5_000);
-    child.once("exit", (code, signal) => {
-      clearTimeout(force);
-      if (code !== 0 || signal !== null) reject(new Error("fixture-runtime-reap-failed"));
-      else resolve();
-    });
-    child.stdin.once("error", () => {
-      child.kill("SIGKILL");
-    });
-    child.stdin.end();
-  });
-}
-
 interface Runtime {
   /** Ends the runtime the way a crash does: no shutdown of its own, whatever it was doing. */
   readonly kill: () => Promise<void>;
@@ -515,7 +509,8 @@ async function withRuntime(
   mkdirSync(join(stateRoot, "state"), { recursive: true, mode: 0o700 });
   seed?.(database);
   const launched = launch(world.fixture, stateRoot, world.binary, world.runtimeRoot, world);
-  try {
+  let crashed = false;
+  const exercise = async (): Promise<void> => {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
     if (process.env.KEIKO_OPENCODE_REAL_VERSION === undefined) {
@@ -529,9 +524,12 @@ async function withRuntime(
       stateRoot,
       database,
       kill: async (): Promise<void> => {
-        const exited = new Promise((resolve) => launched.child.once("exit", resolve));
-        launched.child.kill("SIGKILL");
-        await exited;
+        if (launched.child.exitCode !== null || launched.child.signalCode !== null)
+          throw new Error("fixture-crash-target-already-exited");
+        if (!launched.child.kill("SIGKILL")) throw new Error("fixture-crash-signal-refused");
+        await once(launched.child, "exit");
+        expect(launched.child.signalCode).toBe("SIGKILL");
+        crashed = true;
       },
       compact: async (sessionId: string): Promise<number> => {
         const response = await fetch(
@@ -550,9 +548,11 @@ async function withRuntime(
         return response.status;
       },
     });
-  } finally {
-    await stopChild(launched.child);
-  }
+  };
+  await withRuntimeCleanup(exercise, async () => {
+    if (crashed) return;
+    await stopChild(launched.child, () => ({ ...world.gateway.pending }));
+  });
 }
 
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {

@@ -615,6 +615,13 @@ async function detail(request: APIRequestContext, capsuleId: string): Promise<Ca
 }
 
 type TerminalIndexingStatus = "succeeded" | "failed" | "cancelled";
+type IndexingJob = CapsuleDetail["indexingJobs"][number];
+
+interface IndexingAdmission {
+  readonly ok: boolean;
+  readonly capsuleId: string;
+  readonly jobId?: string;
+}
 
 const TERMINAL_INDEXING_STATUS_PATTERN = /^(succeeded|failed|cancelled)$/u;
 
@@ -629,7 +636,7 @@ async function indexCapsule(
   expectedOutcome: TerminalIndexingStatus = "succeeded",
 ): Promise<void> {
   const knownJobIds = new Set((await detail(request, capsuleId)).indexingJobs.map((job) => job.id));
-  const accepted = await apiJson<{ ok: boolean; capsuleId: string; jobId?: string }>(
+  const accepted = await apiJson<IndexingAdmission>(
     request,
     "post",
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/index`,
@@ -637,10 +644,22 @@ async function indexCapsule(
     202,
   );
   expect(accepted).toMatchObject({ ok: true, capsuleId });
-  const findJob = async (): Promise<CapsuleDetail["indexingJobs"][number] | undefined> =>
-    (await detail(request, capsuleId)).indexingJobs.find((job) =>
-      accepted.jobId === undefined ? !knownJobIds.has(job.id) : job.id === accepted.jobId,
-    );
+  await expectIndexingOutcome(
+    request,
+    capsuleId,
+    (job) => (accepted.jobId === undefined ? !knownJobIds.has(job.id) : job.id === accepted.jobId),
+    expectedOutcome,
+  );
+}
+
+async function expectIndexingOutcome(
+  request: APIRequestContext,
+  capsuleId: string,
+  matchesJob: (job: IndexingJob) => boolean,
+  expectedOutcome: TerminalIndexingStatus = "succeeded",
+): Promise<void> {
+  const findJob = async (): Promise<IndexingJob | undefined> =>
+    (await detail(request, capsuleId)).indexingJobs.find(matchesJob);
   // Admission is bounded by the default expectation timeout; the run itself by the ceiling above.
   await expect
     .poll(async () => (await findJob()) !== undefined, {
@@ -1151,7 +1170,11 @@ async function stubNativeFileDialog(page: Page, smallFilesRoot: string): Promise
   });
 }
 
-async function uiExercisePicker(page: Page, capsuleName: string): Promise<void> {
+async function uiExercisePicker(
+  page: Page,
+  capsuleId: string,
+  capsuleName: string,
+): Promise<string> {
   const smallFilesRoot = join(CORPUS_DATA_ROOT, "small-files");
   await uiOpenCapsuleDetails(page, capsuleName);
   // The size limit sits in Technical details › Limits. #3687 (501e8d199) pinned the shared byte
@@ -1172,21 +1195,35 @@ async function uiExercisePicker(page: Page, capsuleName: string): Promise<void> 
   await expect(page.getByRole("button", { name: "Add documents", exact: true })).toBeEnabled();
   expect(connections).toBe(0);
 
-  // Second pick: two validated files under one folder fold into the shared root plus relative
-  // files, and the add connects that one source.
-  const connection = page.waitForRequest(
-    (request) =>
-      request.method() === "POST" && new URL(request.url()).pathname.endsWith("/connection"),
-  );
-  await chooseDocuments(page);
-  const body = (await connection).postDataJSON() as {
+  // Adding the second pick both connects the files and starts a job for this Pod.
+  const podRoute = `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}`;
+  const [connection, indexed] = await Promise.all([
+    page.waitForRequest(
+      (request) =>
+        request.method() === "POST" && new URL(request.url()).pathname === `${podRoute}/connection`,
+    ),
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `${podRoute}/index`,
+    ),
+    chooseDocuments(page),
+  ]);
+  const body = connection.postDataJSON() as {
     readonly scope: { readonly rootPath: string; readonly files: readonly string[] };
   };
   expect(body.scope.rootPath).toBe(smallFilesRoot);
   expect([...body.scope.files].sort()).toEqual(["notes.txt", "readme.md"]);
+  expect(indexed.status(), await indexed.text()).toBe(202);
+  const admitted = (await indexed.json()) as IndexingAdmission;
+  expect(admitted).toMatchObject({ ok: true, capsuleId });
+  if (typeof admitted.jobId !== "string" || admitted.jobId === "") {
+    throw new Error("The document picker did not report its indexing job.");
+  }
   await page.getByRole("button", { name: "Back to all Knowledge Pods" }).click();
   await page.unroute("**/api/native-file-dialog/open");
   await page.unroute("**/api/native-file-dialog/capability");
+  return admitted.jobId;
 }
 
 // Delete sits quietly in the pod page header and opens the shared delete dialog: asked once,
@@ -1303,9 +1340,9 @@ async function runRegressionPass(
 
   const uiCapsule = `E2E Pass ${passLabel} UI`;
   const renamedUiCapsule = `E2E Pass ${passLabel} UI Renamed`;
-  await uiCreateCapsule(page, uiCapsule);
+  const createdUiCapsule = await uiCreateCapsule(page, uiCapsule);
   await uiRenameCapsule(page, uiCapsule, renamedUiCapsule);
-  await uiExercisePicker(page, renamedUiCapsule);
+  const pickerJobId = await uiExercisePicker(page, createdUiCapsule.id, renamedUiCapsule);
 
   const listAfterPicker = await apiJson<{ capsules: readonly CapsuleListEntry[] }>(
     request,
@@ -1315,10 +1352,9 @@ async function runRegressionPass(
   const pickedCapsule = listAfterPicker.capsules.find(
     (capsule) => capsule.displayName === renamedUiCapsule,
   );
-  expect(pickedCapsule).toBeDefined();
-  if (pickedCapsule === undefined) throw new Error(`Missing capsule ${renamedUiCapsule}`);
-  await indexCapsule(request, pickedCapsule.id);
-  await expectIndexed(request, pickedCapsule.id);
+  expect(pickedCapsule?.id).toBe(createdUiCapsule.id);
+  await expectIndexingOutcome(request, createdUiCapsule.id, (job) => job.id === pickerJobId);
+  await expectIndexed(request, createdUiCapsule.id);
 
   const smallId = await createCapsule(request, `E2E Pass ${passLabel} Small Files`);
   await connectFolder(request, smallId, corpus.smallFiles);
@@ -1438,7 +1474,7 @@ async function runRegressionPass(
     return { path, bytes: readFileSync(path) };
   });
   await uiDeleteCapsule(page, renamedUiCapsule);
-  assertNoRowsForCapsule(pickedCapsule.id);
+  assertNoRowsForCapsule(createdUiCapsule.id);
   for (const { path, bytes } of originals) expect(readFileSync(path)).toEqual(bytes);
 
   const tableCounts = Object.fromEntries(

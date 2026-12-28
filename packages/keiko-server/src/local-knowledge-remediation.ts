@@ -22,6 +22,7 @@ import {
   requestOpenAIEmbedding,
   requestOpenAIEmbeddingBatch,
   verifyEmbeddingCapability,
+  type EnvSource,
   type GatewayConfig,
   type ModelProviderConfig,
   type OpenAIEmbeddingAdapter,
@@ -29,13 +30,14 @@ import {
   type OpenAIEmbeddingBatchRequest,
   type OpenAIEmbeddingOutcome,
   type OpenAIEmbeddingRequest,
-  type EnvSource,
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import {
   activeCentralEmbeddingProvider,
-  latestRunningJobId,
+  admitIndexingRun,
+  endIndexingRun,
+  indexingRouteLog,
   searchModelChangeOwnsPod,
   searchModelReader,
 } from "./local-knowledge-handlers.js";
@@ -211,37 +213,47 @@ async function reindexCapsule(
 ): Promise<boolean> {
   const capsule = getCapsule(store, capsuleId);
   if (capsule === undefined || capsule.sourceIds.length === 0) return true;
-  if (latestRunningJobId(store, capsule.id) !== undefined) return false;
+  const admission = admitIndexingRun(store, capsule.id, indexingRouteLog(capsule.id, undefined));
+  if (admission.refusal !== undefined) return false;
+  try {
+    return await reindexAdmittedCapsule(options, store, capsule, admission.signal);
+  } finally {
+    endIndexingRun(capsule.id);
+  }
+}
+
+async function reindexAdmittedCapsule(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  signal: AbortSignal,
+): Promise<boolean> {
   const modelEpoch = readActiveCentralEmbeddingEpoch(store);
   const resolved = await resolveProviderForCapsule(options, store, capsule);
   if (resolved === undefined) return false;
   assertSourcesAllowed(store, capsule);
-  const controller = localKnowledgeIndexingRegistry.start(String(capsule.id));
   let completed = false;
-  try {
-    for await (const event of runIndexingJob({
-      capsuleId: capsule.id,
-      parserRegistry: remediationParsers(options.env),
-      workspaceFs: nodeWorkspaceFs,
-      embeddingAdapter: createEmbeddingAdapter(options, resolved.provider),
-      auditSink: createSqliteAuditSink(store),
-      logSink: processServerLogSink(),
-      store,
-      force: true,
-      replacementIdentity: { identity: resolved.identity, modelEpoch, reembedOnly: false },
-      searchModel: searchModelReader(options.currentConfig, store),
-      resume: true,
-      largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
-      signal: controller.signal,
-    })) {
-      if (event.kind === "job-started") {
-        localKnowledgeIndexingRegistry.attachJobId(String(capsule.id), event.jobId);
-      }
-      if (event.kind === "job-completed") completed = true;
-      if (event.kind === "job-failed" || event.kind === "job-cancelled") completed = false;
+  for await (const event of runIndexingJob({
+    capsuleId: capsule.id,
+    parserRegistry: remediationParsers(options.env),
+    workspaceFs: nodeWorkspaceFs,
+    embeddingAdapter: createEmbeddingAdapter(options, resolved.provider),
+    auditSink: createSqliteAuditSink(store),
+    logSink: processServerLogSink(),
+    store,
+    force: true,
+    // Rebuild passages and vectors from stored text. A new read uses the configured recognizer.
+    replacementIdentity: { identity: resolved.identity, modelEpoch, reembedOnly: true },
+    searchModel: searchModelReader(options.currentConfig, store),
+    resume: true,
+    largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+    signal,
+  })) {
+    if (event.kind === "job-started") {
+      localKnowledgeIndexingRegistry.attachJobId(String(capsule.id), event.jobId);
     }
-  } finally {
-    localKnowledgeIndexingRegistry.complete(String(capsule.id));
+    if (event.kind === "job-completed") completed = true;
+    if (event.kind === "job-failed" || event.kind === "job-cancelled") completed = false;
   }
   return completed;
 }

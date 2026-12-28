@@ -195,22 +195,63 @@ function mergeScope(
   }
 }
 
+function resolvedQuery(
+  store: KnowledgeStore,
+  query: RequirementScopeQuery,
+): ReturnType<typeof resolveEnumerationScope> {
+  return resolveEnumerationScope(store, {
+    ...(query.capsuleId === undefined ? {} : { capsuleId: query.capsuleId }),
+    ...(query.capsuleSetId === undefined ? {} : { capsuleSetId: query.capsuleSetId }),
+  });
+}
+
+/**
+ * The same floor for a result that is already made. A Pod that is processed may pause new questions
+ * while it rebuilds a document in place; that says nothing about the text a result was made from, so
+ * only a withdrawn, stale or failed Pod, a refused source or its policy still refuses.
+ */
+function madeResultRefusal(
+  store: KnowledgeStore,
+  capsules: readonly KnowledgeCapsule[],
+): ScopeRefusal | undefined {
+  return scopeRefusal(
+    store,
+    capsules.map((capsule) =>
+      capsule.lifecycleState === "indexing" ? { ...capsule, lifecycleState: "ready" } : capsule,
+    ),
+  );
+}
+
+/** Asked for a new read, or about a result that was made under an earlier admission. */
+export type KnowledgeAdmission = "new-read" | "made-result";
+
+export interface AdmittedKnowledgeScopes {
+  readonly scopes: readonly QualityIntelligenceHandoff.ScopeDocumentScope[];
+  readonly refusals: readonly ScopeRefusal[];
+  /**
+   * What the person attached, with the Pods and sources it names now, whether or not a Pod can
+   * answer at the moment: it changes with the selection, never with a Pod that is processed.
+   */
+  readonly selection: string;
+}
+
 export function admittedKnowledgeDocumentScopes(
   store: KnowledgeStore,
   queries: readonly RequirementScopeQuery[],
-): {
-  readonly scopes: readonly QualityIntelligenceHandoff.ScopeDocumentScope[];
-  readonly refusals: readonly ScopeRefusal[];
-} {
+  admission: KnowledgeAdmission = "new-read",
+): AdmittedKnowledgeScopes {
+  const refusalOf = admission === "made-result" ? madeResultRefusal : scopeRefusal;
   const targets = new Map<KnowledgeCapsuleId, Set<KnowledgeSourceId> | undefined>();
   const refusals: ScopeRefusal[] = [];
+  const selected: unknown[] = [];
   for (const query of queries) {
-    const resolved = resolveEnumerationScope(store, {
-      ...(query.capsuleId === undefined ? {} : { capsuleId: query.capsuleId }),
-      ...(query.capsuleSetId === undefined ? {} : { capsuleSetId: query.capsuleSetId }),
-    });
+    const resolved = resolvedQuery(store, query);
+    selected.push([
+      query,
+      resolved.ok ? [resolved.scope.capsuleIds, resolved.scope.sourceFilter] : undefined,
+    ]);
     const refusal = resolved.ok
-      ? scopeRefusal(store, resolved.scope.capsules ?? [])
+      ? refusalOf(store, resolved.scope.capsules ?? [])
       : "scope-unavailable";
     if (!resolved.ok || refusal !== undefined) {
       refusals.push(refusal ?? "scope-unavailable");
@@ -224,7 +265,7 @@ export function admittedKnowledgeDocumentScopes(
       ...(filter === undefined ? {} : { sourceFilter: [...filter] }),
     }),
   );
-  return { scopes, refusals };
+  return { scopes, refusals, selection: JSON.stringify(selected) };
 }
 
 /** Whether every query names a Knowledge Pod the store still holds and may be read. */
@@ -245,14 +286,13 @@ export type ScopedKnowledgeDocument = QualityIntelligenceHandoff.ScopeDocumentIn
 export function admittedKnowledgeDocumentInventory(
   store: KnowledgeStore,
   queries: readonly RequirementScopeQuery[],
-): {
-  readonly scopes: readonly QualityIntelligenceHandoff.ScopeDocumentScope[];
-  readonly refusals: readonly ScopeRefusal[];
+  admission: KnowledgeAdmission = "new-read",
+): AdmittedKnowledgeScopes & {
   readonly documents: readonly ScopedKnowledgeDocument[];
   readonly totalCount: number;
   readonly omittedCount: number;
 } {
-  const admitted = admittedKnowledgeDocumentScopes(store, queries);
+  const admitted = admittedKnowledgeDocumentScopes(store, queries, admission);
   const documents: QualityIntelligenceHandoff.ScopeDocumentInventoryEntry[] = [];
   let totalCount = 0;
   for (const scope of admitted.scopes) {
@@ -519,10 +559,7 @@ function scopeGuard(
 ): string | undefined {
   const parts: string[] = [];
   for (const query of scopes) {
-    const resolved = resolveEnumerationScope(store, {
-      ...(query.capsuleId === undefined ? {} : { capsuleId: query.capsuleId }),
-      ...(query.capsuleSetId === undefined ? {} : { capsuleSetId: query.capsuleSetId }),
-    });
+    const resolved = resolvedQuery(store, query);
     if (!resolved.ok) return undefined;
     const capsules = resolved.scope.capsules ?? [];
     if (scopeRefusal(store, capsules) !== undefined) return undefined;

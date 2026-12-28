@@ -1185,19 +1185,7 @@
     },
     {
       "path": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts",
-      "owner": "finalize",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts",
       "owner": "persistDiscoveryLimitWarning",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts",
-      "owner": "persistStartedJob",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -4532,12 +4520,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/local-knowledge-store-open.ts",
-      "owner": "recoverAbandonedIndexingJobs",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/manual/documentation-target.ts",
       "owner": "classifyDocumentationTarget",
       "kind": "unregistered-catch",
@@ -6081,12 +6063,6 @@
     },
     {
       "path": "packages/keiko-server/src/workspace-root-membership.ts",
-      "owner": "hasMembershipInSnapshot",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/workspace-root-membership.ts",
       "owner": "projectsWithWorkspaceAvailability",
       "kind": "unregistered-catch",
       "count": 1
@@ -7119,12 +7095,6 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/useCodingWorkbenchQuestions.ts",
-      "owner": "runQuestionListing",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/lib/useCodingWorkbenchQuestions.ts",
       "owner": "useQuestionMutation",
       "kind": "unregistered-catch",
       "count": 1
@@ -7151,7 +7121,7 @@
       "path": "packages/keiko-ui/src/lib/verified-task-workspace-binding.ts",
       "owner": "verifyAndActivate",
       "kind": "unregistered-catch",
-      "count": 2
+      "count": 1
     },
     {
       "path": "packages/keiko-verification/src/dependencies.ts",

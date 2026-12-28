@@ -413,7 +413,11 @@ forwarding to non-replay sinks.
 raises `PatchValidationError` and writes nothing; (b) check `signal.aborted` before and during write
 planning — raises `CommandCancelledError` and writes nothing; (c) compute all new file contents in
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
-a write, the writer attempts to undo completed changes in reverse order. For modification or
+a write, the writer attempts to undo completed changes in reverse order. Once file rollback and
+staging cleanup settle, the writer removes empty parent directories it created, innermost first.
+It proves the directory identities again and leaves directories populated by another writer in
+place. A failed removal with unproven ownership or an I/O failure is an incomplete rollback.
+For modification or
 deletion, the Node writer retains the original in the same directory until the patch commits.
 On Windows a handle without delete sharing can block removal of every hard link to the
 original. The writer checks the original's identity and bytes and attempts a same-name

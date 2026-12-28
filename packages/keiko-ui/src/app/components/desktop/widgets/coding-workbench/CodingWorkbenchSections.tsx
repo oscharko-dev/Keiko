@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent,
@@ -45,6 +46,8 @@ import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchCompo
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
 import { useCodingWorkbenchCommands } from "@/lib/useCodingWorkbenchCommands";
 import type { PromptDeliveryNotice } from "./usePromptDeliveryNotice";
+import { useDeferredWorkbenchStart, type StartAdmission } from "./useDeferredWorkbenchStart";
+import { ignoresHeldEnter } from "./codingWorkbenchEnterHold";
 import { activeRunState } from "./codingWorkbenchLabels";
 import type { SlashSubmission } from "./codingWorkbenchSlashCommands";
 import {
@@ -89,6 +92,7 @@ import { dictationCaptureSupported } from "../../hooks/dictation-recorder";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import styles from "./CodingWorkbenchWindow.module.css";
 import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
+import type { DraftJoinHold } from "./useSentDraftHold";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
 import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
@@ -199,6 +203,10 @@ export interface ComposerHandle {
   readonly retryReferences: () => readonly CodingWorkbenchPromptReference[] | undefined;
   /** Moves the focus into the draft, the caret after its last character. */
   readonly focus: () => void;
+  /** Keeps unfinished question text in the same run's draft. */
+  readonly keepAnswer: (runId: string | undefined, text: string) => boolean;
+  /** Whether an element belongs to the composer's form: the message field or one of its controls. */
+  readonly contains: (element: Node) => boolean;
 }
 
 interface TaskStartSectionProps {
@@ -233,6 +241,10 @@ interface TaskStartSectionProps {
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
+  readonly startSelection?: string | undefined;
+  readonly startBinding?: string | undefined;
+  readonly startSelectionPending?: boolean | undefined;
+  readonly draftJoinHold?: DraftJoinHold;
   /** The person sent a task and Start was withheld; the window reports the condition (#4630). */
   readonly onStartBlocked?: (() => void) | undefined;
   readonly autonomyMode: CodingWorkbenchMode | null;
@@ -297,6 +309,8 @@ interface TaskComposerController {
   readonly submitBlocked: boolean;
   readonly submitFeedback: string | null;
   readonly submitFeedbackId: string;
+  readonly deferredStart: boolean;
+  readonly cancelDeferredStart: () => void;
   /** `mode` is set by Send now and Queue; a plain submit lets the run state decide. */
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   /** The `@` file picker; inert unless the runtime offers references and there is a root. */
@@ -486,6 +500,8 @@ interface ComposerSubmit {
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   readonly submitBlocked: boolean;
   readonly submitFeedback: string | null;
+  readonly deferredStart: boolean;
+  readonly cancelDeferredStart: () => void;
 }
 
 // The files go with the prompt they were sent with: the answer to that request decides, never the
@@ -605,6 +621,68 @@ function submitComposerDraft(
   submitTask(input, displayedDraft, mode, attachments, draftCommand.submission);
 }
 
+function deferredStartKey(input: TaskStartSectionProps, files: WorkbenchAttachments): string {
+  const ids = [...files.attachments, ...files.reading]
+    .map((item) => item.id)
+    .sort((left, right) => left.localeCompare(right));
+  return JSON.stringify([input.startSelection, input.taskIntent, ids]);
+}
+
+function acceptsStartIntent(input: TaskStartSectionProps): boolean {
+  return (
+    input.startSelection !== undefined &&
+    !input.startBusy &&
+    !draftLocked(input) &&
+    input.taskIntent.trim() !== "" &&
+    input.runState !== "paused" &&
+    !activeRunState(input.runState)
+  );
+}
+
+function startAdmissionOf(
+  input: TaskStartSectionProps,
+  blockedReason: string | null,
+  preparing: boolean,
+): StartAdmission {
+  if (!acceptsStartIntent(input)) return "blocked";
+  if (input.startSelectionPending === true || (preparing && input.canStart)) return "waiting";
+  return blockedReason === null && !preparing ? "ready" : "blocked";
+}
+
+function useStartSubmission(
+  context: ComposerDraftContext,
+  blockedReason: string | null,
+  preparing: boolean,
+): {
+  readonly start: ReturnType<typeof useDeferredWorkbenchStart>;
+  readonly waiting: boolean;
+  readonly submit: ComposerSubmit["submit"];
+} {
+  const { input, lists, setBlockedSubmitAttempted, textareaRef } = context;
+  const admission = startAdmissionOf(input, blockedReason, preparing);
+  const selection = deferredStartKey(input, lists.attachments);
+  const matchesDraft = (): boolean => textareaRef.current?.value === input.taskIntent;
+  const start = useDeferredWorkbenchStart(
+    selection,
+    input.startBinding,
+    admission,
+    matchesDraft,
+    () => submitComposerDraft(context),
+    () => setBlockedSubmitAttempted(true),
+  );
+  const waiting = admission === "waiting";
+  const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
+    if (start.pending) return;
+    if (mode === undefined && waiting && matchesDraft()) {
+      start.defer(selection, input.draftJoinHold);
+      return;
+    }
+    start.resetNotice();
+    submitComposerDraft(context, mode);
+  };
+  return { start, waiting, submit };
+}
+
 function useComposerSubmit(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
@@ -613,17 +691,15 @@ function useComposerSubmit(
 ): ComposerSubmit {
   const [blockedSubmitAttempted, setBlockedSubmitAttempted] = useState(false);
   useFilesFollowSettlement(lists.attachments.settled, input.draftSettlement);
-  const blockedReason = submitBlockedReason(
-    input,
-    t,
-    undefined,
-    lists.menu.inspect(input.taskIntent),
-  );
+  const command = lists.menu.inspect(input.taskIntent);
+  const blockedReason = submitBlockedReason(input, t, undefined, command);
   const feedbackReason = submitFeedbackReason(input, t, blockedReason, lists.attachments.preparing);
   const context = { input, t, textareaRef, lists, setBlockedSubmitAttempted };
-  const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
-    submitComposerDraft(context, mode);
-  };
+  const { start, waiting, submit } = useStartSubmission(
+    context,
+    blockedReason,
+    command.pending || lists.attachments.preparing,
+  );
   const retryReferences: ComposerHandle["retryReferences"] = () =>
     input.draftHeld === true
       ? undefined
@@ -633,16 +709,32 @@ function useComposerSubmit(
           true,
           setBlockedSubmitAttempted,
         );
-  useComposerHandle(input.composerHandle, submit, retryReferences, textareaRef);
+  useComposerHandle(input, submit, retryReferences, textareaRef);
   const feedbackShown = feedbackReason !== null;
   useEffect(() => {
     if (!feedbackShown) setBlockedSubmitAttempted(false);
   }, [feedbackShown]);
   return {
     submit,
-    submitBlocked: blockedReason !== null || lists.attachments.preparing,
-    submitFeedback: blockedSubmitAttempted ? feedbackReason : null,
+    submitBlocked: !waiting && (blockedReason !== null || lists.attachments.preparing),
+    submitFeedback:
+      (blockedSubmitAttempted ? feedbackReason : null) ??
+      deferredStartNotice(start, feedbackReason, t),
+    deferredStart: start.pending,
+    cancelDeferredStart: start.cancel,
   };
+}
+
+function deferredStartNotice(
+  start: ReturnType<typeof useDeferredWorkbenchStart>,
+  reason: string | null,
+  t: CodingWorkbenchTranslate,
+): string | null {
+  if (start.pending) {
+    const waiting = t("codingWorkbench.task.deferred");
+    return reason === null ? waiting : `${waiting}. ${reason}`;
+  }
+  return start.cancelled ? t("codingWorkbench.task.startCancelled") : null;
 }
 
 function isQueueChord(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
@@ -716,15 +808,20 @@ function useComposerMenu(
   });
 }
 
-// An open list gets a key first (it owns the arrows, Enter, Tab and Escape; the `@` picker and the
-// `/` menu are never open together); then Ctrl/Cmd+Enter queues while a turn runs; then Enter
-// submits as it always has.
+// An Enter held after a question left does nothing, not even in a list. Then an open list gets a key
+// first (it owns the arrows, Enter, Tab and Escape; the `@` picker and the `/` menu are never open
+// together); then Ctrl/Cmd+Enter queues while a turn runs; then Enter submits as it always has.
 function useComposerKeys(
   lists: ComposerLists,
   deliveryEnabled: boolean,
   submit: (mode?: CodingWorkbenchPromptDelivery) => void,
+  setEnterIgnored: (ignored: boolean) => void,
 ): (event: KeyboardEvent<HTMLTextAreaElement>) => void {
   return (event): void => {
+    if (ignoresHeldEnter(event, () => setEnterIgnored(false))) {
+      setEnterIgnored(true);
+      return;
+    }
     if (
       lists.picker.handleKey(event) ||
       lists.menu.handleKey(event) ||
@@ -786,13 +883,12 @@ function useComposerDictation(
 
 // The window's retry controls send through the composer, with the files and references it shows.
 function useComposerHandle(
-  handle: RefObject<ComposerHandle | null> | undefined,
+  input: TaskStartSectionProps,
   submit: () => void,
   retryReferences: ComposerHandle["retryReferences"],
   textareaRef: RefObject<HTMLTextAreaElement | null>,
 ): void {
-  useEffect(() => {
-    if (handle === undefined) return undefined;
+  useImperativeHandle(input.composerHandle, () => {
     // After the next paint, so the caret lands after text the same gesture added to the draft.
     const focus = (): void => {
       requestAnimationFrame(() => {
@@ -802,10 +898,19 @@ function useComposerHandle(
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       });
     };
-    handle.current = { submit, retryReferences, focus };
-    return (): void => {
-      handle.current = null;
+    const contains = (element: Node): boolean =>
+      textareaRef.current?.form?.contains(element) === true;
+    const keepAnswer: ComposerHandle["keepAnswer"] = (runId, text) => {
+      const area = textareaRef.current;
+      if (area === null || input.runId !== runId || input.draftHeld === true) return false;
+      if (text !== "") {
+        const draft = area.value;
+        const separator = draft === "" || /\s$/u.test(draft) ? "" : "\n";
+        input.onTaskIntentChange(`${draft}${separator}${text}`);
+      }
+      return true;
     };
+    return { submit, retryReferences, focus, contains, keepAnswer };
   });
 }
 
@@ -890,9 +995,11 @@ function useTaskComposerController(
   const menu = useComposerMenu(input, t, textareaRef);
   const { model, attachments } = useComposerAttachments(input);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
-  const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
+  const { submit, submitBlocked, submitFeedback, deferredStart, cancelDeferredStart } =
+    useComposerSubmit(input, t, textareaRef, lists);
   const deliveryEnabled = canDeliver(input);
-  const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit);
+  const [enterIgnored, setEnterIgnored] = useState(false);
+  const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit, setEnterIgnored);
   useComposerAutoGrow(textareaRef, taskIntent);
   return {
     textareaRef,
@@ -900,8 +1007,10 @@ function useTaskComposerController(
     dictation,
     dictationVisible,
     submitBlocked,
-    submitFeedback,
+    submitFeedback: enterIgnored ? t("codingWorkbench.composer.enterIgnored") : submitFeedback,
     submitFeedbackId,
+    deferredStart,
+    cancelDeferredStart,
     submit,
     picker,
     menu,
@@ -953,7 +1062,10 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
-    <div className={`cmp-box ${COMPOSER_BOX_CLASS}`}>
+    <div
+      className={`cmp-box ${COMPOSER_BOX_CLASS}`}
+      onCompositionStart={controller.cancelDeferredStart}
+    >
       <ComposerShell
         id={wid("coding-workbench-task-intent")}
         value={input.taskIntent}
@@ -1294,13 +1406,14 @@ function ReasoningControl({ input, efforts, t }: ReasoningControlProps): ReactNo
 
 // The run's connectors: MCP servers and a Jira Pod, switched in one menu like an ordinary Chat. A
 // Pod is the run's Jira read grant; Jira writes keep following the autonomy mode.
-function ConnectorsControl({ input }: ControlProps): ReactNode {
+function ConnectorsControl({ input, t }: ControlProps): ReactNode {
   const windows = useConnectorWindows();
   const connectors = input.connectors;
   if (connectors === undefined) return null;
   return (
     <ConnectorsMenu
       {...connectors}
+      serverHelp={t("codingWorkbench.mcp.selectionHelp")}
       busy={input.configurationLocked}
       onManageServers={windows?.manageServers}
       onManagePods={windows?.managePods}
@@ -1490,15 +1603,25 @@ function PausedControls({ input, controller, t }: ComposerViewProps): ReactNode 
 }
 
 function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
-  if (input.startCancellable) {
+  if (input.startCancellable || controller.deferredStart) {
+    const label = t(
+      controller.deferredStart
+        ? "codingWorkbench.task.cancelStart"
+        : "codingWorkbench.controls.stop",
+    );
     return (
       <button
         className={`cmp-send cmp-send-cancel cmp-tip-end ${COMPOSER_SEND_CLASS} ${COMPOSER_CANCEL_CLASS}`}
         type="button"
         data-on="true"
-        data-tip={t("codingWorkbench.controls.stop")}
-        aria-label={t("codingWorkbench.controls.stop")}
-        onClick={input.actions.onCancelStart}
+        data-tip={label}
+        aria-label={label}
+        onClick={(event): void => {
+          // Cancelling can turn this button back into Submit before the browser's default action.
+          event.preventDefault();
+          if (controller.deferredStart) controller.cancelDeferredStart();
+          else input.actions.onCancelStart();
+        }}
       >
         <StopIcon size={16} />
       </button>

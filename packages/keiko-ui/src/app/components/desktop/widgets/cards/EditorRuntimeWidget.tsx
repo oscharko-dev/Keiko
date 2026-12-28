@@ -32,7 +32,8 @@ import type {
   GitEditorDiffHunk,
   GitEditorDiffResponse,
   ManagedLspSemanticTokenLegend,
-  WorkspaceReplaceApplyFile,
+  WorkspaceReplacePreviewEdit,
+  WorkspaceReplacePreviewFileEdit,
   WorkspaceReplacePreviewTextRange,
 } from "@oscharko-dev/keiko-contracts";
 import {
@@ -666,7 +667,7 @@ function textForRange(text: string, range: WorkspaceReplacePreviewTextRange): st
   return text.slice(start, end);
 }
 
-function replaceEditToEditorEdit(edit: WorkspaceReplaceApplyFile["edits"][number]): EditorTextEdit {
+function replaceEditToEditorEdit(edit: WorkspaceReplacePreviewEdit): EditorTextEdit {
   return {
     range: {
       start: { line: edit.range.startLine - 1, column: edit.range.startColumn - 1 },
@@ -3791,7 +3792,7 @@ function EditorRuntimeWidget({
     setGitGutterPeek(null);
   }, [file, root]);
   const applyWorkspaceReplaceBuffer = useCallback(
-    (request: WorkspaceReplaceApplyFile): WorkspaceReplaceOpenBufferResult => {
+    (request: WorkspaceReplacePreviewFileEdit): WorkspaceReplaceOpenBufferResult => {
       if (file === undefined || request.path !== file || !fileModelMatchesTarget) {
         return { status: "not-open" as const };
       }

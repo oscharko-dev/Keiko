@@ -13,8 +13,10 @@ import {
   writeVectorIndexState,
   type VectorIndexStateRecord,
 } from "../indexing/vector-index-state.js";
+import { UNPUBLISHED_INDEX_DOCUMENTS_SQL } from "../capsule-answerability.js";
 import type { KnowledgeLogSink } from "../knowledge-log.js";
 import type { KnowledgeStore } from "../store.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 import type { RetrievalVectorIndexDiagnostics } from "./types.js";
 import {
@@ -164,16 +166,18 @@ function requestParams(request: VectorIndexSearchRequest): Record<string, string
   };
 }
 
+const PUBLISHED_VECTORS_WHERE = `capsule_id = :capsule_id AND document_id NOT IN (${UNPUBLISHED_INDEX_DOCUMENTS_SQL})`;
+
 function requestWhere(request: VectorIndexSearchRequest): string {
   return [
-    "capsule_id = :capsule_id",
+    PUBLISHED_VECTORS_WHERE,
     sourceFilterClause(request.sourceFilter),
     chunkFilterClause(request.chunkFilter),
   ].join("");
 }
 
 function vectorStamp(request: VectorIndexSearchRequest, filtered: boolean): VectorIndexStampRow {
-  const where = filtered ? requestWhere(request) : "capsule_id = :capsule_id";
+  const where = filtered ? requestWhere(request) : PUBLISHED_VECTORS_WHERE;
   const row = request.store._internal.db
     .prepare(
       [
@@ -237,7 +241,7 @@ function storedIdentitiesCompatible(request: VectorIndexSearchRequest): boolean 
         "    PARTITION BY chunk_id ORDER BY created_at DESC, id DESC",
         "  ) AS vector_rank",
         "  FROM vectors",
-        "  WHERE capsule_id = :capsule_id",
+        `  WHERE ${PUBLISHED_VECTORS_WHERE}`,
         ") WHERE vector_rank = 1",
       ].join(" "),
     )
@@ -324,13 +328,18 @@ function partitionCacheKey(request: VectorIndexSearchRequest): string {
   ]);
 }
 
-function revisionFor(request: VectorIndexSearchRequest, stamp: VectorIndexStampRow): string {
+function revisionFor(
+  request: VectorIndexSearchRequest,
+  stamp: VectorIndexStampRow,
+  materializedAt: number,
+): string {
   return `keiko-vector-revision-v2:${createHash("sha256")
     .update(
       JSON.stringify([
         embeddingIdentityKey(request.capsule.embeddingModelIdentity),
         stamp.n,
         stamp.max_created_at,
+        materializedAt,
       ]),
       "utf8",
     )
@@ -432,12 +441,12 @@ function candidateMetadata(
     .prepare(
       [
         "SELECT chunk_id, source_id FROM vectors",
-        "WHERE capsule_id = :capsule_id",
+        `WHERE ${requestWhere(request)}`,
         "  AND chunk_id IN (SELECT CAST(value AS TEXT) FROM json_each(:candidate_ids_json))",
       ].join(" "),
     )
     .all({
-      capsule_id: String(request.capsule.id),
+      ...requestParams(request),
       candidate_ids_json: JSON.stringify(chunkIds),
     }) as unknown as readonly CandidateMetadataRow[];
   return new Map(rows.map((row) => [row.chunk_id, row.source_id as KnowledgeSourceId]));
@@ -457,14 +466,18 @@ function successfulResult(
   );
   return {
     ok: true,
-    candidates: filtered.map((candidate) => {
+    candidates: filtered.flatMap((candidate) => {
       const sourceId = metadata.get(candidate.id);
-      return {
-        chunkId: candidate.id,
-        capsuleId: request.capsule.id,
-        ...(sourceId !== undefined ? { sourceId } : {}),
-        score: candidate.score,
-      };
+      return sourceId === undefined
+        ? []
+        : [
+            {
+              chunkId: candidate.id,
+              capsuleId: request.capsule.id,
+              sourceId,
+              score: candidate.score,
+            },
+          ];
     }),
     sawDimensionCompatible: true,
     sawIdentityIncompatible: false,
@@ -482,7 +495,7 @@ function successfulResult(
 
 function writeIndexState(
   request: VectorIndexSearchRequest,
-  options: ResolvedVectorIndexOptions,
+  updatedAt: number,
   stamp: VectorIndexStampRow,
   status: "ready" | "unavailable",
   reason?: string,
@@ -499,7 +512,7 @@ function writeIndexState(
     vectorMaxCreatedAt: stamp.max_created_at,
     status,
     ...(reason !== undefined ? { reason } : {}),
-    updatedAt: options.now(),
+    updatedAt,
   });
 }
 
@@ -522,6 +535,10 @@ function fullVectorStamp(
   // The schema-owned vectors mutation triggers make `ready` a trustworthy constant-time content
   // revision. Missing, dirty, and unavailable states still derive their stamp from stored rows.
   if (state?.status !== "ready") return vectorStamp(request, false);
+  const unpublished = request.store._internal.db
+    .prepare(`${UNPUBLISHED_INDEX_DOCUMENTS_SQL} LIMIT 1`)
+    .get({ capsule_id: request.capsule.id });
+  if (unpublished !== undefined) return vectorStamp(request, false);
   return { n: state.vectorCount, max_created_at: state.vectorMaxCreatedAt };
 }
 
@@ -556,19 +573,26 @@ function earlyBuiltInResult(
   return undefined;
 }
 
+interface IndexMaterialization {
+  readonly at: number;
+  readonly admit: () => boolean;
+}
+
 async function runBuiltInSearch(
   request: VectorIndexSearchRequest,
   options: ResolvedVectorIndexOptions,
   stamp: VectorIndexStampRow,
+  materialization: IndexMaterialization,
 ): Promise<UsearchAnnSearchResult> {
   return await searchUsearchAnnIndex({
     partition: {
       cacheKey: partitionCacheKey(request),
       cacheGroupKey: capsuleCacheGroup(request),
-      revision: revisionFor(request, stamp),
+      revision: revisionFor(request, stamp, materialization.at),
       identity: request.capsule.embeddingModelIdentity,
       rowCount: stamp.n,
       loadEntries: () => decodeStoredVectors(request),
+      admitMaterialization: materialization.admit,
     },
     queryVector: request.queryVector,
     candidateLimit: request.candidateLimit,
@@ -587,8 +611,89 @@ function failedBuiltInResult(
 ): VectorIndexSearchResult {
   const reason =
     result.reason === "partition-load-failed" ? "stored-vector-decrypt-failed" : result.reason;
-  writeIndexState(request, options, fullStamp, "unavailable", reason);
+  writeIndexState(
+    request,
+    nextMaterializationTime(request, options),
+    fullStamp,
+    "unavailable",
+    reason,
+  );
   return unavailable(statusForFailure(result), reason, filteredStamp.n);
+}
+
+function indexReadRevision(db: KnowledgeStore["_internal"]["db"]): string {
+  // total_changes tracks writes on this connection. data_version tracks commits on other
+  // connections, including replacements with unchanged counts and vector timestamps.
+  const row = db
+    .prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version")
+    .get();
+  const revision = row?.revision;
+  if (typeof revision !== "string") throw new Error("Could not read the vector store revision.");
+  return revision;
+}
+
+export const VECTOR_INDEX_CHANGED_DURING_SEARCH = "vector-index-changed-during-search";
+
+function changedIndex(): VectorIndexSearchResult {
+  return unavailable("fallback-unavailable", VECTOR_INDEX_CHANGED_DURING_SEARCH);
+}
+
+function withCurrentIndexWrite<T>(
+  db: KnowledgeStore["_internal"]["db"],
+  revision: string,
+  write: () => T,
+): T | undefined {
+  // Hold the writer only during the check and publication, never during the native search.
+  if (db.isTransaction) return undefined;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const current = indexReadRevision(db) === revision ? write() : undefined;
+    db.exec("COMMIT");
+    return current;
+  } catch (error) {
+    rollBackFailedTransaction(db);
+    throw error;
+  }
+}
+
+function nextMaterializationTime(
+  request: VectorIndexSearchRequest,
+  options: ResolvedVectorIndexOptions,
+): number {
+  const { db } = request.store._internal;
+  const row = db
+    .prepare(
+      "SELECT MAX(updated_at) AS latest FROM vector_index_state WHERE capsule_id = ? AND provider = ?",
+    )
+    .get(request.capsule.id, USEARCH_PROVIDER);
+  const latest = typeof row?.latest === "number" ? row.latest : -1;
+  return Math.max(options.now(), latest + 1);
+}
+
+function settleBuiltInSearch(
+  request: VectorIndexSearchRequest,
+  options: ResolvedVectorIndexOptions,
+  result: UsearchAnnSearchResult,
+  search: {
+    readonly revision: string;
+    readonly at: number;
+    readonly fullStamp: VectorIndexStampRow;
+    readonly stamp: VectorIndexStampRow;
+  },
+): VectorIndexSearchResult {
+  const { db } = request.store._internal;
+  const { revision, at, fullStamp, stamp } = search;
+  if (!result.ok) {
+    if (result.reason === "partition-changed") return changedIndex();
+    return (
+      withCurrentIndexWrite(db, revision, () =>
+        failedBuiltInResult(request, options, fullStamp, stamp, result),
+      ) ?? changedIndex()
+    );
+  }
+  const found = successfulResult(request, result, stamp.n);
+  const current = vectorIndexState(request);
+  return current?.status === "ready" && current.updatedAt === at ? found : changedIndex();
 }
 
 async function searchBuiltIn(
@@ -597,6 +702,8 @@ async function searchBuiltIn(
 ): Promise<VectorIndexSearchResult> {
   const earlyResult = earlyBuiltInResult(request);
   if (earlyResult !== undefined) return earlyResult;
+  const { db } = request.store._internal;
+  let revision = indexReadRevision(db);
   const state = vectorIndexState(request);
   const fullStamp = fullVectorStamp(request, state);
   prepareCacheState(request, state);
@@ -605,12 +712,21 @@ async function searchBuiltIn(
   if (state?.status !== "ready" && !storedIdentitiesCompatible(request)) {
     return unavailable("fallback-incompatible-identity", "stored-vector-identity-mismatch");
   }
-  const result = await runBuiltInSearch(request, options, stamp);
-  if (!result.ok) {
-    return failedBuiltInResult(request, options, fullStamp, stamp, result);
-  }
-  writeIndexState(request, options, fullStamp, "ready");
-  return successfulResult(request, result, stamp.n);
+  const at =
+    state?.status === "ready" ? state.updatedAt : nextMaterializationTime(request, options);
+  const admit = (): boolean => {
+    if (state?.status === "ready") return indexReadRevision(db) === revision;
+    // Publish the durable marker before a different search can reuse this native build.
+    const committed = withCurrentIndexWrite(db, revision, () => {
+      writeIndexState(request, at, fullStamp, "ready");
+      return indexReadRevision(db);
+    });
+    if (committed === undefined) return false;
+    revision = committed;
+    return true;
+  };
+  const result = await runBuiltInSearch(request, options, stamp, { at, admit });
+  return settleBuiltInSearch(request, options, result, { revision, at, fullStamp, stamp });
 }
 
 function reportUnexpectedFailure(options: ResolvedVectorIndexOptions, error: unknown): string {
@@ -636,7 +752,13 @@ export async function searchVectorIndex(
   try {
     if (resolved.adapter !== undefined) return await resolved.adapter.searchCapsule(request);
     if (resolved.mode === "disabled") return disabled();
-    return await searchBuiltIn(request, resolved);
+    const result = await searchBuiltIn(request, resolved);
+    // A concurrent cold partition can publish readiness first. Give the losing search one
+    // fresh admission with that marker, without reusing the refused materialization.
+    return result.diagnostics.reason === VECTOR_INDEX_CHANGED_DURING_SEARCH &&
+      vectorIndexState(request)?.status === "ready"
+      ? await searchBuiltIn(request, resolved)
+      : result;
   } catch (error) {
     const correlationId = reportUnexpectedFailure(resolved, error);
     return unavailable(

@@ -8,6 +8,7 @@ import type {
 import { LOCAL_KNOWLEDGE_PDF_FILE_EXTENSIONS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 
+import { withFailureCause } from "../failure-cause.js";
 import {
   diagnostic,
   emptyResult,
@@ -773,7 +774,7 @@ async function asyncParse(
     } satisfies InternalParserResult;
   } catch (cause) {
     return emptyResult(capability, input.documentId, options, [
-      pdfLoadFailureDiagnostic(input, cause),
+      withFailureCause(pdfLoadFailureDiagnostic(input, cause), cause),
     ]);
   }
 }

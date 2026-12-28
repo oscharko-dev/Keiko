@@ -405,6 +405,7 @@ async function forgetWorkPlace(page: Page, chosen = false): Promise<void> {
     const recorded = new Set([
       "executionLocation",
       "followedWorktreeRoots",
+      "followedWorktreeTasks",
       "localWorkRoots",
       "workPlacesRecorded",
       ...(choice ? ["executionLocationRoot", "repositoryPath", "repositoryPinned"] : []),

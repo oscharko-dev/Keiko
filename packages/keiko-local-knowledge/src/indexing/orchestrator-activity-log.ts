@@ -1,3 +1,4 @@
+import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import {
   activityLogEvent,
   classifyErrorKind,
@@ -7,8 +8,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import type { RecognitionRefusal } from "../parsers/ocr/ocr-pipeline-parser.js";
+import type { ExtractionWithdrawal } from "../discovery/types.js";
 import {
   emitKnowledgeLogEvent,
+  knowledgeFailureEvidence,
   knowledgeLogCorrelationId,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
@@ -18,6 +21,28 @@ import type { IndexingLogContext } from "./types.js";
 const DOCUMENT_DIGEST_FIELDS = {
   capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
   documentIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+} as const;
+
+// What a run made of the checkpoint an earlier run left unfinished. The start line comes before that
+// decision and shows only what was stored; the fields here are what the run goes on with.
+const RESUME_DECISION_FIELD_CONTRACTS = {
+  ...DOCUMENT_DIGEST_FIELDS,
+  decision: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: true,
+    values: ["spent", "kept", "exhausted", "started-over"],
+  },
+  reason: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: true,
+    values: ["interrupted", "cancelled", "model-failed", "incompatible", "not-resumable"],
+  },
+  // Goes on behind the stored pages; false when it reads from the first page or not at all.
+  resumed: { type: "boolean", dataClass: "closed-enum", required: true },
+  retryCount: { type: "integer", dataClass: "count", required: true },
+  maxRetryCount: { type: "integer", dataClass: "count", required: true },
 } as const;
 
 const SOURCE_REFRESH_TURN_OPERATION = defineActivityLogOperation({
@@ -71,6 +96,7 @@ const CHUNKING_FAILED_OPERATION = defineActivityLogOperation({
       required: false,
     },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -136,6 +162,7 @@ const DOCUMENT_SKIPPED_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["ocr-not-configured", "timeout", "unsupported-input", "engine-error"],
     },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   causal: "correlation",
   lifecycle: "end",
@@ -188,6 +215,53 @@ const DOCUMENT_RESTORED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const DOCUMENT_WITHDRAWN_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.document.withdrawn",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    ...DOCUMENT_DIGEST_FIELDS,
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "PATH_ESCAPE",
+        "POLICY_DENIED",
+        "ENCRYPTED_DOCUMENT",
+        "UNSUPPORTED_FORMAT",
+        "NO_TEXT",
+      ],
+    },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["document-not-refreshed"],
+  proofIds: ["indexing.document.withdrawn.reason"],
+  releaseImpact: "patch",
+});
+
+const DOCUMENT_RESUME_DECIDED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.document.resume-decided",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: RESUME_DECISION_FIELD_CONTRACTS,
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["document-extraction-gap"],
+  proofIds: ["indexing.document.resume-decided.retry"],
+  releaseImpact: "patch",
+});
+
 // A full re-index moved the pod onto another search model. "reembedded": the new index was complete
 // before the old one went; "index-dropped": the stored text was unreadable, so the pod has no index
 // until this run has extracted its documents again.
@@ -216,6 +290,34 @@ const POD_MODEL_REPLACED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+// A connector sync removes items after its indexing run, or runs none: the state it leaves the pod
+// in then differs from what `indexing.job.finished` said, or no such line exists. Nor does it for a run
+// that was cut off and cannot be continued: `ready` says that the pod's index stayed complete.
+const POD_STATE_SETTLED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "indexing.pod.state-settled",
+  category: "indexing",
+  owner: "keiko-local-knowledge",
+  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  fields: {
+    capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
+    podState: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["ready", "stale", "error", "draft"],
+    },
+    sourceInspectionPending: { type: "boolean", dataClass: "closed-enum", required: false },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["document-not-refreshed"],
+  proofIds: ["indexing.pod.state-settled.state"],
+  releaseImpact: "patch",
+});
+
 const DOCUMENT_EXTRACTION_FAILED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -233,6 +335,7 @@ const DOCUMENT_EXTRACTION_FAILED_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["ocr-not-configured", "timeout", "unsupported-input", "engine-error"],
     },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -259,6 +362,8 @@ const DOCUMENT_EXTRACTED_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["ocr-not-configured", "timeout", "unsupported-input", "engine-error"],
     },
+    // How many page warnings a progressive document is stored with, those of interrupted runs too.
+    pageWarningCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -306,6 +411,9 @@ const DOCUMENT_FAILED_OPERATION = defineActivityLogOperation({
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
     // The class of an unexpected throw that failed this one document. Absent otherwise.
     causeKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
+    // Vectors a large document keeps for the next run, 0 for none yet. Absent when they are removed.
+    keptVectorCount: { type: "integer", dataClass: "count", required: false },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -327,6 +435,12 @@ const DOCUMENT_EMBEDDED_OPERATION = defineActivityLogOperation({
     vectorCount: { type: "integer", dataClass: "count", required: true },
     vectorsPersistedSoFar: { type: "integer", dataClass: "count", required: true },
     processedDocuments: { type: "integer", dataClass: "count", required: true },
+    // How many of these vectors the run had already made when it moved the pod onto another search
+    // model. Absent when there are none.
+    reusedVectorCount: { type: "integer", dataClass: "count", required: false },
+    // The vectors of the previous version, which answered until this one took its place. Absent for
+    // a document that had none.
+    replacedVectorCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "end",
@@ -347,6 +461,12 @@ const DOCUMENT_EXTRACTION_STARTED_OPERATION = defineActivityLogOperation({
     ...DOCUMENT_DIGEST_FIELDS,
     discoveredCount: { type: "integer", dataClass: "count", required: true },
     sizeBytes: { type: "integer", dataClass: "count", required: true },
+    // What the store held of a large document before this run: its pages, the retries counted and how
+    // many repeated lines its windows had learned to leave out (absent when that cannot be read). A
+    // killed run writes no line at its end, so the next start is where its progress is on record.
+    storedPageCount: { type: "integer", dataClass: "count", required: false },
+    retryCount: { type: "integer", dataClass: "count", required: false },
+    learnedFurnitureCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "start",
@@ -356,13 +476,19 @@ const DOCUMENT_EXTRACTION_STARTED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-const DISCOVERY_SCOPE_ERROR_OPERATION = defineActivityLogOperation({
+const DISCOVERY_OPERATION_METADATA = {
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "indexing.discovery.scope-error",
   category: "indexing",
   owner: "keiko-local-knowledge",
   emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
+  causal: "correlation",
+  releaseImpact: "patch",
+} as const;
+
+const DISCOVERY_SCOPE_ERROR_OPERATION = defineActivityLogOperation({
+  ...DISCOVERY_OPERATION_METADATA,
+  op: "indexing.discovery.scope-error",
   fields: {
     capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     scopedToFile: {
@@ -372,22 +498,17 @@ const DISCOVERY_SCOPE_ERROR_OPERATION = defineActivityLogOperation({
     },
     discoveryFailedDocuments: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["discovery-scope"],
   proofIds: ["indexing.discovery.scope-error.kind"],
-  releaseImpact: "patch",
 });
 
 const SOURCE_STARTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...DISCOVERY_OPERATION_METADATA,
   op: "indexing.source.started",
-  category: "indexing",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
     capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     sourceIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
@@ -398,21 +519,15 @@ const SOURCE_STARTED_OPERATION = defineActivityLogOperation({
       values: ["folder", "repository", "files"],
     },
   },
-  causal: "correlation",
   lifecycle: "start",
   analyzerProjection: "timeline",
   failureClasses: ["source-discovery-stall"],
   proofIds: ["indexing.source.started.scope"],
-  releaseImpact: "patch",
 });
 
 const SOURCE_COMPLETED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...DISCOVERY_OPERATION_METADATA,
   op: "indexing.source.completed",
-  category: "indexing",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
     capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     sourceIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
@@ -437,6 +552,7 @@ const SOURCE_COMPLETED_OPERATION = defineActivityLogOperation({
     // re-read once after their membership moved. Neither makes the walk incomplete.
     vanishedEntryCount: { type: "integer", dataClass: "count", required: false },
     directoryRetryCount: { type: "integer", dataClass: "count", required: false },
+    inspectionResolved: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   diagnosticWhen: [
     { field: "failedCount", positive: true },
@@ -444,33 +560,25 @@ const SOURCE_COMPLETED_OPERATION = defineActivityLogOperation({
     { field: "cancelled", values: [true] },
     { field: "sawScopeError", values: [true] },
   ],
-  causal: "correlation",
   lifecycle: "end",
   analyzerProjection: "timeline",
   failureClasses: ["source-discovery-incomplete"],
   proofIds: ["indexing.source.completed.counts"],
-  releaseImpact: "patch",
 });
 
 const DISCOVERY_LIMIT_REACHED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...DISCOVERY_OPERATION_METADATA,
   op: "indexing.discovery.limit-reached",
-  category: "indexing",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/orchestrator-activity-log.emitIndexingActivity",
   fields: {
     capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     discoveredCount: { type: "integer", dataClass: "count", required: true },
     maxFiles: { type: "integer", dataClass: "count", required: true },
     maxDepth: { type: "integer", dataClass: "count", required: true },
   },
-  causal: "correlation",
   lifecycle: "loss",
   analyzerProjection: "failure-cluster",
   failureClasses: ["discovery-truncated"],
   proofIds: ["indexing.discovery.limit-reached.bounds"],
-  releaseImpact: "patch",
 });
 
 const JOB_STARTED_OPERATION = defineActivityLogOperation({
@@ -490,6 +598,12 @@ const JOB_STARTED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
     },
+    // Tells a full rebuild, which reads unchanged files again, from a forced run that keeps their
+    // stored text and renews its vectors. Absent on older lines.
+    rereadUnchanged: { type: "boolean", dataClass: "closed-enum", required: false },
+    // The pod answered when the run began, from its last index or from the one an interrupted run left
+    // complete, and goes on answering during it. Absent on older lines.
+    answersMeanwhile: { type: "boolean", dataClass: "closed-enum", required: false },
     resume: {
       type: "boolean",
       dataClass: "closed-enum",
@@ -569,6 +683,14 @@ const JOB_FINISHED_OPERATION = defineActivityLogOperation({
     skippedDocuments: { type: "integer", dataClass: "count", required: true },
     vectorsPersisted: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
+    // What the run left the pod as; absent when the store refused to record it.
+    podState: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["ready", "stale", "error"],
+    },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
   causal: "correlation",
   lifecycle: "end",
@@ -590,6 +712,22 @@ interface ClosingCounts {
   readonly vectorsPersisted: number;
 }
 
+export interface StoredLargeDocument {
+  readonly pageCount: number;
+  readonly retryCount: number;
+  readonly learnedFurnitureCount?: number;
+}
+
+// `cause` is what was thrown behind the reported failure; only its body-free evidence is written.
+/** What a run made of the checkpoint an earlier run left unfinished. See `indexing.document.resume-decided`. */
+export interface ResumeRetryDecision {
+  readonly decision: "spent" | "kept" | "exhausted" | "started-over";
+  readonly reason: "interrupted" | "cancelled" | "model-failed" | "incompatible" | "not-resumable";
+  readonly resumed: boolean;
+  readonly retryCount: number;
+  readonly maxRetryCount: number;
+}
+
 export type IndexingActivity =
   | {
       readonly op: "indexing.chunking.failed";
@@ -599,6 +737,7 @@ export type IndexingActivity =
       readonly sourceTextLength?: number;
       readonly cancelled?: boolean;
       readonly policyRejection?: boolean;
+      readonly cause?: unknown;
     }
   | {
       readonly op: "indexing.document.embedding-started";
@@ -623,6 +762,7 @@ export type IndexingActivity =
         "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
       readonly failureKind?: string;
       readonly recognitionRefusal?: RecognitionRefusal;
+      readonly cause?: unknown;
     }
   | {
       readonly op: "indexing.document.restored";
@@ -634,17 +774,25 @@ export type IndexingActivity =
         "pending" | "extracted" | "extracted-image" | "skipped" | "failed" | "unsupported";
     }
   | {
+      readonly op: "indexing.document.withdrawn";
+      readonly context: DocumentContext;
+      readonly reason: ExtractionWithdrawal;
+      readonly intentWriteFailure?: { readonly cause: unknown };
+    }
+  | {
       readonly op: "indexing.document.extraction-failed";
       readonly context: DocumentContext;
       readonly failedDocuments: number;
       readonly failureKind: string;
       readonly recognitionRefusal?: RecognitionRefusal;
+      readonly cause?: unknown;
     }
   | {
       readonly op: "indexing.document.extracted";
       readonly context: DocumentContext;
       readonly totalPages?: number;
       readonly recognitionRefusal?: RecognitionRefusal;
+      readonly pageWarningCount?: number;
     }
   | {
       readonly op: "indexing.document.chunked";
@@ -658,12 +806,17 @@ export type IndexingActivity =
       readonly failureClass: "transient" | "terminal";
       readonly consecutiveTransientEmbedFailures: number;
       readonly causeKind?: string;
+      readonly keptVectorCount?: number;
+      readonly cause?: unknown;
     }
   | {
       readonly op: "indexing.document.embedded";
       readonly context: DocumentContext;
       readonly vectorCount: number;
       readonly vectorsPersistedSoFar: number;
+      readonly replacedVectorCount?: number;
+      readonly reusedVectorCount?: number;
+      readonly publicationDurationMs?: number;
       readonly processedDocuments: number;
     }
   | {
@@ -671,6 +824,12 @@ export type IndexingActivity =
       readonly context: DocumentContext;
       readonly discoveredCount: number;
       readonly sizeBytes: number;
+      readonly stored?: StoredLargeDocument;
+    }
+  | {
+      readonly op: "indexing.document.resume-decided";
+      readonly context: DocumentContext;
+      readonly retry: ResumeRetryDecision;
     }
   | {
       readonly op: "indexing.discovery.scope-error";
@@ -678,6 +837,7 @@ export type IndexingActivity =
       readonly failureKind: string;
       readonly scopedToFile: boolean;
       readonly discoveryFailedDocuments: number;
+      readonly cause?: unknown;
     }
   | {
       readonly op: "indexing.source.started";
@@ -697,6 +857,7 @@ export type IndexingActivity =
       readonly sawScopeError: boolean;
       readonly vanishedEntryCount?: number;
       readonly directoryRetryCount?: number;
+      readonly inspectionResolved?: boolean;
     }
   | {
       readonly op: "indexing.discovery.limit-reached";
@@ -712,6 +873,8 @@ export type IndexingActivity =
       readonly batchSize: number;
       readonly concurrency: number;
       readonly force: boolean;
+      readonly rereadUnchanged: boolean;
+      readonly answersMeanwhile: boolean;
       readonly resume: boolean;
       readonly contextualRetrieval: boolean;
       readonly minChunkTokens: number;
@@ -739,12 +902,20 @@ export type IndexingActivity =
       readonly outcome: "reembedded" | "index-dropped";
       readonly movedVectorCount: number;
     }
+  | {
+      readonly op: "indexing.pod.state-settled";
+      readonly context: IndexingLogContext;
+      readonly podState: "ready" | "stale" | "error" | "draft";
+      readonly sourceInspectionPending?: true;
+    }
   | ({
       readonly op: "indexing.job.finished";
       readonly context: IndexingLogContext;
       readonly durationMs: number;
       readonly jobStatus: "succeeded" | "cancelled" | "failed";
       readonly failureKind?: string;
+      readonly podState?: "ready" | "stale" | "error";
+      readonly cause?: unknown;
     } & ClosingCounts);
 
 const EXACT_FAILURE_ERROR_KINDS: Readonly<Record<string, ActivityLogErrorKind>> = {
@@ -811,6 +982,19 @@ function documentFields(context: DocumentContext): {
   };
 }
 
+function storedLargeDocumentFields(stored: StoredLargeDocument): {
+  readonly storedPageCount: number;
+  readonly retryCount: number;
+  readonly learnedFurnitureCount?: number;
+} {
+  const { pageCount, retryCount, learnedFurnitureCount } = stored;
+  return {
+    storedPageCount: pageCount,
+    retryCount,
+    ...(learnedFurnitureCount === undefined ? {} : { learnedFurnitureCount }),
+  };
+}
+
 function emitDocumentStart(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
   if (event.op === "indexing.document.embedding-started") {
     emitKnowledgeLogEvent(
@@ -838,6 +1022,7 @@ function emitDocumentStart(sink: KnowledgeLogSink | undefined, event: IndexingAc
         ...documentFields(event.context),
         discoveredCount: event.discoveredCount,
         sizeBytes: event.sizeBytes,
+        ...(event.stored === undefined ? {} : storedLargeDocumentFields(event.stored)),
       }),
     );
     return true;
@@ -846,6 +1031,21 @@ function emitDocumentStart(sink: KnowledgeLogSink | undefined, event: IndexingAc
 }
 
 function emitDocumentState(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
+  if (event.op === "indexing.document.resume-decided") {
+    const { decision, reason, resumed, retryCount, maxRetryCount } = event.retry;
+    emitKnowledgeLogEvent(
+      sink,
+      activityLogEvent(DOCUMENT_RESUME_DECIDED_OPERATION, envelope(event.context, "info"), {
+        ...documentFields(event.context),
+        decision,
+        reason,
+        resumed,
+        retryCount,
+        maxRetryCount,
+      }),
+    );
+    return true;
+  }
   if (event.op === "indexing.document.extracted") {
     emitKnowledgeLogEvent(
       sink,
@@ -855,6 +1055,9 @@ function emitDocumentState(sink: KnowledgeLogSink | undefined, event: IndexingAc
         ...(event.recognitionRefusal === undefined
           ? {}
           : { recognitionRefusal: event.recognitionRefusal }),
+        ...(event.pageWarningCount === undefined
+          ? {}
+          : { pageWarningCount: event.pageWarningCount }),
       }),
     );
     return true;
@@ -890,6 +1093,7 @@ function emitDocumentFailure(sink: KnowledgeLogSink | undefined, event: Indexing
             ? {}
             : { policyRejection: event.policyRejection }),
           failureKind: event.failureKind,
+          ...knowledgeFailureEvidence(sink, event.cause),
         },
       ),
     );
@@ -908,6 +1112,7 @@ function emitDocumentFailure(sink: KnowledgeLogSink | undefined, event: Indexing
           ...(event.recognitionRefusal === undefined
             ? {}
             : { recognitionRefusal: event.recognitionRefusal }),
+          ...knowledgeFailureEvidence(sink, event.cause),
         },
       ),
     );
@@ -932,6 +1137,10 @@ function emitDocumentTerminal(
           consecutiveTransientEmbedFailures: event.consecutiveTransientEmbedFailures,
           failureKind: event.failureKind,
           ...(event.causeKind === undefined ? {} : { causeKind: event.causeKind }),
+          ...(event.keptVectorCount === undefined
+            ? {}
+            : { keptVectorCount: event.keptVectorCount }),
+          ...knowledgeFailureEvidence(sink, event.cause),
         },
       ),
     );
@@ -940,22 +1149,52 @@ function emitDocumentTerminal(
   if (event.op === "indexing.document.embedded") {
     emitKnowledgeLogEvent(
       sink,
-      activityLogEvent(DOCUMENT_EMBEDDED_OPERATION, envelope(event.context, "info"), {
-        ...documentFields(event.context),
-        vectorCount: event.vectorCount,
-        vectorsPersistedSoFar: event.vectorsPersistedSoFar,
-        processedDocuments: event.processedDocuments,
-      }),
+      activityLogEvent(
+        DOCUMENT_EMBEDDED_OPERATION,
+        envelope(event.context, "info", undefined, event.publicationDurationMs),
+        {
+          ...documentFields(event.context),
+          vectorCount: event.vectorCount,
+          vectorsPersistedSoFar: event.vectorsPersistedSoFar,
+          ...(event.replacedVectorCount === undefined
+            ? {}
+            : { replacedVectorCount: event.replacedVectorCount }),
+          ...(event.reusedVectorCount === undefined
+            ? {}
+            : { reusedVectorCount: event.reusedVectorCount }),
+          processedDocuments: event.processedDocuments,
+        },
+      ),
     );
     return true;
   }
   return false;
 }
 
-function emitDocumentRestored(
+function emitPreviousDocumentVersion(
   sink: KnowledgeLogSink | undefined,
   event: IndexingActivity,
 ): boolean {
+  if (event.op === "indexing.document.withdrawn") {
+    const fault = event.intentWriteFailure;
+    emitKnowledgeLogEvent(
+      sink,
+      activityLogEvent(
+        DOCUMENT_WITHDRAWN_OPERATION,
+        envelope(
+          event.context,
+          fault === undefined ? "info" : "warn",
+          fault === undefined ? undefined : "PERSISTENCE_FAILED",
+        ),
+        {
+          ...documentFields(event.context),
+          reason: event.reason,
+          ...knowledgeFailureEvidence(sink, fault?.cause),
+        },
+      ),
+    );
+    return true;
+  }
   if (event.op !== "indexing.document.restored") return false;
   emitKnowledgeLogEvent(
     sink,
@@ -989,6 +1228,7 @@ function emitDocumentSkipped(sink: KnowledgeLogSink | undefined, event: Indexing
         ...(event.recognitionRefusal === undefined
           ? {}
           : { recognitionRefusal: event.recognitionRefusal }),
+        ...knowledgeFailureEvidence(sink, event.cause),
       },
     ),
   );
@@ -1010,6 +1250,7 @@ function emitDiscoveryActivity(
           scopedToFile: event.scopedToFile,
           discoveryFailedDocuments: event.discoveryFailedDocuments,
           failureKind: event.failureKind,
+          ...knowledgeFailureEvidence(sink, event.cause),
         },
       ),
     );
@@ -1059,6 +1300,9 @@ function emitSourceActivity(sink: KnowledgeLogSink | undefined, event: IndexingA
           ...(event.vanishedEntryCount === undefined
             ? {}
             : { vanishedEntryCount: event.vanishedEntryCount }),
+          ...(event.inspectionResolved === undefined
+            ? {}
+            : { inspectionResolved: event.inspectionResolved }),
           ...(event.directoryRetryCount === undefined
             ? {}
             : { directoryRetryCount: event.directoryRetryCount }),
@@ -1070,10 +1314,18 @@ function emitSourceActivity(sink: KnowledgeLogSink | undefined, event: IndexingA
   return false;
 }
 
-function emitPodModelReplaced(
-  sink: KnowledgeLogSink | undefined,
-  event: IndexingActivity,
-): boolean {
+function emitPodActivity(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
+  if (event.op === "indexing.pod.state-settled") {
+    emitKnowledgeLogEvent(
+      sink,
+      activityLogEvent(POD_STATE_SETTLED_OPERATION, envelope(event.context, "info"), {
+        ...contextFields(event.context),
+        podState: event.podState,
+        ...(event.sourceInspectionPending === true ? { sourceInspectionPending: true } : {}),
+      }),
+    );
+    return true;
+  }
   if (event.op !== "indexing.pod.model-replaced") return false;
   emitKnowledgeLogEvent(
     sink,
@@ -1119,6 +1371,8 @@ function emitJobActivity(sink: KnowledgeLogSink | undefined, event: IndexingActi
         batchSize: event.batchSize,
         concurrency: event.concurrency,
         force: event.force,
+        rereadUnchanged: event.rereadUnchanged,
+        answersMeanwhile: event.answersMeanwhile,
         resume: event.resume,
         contextualRetrieval: event.contextualRetrieval,
         minChunkTokens: event.minChunkTokens,
@@ -1130,7 +1384,7 @@ function emitJobActivity(sink: KnowledgeLogSink | undefined, event: IndexingActi
     );
     return true;
   }
-  return emitPodModelReplaced(sink, event);
+  return emitPodActivity(sink, event);
 }
 
 function emitJobFinished(sink: KnowledgeLogSink | undefined, event: IndexingActivity): boolean {
@@ -1155,6 +1409,8 @@ function emitJobFinished(sink: KnowledgeLogSink | undefined, event: IndexingActi
         ...(event.failureKind === undefined
           ? {}
           : { failureKind: activityFailureKind(event.failureKind) }),
+        ...(event.podState === undefined ? {} : { podState: event.podState }),
+        ...knowledgeFailureEvidence(sink, event.cause),
       },
     ),
   );
@@ -1170,7 +1426,7 @@ export function emitIndexingActivity(
   if (emitDocumentFailure(sink, event)) return;
   if (emitDocumentTerminal(sink, event)) return;
   if (emitDocumentSkipped(sink, event)) return;
-  if (emitDocumentRestored(sink, event)) return;
+  if (emitPreviousDocumentVersion(sink, event)) return;
   if (emitDiscoveryActivity(sink, event)) return;
   if (emitSourceActivity(sink, event)) return;
   if (emitJobActivity(sink, event)) return;

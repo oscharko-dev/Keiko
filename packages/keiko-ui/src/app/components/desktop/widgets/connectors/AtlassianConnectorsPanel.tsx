@@ -26,7 +26,13 @@ import { ConnectDialog } from "./ConnectDialog";
 import { JiraMark } from "@/app/local-knowledge/pod-icon";
 import { ConnectorApprovalsPanel } from "./ConnectorApprovalsPanel";
 import { ConnectorCard } from "./ConnectorCard";
-import { UnreadList, useUnreadList, type UnreadListState } from "./UnreadList";
+import {
+  UnreadList,
+  useReportedPodCount,
+  useUnreadList,
+  type PodCount,
+  type UnreadListState,
+} from "./UnreadList";
 import styles from "./connectors.module.css";
 
 export interface AtlassianConnectorsPanelProps {
@@ -39,8 +45,8 @@ export interface AtlassianConnectorsPanelProps {
    * list could not be read.
    */
   readonly createRequest?: number;
-  /** Told how many Jira pods the overview group shows, so the overview knows it is not empty. */
-  readonly onPodCount?: (count: number) => void;
+  /** Told how many Jira pods the group shows, or that this is not known yet. */
+  readonly onPodCount?: (count: PodCount) => void;
 }
 
 interface ConnectorsController {
@@ -331,9 +337,7 @@ function useConnectorsSection({
   const list = useUnreadList(ctrl);
   const headingId = useId();
   const connectors = shownConnectors(ctrl.connectors, jiraLive);
-  useEffect(() => {
-    onPodCount?.(connectors.length);
-  }, [connectors.length, onPodCount]);
+  useReportedPodCount({ shown: connectors.length, read: ctrl, unread: list, onPodCount });
   const [adding, setAdding] = useState(false);
   const hub = useCreateRequest(createRequest, setAdding);
   return { ctrl, list, connectors, headingId, adding, setAdding, hub };
@@ -344,7 +348,7 @@ interface ConnectorsSectionProps {
   readonly pollIntervalMs: number | undefined;
   readonly jiraLive: boolean;
   readonly createRequest?: number | undefined;
-  readonly onPodCount?: ((count: number) => void) | undefined;
+  readonly onPodCount?: ((count: PodCount) => void) | undefined;
 }
 
 function ConnectorsSection(props: ConnectorsSectionProps): ReactNode {
@@ -406,7 +410,7 @@ function JiraLivePodsSection({
   readonly client: AtlassianConnectorsClient;
   readonly pollIntervalMs: number | undefined;
   readonly createRequest: number | undefined;
-  readonly onPodCount: ((count: number) => void) | undefined;
+  readonly onPodCount: ((count: PodCount) => void) | undefined;
 }): ReactNode {
   return (
     <div className={`acx-panel ${styles.scope} ${styles.cmpEmbedded}`} data-testid="acx-panel">

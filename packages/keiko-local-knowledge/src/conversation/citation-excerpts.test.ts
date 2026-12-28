@@ -7,7 +7,12 @@ import { freshStore } from "../_support.js";
 import { insertDocumentTextRow } from "../discovery/persist.js";
 import { seedCapsuleSourceAndDocument, type SeededFixture } from "../indexing/_support.js";
 import type { KnowledgeStore } from "../store.js";
-import { readCitationExcerpt, readRedactedCitationExcerpt } from "./citation-excerpts.js";
+import {
+  capExcerpt,
+  readCappedCitationExcerpt,
+  readCitationExcerpt,
+  readRedactedCitationExcerpt,
+} from "./citation-excerpts.js";
 
 interface Fixture {
   readonly store: KnowledgeStore;
@@ -108,6 +113,17 @@ describe("readCitationExcerpt", () => {
         8,
       ),
     ).toBe("abcd");
+  });
+
+  it("reports a budget cut on a legacy citation carrying only a start offset", () => {
+    insertText("abcdefghij");
+    const { store, seeded } = getFixture();
+    expect(
+      readCappedCitationExcerpt(store, seeded.capsuleId, citation({ characterStart: 3 }), 4),
+    ).toEqual({ text: "def…", shortened: true });
+    expect(
+      readCappedCitationExcerpt(store, seeded.capsuleId, citation({ characterStart: 6 }), 4),
+    ).toEqual({ text: "ghij", shortened: false });
   });
 
   it("returns an empty fallback excerpt when the document text row is missing", () => {
@@ -232,5 +248,17 @@ describe("readRedactedCitationExcerpt", () => {
     const excerpt = redacted(0, cut);
     expect(excerpt).toContain("The service key is");
     expect(excerpt).not.toContain("sk-pr");
+  });
+});
+
+describe("capExcerpt", () => {
+  it("keeps Unicode characters whole within the stated bound", () => {
+    expect(capExcerpt("a😀z", 3)).toEqual({ text: "a…", shortened: true });
+  });
+
+  it("distinguishes a document's ellipsis from a cut at the default ceiling", () => {
+    expect(capExcerpt("see more…", 12_288)).toEqual({ text: "see more…", shortened: false });
+    const result = capExcerpt("x".repeat(12_289), 12_288);
+    expect(result).toEqual({ text: `${"x".repeat(12_287)}…`, shortened: true });
   });
 });

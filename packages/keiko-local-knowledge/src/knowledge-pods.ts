@@ -201,6 +201,9 @@ const CONNECTOR_FAILURE_GUIDANCE: Readonly<Partial<Record<AtlassianSyncFailureRe
 };
 
 function connectorDegradationReasons(metadata: ConnectorSourceMetadata): readonly string[] {
+  if (metadata.lastFailureReason === "search-model-change-open") {
+    return ["The last sync stopped while the search model change was open."];
+  }
   const reasons: string[] = [];
   if (metadata.lastSyncStatus === "partial") {
     reasons.push("The last connector sync completed partially; re-sync to retry skipped items.");

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
@@ -17,14 +18,26 @@ export interface UnreadyTaskPlace {
   readonly keepPrevious: () => void;
 }
 
+/** An automatic activation awaiting the slot's pointer read. */
+export interface AutomaticBindingCandidate {
+  readonly workspaceId?: string;
+  readonly matches: (instance: WorkspaceInstance) => boolean;
+}
+
+export type AutomaticWorkspaceBinding = RefObject<AutomaticBindingCandidate | undefined>;
+
 export interface NewTaskPlaceInput {
   readonly workspace: ActiveWorkspaceApi | null;
   readonly root: string | undefined;
+  /** The registered spelling of this repository, even if its catalog read is unavailable. */
+  readonly registeredRepository?: string | undefined;
   readonly location?: "local" | "worktree";
   readonly placeOpen?: boolean;
   /** The held place as the window saved it, so that a reload holds it too. */
   readonly savedNewPlace?: string | undefined;
   readonly onSaveNewPlace?: ((saved: string | undefined) => void) | undefined;
+  readonly onKeepPreviousPlace?: ((instance: WorkspaceInstance) => void) | undefined;
+  readonly automaticBinding?: AutomaticWorkspaceBinding | undefined;
 }
 
 export interface NewTaskPlace {
@@ -32,6 +45,8 @@ export interface NewTaskPlace {
   readonly open: (current: NewTaskPlaceInput) => Promise<boolean | undefined>;
   /** Present while nothing may start: the window still works where the previous task did. */
   readonly unready: UnreadyTaskPlace | undefined;
+  /** The current bind for the visible hold, if the person has asked for one. */
+  readonly pendingCorrelationId: string | undefined;
 }
 
 type Retryable = PendingTaskPlace & Required<Pick<PendingTaskPlace, "request">>;
@@ -60,17 +75,35 @@ interface HeldPlace {
   readonly bind: Bind;
 }
 
+/** Retain the proven physical scope of a request saved under its registration. */
+function canonicalPlace(
+  held: PendingTaskPlace | undefined,
+  { registeredRepository, root }: NewTaskPlaceInput,
+): PendingTaskPlace | undefined {
+  const request = held?.request;
+  if (held === undefined || request === undefined || root === undefined) return held;
+  return request.root === registeredRepository && request.root !== root
+    ? { ...held, request: { ...request, root } }
+    : held;
+}
+
 /** The one record of the held place; only the answer to its latest request changes it. */
 function useHeldPlace(input: NewTaskPlaceInput): HeldPlace {
-  const [held, setHeld] = useState(() => pendingTaskPlaceOf(input.savedNewPlace));
+  const [record, setRecord] = useState(() => pendingTaskPlaceOf(input.savedNewPlace));
+  const held = canonicalPlace(record, input);
   const [busy, setBusy] = useState<Busy | undefined>(undefined);
   const latest = useRef(0);
   const save = useRef(input.onSaveNewPlace);
   save.current = input.onSaveNewPlace;
+  useLayoutEffect(() => {
+    if (held === undefined || held === record) return;
+    setRecord(held);
+    save.current?.(JSON.stringify(held));
+  }, [held, record]);
 
   const keep = useCallback((next: PendingTaskPlace | undefined, awaited?: Busy): number => {
     latest.current += 1;
-    setHeld(next);
+    setRecord(next);
     setBusy(awaited);
     save.current?.(next === undefined ? undefined : JSON.stringify(next));
     return latest.current;
@@ -104,11 +137,12 @@ function useHeldPlace(input: NewTaskPlaceInput): HeldPlace {
 }
 
 function answers(
-  workspace: ActiveWorkspaceApi | null,
+  input: NewTaskPlaceInput,
   held: PendingTaskPlace,
   { busy, bind, forget }: HeldPlace,
 ): UnreadyTaskPlace {
   const { request } = held;
+  const { workspace, onKeepPreviousPlace } = input;
   return {
     busy,
     // The same request again: it completes the worktree that may already be there.
@@ -119,6 +153,12 @@ function answers(
             if (workspace !== null) void bind(workspace, { ...held, request }, "retry");
           },
     keepPrevious: (): void => {
+      const active = workspace?.activeInstance;
+      const previous =
+        active?.workspaceId === held.previous
+          ? active
+          : workspace?.instances.find((instance) => instance.workspaceId === held.previous);
+      if (previous !== undefined) onKeepPreviousPlace?.(previous);
       reportClientDiagnostic("[keiko] coding task previous workspace kept", {
         correlationId: held.correlationId,
       });
@@ -131,7 +171,58 @@ function answers(
 // without its request names none, so it holds in every repository until the hold ends.
 function concerns(input: NewTaskPlaceInput, held: PendingTaskPlace): boolean {
   if (input.location === "local") return false;
-  return input.root === undefined || (held.request?.root ?? input.root) === input.root;
+  const root = held.request?.root;
+  return (
+    root === undefined ||
+    input.root === undefined ||
+    root === input.root ||
+    root === input.registeredRepository
+  );
+}
+
+function readWorkspace(workspace: ActiveWorkspaceApi | null): WorkspaceInstance | null | undefined {
+  if (workspace === null || workspace.loading || workspace.readFailed) return undefined;
+  return workspace.activeInstance;
+}
+
+function isChosenPlace(
+  active: WorkspaceInstance | null | undefined,
+  observed: string | null | undefined,
+  previous: string | undefined,
+  automatic: boolean,
+): boolean {
+  return (
+    active !== null &&
+    active !== undefined &&
+    observed !== undefined &&
+    previous !== undefined &&
+    active.workspaceId !== previous &&
+    active.workspaceId !== observed &&
+    !automatic
+  );
+}
+
+function usePlaceChangedByChoice(
+  { workspace, automaticBinding }: NewTaskPlaceInput,
+  previous: string | undefined,
+): boolean {
+  const active = readWorkspace(workspace);
+  const observed = useRef<string | null | undefined>(undefined);
+  const workspaceId = active === null ? null : active?.workspaceId;
+  const candidate = automaticBinding?.current;
+  const automatic = active !== null && active !== undefined && candidate?.matches(active) === true;
+  // The first pointer read restores a binding or confirms none. Only a later change can answer.
+  useEffect(() => {
+    if (workspaceId === undefined) return;
+    if (
+      automatic &&
+      automaticBinding?.current !== undefined &&
+      automaticBinding.current === candidate
+    )
+      automaticBinding.current = undefined;
+    observed.current = workspaceId;
+  }, [automatic, automaticBinding, candidate, workspaceId]);
+  return isChosenPlace(active, observed.current, previous, automatic);
 }
 
 /**
@@ -142,9 +233,7 @@ function concerns(input: NewTaskPlaceInput, held: PendingTaskPlace): boolean {
 export function useNewTaskPlace(input: NewTaskPlaceInput): NewTaskPlace {
   const place = useHeldPlace(input);
   const { held, bind, forget } = place;
-  const active = input.workspace?.activeInstance?.workspaceId;
-  // A task on screen does not end it: a reload may show the previous task again by itself.
-  const settled = held !== undefined && active !== undefined && active !== held.previous;
+  const settled = usePlaceChangedByChoice(input, held?.previous);
   const ended = useRef(held);
   ended.current = held;
   // The hold ends without the person answering it: the log says so, under the refusal's id.
@@ -170,6 +259,7 @@ export function useNewTaskPlace(input: NewTaskPlaceInput): NewTaskPlace {
   const shown = held !== undefined && !settled && concerns(input, held) ? held : undefined;
   return {
     open,
-    unready: shown === undefined ? undefined : answers(input.workspace, shown, place),
+    unready: shown === undefined ? undefined : answers(input, shown, place),
+    pendingCorrelationId: place.busy === undefined ? undefined : shown?.correlationId,
   };
 }

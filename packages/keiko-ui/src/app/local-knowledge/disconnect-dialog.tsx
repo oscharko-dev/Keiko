@@ -28,10 +28,13 @@ export function useConfirmDialogEscape(
 
 export function DisconnectConfirmDialog({
   capsuleName,
+  confirmedFocusRef,
   onCancel,
   onConfirm,
 }: {
   readonly capsuleName: string;
+  /** Takes the focus once a confirmed dialog has closed, where the trigger cannot. */
+  readonly confirmedFocusRef?: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }): ReactNode {
@@ -40,7 +43,13 @@ export function DisconnectConfirmDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: cancelRef });
+  // With the dialog as the scope, a focus the confirmed step put on the page stays there.
+  const confirmed = useRef(false);
+  useModalInteractionLock({
+    initialFocusRef: cancelRef,
+    modalFocusScopeRef: dialogRef,
+    returnFocusOverride: () => (confirmed.current ? (confirmedFocusRef?.current ?? null) : null),
+  });
   useConfirmDialogEscape(dialogRef, onCancel);
 
   return (
@@ -56,7 +65,14 @@ export function DisconnectConfirmDialog({
         <Button ref={cancelRef} type="button" variant="ghost" onClick={onCancel}>
           {t("common.cancel")}
         </Button>
-        <Button type="button" variant="danger" onClick={onConfirm}>
+        <Button
+          type="button"
+          variant="danger"
+          onClick={() => {
+            confirmed.current = true;
+            onConfirm();
+          }}
+        >
           {t("localKnowledge.disconnect.confirm")}
         </Button>
       </div>

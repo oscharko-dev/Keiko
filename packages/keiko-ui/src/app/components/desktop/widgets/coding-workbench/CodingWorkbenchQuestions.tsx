@@ -8,6 +8,7 @@ import {
   useState,
   type ChangeEvent,
   type Dispatch,
+  type FocusEvent,
   type SubmitEvent,
   type ReactNode,
   type RefObject,
@@ -29,11 +30,14 @@ import {
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { Icons } from "../../Icons";
 import { isTextInputTarget } from "../../interactionGuards";
+import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import type { ComposerHandle } from "./CodingWorkbenchSections";
+import { holdEnter } from "./codingWorkbenchEnterHold";
 import { actionFailureAlert, cx } from "./codingWorkbenchLabels";
 import { activateDecisionKey } from "./CodingWorkbenchFrameActions";
 import styles from "./CodingWorkbenchWindow.module.css";
@@ -70,17 +74,24 @@ export function CodingWorkbenchQuestions({
   return <CodingWorkbenchQuestionsSurface result={result} variant="standalone" />;
 }
 
+interface QuestionDraftTarget {
+  readonly runId: string | undefined;
+  readonly composer: RefObject<ComposerHandle | null>;
+}
+
 export interface CodingWorkbenchQuestionsSurfaceProps {
   readonly result: UseCodingWorkbenchQuestionsResult;
   readonly variant: "standalone" | "inline";
   readonly restoreFocusRef?: RefObject<HTMLElement | null>;
+  readonly draftTarget?: QuestionDraftTarget | undefined;
 }
 
 /**
  * Whether a question, or the frame once it is answered, may take focus. The number keys answer at
  * once, so focus never moves out of a field the person is writing in, nor out of another window: an
  * editor or terminal there does not always look like a text field. Only the composer gives it up
- * while it is empty: an empty search or name field is one the person just went to.
+ * while it is empty: an empty search or name field is one the person just went to. A composer that
+ * just took over a half-typed answer keeps it, because the next key still belongs to that answer.
  */
 function mayTakeFocus(target: HTMLElement, composerId: string): boolean {
   const focused = document.activeElement;
@@ -88,14 +99,95 @@ function mayTakeFocus(target: HTMLElement, composerId: string): boolean {
   if (target.closest("section[data-state]")?.contains(focused) !== true) return false;
   if (!isTextInputTarget(focused)) return true;
   return (
-    focused.id === composerId && focused instanceof HTMLTextAreaElement && focused.value === ""
+    focused.id === composerId &&
+    focused instanceof HTMLTextAreaElement &&
+    focused.value === "" &&
+    !takenOverComposers.has(focused)
   );
+}
+
+/**
+ * Composers that took over typing from a question that left, until the first input or until the
+ * person leaves. Another program in front blurs a field too, but it stays the active element.
+ */
+const takenOverComposers = new WeakSet<EventTarget>();
+
+function releaseComposer({ currentTarget, type }: Event): void {
+  if (currentTarget === null || (type === "blur" && document.activeElement === currentTarget))
+    return;
+  takenOverComposers.delete(currentTarget);
+  currentTarget.removeEventListener("input", releaseComposer);
+  currentTarget.removeEventListener("blur", releaseComposer);
+}
+
+interface AnswerTyping {
+  readonly onFocus: () => void;
+  readonly onBlur: (event: FocusEvent<HTMLInputElement>) => void;
+  readonly onTyped: () => void;
+  readonly onSent: () => void;
+}
+
+/**
+ * A question can leave while the person types its answer: another view answered it, or the run
+ * ended. The focus then falls to the page, where the next question may take it. This hands it to
+ * this Workbench's composer, so the rest of the answer stays text and never decides anything. The
+ * composer holds Enter meanwhile, and the text goes after a saved draft, never into or over it.
+ */
+function useTypingOutlivesQuestion(
+  target: QuestionDraftTarget | undefined,
+  drafts: RefObject<readonly string[]>,
+): AnswerTyping {
+  const typing = useRef(false);
+  const draftComposer = target?.composer;
+  const runId = target?.runId;
+  const composerId = useWorkbenchDomId()("coding-workbench-task-intent");
+  // This cleanup runs once the form is gone and before the next question looks for the focus.
+  useEffect(
+    () => (): void => {
+      if (!typing.current || document.activeElement !== document.body) return;
+      const composer = document.getElementById(composerId);
+      if (!(composer instanceof HTMLTextAreaElement)) return;
+      if (
+        draftComposer !== undefined &&
+        draftComposer.current?.keepAnswer(runId, drafts.current.filter(Boolean).join("\n\n")) !==
+          true
+      )
+        return;
+      composer.focus({ preventScroll: true });
+      composer.setSelectionRange(composer.value.length, composer.value.length);
+      holdEnter(composer);
+      takenOverComposers.add(composer);
+      composer.addEventListener("input", releaseComposer);
+      composer.addEventListener("blur", releaseComposer);
+      reportCodingWorkbenchInteraction({ interaction: "question-focus-kept" });
+    },
+    [composerId, draftComposer, drafts, runId],
+  );
+  return useMemo(() => {
+    const type = (): void => {
+      typing.current = true;
+    };
+    const stop = (): void => {
+      typing.current = false;
+    };
+    return {
+      onFocus: type,
+      onTyped: type,
+      onSent: stop,
+      // The person did not leave a field that is disabled while questions are read again, nor one
+      // that another program in front of the browser blurs.
+      onBlur: ({ currentTarget }): void => {
+        if (!currentTarget.disabled && document.activeElement !== currentTarget) stop();
+      },
+    };
+  }, []);
 }
 
 export function CodingWorkbenchQuestionsSurface({
   result,
   variant,
   restoreFocusRef,
+  draftTarget,
 }: CodingWorkbenchQuestionsSurfaceProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -163,6 +255,7 @@ export function CodingWorkbenchQuestionsSurface({
               headingId={promptId}
               onAnswer={answer}
               onReject={reject}
+              draftTarget={draftTarget}
               t={t}
             />
           ))}
@@ -242,6 +335,7 @@ function questionStatusMessage(
       t,
     );
   }
+  if (questionsUnchecked(status, count)) return t("codingWorkbench.questions.unchecked");
   return status === "ready"
     ? t("codingWorkbench.questions.ready", { count })
     : t(`codingWorkbench.questions.${status}`);
@@ -254,6 +348,7 @@ interface QuestionRequestFormProps {
   readonly headingId: string;
   readonly onAnswer: (id: string, answers: readonly (readonly string[])[]) => Promise<boolean>;
   readonly onReject: (id: string) => Promise<boolean>;
+  readonly draftTarget: QuestionDraftTarget | undefined;
   readonly t: CodingWorkbenchTranslate;
 }
 
@@ -272,10 +367,12 @@ function QuestionRequestForm({
   headingId,
   onAnswer,
   onReject,
+  draftTarget,
   t,
 }: QuestionRequestFormProps): ReactNode {
   const [selections, setSelections] = useState<string[][]>(() => request.questions.map(() => []));
   const [customValues, setCustomValues] = useState<string[]>(() => request.questions.map(() => ""));
+  const latestCustomValues = useRef(customValues);
   const [validationVisible, setValidationVisible] = useState(false);
   const answers = useMemo(
     () => questionAnswers(request.questions, selections, customValues),
@@ -284,13 +381,16 @@ function QuestionRequestForm({
   const valid = answers.every((answer) => answer.length > 0);
   const singleQuestion = request.questions.length === 1;
   const direct = directQuestion(request);
+  const typing = useTypingOutlivesQuestion(draftTarget, latestCustomValues);
   const choose = (option: string): void => {
     if (!busy) void onAnswer(request.id, [[option]]);
   };
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault();
     setValidationVisible(!valid);
-    if (valid && !busy) void onAnswer(request.id, answers);
+    if (!valid || busy) return;
+    typing.onSent();
+    void onAnswer(request.id, answers);
   };
   return (
     // The form scopes shortcuts to its native fields and buttons.
@@ -319,8 +419,13 @@ function QuestionRequestForm({
             customValue={customValues[index] ?? ""}
             disabled={busy}
             setSelections={setSelections}
-            setCustomValues={setCustomValues}
+            setCustomValue={(value): void => {
+              const next = replaceAt(latestCustomValues.current, index, value);
+              latestCustomValues.current = next;
+              setCustomValues(next);
+            }}
             choose={direct === undefined ? undefined : choose}
+            typing={typing}
             t={t}
           />
         ))}
@@ -355,8 +460,9 @@ interface QuestionFieldProps {
   readonly customValue: string;
   readonly disabled: boolean;
   readonly setSelections: Dispatch<SetStateAction<string[][]>>;
-  readonly setCustomValues: Dispatch<SetStateAction<string[]>>;
+  readonly setCustomValue: (value: string) => void;
   readonly choose: ((label: string) => void) | undefined;
+  readonly typing: AnswerTyping;
   readonly t: CodingWorkbenchTranslate;
 }
 
@@ -411,12 +517,12 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
     props.setSelections((current) =>
       updateSelections(current, props.index, label, checked, inputType),
     );
-    if (inputType === "radio")
-      props.setCustomValues((current) => replaceAt(current, props.index, ""));
+    if (inputType === "radio") props.setCustomValue("");
   };
   const custom = (event: ChangeEvent<HTMLInputElement>): void => {
     const value = event.currentTarget.value;
-    props.setCustomValues((current) => replaceAt(current, props.index, value));
+    props.typing.onTyped();
+    props.setCustomValue(value);
     if (inputType === "radio" && value.length > 0) {
       props.setSelections((current) => replaceAt(current, props.index, []));
     }
@@ -462,6 +568,8 @@ function QuestionField(props: QuestionFieldProps): ReactNode {
             disabled={props.disabled}
             maxLength={CODING_WORKBENCH_RUNTIME_QUESTION_TEXT_MAX_CHARS}
             onChange={custom}
+            onFocus={props.typing.onFocus}
+            onBlur={props.typing.onBlur}
           />
         </label>
       ) : null}
@@ -482,14 +590,29 @@ function updateSelections(
   return replaceAt(current, index, next);
 }
 
+/**
+ * The last read failed and no question is known: Keiko cannot tell whether the run has one. That is
+ * said calmly with a way to read again, never as an alert.
+ */
+function questionsUnchecked(status: CodingWorkbenchQuestionsStatus, count: number): boolean {
+  return count === 0 && (status === "offline" || status === "error");
+}
+
+type StatusTone = "warning" | "danger" | "neutral";
+
 function statusTone(
   status: CodingWorkbenchQuestionsStatus,
   count: number,
   failure: CodingWorkbenchQuestionMutationFailure | null,
-): "warning" | "danger" | "neutral" {
+): StatusTone {
   if (status === "stale" || failure?.code === "CODING_RUNTIME_QUESTION_ANSWER_REJECTED")
     return "warning";
-  if (failure !== null || status === "offline" || status === "error") return "danger";
+  return failure === null ? readTone(status, count) : "danger";
+}
+
+function readTone(status: CodingWorkbenchQuestionsStatus, count: number): StatusTone {
+  if (questionsUnchecked(status, count)) return "neutral";
+  if (status === "offline" || status === "error") return "danger";
   // "unpaired" is the honest re-pair state (#2478): visible as a warning, but not an alert — the
   // run keeps working and only question content is withheld until a new session is paired.
   if (status === "unpaired") return "warning";

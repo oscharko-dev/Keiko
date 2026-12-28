@@ -252,6 +252,7 @@ import {
   createOpenCodeRevertRunPort,
   dropOpenCodeTurn,
   endOpenCodeTurn,
+  forgetOpenCodeEdit,
   noteOpenCodeEditTargets,
   noteOpenCodeUnnamedWrite,
   openCodeNativeCallKey,
@@ -3833,6 +3834,7 @@ function displayActivitySignal(
   delete display.exitCode;
   delete display.exitStatusCheck;
   delete display.ownWorkdir;
+  delete display.workdir;
   delete display.checkScopeDigest;
   if (signal.exitCode === undefined) return display;
   return { ...display, presentation: { ...display.presentation, exitCode: signal.exitCode } };
@@ -3901,10 +3903,10 @@ function observeNativeFileWrite(
   run: PreparedRun,
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
 ): void {
-  if (signal.state !== "succeeded" || signal.messageId === undefined) return;
-  if (!NATIVE_FILE_WRITE_TOOLS.has(signal.tool ?? "")) return;
+  if (signal.messageId === undefined || !NATIVE_FILE_WRITE_TOOLS.has(signal.tool ?? "")) return;
   const key = openCodeNativeCallKey(signal.messageId, signal.callId);
-  recordOpenCodeEditSettled(run, key, input.activityLog);
+  if (signal.state === "succeeded") recordOpenCodeEditSettled(run, key, input.activityLog);
+  else forgetOpenCodeEdit(run, key);
 }
 
 /** Only the existing committed producer-history signal can confirm a consumed mutation. */
@@ -3938,13 +3940,14 @@ function nativeExitEvidence(
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
 ): Pick<
   CodingToolNativeSettlementInput,
-  "exitCode" | "exitStatusCheck" | "ownWorkdir" | "checkScopeDigest"
+  "exitCode" | "exitStatusCheck" | "ownWorkdir" | "workdir" | "checkScopeDigest"
 > {
   return {
     ...(signal.exitCode === undefined ? {} : { exitCode: signal.exitCode }),
     ...(signal.exitStatusCheck === undefined ? {} : { exitStatusCheck: signal.exitStatusCheck }),
     ...(signal.checkScopeDigest === undefined ? {} : { checkScopeDigest: signal.checkScopeDigest }),
     ...(signal.ownWorkdir === undefined ? {} : { ownWorkdir: signal.ownWorkdir }),
+    ...(signal.workdir === undefined ? {} : { workdir: signal.workdir }),
   };
 }
 
@@ -4244,6 +4247,7 @@ function readinessV2Ports(
   const history = createOpenCodeV2HistoryProjection({
     toolProfile: input.toolProfile,
     mappedMcpToolNames: run.mappedMcp === true ? run.mcp?.actions.keys() : undefined,
+    mcpToolNames: run.mcp?.actions.keys(),
     windowsShell: run.windowsShell,
     memoryRecallRows: input.memoryRecallRows,
     runId: run.runId,
@@ -6651,6 +6655,7 @@ function noteAdmittedEditEvidence(
   }
   if (context.sessionRelation !== "child") return;
   noteOpenCodeUnnamedWrite(run);
+  forgetOpenCodeEdit(run, openCodeNativeCallKey(request.source.messageID, request.source.id));
   context.deps.facade.nativeSettlement?.unsettledEdit?.(
     openCodeNativeEditFiles(request, run.workspaceRoot),
   );

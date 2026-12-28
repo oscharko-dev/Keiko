@@ -51,7 +51,7 @@ export function holdPodForIndexing(
 
 /**
  * Whether a run is writing the pod in this process and every one says that the index in place is
- * complete. False without a run here: nothing can vouch for the rows an interrupted run left.
+ * complete. False without a run here: what an interrupted run left is on record in the store.
  */
 export function runningIndexIsComplete(capsuleId: KnowledgeCapsuleId): boolean {
   const holds = HOLDS.get(String(capsuleId));

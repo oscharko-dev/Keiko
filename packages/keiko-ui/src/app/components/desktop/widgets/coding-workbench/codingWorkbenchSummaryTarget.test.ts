@@ -1,3 +1,4 @@
+import { codingWorkbenchRequestDraftTask } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { describe, expect, it } from "vitest";
 
 import { summaryWorkspaceKey } from "./CodingWorkbenchWindow";
@@ -69,7 +70,27 @@ const task = (change: Readonly<Record<string, unknown>>): Partial<Facts> => ({
 // offered only while run, saved task, live checkout and the selection name the same one.
 describe("the checkout a turn summary's requests belong to", () => {
   it("is named by task, workspace and branch when everything matches", () => {
-    expect(key(MATCHING)).toBe(JSON.stringify(["task-1", "ws-1", "keiko/task/1"]));
+    const named = key(MATCHING) ?? "";
+    // The key is also the request's private draft on the server, which finds the owning task in it.
+    expect(codingWorkbenchRequestDraftTask(named)).toBe("task-1");
+    const moved = (change: Partial<Facts>): string | undefined => key({ ...MATCHING, ...change });
+    expect(
+      new Set([
+        named,
+        moved({
+          ...instance({ workspaceId: "ws-2" }),
+          ...task({ workspaceId: "ws-2" }),
+          bound: { workspaceId: "ws-2", root: "/worktrees/1" },
+          snapshot: { ...MATCHING.snapshot, workspaceId: "ws-2" },
+        }),
+        moved({ ...instance({ taskBranch: "keiko/task/2" }), ...task({ branch: "keiko/task/2" }) }),
+        moved({
+          ...task({ id: "task-2" }),
+          snapshot: { ...MATCHING.snapshot, conversationId: "task-2" },
+        }),
+        undefined,
+      ]).size,
+    ).toBe(5);
     expect(key({ ...MATCHING, selectedBranch: undefined })).toBe(key(MATCHING));
   });
 

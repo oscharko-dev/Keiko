@@ -164,7 +164,8 @@ export function verificationResultLabel(
   summary: VerificationSummary,
   t: CodingWorkbenchTranslate,
 ): string {
-  return t("codingWorkbench.verification.result", {
+  const changed = summary.scriptChanged === true;
+  return t(`codingWorkbench.verification.${changed ? "resultScriptChanged" : "result"}`, {
     verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
     status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
   });

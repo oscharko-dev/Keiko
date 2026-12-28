@@ -24,6 +24,7 @@ import { createHtmlManualPod, type CreateHtmlManualPodDeps } from "./manual-pod.
 import { refreshHtmlManualPod, type RefreshHtmlManualPodDeps } from "./manual-pod-refresh.js";
 import { readManualPageFingerprints } from "./manual-page-fingerprints.js";
 import { readHtmlManualSourceMetadata } from "./manual-source-metadata.js";
+import { waitUntilPodIsIdle } from "./indexing/active-runs.js";
 import { countVectorsForDocument } from "./indexing/vector-persist.js";
 import { createDefaultParserRegistry } from "./parsers/index.js";
 import { addSourceToCapsule, updateSourceScopeInCapsule } from "./source-lifecycle.js";
@@ -67,6 +68,18 @@ function baseManual(): Map<string, InMemoryManualPage> {
     [GUIDE, manualPage("Guide", ["/"])],
     [REFERENCE, manualPage("Reference")],
   ]);
+}
+
+function confirmedMissingReference(): Partial<RefreshHtmlManualPodDeps> {
+  const normal = createInMemoryManualFetcher(baseManual());
+  return {
+    fetcher: {
+      fetchManualPage: (target, options) =>
+        target.kind === "http" && target.url === REFERENCE
+          ? Promise.resolve({ ok: false, reason: "fetch-failed", sourceRefusal: "not-found" })
+          : normal.fetchManualPage(target, options),
+    },
+  };
 }
 
 function source(overrides: Partial<HtmlManualSource> = {}): HtmlManualSource {
@@ -293,14 +306,82 @@ describe("refreshHtmlManualPod", () => {
     expect(result.summary.counts.documentCount).toBe(4);
   });
 
+  it.each(["transport", "limit"] as const)(
+    "retains an unavailable page and pages only reachable through it after a %s interruption",
+    async (interruption) => {
+      const pages = baseManual();
+      pages.set(GUIDE, manualPage("Guide", ["extra.html"]));
+      pages.set(EXTRA, manualPage("Extra"));
+      await createBasePod(pages);
+      const original = readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID);
+      const healthy = createInMemoryManualFetcher(pages);
+      const failed = await refreshHtmlManualPod(
+        refreshDeps(pages, {
+          fetcher: {
+            fetchManualPage: (target, options) => {
+              if (target.kind !== "http" || target.url !== GUIDE)
+                return healthy.fetchManualPage(target, options);
+              return interruption === "transport"
+                ? Promise.resolve({ ok: false, reason: "fetch-failed" })
+                : Promise.resolve({
+                    ok: true,
+                    bytes: new Uint8Array(1),
+                    contentType: "text/html",
+                    truncated: true,
+                  });
+            },
+          },
+        }),
+      );
+      expect(failed.changeSummary.counts.removedPages).toBe(0);
+      expect(failed.changeSummary).toMatchObject({
+        outcome: "partial",
+        removalDetection: "partial",
+      });
+      expect(failed.summary.counts.documentCount).toBe(4);
+      expect(readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID)).toEqual(original);
+
+      pages.set(GUIDE, manualPage("Revised guide", ["extra.html"]));
+      const restored = await refreshHtmlManualPod(refreshDeps(pages));
+      expect(restored.changeSummary.counts).toMatchObject({ addedPages: 0, changedPages: 1 });
+    },
+  );
+
+  it.each(["access-denied", "not-found"] as const)(
+    "withdraws the only reachable page when the source reports %s",
+    async (sourceRefusal) => {
+      await createBasePod();
+      const pages = baseManual();
+      const denied = await refreshHtmlManualPod(
+        refreshDeps(pages, {
+          fetcher: {
+            fetchManualPage: () =>
+              Promise.resolve({ ok: false, reason: "fetch-failed", sourceRefusal }),
+          },
+        }),
+      );
+      expect(denied.applied).toBe(false);
+      expect(denied.changeSummary).toMatchObject({
+        counts: { removedPages: 1 },
+        removalDetection: "partial",
+      });
+      expect(
+        listPersistedDocumentsForSource(store._internal.db, CAPSULE_ID, SOURCE_ID).map(
+          (document) => document.document_path,
+        ),
+      ).not.toContain("index.html");
+      expect(readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID).has("index.html")).toBe(
+        false,
+      );
+    },
+  );
+
   it("classifies and prunes a page that is no longer reachable", async () => {
     await createBasePod();
-    // reference.html disappears from the origin; home still links it, so it becomes fetch-failed and
-    // drops out of the crawl. Removal detection is valid because the crawl still completed.
-    const withoutReference = baseManual();
-    withoutReference.delete(REFERENCE);
-
-    const result = await refreshHtmlManualPod(refreshDeps(withoutReference));
+    // Home still links reference.html; the fetcher confirms that the page is gone.
+    const result = await refreshHtmlManualPod(
+      refreshDeps(baseManual(), confirmedMissingReference()),
+    );
 
     expect(result.changeSummary.counts.removedPages).toBe(1);
     expect(result.changeSummary.removalDetection).toBe("evaluated");
@@ -310,6 +391,67 @@ describe("refreshHtmlManualPod", () => {
     expect(result.summary.counts.documentCount).toBe(2);
     const fingerprints = readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID);
     expect(fingerprints.has("reference.html")).toBe(false);
+  });
+
+  it("counts a confirmed removal without a fingerprint when the other pages apply", async () => {
+    await createBasePod();
+    store._internal.db
+      .prepare(
+        "DELETE FROM html_manual_page_fingerprints WHERE capsule_id = ? AND relative_path = ?",
+      )
+      .run(CAPSULE_ID, "reference.html");
+    const result = await refreshHtmlManualPod(
+      refreshDeps(baseManual(), confirmedMissingReference()),
+    );
+
+    expect(result.applied).toBe(true);
+    expect(result.changeSummary.counts.removedPages).toBe(1);
+    expect(result.summary.counts.documentCount).toBe(2);
+  });
+
+  it("has recorded its pages before the next writer gets the pod", async () => {
+    await createBasePod();
+    const pages = baseManual();
+    pages.set(HOME, manualPage("Home", ["guide.html"]));
+    const hasReference = (): boolean =>
+      readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID).has("reference.html");
+    let beforeRelease: boolean | undefined;
+    let seen: Promise<boolean> | undefined;
+
+    await refreshHtmlManualPod(
+      refreshDeps(pages, {
+        onIndexEvent: (event): void => {
+          if (event.kind !== "job-started") return;
+          beforeRelease = hasReference();
+          seen ??= waitUntilPodIsIdle(CAPSULE_ID, undefined).then(hasReference);
+        },
+      }),
+    );
+
+    expect(beforeRelease).toBe(true);
+    expect(await seen).toBe(false);
+  });
+
+  it("counts a confirmed removal even when a previous run discarded the fingerprint", async () => {
+    const pages = new Map([[HOME, manualPage("Home")]]);
+    await createBasePod(pages);
+    store._internal.db
+      .prepare("DELETE FROM html_manual_page_fingerprints WHERE capsule_id = ? AND source_id = ?")
+      .run(CAPSULE_ID, SOURCE_ID);
+    const result = await refreshHtmlManualPod(
+      refreshDeps(pages, {
+        fetcher: {
+          fetchManualPage: () =>
+            Promise.resolve({ ok: false, reason: "fetch-failed", sourceRefusal: "not-found" }),
+        },
+      }),
+    );
+    expect(result.changeSummary).toMatchObject({
+      counts: { removedPages: 1 },
+      removalDetection: "partial",
+    });
+    expect(getCapsule(store, CAPSULE_ID)?.lifecycleState).toBe("stale");
+    expect(result.summary.counts.documentCount).toBe(0);
   });
 
   it("fails closed on a limit-reached crawl, leaving the previous pod untouched", async () => {

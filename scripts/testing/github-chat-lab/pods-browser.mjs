@@ -160,7 +160,7 @@ async function verifyContextAfterReload(page, context, chat, podId) {
   await closeConnectors(region);
   await region
     .getByText(
-      "GitHub tools are unavailable until this model passes the tool-calling check in Settings.",
+      "With a GitHub Pod selected, questions are not answered until this model passes the tool-calling check in Settings > Models, you choose a model that has passed it, or you switch the GitHub Pod off.",
       {
         exact: true,
       },

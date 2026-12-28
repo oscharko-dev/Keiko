@@ -48,7 +48,7 @@ export type BoundedDocumentFormat = "docx" | "xlsx" | "pptx" | "pdf" | "html" | 
 export type BoundedDocumentExtractionOutcome =
   // Text was extracted (possibly truncated to the output cap).
   | "extracted"
-  // Input exceeded the pre-parser byte ceiling.
+  // Input exceeded the pre-parser byte ceiling, or its content the parser's inflated size ceiling.
   | "oversized"
   // Not a supported small-document container (e.g. legacy .doc, .ppt, image, archive).
   | "unsupported-format"
@@ -232,11 +232,17 @@ function hasNoTextLayerUnit(result: InternalParserResult): boolean {
   );
 }
 
+function isPdfWithoutText(result: InternalParserResult): boolean {
+  return (
+    result.parser.parserId === "pdf" &&
+    result.pages.length > 0 &&
+    (result.normalizedText === undefined || result.normalizedText.length === 0)
+  );
+}
+
 function classifyParsedOutcome(
   result: InternalParserResult,
-):
-  | Exclude<BoundedDocumentExtractionOutcome, "extracted" | "oversized" | "unsupported-format">
-  | "ok" {
+): Exclude<BoundedDocumentExtractionOutcome, "extracted" | "unsupported-format"> | "ok" {
   if (hasDiagnostic(result, "PARSER_TIMEOUT") || hasDiagnostic(result, "PARSER_CANCELLED")) {
     return "timed-out";
   }
@@ -246,12 +252,10 @@ function classifyParsedOutcome(
   if (hasDiagnostic(result, "MALFORMED_INPUT")) {
     return "malformed";
   }
-  if (
-    hasNoTextLayerUnit(result) ||
-    (result.parser.parserId === "pdf" &&
-      result.pages.length > 0 &&
-      (result.normalizedText === undefined || result.normalizedText.length === 0))
-  ) {
+  if (hasDiagnostic(result, "OVERSIZED_FILE")) {
+    return "oversized";
+  }
+  if (hasNoTextLayerUnit(result) || isPdfWithoutText(result)) {
     return "no-text-layer";
   }
   // An empty-but-valid container (e.g. a workbook with no rows) produces no normalized text; it is

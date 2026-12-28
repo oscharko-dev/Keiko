@@ -45,6 +45,17 @@ describe("computeFileContent — modify", () => {
     const out = computeFileContent(modify([" b", "-c", "+C"], 2), "a\nb\nc\n");
     expect(out.content).toBe("a\nb\nC\n");
   });
+
+  it("applies a hunk whose lines, and the lines around it, exceed the call argument limit", () => {
+    const many = Array.from({ length: 250_000 }, (_, index) => String(index));
+    const around = `${many.join("\n")}\n`;
+    const out = computeFileContent(
+      modify(["-old", ...many.map((line) => `+${line}`)], many.length + 1),
+      `${around}old\n${around}`,
+    );
+    expect(out.conflicts).toEqual([]);
+    expect(out.content).toBe(around.repeat(3));
+  });
 });
 
 // #4068: Git for Windows checks files out with CRLF (`core.autocrlf=true` by default), while a model

@@ -50,6 +50,10 @@ const QUESTION_KEYS = {
     title: "codingWorkbench.repository.startPlaceTitle",
     body: "codingWorkbench.repository.startPlaceBody",
   },
+  "unknown-worktree-only": {
+    title: "codingWorkbench.repository.startPlaceTitle",
+    body: "codingWorkbench.repository.startPlaceWorktreeOnly",
+  },
   folder: {
     title: "codingWorkbench.repository.startFolderTitle",
     body: "codingWorkbench.repository.startFolderBody",

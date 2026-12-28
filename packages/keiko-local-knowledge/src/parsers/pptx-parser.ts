@@ -4,7 +4,7 @@
 // relationships. One section is emitted per slide that carries text, so a citation can point at
 // "Slide N". Hidden slides stay indexed and are counted. Images and other embedded objects are
 // never read, and no OCR runs. Bounds and fail-closed behaviour follow the docx adapter: the package is inflated
-// in memory under entry-size, ratio and entry-count caps, and malformed markup is rejected.
+// in memory under entry-size, total-size and entry-count caps, and malformed markup is rejected.
 
 import { posix } from "node:path";
 
@@ -16,18 +16,19 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { LOCAL_KNOWLEDGE_PPTX_FILE_EXTENSIONS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 
+import { withFailureCause } from "../failure-cause.js";
 import {
   diagnostic,
   emptyResult,
   encryptedOoxmlRefusal,
   objectLimitDiagnostic,
   oversizeDiagnostic,
+  oversizedOoxmlDiagnostic,
   parserIdentity,
   shouldStop,
 } from "./_internal.js";
 import {
   classifyOoxmlZipError,
-  isOoxmlEntryOversized,
   ooxmlEntryInflatedLimit,
   readOoxmlZipEntries,
   type OoxmlZipReadPlan,
@@ -667,19 +668,6 @@ function failureDiagnostic(
   }
 }
 
-function oversizedPartDiagnostic(
-  error: unknown,
-  input: ParserSelectionInput,
-): ParserDiagnostic | undefined {
-  if (!isOoxmlEntryOversized(error)) return undefined;
-  return diagnostic(
-    "OVERSIZED_FILE",
-    "pptx part exceeds the inflated size limit of the parser",
-    input.documentId,
-    "info",
-  );
-}
-
 function failureResult(
   capability: ParserCapability,
   input: ParserSelectionInput,
@@ -687,8 +675,9 @@ function failureResult(
   error: unknown,
 ): ParserResult {
   const entry =
-    oversizedPartDiagnostic(error, input) ?? failureDiagnostic(classifyOoxmlZipError(error), input);
-  return emptyResult(capability, input.documentId, options, [entry]);
+    oversizedOoxmlDiagnostic(error, input.documentId, "pptx") ??
+    failureDiagnostic(classifyOoxmlZipError(error), input);
+  return emptyResult(capability, input.documentId, options, [withFailureCause(entry, error)]);
 }
 
 async function asyncParse(

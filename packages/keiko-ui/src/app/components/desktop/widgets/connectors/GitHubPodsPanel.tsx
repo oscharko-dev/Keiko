@@ -10,7 +10,13 @@ import { PodGroupHeading } from "@/app/local-knowledge/pod-row";
 import { GitHubPodCard } from "./GitHubPodCard";
 import { GitHubPodEditor } from "./GitHubPodEditor";
 import { ConnectDialog } from "./ConnectDialog";
-import { UnreadList, useUnreadList, type UnreadListState } from "./UnreadList";
+import {
+  UnreadList,
+  useReportedPodCount,
+  useUnreadList,
+  type PodCount,
+  type UnreadListState,
+} from "./UnreadList";
 import { GitHubMark } from "@/app/local-knowledge/pod-icon";
 import styles from "./connectors.module.css";
 
@@ -28,8 +34,8 @@ export function GitHubPodsPanel({
   onPodCount,
 }: {
   readonly createRequest?: number;
-  /** Told how many GitHub pods the overview group shows, so the overview knows it is not empty. */
-  readonly onPodCount?: (count: number) => void;
+  /** Told how many GitHub pods the group shows, or that this is not known yet. */
+  readonly onPodCount?: (count: PodCount) => void;
 } = {}): ReactNode {
   const state = useGitHubPodsPanel(createRequest, onPodCount);
   const { catalog, connections, lists, editing, setEditing } = state;
@@ -130,17 +136,20 @@ interface GitHubPodsPanelState {
 /** The pods, the connections and the open editor; the overview's Create request opens a new one. */
 function useGitHubPodsPanel(
   createRequest: number | undefined,
-  onPodCount: ((count: number) => void) | undefined,
+  onPodCount: ((count: PodCount) => void) | undefined,
 ): GitHubPodsPanelState {
   const catalog = useGitHubPodsCatalog(true);
-  useEffect(() => {
-    onPodCount?.(catalog.pods.length);
-  }, [catalog.pods.length, onPodCount]);
   const connections = useGitHubConnections();
   const [editing, setEditing] = useState<GitHubPodEditing>();
   const lists = useUnreadList({
     loading: catalog.loading || connections.reading,
     failed: catalog.failed || connections.failed,
+  });
+  useReportedPodCount({
+    shown: catalog.pods.length,
+    read: { loading: catalog.reading, failed: catalog.failed },
+    unread: lists,
+    onPodCount,
   });
   useEffect(() => {
     if (createRequest !== undefined && createRequest > 0) setEditing("new");

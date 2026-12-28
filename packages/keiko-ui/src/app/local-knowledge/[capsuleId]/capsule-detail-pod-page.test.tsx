@@ -15,11 +15,16 @@ import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-a
 import { CapsuleDetail, sourceTitle } from "./capsule-detail";
 
 const connectCapsuleSourceMock = vi.fn();
+const removeCapsuleSourceMock = vi.fn();
 
 vi.mock("@/lib/local-knowledge-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/local-knowledge-api")>();
   return {
     ...actual,
+    removeCapsuleSource: (
+      ...args: Parameters<typeof actual.removeCapsuleSource>
+    ): ReturnType<typeof actual.removeCapsuleSource> =>
+      removeCapsuleSourceMock(...args) as ReturnType<typeof actual.removeCapsuleSource>,
     connectCapsuleSource: (
       ...args: Parameters<typeof actual.connectCapsuleSource>
     ): ReturnType<typeof actual.connectCapsuleSource> =>
@@ -202,6 +207,20 @@ const PROCESSING_ONE: CapsuleDetailData = {
   ] as unknown as CapsuleDetailData["indexingJobs"],
 };
 
+// Keiko closed mid-run: the job row still says running, and the server can continue it.
+const INTERRUPTED_POD: CapsuleDetailData = {
+  ...PROCESSING_ONE,
+  health: {
+    ...PROCESSING_ONE.health,
+    indexingRecovery: {
+      jobId: "job-1",
+      state: "resumable",
+      sourceCount: 1,
+      processedDocuments: 0,
+    },
+  } as unknown as CapsuleHealth,
+};
+
 // Paused by the person: the server keeps the lifecycle "ready", but nothing is searchable yet.
 const PAUSED_POD: CapsuleDetailData = {
   ...CONNECTED_POD,
@@ -230,7 +249,8 @@ async function technicalDetails(): Promise<HTMLDetailsElement> {
 
 describe("CapsuleDetail — the pod page header", () => {
   it("shows the name as the heading, the state as a word and Use in chat as the next step", async () => {
-    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    const ready = { ...PARTLY_READ, health: { ...PARTLY_READ.health, failedDocuments: 0 } };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(ready)} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Fresh Pod" })).toBeVisible();
     expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Ready/u);
     expect(screen.getByRole("button", { name: "Use in chat: Fresh Pod" })).toBeEnabled();
@@ -260,6 +280,35 @@ describe("CapsuleDetail — the pod page header", () => {
     expect(use).toHaveAttribute("data-variant", "primary");
     expect(use).not.toHaveAttribute("aria-disabled");
     expect(use).not.toHaveAttribute("title");
+  });
+
+  // A tooltip alone reaches neither touch nor every assistive technology (FU-1219-04.1).
+  it.each([
+    {
+      state: "without a search model",
+      pod: NO_SEARCH_MODEL,
+      reason: "Available once the pod is ready.",
+    },
+    {
+      state: "with an interrupted run",
+      pod: INTERRUPTED_POD,
+      reason: "Available once processing is done. Until then this pod answers no questions.",
+    },
+  ])("says in the page why Use in chat is inactive $state", async ({ pod, reason }) => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(pod)} />);
+    const use = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(use).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(use).toHaveAccessibleDescription(reason);
+    // Said once: no tooltip repeats the line.
+    expect(use).not.toHaveAttribute("title");
+  });
+
+  it("explains nothing beside Use in chat while the pod answers", async () => {
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(PARTLY_READ)} />);
+    const use = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(use).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(/^Available once/u)).toBeNull();
   });
 
   it("names a measured processing count once in the header", async () => {
@@ -303,7 +352,93 @@ describe("CapsuleDetail — the pod page header", () => {
     expect(await screen.findByText(/this pod keeps answering/u)).toBeInTheDocument();
   });
 
-  it("makes Pause the one next step while the pod is processed, with no chat to open", async () => {
+  it("offers Start sync before an approved connector has brought any documents in", async () => {
+    const shell: CapsuleDetailData = { ...EMPTY_POD, connectorAuthRef: "approved-connector" };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(shell)} />);
+
+    expect(await screen.findByRole("button", { name: /^Start sync/u })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Process now/u })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Use in chat/u })).toBeNull();
+  });
+
+  it.each([true, false])(
+    "shows Interrupted for a kept index (compatible: %s)",
+    async (compatible) => {
+      const user = userEvent.setup();
+      const start = vi.fn(okAction);
+      const compatibility = HEALTH.embeddingCompatibility;
+      if (compatibility === undefined) throw new Error("Missing health fixture compatibility");
+      const readyBefore: CapsuleDetailData = {
+        ...CONNECTED_POD,
+        capsule: { ...CAPSULE, lifecycleState: "ready" },
+        health: {
+          ...HEALTH,
+          lifecycleState: "ready",
+          vectorCount: 3,
+          vectorCompatible: compatible,
+          ...(compatible
+            ? {}
+            : {
+                embeddingCompatibility: {
+                  ...compatibility,
+                  status: "incompatible",
+                  reason: "pinned-model-not-central",
+                },
+              }),
+        },
+        indexingJobs: [
+          {
+            id: "closed-job",
+            status: "failed",
+            startedAt: 1,
+            finishedAt: 2,
+            sourceIds: [],
+            capsuleId: ID,
+            totalDocuments: 1,
+            processedDocuments: 0,
+            failedDocuments: 0,
+            skippedDocuments: 0,
+            lastError: { code: "INDEXING_INTERRUPTED", message: "fixture stopped" },
+          },
+        ],
+      };
+      render(
+        <CapsuleDetail
+          fetchDetailImpl={() => Promise.resolve(readyBefore)}
+          actionImpls={{ startIndexingImpl: start }}
+        />,
+      );
+      expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
+      if (compatible) {
+        expect(screen.getByRole("button", { name: "Use in chat: Fresh Pod" })).not.toHaveAttribute(
+          "aria-disabled",
+        );
+      } else {
+        expect(screen.getByText("This pod needs processing")).toBeVisible();
+      }
+      await user.click(screen.getByText("Technical details"));
+      const history = screen.getByTestId("pod-tech-jobs");
+      const toggle = history.querySelector("summary");
+      if (toggle === null) throw new Error("Missing processing history disclosure");
+      await user.click(toggle);
+      expect(within(history).getByText("Interrupted")).not.toHaveAttribute("data-status", "failed");
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      expect(start).toHaveBeenCalledWith(ID);
+    },
+  );
+
+  it("offers the chat of an interrupted pod that answers from its previous index", async () => {
+    const cutOff: CapsuleDetailData = {
+      ...INTERRUPTED_POD,
+      health: { ...INTERRUPTED_POD.health, answersWhileIndexing: true },
+    };
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(cutOff)} />);
+    const use = await screen.findByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(use).not.toHaveAttribute("aria-disabled");
+    expect(screen.queryByText(/answers no questions/u)).toBeNull();
+  });
+
+  it("offers Pause and explains why chat is unavailable during the first processing run", async () => {
     render(
       <CapsuleDetail
         fetchDetailImpl={() => Promise.resolve(PROCESSING_ONE)}
@@ -314,7 +449,9 @@ describe("CapsuleDetail — the pod page header", () => {
     const remove = screen.getByRole("button", { name: "Delete Knowledge Pod Fresh Pod" });
     // The next step sits where Use in chat sits when ready, and Delete stays reachable.
     expect(pause.parentElement).toBe(remove.parentElement);
-    expect(screen.queryByRole("button", { name: "Use in chat: Fresh Pod" })).toBeNull();
+    const chat = screen.getByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(chat).toHaveAttribute("aria-disabled", "true");
+    expect(chat).toHaveAccessibleDescription(/Available once processing is done/u);
     // One document under way reads "1 document", never "0 of 1 documents".
     expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Processing · 1 document$/u);
     // The folder row says it is being processed and shows no stale "0 processed".
@@ -335,10 +472,75 @@ describe("CapsuleDetail — the pod page header", () => {
     const resume = await screen.findByRole("button", { name: "Continue" });
     expect(screen.getByTestId("pod-page-state")).toHaveTextContent(/^Paused/u);
     expect(resume).toHaveAttribute("data-variant", "primary");
-    // A paused pod answers nothing, so there is no chat to open beside it.
-    expect(screen.queryByRole("button", { name: "Use in chat: Fresh Pod" })).toBeNull();
+    const chat = screen.getByRole("button", { name: "Use in chat: Fresh Pod" });
+    expect(chat).not.toHaveAttribute("aria-disabled");
+    expect(chat).toHaveAttribute("data-variant", "ghost");
     await user.click(resume);
     expect(startIndexingImpl).toHaveBeenCalledWith(ID);
+  });
+
+  it("keeps focus in the Documents section after removing its only source by keyboard", async () => {
+    const user = userEvent.setup();
+    const fetchDetailImpl = vi.fn().mockResolvedValue(CONNECTED_POD);
+    removeCapsuleSourceMock.mockResolvedValue({ ok: true, capsuleId: ID });
+    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} />);
+    const source = await screen.findByTestId("pod-source-row");
+    const menu = within(source).getByRole("button", { name: /More actions for/u });
+    menu.focus();
+    await user.keyboard("{Enter}{ArrowDown}{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: /Remove/u });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fetchDetailImpl.mockResolvedValue(EMPTY_POD);
+    await user.keyboard("{Tab}{Enter}");
+    await waitFor(() => expect(source).not.toBeInTheDocument());
+    const documents = screen.getByRole("region", { name: "Documents" });
+    await waitFor(() => expect(documents).toHaveFocus());
+  });
+
+  it("removes a selected source when other sources are still connected", async () => {
+    const user = userEvent.setup();
+    const [existing] = CONNECTED_POD.sources;
+    if (existing === undefined) throw new Error("fixture has no sources");
+    const other = { ...existing, sourceId: "src-2", displayName: "Notes" };
+    const fetchDetailImpl = vi
+      .fn()
+      .mockResolvedValue({ ...CONNECTED_POD, sources: [existing, other] });
+    removeCapsuleSourceMock.mockResolvedValue({ ok: true, capsuleId: ID });
+    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} />);
+    const [first] = await screen.findAllByTestId("pod-source-row");
+    if (first === undefined) throw new Error("the first source did not render");
+    await user.click(within(first).getByRole("button", { name: /More actions for/u }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove from pod" }));
+    fetchDetailImpl.mockResolvedValue({ ...CONNECTED_POD, sources: [other] });
+    const dialog = screen.getByRole("dialog", { name: "Remove documents from pod" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(removeCapsuleSourceMock).toHaveBeenLastCalledWith(ID, existing.sourceId);
+    await waitFor(() => expect(screen.getAllByTestId("pod-source-row")).toHaveLength(1));
+    expect(screen.getByTestId("pod-source-row")).toHaveTextContent("Notes");
+  });
+
+  it("keeps a removed source's menu inert while the document list catches up", async () => {
+    const user = userEvent.setup();
+    const fetchDetailImpl = vi.fn().mockResolvedValue(CONNECTED_POD);
+    let settleRefresh!: (detail: CapsuleDetailData) => void;
+    const held = new Promise<CapsuleDetailData>((resolve) => {
+      settleRefresh = resolve;
+    });
+    removeCapsuleSourceMock.mockResolvedValue({ ok: true, capsuleId: ID });
+    render(<CapsuleDetail fetchDetailImpl={fetchDetailImpl} />);
+    const source = await screen.findByTestId("pod-source-row");
+    const menu = within(source).getByRole("button", { name: /More actions for/u });
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: "Remove from pod" }));
+    fetchDetailImpl.mockReturnValue(held);
+    const dialog = screen.getByRole("dialog", { name: "Remove documents from pod" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+
+    expect(menu).toBeDisabled();
+    expect(source).toBeInTheDocument();
+    settleRefresh(EMPTY_POD);
+    await waitFor(() => expect(source).not.toBeInTheDocument());
   });
 
   it("deletes through the shared delete dialog from the quiet header Delete", async () => {
@@ -368,19 +570,7 @@ describe("CapsuleDetail — the documents' state follows the page's state", () =
   // Keiko closed mid-run: the job row still says running, the page says Interrupted, and the
   // folder row once said "Processing" beside it.
   it("does not call an interrupted run's folder Processing", async () => {
-    const interrupted: CapsuleDetailData = {
-      ...PROCESSING_ONE,
-      health: {
-        ...PROCESSING_ONE.health,
-        indexingRecovery: {
-          jobId: "job-1",
-          state: "resumable",
-          sourceCount: 1,
-          processedDocuments: 0,
-        },
-      } as unknown as CapsuleHealth,
-    };
-    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(interrupted)} />);
+    render(<CapsuleDetail fetchDetailImpl={() => Promise.resolve(INTERRUPTED_POD)} />);
     expect(await screen.findByTestId("pod-page-state")).toHaveTextContent(/^Interrupted/u);
     expect(screen.queryByText("Being processed")).toBeNull();
   });
@@ -775,6 +965,25 @@ describe("CapsuleDetail — partly read and search model hints", () => {
     expect(await screen.findByText("Activate a search model to process documents")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open Settings › Models" }));
+    expect(onOpenModelSettings).toHaveBeenCalledOnce();
+  });
+
+  it("offers model setup before an approved connector's first sync", async () => {
+    const shell: CapsuleDetailData = {
+      ...NO_SEARCH_MODEL,
+      sources: [],
+      connectorAuthRef: "approved-connector",
+    };
+    const onOpenModelSettings = vi.fn();
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={() => Promise.resolve(shell)}
+        onOpenModelSettings={onOpenModelSettings}
+      />,
+    );
+    expect(await screen.findByText("Activate a search model to process documents")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Start sync/u })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open Settings › Models" }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });
 });

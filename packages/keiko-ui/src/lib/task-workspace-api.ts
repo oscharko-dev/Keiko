@@ -82,9 +82,18 @@ export async function taskWorkspaceFetch<T>(
 // #445 route. #446 exposes it so the switcher can create the workspaces it then binds; the governed
 // worktree/branch creation and all policy stay owned by #445 — this is only the wire call.
 export type TaskWorkspaceProvisionSource =
-  | { readonly baseBranch: string; readonly source?: never }
+  | {
+      readonly baseBranch: string;
+      readonly source?: never;
+      /**
+       * Only go on in this task's worktree. The server never makes one for such a request: a worktree
+       * that is gone, or a task it has no row for, is refused (#4931).
+       */
+      readonly resumeOnly?: true;
+    }
   | {
       readonly baseBranch?: never;
+      readonly resumeOnly?: never;
       readonly source: {
         readonly kind: "github-issue";
         readonly issueRef: string;
@@ -195,6 +204,7 @@ export async function selectLocalCheckout(
     readonly placeChosen?: true;
     readonly correlationId?: string;
   },
+  onDispatch?: () => void,
 ): Promise<ActiveWorkspaceView> {
   const { correlationId, workbenchSlot, ...request } = input;
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView }>(
@@ -202,6 +212,7 @@ export async function selectLocalCheckout(
     { method: "POST", body: JSON.stringify(request) },
     correlationId,
     workbenchSlot,
+    onDispatch,
   );
   return body.active;
 }

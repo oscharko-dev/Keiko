@@ -1,10 +1,13 @@
 "use client";
 
 // The one question before a broad folder enters a pod (design-system/knowledge-pods.html#create):
-// a whole top-level folder (home, Desktop, Documents, a drive) or a folder with very many files is
-// added only once the person saw how many files it holds. A calm, neutral hint, never red: nothing
+// a whole top-level folder (home, any folder directly in it, a drive) or a folder with very many files
+// is added only once the person saw how many files it holds. The server sends one reason for all of
+// those places, so its title names none of them. A calm, neutral hint, never red: nothing
 // failed, the person only confirms what they picked. Cancel takes the focus, so Return never adds a
-// whole Desktop by accident. Used by Add documents and by Change folder alike.
+// whole Desktop by accident. Used by Add documents and by Change folder alike. Both sit low in the pod
+// page, so the question scrolls into sight whole: a hint below the window's edge is a question nobody
+// was asked.
 
 import { useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from "react";
 import type { LocalKnowledgeSourceConfirmation } from "@oscharko-dev/keiko-contracts";
@@ -30,12 +33,13 @@ function broadFolderTitle(
   confirmation: LocalKnowledgeSourceConfirmation,
   t: I18nTranslate,
 ): string {
-  return t(
-    confirmation.reason === "location"
-      ? "localKnowledge.add.broad.title.location"
-      : "localKnowledge.add.broad.title.count",
-    { folder },
-  );
+  if (confirmation.reason === "location") {
+    return t("localKnowledge.add.broad.title.location", { folder });
+  }
+  const key = confirmation.capped
+    ? "localKnowledge.add.broad.title.partial"
+    : "localKnowledge.add.broad.title.count";
+  return t(key, { folder });
 }
 
 function broadFolderText(confirmation: LocalKnowledgeSourceConfirmation, t: I18nTranslate): string {
@@ -43,12 +47,16 @@ function broadFolderText(confirmation: LocalKnowledgeSourceConfirmation, t: I18n
   if (confirmation.capped && confirmation.fileCount === 0) {
     return t("localKnowledge.add.broad.text.unknown");
   }
-  return t(
-    confirmation.capped
-      ? "localKnowledge.add.broad.text.more"
-      : "localKnowledge.add.broad.text.exact",
-    { count: confirmation.fileCount },
-  );
+  const one = confirmation.fileCount === 1;
+  const partial = one
+    ? "localKnowledge.add.broad.text.more.one"
+    : "localKnowledge.add.broad.text.more";
+  const exact = one
+    ? "localKnowledge.add.broad.text.exact.one"
+    : "localKnowledge.add.broad.text.exact";
+  return t(confirmation.capped ? partial : exact, {
+    count: confirmation.fileCount,
+  });
 }
 
 export interface BroadFolderConfirmProps {
@@ -75,7 +83,7 @@ function useReturnFocus({
   const answered = useRef(false);
   const focusReturn = useEffectEvent((): void => {
     if (document.activeElement === null || document.activeElement === document.body) {
-      returnFocus()?.focus({ preventScroll: true });
+      returnFocus()?.focus();
     }
   });
   useEffect(() => {
@@ -107,13 +115,18 @@ function BroadFolderQuestion(
   props: BroadFolderConfirmProps & { readonly confirmation: LocalKnowledgeSourceConfirmation },
 ): ReactNode {
   const { confirmation, t } = props;
+  const questionRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    cancelRef.current?.focus({ preventScroll: true });
+    // The question first, so its title shows too; the focus then scrolls only if Cancel is still out
+    // of sight (a window lower than the question).
+    questionRef.current?.scrollIntoView({ block: "nearest" });
+    cancelRef.current?.focus();
   }, [confirmation]);
   const title = broadFolderTitle(folderNameOf(props.folderPath), confirmation, t);
   return (
     <InlineMessage
+      ref={questionRef}
       title={title}
       body={broadFolderText(confirmation, t)}
       icon={<FolderIcon size={16} />}

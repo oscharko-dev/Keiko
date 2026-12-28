@@ -53,7 +53,16 @@ export interface KnowledgeLogEvent {
   readonly extra?: Readonly<Record<string, unknown>> | undefined;
 }
 
+/** Where a throw came from, body-free: Keiko's own stack frames and the classes it wraps. */
+export interface KnowledgeFailureEvidence {
+  readonly frames: readonly string[];
+  readonly causeChain: readonly string[];
+}
+
 export interface KnowledgeLogSink {
+  // The composition root supplies the shared stack and cause reducers; a sink without them writes
+  // the same lines without this evidence.
+  readonly errorEvidence?: ((error: unknown) => KnowledgeFailureEvidence) | undefined;
   readonly write: (event: KnowledgeLogEvent) => void;
 }
 
@@ -247,5 +256,27 @@ function warnFailedKnowledgeLogSink(droppedOpDigest: string, errorKind: string):
     });
   } catch {
     // The process warning channel is the last one there is; a report beyond it does not exist.
+  }
+}
+
+/**
+ * The `frames` and `causeChain` fields of a line that reports `cause`. A field with nothing to say is
+ * left out, and a line without a throw has neither. A reducer that throws costs the line only these
+ * two fields, and the loss is counted.
+ */
+export function knowledgeFailureEvidence(
+  sink: KnowledgeLogSink | undefined,
+  cause: unknown,
+): Partial<KnowledgeFailureEvidence> {
+  if (cause === undefined || sink?.errorEvidence === undefined) return {};
+  try {
+    const { frames, causeChain } = sink.errorEvidence(cause);
+    return {
+      ...(frames.length === 0 ? {} : { frames }),
+      ...(causeChain.length === 0 ? {} : { causeChain }),
+    };
+  } catch {
+    recordActivityLogLoss("port-sink-failed");
+    return {};
   }
 }

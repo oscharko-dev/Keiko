@@ -24,6 +24,7 @@ import type {
   EmbeddingMigrationStatusResponse,
   EmbeddingMigrationTargetModel,
 } from "@oscharko-dev/keiko-contracts";
+import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
@@ -611,7 +612,7 @@ function EndRunButton({
   const keys = END_KINDS[kind];
   return (
     <>
-      <Button size="sm" disabled={ending || runId === undefined} onClick={end}>
+      <Button size="sm" disabled={runId === undefined} working={ending} onClick={end}>
         {ending ? t(keys.pending) : t(keys.label)}
       </Button>
       {note === undefined ? null : <p className={styles.cmpMigrationNote}>{note}</p>}
@@ -1107,6 +1108,8 @@ const REFUSAL_KEYS: Readonly<Record<string, LocalKnowledgeMessageKey>> = {
   NO_EMBEDDING_MODEL: "localKnowledge.migration.refused.noModel",
   MIGRATION_NOT_NEEDED: "localKnowledge.migration.refused.notNeeded",
   MIGRATION_CHOICES_INCOMPLETE: "localKnowledge.migration.refused.choices",
+  MIGRATION_POD_UNKNOWN: "localKnowledge.migration.refused.missingPod",
+  MIGRATION_POD_NOT_LEFT_BEHIND: "localKnowledge.migration.refused.upToDatePod",
   MIGRATION_CANCELLED: "localKnowledge.migration.refused.cancelled",
   MIGRATION_TARGET_CHANGED: "localKnowledge.migration.refused.targetChanged",
   // The check of the new model before the start failed.
@@ -1214,7 +1217,8 @@ function StartButton({
   return (
     <Button
       variant={deleteCount > 0 ? "danger" : "primary"}
-      disabled={!enabled || starting}
+      disabled={!enabled && !starting}
+      working={starting}
       aria-describedby={describedBy.length > 0 ? describedBy : undefined}
       onClick={onStart}
     >
@@ -1289,14 +1293,25 @@ function useStepFocus(titleRef: RefObject<HTMLHeadingElement | null>, step: Step
 }
 
 function useDialogFocus(
-  dialogRef: RefObject<HTMLDialogElement | null>,
-  cancelRef: RefObject<HTMLButtonElement | null>,
+  step: Step,
   onCancel: () => void,
-): void {
+): {
+  readonly dialogRef: RefObject<HTMLDialogElement | null>;
+  readonly titleRef: RefObject<HTMLHeadingElement | null>;
+  readonly cancelRef: RefObject<HTMLButtonElement | null>;
+  readonly focus: ReturnType<typeof useFocusFallback<HTMLDivElement>>;
+} {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   useDialogTabTrap(dialogRef);
   // The dialog is the focus scope: focus a person already moved into it (a step title) stays there.
   useModalInteractionLock({ initialFocusRef: cancelRef, modalFocusScopeRef: dialogRef });
   useConfirmDialogEscape(dialogRef, onCancel);
+  useStepFocus(titleRef, step);
+  // A refusal can leave Start inactive, a refreshed list can take a choice away: the title stays.
+  const focus = useFocusFallback<HTMLDivElement>(() => titleRef.current);
+  return { dialogRef, titleRef, cancelRef, focus };
 }
 
 // A retry starts from the choices of the run that settled: a failed or finished pod keeps
@@ -1410,17 +1425,13 @@ function MigrationDialog(props: DialogProps): ReactNode {
   const { status, mode, initialStep } = props;
   const hintId = useId();
   const errorId = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const [step, setStep] = useState<Step>(initialStep);
   const pods = podsToDecide(status, mode);
   const listChanged = useListChanged(pods);
   const choices = useDialogChoices(pods, mode);
   const { starting, start } = useStartMigration(props, choices.choices);
   const cancel = useGuardedCancel(starting, props.onCancel);
-  useDialogFocus(dialogRef, cancelRef, cancel);
-  useStepFocus(titleRef, step);
+  const { dialogRef, titleRef, cancelRef, focus } = useDialogFocus(step, cancel);
   return (
     <KnowledgePodDialog
       dialogRef={dialogRef}
@@ -1429,28 +1440,30 @@ function MigrationDialog(props: DialogProps): ReactNode {
       className={styles.cmpMigrationDialog}
       busy={starting}
     >
-      {step === "confirm" ? (
-        <ConfirmStep status={status} />
-      ) : (
-        <>
-          <ListChanged changed={listChanged} />
-          <MigrationChoices {...choices} {...{ pods, mode, hintId }} to={props.target.modelId} />
-        </>
-      )}
-      <DialogError id={errorId} error={props.refusal} />
-      <DialogActions
-        step={step}
-        canGoBack={initialStep === "confirm"}
-        {...startState(choices)}
-        starting={starting}
-        hintId={hintId}
-        errorId={props.refusal === null ? undefined : errorId}
-        cancelRef={cancelRef}
-        onCancel={cancel}
-        onBack={() => setStep("confirm")}
-        onContinue={() => setStep("choose")}
-        onStart={start}
-      />
+      <div {...focus} className={styles.cmpMigrationFocus}>
+        {step === "confirm" ? (
+          <ConfirmStep status={status} />
+        ) : (
+          <>
+            <ListChanged changed={listChanged} />
+            <MigrationChoices {...choices} {...{ pods, mode, hintId }} to={props.target.modelId} />
+          </>
+        )}
+        <DialogError id={errorId} error={props.refusal} />
+        <DialogActions
+          step={step}
+          canGoBack={initialStep === "confirm"}
+          {...startState(choices)}
+          starting={starting}
+          hintId={hintId}
+          errorId={props.refusal === null ? undefined : errorId}
+          cancelRef={cancelRef}
+          onCancel={cancel}
+          onBack={() => setStep("confirm")}
+          onContinue={() => setStep("choose")}
+          onStart={start}
+        />
+      </div>
     </KnowledgePodDialog>
   );
 }
@@ -1598,7 +1611,7 @@ function StatusUnknown({
       )}
       icon={<LevelGlyph level="hint" />}
       actions={
-        <Button size="sm" disabled={checking} onClick={onRetry}>
+        <Button size="sm" working={checking} onClick={onRetry}>
           {t("localKnowledge.migration.unknown.retry")}
         </Button>
       }
@@ -1633,12 +1646,11 @@ function Notice({
   headingRef,
   onClose,
 }: {
-  readonly notice: PanelNotice | undefined;
+  readonly notice: PanelNotice;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly onClose: () => void;
 }): ReactNode {
   const t = useTranslate();
-  if (notice === undefined) return null;
   return (
     <InlineMessage
       tone={notice.tone}
@@ -1666,6 +1678,8 @@ function usePanelNotice(
 ): {
   readonly noticeElement: ReactNode;
   readonly bannerRef: RefObject<HTMLHeadingElement | null>;
+  /** What stays when a control of the panel leaves: its banner, or else the page's heading. */
+  readonly remaining: () => HTMLElement | null | undefined;
   readonly say: (next: PanelNotice | undefined) => void;
 } {
   const [notice, setNotice] = useState<PanelNotice | undefined>(undefined);
@@ -1683,12 +1697,15 @@ function usePanelNotice(
     if (shown?.focus === true) noticeRef.current?.focus();
   }, [shown]);
   // The close button leaves with its notice: focus goes to what stays, never to the top of the page.
+  const remaining = (): HTMLElement | null | undefined =>
+    bannerRef.current ?? fallbackFocusRef?.current;
   const close = (): void => {
-    (bannerRef.current ?? fallbackFocusRef?.current)?.focus();
+    remaining()?.focus();
     setNotice(undefined);
   };
-  const noticeElement = <Notice notice={shown} headingRef={noticeRef} onClose={close} />;
-  return { noticeElement, bannerRef, say: setNotice };
+  const noticeElement =
+    shown === undefined ? null : <Notice notice={shown} headingRef={noticeRef} onClose={close} />;
+  return { noticeElement, bannerRef, remaining, say: setNotice };
 }
 
 interface PanelActionsInput {
@@ -1787,15 +1804,17 @@ export function EmbeddingMigrationPanel({
   const t = useTranslate();
   const state = useMigrationStatus(onPodsChanged, overviewRevision);
   const { status, reload } = state;
-  const { noticeElement, bannerRef, say } = usePanelNotice(status, fallbackFocusRef);
+  const { noticeElement, bannerRef, remaining, say } = usePanelNotice(status, fallbackFocusRef);
+  const focus = useFocusFallback<HTMLDivElement>(remaining);
   const mode = status === undefined ? undefined : modeOf(status);
   const { dialog, open, close, refusal, setRefusal, setStarting } = usePanelDialog(state, mode);
+  const checkElement = failedCheck(state, mode);
   if (status === undefined || mode === undefined) {
-    return (
-      <>
-        {failedCheck(state, mode)}
+    return checkElement === null && noticeElement === null ? null : (
+      <div {...focus} className={styles.cmpMigrationFocus}>
+        {checkElement}
         {noticeElement}
-      </>
+      </div>
     );
   }
   const { choose, started, discarded, gone } = panelActions({
@@ -1809,8 +1828,8 @@ export function EmbeddingMigrationPanel({
     t,
   });
   return (
-    <>
-      {failedCheck(state, mode)}
+    <div {...focus} className={styles.cmpMigrationFocus}>
+      {checkElement}
       {noticeElement}
       <MigrationBanner
         status={status}
@@ -1824,6 +1843,6 @@ export function EmbeddingMigrationPanel({
       <PanelDialog
         {...{ dialog, status, close, reload, refusal, setRefusal, setStarting, say, started }}
       />
-    </>
+    </div>
   );
 }

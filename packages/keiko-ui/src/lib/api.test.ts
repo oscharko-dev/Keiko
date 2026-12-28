@@ -1622,19 +1622,11 @@ describe("files API helpers", () => {
     });
     await applyWorkspaceReplace({
       root: "/repo",
-      files: [
-        {
-          path: "src/app.ts",
-          baseContentHash: "a".repeat(64),
-          edits: [
-            {
-              range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 7 },
-              originalText: "needle",
-              newText: "thread",
-            },
-          ],
-        },
-      ],
+      query: "needle",
+      mode: "literal",
+      caseSensitive: false,
+      replacement: "thread",
+      files: [{ path: "src/app.ts", baseContentHash: "a".repeat(64) }],
     });
 
     expect(fetchMock).toHaveBeenNthCalledWith(

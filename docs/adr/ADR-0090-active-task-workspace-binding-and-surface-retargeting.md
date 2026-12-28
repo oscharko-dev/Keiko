@@ -121,7 +121,10 @@ branch in its own window configuration, and that selection survives a reload of 
 the task-workspace state has answered: an active task binding wins, otherwise the shell's selected
 project; a read that has not answered or failed decides nothing. A restored selection binds like an
 in-session one: when the active pointer names another workspace, the reload re-binds the window's
-own selection. Its compact controls sit above the composer:
+own selection. A failed New task worktree bind keeps a hold in the window layout. Automatic
+binding waits while the hold applies, and restoring an active pointer leaves the hold intact.
+Choosing the previous place restores its repository, location and branch as one selection.
+Its compact controls sit above the composer:
 repository, **Work in** (Local or New local worktree), and branch. Local uses the
 registered checkout and the selected local branch; a new local worktree uses the
 existing managed task-workspace provisioning path. Selection binds the execution
@@ -173,6 +176,29 @@ names the place is a choice. A task opened from Coding History names none: when 
 person's own folder and the server refuses it, the window leaves its old workspace, shows the task and
 asks. Text and files the person added meanwhile stay, whatever they answer. Limit: the server can check that a choice was claimed, not that a person made it. This protects
 people from a mistake in Keiko's own window, not from a manipulated one.
+**A gone worktree is never made again unasked (#4931).** A window that comes back to a repository while
+another repository's workspace is active goes on in the worktree it worked in. It cannot see whether
+that is still there, so its request (`POST /api/task-workspaces`) carries `resumeOnly: true`. The server
+never makes a worktree for such a request: it goes on in an existing one, or answers 409
+`PLACE_CHOICE_REQUIRED` and changes nothing, and the window asks as it does without an active
+workspace. A task without a stored workspace counts as gone, because a governed cleanup removes the
+row with the worktree and keeps the task branch. So the window does not answer a taken task branch
+with a further worktree here; it asks. A place the person clicks
+sends no `resumeOnly`; picking a repository or a branch is no such click.
+A resume-only request has no worktree creation path. A worktree removed during the proof leaves the
+prior row available and prompts for a place again.
+The window remembers per repository which worktree it worked in last, by its task and base branch
+(`followedWorktreeTasks` in the layout), and asks for that one. A repository has several: the branch's
+own, a new one beside it, and those of tasks from Coding History. So the window goes on there without
+reading the repository's current branch, and beside another repository's workspace it calls the worktree
+gone only once the server refused it. The record forgets a worktree that is gone; opening a task of that
+repository from Coding History forgets it too, until the task's own worktree is active. On another branch
+than that worktree's the window has none to come back to: it asks where to work, or uses the branch's own
+where a run can work only in a worktree. "New local worktree" after a time in Local leads back to the
+remembered one on its branch as well. Two limits. A layout from before this record names only the
+repository: its first way back asks for the branch's own worktree and can call it gone although another
+one is there. With no active workspace at all the window does not ask the server: it takes the worktree
+it worked in last, of all repositories, for gone.
 Changing the Git window's repository or the Chat project never silently retargets
 an existing Coding Workbench window.
 Repository Files/Editor windows opened from Git or an explicit folder selection in the

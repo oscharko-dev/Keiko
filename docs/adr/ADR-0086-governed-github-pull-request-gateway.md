@@ -192,7 +192,14 @@ source of an automatic closing reference. The issue-bound default base comes fro
 workspace provision; branch-name inference and model text cannot select it. Existing generic
 policy and metadata behavior remain available.
 
-Below the closing and related-issue lines the server-owned body carries one more trusted section,
+A run that works on Jira issues names them on a plain `Jira: KEY-1, KEY-2` line below those lines.
+It closes nothing. The person must write the key in the task's conversation, and a successful
+`jira.issue` result for that task must return the same canonical key. Keiko retains verified human
+origin when it copies a message into a fork. Imported history, automatic prompts and older copies
+without origin evidence cannot supply a key. At most five keys appear, ordered by when the person
+last wrote them. When the history cannot be read, Keiko leaves out the line and records the failure.
+
+Below the closing, related-issue and Jira lines the server-owned body carries one more trusted section,
 `## Checks` (F57, Coding Workbench runs 19–28): the run's governed verification history, rendered
 deterministically. Every completed `keiko_verification` call, staged or not, is kept as closed
 vocabulary and numbers — each step's kind, status, exit code and duration, a dependency install
@@ -488,8 +495,8 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
   commit, the base-pinned `pr-create` policy pack and the `verifiedCommitSha` pin apply unchanged,
   and the one-use approval binds the exact title and body. The title is the model's argument; the
   body is the server-composed template WITHOUT the `Closes #N` and related-issue lines (the
-  template, the Checks section and the framed description region stay). An issue-bound run's body
-  is unchanged and still carries `Closes #N` (D9).
+  template, the Jira line, the Checks section and the framed description region stay). An issue-bound run's body
+  carries `Closes #N` (D9) and the Jira line when the task has verified Jira keys.
 - **What an issue adds.** CI observation, the journey outcome, the ready/merge steps and the
   description application are keyed to the accepted issue (their records, readiness snapshot and
   repair budget bind its digests). A pull request opened without an issue is delivered and shown,

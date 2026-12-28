@@ -50,6 +50,10 @@ import {
   NATIVE_SHELL_SKIP_PREFIX,
   type VerificationStepOutput,
 } from "@oscharko-dev/keiko-verification";
+import type {
+  PackageScriptChange,
+  PackageScriptRun,
+} from "@oscharko-dev/keiko-verification/internal/package-scripts";
 import { codingWorkbenchPolicyEffectFor } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 
@@ -152,7 +156,6 @@ import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
 import {
   codingVerificationTargetDigest,
   ProjectCheckTargets,
-  type NativeCheckTarget,
   type GovernedCheckRequest,
 } from "./projectCheckTargets.js";
 import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
@@ -415,6 +418,9 @@ const CODING_RUNTIME_VERIFICATION_OPERATION = defineActivityLogOperation({
         "credit-unavailable",
         "native-proof",
         "shared-target",
+        "script-changed",
+        "script-unknown",
+        "script-probe-failed",
         "superseded",
       ],
     },
@@ -844,6 +850,9 @@ export function createProductionManagedWorktreeToolFacade(
   const checkTargets = new ProjectCheckTargets(
     input.workspaceRoot,
     input.windowsMappedShell === true,
+    (error) => {
+      recordScriptProbeFailure(input, undefined, error);
+    },
   );
   const order = new CheckResultOrder();
   const facade = createRuntimeCodingToolFacade(
@@ -1983,7 +1992,7 @@ async function runVerificationCall(
     holdRedResult(run.order, made, check, scope.arrivedAtMs);
     // The run is told of one the runner withheld: it ran red, whatever kept its report back.
     if (made.outcome === "threw" && made.report !== undefined)
-      tellRunOfCheck(input, run.sequence, made.report, check, executed);
+      tellRunOfCheck(input, run, request, made.report, check, executed);
     return made;
   };
   const attempt = await attemptWithDecisions(attemptCheck, (error) =>
@@ -2005,7 +2014,7 @@ async function runVerificationCall(
   const { report, admittedAtMs } = attempt;
   if (supersededReport(input, { order: run.order, admittedAtMs }, report, check))
     observeVerificationExecution(input, target, report, executed);
-  else tellRunOfCheck(input, run.sequence, report, check, executed);
+  else tellRunOfCheck(input, run, request, report, check, executed);
   return verificationOutcome(input, attempt, guard, signal);
 }
 
@@ -2016,14 +2025,21 @@ type ShownCheck = Parameters<CheckResultOrder["counts"]>[0] & {
 /** A check that ran counts in the run's ledger and is shown. */
 function tellRunOfCheck(
   input: ProductionManagedWorktreeToolInput,
-  sequence: { value: number },
+  {
+    sequence,
+    checkTargets,
+  }: { readonly sequence: { value: number }; readonly checkTargets: ProjectCheckTargets },
+  request: GovernedCheckRequest,
   report: VerificationReport,
   check: ShownCheck,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
   observeVerificationExecution(input, check.target, report, executed);
   sequence.value += 1;
-  publishVerification(input, sequence.value, report, check);
+  const scriptChange = checkTargets.governedScriptChange(request, scriptsRun(report), (error) => {
+    recordScriptProbeFailure(input, check.verifierId, error);
+  });
+  publishVerification(input, sequence.value, report, { ...check, scriptChange });
 }
 
 /**
@@ -2178,6 +2194,26 @@ function verificationRanAStep(report: VerificationReport): boolean {
   const executedRedStatuses: readonly string[] = EXECUTED_RED_STATUSES;
   return report.results.some(
     (result) => result.status === "passed" || executedRedStatuses.includes(result.status),
+  );
+}
+
+/** The package scripts of the steps that ran; a step whose script file Windows refused ran none. */
+function scriptsRun(report: VerificationReport): readonly Omit<PackageScriptRun, "folder">[] {
+  const ran = new Set<string>(["passed", ...EXECUTED_RED_STATUSES]);
+  return report.results.flatMap<Omit<PackageScriptRun, "folder">>(
+    ({ status, scriptName, detail, completedScriptNames }) => {
+      if (scriptName === undefined || !ran.has(status) || windowsScriptRefusal(detail)) return [];
+      if (completedScriptNames !== undefined)
+        return completedScriptNames.map((script) => ({ script, mainOnly: true }));
+      // A failure in a pre-script can leave the named main script untouched.
+      return [
+        {
+          script: scriptName,
+          mainOnly: true,
+          ...(status === "passed" ? {} : { conditional: true }),
+        },
+      ];
+    },
   );
 }
 
@@ -3352,9 +3388,9 @@ function publishVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   report: VerificationReport,
-  check: ShownCheck,
+  check: ShownCheck & { readonly scriptChange: PackageScriptChange },
 ): void {
-  const { editRevision } = check;
+  const { editRevision, scriptChange } = check;
   const failure = modelVerificationFailure(report);
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -3374,6 +3410,7 @@ function publishVerification(
       ...(notRunCount(report) === 0 ? {} : { notRunCount: notRunCount(report) }),
       skippedCount: report.counts.skipped,
       durationMs: report.durationMs,
+      ...scriptChangeFact(scriptChange),
     },
     passedCount: report.counts.passed,
     failedCount: failedCount(report),
@@ -3386,6 +3423,51 @@ function publishVerification(
     throw new Error("runtime-verification-event-invalid");
   }
   input.onRuntimeEvent(event);
+  recordScriptChange(input, check.verifierId, scriptChange);
+}
+
+/** What the result of a check says about its script: only a proven change is said. */
+function scriptChangeFact(change: PackageScriptChange): { readonly scriptChanged?: true } {
+  return change === "changed" ? { scriptChanged: true } : {};
+}
+
+/** The scripts of a shown check changed during the run, or Keiko cannot tell; else no line. */
+function recordScriptChange(
+  input: ProductionManagedWorktreeToolInput,
+  verifierId: VerificationKind,
+  change: PackageScriptChange,
+): void {
+  if (change === "unchanged") return;
+  (input.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      CODING_RUNTIME_VERIFICATION_OPERATION,
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { state: change === "changed" ? "script-changed" : "script-unknown", verifierId },
+    ),
+  );
+}
+
+function recordScriptProbeFailure(
+  input: ProductionManagedWorktreeToolInput,
+  verifierId: VerificationKind | undefined,
+  error: unknown,
+): void {
+  (input.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      CODING_RUNTIME_VERIFICATION_OPERATION,
+      {
+        correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+        level: "warn",
+        errorKind: "unavailable",
+      },
+      {
+        state: "script-probe-failed",
+        ...(verifierId === undefined ? {} : { verifierId }),
+        frames: keikoStackFrames(error),
+        causeChain: causeChain(error),
+      },
+    ),
+  );
 }
 
 /**
@@ -3406,7 +3488,7 @@ function nativeVerificationHooks(
     blocked: input.verificationBlocked,
     publish: (result): void => {
       sequence += 1;
-      publishNativeVerification(input, sequence, result, checkTargets.native(result), order);
+      publishNativeVerification(input, sequence, result, checkTargets, order);
     },
     credited: (resources, readScripts): readonly VerificationKind[] =>
       openCodeNativeCreditedKinds(
@@ -3716,14 +3798,18 @@ function publishNativeVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   result: CodingToolNativeVerificationResult,
-  target: NativeCheckTarget,
+  checkTargets: ProjectCheckTargets,
   order: CheckResultOrder,
 ): void {
+  const target = checkTargets.native(result);
   result.executed?.(target.digest);
   if (supersededNative(input, order, result, target.digest)) return;
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
   const failedCount = result.passed ? 0 : 1;
+  const scriptChange = checkTargets.nativeScriptChange(result.line, result.passed, (error) => {
+    recordScriptProbeFailure(input, result.kind, error);
+  });
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
     eventId: `event-runtime-verification-${String(sequence)}`,
@@ -3740,6 +3826,7 @@ function publishNativeVerification(
       failedCount,
       skippedCount: 0,
       durationMs: result.durationMs,
+      ...scriptChangeFact(scriptChange),
     },
     passedCount,
     failedCount,
@@ -3754,6 +3841,7 @@ function publishNativeVerification(
   input.onRuntimeEvent(event);
   if (result.creditedBy !== undefined)
     recordVerificationCredited(input, result.kind, result.creditedBy);
+  recordScriptChange(input, result.kind, scriptChange);
   if (target.sameAsGoverned) recordSharedVerificationTarget(input, result.kind);
 }
 

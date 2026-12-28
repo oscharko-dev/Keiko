@@ -2,10 +2,8 @@
 
 import type { ReactNode } from "react";
 import { useTranslate } from "@/lib/i18n";
-import { Icons } from "../../Icons";
+import { BranchIcon } from "../../ShellIcons";
 import styles from "./ManagedTaskWorkspaceUnavailable.module.css";
-
-const BranchIcon = Icons.branch;
 
 export type ManagedTaskWorkspaceAccess = "checking" | "unpaired" | "unavailable";
 

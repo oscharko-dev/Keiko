@@ -236,19 +236,11 @@ const PATH_ACCEPTING_ROUTES: readonly PathAcceptingRoute[] = [
     env: {},
     bodyForPath: (p) => ({
       root,
-      files: [
-        {
-          path: p,
-          baseContentHash: "a".repeat(64),
-          edits: [
-            {
-              range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 2 },
-              originalText: "x",
-              newText: "y",
-            },
-          ],
-        },
-      ],
+      query: "x",
+      mode: "literal",
+      caseSensitive: false,
+      replacement: "y",
+      files: [{ path: p, baseContentHash: "a".repeat(64) }],
     }),
     expected: {
       denied: { status: 403, code: "DENIED" },

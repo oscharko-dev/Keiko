@@ -1,10 +1,10 @@
 # A governed check cannot install the project's packages
 
-| Field             | Value                                                                                                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Severity          | High                                                                                                                                                                                                                                                    |
-| Surface           | Local UI / Workspace                                                                                                                                                                                                                                    |
-| Stable identifier | `registry-certificate-untrusted`, `registry-certificate-invalid`, `registry-tls-mismatch`, `registry-proxy-refused`, `registry-proxy-unreachable`, `registry-unreachable`, `registry-unusable`, `registry-scope-unusable`, `lockfile-registry-mismatch` |
+| Field             | Value                                                                                                                                                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Severity          | High                                                                                                                                                                                                                                                                                  |
+| Surface           | Local UI / Workspace                                                                                                                                                                                                                                                                  |
+| Stable identifier | `registry-certificate-untrusted`, `registry-certificate-invalid`, `registry-tls-mismatch`, `registry-proxy-refused`, `registry-proxy-unreachable`, `registry-unreachable`, `registry-unusable`, `registry-scope-unusable`, `lockfile-registry-mismatch`, `installed-platform-foreign` |
 
 **Symptom**
 
@@ -15,7 +15,8 @@ panel says that the project's packages could not be installed and names the reas
 
 Before the checks run, Keiko installs the project's npm packages from the registries that the
 computer's npm configuration names. It ends the install as soon as it is certain that a registry
-cannot be used, and it never falls back to the public registry.
+cannot be used, and it never falls back to the public registry. It also runs no check with installed
+packages that belong to another operating system.
 
 **Diagnostic Steps**
 
@@ -50,5 +51,9 @@ keiko support analyze <report.json>
 - `lockfile-registry-mismatch`: a package scope has a registry of its own, and the lockfile names
   another registry for a package than the npm configuration does. Create the lockfile again with
   this configuration.
+- `installed-platform-foreign`: `node_modules` was installed for another operating system, for
+  example by `npm install` inside a Linux container that shares the folder. Remove `node_modules` and
+  run `npm ci` (without a lockfile `npm install`) on this computer. Give the container a
+  `node_modules` volume of its own, or the next install there replaces the packages again.
 
 Settings: [Keiko behind Nexus, Artifactory and corporate proxies](../trust/package-gateways.md).

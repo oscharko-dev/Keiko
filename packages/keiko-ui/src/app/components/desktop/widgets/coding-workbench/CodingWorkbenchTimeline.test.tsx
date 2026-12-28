@@ -289,6 +289,8 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
       | "no-runnable-steps"
       | "not-run"
       | "isolation-unavailable"
+      | "runner-refused"
+      | "runner-unavailable"
       | "scripts-refused"
       | "dependencies-unavailable",
   ): AvailableCodingSafeActivityFeed["turns"][number]["tools"][number] => ({
@@ -303,6 +305,8 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
     call("verify-empty", "failed", "no-runnable-steps"),
     call("verify-skipped", "failed", "not-run"),
     call("verify-no-isolation", "failed", "isolation-unavailable"),
+    call("verify-unavailable", "failed", "runner-unavailable"),
+    call("verify-refused", "failed", "runner-refused"),
     call("verify-no-scripts", "failed", "scripts-refused"),
     call("verify-no-dependencies", "failed", "dependencies-unavailable"),
     call("verify-red", "failed", "failed-check"),
@@ -386,6 +390,26 @@ function paintRowHeights(container: HTMLElement, heightFor: (li: HTMLLIElement) 
 }
 
 describe("CodingWorkbenchTimeline", () => {
+  // FU-1220-11.8: a run that only waits, for an MCP server say, has no question. The transcript then
+  // shows no questions panel, and a read that failed is said there without an alert.
+  it.each([
+    ["loading", false],
+    ["empty", false],
+    ["error", true],
+    ["offline", true],
+  ] as const)("raises no question alert while none is known: %s", (status, shown) => {
+    render(
+      <Timeline
+        active
+        events={[]}
+        activity={activityLike(feedWithMessages(1))}
+        questions={{ ...IDLE_QUESTIONS, status }}
+      />,
+    );
+    expect(screen.queryAllByTestId("coding-workbench-questions")).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says why a failed call failed instead of opening to its tool name alone", () => {
     const { container } = render(
       <Timeline
@@ -479,6 +503,13 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noIsolation).not.toHaveTextContent(/macOS|Windows|application control/iu);
     expect(noIsolation).toHaveTextContent("Ask your IT to allow Keiko's helper program.");
     expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
+
+    const unavailable = card("runner-unavailable");
+    expect(unavailable).toHaveTextContent("Check runner unavailable");
+    expect(unavailable).toHaveTextContent("Keiko could not start the check runner.");
+    const refused = card("runner-refused");
+    expect(refused).toHaveTextContent("Check refused");
+    expect(refused).toHaveTextContent("Keiko refused the check before it ran.");
 
     // ADR-0043 D21: a rule of the organization kept Windows from running the check's script file.
     const noScripts = card("scripts-refused");

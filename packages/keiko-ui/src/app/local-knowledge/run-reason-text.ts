@@ -3,6 +3,7 @@
 // language; the server's own English sentence is never shown (#4885).
 
 import type {
+  CapsuleContextualRetrievalHealthSource,
   CapsuleContextualRetrievalHealthStatus,
   CapsuleEmbeddingCompatibilityReason,
   CapsuleHealth,
@@ -74,6 +75,51 @@ export function compatibilityReasonText(
   // A reason of a newer server is not in the table; the general sentence still names the next step.
   const key: LocalKnowledgeMessageKey | undefined = COMPATIBILITY_KEYS[reason];
   return t(key ?? "localKnowledge.detail.compatibility.fixGatewayMessage");
+}
+
+const COMPATIBILITY_LABEL_KEYS: Readonly<
+  Record<CapsuleEmbeddingCompatibilityReason, LocalKnowledgeMessageKey>
+> = {
+  "current-model-matches-pinned": "localKnowledge.compatibility.label.ready",
+  "gateway-config-missing": "localKnowledge.compatibility.label.noGateway",
+  "no-current-embedding-model": "localKnowledge.compatibility.label.noModel",
+  "pinned-model-not-configured": "localKnowledge.compatibility.label.notConfigured",
+  "configured-model-not-embedding": "localKnowledge.compatibility.label.notASearchModel",
+  "gateway-provider-mismatch": "localKnowledge.compatibility.label.endpointChanged",
+  "pinned-model-not-central": "localKnowledge.compatibility.label.notActive",
+};
+
+/** The cause in a few words, for a card whose section already says the full sentence. */
+export function compatibilityReasonLabel(
+  reason: CapsuleEmbeddingCompatibilityReason | undefined,
+  t: I18nTranslate,
+): string {
+  // An older server names no reason and a newer one may send another: neither shows as a code.
+  return t(
+    reason !== undefined && Object.hasOwn(COMPATIBILITY_LABEL_KEYS, reason)
+      ? COMPATIBILITY_LABEL_KEYS[reason]
+      : "localKnowledge.compatibility.label.unnamed",
+  );
+}
+
+const CONTEXTUAL_SOURCE_KEYS: Readonly<
+  Record<CapsuleContextualRetrievalHealthSource, LocalKnowledgeMessageKey>
+> = {
+  capsule: "localKnowledge.contextual.source.pod",
+  env: "localKnowledge.contextual.source.environment",
+  default: "localKnowledge.contextual.source.default",
+};
+
+/** Where the contextual retrieval settings of a pod come from. */
+export function contextualSourceText(
+  source: CapsuleContextualRetrievalHealthSource,
+  t: I18nTranslate,
+): string {
+  return t(
+    Object.hasOwn(CONTEXTUAL_SOURCE_KEYS, source)
+      ? CONTEXTUAL_SOURCE_KEYS[source]
+      : "localKnowledge.contextual.source.unknown",
+  );
 }
 
 const CONTEXTUAL_KEYS: Readonly<

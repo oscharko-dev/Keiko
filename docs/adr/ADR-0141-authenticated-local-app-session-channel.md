@@ -234,8 +234,11 @@ after any interrupted-run hold, that Chats are kept and unsent text stays in its
 remembered under Settings → Security → Browser approvals reconnects on its own. While the session is
 valid the page keeps the remembered identity current (on every active read and every thirty seconds),
 so a restart the session survived is not blamed for a later, unrelated loss. An absent, unreadable or
-malformed identity makes no restart claim and the ordinary wording shows. The header's notice is the
-only one: the refused reads of the windows behind it print neither the server's sentence nor the
+malformed identity makes no restart claim and the ordinary wording shows. A check of the session that
+fails because Keiko is away is repeated every five seconds until the server answers, so the notice
+offers the Connect control by itself once Keiko is back. An open page reports the outage once, however
+often its window is focused and also while Settings reads the same list. The header's
+notice is the only one: the refused reads of the windows behind it print neither the server's sentence nor the
 `BROWSER_SESSION_REQUIRED` code, and a window the person asked to act says in one calm line that it
 waits for the connection (design-system `flows.html#auth`). A Chat composer holding unsent text
 says that line once, under the input, in place of its draft save notice. The notice offers no way to

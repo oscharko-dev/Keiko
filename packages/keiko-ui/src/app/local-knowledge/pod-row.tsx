@@ -62,7 +62,9 @@ export interface PodNextAction {
   readonly label: string;
   /** The accessible name; it carries the pod's name, the visible label does not. */
   readonly ariaLabel: string;
-  readonly busy?: boolean;
+  /** This step's own request is under way: the button is inert, stays and keeps the focus. */
+  readonly working?: boolean;
+  /** The step cannot be taken now, for example while another action of the row runs. */
   readonly disabled?: boolean;
   readonly onClick: () => void;
 }
@@ -73,8 +75,8 @@ function PodNextButton({ action }: { readonly action: PodNextAction }): ReactNod
       type="button"
       className={styles.cmpNext}
       aria-label={action.ariaLabel}
-      aria-busy={action.busy === true ? true : undefined}
       disabled={action.disabled}
+      working={action.working ?? false}
       onClick={action.onClick}
     >
       {action.label}

@@ -42,6 +42,7 @@ interface IndexedWorkspaceRoot {
   readonly workspaceId: string;
   readonly root: WorkspaceRootDescriptor;
   readonly objectIdentityDigest: string | undefined;
+  readonly projectPath: string | undefined;
 }
 
 type WorkspaceRootMembershipSnapshot = ReadonlyMap<string, IndexedWorkspaceRoot>;
@@ -52,7 +53,7 @@ function unavailable(failure: WorkspaceRootMembershipFailure): never {
 
 function canonicalRoot(rootInput: string): string {
   try {
-    return realpathSync(rootInput);
+    return realpathSync.native(rootInput);
   } catch {
     return unavailable("ROOT_UNRESOLVED");
   }
@@ -63,13 +64,14 @@ function membershipSnapshot(store: UiStore): WorkspaceRootMembershipSnapshot {
   for (const record of store.listWorkspaceManifestRecords()) {
     const manifest: WorkspaceManifest = parseWorkspaceManifestRecord(record);
     for (const root of manifest.roots) {
-      const value = record.rootProjects.find(
+      const project = record.rootProjects.find(
         (candidate): boolean => candidate.rootRef === root.rootRef,
-      )?.objectIdentityDigest;
+      );
       roots.set(root.canonicalRoot, {
         workspaceId: manifest.workspaceId,
         root,
-        objectIdentityDigest: typeof value === "string" ? value : undefined,
+        objectIdentityDigest: project?.objectIdentityDigest ?? undefined,
+        projectPath: project?.projectPath,
       });
     }
   }
@@ -120,15 +122,19 @@ function resolveCanonicalWorkspaceRootMembership(
   };
 }
 
-function hasMembershipInSnapshot(
-  rootInput: string,
+function registeredWorkspaceRoot(
+  projectPath: string,
   snapshot: WorkspaceRootMembershipSnapshot,
-): boolean {
+): string | undefined {
   try {
-    resolveCanonicalWorkspaceRootMembership(canonicalRoot(rootInput), snapshot);
-    return true;
-  } catch {
-    return false;
+    const root = canonicalRoot(projectPath);
+    // Merely reaching a current workspace is insufficient: this exact registration must own
+    // its manifest association. A link pointing elsewhere no longer denotes that choice.
+    if (snapshot.get(root)?.projectPath !== projectPath) return undefined;
+    return resolveCanonicalWorkspaceRootMembership(root, snapshot).realRoot;
+  } catch (error) {
+    if (error instanceof WorkspaceRootMembershipError) return undefined;
+    throw error;
   }
 }
 
@@ -208,12 +214,9 @@ export async function projectWithWorkspaceAvailability(
   project: Project,
   scope: ReadabilityScope,
 ): Promise<ProjectWithAvailability> {
-  return {
-    ...project,
-    available: isProjectAvailable(project),
-    ...readability(await projectReadDenial(project, scope)),
-    workspaceAvailable: hasCurrentWorkspaceRootMembership(store, project.path),
-  };
+  const [listed] = await projectsWithWorkspaceAvailability(store, [project], scope);
+  if (listed === undefined) throw new Error("Project availability projection is missing.");
+  return listed;
 }
 
 export async function projectsWithWorkspaceAvailability(
@@ -239,12 +242,17 @@ export async function projectsWithWorkspaceAvailability(
       workspaceAvailable: false,
     }));
   }
-  return listed.map(({ project, readability }): ProjectWithAvailability => ({
-    ...project,
-    available: isProjectAvailable(project),
-    ...readability,
-    workspaceAvailable: hasMembershipInSnapshot(project.path, snapshot),
-  }));
+  return listed.map(({ project, readability }): ProjectWithAvailability => {
+    const workspaceRoot =
+      readability.readable === true ? registeredWorkspaceRoot(project.path, snapshot) : undefined;
+    return {
+      ...project,
+      available: isProjectAvailable(project),
+      ...readability,
+      workspaceAvailable: workspaceRoot !== undefined,
+      ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+    };
+  });
 }
 
 /**

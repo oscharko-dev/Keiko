@@ -1210,17 +1210,32 @@ export interface CodingWorkbenchRuntimeTurnFile {
 }
 
 /**
- * What an undo would do or has done. `staged` says an undo is in place and a `restore` can bring
- * the changes back; otherwise the counts and files describe the run's newest turn. No patch or
+ * Files of the newest turn that somebody besides the turn's own edits may have changed while it
+ * ran: a command, an agent, another run or a program outside Keiko. Keiko cannot tell which, and an
+ * undo takes them back as well, so the question before it names them. `count` is the whole number;
+ * `paths` leaves out those past the bound and those a list cannot show.
+ */
+export interface CodingWorkbenchRuntimeUnattributedFiles {
+  readonly count: number;
+  readonly paths: readonly string[];
+}
+
+/**
+ * What an undo would do or has done. `staged` says an undo is in place. Otherwise the counts and
+ * files describe the run's newest turn. No patch or
  * message ever rides this projection; the paths reach only the paired browser that reads the run.
  */
 export interface CodingWorkbenchRuntimeRevertState {
   readonly staged: boolean;
+  /** The staged undo lacks the file witness needed for Restore. */
+  readonly restoreUnavailable?: true | undefined;
   readonly fileCount: number;
   readonly additions: number;
   readonly deletions: number;
   /** The first files of the newest turn, in the runtime's order; absent for a staged undo. */
   readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
+  /** Absent when the turn's own edits explain every file, and for a staged undo. */
+  readonly unattributed?: CodingWorkbenchRuntimeUnattributedFiles | undefined;
   /** What the undo did to the Git index; absent when the turn staged nothing (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /**
@@ -1344,10 +1359,12 @@ function validateRevertState(value: unknown, errors: string[]): void {
       value,
       [
         "staged",
+        "restoreUnavailable",
         "fileCount",
         "additions",
         "deletions",
         "files",
+        "unattributed",
         "index",
         "indexPathCount",
         "indexIncomplete",
@@ -1375,6 +1392,22 @@ function validateRevertState(value: unknown, errors: string[]): void {
 function validateRevertFiles(value: Record<string, unknown>, errors: string[]): void {
   if (value.files !== undefined && !turnFilesValid(value.files, value.fileCount))
     errors.push("revertChannelPayload.files is invalid");
+  if (value.unattributed !== undefined && !unattributedValid(value.unattributed, value.fileCount))
+    errors.push("revertChannelPayload.unattributed is invalid");
+}
+
+function unattributedValid(value: unknown, fileCount: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["count", "paths"], "unattributed").length === 0 &&
+    revertCountValid(value.count) &&
+    Number(value.count) > 0 &&
+    Number(value.count) <= Number(fileCount) &&
+    Array.isArray(value.paths) &&
+    value.paths.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.paths.length <= Number(value.count) &&
+    value.paths.every(isCodingWorkbenchTurnFilePath)
+  );
 }
 
 function turnFilesValid(value: unknown, fileCount: unknown): boolean {
@@ -1412,6 +1445,11 @@ export function isCodingWorkbenchTurnFilePath(value: unknown): value is string {
 }
 
 function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {
+  if (
+    value.restoreUnavailable !== undefined &&
+    (value.restoreUnavailable !== true || value.staged !== true || value.unsettled === true)
+  )
+    errors.push("revertChannelPayload.restoreUnavailable is invalid");
   if (
     value.unavailable !== undefined &&
     !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)

@@ -675,6 +675,28 @@ describe("central embedding-model migration (#4821)", () => {
     expect(settleInterruptedEmbeddingMigration(store)).toHaveLength(0);
   });
 
+  // FU-1219-31.9: what ends a change after its run is gone is linked to the start in the log.
+  it("keeps the correlation of the latest start in the record until the change ends", async () => {
+    const store = await twoPodStore();
+    const recorded = (): unknown => readEmbeddingMigrationTarget(store)?.startCorrelationId;
+    startEmbeddingMigration(store, TARGET, [], "run-one", "corr-start-one");
+    expect(recorded()).toBe("corr-start-one");
+    startEmbeddingMigration(store, TARGET, [], "run-two", "corr-start-two");
+    expect(recorded()).toBe("corr-start-two");
+    startEmbeddingMigration(store, TARGET, [], "run-three");
+    expect(recorded()).toBeUndefined();
+    // A damaged value names no start, and the change stays readable.
+    store._internal.db
+      .prepare(
+        "UPDATE schema_meta SET value = json_set(value, '$.startCorrelationId', 7) WHERE key LIKE '%target%'",
+      )
+      .run();
+    expect(readEmbeddingMigrationTarget(store)?.runId).toBe("run-three");
+    expect(recorded()).toBeUndefined();
+    cancelEmbeddingMigration(store);
+    expect(readEmbeddingMigrationTarget(store)).toBeUndefined();
+  });
+
   // CodeRabbit on #4888: the text-change trigger scanned every outstanding shadow vector.
   it("finds a chunk's shadow vector through an index", async () => {
     const store = await twoPodStore();
@@ -776,12 +798,15 @@ describe("central embedding-model migration (#4821)", () => {
     const settled = await reembedPodIntoShadow(store, POD_A, options(rewriting));
 
     expect(rewritten).toBe(true);
-    expect(settled).toMatchObject({ state: "failed", errorCode: "incomplete" });
+    expect(settled).toMatchObject({ state: "pending", errorCode: "changed-during-migration" });
     expect(
       db.prepare("SELECT 1 FROM vectors_shadow WHERE chunk_id = :id").get({ id: chunk.id }),
     ).toBeUndefined();
     expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "pods-not-ready" });
 
+    expect(reopenChangedPods(store, { finalRound: false })).toEqual([
+      expect.objectContaining({ capsuleId: POD_A, state: "pending" }),
+    ]);
     await reembedPodIntoShadow(store, POD_A, options(adapterFor(TARGET)));
     expect(cutOverEmbeddingMigration(store)).toMatchObject({ ok: true });
   });

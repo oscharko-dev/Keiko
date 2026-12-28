@@ -10,23 +10,34 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 //   3. The base options (`mode`, native-runtime path resolution) are preserved when the shim
 //      rebinds the adapter.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
+import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import {
+  addSourceToCapsule,
+  capsuleCanAnswer,
   createCapsule,
+  createDefaultParserRegistry,
   getCapsule,
   holdPodForIndexing,
   listCapsules,
   resolveKnowledgeStorePath,
+  runIndexingJob,
   searchVectorIndex,
+  updateCapsuleDetails,
+  type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
   openKnowledgeStoreForDeps,
+  recoverAbandonedIndexingJobs,
   type OpenKnowledgeStoreForDeps,
 } from "./local-knowledge-store-open.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -324,5 +335,128 @@ describe("runs that an open must not take for abandoned", () => {
     }
     expect(reopened()).toEqual([{ status: "failed" }, "error"]);
     fixture.cleanup();
+  });
+});
+
+describe("a pod whose interrupted run cannot be continued", () => {
+  const POD = "cap-cut-off" as KnowledgeCapsuleId;
+
+  function indexing(store: KnowledgeStore): ReturnType<typeof runIndexingJob> {
+    return runIndexingJob({
+      capsuleId: POD,
+      parserRegistry: createDefaultParserRegistry(),
+      workspaceFs: nodeWorkspaceFs,
+      embeddingAdapter: scriptedAdapter(),
+      store,
+    });
+  }
+
+  /** Leaves the store as a process that was killed right after its run had started leaves it. */
+  async function killDuringRun(fixture: DepsFixture, indexedBefore: boolean): Promise<void> {
+    const folder = join(fixture.runtimeDir, "sources");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "guide.txt"), "Retries stop after three attempts.");
+    const opened = openKnowledgeStoreForDeps(fixture.deps);
+    seedCapsule(opened, POD);
+    addSourceToCapsule(opened.store, POD, {
+      id: "source-guide" as KnowledgeSourceId,
+      displayName: "Guide",
+      tags: [],
+      scope: { kind: "folder", rootPath: folder, recursive: true },
+    });
+    updateCapsuleDetails(opened.store, POD, { modelUsePolicy: standardPodModelUsePolicy() });
+    if (indexedBefore) {
+      for await (const event of indexing(opened.store)) expect(event.kind).not.toBe("job-failed");
+    }
+    const killed = join(fixture.runtimeDir, "killed.db");
+    for await (const event of indexing(opened.store)) {
+      if (event.kind === "job-started") {
+        opened.store._internal.db.prepare("VACUUM INTO :path").run({ path: killed });
+      }
+    }
+    opened.close();
+    const dbPath = resolveKnowledgeStorePath({ runtimeStateDir: fixture.runtimeDir });
+    for (const suffix of ["-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
+    renameSync(killed, dbPath);
+  }
+
+  it("leaves the abandoned job recoverable if updating the Pod state fails", async () => {
+    const fixture = buildDepsFixture();
+    try {
+      await killDuringRun(fixture, true);
+      const opened = openKnowledgeStoreForDeps(fixture.deps);
+      const { db } = opened.store._internal;
+      try {
+        db.exec("UPDATE indexing_jobs SET cancellation_requested = 1 WHERE status = 'running'");
+        const abandoned = db.prepare("SELECT id FROM indexing_jobs WHERE status = 'running'").get();
+        expect(abandoned?.id).toBeDefined();
+        db.exec(`CREATE TRIGGER stop_recovery BEFORE UPDATE ON capsules
+          BEGIN SELECT RAISE(ABORT, 'fixture recovery write failed'); END`);
+        const diagnostics = { record: vi.fn() };
+        expect(() => {
+          recoverAbandonedIndexingJobs(opened.store, diagnostics);
+        }).toThrow("fixture recovery write failed");
+        expect(
+          db.prepare("SELECT status FROM indexing_jobs WHERE id = ?").get(abandoned?.id ?? null),
+        ).toEqual({
+          status: "running",
+        });
+        expect(diagnostics.record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            correlationId: abandoned?.id,
+            operation: "local-knowledge.indexing-recovery",
+          }),
+        );
+        expect(JSON.stringify(diagnostics.record.mock.calls)).not.toContain(
+          "fixture recovery write failed",
+        );
+        expect(getCapsule(opened.store, POD)?.lifecycleState).toBe("indexing");
+        db.exec("DROP TRIGGER stop_recovery");
+        recoverAbandonedIndexingJobs(opened.store);
+        expect(
+          db.prepare("SELECT COUNT(*) AS count FROM indexing_jobs WHERE status = 'running'").get(),
+        ).toEqual({ count: 0 });
+        expect(getCapsule(opened.store, POD)?.lifecycleState).toBe("ready");
+      } finally {
+        opened.close();
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it.each([
+    { indexedBefore: true, state: "ready" },
+    { indexedBefore: false, state: "error" },
+  ])("is $state when it was indexed before: $indexedBefore", async ({ indexedBefore, state }) => {
+    const fixture = buildDepsFixture();
+    try {
+      await killDuringRun(fixture, indexedBefore);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const opened = openKnowledgeStoreForDeps(fixture.deps);
+      const { db } = opened.store._internal;
+      const left = getCapsule(opened.store, POD);
+      expect(left?.lifecycleState).toBe("indexing");
+      expect(left !== undefined && capsuleCanAnswer(opened.store, left)).toBe(indexedBefore);
+      db.exec("UPDATE indexing_jobs SET cancellation_requested = 1 WHERE status = 'running'");
+      const job = db.prepare("SELECT id FROM indexing_jobs WHERE status = 'running'").get();
+      opened.close();
+
+      const recovered = openKnowledgeStoreForDeps(fixture.deps, { recover: true });
+      const pod = getCapsule(recovered.store, POD);
+      expect(pod?.lifecycleState).toBe(state);
+      expect(pod !== undefined && capsuleCanAnswer(recovered.store, pod)).toBe(indexedBefore);
+      recovered.close();
+      expect(sink.events.filter(({ op }) => op === "indexing.pod.state-settled")).toEqual([
+        expect.objectContaining({
+          correlationId: job?.id,
+          extra: expect.objectContaining({ podState: state }) as unknown,
+        }),
+      ]);
+    } finally {
+      resetServerLogger();
+      fixture.cleanup();
+    }
   });
 });

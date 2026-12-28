@@ -87,7 +87,8 @@ function sequencedSpawn(outcomes: readonly ScriptCloseOptions[]): SequencedSpawn
 }
 
 // npm's hidden lockfile as a successful install leaves it: one package, from the approved registry.
-function writeInstalledTree(root: string): void {
+// `os` adds a platform package npm installed for that system, whose variant for another one it left out.
+function writeInstalledTree(root: string, os?: string): void {
   mkdirSync(join(root, "node_modules"), { recursive: true });
   const entry = {
     version: "1.3.0",
@@ -98,7 +99,16 @@ function writeInstalledTree(root: string): void {
     join(root, "node_modules", ".package-lock.json"),
     JSON.stringify({
       lockfileVersion: 3,
-      packages: { "node_modules/left-pad": entry },
+      packages:
+        os === undefined
+          ? { "node_modules/left-pad": entry }
+          : {
+              "node_modules/left-pad": {
+                ...entry,
+                optionalDependencies: { "pad-native": "1.3.0", "pad-other": "1.3.0" },
+              },
+              "node_modules/pad-native": { ...entry, optional: true, os: [os] },
+            },
     }),
     "utf8",
   );
@@ -1080,6 +1090,26 @@ describe("runVerification — steps that share the host's tree (#4878)", () => {
     expect(spawn.calls()[0]?.args).not.toContain("install");
     expect(report.dependencies).toMatchObject({ state: "none", consumer: "host-shell" });
     expect(report.results[0]?.status).toBe("passed");
+  });
+
+  // FU-1219-52.3: the step used to run on it and fail as if the project had failed.
+  it("runs no step on a finished tree built for another operating system", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    writeInstalledTree(workspace.root, process.platform === "linux" ? "darwin" : "linux");
+    const spawn = sequencedSpawn([{ exitCode: 1 }]);
+    const report = await runVerification(
+      dependencyTestPlan(workspace),
+      testDeps(workspace, spawn.fn, HOST_STEPS),
+    );
+
+    expect(spawn.calls()).toEqual([]);
+    expect(report.dependencies).toMatchObject({
+      state: "refused",
+      refusalReason: "installed-platform-foreign",
+      consumer: "host-shell",
+    });
+    expect(report.results[0]?.status).toBe("skipped");
+    expect(report.overallStatus).toBe("failed");
   });
 
   it("runs no step on a tree whose install Keiko refused", async () => {

@@ -1097,10 +1097,32 @@
             has a pod. The Jira and GitHub groups also appear when their list could not be read: the
             group says so and offers Retry. While the list is read again, Retry stays in place,
             inert, and keeps the focus; afterwards the group stays, takes that focus and shows its
-            pods or that there are none yet. Each row shows its state in words and offers one next
-            step, delete, and a menu for everything else. The pod's name opens its page, by click or
-            by Enter; dragging the row places it on the canvas. Header and list share one width, so
-            Create pod sits at the list's right edge.
+            pods or that there are none yet. The same holds for a document pod's row in the list,
+            for its Process now, Try again, Continue and Pause; on the pod's page for Pause, Add
+            documents and its path entry; and in a search model change for Start processing, Stop
+            processing, Discard and Check again: at work they stay in place, inert, and keep the
+            focus. One that leaves hands it to what takes its place, such as Pause after Process
+            now, or to the notice or heading that stays. Continue of an interrupted run stays inert
+            until the list shows that run or the request fails. Retry on the notice that the pods
+            could not be loaded does the same as in a group; once the list is read the notice
+            leaves, and the page's heading takes the focus, as it does when the notice of a failed
+            action in the list is dismissed. A confirmed Delete or Remove documents hands the focus
+            to that heading too, because its row is inactive at once. The hint that there are no
+            Knowledge Pods yet speaks for every kind: it appears only once every list was read and
+            none has a pod. When the hint leaves while its button holds the focus, the window's
+            heading takes that focus. The window says that the pods are loading while the person's
+            own list is read for the first time or by Retry, and while the Jira or GitHub list is
+            read for the first time and no pod is shown yet. That second case needs the person's own
+            list to have been read: after it failed, only its own message speaks. A list that could
+            not be read says so itself: Jira and GitHub in their group, the person's own list in a
+            message above the list. The summary for screen readers counts the pods of every kind. It
+            waits to say there are zero pods until every list finishes reading, including during a
+            refresh that keeps the last empty view in place. Each row shows its state in words and
+            offers one next step, delete, and a menu for everything else. The pod's name opens its
+            page, by click or by Enter; dragging the row places it on the canvas. Header and list
+            share one width, so Create pod sits at the list's right edge. After a reload the window
+            comes back in the view it was left in, the list or the same pod's page; a pod deleted
+            meanwhile says so and offers All pods.
           </p>
         </div>
         <figure class="kp-win mock" id="mock-overview" lang="en" aria-label="Knowledge Pods window">
@@ -1491,22 +1513,28 @@
               two-line menu, Folder… and Files…, on macOS and Windows alike: the combined macOS open
               panel was withdrawn on 2026-12-19, because opened from Keiko's server it never took
               the keyboard focus, files could not be picked and Open returned the shown folder. A
-              whole top-level folder (home, Desktop, Documents, a drive) or a folder with more than
+              whole top-level folder (home, its direct folders, a drive) or a folder with more than
               500 files asks once before it is added: a neutral hint “„Desktop“ ist ein ganzer
               Hauptordner · Er enthält 40 Dateien. Sollen alle in diesen Pod?” with Cancel (focused)
-              and Add all; never red, nothing failed. Change folder asks the same. Drag and drop is
-              not offered: a browser hands over file contents without their location, and a pod
-              reads documents where they are. Path entry appears only where no system dialog exists,
-              inside the same card: one field "Folder or file" with Add as the single step, while
-              only some documents, display name and code repository wait closed behind "More
-              options". No raw path or code example as a placeholder. On a pod that already has
-              documents it stays closed behind the one Add documents button and opens on demand. The
-              field takes a folder or one file: a typed file becomes the same single-file source the
-              Files… dialog makes, and a credential file (such as .env) is refused for both. A
-              single file is listed by its own name, with its folder and count as the second line; a
-              name the person gave it stays. While the field, the broad-folder question, a note or a
-              problem is open, the add area takes the full width under the Documents heading, so the
-              description beside the button never shrinks to a narrow column.
+              and Add all; never red, nothing failed. It scrolls into sight whole where it would
+              open below the window's edge. A partial count keeps the same hint. For a folder called
+              Records the title is “Keiko could only check part of ‘Records’” /
+              <span lang="de">„Keiko konnte ‚Records‘ nur teilweise prüfen“</span>. The count says
+              “at least 1 file” / <span lang="de">„mindestens 1 Datei“</span> when only one file was
+              found. Change folder asks the same. Drag and drop is not offered: a browser hands over
+              file contents without their location, and a pod reads documents where they are. Path
+              entry appears only where no system dialog exists, inside the same card: one field
+              "Folder or file" with Add as the single step, while only some documents, display name
+              and code repository wait closed behind "More options". No raw path or code example as
+              a placeholder. On a pod that already has documents it stays closed behind the one Add
+              documents button and opens on demand. The field takes a folder or one file: a typed
+              file becomes the same single-file source the Files… dialog makes, and a credential
+              file (such as .env) is refused for both: the message says that a selected file is not
+              allowed, not that its folder is. A single file is listed by its own name, with its
+              folder and count as the second line; a name the person gave it stays. While the field,
+              the broad-folder question, a note or a problem is open, the add area takes the full
+              width under the Documents heading, so the description beside the button never shrinks
+              to a narrow column.
             </p>
           </div>
           <div>
@@ -1696,8 +1724,9 @@
               </li>
               <li>
                 <b>Leaving is fine.</b> The window may close; the rail ring shows the run. After a
-                restart the pod says Interrupted, amber because the person has a step, and offers
-                Continue.
+                restart the pod says Interrupted in amber and offers Continue. If the previous index
+                is complete, the page also offers Use in chat. Continue uses any saved work that
+                still fits and starts the rest again.
               </li>
               <li>
                 <b>Slow is not broken.</b> A slow or busy search model is a calm wait with the speed
@@ -2001,18 +2030,20 @@
           <b>Pod page, ready</b> · one partial problem shown as an amber hint with its reason in
           words. Red appears only if processing failed as a whole. The header is one row of
           same-sized buttons: Use in chat, Rename (its form opens on a line of its own below),
-          Delete, ⋯. Use in chat is the primary button only while the pod is Ready; while it is
-          processed, paused, failed or waits for a new search model it stays in place, quiet and
-          inactive, and its tooltip says why (“Available once processing is done. Until then this
-          pod answers no questions.”). A pod that is processed again keeps answering from its
-          complete index: Use in chat then stands beside Pause as a quiet, active button, the note
-          under the progress says “While it processes, this pod keeps answering.” (with a large
-          document also that a closed Keiko continues from this point), and its row ends with “keeps
-          answering”. The page, the row and the chat picker read the same server flag. Each source
-          names its kind in words (Folder, Files, Code repository) and the folder as parent › name;
-          the full path is only its tooltip. Its counts are plain text: processed always, skipped
-          and not readable only when there are any, not readable in amber with its icon, never red.
-          A moved folder is fixed with Choose folder again.
+          Delete, ⋯. Use in chat is the primary button when the pod is ready. While a first run
+          processes or is paused, or the pod cannot answer because a run failed or the search model
+          changed, the button stays quiet and inactive. A line under the buttons says why
+          (“Available once processing is done. Until then this pod answers no questions.”). The line
+          is also the button’s description for a screen reader, never only a tooltip. A pod with a
+          complete index keeps answering while it processes or is paused. Use in chat stands beside
+          Pause or Continue as a quiet, active button. While it processes, the note under the
+          progress says “While it processes, this pod keeps answering.” (with a large document also
+          that a closed Keiko continues from this point), and its row ends with “keeps answering”.
+          The page, the row and the chat picker read the same server flag. Each source names its
+          kind in words (Folder, Files, Code repository) and the folder as parent › name; the full
+          path is only its tooltip. Its counts are plain text: processed always, skipped and not
+          readable only when there are any, not readable in amber with its icon, never red. A moved
+          folder is fixed with Choose folder again.
         </p>
 
         <div
@@ -2112,11 +2143,10 @@
                   <td>accent · <code>clock</code> + progress</td>
                   <td>Pause</td>
                   <td>
-                    A read-in is running; meta counts documents. A pod that is read in again keeps
-                    answering while every document has a complete index, and can still be chosen in
-                    Chat. It waits on its first read-in, while a large document that changed is
-                    rebuilt, after its index had to be dropped, and while an interrupted run is
-                    continued.
+                    A read-in is running and the row counts documents. A pod with a usable index can
+                    still be chosen in Chat during processing and after an interruption. It waits
+                    for its first index, for a replacement after its index was dropped, or for a
+                    source check that could not be verified.
                   </td>
                 </tr>
                 <tr>
@@ -2139,13 +2169,27 @@
                     The central search model changed (Settings › Models), also when it changed while
                     the pod was being read in: one amber notice, never Failed. While the change was
                     still under way the notice reads “The search model was being changed” and asks
-                    to process the pod once the change has ended. A pod that answers with the
-                    current model already shows the notice as a calm hint, or, when an earlier run
-                    left files it could not read, those files with Try again. Chat does not offer a
-                    pod that is still on the earlier model, and names each pod whose documents need
-                    processing again, including when another pod can answer. Open Knowledge Pods
-                    returns to the hub. While a model change is under way, the per-pod choice stays
-                    in the search model panel of the hub (below).
+                    to process the pod once the change has ended; a step refused because the change
+                    is still open has the same amber title, is never a failure, and says how the
+                    change ends: finish, repeat or discard it in the hub, then process the pod
+                    again. A pod that answers with the current model already shows the notice as a
+                    calm hint, or, when an earlier run left files it could not read, those files
+                    with Try again. Chat does not offer a pod that is still on the earlier model,
+                    and names each pod whose documents need processing again, including when another
+                    pod can answer. Open Knowledge Pods returns to the hub. While a model change is
+                    under way, the per-pod choice stays in the search model panel of the hub
+                    (below). A pod that only a Jira or Confluence sync fills has no folder to
+                    process: it offers Start sync / Sync starten in place of Process now, Try again
+                    and Continue. An approved connection offers Start sync before it has brought any
+                    documents into the pod. With no active search model, it shows the existing
+                    “Activate a search model to process documents” /
+                    <span lang="de">„Aktiviere ein Suchmodell, um Dokumente einzulesen“</span>
+                    hint and opens Models. The button reads Syncing… until Keiko knows the sync job.
+                    It then offers Pause. A paused sync leaves a calm notice and can be started
+                    again. A sync that waits for the search model change uses the same amber notice
+                    as processing. A sync that failed or stayed incomplete leaves a notice with its
+                    reasons. If the sync status becomes unavailable, a neutral notice explains that
+                    the status could not be read. The pod shows the available documents.
                   </td>
                 </tr>
                 <tr>
@@ -2211,6 +2255,21 @@
                 <tr>
                   <td>Choosing: the list of pods changed while the dialog was open</td>
                   <td>“The list of Knowledge Pods changed. Check your choices.”</td>
+                  <td>Check, then start</td>
+                </tr>
+                <tr>
+                  <td>Choosing: a selected pod was deleted</td>
+                  <td data-copy="migration.refused.missingPod">
+                    A chosen Knowledge Pod no longer exists. Check your choices and start again.
+                  </td>
+                  <td>Check, then start</td>
+                </tr>
+                <tr>
+                  <td>Choosing: a selected pod no longer needs repair</td>
+                  <td data-copy="migration.refused.upToDatePod">
+                    A chosen Knowledge Pod no longer needs this repair. Check your choices and start
+                    again.
+                  </td>
                   <td>Check, then start</td>
                 </tr>
                 <tr>
@@ -2464,12 +2523,15 @@
             Deleting a pod is part of the work, not an emergency exit. The trash button sits on
             every row and in every pod header. It is neutral at rest and turns red on hover and
             focus. One dialog asks once and lists what is removed and what stays; no typing of the
-            name. Focus starts on Cancel, so Enter alone never deletes. The trash mark in the title
-            and the confirm button are the only red: deleting cannot be undone, which is the
-            data-loss level of the severity map. The consequence lines stay neutral. Each delete
-            button's accessible name includes the pod's name (“Delete Credit guidelines”); its
-            tooltip only repeats it. Deleting a pod that an open chat uses turns that chat's source
-            chip into the calm hint “Choose a source” on its next question; nothing breaks silently.
+            name. Focus starts on Cancel with a visible ring, so Enter alone never deletes. After
+            deleting from a pod page, focus goes to the Knowledge Pods heading. After confirming
+            removal of a source on a pod page, focus stays in Documents as the list updates. The
+            trash mark in the title and the confirm button are the only red: deleting cannot be
+            undone, which is the data-loss level of the severity map. The consequence lines stay
+            neutral. Each delete button's accessible name includes the pod's name (“Delete Credit
+            guidelines”); its tooltip only repeats it. Deleting a pod that an open chat uses turns
+            that chat's source chip into the calm hint “Choose a source” on its next question;
+            nothing breaks silently.
           </p>
         </div>
         <div class="kp-pair">
@@ -2997,7 +3059,9 @@
                   <td class="old">Source: disconnect, rebind, HTML manual refresh</td>
                   <td>
                     Source row ⋯: Remove from pod, Choose new location, Check for a new manual
-                    version
+                    version. Each row has its own removal. The confirmation names the source and its
+                    indexed documents. The other sources stay connected and the original files stay
+                    in place.
                   </td>
                 </tr>
                 <tr>
@@ -3133,6 +3197,10 @@
               "Fenster geschlossen: Ein kleiner Ring an „Knowledge Pods“ in der linken Leiste zeigt, dass noch eingelesen wird. Er verschwindet, wenn alle Pods bereit sind.",
             "act.continue": "Weiterlesen",
             "act.show": "Ansehen",
+            "migration.refused.missingPod":
+              "Einen ausgewählten Knowledge Pod gibt es nicht mehr. Prüfe deine Auswahl und starte erneut.",
+            "migration.refused.upToDatePod":
+              "Ein ausgewählter Knowledge Pod braucht diese Reparatur nicht mehr. Prüfe deine Auswahl und starte erneut.",
             "win.pods": "Knowledge Pods",
             "win.chat": "Chat",
             "ov.sub":

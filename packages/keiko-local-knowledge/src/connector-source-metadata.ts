@@ -119,9 +119,8 @@ export interface ConnectorSyncState {
   readonly lastSyncStatus: AtlassianSyncTerminalStatus;
   readonly lastFailureReason?: AtlassianSyncFailureReason | undefined;
   readonly changeSummaryJson: string;
-  // Advances only on APPLIED runs (#2243): absent keeps the previously persisted watermark, so an
-  // unapplied (failed/cancelled/truncated) run can never move the incremental cutoff forward.
-  readonly providerWatermark?: string | undefined;
+  // Absent keeps the watermark. Null clears it after an applied run retained unverified copies.
+  readonly providerWatermark?: string | null | undefined;
 }
 
 export function updateConnectorSyncState(
@@ -139,7 +138,7 @@ export function updateConnectorSyncState(
         "  last_sync_status = :last_sync_status,",
         "  last_failure_reason = :last_failure_reason,",
         "  last_change_summary_json = :last_change_summary_json,",
-        "  provider_watermark = COALESCE(:provider_watermark, provider_watermark)",
+        "  provider_watermark = CASE WHEN :replace_watermark THEN :provider_watermark ELSE provider_watermark END",
         "WHERE capsule_id = :capsule_id AND source_id = :source_id",
       ].join(" "),
     )
@@ -152,6 +151,7 @@ export function updateConnectorSyncState(
       last_failure_reason: state.lastFailureReason ?? null,
       last_change_summary_json: state.changeSummaryJson,
       provider_watermark: state.providerWatermark ?? null,
+      replace_watermark: Number(state.providerWatermark !== undefined),
     });
 }
 
@@ -225,6 +225,18 @@ export function readConnectorSourceMetadata(
     )
     .get({ capsuleId, sourceId }) as ConnectorSourceRow | undefined;
   return row === undefined ? undefined : rowToMetadata(row);
+}
+
+export function deleteConnectorSourceMetadata(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceId: KnowledgeSourceId,
+): void {
+  store._internal.db
+    .prepare(
+      "DELETE FROM connector_sources WHERE capsule_id = :capsuleId AND source_id = :sourceId",
+    )
+    .run({ capsuleId, sourceId });
 }
 
 // List every connector source attached to a capsule (a connector pod carries exactly one today;

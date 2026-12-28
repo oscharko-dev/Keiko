@@ -29,7 +29,9 @@
 
 import type { AtlassianSyncFailureReason } from "@oscharko-dev/keiko-contracts";
 import {
+  atlassianSyncItemPath,
   isSafeAtlassianIdentifier,
+  isSafeAtlassianItemId,
   isSafeConfluenceSpaceKey,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { AtlassianCredentialCustodyError } from "./atlassian-credential-custody.js";
@@ -94,7 +96,6 @@ const MAX_COMMENT_PAGES_PER_ITEM = 10;
 const MAX_TITLE_CHARS = 500;
 
 const CONFLUENCE_API_ROOT = "/wiki/api/v2/";
-const NUMERIC_ID_PATTERN = /^\d{1,32}$/u;
 
 export interface ConfluenceSyncSourceOptions {
   readonly baseUrl: string;
@@ -215,7 +216,7 @@ function collectSpaceIds(
     const key = asString(record?.key);
     const id = asString(record?.id);
     if (record === undefined || key === undefined || id === undefined) continue;
-    if (wanted.has(key) && NUMERIC_ID_PATTERN.test(id)) into.set(key, id);
+    if (wanted.has(key) && isSafeAtlassianItemId(id)) into.set(key, id);
   }
 }
 
@@ -251,7 +252,7 @@ function collectPageRefs(
   for (const entry of results) {
     const record = asRecord(entry);
     const id = asString(record?.id);
-    if (record === undefined || id === undefined || !NUMERIC_ID_PATTERN.test(id)) continue;
+    if (record === undefined || id === undefined || !isSafeAtlassianItemId(id)) continue;
     into.push({ itemKey: `confluence:${connectorId}:${id}`, pageId: id });
     // Stop as soon as the ceiling is crossed: the lane only needs to KNOW the scope overflows
     // its item budget (complete=false), not the full overflowing list.
@@ -484,7 +485,7 @@ function composeItem(
     item: {
       itemKey: ref.itemKey,
       title: payload.title,
-      relativePath: `pages/${ref.pageId}.html`,
+      relativePath: atlassianSyncItemPath("confluence", ref.pageId),
       contentHtml,
       byteLength,
       ...(payload.webuiPath === undefined ? {} : { webuiPath: payload.webuiPath }),

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -26,6 +26,9 @@ vi.mock("../../useMcpServerChoices", async (original) => {
 });
 const api = vi.mocked(bffFetchJson);
 const listsReadAgain = vi.mocked(withMcpSettingsChange);
+afterEach(() => {
+  vi.useRealTimers();
+});
 beforeEach(() => {
   api.mockReset();
   listsReadAgain.mockClear();
@@ -65,6 +68,166 @@ it("opens the validated sign-in URL and observes completion without repeating th
   expect(listsReadAgain).toHaveBeenCalledOnce();
   expect(api.mock.calls.filter(([path]) => path.endsWith("/authorization"))).toHaveLength(1);
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+const startedAttempt = (attemptId: string): unknown => ({
+  outcome: "started",
+  attemptId,
+  authorizationUrl: "https://identity.example.test/authorize",
+  expiresAtMs: Date.now() + 300_000,
+});
+it("shows a running sign-in again in a reopened panel and follows it only once", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  api.mockImplementation((path) =>
+    Promise.resolve(
+      path.endsWith("/status") ? { state: "pending" } : startedAttempt("con_reopened"),
+    ),
+  );
+  const looks = (): number => api.mock.calls.filter(([path]) => path.endsWith("/status")).length;
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("link", { name: "Open sign-in page" });
+  cleanup();
+  panel();
+  cleanup();
+  panel();
+  expect(screen.getByRole("link", { name: "Open sign-in page" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+  const before = looks();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(looks() - before).toBe(1);
+  // The attempt ends: no later panel shows it.
+  api.mockImplementation(() => Promise.resolve({ state: "complete" }));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  cleanup();
+  panel();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+});
+it("keeps a start in flight reserved across panel mounts", async () => {
+  let finishStart!: (value: unknown) => void;
+  api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishStart = resolve;
+      }),
+  );
+  api.mockImplementation((path) =>
+    path.endsWith("/status")
+      ? Promise.resolve({ state: "complete" })
+      : Promise.reject(new TypeError("duplicate start")),
+  );
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  cleanup();
+  const reopened = panel();
+  const start = screen.getByRole("button", { name: "Sign in" });
+  const wasDisabled = (start as HTMLButtonElement).disabled;
+  fireEvent.click(start);
+  await act(async () => finishStart(startedAttempt("con_startreserved")));
+  expect(wasDisabled).toBe(true);
+  expect(api.mock.calls.filter(([path]) => path.endsWith("/authorization"))).toHaveLength(1);
+  expect(reopened).toHaveBeenCalledOnce();
+});
+it("follows a sign-in whose start was answered after the panel was closed", async () => {
+  let answer!: (value: unknown) => void;
+  api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  cleanup();
+  api.mockResolvedValue({ state: "complete" });
+  await act(async () => answer(startedAttempt("con_late")));
+  await waitFor(() => expect(listsReadAgain).toHaveBeenCalledOnce());
+  panel();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+});
+it("offers to sign in again in a panel reopened after a cancel", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  api.mockImplementation((path) =>
+    Promise.resolve(
+      path.endsWith("/status") ? { state: "pending" } : startedAttempt("con_cancelled"),
+    ),
+  );
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("link", { name: "Open sign-in page" });
+  api.mockImplementation(() => Promise.resolve({ state: "cancelled" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await screen.findByRole("button", { name: "Sign in" });
+  cleanup();
+  panel();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  // Let the cancelled attempt's last look happen inside this test.
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+});
+it("keeps a cancel in flight reserved across panel mounts", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let finishCancel!: (answer: unknown) => void;
+  let state = "pending";
+  api.mockImplementation((path) => {
+    if (path.endsWith("/cancel"))
+      return new Promise((resolve) => {
+        finishCancel = resolve;
+      });
+    if (path.endsWith("/status")) return Promise.resolve({ state });
+    return Promise.resolve(startedAttempt("con_cancelling"));
+  });
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("link", { name: "Open sign-in page" });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  cleanup();
+  panel();
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  const wasDisabled = (cancel as HTMLButtonElement).disabled;
+  const firstCancel = finishCancel;
+  fireEvent.click(cancel);
+  state = "cancelled";
+  await act(async () => {
+    firstCancel({ state });
+    finishCancel({ state });
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(wasDisabled).toBe(true);
+  expect(api.mock.calls.filter(([path]) => path.endsWith("/cancel"))).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+});
+it("keeps a newer attempt when a cancel is answered late", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let answerCancel!: (value: unknown) => void;
+  let attempts = 0;
+  let firstState = "pending";
+  api.mockImplementation((path, init) => {
+    if (path.endsWith("/cancel"))
+      return new Promise((resolve) => {
+        answerCancel = resolve;
+      });
+    if (!path.endsWith("/status"))
+      return Promise.resolve(startedAttempt(`con_${String((attempts += 1))}`));
+    const body = String(init?.body);
+    return Promise.resolve({ state: body.includes("con_1") ? firstState : "pending" });
+  });
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("link", { name: "Open sign-in page" });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  // The server ended the first attempt before it answered the cancel.
+  firstState = "cancelled";
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  cleanup();
+  panel();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("link", { name: "Open sign-in page" });
+  await act(async () => answerCancel({ state: "cancelled" }));
+  expect(screen.getByRole("link", { name: "Open sign-in page" })).toBeInTheDocument();
+  // Let the newer attempt end inside this test.
+  api.mockImplementation(() => Promise.resolve({ state: "complete" }));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
 });
 it("does not replay a failed authorization POST", async () => {
   api.mockRejectedValueOnce(new Error("synthetic transport failure"));

@@ -7,6 +7,7 @@ import { fetchCapsuleDetail } from "@/lib/local-knowledge-api";
 import type { CapsuleDetail } from "@/lib/local-knowledge-api";
 import { formatError } from "../format-error";
 import { beginPodSelectionEvidence } from "../pod-selection-evidence";
+import { observePodSync, useConnectorSyncFocusRefresh } from "../pod-sync";
 
 type DetailLoadStatus = "loading" | "ready" | "error";
 type DetailLoad = "foreground" | "refresh" | "poll";
@@ -14,13 +15,14 @@ type EvidenceSettlement = ReturnType<typeof beginPodSelectionEvidence>;
 type FinishReplacement = (nextData: CapsuleDetail | null) => boolean;
 
 interface DetailWork {
-  readonly settleEvidence?: EvidenceSettlement;
+  readonly settleEvidence: EvidenceSettlement;
 }
 
 interface DetailScope {
   readonly capsuleId: KnowledgeCapsuleId;
   pending: DetailWork | null;
   ready: boolean;
+  focusRefreshPending: boolean;
 }
 
 export interface CapsuleDetailState {
@@ -36,9 +38,13 @@ export interface CapsuleDetailState {
   readonly beginReplacement: () => FinishReplacement;
 }
 
+const settleQuietly = (): void => {
+  // Background reads have no selection evidence.
+};
+
 function beginWork(scope: DetailScope, quiet: boolean): DetailWork {
-  scope.pending?.settleEvidence?.("stale");
-  const work: DetailWork = quiet ? {} : { settleEvidence: beginPodSelectionEvidence() };
+  scope.pending?.settleEvidence("stale");
+  const work = { settleEvidence: quiet ? settleQuietly : beginPodSelectionEvidence() };
   scope.pending = work;
   return work;
 }
@@ -65,6 +71,12 @@ function finishCurrentWork(
   return true;
 }
 
+function takeFocusRefresh(active: DetailScope | null, scope: DetailScope): boolean {
+  if (active !== scope || scope.pending !== null || !scope.focusRefreshPending) return false;
+  scope.focusRefreshPending = false;
+  return true;
+}
+
 export function useCapsuleDetail(
   capsuleId: KnowledgeCapsuleId,
   fetchImpl: typeof fetchCapsuleDetail = fetchCapsuleDetail,
@@ -85,11 +97,11 @@ export function useCapsuleDetail(
       setLoadError(formatError(error));
       setLoadStatus("error");
     }
-    work.settleEvidence?.("failed");
+    work.settleEvidence("failed");
   }, []);
 
   const load = useCallback(
-    async (requested: DetailLoad = "foreground"): Promise<void> => {
+    async function readDetail(requested: DetailLoad = "foreground"): Promise<void> {
       const read = startRead(activeScope.current, capsuleId, requested);
       if (read === null) return;
       const { scope, mode, work } = read;
@@ -98,7 +110,7 @@ export function useCapsuleDetail(
         setData(null);
         setLoadError("No Knowledge Pod selected.");
         setLoadStatus("error");
-        work.settleEvidence?.("unavailable");
+        work.settleEvidence("unavailable");
         return;
       }
       if (mode === "foreground") {
@@ -114,22 +126,29 @@ export function useCapsuleDetail(
         setData(result);
         setRefreshError(null);
         setLoadStatus("ready");
-        work.settleEvidence?.("applied");
+        work.settleEvidence("applied");
       } catch (error) {
         if (!finishCurrentWork(activeScope.current, scope, work)) return;
         settleFailure(error, mode, work);
+      } finally {
+        if (takeFocusRefresh(activeScope.current, scope)) void readDetail("poll");
       }
     },
     [capsuleId, fetchImpl, settleFailure],
   );
 
   useEffect(() => {
-    const scope: DetailScope = { capsuleId, pending: null, ready: false };
+    const scope: DetailScope = {
+      capsuleId,
+      pending: null,
+      ready: false,
+      focusRefreshPending: false,
+    };
     activeScope.current = scope;
     void load();
     return (): void => {
       if (activeScope.current === scope) activeScope.current = null;
-      scope.pending?.settleEvidence?.("cancelled");
+      scope.pending?.settleEvidence("cancelled");
     };
   }, [capsuleId, load]);
 
@@ -174,6 +193,17 @@ export function useCapsuleDetail(
     };
   }, [data?.capsule.lifecycleState, data?.indexingJobs, load]);
 
+  useEffect(() => {
+    if (data?.capsule.id === capsuleId) void observePodSync(capsuleId, data.activeSyncJobId);
+  }, [capsuleId, data]);
+
+  useConnectorSyncFocusRefresh(() => {
+    const scope = activeScope.current;
+    if (scope === null) return;
+    if (scope.pending !== null) scope.focusRefreshPending = true;
+    else void load("poll");
+  });
+
   function reload(): void {
     void load();
   }
@@ -195,17 +225,21 @@ export function useCapsuleDetail(
     const work = beginWork(replacementScope, false);
     return (nextData): boolean => {
       if (!finishCurrentWork(activeScope.current, replacementScope, work)) return false;
-      if (nextData === null) {
-        work.settleEvidence?.("failed");
+      try {
+        if (nextData === null) {
+          work.settleEvidence("failed");
+          return true;
+        }
+        if (nextData.capsule.id !== capsuleId) {
+          work.settleEvidence("stale");
+          return false;
+        }
+        setData(nextData);
+        work.settleEvidence("applied");
         return true;
+      } finally {
+        if (takeFocusRefresh(activeScope.current, replacementScope)) void load("poll");
       }
-      if (nextData.capsule.id !== capsuleId) {
-        work.settleEvidence?.("stale");
-        return false;
-      }
-      setData(nextData);
-      work.settleEvidence?.("applied");
-      return true;
     };
   }
 

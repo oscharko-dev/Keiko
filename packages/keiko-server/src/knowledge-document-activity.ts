@@ -3,6 +3,10 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
+import {
+  KNOWLEDGE_RETRIEVAL_MODES,
+  type KnowledgeRetrievalMode,
+} from "./knowledge-retrieval-mode.js";
 
 import {
   KNOWLEDGE_STALE_SOURCE_REASONS,
@@ -45,10 +49,15 @@ export interface KnowledgeReviewObservation {
   readonly reviewActualCount?: number;
 }
 
-/** Follow-up search of one `retrieve` call (#4799): what it added and what the turn has left. */
+/** Follow-up search of one `retrieve` call (#4799): what it added, what the turn has left, how it searched. */
 export interface KnowledgeRetrieveObservation {
   readonly newPassageCount?: number;
   readonly remainingSearchCount?: number;
+  readonly retrievalMode?: KnowledgeRetrievalMode;
+  /** Passages shortened to fit the model window, result size or configured length. */
+  readonly shortenedPassageCount?: number;
+  /** Delivered citations read through the passage reader when a whole projection was unavailable. */
+  readonly boundedPassageCount?: number;
 }
 
 export interface KnowledgeDocumentActivity
@@ -61,6 +70,8 @@ export interface KnowledgeDocumentActivity
   readonly hasNextPage: boolean;
   readonly cached: boolean;
   readonly sourceRefusal?: KnowledgeStaleSourceReason;
+  /** Served although the document list changed during the call: a Pod is being processed. */
+  readonly listingChanged?: true;
   readonly requirementCount?: number;
   readonly readRequirementCount?: number;
   readonly reviewedDocumentCount?: number;
@@ -100,6 +111,7 @@ const OPERATION = defineActivityLogOperation({
       required: false,
       values: KNOWLEDGE_STALE_SOURCE_REASONS,
     },
+    listingChanged: { type: "boolean", dataClass: "closed-enum", required: false },
     requirementCount: { ...COUNT, required: false },
     readRequirementCount: { ...COUNT, required: false },
     reviewedDocumentCount: { ...COUNT, required: false },
@@ -107,6 +119,14 @@ const OPERATION = defineActivityLogOperation({
     draftBatchCoveredRequirementCount: { ...COUNT, required: false },
     newPassageCount: { ...COUNT, required: false },
     remainingSearchCount: { ...COUNT, required: false },
+    retrievalMode: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: KNOWLEDGE_RETRIEVAL_MODES,
+    },
+    shortenedPassageCount: { ...COUNT, required: false },
+    boundedPassageCount: { ...COUNT, required: false },
     reviewFailureStage: {
       type: "string",
       dataClass: "closed-enum",
