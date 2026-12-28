@@ -208,6 +208,7 @@ function conditionExpression(condition, event, pullRequestState) {
     .replace(TREE_REUSE_GUARD, (_match, negation) => String(negation === "!"))
     .replace(BROWSER_ENGINE_SCOPE_GUARD, (_match, operator) => String(operator === "!="))
     .replace(HOTFIX_LANE_GUARD, (_match, operator) => String(operator === "!="))
+    .replace(MEASUREMENTS_GUARD, (_match, operator) => String(operator === "!="))
     .replace(UNKNOWN_REFERENCE, (value) => {
       return value === "true" || value === "false" ? value : "unknown";
     })
@@ -248,6 +249,12 @@ const BROWSER_ENGINE_SCOPE_GUARD =
 // the hotfix in its candidate merge tree, so the guard keeps the suite's class. The
 // written-the-other-way form (`== 'true'`) is genuinely restrictive and stays false.
 const HOTFIX_LANE_GUARD = /needs\.verified-tree\.outputs\.hotfix-lane\s*(==|!=)\s*(['"])true\2/gu;
+
+// The trusted selector admits measurement records only on dev. Any input
+// that can change the product keeps the ordinary PR and push protection.
+// Accept exactly that guard and keep its inverse restrictive.
+const MEASUREMENTS_GUARD =
+  /\bneeds\.verified-tree\.outputs\.measurements-only\s*(==|!=)\s*(['"])true\2/gu;
 
 const EVENT_COMPARISON = /github\.event_name\s*(==|!=)\s*(['"])([^'"]+)\2/gu;
 const BASE_REF_COMPARISON = /github\.base_ref\s*(==|!=)\s*(['"])([^'"]+)\2/gu;

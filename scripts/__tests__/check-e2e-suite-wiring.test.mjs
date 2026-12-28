@@ -285,6 +285,15 @@ jobs:
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(inverted))).toBe("unwired");
     });
 
+    it.each([
+      ["needs.verified-tree.outputs.measurements-only != 'true'", "runs-per-pr"],
+      ["needs.verified-tree.outputs.measurements-only == 'true'", "unwired"],
+      ["needs.verified-tree.outputs.measurements-only != 'false'", "unwired"],
+      ["needs.verified-tree.outputs.measurements-only != 'true' && false", "unwired"],
+    ])("recognizes the records guard with its actual polarity: %s", (expression, protection) => {
+      expect(suiteProtectionClass("test:e2e:guarded", guardedLane(expression))).toBe(protection);
+    });
+
     it("does not accept an unrelated output as if it were the guard", () => {
       const other = "always() && needs.verified-tree.outputs.something-else != 'true'";
       expect(suiteProtectionClass("test:e2e:guarded", guardedLane(other))).toBe("unwired");
