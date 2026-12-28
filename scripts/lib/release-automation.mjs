@@ -286,8 +286,19 @@ export function readBuildRuns(runGh, repository, sha) {
   return listing.workflow_runs;
 }
 
+function requireCompletePage(listing, total, seen) {
+  if (
+    !Number.isSafeInteger(total) ||
+    listing.total_count !== total ||
+    listing.check_runs.length !== Math.min(PAGE_SIZE, total - seen)
+  ) {
+    fail("The release qualification inventory is incomplete or changed during pagination.");
+  }
+}
+
 /** The check runs (latest per name) and commit statuses of `sha`, every page of them. */
-function readCheckRuns(runGh, repository, sha) {
+function readCheckRuns(runGh, repository, sha, requireInventory = false) {
+  let total;
   const checkRuns = [];
   for (let page = 1; page <= PAGE_LIMIT; page += 1) {
     const listing = readFound(
@@ -296,10 +307,19 @@ function readCheckRuns(runGh, repository, sha) {
       `the check runs of ${sha}`,
     );
     if (!Array.isArray(listing?.check_runs)) fail(`the check runs of ${sha} are malformed.`);
+    if (requireInventory) {
+      total ??= listing.total_count;
+      requireCompletePage(listing, total, checkRuns.length);
+    }
     checkRuns.push(...listing.check_runs);
     if (listing.check_runs.length < PAGE_SIZE) return checkRuns;
   }
   return fail(`the check runs of ${sha} span more than ${PAGE_LIMIT} pages.`);
+}
+
+/** A skipped release job requires a stable, complete inventory on the publication SHA. */
+export function readQualificationChecks(runGh, repository, sha) {
+  return readCheckRuns(runGh, repository, sha, true);
 }
 
 export function readCommitChecks(runGh, repository, sha) {
@@ -322,16 +342,6 @@ function candidateCheckRuns(runGh, repository, headSha, treeSha) {
     // Evidence that cannot be read completely is no evidence: the check stays `skipped`.
     return [];
   }
-}
-
-/**
- * ADR-0178 for the advance decision. The check runs of ONE pull-request head that carries the
- * byte-identical tree of `sha`, or none: the same lookup the publish job's verifier performs
- * (fetchTreeIdenticalCheckRuns), so a gate the dev run reused is judged identically by both. Every
- * unreadable step yields no evidence, never a guess.
- */
-export function readTreeIdenticalCheckRuns(runGh, repository, sha) {
-  return treeIdenticalEvidence(runGh, repository, sha).runs;
 }
 
 function treeIdenticalEvidence(runGh, repository, sha) {
