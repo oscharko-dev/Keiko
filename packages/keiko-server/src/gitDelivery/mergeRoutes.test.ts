@@ -537,6 +537,81 @@ describe("merge preview (read-only)", () => {
     expect(body.recommendation).toBe("blocked");
   });
 
+  it("records an observed empty strategy list as a known refusal", async () => {
+    const activity: ServerLogEvent[] = [];
+    const handler = createHandleMergePreview({
+      execution: seams({
+        mergeAdapterFactory: () =>
+          recordingMergeAdapter({
+            ...READY_PROVIDER,
+            providerCapableStrategies: [],
+          }).adapter,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+    const res = await handler(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-strategies-empty" },
+      deps(),
+    );
+    expect(res.body).toMatchObject({
+      requestedStrategyEligible: false,
+      eligibleStrategies: [],
+      readiness: { blockers: [expect.objectContaining({ code: "strategy-unavailable" })] },
+    });
+    expect(activity).toContainEqual(
+      expect.objectContaining({
+        op: "git.delivery.readiness.observed",
+        correlationId: "merge-strategies-empty",
+        extra: expect.objectContaining({ state: "observed", strategyCount: 0 }),
+      }),
+    );
+  });
+
+  it("reports unreadable strategy eligibility separately from a verified policy refusal", async () => {
+    const activity: ServerLogEvent[] = [];
+    const handler = createHandleMergePreview({
+      execution: seams({
+        mergeAdapterFactory: () =>
+          recordingMergeAdapter({
+            ...READY_PROVIDER,
+            providerError: true,
+          }).adapter,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+    const res = await handler(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-strategies-unavailable" },
+      deps(),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      requestedStrategyEligible: null,
+      eligibleStrategies: [],
+      readiness: {
+        mergeable: false,
+        blockers: [expect.objectContaining({ code: "provider-error" })],
+      },
+    });
+    expect(res.body).not.toHaveProperty("selectedDefaultStrategy");
+    expect(activity).toHaveLength(1);
+    expect(activity[0]?.extra).not.toHaveProperty("strategyCount");
+    expect(activity).toContainEqual(
+      expect.objectContaining({
+        op: "git.delivery.readiness.observed",
+        correlationId: "merge-strategies-unavailable",
+        extra: expect.objectContaining({ state: "unknown", providerError: true }),
+      }),
+    );
+  });
+
   it("marks a provider-incapable strategy as not eligible (AC2)", async () => {
     const handler = createHandleMergePreview({
       execution: seams({

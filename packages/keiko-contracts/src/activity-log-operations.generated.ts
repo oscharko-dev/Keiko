@@ -35764,6 +35764,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      strategyCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       errorClass: {
         type: "string",
         dataClass: "error-kind",

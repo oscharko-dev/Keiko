@@ -165,6 +165,86 @@ describe("GovernedMergeCard", () => {
     expect(select.value).toBe("squash");
   });
 
+  it("distinguishes an unreadable strategy list from a strategy that is not allowed", async () => {
+    const mergePreview = vi.fn(async () =>
+      makePreview({
+        requestedStrategyEligible: null,
+        eligibleStrategies: [],
+        recommendation: "blocked",
+        readiness: {
+          mergeable: false,
+          blockers: [{ code: "provider-error", severity: "blocking", remediation: "internal" }],
+        },
+      }),
+    );
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+    fillTarget();
+    expect(
+      screen.getByText("Run Preview to check which merge strategies are allowed."),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(
+      await screen.findByText(
+        "Keiko could not verify the allowed merge strategies. Run Preview again.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/can’t use .* for this merge/u)).not.toBeInTheDocument();
+    expect(screen.getByTestId("gm-strategy")).toBeDisabled();
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+  });
+
+  it("explains a verified empty strategy list", async () => {
+    const mergePreview = vi.fn(async () =>
+      makePreview({
+        requestedStrategyEligible: false,
+        eligibleStrategies: [],
+        recommendation: "blocked",
+        readiness: {
+          mergeable: false,
+          blockers: [
+            { code: "strategy-unavailable", severity: "blocking", remediation: "user-actionable" },
+          ],
+        },
+      }),
+    );
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+    fillTarget();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(
+      await screen.findByText(
+        "Keiko has no merge strategy it can use for this pull request. Check the repository’s merge settings on GitHub.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId("gm-strategy")).toBeDisabled();
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+  });
+
+  it("discards old strategies when a new Preview fails", async () => {
+    const mergePreview = vi
+      .fn<GovernedMergeClient["mergePreview"]>()
+      .mockResolvedValueOnce(makePreview())
+      .mockRejectedValueOnce(new Error("network unavailable"));
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+    fillTarget();
+    const preview = screen.getByRole("button", { name: "Preview" });
+    fireEvent.click(preview);
+    expect(await screen.findByText("The pull request is ready to merge.")).toBeVisible();
+    expect(screen.getByTestId("gm-submit")).toBeEnabled();
+
+    fireEvent.click(preview);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("gm-live")).not.toHaveTextContent("Merge preview is ready.");
+    expect(
+      await screen.findByText(
+        "Keiko could not verify the allowed merge strategies. Run Preview again.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId("gm-strategy")).toBeDisabled();
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+  });
+
   it("flags an ineligible requested strategy", async () => {
     const mergePreview = vi.fn(async () =>
       makePreview({
@@ -179,7 +259,7 @@ describe("GovernedMergeCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent(
-      "The requested strategy “Rebase and merge” is not eligible. Defaulting to “Squash and merge”.",
+      "You can’t use “Rebase and merge” for this merge. Choose one of the offered strategies and run Preview again.",
     );
     expect(screen.getByRole("option", { name: "Squash and merge" })).toBeInTheDocument();
   });

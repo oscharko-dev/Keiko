@@ -7661,9 +7661,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.strategyMergeCommit": "Merge-Commit erstellen",
   "governedDelivery.ui.strategyProviderDefault": "Standard des Anbieters",
   "governedDelivery.ui.strategyIneligible":
-    "Die angeforderte Strategie „{strategy}“ ist nicht zulässig.",
-  "governedDelivery.ui.strategyDefault": "Keiko wählt „{strategy}“ als Standard.",
-  "governedDelivery.ui.runPreview": "Vorschau ausführen, um zulässige Strategien zu laden",
+    "Du kannst „{strategy}“ für diesen Merge nicht verwenden. Wähle eine angebotene Strategie und öffne die Vorschau erneut.",
   "governedDelivery.ui.deleteBranch": "Head-Branch nach dem Merge löschen",
   "governedDelivery.ui.highRiskAria": "Bestätigung für Merge mit hohem Risiko",
   "governedDelivery.ui.highRisk": "Bestätigung bei hohem Risiko",

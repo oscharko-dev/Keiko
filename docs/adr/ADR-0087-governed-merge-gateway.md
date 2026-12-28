@@ -156,6 +156,12 @@ and exact-head technical-readiness projection are the further #3388 work on this
 
 `GitMergeStrategyPolicy` (`allowedStrategies: GitDeliveryMergeStrategyHint[]`) expresses the deployment's permitted strategies; the provider repository advertises its capable strategies. `deriveEligibleMergeStrategies(requested, policy, providerCapable)` returns the eligible set (intersection), a deterministic default selection, and whether the requested strategy is eligible. A requested strategy outside the eligible set yields a `strategy-unavailable` block. The UI strategy selector is populated from the eligible set returned by the preview; it never defaults to a hard-coded strategy (AC2).
 
+Preview distinguishes a verified empty intersection from a read that could not verify the provider's
+capabilities or branch rules. An incomplete read reports unknown requested-strategy eligibility and
+offers no strategies. A new Preview retires the previous choices until its own response arrives.
+The correlated readiness observation records the provider strategy count only for a complete read.
+
+
 ### D5 — Provider-failure normalization: neutral rejection enum in contracts, GitHub classifier in keiko-tools
 
 `GitMergeRejectionReason` is a closed union: `not-mergeable | checks-failing | approvals-missing | conflict | head-modified | strategy-unavailable | branch-protection | already-merged | not-found | permission-denied | rate-limited | provider-unavailable | unknown`. Exhaustive `GIT_MERGE_REJECTION_ERROR_CODE` and `GIT_MERGE_REJECTION_DISPOSITION` tables map each reason to a `GitDeliveryExecutionErrorCode` and a `GitDeliveryRecoveryDisposition` (both reused). `classifyGitMergeRejection` (keiko-tools) matches GitHub's English error tokens against an ordered phrase table; the neutral enum and tables (contracts) change slowly and are test-driven in isolation.

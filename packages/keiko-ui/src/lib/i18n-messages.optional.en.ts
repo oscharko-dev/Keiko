@@ -7302,9 +7302,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.strategyRebase": "Rebase and merge",
   "governedDelivery.ui.strategyMergeCommit": "Create a merge commit",
   "governedDelivery.ui.strategyProviderDefault": "Provider default",
-  "governedDelivery.ui.strategyIneligible": "The requested strategy “{strategy}” is not eligible.",
-  "governedDelivery.ui.strategyDefault": "Defaulting to “{strategy}”.",
-  "governedDelivery.ui.runPreview": "Run preview to load eligible strategies",
+  "governedDelivery.ui.strategyIneligible":
+    "You can’t use “{strategy}” for this merge. Choose one of the offered strategies and run Preview again.",
   "governedDelivery.ui.deleteBranch": "Delete head branch after merge",
   "governedDelivery.ui.highRiskAria": "High-risk merge confirmation",
   "governedDelivery.ui.highRisk": "High-risk confirmation",

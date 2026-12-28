@@ -66,6 +66,7 @@ const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
     },
     providerError: { type: "boolean", dataClass: "closed-enum", required: true },
     count: { type: "integer", dataClass: "count", required: true },
+    strategyCount: { type: "integer", dataClass: "count", required: false },
     errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     code: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     gatewayRequestId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
@@ -226,8 +227,9 @@ function logReadinessObservation(
           : {}),
       },
       {
-        state: result.providerError === true ? "unknown" : "observed",
-        providerError: result.providerError === true,
+        state: providerFailed ? "unknown" : "observed",
+        providerError: providerFailed,
+        ...(!providerFailed ? { strategyCount: result.providerCapableStrategies.length } : {}),
         count: result.checks?.total ?? 0,
         ...failureFields,
       },
@@ -337,7 +339,7 @@ export interface GitDeliveryMergePreviewBody {
   // default (AC2).
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategyHint[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategyHint;
-  readonly requestedStrategyEligible: boolean;
+  readonly requestedStrategyEligible: boolean | null;
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
   readonly requiresApproval: boolean;
@@ -355,7 +357,7 @@ interface MergePreviewParts {
   readonly requiresApproval: boolean;
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategyHint[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategyHint;
-  readonly requestedStrategyEligible: boolean;
+  readonly requestedStrategyEligible: boolean | null;
   readonly readiness: GitMergeReadinessSummary;
   readonly recommendation: string;
 }
@@ -372,21 +374,24 @@ function deriveMergePreviewParts(
     activeProviderCapabilities: [],
   });
   const effective = evaluateGitMergeEffectivePolicy(decision, command.baseBranchName, []);
-  const eligibility = deriveEligibleMergeStrategies(
-    command.mergeStrategy,
-    strategyPolicy,
-    provider.providerCapableStrategies,
-    // Same base-branch history rule the gateway applies, so the preview an operator sees and the
-    // execution path agree on which strategies the base can actually accept.
-    { linearHistoryRequired: provider.branchProtection?.linearHistoryRequired ?? false },
-  );
+  // An incomplete read can miss either repository capabilities or the base branch's rules.
+  // An empty intersection is a result only when those observations are complete.
+  const eligibility =
+    provider.providerError === true
+      ? undefined
+      : deriveEligibleMergeStrategies(
+          command.mergeStrategy,
+          strategyPolicy,
+          provider.providerCapableStrategies,
+          { linearHistoryRequired: provider.branchProtection?.linearHistoryRequired ?? false },
+        );
   const readiness = gitMergeReadinessFor({
     ...(provider.pullRequest !== undefined ? { pullRequest: provider.pullRequest } : {}),
     ...(provider.checks !== undefined ? { checks: provider.checks } : {}),
     ...(provider.branchProtection !== undefined
       ? { branchProtection: provider.branchProtection }
       : {}),
-    strategyEligible: eligibility.requestedEligible,
+    strategyEligible: eligibility?.requestedEligible,
     ...(provider.providerError === true ? { providerError: true } : {}),
   });
   const requiresApproval = effective.outcome === "approval-gated";
@@ -394,11 +399,11 @@ function deriveMergePreviewParts(
     effectiveOutcome: effective.outcome,
     ...(effective.outcome === "blocked" ? { blockReason: effective.blockReason } : {}),
     requiresApproval,
-    eligibleStrategies: eligibility.eligible,
-    ...(eligibility.selectedDefault !== undefined
+    eligibleStrategies: eligibility?.eligible ?? [],
+    ...(eligibility?.selectedDefault !== undefined
       ? { selectedDefaultStrategy: eligibility.selectedDefault }
       : {}),
-    requestedStrategyEligible: eligibility.requestedEligible,
+    requestedStrategyEligible: eligibility?.requestedEligible ?? null,
     readiness,
     // The preview has no approval token, so approvalSatisfied is false.
     recommendation: gitMergeRecommendationFor(readiness, {

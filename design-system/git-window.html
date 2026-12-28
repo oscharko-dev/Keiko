@@ -3307,6 +3307,84 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             >
           </div>
         </details>
+        <h3 id="merge-strategy-availability">When the strategy cannot be chosen</h3>
+        <p>
+          Separate a preview that has not run, a read that could not verify the options, and an
+          answer that leaves no usable strategy.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-strategy-availability">
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>Run Preview to check which merge strategies are allowed.</p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>Öffne die Vorschau, um die erlaubten Merge-Strategien zu prüfen.</p>
+          </div>
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>Keiko could not verify the allowed merge strategies. Run Preview again.</p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko konnte die erlaubten Merge-Strategien nicht ermitteln. Öffne die Vorschau
+              erneut.
+            </p>
+          </div>
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko has no merge strategy it can use for this pull request. Check the repository’s
+              merge settings on GitHub.
+            </p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko kann für diesen Pull Request keine Merge-Strategie verwenden. Prüfe auf GitHub
+              die Merge-Einstellungen des Repositorys.
+            </p>
+          </div>
+        </div>
+        <p>
+          When Preview can verify the options and the requested one is unavailable, name it and ask
+          the person to choose one of the offered strategies, then run Preview again.
+        </p>
+        <p lang="de">
+          „Diese Strategie ist für den Merge nicht verfügbar. Wähle eine angebotene Strategie und
+          öffne die Vorschau erneut.“
+        </p>
         <h3 id="merge-feedback">Merge readiness and result</h3>
         <p>
           Say what GitHub confirmed and what the person can do next. Use the

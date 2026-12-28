@@ -127,13 +127,18 @@ function blockerNotice(blocker: GitDeliveryMergeBlocker): Notice {
 }
 
 function previewNotices(preview: GitDeliveryMergePreviewResponse): readonly Notice[] {
-  const blockers = preview.readiness.blockers.map(blockerNotice);
+  // The strategy field explains why nothing is offered or how to choose an eligible option.
+  const blockers = preview.readiness.blockers
+    .filter(({ code }) => code !== "strategy-unavailable")
+    .map(blockerNotice);
   if (preview.policyOutcome === "blocked") {
     return [noticeFor(POLICY_BLOCKS, preview.policyBlockReason ?? "", POLICY), ...blockers];
   }
   if (preview.policyOutcome !== "allowed" && preview.policyOutcome !== "approval-gated")
     return [UNKNOWN_READINESS, ...blockers];
-  if (!preview.readiness.mergeable) return blockers.length > 0 ? blockers : [UNKNOWN_READINESS];
+  if (!preview.readiness.mergeable) {
+    return preview.readiness.blockers.length > 0 ? blockers : [UNKNOWN_READINESS];
+  }
   return [noticeFor(RECOMMENDATIONS, preview.recommendation, UNKNOWN_READINESS), ...blockers];
 }
 

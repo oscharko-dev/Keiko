@@ -54,6 +54,11 @@ const EN = {
   branchDeleted: "Keiko deleted the head branch on GitHub.",
   branchKept: "Keiko did not delete the head branch on GitHub.",
   unknownStrategy: "Unknown merge strategy",
+  chooseStrategy: "Choose a strategy",
+  strategyUnchecked: "Run Preview to check which merge strategies are allowed.",
+  strategyUnreadable: "Keiko could not verify the allowed merge strategies. Run Preview again.",
+  noStrategy:
+    "Keiko has no merge strategy it can use for this pull request. Check the repository’s merge settings on GitHub.",
   requestNext: "Check the pull request on GitHub, then run Preview again.",
   approveBaseChange: "This merge changes the base branch on GitHub.",
 };
@@ -121,6 +126,12 @@ const DE: Readonly<Record<MergeMessageKey, string>> = {
   branchDeleted: "Keiko hat den Head-Branch auf GitHub gelöscht.",
   branchKept: "Keiko hat den Head-Branch auf GitHub nicht gelöscht.",
   unknownStrategy: "Unbekannte Merge-Strategie",
+  chooseStrategy: "Strategie wählen",
+  strategyUnchecked: "Öffne die Vorschau, um die erlaubten Merge-Strategien zu prüfen.",
+  strategyUnreadable:
+    "Keiko konnte die erlaubten Merge-Strategien nicht ermitteln. Öffne die Vorschau erneut.",
+  noStrategy:
+    "Keiko kann für diesen Pull Request keine Merge-Strategie verwenden. Prüfe auf GitHub die Merge-Einstellungen des Repositorys.",
   requestNext: "Prüfe den Pull Request auf GitHub und öffne dann die Vorschau erneut.",
   approveBaseChange: "Dieser Merge ändert den Basis-Branch auf GitHub.",
 };

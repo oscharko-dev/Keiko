@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "469918a8ebecde27b17b639bb2e6f1a5fbbc9f279367161be0264a37c12eabdc",
+    "catalogDigest": "64482ede5b2876226e8429492db33acf9aec992834af8cec52cd2f4e265e897b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -37221,6 +37221,11 @@
             "dataClass": "count",
             "required": true
           },
+          "strategyCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "errorClass": {
             "type": "string",
             "dataClass": "error-kind",
@@ -37271,7 +37276,7 @@
         "proofIds": ["git.delivery.readiness.observed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:53",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:217"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:218"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -123839,6 +123844,12 @@
                   "type": "string",
                   "dataClass": "closed-enum",
                   "required": true
+                },
+                {
+                  "name": "strategyCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
                 }
               ],
               "evidenceClasses": [

@@ -3555,7 +3555,8 @@ export interface GitDeliveryMergePreviewResponse {
   // default; it defaults the selection to selectedDefaultStrategy (AC2).
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategy[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategy;
-  readonly requestedStrategyEligible: boolean;
+  // Null when GitHub’s repository settings or branch rules could not be verified.
+  readonly requestedStrategyEligible: boolean | null;
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
   readonly requiresApproval: boolean;
