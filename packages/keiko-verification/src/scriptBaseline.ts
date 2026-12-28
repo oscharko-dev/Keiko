@@ -51,8 +51,12 @@ export function takePackageScriptBaseline(
   reportBaselineFailure?: (error: unknown) => void,
 ): PackageScriptBaseline {
   // What is not there is an ordinary unknown; only what cannot be read is a failure.
+  // One report a baseline: the search meets the same folder several times.
+  let reported = false;
   const onFailure = (error: unknown): void => {
-    if (!isMissingPackageEntry(error)) reportBaselineFailure?.(error);
+    if (reported || isMissingPackageEntry(error)) return;
+    reported = true;
+    reportBaselineFailure?.(error);
   };
   const { folders, complete } = packageFolders(workspace, fs, limits, onFailure);
   const atStartProbe = { workspace, fs, onFailure };

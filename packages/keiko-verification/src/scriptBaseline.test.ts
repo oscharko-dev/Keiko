@@ -471,6 +471,15 @@ describe("a call the reader cannot resolve", () => {
     'npm "$TASK"',
     "npm test>log.txt",
     "pnpm $TASK",
+    "env $PM run lint",
+    "npx $TOOL run lint",
+    "exec ${PM} run lint",
+    "time $PM run lint",
+    "! $PM run lint",
+    "cross-env CI=1 $PM lint",
+    "npm ru lint",
+    "npm install-t",
+    "npm pack",
   ])("claims nothing for %s", (check) => {
     expect(changedUnder(check)).toBe("unknown");
   });
@@ -483,11 +492,22 @@ describe("a call the reader cannot resolve", () => {
     "npm install-ci-test",
     "npm clean-install-test",
     "pnpm install-test",
+    "npm rum test",
+    "npm urn test",
   ])("counts the test script that %s runs", (check) => {
     expect(changedUnder(check)).toBe("changed");
   });
 
-  it.each(['echo "npm run lint"', "npm ci", "npm install"])("runs no script in %s", (check) => {
+  it.each([
+    'echo "npm run lint"',
+    "npm ci",
+    "npm install",
+    "npm audit --omit=dev",
+    "npm ls",
+    "$HOME/.bun/bin/bun test",
+    "$JAVA_HOME/bin/java -version",
+    "tsc --outDir $OUT",
+  ])("runs no script in %s", (check) => {
     expect(changedUnder(check)).toBe("unchanged");
   });
 
