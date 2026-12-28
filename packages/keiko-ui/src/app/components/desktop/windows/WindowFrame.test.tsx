@@ -22,6 +22,7 @@ function stubPlatform(platform: string): void {
 
 afterEach(() => {
   stubPlatform(originalPlatform);
+  vi.restoreAllMocks();
 });
 
 function appWindow(patch: Partial<AppWindow> = {}): AppWindow {
@@ -2042,6 +2043,27 @@ describe("WindowFrame content zoom controls", () => {
     await user.click(screen.getByRole("button", { name: "Fit content" }));
 
     expect(update).toHaveBeenCalledWith("git-1", { zoom: 1 });
+  });
+
+  it("fits a tiny window into the part of its frame that the viewport leaves in height", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(720);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(160);
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 721.6667, h: 640, zoom: 2 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fit content" }));
+
+    expect(update).toHaveBeenCalledWith("git-1", { zoom: 0.6 });
   });
 
   it.each([
