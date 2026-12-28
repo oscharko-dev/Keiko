@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bindReports, outputs, samePull } from "../resolve-ci-correction.mjs";
+import { windowsResults, bindReports, outputs, samePull } from "../resolve-ci-correction.mjs";
 import { correctionEntries, conclusionsOf, proofOf } from "../resolve-verified-tree-evidence.mjs";
 import { inheritMeasurements, receipt } from "../lib/ci-correction.mjs";
 import { parse } from "yaml";
@@ -319,3 +319,23 @@ it("invalidates both Windows and Linux when a previously unseen path is present"
     selectCorrections(entries, [{ ...candidate, paths: [...helper, "scripts/new.mjs"] }]).size,
   ).toBe(0);
 });
+it.each(["failure", "cancelled", "skipped", "success"])(
+  "keeps the latest Windows status when native quality is %s",
+  (state) => {
+    const { name } = entries.find((entry) => entry.leg?.platform_target === "windows-x64");
+    const jobs = new Map([
+      [
+        name,
+        {
+          name,
+          conclusion: state,
+          steps: [{ name: "Verify productive native sources on Windows", conclusion: state }],
+        },
+      ],
+    ]);
+    const latest = { ...candidate, results: windowsResults(jobs, true) };
+    const selected = selectCorrections(entries, [latest, candidate]);
+    if (state === "failure" || state === "cancelled") expect(selected.has(name)).toBe(false);
+    else expect(selected.get(name)).toBe(run);
+  },
+);

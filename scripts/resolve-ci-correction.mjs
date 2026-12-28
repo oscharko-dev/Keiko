@@ -62,10 +62,14 @@ async function candidate(run, pull, changes) {
   if (!paths.length) return null;
   const jobs = await newestJobs(pull.repo, run.id, pull.token);
   if (!recordsOf(jobs).includes("CI base " + pull.base)) return null;
+  return { run, paths, results: windowsResults(jobs, process.env.KEIKO_WINDOWS === "true") };
+}
+export function windowsResults(jobs, requiresNative) {
   const results = conclusionsOf(jobs);
   const target = "Portable secure-read smoke (windows-x64)";
   if (
-    process.env.KEIKO_WINDOWS === "true" &&
+    requiresNative &&
+    results.get(target) === "success" &&
     !jobs
       .get(target)
       ?.steps?.some(
@@ -75,7 +79,7 @@ async function candidate(run, pull, changes) {
       )
   )
     results.delete(target);
-  return { run, paths, results };
+  return results;
 }
 
 async function priorHeads(pull, read, changes) {
