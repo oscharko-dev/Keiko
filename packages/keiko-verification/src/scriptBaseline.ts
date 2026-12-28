@@ -57,12 +57,7 @@ export function takePackageScriptBaseline(
   const { folders, complete } = packageFolders(workspace, fs, limits, onFailure);
   const atStartProbe = { workspace, fs, onFailure };
   const rootAtStart = probePackageManifest(atStartProbe, "");
-  const before = new Map(
-    ["", ...folders].map((folder) => [
-      folder,
-      tableOf(atStartProbe, folder),
-    ]),
-  );
+  const before = new Map(["", ...folders].map((folder) => [folder, tableOf(atStartProbe, folder)]));
   // A package a complete search did not find is new, and so are its scripts.
   const atStart = (home: string): Scripts | undefined =>
     before.has(home) || !complete || !searchedForPackages(home) ? before.get(home) : {};

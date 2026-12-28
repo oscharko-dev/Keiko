@@ -65,7 +65,6 @@ import {
   countChunksForDocument,
   deleteChunksForDocument,
   hasStaleChunksForDocument,
-  selectDocumentParserId,
 } from "../chunking/chunker-persist.js";
 import {
   chunkingStrategyKey,

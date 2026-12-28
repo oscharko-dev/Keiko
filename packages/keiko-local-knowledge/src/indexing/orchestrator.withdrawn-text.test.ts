@@ -127,7 +127,7 @@ describe("a pod that is moved while a run takes a document out", () => {
             ...DEFAULT_EMBEDDING,
             modelId: "moved-model",
           });
-          return (fs.readFileBytes as NonNullable<typeof fs.readFileBytes>)(path, ...rest);
+          return fs.readFileBytes!(path, ...rest);
         },
       },
     });
