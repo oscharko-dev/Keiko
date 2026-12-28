@@ -60,6 +60,13 @@ never be re-executed behind an infrastructure excuse (ADR-0156: "a real defect m
 a slow measurement"). A run with no failed job at all is `genuine` too: the empty set is not
 vacuously infrastructure weather.
 
+**Amendment (#5028, 2026-12-28).** ADR-0178 D12 moved the native boundary and
+npm folder workflows to nightly, manual and publication calls. They no longer
+participate in the pull-request runner reservation. The observer retains the
+reservation for workflows with a pull-request trigger and a Mac runner in
+their job inventory, including portable release builds. The existing nightly
+retry policy and the response to an unreadable list still apply.
+
 **Amendment (#4931, 2026-12-22): an aggregate is not a measurement.** The required `ci` job of
 `ci.yml` runs under `always()`, executes one step and fails because a job it needs failed. Counted as
 a failed job that executed a step, it made a CI run `genuine` as soon as another job failed:
@@ -105,7 +112,7 @@ on it, and the release decision keeps its own owner-request and exactly-once rul
 
 **Amendment (#4931, 2026-12-22): the macOS lanes and the stable tag build.** The eligible set gains
 `coding-workbench-customer-shape.yml`, `macos-native-boundary.yml` and `portable-assets.yml`. Their
-pull-request, nightly and tag runs judge one committed tree. The first two are pull-request lanes of their own whose macOS
+pull-request, nightly and tag runs judge one committed tree. At the time the first two had their own pull-request lanes whose macOS
 arm64 jobs GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
 `portable-assets.yml` only the two push builds qualify: a stable tag (`vX.Y.Z`) and the rehearsal of
 `dev` (see the next amendment). A dispatched run of every lane classifies `excluded-lane`: it may carry other inputs, for

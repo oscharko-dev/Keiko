@@ -138,8 +138,7 @@ describe("resolve-nightly-need", () => {
 });
 
 describe.each([
-  // The boundary also asks after the required macOS jobs of a pull request.
-  ["macos-native-boundary.yml", "native-boundary", ["nightly-need", "required-mac-jobs"]],
+  ["macos-native-boundary.yml", "native-boundary", "nightly-need"],
   ["windows-governed-checks.yml", "governed-checks", "nightly-need"],
 ])("the nightly start of %s", (file, job, needs) => {
   const workflow = parse(readFileSync(join(ROOT, ".github/workflows", file), "utf8"));

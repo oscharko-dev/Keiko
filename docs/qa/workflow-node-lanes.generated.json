@@ -12,6 +12,7 @@
     ".github/workflows/ci.yml:cross-platform-smoke",
     ".github/workflows/ci.yml:firefox-smoke",
     ".github/workflows/ci.yml:hotfix-lane",
+    ".github/workflows/ci.yml:measurement-records",
     ".github/workflows/ci.yml:portable-secure-read",
     ".github/workflows/ci.yml:repository-lint",
     ".github/workflows/ci.yml:secret-scan",
@@ -33,7 +34,6 @@
     ".github/workflows/e2e-extended.yml:extended-e2e",
     ".github/workflows/macos-native-boundary.yml:native-boundary",
     ".github/workflows/macos-native-boundary.yml:nightly-need",
-    ".github/workflows/macos-native-boundary.yml:required-mac-jobs",
     ".github/workflows/mutation-security.yml:mutation",
     ".github/workflows/mutation-security.yml:mutation-quality-gate",
     ".github/workflows/nightly-perf-evidence.yml:detect-drift",
@@ -80,7 +80,7 @@
     ".github/workflows/workbench-journeys.yml:review"
   ],
   "governedRuntimePins": {
-    ".github/workflows/ci.yml": 20,
+    ".github/workflows/ci.yml": 21,
     ".github/workflows/e2e-extended.yml": 2,
     ".github/workflows/release.yml": 4,
     ".github/workflows/portable-assets.yml": 8,

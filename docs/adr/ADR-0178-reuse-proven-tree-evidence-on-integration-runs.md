@@ -156,7 +156,7 @@ as executed and `dev` may reuse those uploads. Conditions: `docs/qa/local-ci.md`
 
 `scripts/resolve-verified-tree-evidence.mjs` answers `true` only when every one of these holds:
 
-1. the event is `push` or `merge_group` — a pull request never reuses anything;
+1. the event is `push` or `merge_group` — D11 governs corrections on a pull request;
 2. a merged pull request exists whose `merge_commit_sha` is exactly this commit, which excludes a
    pull request that merely contains it;
 3. that pull request's head tree sha equals this commit's tree sha;
@@ -312,10 +312,8 @@ job:
   secure-read leg or of the macOS smoke leg that rests on a signed proof of our Mac is not lent,
   because a key can be removed and the proof switched off afterwards; a job whose steps cannot be
   read counts as one that may rest on it. Where that smoke leg is the only one short of success, `dev`
-  repeats it alone. While such a leg is unproven, and unless the Mac proof is switched off, the job
-  `Mac proof` or `Mac smoke proof` asks whether a signed proof counts for the `dev` commit at that
-  moment; where one does, the leg demands it, and otherwise it runs on a hosted Mac
-  (`docs/qa/local-ci.md`).
+  checks it against its own signed result or records a deferral under D12.
+  See `docs/qa/local-ci.md`.
 - A coverage shard is reused only when its job succeeded, its file is still there, and the run
   measured the full test plan. `coverage-sonar` merges the proving run's files with the ones measured
   here. A scoped run keeps its own rule (D1, #4900); if that rule fails, all suites run.
@@ -383,6 +381,57 @@ nightly run red. Pull-request runs lend evidence only for their three native row
 The nightly check can surface an Intel-only failure after integration.
 The release builds retain their Intel Mac qualification.
 
+### D11 — Earlier measurements of a correction on the same pull request
+
+On an ordinary, same-repository pull request into `dev`, Verified tree runs the base
+selector. A successful CI base step records the event base SHA. GitHub's live pull
+association alone cannot establish that SHA. The run name, repository, workflow,
+event and recorded base must agree. Each earlier head must be an ancestor. Git lists
+all paths since the measurement, including reverted edits and both names of a rename.
+Unknown files, unreadable history and missing evidence select fresh work.
+
+`scripts/lib/ci-correction.mjs` declares each job's inputs. The always-run gates include
+branch admission, scope, secret scanning, evidence resolution, aggregation and every
+whole-range quality decision. The newest actual result per leg controls reuse. A failed
+job proves nothing. An omitted job leads back to its producer. The aggregate prints
+the producer's run and head. A merge still has to satisfy D2's identical-tree rule.
+For D9, dev reads the successful resolver's list of source runs and leg indices and
+checks the original conclusions again. A receipt alone supplies no success.
+
+Only a full test plan with available, unique, unexpired files supplies coverage.
+Omitted reports are measured on this head. Coverage and SonarCloud still merges all
+shards and evaluates the complete pull request. On dev the existing coverage resolver
+requires the actual files in the merged head's run and measures any missing parts. A shard's failure inventory travels with its blob.
+The scoped complement does not stand for a full-plan correction. See #5028
+for the test fixtures and the Windows candidate's indirect server test.
+Set the correction step condition to `false` to return to a fresh measurement of
+every selected pull-request job.
+
+### D12 — Hosted Mac measurement and publication
+
+The owner moved the CI Mac measurements off pull requests into `dev` (#5028). The two CI
+matrices use Linux for the decision on a PR or integration push. The verifier
+on dev still examines the exact tree, workflow, runtime, age, signer and steps.
+Only a covered check goes through the required proof step. A refused, unavailable
+or disabled proof produces an explicit deferral in the summary. A deferral
+contributes no Mac measurement to D9. The nightly caller runs the hosted platform
+steps, including the Intel secure-read leg. The process control board alarms on
+a failed or missing night.
+
+| Measurement | What the PR gives up | Where the same failure is still visible |
+| --- | --- | --- |
+| Secure-read and cross-platform smoke | No immediate hosted fallback on a head without a signed result | A signed measurement on that head, then nightly full control on dev |
+| Customer-shape and repository relay | The approved runtime may still be unpublished at review | The nightly install on dev and release qualification before npm publish |
+| Native boundary | A sandbox regression may first be observed after integration | Nightly, manual and mandatory release qualification on the publication commit |
+| npm folder | No PR execution against an unpublished root | Nightly qualification, manual dispatch and the publication call |
+| Portable release assets | None | Original build and attestation remain required |
+
+The nightly customer-shape job and native boundary qualify release inputs. The
+owner keeps asset staging and its attestation on release pull requests, so those
+builds still use their original runners. The Linux PR summary explains the registry dependency. It never certifies a
+hosted measurement. Native boundary and npm folder keep their manual and reusable
+entry points. A schedule or manual full control still allocates the real Mac runners.
+
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates
@@ -402,3 +451,22 @@ The release builds retain their Intel Mac qualification.
   signal that gates no release (ADR-0131 amendment 2026-12-19, #4812).
 - `scripts/__tests__/verified-tree-evidence-reuse.test.mjs` pins both halves: that every job in D1
   carries the guard and can resolve it, and that the aggregate's fail-closed verdicts in D4 hold.
+
+### D13. Committed measurements have their own CI plan
+
+A dev pull request uses the trusted base and the two parents of the merge candidate.
+A dev push compares the event's previous commit with the checked-out descendant. The
+full-test override wins. A nonempty diff consisting only of ordinary added or updated
+release calibration and performance evidence JSON, performance budget JSON in scripts,
+and the performance evidence guide takes the measurement plan. A deletion, another
+path, a missing parent or an invalid comparison keeps the regular selector.
+
+A path filter on the workflow would also discard the readers and the required result.
+Reusing a green workspace receipt would depend on its retention and could misstate
+what the merge measured. Instead, the separate job builds the readers and tests their
+committed inputs on each event. Pull requests also run the release evidence decision.
+Pushes judge the stored documents directly. Branch admission, scope, tree resolution,
+the secret scan and the aggregate still run. The aggregate requires every reader and
+control to pass and the product gates to be skipped. The plan publishes no full-suite
+receipt. Publication still needs its own successful product evidence. A manual full
+run can provide it on a records-only release commit.

@@ -53,7 +53,7 @@ const SCOPE_OUTPUTS = {
 };
 
 /** Plans a whole workflow, answering every runnable job with success. */
-function planAll(workflow, environment = ENVIRONMENT) {
+function planAll(workflow, environment = ENVIRONMENT, outputs = SCOPE_OUTPUTS) {
   const finished = new Map();
   const planned = new Set();
   const legs = [];
@@ -64,8 +64,7 @@ function planAll(workflow, environment = ENVIRONMENT) {
       planned.add(id);
       const own = planJob(workflow, id, finished, environment);
       for (const leg of own) {
-        if (leg.reason === undefined)
-          Object.assign(leg, { result: "success", outputs: SCOPE_OUTPUTS });
+        if (leg.reason === undefined) Object.assign(leg, { result: "success", outputs });
       }
       finished.set(id, combineLegs(own));
       legs.push(...own);
@@ -207,6 +206,18 @@ describe("the plan for ci.yml", () => {
     expect(named("Portable secure-read smoke (macos-arm64)")).toMatchObject({ lane: "macos" });
   });
 
+  it("uses the Linux summary on a hosted dev PR and an actual Mac on a local run", () => {
+    const contexts = { ...ENVIRONMENT.contexts, github: { ...GITHUB, run_id: "5028" } };
+    const hosted = planAll(workflow("ci.yml"), { ...ENVIRONMENT, contexts });
+    for (const job of [
+      "Cross-platform smoke (macos-latest)",
+      "Portable secure-read smoke (macos-arm64)",
+    ]) {
+      expect(hosted.find((leg) => leg.name === job)).toMatchObject({ lane: "linux" });
+      expect(named(job)).toMatchObject({ lane: "macos" });
+    }
+  });
+
   it("names what it cannot answer, the final gate included", () => {
     expect(named("Cross-platform smoke (windows-latest)").reason).toBe("needs Windows");
     expect(named("Portable secure-read smoke (macos-x64)")).toBeUndefined();
@@ -218,7 +229,30 @@ describe("the plan for ci.yml", () => {
     const planned = new Set(legs.map(({ key }) => key.split("/")[1]));
     const absent = Object.keys(workflow("ci.yml").definition.jobs).filter((id) => !planned.has(id));
     // Their own `if` excludes these on a pull request that is measured in full.
-    expect(absent).toEqual(["mac-coverage", "hotfix-lane", "sbom-provenance"]);
+    expect(absent).toEqual([
+      "measurement-records",
+      "mac-coverage",
+      "hotfix-lane",
+      "sbom-provenance",
+    ]);
+  });
+
+  it("plans the reader and mandatory controls alone for measurement records", () => {
+    const records = planAll(workflow("ci.yml"), ENVIRONMENT, {
+      ...SCOPE_OUTPUTS,
+      "measurements-only": "true",
+    });
+    expect(records.map((leg) => leg.id).sort()).toEqual([
+      "change-scope",
+      "ci",
+      "measurement-records",
+      "protected-branch-gate",
+      "secret-scan",
+      "verified-tree",
+    ]);
+    expect(records.find((leg) => leg.id === "measurement-records")).toMatchObject({
+      lane: "linux",
+    });
   });
 
   it("lifts Docker's restrictions only for the jobs that prepare the sandbox", () => {
@@ -260,7 +294,10 @@ describe("the register of local answers", () => {
 
   it.each(X64_ONLY_LEGS)("$workflow $job still has the leg $value", (entry) => {
     const { strategy } = workflow(entry.workflow).definition.jobs[entry.job];
-    const scope = expressionScope(ENVIRONMENT.contexts);
+    const scope = expressionScope({
+      ...ENVIRONMENT.contexts,
+      needs: { "verified-tree": { outputs: {} } },
+    });
     expect(expandMatrix(strategy, scope).map((leg) => leg[entry.key])).toContain(entry.value);
   });
 

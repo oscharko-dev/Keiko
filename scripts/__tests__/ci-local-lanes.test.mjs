@@ -479,7 +479,7 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     const start = `#!/bin/sh\nexec "${process.execPath}" "$@"\n`;
     writeFileSync(join(bin, "node"), start, { mode: 0o755 });
     for (const name of ["npm", "npx"]) {
-      writeFileSync(join(folder, "lib", `${name}.js`), "");
+      writeFileSync(join(folder, "lib", `${name}.js`), "#!/usr/bin/env node\n", { mode: 0o755 });
       symlinkSync(join("..", "lib", `${name}.js`), join(bin, name));
     }
     return folder;
