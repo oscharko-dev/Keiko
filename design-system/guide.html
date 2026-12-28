@@ -380,14 +380,28 @@
               <p>
                 Use the content area after zoom. Chat below 430 CSS pixels wide uses its mini view.
                 Under 360 wide or 320 high use minimal Chat, keeping the draft when the layout
-                changes. Other windows use the registered minimum width and height. Below either,
-                show the window icon, name and a quiet instruction to enlarge or zoom out.
+                changes. Other windows use the registered content width and height. Below either
+                size, show the window icon and title with a button that fits the content inside the
+                window's existing zoom range. Keep this panel at its ordinary size. At minimum zoom
+                offer the existing full-screen action if the layout allows it.
               </p>
               <p>
                 <strong>Access</strong> · Keep keyboard access to resize and zoom. Move focus to the
-                frame when content becomes unavailable. Announce the fallback once and restore the
-                previous control when the pane fits.
+                frame when the recovery button disappears. Keep the fallback scrollable so its
+                action is visible on keyboard focus.
               </p>
+              <div id="small-window-recovery" class="row">
+                <div class="card compact-stack" lang="en">
+                  <strong>Too small to show Git</strong>
+                  <span>Enlarge the window or zoom its content out</span>
+                  <div><button class="c-btn">Fit content</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <strong>Zu klein für Git</strong>
+                  <span>Vergrößere das Fenster oder zoome den Inhalt heraus</span>
+                  <div><button class="c-btn">Inhalt einpassen</button></div>
+                </div>
+              </div>
             </div>
             <div class="compact-stack">
               <h3>New chat and Files</h3>

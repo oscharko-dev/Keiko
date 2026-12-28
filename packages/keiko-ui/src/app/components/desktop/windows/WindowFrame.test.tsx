@@ -1961,6 +1961,62 @@ describe("WindowFrame content zoom controls", () => {
     );
   });
 
+  it.each([
+    { type: "governedGit", id: "git-1", w: 360, h: 640, zoom: 2, next: 0.9, gesture: "keyboard" },
+    { type: "files", id: "files-1", w: 250, h: 300, zoom: 2, next: 1.2, gesture: "pointer" },
+  ] as const)("fits a tiny $type window with the $gesture", async ({ next, gesture, ...win }) => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    const { container } = render(
+      <WindowFrame
+        win={appWindow(win)}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    const fit = screen.getByRole("button", { name: "Fit content" });
+    expect(fit.closest(".win-body")).toHaveAttribute("data-mode", "tiny");
+    expect(container.querySelector(".win-content-zoom")).toHaveStyle({ transform: "scale(1)" });
+    if (gesture === "keyboard") {
+      const close = container.querySelector<HTMLElement>(".win-traffic-close");
+      close?.focus();
+      await user.tab();
+      expect(fit).toHaveFocus();
+      await user.keyboard("{Enter}");
+    } else {
+      await user.click(fit);
+    }
+    expect(update).toHaveBeenCalledWith(win.id, { zoom: next });
+    expect(fit.closest(".window")).toHaveFocus();
+  });
+
+  it("offers a full-screen recovery at the existing minimum zoom when the layout allows it", async () => {
+    const user = userEvent.setup();
+    const maximize = vi.fn();
+    const update = vi.fn();
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 174, h: 260, zoom: 0.5 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ maximize, update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    const fallback = screen.getByText("Too small to show Git").closest(".win-body");
+    const fullScreen = screen.getByRole("button", { name: "Full screen", exact: true });
+    expect(fallback).toContainElement(fullScreen);
+    await user.click(fullScreen);
+    expect(maximize).toHaveBeenCalledWith("git-1");
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("renders the full Coding Workbench at a 304px frame width and 100% content zoom", () => {
     const renderCodingWorkbench = vi.fn(() => <div data-testid="coding-workbench-full" />);
     registerWindowRender("coding", renderCodingWorkbench);

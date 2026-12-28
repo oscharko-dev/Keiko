@@ -23,7 +23,8 @@ import type {
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import controlStyles from "../WorkspaceControls.module.css";
-import { Icons, type IconName } from "../Icons";
+import { Icons } from "../Icons";
+import { Button } from "../widgets/shared/Button";
 import { useOptionalActiveWorkspace } from "../context/ActiveWorkspaceContext";
 import { useOptionalChatSessionProject } from "../context/ChatSessionContext";
 import {
@@ -117,36 +118,45 @@ interface WindowFrameProps {
 }
 
 interface TooSmallProps {
-  readonly icon: IconName;
-  readonly title: string;
-  readonly body: string;
+  readonly win: AppWindow;
+  readonly t: I18nTranslate;
+  readonly layoutLocked: boolean;
+  readonly api: Pick<WorkspaceApi, "maximize" | "update">;
 }
 
-function TooSmall({ icon, title, body }: TooSmallProps): ReactNode {
-  const Icon = Icons[icon];
+function fitTinyContent(win: AppWindow, clip: HTMLElement | null): number {
+  const size = WIN_TYPES[win.type].tiny;
+  const width = clip?.clientWidth || win.w - WINDOW_FRAME_BORDER_PX;
+  const height = clip?.clientHeight || win.h - WINDOW_FRAME_BORDER_PX;
+  const fits = Math.min(width / size.w, height / size.h);
+  return clampContentZoom(Math.floor(fits * 10) / 10);
+}
+
+function TooSmall({ win, t, layoutLocked, api }: TooSmallProps): ReactNode {
+  const Icon = Icons[WIN_TYPES[win.type].icon];
+  const canZoomOut = (win.zoom ?? 1) > CONTENT_MIN_ZOOM;
+  const canMaximize = !win.max && !layoutLocked;
+  const recover = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    const clip = event.currentTarget.closest<HTMLElement>(".win-frame-clip");
+    clip?.closest<HTMLElement>(".window")?.focus({ preventScroll: true });
+    reportClientDiagnostic("Workspace window size recovery requested.", { kind: "other" });
+    if (canZoomOut) api.update(win.id, { zoom: fitTinyContent(win, clip) });
+    else if (canMaximize) api.maximize(win.id);
+  };
   return (
-    <div className="too-small">
+    <div className={`too-small ${controlStyles.cmpTooSmall}`}>
       <div className="ts-ico">
         <Icon size={28} />
       </div>
-      <div className="ts-title">{title}</div>
-      {/* Tiny mode depends on window size and *content* zoom only — point at the
-          content-zoom control, not the workspace "Zoom out" button (audit C300). */}
-      <div className="ts-sub">{body}</div>
-      <div className="ts-arrow" aria-hidden="true">
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 22 22"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M8 8l8 8M16 11v5h-5" />
-        </svg>
+      <div className="ts-title">
+        {t("window.tooSmall.title", { label: localizedWindowTitle(t, win.type) })}
       </div>
+      <div className="ts-sub">{t("window.tooSmall.body")}</div>
+      {canZoomOut || canMaximize ? (
+        <Button onClick={recover}>
+          {canZoomOut ? t("window.tooSmall.fit") : t("window.tip.fullscreen")}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -218,7 +228,6 @@ interface SelectBodyOptions {
   readonly updateWindow: (id: string, patch: Partial<AppWindow>) => void;
   readonly updateWindowCfg: WindowRenderContext["updateWindowCfg"];
   readonly openEditorFile: WorkspaceApi["openEditorFile"];
-  readonly t: I18nTranslate;
 }
 
 function selectBody({
@@ -242,7 +251,6 @@ function selectBody({
   updateWindow,
   updateWindowCfg,
   openEditorFile,
-  t,
 }: SelectBodyOptions): BodySelection {
   const def = WIN_TYPES[type];
   const typedCfg = cfg as WindowCfgByType[typeof type];
@@ -282,16 +290,7 @@ function selectBody({
     };
   }
   if (ew < def.tiny.w || eh < def.tiny.h) {
-    return {
-      mode: "tiny",
-      node: (
-        <TooSmall
-          icon={def.icon}
-          title={t("window.tooSmall.title", { label: localizedWindowTitle(t, type) })}
-          body={t("window.tooSmall.body")}
-        />
-      ),
-    };
+    return { mode: "tiny", node: null };
   }
   return {
     mode: "full",
@@ -957,7 +956,7 @@ function windowBodyStyle(
   enableContentVisibility: boolean,
   width: number,
   height: number,
-  overflow: "hidden" | undefined,
+  overflow: "hidden" | "auto" | undefined,
 ): CSSProperties {
   return {
     contain: "layout style paint",
@@ -1109,7 +1108,6 @@ function WindowFrameImpl({
         updateWindow,
         updateWindowCfg,
         openEditorFile,
-        t,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ew/eh intentionally excluded; bodyBreakpoints is their discrete-crossing proxy (GEN-PERF-RENDER-003) so a same-band resize does not rebuild the body
     [
@@ -1132,7 +1130,6 @@ function WindowFrameImpl({
       updateWindow,
       updateWindowCfg,
       openEditorFile,
-      t,
     ],
   );
 
@@ -1480,10 +1477,9 @@ function WindowFrameImpl({
   // Dense working surfaces own their internal scroll regions (chat log, Git file list, diff, and
   // history). Letting the generic window body scroll would create a second, unbounded canvas below
   // the visible Git workspace when a repository has many changed files.
-  const bodyOverflow =
-    bodyMode === "full" && (win.type === "chat" || win.type === "governedGit")
-      ? "hidden"
-      : undefined;
+  const surfaceOwnsScroll =
+    bodyMode === "full" && (win.type === "chat" || win.type === "governedGit");
+  const bodyOverflow = bodyMode === "tiny" ? "auto" : surfaceOwnsScroll ? "hidden" : undefined;
   const bodyStyle = useMemo<CSSProperties>(
     () => windowBodyStyle(enableContentVisibility, ew, eh, bodyOverflow),
     [bodyOverflow, enableContentVisibility, ew, eh],
@@ -1500,19 +1496,23 @@ function WindowFrameImpl({
     }),
     [win.x, win.y, win.w, win.h, win.z, win.minimized],
   );
+  // Keep the recovery panel and its chrome reachable at the frame's unscaled size.
+  const viewZoom = bodyMode === "tiny" ? 1 : zoom;
+  const viewWidth = bodyMode === "tiny" ? win.w - WINDOW_FRAME_BORDER_PX : ew;
+  const viewHeight = bodyMode === "tiny" ? win.h - WINDOW_FRAME_BORDER_PX : eh;
   const contentZoomStyle = useMemo<CSSProperties>(
     () => ({
-      width: ew,
-      height: eh,
+      width: viewWidth,
+      height: viewHeight,
       minWidth: 0,
       minHeight: 0,
-      maxWidth: contentMaxWidthForZoom(zoom),
-      maxHeight: `calc(100% / ${String(zoom)})`,
+      maxWidth: contentMaxWidthForZoom(viewZoom),
+      maxHeight: `calc(100% / ${String(viewZoom)})`,
       overflow: "clip",
-      transform: `scale(${String(zoom)})`,
+      transform: `scale(${String(viewZoom)})`,
       transformOrigin: "0 0",
     }),
-    [ew, eh, zoom],
+    [viewWidth, viewHeight, viewZoom],
   );
   // The selected-state ring is rendered by Workspace.tsx as a z-indexed overlay
   // on this window's stacking layer (see WorkspaceSelection.module.css
@@ -1717,7 +1717,13 @@ function WindowFrameImpl({
               style={bodyStyle}
             >
               {/* GEN-STAB-WINDOW-001 — a widget render throw degrades THIS body, not the canvas. */}
-              <WindowBodyBoundary windowType={win.type}>{body}</WindowBodyBoundary>
+              <WindowBodyBoundary windowType={win.type}>
+                {bodyMode === "tiny" ? (
+                  <TooSmall win={win} t={t} layoutLocked={layoutLocked} api={api} />
+                ) : (
+                  body
+                )}
+              </WindowBodyBoundary>
             </div>
           </WindowContentZoomProvider>
         </div>

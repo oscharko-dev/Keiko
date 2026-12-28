@@ -170,6 +170,7 @@ export const EN_MESSAGES = {
     "Keiko was probably updated while this page stayed open. Reload Keiko to load the current version; your windows are restored afterwards.",
   "window.tooSmall.title": "Too small to show {label}",
   "window.tooSmall.body": "Enlarge the window or zoom its content out",
+  "window.tooSmall.fit": "Fit content",
   "window.connectPort.title": "Click to connect to another window",
   "window.connectPort.aria": "Connect {title} from {edge} edge",
   "window.edge.top": "top",

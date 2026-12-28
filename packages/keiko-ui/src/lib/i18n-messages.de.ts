@@ -178,6 +178,7 @@ export const DE_MESSAGES = {
     "Keiko wurde wahrscheinlich aktualisiert, während diese Seite offen war. Lade Keiko neu, um die aktuelle Version zu laden; deine Fenster werden danach wiederhergestellt.",
   "window.tooSmall.title": "Zu klein für {label}",
   "window.tooSmall.body": "Vergrößere das Fenster oder zoome den Inhalt heraus",
+  "window.tooSmall.fit": "Inhalt einpassen",
   "window.connectPort.title": "Mit einem anderen Fenster verbinden",
   "window.connectPort.aria": "{title} über die {edge} Kante verbinden",
   "window.edge.top": "obere",

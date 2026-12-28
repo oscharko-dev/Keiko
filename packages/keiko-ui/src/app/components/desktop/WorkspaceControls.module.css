@@ -42,6 +42,12 @@
   }
 }
 
+:global(.too-small).cmpTooSmall {
+  block-size: auto;
+  min-block-size: 100%;
+  overflow-wrap: anywhere;
+}
+
 .cmpViewportWindow[data-max="true"] {
   max-width: none;
   max-height: none;
