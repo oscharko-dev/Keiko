@@ -1071,7 +1071,7 @@ function publishedRuntimePackage(version) {
   };
 }
 // The installed package carries the previous OpenCode; the reviewed successor is served by `curl`.
-function outdatedInstallFixture({ served = true, facts = {} } = {}) {
+function outdatedInstallFixture({ served = true, facts = {}, bytes } = {}) {
   const fixture = compiledPackageFixture();
   const published = publishedRuntimePackage("1.1.12");
   writeRegister(fixture.checkout, {
@@ -1084,13 +1084,12 @@ function outdatedInstallFixture({ served = true, facts = {} } = {}) {
   const download = (_command, args, options) => {
     requested.push(args.find((arg) => arg.startsWith("https://")));
     if (!served) return { status: 22, stderr: "404" };
-    copyFileSync(
-      published.path,
-      join(
-        options.cwd,
-        args.find((arg) => arg.startsWith("./")),
-      ),
+    const destination = join(
+      options.cwd,
+      args.find((arg) => arg.startsWith("./")),
     );
+    if (bytes === undefined) copyFileSync(published.path, destination);
+    else writeFileSync(destination, bytes);
     return { status: 0 };
   };
   const source = () =>
@@ -1723,6 +1722,20 @@ describe("Windows candidate journey inputs", () => {
     const fixture = outdatedInstallFixture({ served: false });
 
     expect(fixture.source).toThrow("from the prerelease coding-runtime-1.1.12");
+  });
+
+  it("fails when verified bytes are no package archive", () => {
+    const bytes = Buffer.from("not an archive");
+    const fixture = outdatedInstallFixture({
+      bytes,
+      facts: {
+        sizeBytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
+      },
+    });
+
+    expect(fixture.source).toThrow("it could not be unpacked");
   });
 
   it("fails when no reviewed package carries the approved OpenCode", () => {

@@ -351,8 +351,7 @@ reviewed `win32-x64` package of the approved OpenCode from its transport prerele
 `docs/release/coding-runtime-npm-packages.json`
 (`scripts/testing/qualify-opencode-windows-candidate.mjs`). A change that moves the approved
 OpenCode can therefore merge only once that prerelease holds the reviewed tarball. A missing or
-differing tarball fails the job; nothing is published to npm by this step. The job's comment in
-`ci.yml` describes the state after the switch, when the installed package is the one checked.
+differing tarball fails the job; nothing is published to npm by this step.
 
 The job needs only the `win32-x64` tarball, but the prerelease is immutable once published: create it
 with the tarball and receipt of **every** target of the version, as "Attach the bytes" below
