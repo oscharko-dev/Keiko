@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { GitBranchListEntry } from "@/lib/api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { Icons } from "../../../Icons";
 import { Button } from "../../shared/Button";
 import styles from "./GitClient.module.css";
@@ -52,6 +53,37 @@ function branchTriggerLabel(
   return loading ? t("gitClientWindow.ui.loadingBranches") : t("gitClientWindow.ui.noBranch");
 }
 
+function fitBranchMenu(anchor: HTMLElement, menu: HTMLElement, body: HTMLElement): void {
+  const buttonRow = anchor.getBoundingClientRect();
+  const scale = buttonRow.height / anchor.offsetHeight;
+  if (!Number.isFinite(scale) || scale <= 0) return;
+  const frame = body.getBoundingClientRect();
+  const gap = Number.parseFloat(getComputedStyle(menu).getPropertyValue("--space-3")) || 0;
+  const below = (frame.bottom - buttonRow.bottom) / scale - gap;
+  const above = (buttonRow.top - frame.top) / scale - gap;
+  // Measure the natural height on each resize so a previous cap cannot keep the menu on the wrong side.
+  menu.style.removeProperty("--branch-menu-max-height");
+  const openAbove = below < menu.offsetHeight && above > below;
+  menu.dataset.placement = openAbove ? "above" : "below";
+  const height = Math.max(0, Math.floor(openAbove ? above : below));
+  menu.style.setProperty("--branch-menu-max-height", `${String(height)}px`);
+}
+
+function observeBranchMenu(anchor: HTMLElement, menu: HTMLElement): (() => void) | undefined {
+  const body = anchor.closest<HTMLElement>("[data-window-body]");
+  if (body === null) return undefined;
+  const fit = (): void => fitBranchMenu(anchor, menu, body);
+  fit();
+  reportClientDiagnostic("Git branch menu positioned.", { kind: "other" });
+  if (typeof ResizeObserver === "undefined") return undefined;
+  const observer = new ResizeObserver(fit);
+  observer.observe(body);
+  observer.observe(anchor);
+  const toolbar = anchor.closest("header");
+  if (toolbar !== null) observer.observe(toolbar);
+  return (): void => observer.disconnect();
+}
+
 export function BranchSelector({
   branches,
   currentBranch,
@@ -74,6 +106,7 @@ export function BranchSelector({
   const menuId = useId();
   const searchId = useId();
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -126,6 +159,13 @@ export function BranchSelector({
   };
 
   const triggerLabel = branchTriggerLabel(currentBranch, loading, t);
+
+  useLayoutEffect(() => {
+    const anchor = wrapRef.current;
+    const menu = menuRef.current;
+    if (!open || branchesError !== null || anchor === null || menu === null) return undefined;
+    return observeBranchMenu(anchor, menu);
+  }, [open, branchesError]);
 
   useEffect(() => {
     if (open) searchRef.current?.focus();
@@ -197,7 +237,7 @@ export function BranchSelector({
         <PlusIcon size={11} /> {t("gitClientWindow.ui.newBranch")}
       </Button>
       {open ? (
-        <div className={styles.cmpBranchMenu}>
+        <div ref={menuRef} className={styles.cmpBranchMenu}>
           <label htmlFor={searchId} className={styles.cmpFieldLabel}>
             {t("gitClientWindow.ui.searchBranches")}
           </label>

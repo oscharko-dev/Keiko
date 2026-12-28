@@ -169,6 +169,10 @@
 }
 .cmpBranchMenu {
   position: absolute;
+  display: flex;
+  flex-direction: column;
+  max-block-size: var(--branch-menu-max-height, none);
+  overflow: auto;
   z-index: 20;
   top: calc(100% + var(--space-3));
   left: 0;
@@ -181,8 +185,16 @@
   background: var(--popover-surface);
   box-shadow: var(--shadow-pop);
 }
+.cmpBranchMenu[data-placement="above"] {
+  top: auto;
+  bottom: calc(100% + var(--space-3));
+}
+.cmpBranchMenu > :not(.cmpBranchList) {
+  flex: none;
+}
 .cmpBranchList {
   display: flex;
+  min-block-size: min(var(--control-height), 45cqb);
   flex-direction: column;
   gap: var(--space-1);
   max-height: min(260px, 45cqb);

@@ -400,6 +400,42 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       const search = screen.getByRole("searchbox", { name: "Search branches" });
       expect(search).not.toHaveStyle({ outline: "none" });
     });
+
+    it.each([
+      { bodyHeight: 300, placement: "above", available: "120px" },
+      { bodyHeight: 600, placement: "below", available: "240px" },
+    ])(
+      "keeps the branch list $placement the trigger within the scaled window",
+      async ({ bodyHeight, placement, available }) => {
+        const { getByTestId } = render(
+          <div data-window-body data-testid="branch-window">
+            <GitClientWindow projectId={REPO_A.path} client={makeClient()} />
+          </div>,
+        );
+        const trigger = await screen.findByRole("button", { name: "Branch: main" });
+        await waitFor(() => expect(trigger).toBeEnabled());
+        const row = trigger.parentElement;
+        if (row === null) throw new Error("Missing branch controls");
+        vi.spyOn(getByTestId("branch-window"), "getBoundingClientRect").mockReturnValue(
+          DOMRect.fromRect({ height: bodyHeight }),
+        );
+        vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+          DOMRect.fromRect({ y: 180, height: 60 }),
+        );
+        Object.defineProperty(row, "offsetHeight", { value: 40 });
+        const menuHeight = vi
+          .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+          .mockReturnValue(180);
+        try {
+          fireEvent.click(trigger);
+          const menu = screen.getByRole("menu", { name: "Branches" }).parentElement;
+          expect(menu).toHaveAttribute("data-placement", placement);
+          expect(menu?.style.getPropertyValue("--branch-menu-max-height")).toBe(available);
+        } finally {
+          menuHeight.mockRestore();
+        }
+      },
+    );
   });
 
   describe("connect panel repository list", () => {

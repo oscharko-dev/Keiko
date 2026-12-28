@@ -3259,12 +3259,14 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           repository and the window's three actions take the first row, branch and sync the second.
           Up to 44rem branch and sync take a row each. A branch, file or commit name that is longer
           than its place ends with an ellipsis and keeps the whole name in its title. A button or
-          sentence that carries such a name wraps, and nothing overlaps.
+          sentence that carries such a name wraps. If the branch list lacks room below its button,
+          it can open above it. The list scrolls within the window.
         </p>
         <p lang="de">
           Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander, und die Leiste
           hat zwei Zeilen. Bis 44rem bekommen Branch und Synchronisierung je eine eigene. Seitlich
-          rollen nur lange Zeilen im Diff.
+          rollen nur lange Zeilen im Diff. Fehlt unten Platz, kann die Branch-Liste oberhalb der
+          Schaltfläche öffnen. Sie lässt sich innerhalb des Fensters scrollen.
         </p>
       </section>
 
