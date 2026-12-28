@@ -66,9 +66,9 @@ export const jobGroups = Object.fromEntries(
 
 function decision(kind, group) {
   // Independent contexts keep their own event and path predicates.
-  if (group === "I") return decision(kind, "W");
+  const column = { H: "A", I: "W" }[group] ?? group;
   if (kind === "Version cut" && group === "W") return "out";
-  const index = columns.indexOf(group === "H" ? "A" : group);
+  const index = columns.indexOf(column);
   const cell = decisions[kind]?.[index];
   if (cell?.startsWith("Out ")) return "out";
   if (cell?.startsWith("Reuse ")) return "reuse";
