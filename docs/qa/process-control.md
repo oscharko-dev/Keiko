@@ -253,16 +253,16 @@ together with the pull requests, and were cancelled to free runners. The fewest 
 start between 17:00 and 22:00 UTC. With the present delay the start times below land there, half an
 hour or so apart. If the delay changes for good, move them:
 
-| Workflow                    | Planned (UTC) | Overdue after |
-| --------------------------- | ------------- | ------------- |
-| `nightly-test-control.yml`  | 13:07         | 36 h          |
-| `macos-native-boundary.yml` | 13:37         | 36 h          |
-| `coding-workbench-customer-shape.yml` | 14:17 | 36 h |
-| `npm-folder-qualify.yml` | 14:47 | 36 h |
-| `e2e-extended.yml`          | 14:07         | 36 h          |
-| `test-stability.yml`        | 14:47         | 36 h          |
-| `code-task-real-binary.yml` | 15:07         | 36 h          |
-| `mutation-security.yml`     | 15:37         | 36 h          |
+| Workflow                              | Planned (UTC) | Overdue after |
+| ------------------------------------- | ------------- | ------------- |
+| `nightly-test-control.yml`            | 13:07         | 36 h          |
+| `macos-native-boundary.yml`           | 13:37         | 36 h          |
+| `coding-workbench-customer-shape.yml` | 14:17         | 36 h          |
+| `npm-folder-qualify.yml`              | 14:47         | 36 h          |
+| `e2e-extended.yml`                    | 14:07         | 36 h          |
+| `test-stability.yml`                  | 14:47         | 36 h          |
+| `code-task-real-binary.yml`           | 15:07         | 36 h          |
+| `mutation-security.yml`               | 15:37         | 36 h          |
 
 The short scheduled checks keep their times, because they do not compete for runners. The eight runs
 above must not be cancelled to free runners: `nightly-test-control.yml` is the only complete

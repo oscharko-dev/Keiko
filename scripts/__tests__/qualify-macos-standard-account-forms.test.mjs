@@ -460,7 +460,9 @@ describe("the standard-account job (#4520)", () => {
     expect(run).toContain("node scripts/testing/qualify-macos-standard-account-forms.mjs");
     expect(run).not.toContain("--account any");
     // Every start now qualifies all three published forms.
-    expect(step("Install and start the forms as the standard account").env.KEIKO_QUALIFY_DEFER).toBe("");
+    expect(
+      step("Install and start the forms as the standard account").env.KEIKO_QUALIFY_DEFER,
+    ).toBe("");
     expect(run).toContain('${KEIKO_QUALIFY_DEFER:+--defer-form "$KEIKO_QUALIFY_DEFER"}');
     expect(run).not.toMatch(/--defer-form npm-folder/u);
     const check = step(
@@ -486,11 +488,11 @@ describe("the standard-account job (#4520)", () => {
   it("binds every nightly or requested qualification to the triggering commit", () => {
     expect(job.steps[0].with.ref).toBe("${{ github.sha }}");
     expect(job.steps[0].with["persist-credentials"]).toBe(false);
-    const exact=step("Verify checked-out commit");
+    const exact = step("Verify checked-out commit");
     expect(exact.if).toBeUndefined();
     expect(exact.run).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
     expect(job.steps.indexOf(exact)).toBe(1);
-    expect(job.steps.filter(entry=>entry.if?.includes("pull_request"))).toEqual([]);
+    expect(job.steps.filter((entry) => entry.if?.includes("pull_request"))).toEqual([]);
   });
 
   it("keeps its evidence apart from the npm folder ZIPs the publication collects", () => {
@@ -500,10 +502,16 @@ describe("the standard-account job (#4520)", () => {
   });
 
   it("measures every changed form nightly on dev, on request and before publication", () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(["schedule","workflow_dispatch","workflow_call"].sort());
-    expect(workflow.on.schedule).toEqual([{cron:"47 14 * * *"}]);
+    expect(Object.keys(workflow.on).sort()).toEqual(
+      ["schedule", "workflow_dispatch", "workflow_call"].sort(),
+    );
+    expect(workflow.on.schedule).toEqual([{ cron: "47 14 * * *" }]);
     expect(workflow.jobs["standard-account-forms"]["runs-on"]).toBe("macos-26");
-    expect(workflow.jobs["standard-account-forms"].if).toBe("needs.resolve.outputs.publishable == 'true'");
-    expect(workflow.jobs.qualify.strategy.matrix.include.map(row=>row.target)).toContain("macos-arm64");
+    expect(workflow.jobs["standard-account-forms"].if).toBe(
+      "needs.resolve.outputs.publishable == 'true'",
+    );
+    expect(workflow.jobs.qualify.strategy.matrix.include.map((row) => row.target)).toContain(
+      "macos-arm64",
+    );
   });
 });

@@ -66,12 +66,15 @@ describe("correction inputs", () => {
     expect(safe([...helper, path])).toEqual([]);
   });
   it("catches an incorrect declaration even if all jobs have entries", () => {
-    const verifyBrowser = (table) => expect(affected("ui",browser,table)).toBe(true);
+    const verifyBrowser = (table) => expect(affected("ui", browser, table)).toBe(true);
     expect(() => verifyBrowser({ ...policy, ui: policy["portable-secure-read"] })).toThrow();
     expect(affected("ui", browser)).toBe(true);
-    const correction=outputs(selectCorrections(entries,[{...candidate,paths:browser}]));
+    const correction = outputs(selectCorrections(entries, [{ ...candidate, paths: browser }]));
     const omitted = JSON.parse(correction["proven-legs"])["cross-platform-smoke"];
-    expect(omitted.filter(row=>row.os==="windows-latest").map(row=>row.leg)).toEqual(["install","install-optional"]);
+    expect(omitted.filter((row) => row.os === "windows-latest").map((row) => row.leg)).toEqual([
+      "install",
+      "install-optional",
+    ]);
     expect(correction["proven-gates"]).not.toContain(",cross-platform-smoke,");
   });
 });
@@ -345,6 +348,6 @@ it.each(["failure", "cancelled", "skipped", "success"])(
 );
 
 // A script-test path can itself be the input of another test suite.
-it("keeps every unknown helper in the full plan even under a known directory",()=>{
- expect(safe(["scripts/__tests__/support/unreviewed-helper.mjs"])).toEqual([]);
+it("keeps every unknown helper in the full plan even under a known directory", () => {
+  expect(safe(["scripts/__tests__/support/unreviewed-helper.mjs"])).toEqual([]);
 });

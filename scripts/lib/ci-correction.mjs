@@ -27,7 +27,6 @@ const inputs = new Map([
   ["scripts/testing/qualify-opencode-windows-candidate.mjs", "windows-qualification"],
 ]);
 
-
 // Keys are workflow ids. A missing declaration, or a path absent from the table, means run.
 const browser = ["browser"];
 const native = ["windows-qualification", "server-test"];

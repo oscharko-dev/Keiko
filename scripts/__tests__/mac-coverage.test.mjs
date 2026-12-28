@@ -1708,7 +1708,7 @@ readFile(import.meta.filename, async () => {
     const pr = pullRequest("package.json", JSON.stringify({ version: "1.0.1" }));
     const { code, text } = await run(signing(pr));
     expect(code).toBe(2);
-    expect(text).toContain("a release is checked on GitHub only");
+    expect(text).toContain("nightly control or the release gate measures the release on GitHub");
     expect(refs()).toEqual([]);
   });
 

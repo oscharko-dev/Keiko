@@ -476,8 +476,11 @@ function answeringMachine(event, outputs = {}) {
   const ours = String(interpolate(jobs["mac-proof"].outputs.ours, scope));
   const leg = expressionScope({
     matrix: { platform_target: "macos-arm64", runner: "macos-26" },
-    github:{event_name:event,base_ref:"dev",ref:"refs/heads/dev"},
-    needs: { "mac-proof": { result: "success", outputs: { ours } }, "verified-tree":{outputs:{}} },
+    github: { event_name: event, base_ref: "dev", ref: "refs/heads/dev" },
+    needs: {
+      "mac-proof": { result: "success", outputs: { ours } },
+      "verified-tree": { outputs: {} },
+    },
   });
   return interpolate(jobs["portable-secure-read"]["runs-on"], leg);
 }
@@ -1823,9 +1826,7 @@ describe("this repository", () => {
         "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
     );
     expect(job.outputs).toEqual({
-      ours:
-        "${{ " +
-        "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
+      ours: "${{ " + "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
     });
     // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
     expect(job.steps[0].with["fetch-depth"]).toBe(0);
@@ -1938,7 +1939,7 @@ describe("this repository", () => {
     const deciding = () => parse(workflow).jobs["mac-smoke-proof"];
     const scopeFor = (os, ours) =>
       expressionScope({
-        github:{event_name:"schedule",base_ref:"",ref:"refs/heads/dev"},
+        github: { event_name: "schedule", base_ref: "", ref: "refs/heads/dev" },
         matrix: { os, leg: "full" },
         needs: {
           "mac-smoke-proof": { result: "success", outputs: ours === undefined ? {} : { ours } },
@@ -1960,7 +1961,10 @@ describe("this repository", () => {
 
     it("runs nothing of the change where our Mac answers", () => {
       const rest = smoke().steps.filter(
-        (step) => step.name !== "Mac measurement deferred" && step.name !== require && !step.uses?.startsWith("actions/checkout@"),
+        (step) =>
+          step.name !== "Mac measurement deferred" &&
+          step.name !== require &&
+          !step.uses?.startsWith("actions/checkout@"),
       );
       // A step for Windows or macOS does not start on the Linux runner that asks for the proof.
       const elsewhere = ["env.OURS != 'true'", "runner.os == 'Windows'", "runner.os == 'macOS'"];
@@ -2034,8 +2038,10 @@ describe("this repository", () => {
       ["the secure-read leg of a pull request", "require", "mac-arm64-secure-read", leg, "20"],
     ])("waits inside %s for the signed proof", (_, __, check, job, minutes) => {
       const required = job().steps.find((step) => step.name === require);
-      const decision=job === smoke?"mac-smoke-proof":"mac-proof";
-      expect(required.if).toBe("env.OURS == 'true' && needs."+decision+".outputs.ours == 'true'");
+      const decision = job === smoke ? "mac-smoke-proof" : "mac-proof";
+      expect(required.if).toBe(
+        "env.OURS == 'true' && needs." + decision + ".outputs.ours == 'true'",
+      );
       expect(required.env.BASE_SHA).toBe(
         "${{ github.event.pull_request.base.sha || github.event.before }}",
       );

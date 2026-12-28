@@ -56,7 +56,11 @@ function includedLegs(entries, wanted) {
 function matrixLeg(definition, wanted) {
   const matrix = definition.strategy?.matrix ?? {};
   // The VM certifies a PR leg. The nightly caller's inputs and step contexts are absent here.
-  const matrixScope = expressionScope({ github: { event_name: "pull_request" }, inputs: {},needs:{"verified-tree":{outputs:{}}} });
+  const matrixScope = expressionScope({
+    github: { event_name: "pull_request" },
+    inputs: {},
+    needs: { "verified-tree": { outputs: {} } },
+  });
   const include = interpolate(matrix.include, matrixScope);
   if (include !== undefined && !Array.isArray(include)) {
     throw new Error("the job has no readable matrix include");

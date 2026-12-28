@@ -58,8 +58,8 @@ describe("Mac scheduling", () => {
     expect(deferred.run).toContain("Nightly full control");
     const installs = job.steps.filter((step) => step.run?.includes("npm ci"));
     expect(installs.length).toBeGreaterThan(0);
-    for(const step of installs)expect(step.if).toContain("env.OURS != 'true'");
-    const required=job.steps.find(step=>step.name==="Require the signed proof of our Mac");
+    for (const step of installs) expect(step.if).toContain("env.OURS != 'true'");
+    const required = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
     expect(required.if).toBe(route + " == 'true'");
     expect(required.run).toContain("grep -q");
     expect(deferred.run).not.toContain("check passed");
@@ -67,13 +67,13 @@ describe("Mac scheduling", () => {
     expect(required.run).toContain("--require");
   });
 });
-it("keeps local proof decisions, expiry and switches independent from runner selection",()=>{
- for(const id of ["mac-proof","mac-smoke-proof"]){
- const job=ci.jobs[id];
- expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
- expect(job.if).toContain("!startsWith(github.head_ref, 'dependabot/')");
- expect(job.if).toContain("vars.KEIKO_MAC_PROOF != 'off'");
- expect(job.outputs.ours).toContain("steps.decide.outputs.covered");
- expect(job.outputs.ours).not.toContain("outputs.open");
- }
+it("keeps local proof decisions, expiry and switches independent from runner selection", () => {
+  for (const id of ["mac-proof", "mac-smoke-proof"]) {
+    const job = ci.jobs[id];
+    expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+    expect(job.if).toContain("!startsWith(github.head_ref, 'dependabot/')");
+    expect(job.if).toContain("vars.KEIKO_MAC_PROOF != 'off'");
+    expect(job.outputs.ours).toContain("steps.decide.outputs.covered");
+    expect(job.outputs.ours).not.toContain("outputs.open");
+  }
 });

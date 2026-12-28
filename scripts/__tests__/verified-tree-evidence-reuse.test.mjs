@@ -66,6 +66,7 @@ const guard = (job) => `!contains(needs.verified-tree.outputs.proven-gates, ',${
 
 /** Default job results for one aggregator case: everything green, no reuse. */
 const AGGREGATOR_DEFAULTS = Object.freeze({
+  GITHUB_STEP_SUMMARY: "/dev/null",
   CHANGE_SCOPE_RESULT: "success",
   PROTECTED_BRANCH_RESULT: "success",
   CORE_QUALITY_RESULT: "success",
@@ -309,7 +310,11 @@ function gatedDisplayNames(job) {
     );
   }
   if (!name.includes("${{ matrix.platform_target }}")) return [name];
-  const context = expressionScope({ github: { event_name:"pull_request" }, inputs:{},needs:{"verified-tree":{outputs:{}}} });
+  const context = expressionScope({
+    github: { event_name: "pull_request" },
+    inputs: {},
+    needs: { "verified-tree": { outputs: {} } },
+  });
   return expandMatrix(definition.strategy, context).map((target) =>
     name.replace("${{ matrix.platform_target }}", target.platform_target),
   );
@@ -633,16 +638,26 @@ describe("the aggregator still fails closed", () => {
     ["schedule", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
     ["workflow_dispatch", nightly.jobs["full-control"].with, [...portableTargets, intelTarget]],
   ])("selects portable secure-read legs for %s with inputs %j", (event, inputs, targets) => {
-    const context = expressionScope({ github: { event_name: event }, inputs: inputs ?? {},needs:{"verified-tree":{outputs:{}}} });
+    const context = expressionScope({
+      github: { event_name: event },
+      inputs: inputs ?? {},
+      needs: { "verified-tree": { outputs: {} } },
+    });
     expect(expandMatrix(jobs["portable-secure-read"].strategy, context)).toEqual(targets);
   });
 
-  it("uses only the fresh portable rows from a correction and still refuses a red measurement",()=>{
- const remaining=portableTargets.filter(row=>row.platform_target==="macos-arm64");
- const context=expressionScope({github:{event_name:"pull_request"},inputs:{},needs:{"verified-tree":{outputs:{"secure-rows":JSON.stringify(remaining)}}}});
- expect(expandMatrix(jobs["portable-secure-read"].strategy,context)).toEqual(remaining);
- expect(runAggregator({CI_EVENT_NAME:"pull_request",PORTABLE_SECURE_READ_RESULT:"failure"})).toBe(1);
- });
+  it("uses only the fresh portable rows from a correction and still refuses a red measurement", () => {
+    const remaining = portableTargets.filter((row) => row.platform_target === "macos-arm64");
+    const context = expressionScope({
+      github: { event_name: "pull_request" },
+      inputs: {},
+      needs: { "verified-tree": { outputs: { "secure-rows": JSON.stringify(remaining) } } },
+    });
+    expect(expandMatrix(jobs["portable-secure-read"].strategy, context)).toEqual(remaining);
+    expect(
+      runAggregator({ CI_EVENT_NAME: "pull_request", PORTABLE_SECURE_READ_RESULT: "failure" }),
+    ).toBe(1);
+  });
   it.each(["schedule", "workflow_dispatch"])(
     "refuses an unsuccessful portable matrix in nightly %s",
     (event) => {
@@ -854,10 +869,15 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     );
   });
 
-  it("restores failure inventories only through the two recorded routes under the required aggregate",()=>{
-    const reports=steps.filter(step=>step.with?.path==="${{ runner.temp }}/ci-test-failures" && step.with?.["run-id"]);
-    expect(reports.map(step=>step.with.pattern)).toEqual(["${{ needs.verified-tree.outputs.failure-reports }}","ci-test-failures-ui"]);
-    for(const step of reports){
+  it("restores failure inventories only through the two recorded routes under the required aggregate", () => {
+    const reports = steps.filter(
+      (step) => step.with?.path === "${{ runner.temp }}/ci-test-failures" && step.with?.["run-id"],
+    );
+    expect(reports.map((step) => step.with.pattern)).toEqual([
+      "${{ needs.verified-tree.outputs.failure-reports }}",
+      "ci-test-failures-ui",
+    ]);
+    for (const step of reports) {
       expect(step.with["run-id"]).toBe("${{ needs.verified-tree.outputs.evidence-run-id }}");
       expect(step["continue-on-error"]).toBeUndefined();
       expect(step.with["github-token"]).toBe("${{ github.token }}");

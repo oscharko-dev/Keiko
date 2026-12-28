@@ -64,11 +64,15 @@ function functionalVitest(args, env) {
 }
 
 describe("macOS native boundary lane (#4521)", () => {
-  it("runs the boundary nightly, on demand and for releases without a PR runner",()=>{
-    expect(Object.keys(boundary.on).sort()).toEqual(["schedule","workflow_call","workflow_dispatch"].sort());
+  it("runs the boundary nightly, on demand and for releases without a PR runner", () => {
+    expect(Object.keys(boundary.on).sort()).toEqual(
+      ["schedule", "workflow_call", "workflow_dispatch"].sort(),
+    );
     expect(boundary.on.schedule).toHaveLength(1);
     expect(boundary.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \*$/u);
-    expect(boundary.jobs["native-boundary"].if).toContain("needs.nightly-need.outputs.proven != 'true'");
+    expect(boundary.jobs["native-boundary"].if).toContain(
+      "needs.nightly-need.outputs.proven != 'true'",
+    );
     expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-26");
   });
 

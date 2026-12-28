@@ -277,7 +277,11 @@ function workflowRefusal(devWorkflow, cwd) {
 function answer(check, { register, workflow, tree, base, now, cwd }) {
   try {
     if (check.hostedRelease === true && releasesVersion(base, "HEAD", cwd)) {
-      return { covered: false, reason: "only nightly control and release qualification measure this release on a hosted Mac" };
+      return {
+        covered: false,
+        reason:
+          "only nightly control and release qualification measure this release on a hosted Mac",
+      };
     }
     const definition = definitionDigest(workflow, check);
     const proof = fetchProof(proofRef(tree, check.id), cwd);
