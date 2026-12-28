@@ -10,10 +10,10 @@ export interface RepositoryDecisionRecord {
 }
 
 /** The closed list of decision tables; their names are the only text that reaches the SQL. */
-export type RepositoryDecisionTable = {
+export interface RepositoryDecisionTable {
   readonly name: "github_issue_reader_authorization";
   readonly column: "authorized";
-};
+}
 
 // The repository identity the task workspace already derives (`deriveRepositoryId`): a fixed prefix
 // plus a truncated sha256 of the repository root. Bounding it here keeps an unbounded or

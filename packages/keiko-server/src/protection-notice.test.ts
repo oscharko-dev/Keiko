@@ -18,7 +18,7 @@ import {
   editorSettingsUserRecordPath,
 } from "./editor/settings/editorSettingsStore.js";
 import { createProtectionNoticeHandlers } from "./protection-notice.js";
-import { API_ROUTES, type RouteContext } from "./routes.js";
+import { API_ROUTES, type RouteContext, type RouteResult } from "./routes.js";
 
 const PATTERN = "/api/coding-workbench/protection-notice";
 const DEPS = {} as UiHandlerDeps;
@@ -51,7 +51,8 @@ describe("the notice about a run without its process guard (#4931)", () => {
       }) as UiHandlerDeps;
     try {
       const first = createProtectionNoticeHandlers();
-      const offer = (deps: UiHandlerDeps) => first.close(put({ shown: true }), deps);
+      const offer = (deps: UiHandlerDeps): Promise<RouteResult> =>
+        first.close(put({ shown: true }), deps);
       const sink = createBufferedServerLogSink();
       const native = { ...installation(dir), activityLog: sink };
       const settings = createEditorSettingsStore({ stateDir: dir });

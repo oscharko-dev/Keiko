@@ -34,14 +34,16 @@ const keiko = {
   },
 };
 
+function claimCommandsNotice(): Response {
+  const show = !keiko.commandNoticeSeen;
+  keiko.commandNoticeSeen = true;
+  keiko.requests.push("commands");
+  return Response.json({ show });
+}
+
 async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? "GET";
-  if (init?.body === JSON.stringify({ shown: true })) {
-    const show = !keiko.commandNoticeSeen;
-    keiko.commandNoticeSeen = true;
-    keiko.requests.push("commands");
-    return Response.json({ show });
-  }
+  if (init?.body === JSON.stringify({ shown: true })) return claimCommandsNotice();
   const path = input instanceof Request ? input.url : String(input);
   if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
   keiko.requests.push(method);

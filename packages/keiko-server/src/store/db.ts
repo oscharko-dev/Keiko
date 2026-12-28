@@ -539,7 +539,6 @@ function replaceWorkspaceManifestRecord(
 function deleteProjectAssociations(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
-  projectPath: string,
   cleanup: ProjectRemovalCleanup | undefined,
 ): void {
   if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) {
@@ -570,7 +569,7 @@ function deleteProjectRecord(
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
     sqlDeleteProject(db, normalized);
-    deleteProjectAssociations(db, options, normalized, cleanup);
+    deleteProjectAssociations(db, options, cleanup);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");

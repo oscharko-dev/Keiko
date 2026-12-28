@@ -541,7 +541,7 @@ describe("production OpenCode activation", () => {
   it("does not forward a legacy project setting into the production backend", () => {
     const staged = devLaneFixture();
     const create = vi.spyOn(backendModule, "createProductionOpenCodeBackend");
-    const legacy = { resolveWindowsIsolation: () => "sandbox" };
+    const legacy = { resolveWindowsIsolation: (): string => "sandbox" };
     resolveProductionOpenCodeActivation({
       ...activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
       ...legacy,

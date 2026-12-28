@@ -18,19 +18,35 @@ it("uses a native status element for the diagnostic readiness example", () => {
   }
 });
 
-it("describes an unchanged Windows protection setting in both languages", () => {
+it("keeps the retired folder choice out of readiness and explains Windows commands in both languages", () => {
   const html = readFileSync(new URL("../../design-system/messages.html", import.meta.url), "utf8");
-  const { window } = new JSDOM(html);
+  const { window } = new JSDOM(html, { runScripts: "dangerously", url: "https://example.invalid/" });
   try {
-    const example = Array.from(window.document.querySelectorAll("td.ex")).find((cell) =>
-      cell.textContent.includes("This folder can’t use this option on this drive"),
+    const { document } = window;
+    const examples = Array.from(document.querySelectorAll("td.ex"))
+      .map((cell) => cell.textContent)
+      .join(" ")
+      .replaceAll(/\s+/gu, " ");
+    expect(examples).not.toContain("This folder can’t use this option on this drive");
+    expect(examples).not.toContain("The protection setting stays unchanged.");
+    expect(examples).not.toContain("Dieser Ordner kann diese Option auf diesem Laufwerk nicht nutzen");
+    expect(examples).not.toContain("Die Schutzeinstellung bleibt unverändert.");
+    expect(document.querySelector('td.ex a[href="#notices"]')?.textContent).toBe(
+      "Show once per installation",
     );
-    expect(example?.textContent.replaceAll(/\s+/gu, " ")).toContain(
-      "The protection setting stays unchanged.",
+    const notice = document.querySelector('[data-copy="info.own.tt"]')?.closest(".c-msg--info");
+    const status = notice?.querySelector("output");
+    expect(status?.textContent).toContain("Commands run without a sandbox on Windows");
+    expect(status?.textContent).toContain(
+      "The model runs commands with your Windows account’s permissions. The mode you choose still decides when Keiko asks for approval.",
     );
-    expect(example?.querySelector('[lang="de"]')?.textContent.replaceAll(/\s+/gu, " ")).toContain(
-      "Die Schutzeinstellung bleibt unverändert.",
+    expect(notice?.querySelector("button")?.getAttribute("aria-label")).toBe("Close notice");
+    document.querySelector('[data-lang-set="de"]').click();
+    expect(status?.textContent).toContain("Unter Windows laufen Befehle ohne Sandbox");
+    expect(status?.textContent).toContain(
+      "Das Modell führt Befehle mit den Rechten deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe fragt.",
     );
+    expect(notice?.querySelector("button")?.getAttribute("aria-label")).toBe("Hinweis schließen");
   } finally {
     window.close();
   }
