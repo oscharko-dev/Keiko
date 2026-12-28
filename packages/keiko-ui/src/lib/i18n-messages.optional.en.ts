@@ -4147,8 +4147,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your entries are still here. Look at the technical details, then try again.",
   "gitClientWindow.send.updated.title": "Pull request #{number} updated",
   "gitClientWindow.send.updated.body": "Your changes are on the server.",
-  "gitClientWindow.confirm.push.upToDate":
-    "At the last fetch, the server already had all commits of this branch.",
+  "gitClientWindow.confirm.push.upToDate": "The review found no new commits to send.",
   "gitClientWindow.send.created.title": "Pull request #{number} created",
   "gitClientWindow.send.created.body": "Others can review it on the server.",
   "gitClientWindow.send.step.checkAgain": "Check again",

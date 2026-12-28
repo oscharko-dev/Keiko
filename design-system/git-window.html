@@ -2059,15 +2059,14 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           so files in Git LFS are not uploaded." ("Hier ist eine Pre-Push-Prüfung oder Git LFS
           eingerichtet. Keikos Push führt beides nicht aus, Dateien in Git LFS werden also nicht
           hochgeladen."). When the count is none, the title is "Push this branch?" too and one line
-          says "At the last fetch, the server already had all commits of this branch." ("Beim
-          letzten Abrufen hatte der Server schon alle Commits dieses Branches."). At most 50
-          subjects are listed, then "and 12 more" ("und 12 weitere"). Under the subjects one line
-          says "Counted from the last fetch." ("Gezählt nach dem Stand des letzten Abrufens."),
-          because Keiko knows the server's state only from there. Names with hidden characters show
-          them as marks. When the branch on the server has another name, both names are shown. On a
-          server that isn't GitHub, the address and path stand in place of the repository. A pull
-          request needs its branch on the server; if it is missing, the push is asked first, as its
-          own question.
+          says "The review found no new commits to send." ("Die Prüfung hat keine neuen Commits zum
+          Senden gefunden."). At most 50 subjects are listed, then "and 12 more" ("und 12 weitere").
+          Under the subjects one line says "Counted from the last fetch." ("Gezählt nach dem Stand
+          des letzten Abrufens."), because Keiko knows the server's state only from there. Names
+          with hidden characters show them as marks. When the branch on the server has another name,
+          both names are shown. On a server that isn't GitHub, the address and path stand in place
+          of the repository. A pull request needs its branch on the server; if it is missing, the
+          push is asked first, as its own question.
         </p>
         <p>
           One of something is written out: "Push 1 commit?", "Show the commit", "and 1 more", "1
@@ -2093,8 +2092,8 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           <div class="card" lang="de">
             <p>Dein Branch liegt vor origin/feature-x. Prüfe den Push vor dem Senden.</p>
             <p>
-              Keiko kann nicht feststellen, welche Commits der Server schon hat, und deshalb die
-              neuen nicht zählen.
+              Keiko kann nicht erkennen, welche Commits der Server schon hat, und zählt die neuen
+              deshalb nicht.
             </p>
           </div>
         </div>

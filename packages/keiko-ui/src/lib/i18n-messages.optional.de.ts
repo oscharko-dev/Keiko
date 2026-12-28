@@ -4366,7 +4366,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.send.updated.title": "Pull Request #{number} aktualisiert",
   "gitClientWindow.send.updated.body": "Deine Änderungen sind auf dem Server.",
   "gitClientWindow.confirm.push.upToDate":
-    "Beim letzten Abrufen hatte der Server schon alle Commits dieses Branches.",
+    "Die Prüfung hat keine neuen Commits zum Senden gefunden.",
   "gitClientWindow.send.created.title": "Pull Request #{number} erstellt",
   "gitClientWindow.send.created.body": "Andere können ihn auf dem Server prüfen.",
   "gitClientWindow.send.step.checkAgain": "Erneut prüfen",
