@@ -69,7 +69,6 @@ import {
   type SetupManifest,
   type SetupRuntimeManifest,
   type SetupStatus,
-  type SpawnFn,
 } from "./portable-shared.js";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
@@ -1766,6 +1765,25 @@ function resolveManagedRootLocator(
   return resolveManagedRootPath(registration.managedRootLocator, home);
 }
 
+// Recovery may temporarily see a different launcher or setup manifest. Match only the registered
+// root identity here and let the recovery owner validate the WAL against that exact root. A
+// usable launcher still requires full attestation after recovery.
+export function recordedPortableRecoveryRoot(
+  registration: PortableInstallRegistration,
+  stateDir: string,
+  home: string,
+): string | undefined {
+  const root = resolveManagedRootLocator(registration, home);
+  if (
+    root === undefined ||
+    !managedRootAllowedForTarget(root, stateDir, registration.platformTarget)
+  )
+    return undefined;
+  return registration.installRootIdentitySha256 === portableInstallRootIdentityForRemoval(root)
+    ? root
+    : undefined;
+}
+
 function resolveManagedRootPath(
   locator: ManagedRootLocator | undefined,
   home: string,
@@ -1973,11 +1991,6 @@ export function resumedPortableInstallRecord(
     stateDir,
     journal,
   );
-}
-
-export function spawnManagedLauncher(layout: PortableLayout, spawnFn: SpawnFn): void {
-  const child = spawnFn(layout.primaryLauncherPath, [], { detached: true, stdio: "ignore" });
-  child.unref();
 }
 
 export function statusPortable(

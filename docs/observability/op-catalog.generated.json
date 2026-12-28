@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1a53fd8505da05a9b8443442114811beccbea268d081810422952ac2dd757a22",
+    "catalogDigest": "2b3f75170372484f816acecbf333c2afc8d6588a1390ab8bdfc48706869505fa",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -54434,6 +54434,7 @@
               "upgrade-failed",
               "macos-activation",
               "launch-error",
+              "installed-launcher-unavailable",
               "fatal"
             ]
           },
@@ -54457,7 +54458,47 @@
         "proofIds": ["portable.launch.failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/portable-launch-failure.ts:18",
-        "emitterSites": ["packages/keiko-cli/src/portable-launch-failure.ts:101"]
+        "emitterSites": ["packages/keiko-cli/src/portable-launch-failure.ts:102"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "portable.launch.handoff",
+        "category": "diagnostic",
+        "owner": "keiko-cli",
+        "emitter": "portable-launch-handoff.emitHandoff",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "returned-success",
+              "launcher-reported-failure",
+              "launcher-unavailable",
+              "handoff-unavailable",
+              "feedback-unavailable"
+            ]
+          }
+        },
+        "causal": "none",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["portable-launch-failure"],
+        "proofIds": ["portable.launch.handoff.outcome"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-cli/src/portable-launch-handoff.ts:47",
+        "emitterSites": ["packages/keiko-cli/src/portable-launch-handoff.ts:84"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54496,8 +54537,8 @@
         "failureClasses": ["portable-normal-startup-recovery"],
         "proofIds": ["portable.normal-startup-recovery.completed.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-portable-normal-startup.ts:64",
-        "emitterSites": ["packages/keiko-server/src/update-portable-normal-startup.ts:296"]
+        "registrationSite": "packages/keiko-server/src/update-portable-normal-startup.ts:66",
+        "emitterSites": ["packages/keiko-server/src/update-portable-normal-startup.ts:300"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54540,8 +54581,8 @@
         "failureClasses": ["portable-normal-startup-recovery"],
         "proofIds": ["portable.normal-startup-recovery.required.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-portable-normal-startup.ts:95",
-        "emitterSites": ["packages/keiko-server/src/update-portable-normal-startup.ts:317"]
+        "registrationSite": "packages/keiko-server/src/update-portable-normal-startup.ts:97",
+        "emitterSites": ["packages/keiko-server/src/update-portable-normal-startup.ts:321"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -82177,16 +82218,16 @@
         "requiredProductSurfaces": ["keiko-cli"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": [],
+          "state": ["portable.launch.handoff"],
           "end": [],
           "failure": ["portable.launch.failed"],
           "loss": []
         },
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["portable.launch.failed"],
+        "requiredProofOperations": ["portable.launch.failed", "portable.launch.handoff"],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": [],
+        "requiredResourceOperations": ["portable.launch.handoff"],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -136661,10 +136702,10 @@
           "failureClass": "portable-launch-failure",
           "requirementContract": "portable-launch-failure",
           "productSurfaces": ["keiko-cli"],
-          "lifecycleTransitions": ["failure"],
+          "lifecycleTransitions": ["failure", "state"],
           "lifecycleOperations": {
             "start": [],
-            "state": [],
+            "state": ["portable.launch.handoff"],
             "end": [],
             "failure": ["portable.launch.failed"],
             "loss": []
@@ -136673,10 +136714,14 @@
             {
               "op": "portable.launch.failed",
               "mode": "none"
+            },
+            {
+              "op": "portable.launch.handoff",
+              "mode": "none"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": [],
+          "resourceSignals": ["portable.launch.handoff"],
           "replayReferences": [],
           "operations": [
             {
@@ -136712,6 +136757,30 @@
                 "causeChain": false
               },
               "proofIds": ["portable.launch.failed.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "portable.launch.handoff",
+              "owner": "keiko-cli",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["portable.launch.handoff.outcome"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -151873,6 +151942,12 @@
       "package": "keiko-cli"
     },
     {
+      "op": "portable.launch.handoff",
+      "category": "diagnostic",
+      "site": "packages/keiko-cli/src/portable-launch-handoff.ts:50",
+      "package": "keiko-cli"
+    },
+    {
       "op": "process.exiting",
       "category": "process",
       "site": "packages/keiko-cli/src/process-activity-log.ts:122",
@@ -159165,13 +159240,13 @@
     {
       "op": "portable.normal-startup-recovery.completed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-portable-normal-startup.ts:67",
+      "site": "packages/keiko-server/src/update-portable-normal-startup.ts:69",
       "package": "keiko-server"
     },
     {
       "op": "portable.normal-startup-recovery.required",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-portable-normal-startup.ts:98",
+      "site": "packages/keiko-server/src/update-portable-normal-startup.ts:100",
       "package": "keiko-server"
     },
     {
@@ -160048,7 +160123,7 @@
     {
       "op": "update-session.lock-quarantine-prune",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session-lock.ts:687",
+      "site": "packages/keiko-server/src/update-session-lock.ts:690",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161275,6 +161350,7 @@
     "package-source.ca-bundle",
     "package-source.read",
     "portable.launch.failed",
+    "portable.launch.handoff",
     "portable.normal-startup-recovery.completed",
     "portable.normal-startup-recovery.required",
     "portable.runtime.native-helper-bound",

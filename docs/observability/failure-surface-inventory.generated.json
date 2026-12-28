@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1a53fd8505da05a9b8443442114811beccbea268d081810422952ac2dd757a22"
+    "catalogDigest": "2b3f75170372484f816acecbf333c2afc8d6588a1390ab8bdfc48706869505fa"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 905,
-    "proofCount": 931,
-    "resolvedProofCount": 931,
+    "operationCount": 906,
+    "proofCount": 932,
+    "resolvedProofCount": 932,
     "failureClassCount": 466,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -977,6 +977,7 @@
         "chat.content-policy.resolved",
         "memory.audit.state-cache.seeded",
         "portable.launch.failed",
+        "portable.launch.handoff",
         "process.exiting",
         "process.fatal",
         "project.launch-directory.seeded",
@@ -3645,6 +3646,9 @@
     ],
     "portable.launch.failed.emitted-line": [
       "packages/keiko-cli/src/portable-launch-failure.activity-log-proof.test.ts"
+    ],
+    "portable.launch.handoff.outcome": [
+      "packages/keiko-cli/src/portable-installed-process.test.ts"
     ],
     "portable.normal-startup-recovery.completed.outcome": [
       "packages/keiko-server/src/update-portable-normal-startup.test.ts"

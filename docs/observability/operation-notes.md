@@ -3032,6 +3032,13 @@ when rollback also fails.
 
 ## Portable launch policy context
 
+`portable.launch.handoff` records the installed launcher's disposition. A successful return means
+the launcher accepted the request. Its own lifecycle evidence records whether the UI started or
+was reopened. Failures before delegation remain in the clicked invocation's failure record. The
+installed launcher records its own diagnostics after delegation. The clicked Windows launcher
+can display the relayed closed reason after its progress window closes. `feedback-unavailable`
+records a refused relay while the installed launcher keeps its own presentation.
+
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,
 and `smartAppControl` (`on`, `evaluation`, `off`, `unknown`, `not-windows`). The policy is inspected
 only after a failed start through the existing trusted Windows system-binary resolver. Query errors,

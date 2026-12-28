@@ -50,7 +50,7 @@ vi.mock("@oscharko-dev/keiko-security/windows-local-volume", async (importOrigin
   };
 });
 
-import { runPortableCli, type PortableSetupDeps } from "./portable.js";
+import { runPortableCli as invokePortableCli, type PortableSetupDeps } from "./portable.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
   INSTALL_LAYOUT_OVERRIDES_ENV,
@@ -59,6 +59,7 @@ import { windowsLauncher } from "./launcher-platforms.js";
 import {
   PortableSetupBusyError,
   portableManagedSetupLockPath,
+  sameRealPath,
   validatePortableRoot,
 } from "./portable-install.js";
 import type { LaunchFailureReason } from "./launch-failure-note.js";
@@ -70,7 +71,7 @@ import {
   writeFailedRegistration,
   writeManagedRegistration,
 } from "./portable-registration.js";
-import { defaultManagedRoot } from "./portable-shared.js";
+import { defaultManagedRoot, isPortableTarget, layoutFor } from "./portable-shared.js";
 import { hashPortableTreeKht1 } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import { loadServer } from "./lazy-modules.js";
 
@@ -83,6 +84,44 @@ import { loadServer } from "./lazy-modules.js";
 // is memoised, so every test that uses the real recovery then finds the package loaded. The test's
 // own 15-second budget and every assertion are unchanged.
 await loadServer();
+
+// A same-root launch fixture stands in for the Node and entry started by its own launcher.
+function runPortableCli(
+  args: Parameters<typeof invokePortableCli>[0],
+  io: Parameters<typeof invokePortableCli>[1],
+  env: Parameters<typeof invokePortableCli>[2],
+  deps: PortableSetupDeps = {},
+): ReturnType<typeof invokePortableCli> {
+  const flag = (name: string): string | undefined =>
+    args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  const target = flag("--target");
+  const root = flag("--portable-root");
+  const managed = flag("--managed-root");
+  if (
+    args[0] !== "launch" ||
+    !isPortableTarget(target) ||
+    root === undefined ||
+    managed === undefined
+  ) {
+    return invokePortableCli(args, io, env, deps);
+  }
+  const layout = layoutFor(target, root);
+  if (!sameRealPath(layout.installRoot, managed)) return invokePortableCli(args, io, env, deps);
+  return invokePortableCli(args, io, env, {
+    runningProgram: {
+      nodePath: layout.runtimeNodePath,
+      entryPath: join(layout.appRoot, "dist", "cli", "index.js"),
+    },
+    ...deps,
+  });
+}
+
+function recordLauncher(events: string[]): NonNullable<PortableSetupDeps["spawnFn"]> {
+  return (program, args) => {
+    if (args.length === 0) events.push(program);
+    return spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  };
+}
 
 type PortableTarget = "windows-x64" | "macos-arm64" | "macos-x64";
 
@@ -511,16 +550,17 @@ describe("runPortableCli", () => {
               ],
             },
           }),
-        lifecycleFn: (_command, _args, _io, _env, deps) => {
-          launchedFrom = deps.cwd;
-          return Promise.resolve(0);
+        spawnFn: (command, args) => {
+          expect(existsSync(portableManagedSetupLockPath("windows-x64", managedRoot))).toBe(false);
+          if (args.length === 0) launchedFrom = command;
+          return spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
         },
       },
     );
 
     expect(code).toBe(0);
     expect(c.err()).toBe("");
-    expect(launchedFrom).toBe(managed.layout.appRoot);
+    expect(launchedFrom).toBe(managed.layout.primaryLauncherPath);
   });
 
   it("rejects unknown content under a recovery-allowed Windows generation", async () => {
@@ -649,10 +689,10 @@ describe("runPortableCli", () => {
             },
           }),
         encodeRecoveredLaunchFn: () => "encoded-recovery",
-        lifecycleFn: (_command, args, _io, receivedEnv) => {
-          expect(args).toContain("4321");
-          launchEnv = receivedEnv;
-          return Promise.resolve(0);
+        spawnFn: (command, args, received) => {
+          expect(command).toBe(managed.layout.primaryLauncherPath);
+          if (args.length === 0) launchEnv = received.env;
+          return spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
         },
       },
     );
@@ -2582,11 +2622,14 @@ describe("runPortableCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(spawns).toHaveLength(1);
-    expect(spawns[0]).toMatchObject({
+    expect(spawns.map(({ command, args }) => ({ command, args }))).toEqual([
+      { command: join(managedRoot, "Keiko.exe"), args: ["--supports-managed-launch-handoff"] },
+      { command: join(managedRoot, "Keiko.exe"), args: [] },
+    ]);
+    expect(spawns[1]).toMatchObject({
       command: join(managedRoot, "Keiko.exe"),
       args: [],
-      options: { detached: true, stdio: "ignore" },
+      options: { cwd: managedRoot, stdio: "inherit", env: { KEIKO_STATE_DIR: stateDir } },
     });
     expect(registration(stateDir)).toMatchObject({
       status: "managed",
@@ -2604,7 +2647,6 @@ describe("runPortableCli", () => {
     const managedRoot = join(home, "managed", "Keiko");
     const stateDir = join(root, "state");
     const spawns: string[] = [];
-    const lifecycleStarts: string[] = [];
     writeWindowsFixture(source);
 
     const first = await runPortableCli(
@@ -2624,10 +2666,7 @@ describe("runPortableCli", () => {
       {
         homedir: () => home,
         now: () => NOW,
-        spawnFn: (command) => {
-          spawns.push(command);
-          return spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
-        },
+        spawnFn: recordLauncher(spawns),
       },
     );
     const historicalRegistration = registration(stateDir);
@@ -2654,17 +2693,13 @@ describe("runPortableCli", () => {
       {
         homedir: () => home,
         now: () => NOW,
-        lifecycleFn: (_command, _args, _io, _env, deps) => {
-          lifecycleStarts.push(deps.cwd);
-          return Promise.resolve(0);
-        },
+        spawnFn: recordLauncher(spawns),
       },
     );
 
     expect(first).toBe(0);
     expect(second).toBe(0);
-    expect(spawns).toEqual([join(managedRoot, "Keiko.exe")]);
-    expect(lifecycleStarts).toEqual([join(managedRoot, "app")]);
+    expect(spawns).toEqual([join(managedRoot, "Keiko.exe"), join(managedRoot, "Keiko.exe")]);
     expect(secondCapture.err()).not.toContain("already exists");
     expect(readPortableInstallRegistration(stateDir)).toMatchObject({
       schemaVersion: 1,
@@ -2947,6 +2982,7 @@ describe("runPortableCli", () => {
           homedir: () => home,
           now: () => new Date("2026-07-07T00:00:00.000Z"),
           activateMacosRuntimeFn: () => Promise.resolve("active" as const),
+          spawnFn: recordLauncher(events),
           lifecycleFn: (command) => {
             events.push(command);
             return Promise.resolve(0);
@@ -2956,7 +2992,7 @@ describe("runPortableCli", () => {
 
       expect(first).toBe(0);
       expect(second).toBe(0);
-      expect(events).toEqual(["stop", "start"]);
+      expect(events).toEqual(["stop", layoutFor(target, managedRoot).primaryLauncherPath]);
       expect(packageVersionAt(managedRoot, target)).toBe("0.2.12");
       expect(existsSync(activeMarker)).toBe(false);
       expect(registration(stateDir)).toMatchObject({ packageVersion: "0.2.12" });
@@ -3045,6 +3081,7 @@ describe("runPortableCli", () => {
       env,
       {
         homedir: () => home,
+        spawnFn: recordLauncher(events),
         lifecycleFn: (command) => {
           events.push(command);
           return Promise.resolve(0);
@@ -3053,7 +3090,7 @@ describe("runPortableCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(events).toEqual(["start"]);
+    expect(events).toEqual([layoutFor(target, managedRoot).primaryLauncherPath]);
     expect(packageVersionAt(managedRoot, target)).toBe("0.2.12");
     expect(registration(stateDir)).toMatchObject({ packageVersion: "0.2.12" });
   });
@@ -3086,6 +3123,7 @@ describe("runPortableCli", () => {
         homedir: () => home,
         now: () => new Date("2026-07-07T00:00:00.000Z"),
         activateMacosRuntimeFn: () => Promise.resolve("active" as const),
+        spawnFn: recordLauncher(events),
         lifecycleFn: (command) => {
           events.push(command);
           return Promise.resolve(0);
@@ -3094,7 +3132,7 @@ describe("runPortableCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(events).toEqual(["stop", "start"]);
+    expect(events).toEqual(["stop", layoutFor("macos-arm64", managedRoot).primaryLauncherPath]);
     expect(packageVersionAt(managedRoot, "macos-arm64")).toBe("0.2.12");
     expect(registration(stateDir)).toMatchObject({
       packageVersion: "0.2.12",
@@ -3194,6 +3232,7 @@ describe("runPortableCli", () => {
       {
         homedir: () => home,
         activateMacosRuntimeFn: () => Promise.resolve("active" as const),
+        spawnFn: recordLauncher(events),
         lifecycleFn: (command) => {
           events.push(command);
           return Promise.resolve(0);
@@ -3202,7 +3241,7 @@ describe("runPortableCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(events).toEqual(["start"]);
+    expect(events).toEqual([layoutFor("macos-x64", managedRoot).primaryLauncherPath]);
     expect(packageVersionAt(managedRoot, "macos-x64")).toBe("0.2.12");
     expect(registration(stateDir)).toMatchObject({
       packageVersion: "0.2.12",
@@ -3290,6 +3329,7 @@ describe("runPortableCli", () => {
         securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
         // The upgrade's failure line reads the injected policy state like every other failed start.
         smartAppControlStateFn: () => "on",
+        spawnFn: recordLauncher(events),
         lifecycleFn: (command) => {
           events.push(command);
           return Promise.resolve(0);
@@ -3311,7 +3351,7 @@ describe("runPortableCli", () => {
         smartAppControl: "on",
       }),
     ]);
-    expect(events).toEqual(["stop", "start"]);
+    expect(events).toEqual(["stop", layoutFor(target, managedRoot).primaryLauncherPath]);
     expect(packageVersionAt(managedRoot, target)).toBe("0.2.11");
     expect(readFileSync(activeMarker, "utf8")).toBe("old install marker\n");
     expect(registration(stateDir)).toMatchObject({ packageVersion: "0.2.11" });
@@ -3351,9 +3391,37 @@ describe("runPortableCli", () => {
         homedir: () => home,
         securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
         notifyFailureFn: () => undefined,
-        lifecycleFn: (command, _args, _io, _env, deps) => {
-          if (command === "start") deps.recordFailure?.("health-timeout");
-          return Promise.resolve(command === "start" ? 1 : 0);
+        lifecycleFn: () => Promise.resolve(0),
+        spawnFn: (command, args, childOptions) => {
+          expect(command).toBe(join(managedRoot, "Keiko.exe"));
+          if (args.length > 0) return spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+          const child = spawn(
+            process.execPath,
+            ["-e", "process.stdin.on('data', chunk => { process.exitCode = Number(chunk); });"],
+            { stdio: ["pipe", "ignore", "ignore"] },
+          );
+          void runPortableCli(
+            portableLaunchArgs(target, managedRoot, managedRoot, stateDir),
+            capture().io,
+            childOptions.env ?? {},
+            {
+              homedir: () => home,
+              securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
+              notifyFailureFn: () => undefined,
+              lifecycleFn: (_command, _args, _io, _env, deps) => {
+                deps.recordFailure?.("health-timeout");
+                return Promise.resolve(1);
+              },
+            },
+          ).then(
+            (status) => {
+              child.stdin.end(String(status));
+            },
+            () => {
+              child.stdin.end("2");
+            },
+          );
+          return child;
         },
       },
     );
@@ -3892,8 +3960,8 @@ describe("runPortableCli", () => {
       const root = tempRoot();
       const home = join(root, "home");
       const source = writePortableFixture(join(root, "bootstrap"), "windows-x64");
-      const managedRoot = managedRootForTarget(home, "windows-x64");
       const env = { ...windowsPortableEnv(home), KEIKO_PORTABLE_UI_LAUNCH: "1" };
+      const managedRoot = defaultManagedRoot("windows-x64", env, home);
       const spawned: { command: string }[] = [];
 
       const code = await runPortableCli(
