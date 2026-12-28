@@ -3307,6 +3307,128 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             >
           </div>
         </details>
+        <h3 id="merge-feedback">Merge readiness and result</h3>
+        <p>
+          Say what GitHub confirmed and what the person can do next. Use the
+          <a href="messages.html#mapping">state-to-level mapping</a> for every notice. Keep original
+          strategy, risk, policy, blocker and result values in Technical details, closed by default.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-feedback">
+          <div class="c-msg c-msg--danger c-msg--compact" lang="en">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="error" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">
+                Keiko could not check the pull request on GitHub. Run Preview again when GitHub is
+                reachable.
+              </div>
+              <details class="c-msg-details">
+                <summary>Technical details</summary>
+                <p>blocker: provider-error (blocking, internal) → wait-for-provider</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--danger c-msg--compact" lang="de">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="error" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">
+                Keiko konnte den Pull Request auf GitHub nicht prüfen. Öffne die Vorschau erneut,
+                sobald GitHub erreichbar ist.
+              </div>
+              <details class="c-msg-details">
+                <summary>Technische Details</summary>
+                <p>blocker: provider-error (blocking, internal) → wait-for-provider</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact" lang="en">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="alert" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">
+                The branches have merge conflicts. Resolve them on GitHub or in Git, then run
+                Preview again.
+              </div>
+              <details class="c-msg-details">
+                <summary>Technical details</summary>
+                <p>blocker: conflicts (blocking, user-actionable) → resolve-conflicts</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--warn c-msg--compact" lang="de">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="alert" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">
+                Die Branches haben Merge-Konflikte. Löse sie auf GitHub oder in Git und öffne dann
+                die Vorschau erneut.
+              </div>
+              <details class="c-msg-details">
+                <summary>Technische Details</summary>
+                <p>blocker: conflicts (blocking, user-actionable) → resolve-conflicts</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--hint c-msg--compact" lang="en">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="info" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">
+                Keiko could not tell whether this pull request is ready to merge. Check it on
+                GitHub, then run Preview again.
+              </div>
+              <details class="c-msg-details">
+                <summary>Technical details</summary>
+                <p>recommendation: blocked</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--hint c-msg--compact" lang="de">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="info" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">
+                Keiko konnte nicht feststellen, ob der Pull Request für den Merge bereit ist. Prüfe
+                ihn auf GitHub und öffne dann die Vorschau erneut.
+              </div>
+              <details class="c-msg-details">
+                <summary>Technische Details</summary>
+                <p>recommendation: blocked</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--ok c-msg--compact" lang="en">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="success" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">GitHub merged the pull request.</div>
+              <details class="c-msg-details">
+                <summary>Technical details</summary>
+                <p>merged: true</p>
+              </details>
+            </div>
+          </div>
+          <div class="c-msg c-msg--ok c-msg--compact" lang="de">
+            <span class="c-msg-ico" aria-hidden="true">
+              <span class="ico" data-licon="success" data-size="16"></span>
+            </span>
+            <div class="c-msg-bd">
+              <div class="c-msg-tt">GitHub hat den Pull Request zusammengeführt.</div>
+              <details class="c-msg-details">
+                <summary>Technische Details</summary>
+                <p>merged: true</p>
+              </details>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="sec" id="anatomy">

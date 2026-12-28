@@ -33,7 +33,7 @@ function makePreview(
     policyOutcome: "allowed",
     requiresApproval: false,
     readiness: { mergeable: true, blockers: [] },
-    recommendation: "merge-ready",
+    recommendation: "merge-allowed",
     ...overrides,
   };
 }
@@ -202,8 +202,83 @@ describe("GovernedMergeCard", () => {
         mergeStrategy: "squash",
       }),
     );
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("merged: yes");
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("branch deleted: yes");
+    expect(screen.getByText("GitHub merged the pull request.")).toBeVisible();
+    expect(screen.getByText("Keiko deleted the head branch on GitHub.")).toBeVisible();
+    expect(screen.getByText("merged: true").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("merged: true")).not.toBeVisible();
+  });
+
+  it("names the failed GitHub read in German and keeps technical codes closed", async () => {
+    await loadLocaleMessages("de");
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      const mergePreview = vi.fn(async () =>
+        makePreview({
+          readiness: {
+            mergeable: false,
+            blockers: [
+              {
+                code: "provider-error",
+                severity: "blocking",
+                remediation: "internal",
+                actionHint: "wait-for-provider",
+              },
+            ],
+          },
+          recommendation: "blocked",
+          policyOutcome: "approval-gated",
+        }),
+      );
+      render(
+        <I18nProvider>
+          <GovernedMergeCard
+            projectId={PROJECT}
+            ownerAndRepo="acme/app"
+            headBranchName="topic"
+            baseBranchName="main"
+            prExternalId="1500"
+            client={makeClient({ mergePreview })}
+          />
+        </I18nProvider>,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: "Vorschau" }));
+      const explanation = await screen.findByText(
+        "Keiko konnte den Pull Request auf GitHub nicht prüfen. Öffne die Vorschau erneut, sobald GitHub erreichbar ist.",
+      );
+      expect(explanation).toBeVisible();
+      expect(explanation.closest("[data-tone]")).toHaveAttribute("data-tone", "danger");
+      const details = screen.getByText("Technische Details").closest("details");
+      expect(details).not.toHaveAttribute("open");
+      expect(details).toHaveTextContent("approval-gated");
+      expect(details).toHaveTextContent("risk: protected-or-merge (severity 3)");
+      expect(details).toHaveTextContent("provider-error (blocking, internal) → wait-for-provider");
+      expect(screen.getByText(/blocker: provider-error/u)).not.toBeVisible();
+    } finally {
+      localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
+  it("gives a next step for a new server code without showing it in the notice", async () => {
+    const mergePreview = vi.fn(async () =>
+      makePreview({
+        recommendation: "blocked",
+        readiness: {
+          mergeable: false,
+          blockers: [{ code: "future-blocker", severity: "blocking", remediation: "internal" }],
+        },
+      }),
+    );
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+    fillTarget();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(
+      await screen.findByText(
+        "Keiko could not tell whether this pull request is ready to merge. Check it on GitHub, then run Preview again.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/blocker: future-blocker/u)).not.toBeVisible();
   });
 
   it("keeps execute disabled until the PR is mergeable", async () => {
@@ -226,10 +301,14 @@ describe("GovernedMergeCard", () => {
     fillTarget();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
-    expect(screen.getByTestId("gm-readiness")).toHaveTextContent("Mergeable: no");
-    expect(screen.getByTestId("gm-readiness")).toHaveTextContent("blocker: conflicts");
-    // AC3: recovery action hint is rendered for the readiness blocker.
-    expect(screen.getByTestId("gm-readiness")).toHaveTextContent("resolve-conflicts");
+    const explanation = screen.getByText(
+      "The branches have merge conflicts. Resolve them on GitHub or in Git, then run Preview again.",
+    );
+    expect(explanation).toBeVisible();
+    expect(explanation.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
+    const detail = screen.getByText(/blocker: conflicts.*resolve-conflicts/u);
+    expect(detail.closest("details")).not.toHaveAttribute("open");
+    expect(detail).not.toBeVisible();
     expect(screen.getByTestId("gm-submit")).toBeDisabled();
   });
 
@@ -315,9 +394,13 @@ describe("GovernedMergeCard", () => {
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("gm-submit"));
     expect(await screen.findByTestId("gm-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("Merge is blocked.");
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("reason: policy-pack-blocked");
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("blocker: base-protected");
+    expect(
+      screen.getByText(
+        "Keiko’s Git policy blocks this merge. Ask your administrator about the rule.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("reason: policy-pack-blocked")).not.toBeVisible();
+    expect(screen.getByText(/blocker: base-protected/u)).not.toBeVisible();
   });
 
   it("normalizes a provider rejection into a typed reason + recovery disposition + hint", async () => {
@@ -336,9 +419,20 @@ describe("GovernedMergeCard", () => {
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("gm-submit"));
     expect(await screen.findByTestId("gm-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("rejected: not-mergeable");
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("recover: user-fixable");
-    expect(screen.getByTestId("gm-outcome")).toHaveTextContent("hint: resolve-conflicts");
+    expect(
+      screen.getByText(
+        "GitHub could not merge this pull request. Check it on GitHub, then run Preview again.",
+      ),
+    ).toBeVisible();
+    for (const code of [
+      "rejected: not-mergeable",
+      "recover: user-fixable",
+      "hint: resolve-conflicts",
+    ]) {
+      const detail = screen.getByText(code);
+      expect(detail.closest("details")).not.toHaveAttribute("open");
+      expect(detail).not.toBeVisible();
+    }
   });
 
   it("renders API failures as a readable alert", async () => {
@@ -405,11 +499,11 @@ describe("GovernedMergeCard", () => {
       expect(await screen.findByTestId("gm-outcome")).toHaveTextContent(message);
       expect(submit).toBeDisabled();
       fireEvent.click(preview);
-      expect(await screen.findByTestId("gm-readiness")).toHaveTextContent("Mergeable: yes");
+      expect(await screen.findByText("The pull request is ready to merge.")).toBeVisible();
       expect(screen.getByTestId("gm-outcome")).toHaveTextContent(message);
       expect(submit).toBeDisabled();
       fireEvent.click(preview);
-      expect(await screen.findByText(/pr-already-merged/u)).toBeInTheDocument();
+      expect(await screen.findByText("GitHub already merged this pull request.")).toBeVisible();
       expect(screen.queryByTestId("gm-outcome")).not.toBeInTheDocument();
       expect(submit).toBeDisabled();
       expect(mergeExecute).toHaveBeenCalledTimes(1);

@@ -249,10 +249,11 @@ async function assertNotMergeableIsBlocked(page: Page, ledger: RouteLedger): Pro
 
   const readiness = page.getByTestId("gm-readiness");
   await expect(readiness).toBeVisible();
-  await expect(readiness).toContainText("Mergeable: no");
-  await expect(readiness).toContainText("blocker: conflicts");
-  // AC3: the readiness block surfaces recovery guidance, not just the bare code.
-  await expect(readiness).toContainText("resolve-conflicts");
+  await expect(readiness.getByText(/Resolve them on GitHub or in Git/u)).toBeVisible();
+  const technical = readiness.locator("details");
+  await expect(technical.getByText(/blocker: conflicts.*resolve-conflicts/u)).toBeHidden();
+  await technical.getByText("Technical details").click();
+  await expect(technical.getByText(/blocker: conflicts.*resolve-conflicts/u)).toBeVisible();
 
   // The only merge affordance must be disabled — no approval mint or execute request is reachable.
   await expect(page.getByTestId("gm-submit")).toBeDisabled();
@@ -289,8 +290,7 @@ async function assertMergeableReachesGovernedExecute(
   await page.getByTestId("gm-submit").click();
   const outcome = page.getByTestId("gm-outcome");
   await expect(outcome).toBeVisible();
-  await expect(outcome).toContainText("merge: succeeded");
-  await expect(outcome).toContainText("merged: yes");
+  await expect(outcome.getByText("GitHub merged the pull request.")).toBeVisible();
 
   expect(ledger.approveBodies).toHaveLength(1);
   expect(ledger.executeBodies).toHaveLength(1);
