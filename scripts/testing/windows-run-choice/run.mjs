@@ -20,7 +20,7 @@ export function assertIdentity(identity) {
 }
 
 // Pairing denial counters are coalesced. Read the closed window after clean shutdown.
-export function verifyBrowser(observed, lines, check) {
+function verifyBrowser(observed, lines, check) {
   const refused = lines.some(
     (entry) => entry.op === "coding-app-session.pairing.denied" && entry.unconfinedRunCount > 0,
   );
@@ -56,7 +56,7 @@ export function verifyPrompts(turns, lines, check, mode) {
   ]);
 }
 
-export function verifyRuntime(id, lines, check, target = "windows-x64") {
+function verifyRuntime(id, lines, check, target = "windows-x64") {
   let admitted = false;
   try {
     assertNpmRuntimeAdmission(lines, target, id);

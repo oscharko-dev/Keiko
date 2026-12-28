@@ -46,7 +46,7 @@ const COPY = {
   },
 } as const;
 
-export function ProtectionLink({
+function ProtectionLink({
   protection,
   t,
 }: {

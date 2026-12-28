@@ -62,7 +62,8 @@ function prepare(work, meta) {
   mkdirSync(directory);
   meta.stage = "checkout";
   git("archive", "--format=tar", "--output", archive, head);
-  execFileSync("tar.exe", ["-xf", archive, "-C", directory]);
+  const tar = join(process.env.SystemRoot, "System32", "tar.exe");
+  execFileSync(tar, ["-xf", archive, "-C", directory]);
   const env = {
     ...process.env,
     KEIKO_OS_KEYCHAIN: "off",
