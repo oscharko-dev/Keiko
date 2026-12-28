@@ -18,7 +18,11 @@ import {
   notifyPortableLaunchFailure,
   type PortableFailureNotifierFn,
 } from "./portable-launch-notifier.js";
-import { writeLaunchFailureNote, type LaunchFailureReason } from "./launch-failure-note.js";
+import {
+  relayInstalledLauncherNote,
+  writeLaunchFailureNote,
+  type LaunchFailureReason,
+} from "./launch-failure-note.js";
 import {
   emitPortableLaunchFailed,
   LaunchFailureRecorder,
@@ -27,15 +31,14 @@ import {
 import {
   attestedPortableInstallRecord,
   attestedExistingPortableInstall,
-  attestedManagedInstall,
   attestedRecordedManagedInstall,
   portableSourceCanReplaceManaged,
+  recordedPortableRecoveryRoot,
   recoverableFailedManagedRoot,
   recoverableFailedWindowsManagedRoot,
   PortableSetupBusyError,
   sameRealPath,
   setupPortable,
-  spawnManagedLauncher,
   statusPortable,
   validatePortableRoot,
   withPortableManagedMutation,
@@ -45,16 +48,26 @@ import {
   type ValidatedPortableRoot,
 } from "./portable-install.js";
 import {
+  handoffToInstalledLauncher,
+  isForegroundPortableHandoff,
+  PORTABLE_RECOVERED_LAUNCH_ENV,
+  type InstalledLauncherResult,
+} from "./portable-launch-handoff.js";
+import {
   defaultManagedRoot,
   isPortableCommand,
   isPortableTarget,
+  layoutFor,
   targetForHost,
   type PortableCommand,
   type PortableLayout,
   type PortableTarget,
   type SpawnFn,
 } from "./portable-shared.js";
-import { hasPortableInstallRegistration } from "./portable-registration.js";
+import {
+  hasPortableInstallRegistration,
+  readPortableInstallRegistration,
+} from "./portable-registration.js";
 import { assertManagedRootAllowed } from "./portable-root-policy.js";
 import type { CliIo } from "./runner.js";
 import { createCliSecurityLogSink, type CliSecurityLogSinkFactory } from "./security-log.js";
@@ -84,6 +97,8 @@ type PortableNormalStartupRecoveryFn = (input: {
   readonly target: PortableTarget;
   readonly expectedManagedRoot: string;
   readonly securityLogSink?: SecurityLogSink | undefined;
+  readonly continuedLaunch?: string | undefined;
+  readonly foregroundHandoff?: boolean | undefined;
 }) => Promise<PortableNormalStartupRecoveryResult>;
 
 interface PortableRecoveredLaunchDescriptor {
@@ -112,6 +127,7 @@ interface PortableCliOptions {
   readonly target: PortableTarget;
   readonly portableRoot: string;
   readonly managedRoot: string;
+  readonly managedRootExplicit: boolean;
   readonly stateDir: string;
   readonly dryRun: boolean;
   readonly noRelaunch: boolean;
@@ -131,6 +147,7 @@ export interface PortableSetupDeps {
   readonly arch?: (() => string) | undefined;
   readonly now?: (() => Date) | undefined;
   readonly spawnFn?: SpawnFn | undefined;
+  readonly runningProgram?: PortableRunningProgram | undefined;
   readonly lifecycleFn?: LifecycleFn | undefined;
   readonly activateMacosRuntimeFn?: MacosRuntimeActivationFn | undefined;
   readonly notifyFailureFn?: PortableFailureNotifierFn | undefined;
@@ -152,6 +169,7 @@ interface PortableArgDeps {
 interface PortableRuntimeDeps extends PortableArgDeps {
   readonly now: () => Date;
   readonly spawnFn: SpawnFn;
+  readonly runningProgram: PortableRunningProgram;
   readonly lifecycleFn: LifecycleFn;
   readonly activateMacosRuntimeFn: MacosRuntimeActivationFn;
   readonly recoverNormalStartupFn: PortableNormalStartupRecoveryFn;
@@ -159,9 +177,14 @@ interface PortableRuntimeDeps extends PortableArgDeps {
   readonly smartAppControlStateFn?: ((env: EnvSource) => SmartAppControlState) | undefined;
 }
 
+interface PortableRunningProgram {
+  readonly nodePath: string;
+  readonly entryPath: string;
+}
+
 type PortableUpgradeDeps = Pick<
   PortableRuntimeDeps,
-  "activateMacosRuntimeFn" | "now" | "lifecycleFn" | "platform" | "smartAppControlStateFn"
+  "now" | "lifecycleFn" | "platform" | "smartAppControlStateFn" | "spawnFn"
 >;
 
 interface PortableFlag {
@@ -305,6 +328,7 @@ function finalizePortableOptions(
       deps.cwd,
       raw.managedRoot ?? defaultManagedRoot(target, env, deps.homedir()),
     ),
+    managedRootExplicit: raw.managedRoot !== undefined,
     stateDir: resolveInputPath(deps.cwd, raw.stateDir),
     dryRun: raw.dryRun,
     noRelaunch: raw.noRelaunch,
@@ -403,7 +427,7 @@ async function launchManaged(
     ...env,
     // Every managed launch runs inside the program folder (`cwd` below): it is no project.
     [PROGRAM_FOLDER_LAUNCH_ENV]: "1",
-    ...(recovered === undefined ? {} : { KEIKO_PORTABLE_RECOVERED_LAUNCH: recovered.encoded }),
+    [PORTABLE_RECOVERED_LAUNCH_ENV]: recovered?.encoded,
   };
   const nativeUiRuntime =
     target === "linux-x64"
@@ -445,28 +469,33 @@ async function stopManaged(
   });
 }
 
-async function upgradeManagedFromClickedPackage(
+async function selectAndLaunchInstalled(
   options: PortableCliOptions,
   source: ValidatedPortableRoot,
-  current: ValidatedPortableRoot,
   io: CliIo,
   env: EnvSource,
   deps: PortableUpgradeDeps,
-): Promise<number> {
-  if (!portableSourceCanReplaceManaged(source, current)) {
-    return launchManaged(managedLaunchOptions(options, current.layout, io, env), deps);
-  }
+): Promise<PortableLaunchResult | undefined> {
+  let selected: ValidatedPortableRoot | number | undefined;
   try {
-    return await withPortableManagedMutation(options, (upgrade) =>
-      upgradeManagedWhileLocked(options, source, current, io, env, deps, upgrade),
+    selected = await withPortableManagedMutation(
+      options,
+      (upgrade): Promise<ValidatedPortableRoot | number | undefined> => {
+        const current = attestedKnownManagedInstall(options);
+        if (current === undefined || !portableSourceCanReplaceManaged(source, current)) {
+          return Promise.resolve(current);
+        }
+        return upgradeManagedWhileLocked(options, source, current, io, env, deps, upgrade);
+      },
     );
   } catch (error) {
-    io.err(
-      `keiko portable launch: ${error instanceof Error ? error.message : "portable upgrade failed"}\n`,
+    throw new PortableLaunchRefusal(
+      error instanceof Error ? error.message : "portable upgrade failed",
+      failureReasonOf(error, "upgrade-failed"),
     );
-    options.launchFailure?.record(failureReasonOf(error, "upgrade-failed"));
-    return 1;
   }
+  if (selected === undefined || typeof selected === "number") return selected;
+  return handoffManagedLaunch(options, selected, env, deps.spawnFn);
 }
 
 function emitUpgradeFailed(
@@ -486,14 +515,14 @@ async function upgradeManagedWhileLocked(
   env: EnvSource,
   deps: PortableUpgradeDeps,
   upgrade: PortableManagedUpgradeFn,
-): Promise<number> {
+): Promise<ValidatedPortableRoot | number> {
   const stopped = await stopManaged(current.layout, io, env, options.stateDir, deps.lifecycleFn);
   if (stopped !== 0) {
     options.launchFailure?.record("stop-failed");
     return stopped;
   }
   try {
-    const upgraded = upgrade({
+    upgrade({
       target: options.target,
       source,
       current,
@@ -505,8 +534,6 @@ async function upgradeManagedWhileLocked(
       io,
       securityLogSink: options.securityLogSink,
     });
-    io.out("Keiko portable upgrade installed from downloaded package.\n");
-    return await launchManaged(managedLaunchOptions(options, upgraded, io, env), deps);
   } catch (error) {
     io.err(
       `keiko portable launch: ${error instanceof Error ? error.message : "portable upgrade failed"}\n`,
@@ -518,75 +545,140 @@ async function upgradeManagedWhileLocked(
     // relaunch then fails too, the reason the person must act on is the relaunch's (Keiko does not
     // run at all), and the first reason recorded is the one the box and the final line carry.
     emitUpgradeFailed(options.securityLogSink, env, deps);
-    return launchManaged(
-      {
-        target: current.manifest.platformTarget,
-        layout: current.layout,
-        io,
-        env,
-        stateDir: options.stateDir,
-        securityLogSink: options.securityLogSink,
-        launchFailure: options.launchFailure,
-      },
-      deps,
-    );
+    const restored = attestedKnownManagedInstall(options);
+    if (restored === undefined) throw unavailableInstalledLauncher();
+    return restored;
   }
+  const upgraded = attestedKnownManagedInstall(options);
+  if (upgraded === undefined) throw unavailableInstalledLauncher();
+  io.out("Keiko portable upgrade installed from downloaded package.\n");
+  return upgraded;
+}
+
+function launchOptionsWithRegisteredRoot(
+  options: PortableCliOptions,
+  env: EnvSource,
+): PortableCliOptions {
+  if (options.managedRootExplicit) return options;
+  const record = attestedPortableInstallRecord(options.stateDir, env, options.home, {
+    securityLogSink: options.securityLogSink,
+  });
+  if (record === undefined) return options;
+  const root =
+    record.managedRoot ??
+    recordedPortableRecoveryRoot(record.registration, options.stateDir, options.home);
+  return root === undefined ? options : { ...options, managedRoot: root };
+}
+
+function unavailableInstalledLauncher(): PortableLaunchRefusal {
+  return new PortableLaunchRefusal(
+    "The installed Keiko launcher is missing or the installation is damaged. Reinstall Keiko from the current package.",
+    "installed-launcher-unavailable",
+  );
 }
 
 function attestedKnownManagedInstall(
   options: PortableCliOptions,
-  env: EnvSource,
 ): ValidatedPortableRoot | undefined {
-  const registrationExists = hasPortableInstallRegistration(options.stateDir);
-  const record = attestedPortableInstallRecord(options.stateDir, env, options.home, {
-    securityLogSink: options.securityLogSink,
-  });
-  if (registrationExists) {
-    if (record === undefined) {
+  const record = readPortableInstallRegistration(options.stateDir, options.securityLogSink);
+  if (record === undefined) {
+    if (hasPortableInstallRegistration(options.stateDir)) {
       throw new PortableLaunchRefusal(
         "portable install registration is invalid",
         "registration-invalid",
       );
     }
-    if (record.registration.status !== "managed") return undefined;
+    return attestedExistingPortableInstall(options.managedRoot, options.stateDir);
   }
-  return (
-    attestedManagedInstall(options.target, options.managedRoot, options.stateDir) ??
-    attestedRecordedManagedInstall(options.managedRoot, options.stateDir) ??
-    (registrationExists
-      ? undefined
-      : attestedExistingPortableInstall(options.managedRoot, options.stateDir))
-  );
+  if (record.status !== "managed") return undefined;
+  const installed = attestedRecordedManagedInstall(options.managedRoot, options.stateDir);
+  if (installed === undefined) throw unavailableInstalledLauncher();
+  return installed;
 }
 
 async function setupAndLaunchManaged(
   options: PortableCliOptions,
   io: CliIo,
   env: EnvSource,
-  deps: Pick<PortableRuntimeDeps, "activateMacosRuntimeFn" | "now" | "lifecycleFn">,
-): Promise<number> {
+  deps: Pick<
+    PortableRuntimeDeps,
+    "activateMacosRuntimeFn" | "now" | "lifecycleFn" | "spawnFn" | "runningProgram"
+  >,
+): Promise<PortableLaunchResult> {
   const setup = setupPortable({ ...options, env, home: options.home }, io, deps.now());
   if (setup.code !== 0 || setup.layout === undefined) {
     options.launchFailure?.record("setup-failed");
     return setup.code;
   }
+  if (!runningInstalledProgram(deps.runningProgram, setup.layout)) {
+    if (options.noRelaunch) return setup.code;
+    return handoffAfterSetup(options, setup.layout, env, deps.spawnFn);
+  }
   return await launchManaged(managedLaunchOptions(options, setup.layout, io, env), deps);
 }
 
-function setupDownloadedPortable(
+async function setupDownloadedPortable(
   options: PortableCliOptions,
   io: CliIo,
   env: EnvSource,
   deps: Pick<PortableRuntimeDeps, "now" | "spawnFn">,
-): number {
+): Promise<PortableLaunchResult> {
   const setup = setupPortable({ ...options, env, home: options.home }, io, deps.now());
   if (setup.code !== 0 || setup.layout === undefined) {
     options.launchFailure?.record("setup-failed");
     return setup.code;
   }
   if (options.noRelaunch) return setup.code;
-  spawnManagedLauncher(setup.layout, deps.spawnFn);
-  return 0;
+  return handoffAfterSetup(options, setup.layout, env, deps.spawnFn);
+}
+
+function handoffAfterSetup(
+  options: PortableCliOptions,
+  layout: PortableLayout,
+  env: EnvSource,
+  spawnFn: SpawnFn,
+): Promise<InstalledLauncherResult> {
+  return handoffToInstalledLauncher(
+    {
+      layout,
+      target: options.target,
+      stateDir: options.stateDir,
+      home: options.home,
+      env,
+      securityLogSink: options.securityLogSink,
+    },
+    spawnFn,
+  );
+}
+
+type PortableLaunchResult = number | InstalledLauncherResult;
+
+function runningInstalledProgram(program: PortableRunningProgram, layout: PortableLayout): boolean {
+  return (
+    sameRealPath(program.nodePath, layout.runtimeNodePath) &&
+    sameRealPath(program.entryPath, join(layout.appRoot, "dist", "cli", "index.js"))
+  );
+}
+
+function handoffManagedLaunch(
+  options: PortableCliOptions,
+  installed: ValidatedPortableRoot,
+  env: EnvSource,
+  spawnFn: SpawnFn,
+  recovered?: string,
+): Promise<InstalledLauncherResult> {
+  return handoffToInstalledLauncher(
+    {
+      layout: installed.layout,
+      target: installed.manifest.platformTarget,
+      stateDir: options.stateDir,
+      home: options.home,
+      env,
+      recovered,
+      securityLogSink: options.securityLogSink,
+    },
+    spawnFn,
+  );
 }
 
 // A folder package runs where it was unpacked. The payload is validated like every portable root,
@@ -624,6 +716,7 @@ type PortableLaunchDeps = Pick<
   | "activateMacosRuntimeFn"
   | "now"
   | "spawnFn"
+  | "runningProgram"
   | "lifecycleFn"
   | "recoverNormalStartupFn"
   | "encodeRecoveredLaunchFn"
@@ -631,11 +724,12 @@ type PortableLaunchDeps = Pick<
 >;
 
 async function launchThroughManagedInstall(
-  options: PortableCliOptions,
+  requested: PortableCliOptions,
   io: CliIo,
   env: EnvSource,
   deps: PortableLaunchDeps,
-): Promise<number> {
+): Promise<PortableLaunchResult> {
+  const options = launchOptionsWithRegisteredRoot(requested, env);
   const recovered = await recoverBeforePortableLaunch(options, io, env, deps);
   if (recovered !== undefined) return recovered;
   const source = validatePortableRoot(
@@ -644,21 +738,19 @@ async function launchThroughManagedInstall(
     options.securityLogSink,
   );
   if (sameRealPath(source.layout.installRoot, options.managedRoot)) {
+    if (
+      isForegroundPortableHandoff(env) &&
+      runningInstalledProgram(deps.runningProgram, source.layout) &&
+      attestedRecordedManagedInstall(options.managedRoot, options.stateDir) !== undefined
+    ) {
+      return launchManaged(managedLaunchOptions(options, source.layout, io, env), deps);
+    }
     return await setupAndLaunchManaged(options, io, env, deps);
   }
-  const attestedKnownManaged = attestedKnownManagedInstall(options, env);
-  if (attestedKnownManaged !== undefined) {
-    return await upgradeManagedFromClickedPackage(
-      options,
-      source,
-      attestedKnownManaged,
-      io,
-      env,
-      deps,
-    );
-  }
+  const installed = await selectAndLaunchInstalled(options, source, io, env, deps);
+  if (installed !== undefined) return installed;
   const recoveryRoot = failedPortableRecoveryRoot(options, env);
-  return setupDownloadedPortable(
+  return await setupDownloadedPortable(
     recoveryRoot === undefined ? options : { ...options, managedRoot: recoveryRoot },
     io,
     env,
@@ -671,7 +763,7 @@ async function launchPortable(
   io: CliIo,
   env: EnvSource,
   deps: PortableLaunchDeps,
-): Promise<number> {
+): Promise<PortableLaunchResult> {
   try {
     return options.inPlace
       ? await launchInPlace(options, io, env, deps)
@@ -697,39 +789,59 @@ async function recoverBeforePortableLaunch(
   env: EnvSource,
   deps: Pick<
     PortableRuntimeDeps,
-    "activateMacosRuntimeFn" | "lifecycleFn" | "recoverNormalStartupFn" | "encodeRecoveredLaunchFn"
+    | "activateMacosRuntimeFn"
+    | "lifecycleFn"
+    | "recoverNormalStartupFn"
+    | "encodeRecoveredLaunchFn"
+    | "spawnFn"
+    | "runningProgram"
   >,
-): Promise<number | undefined> {
+): Promise<PortableLaunchResult | undefined> {
+  const continuation = env[PORTABLE_RECOVERED_LAUNCH_ENV];
+  if (continuation !== undefined) requireInstalledRecoveryProgram(options, deps.runningProgram);
   const attestedRecovery = await withPortableManagedMutation(options, (_upgrade, inspect) =>
-    inspectNormalStartupRecovery(options, env, deps.recoverNormalStartupFn, inspect),
+    inspectNormalStartupRecovery(options, deps.recoverNormalStartupFn, inspect, {
+      foregroundHandoff: true,
+      continuedLaunch: continuation,
+    }),
   );
-  const { recovery } = attestedRecovery;
+  const { recovery, managed } = attestedRecovery;
   if (recovery.status === "recovery-required") {
     throw new PortableLaunchRefusal(
       "portable update recovery is required before launch",
       "recovery-required",
     );
   }
-  if (recovery.status === "normal") {
-    if (attestedRecovery.managed === undefined) return undefined;
-    return launchManaged(
-      managedLaunchOptions(options, attestedRecovery.managed.layout, io, env),
-      deps,
-    );
+  if (managed === undefined) return undefined;
+  const recovered =
+    recovery.status === "recovered"
+      ? {
+          descriptor: recovery.descriptor,
+          encoded: deps.encodeRecoveredLaunchFn(recovery.descriptor),
+        }
+      : undefined;
+  if (!runningInstalledProgram(deps.runningProgram, managed.layout)) {
+    return handoffManagedLaunch(options, managed, env, deps.spawnFn, recovered?.encoded);
   }
-  if (attestedRecovery.managed === undefined) {
+  return launchManaged(managedLaunchOptions(options, managed.layout, io, env, recovered), deps);
+}
+
+function requireInstalledRecoveryProgram(
+  options: PortableCliOptions,
+  program: PortableRunningProgram,
+): void {
+  const sourceRoot = layoutFor(options.target, options.portableRoot).installRoot;
+  const installed = attestedRecordedManagedInstall(options.managedRoot, options.stateDir);
+  if (
+    installed === undefined ||
+    !sameRealPath(sourceRoot, installed.layout.installRoot) ||
+    !runningInstalledProgram(program, installed.layout)
+  ) {
     throw new PortableLaunchRefusal(
-      "recovered portable install could not be attested",
+      "recovered portable launch must run from the installed Keiko",
       "recovery-required",
     );
   }
-  return launchManaged(
-    managedLaunchOptions(options, attestedRecovery.managed.layout, io, env, {
-      descriptor: recovery.descriptor,
-      encoded: deps.encodeRecoveredLaunchFn(recovery.descriptor),
-    }),
-    deps,
-  );
 }
 
 interface AttestedNormalStartupRecovery {
@@ -739,15 +851,20 @@ interface AttestedNormalStartupRecovery {
 
 async function inspectNormalStartupRecovery(
   options: PortableCliOptions,
-  env: EnvSource,
   recover: PortableNormalStartupRecoveryFn,
   inspect: PortableManagedInspectionFn,
+  continuation: Pick<
+    Parameters<PortableNormalStartupRecoveryFn>[0],
+    "foregroundHandoff" | "continuedLaunch"
+  >,
 ): Promise<AttestedNormalStartupRecovery> {
+  const registration = readPortableInstallRegistration(options.stateDir, options.securityLogSink);
   const recovery = await recover({
     stateDir: options.stateDir,
-    target: options.target,
+    target: registration?.status === "managed" ? registration.platformTarget : options.target,
     expectedManagedRoot: options.managedRoot,
     securityLogSink: options.securityLogSink,
+    ...continuation,
   });
   if (recovery.status === "recovery-required") {
     if (Object.hasOwn(recovery, "inspectionAllowance")) {
@@ -757,7 +874,7 @@ async function inspectNormalStartupRecovery(
   }
   const allowance = recovery.inspectionAllowance;
   if (recovery.status === "normal" && allowance === undefined) return { recovery };
-  const managed = attestedKnownManagedInstall(options, env);
+  const managed = attestedKnownManagedInstall(options);
   if (managed === undefined) throw new Error("recovered portable install could not be attested");
   const scan = inspect(managed.layout, allowance);
   if (scan.issues.length > 0) throw new Error(scan.issues[0]);
@@ -786,6 +903,10 @@ function resolvedPortableRecoveryDeps(
   };
 }
 
+function resolvedRunningProgram(deps: PortableSetupDeps): PortableRunningProgram {
+  return deps.runningProgram ?? { nodePath: process.execPath, entryPath: process.argv[1] ?? "" };
+}
+
 function resolvedDeps(deps: PortableSetupDeps): PortableRuntimeDeps {
   return {
     cwd: deps.cwd ?? process.cwd(),
@@ -794,6 +915,7 @@ function resolvedDeps(deps: PortableSetupDeps): PortableRuntimeDeps {
     arch: deps.arch ?? hostArch,
     now: deps.now ?? ((): Date => new Date()),
     spawnFn: deps.spawnFn ?? spawn,
+    runningProgram: resolvedRunningProgram(deps),
     lifecycleFn: deps.lifecycleFn ?? runLifecycleCli,
     activateMacosRuntimeFn: deps.activateMacosRuntimeFn ?? activateMacosPortableRuntime,
     smartAppControlStateFn: deps.smartAppControlStateFn,
@@ -987,10 +1109,35 @@ export async function runPortableCli(
       io.err(text);
     },
   };
-  const code =
+  const result =
     commandOptions.command === "setup"
       ? setupPortable({ ...commandOptions, env }, trackedIo, r.now()).code
       : await launchPortable(commandOptions, trackedIo, env, r);
-  notifyPortableFailureIfNeeded(code, lastError, env, io, deps, commandOptions);
+  return finishPortableLaunch(result, lastError, env, io, deps, commandOptions);
+}
+
+function finishPortableLaunch(
+  result: PortableLaunchResult,
+  lastError: string,
+  env: EnvSource,
+  io: CliIo,
+  deps: PortableSetupDeps,
+  commandOptions: PortableCliOptions,
+): number {
+  if (typeof result === "number") {
+    notifyPortableFailureIfNeeded(result, lastError, env, io, deps, commandOptions);
+    return result;
+  }
+  const code = result.installedExitCode;
+  if (result.bootstrapRefused) {
+    const message = `${unavailableInstalledLauncher().message}\n`;
+    io.err(message);
+    commandOptions.launchFailure?.record("installed-launcher-unavailable");
+    notifyPortableFailureIfNeeded(code, message, env, io, deps, commandOptions);
+  } else if (code !== 0) {
+    relayInstalledLauncherNote(env, result.launcherPid, result.expectsRelay, () => {
+      reportLaunchNoteFailure(io);
+    });
+  }
   return code;
 }

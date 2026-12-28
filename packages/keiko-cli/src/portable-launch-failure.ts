@@ -53,6 +53,7 @@ const PORTABLE_LAUNCH_FAILED_OPERATION = defineActivityLogOperation({
         "upgrade-failed",
         "macos-activation",
         "launch-error",
+        "installed-launcher-unavailable",
         "fatal",
       ],
     },

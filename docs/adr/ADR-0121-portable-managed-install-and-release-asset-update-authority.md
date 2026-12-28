@@ -181,8 +181,14 @@ None of the launcher's boxes can block a start that nobody watches (head C). Eve
 function that shows it only when the process's window station is visible (`WSF_VISIBLE`, the
 interactive desktop) and the session is not shutting down; a start without a console and without a
 visible desktop (a scheduled task, a service, an automation step) shows nothing and returns the exit
-code at once, and the activity-log line and the note stay. The launcher's callers were checked: the
-CLI starts the installed launcher detached and never waits for it, the update handoff starts
+code at once, and the activity-log line and the note stay. The clicked CLI waits for the installed
+launcher and returns its exit code. A current Windows installed launcher runs its own generation
+preflight and leaves a closed failure note in its own slot. The clicked CLI relays the note, so the
+clicked launcher closes the progress window before showing the error. A published launcher without
+the handoff protocol shows and consumes its own failure note and can show a second startup notice
+during a slow fallback. The clicked launcher recognizes the reported result and leaves that message
+with the installed launcher. A start that fails before handoff is reported by the clicked launcher.
+The update handoff starts
 `Keiko.exe --coordinate-update`, a separate branch of `wmain` that never reaches a box, the native
 quality check and the launcher tests call the launcher's internal functions only, and no CI step or
 end-to-end test starts the default path. A child that ended on purpose gets no failure box: a logoff
@@ -333,6 +339,13 @@ currently launchable tree before the replacement is fully verified. Promotion re
 atomic rename semantics, or an equally reviewed platform primitive with the same fail-closed
 property. If the detected filesystem or layout cannot provide crash-safe promotion, one-click
 portable update is rejected as manual-only.
+
+A stable portable download that leaves the managed version in place opens the managed app through
+its attested native launcher. Setup, a manual promotion and a restored previous installation use
+the same foreground handoff, outside the managed mutation lock. The installed CLI gets the state
+folder and profile settings. It resolves program files from its own launcher and registered root.
+A custom root is preferred only when the caller supplied no explicit managed root. A launcher that
+lacks custom-root handoff support is refused before normal startup could create a second copy.
 
 The reviewed platform primitives are named here so "equally reviewed" is a checkable claim rather
 than a judgement call at implementation time. On Darwin the promotion uses `renameatx_np` with
@@ -887,6 +900,13 @@ fail closed. Rebase the existing payload rules under each permitted resource roo
 does not admit arbitrary contents. Generic inspection remains selected-generation-only. Repair,
 uninstall and removal APIs receive no allowance and refuse extra retained generations. No CLI
 receipt parser or additional server package-root entry point is introduced.
+
+An external click that completes recovery marks the existing update session lock ready for a
+foreground startup and waits for the selected installed launcher. The installed CLI checks its own
+runtime and entry before accepting the descriptor. The server verifies the live recovery owner and
+the exact plan, receipts, version, launch identity and loopback endpoint. The recovered UI adopts the
+same lock through the existing startup path. An ordinary update lock cannot admit a foreground
+continuation. A later start can reclaim the lock after a failed handoff and confirmed owner exit.
 
 Runtime files follow the payload's own record (#4358). Every staged payload carries
 `.portable/runtime-activation.json`, written by the staging producer; it names each native helper,

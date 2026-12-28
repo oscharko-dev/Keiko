@@ -698,6 +698,7 @@
   "memory.vault.records.selected": "memory-knowledge",
   "native-file-dialog.selection.projected": "ui",
   "portable.launch.failed": "lifecycle-crash",
+  "portable.launch.handoff": "lifecycle-crash",
   "portable.normal-startup-recovery.completed": "runtime-packages",
   "portable.normal-startup-recovery.required": "runtime-packages",
   "portable.runtime.native-helper-bound": "tools-workflows",

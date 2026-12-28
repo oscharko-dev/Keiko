@@ -49,20 +49,24 @@ class StateFileReplaced extends Error {}
 const REPLACED_READ_ATTEMPTS = 3;
 
 /** Reads one measured regular file. Missing files are distinct from refused or unreadable ones. */
-export function readSmallStateFile(path: string): string | undefined {
+export function readSmallStateFile(
+  path: string,
+  byteLimit = MAX_SMALL_STATE_BYTES,
+): string | undefined {
+  const maxBytes = Math.min(byteLimit, MAX_SMALL_STATE_BYTES);
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return readSmallStateFileOnce(path);
+      return readSmallStateFileOnce(path, maxBytes);
     } catch (error) {
       if (!(error instanceof StateFileReplaced) || attempt >= REPLACED_READ_ATTEMPTS) throw error;
     }
   }
 }
 
-function readSmallStateFileOnce(path: string): string | undefined {
+function readSmallStateFileOnce(path: string, maxBytes: number): string | undefined {
   const before = lstatSync(path, { throwIfNoEntry: false });
   if (before === undefined) return undefined;
-  if (!before.isFile() || before.size > MAX_SMALL_STATE_BYTES) {
+  if (!before.isFile() || before.size > maxBytes) {
     throw new Error("expected a small regular state file");
   }
   const descriptor = openSync(
@@ -71,7 +75,7 @@ function readSmallStateFileOnce(path: string): string | undefined {
   );
   try {
     const opened = fstatSync(descriptor);
-    if (!opened.isFile() || opened.size > MAX_SMALL_STATE_BYTES) {
+    if (!opened.isFile() || opened.size > maxBytes) {
       throw new Error("expected a small regular state file");
     }
     if (opened.dev !== before.dev || opened.ino !== before.ino) {

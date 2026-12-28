@@ -90,6 +90,7 @@
     "keiko-cli/portable-app-record",
     "keiko-cli/portable-install",
     "keiko-cli/portable-launch-failure",
+    "keiko-cli/portable-launch-handoff",
     "keiko-cli/portable-launch-notifier",
     "keiko-cli/portable-macos-activation",
     "keiko-cli/portable-maintenance",

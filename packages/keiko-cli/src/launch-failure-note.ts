@@ -1,7 +1,9 @@
-import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, win32 } from "node:path";
+import { isProcessId } from "@oscharko-dev/keiko-security/process-scope";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
+import { readSmallStateFile } from "./small-state-file.js";
 
 /**
  * The closed reasons a `portable launch` can end non-zero (#4358). One vocabulary serves the failure
@@ -32,6 +34,7 @@ export const LAUNCH_FAILURE_REASONS = [
   "upgrade-failed",
   "macos-activation",
   "launch-error",
+  "installed-launcher-unavailable",
   "fatal",
 ] as const;
 
@@ -84,9 +87,64 @@ export function writeLaunchFailureNote(
   reason: LaunchFailureReason,
   smartAppControlOn?: boolean,
 ): "written" | "not-requested" {
+  return writeLauncherNote(env, reason, smartAppControlOn);
+}
+
+export function relayInstalledLauncherNote(
+  env: EnvSource,
+  launcherPid: number | undefined,
+  expectsRelay: boolean,
+  reportFailure: () => void,
+): void {
+  try {
+    const note = requestedNotePath(env);
+    if (note === undefined) return;
+    if (launcherPid !== undefined && isProcessId(launcherPid)) {
+      const installedNote = join(
+        dirname(note),
+        "keiko-launch-note-" + String(launcherPid) + ".txt",
+      );
+      const content = readSmallStateFile(installedNote, 63);
+      if (content !== undefined) {
+        const [token, context] = content.split("\n");
+        const reason = LAUNCH_FAILURE_REASONS.find((value) => value === token) ?? "launch-error";
+        writeLauncherNote(env, reason, context === "smart-app-control=on");
+        unlinkSync(installedNote);
+        return;
+      }
+    }
+    // Published launchers display their own message and consume their own note.
+    writeLauncherNote(env, expectsRelay ? "launch-error" : "installed-launcher-reported");
+  } catch {
+    reportFailure();
+  }
+}
+
+export function canRelayInstalledLauncherNote(env: EnvSource, reportFailure: () => void): boolean {
+  try {
+    return requestedNotePath(env) !== undefined;
+  } catch {
+    reportFailure();
+    return false;
+  }
+}
+
+function writeLauncherNote(
+  env: EnvSource,
+  reason: LaunchFailureReason | "installed-launcher-reported",
+  smartAppControlOn?: boolean,
+): "written" | "not-requested" {
+  const path = requestedNotePath(env);
+  if (path === undefined) return "not-requested";
+  const text = smartAppControlOn ? reason + "\nsmart-app-control=on" : reason;
+  writeFileSync(path, text, { flag: "wx", mode: 0o600 });
+  return "written";
+}
+
+function requestedNotePath(env: EnvSource): string | undefined {
   const path = env[LAUNCH_FAILURE_NOTE_ENV];
   if (env.KEIKO_PORTABLE_UI_LAUNCH !== "1" || path === undefined || path === "") {
-    return "not-requested";
+    return undefined;
   }
   if (
     path.split(/[\\/]/u).includes("..") ||
@@ -96,7 +154,5 @@ export function writeLaunchFailureNote(
   ) {
     throw new Error("launch failure note path is not the launcher's own");
   }
-  const text = smartAppControlOn ? `${reason}\nsmart-app-control=on` : reason;
-  writeFileSync(path, text, { flag: "wx", mode: 0o600 });
-  return "written";
+  return path;
 }
