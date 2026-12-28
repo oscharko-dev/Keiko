@@ -117,6 +117,8 @@ describe("cut admission", () => {
   it("requires every regenerated output even when a file was left untouched", async () => {
     const change = input();
     change.entries.pop();
+    const read = change.after;
+    change.after = (path) => path === version ? product : read(path);
     expect((await versionCut(change)).cut).toBe(false);
   });
 
@@ -187,6 +189,7 @@ function localCandidate(edit) {
   edit(git, cwd);
   git("commit","-m","cut");
   const candidate = git("rev-parse","HEAD");
+  git("checkout-index", "-f", "-a");
   git("checkout","--detach","--quiet",prior);
   return {cwd, base:prior, candidate, prove:async()=>true,
     reproduce:()=>new Map([[manifest,'{"version":"1.13.0"}']])};
@@ -239,6 +242,7 @@ describe("the squash merge behind the #5029 base", () => {
     display_title: "PR 5028 into dev: Windows tools",
     head_sha: "e82d639f0786fef5bac2c8d0e02f766af6264528",
     run_attempt: 2,
+    conclusion: "cancelled",
     event: "pull_request",
   };
   const association = {
