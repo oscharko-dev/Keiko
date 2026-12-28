@@ -7325,7 +7325,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.divergedDesc":
     "Diverged: {ahead} ahead, {behind} behind. Fetch latest, then use Merge to reconcile.",
   "gitClientWindow.sync.behindDesc": "{behind} behind {ref}. Pull fast-forward changes.",
-  "gitClientWindow.sync.aheadDesc": "{ahead} ahead of {ref}. Push local commits.",
+  "gitClientWindow.sync.aheadDesc":
+    "Your branch is ahead of {ref}. Review the push before sending it.",
   "gitClientWindow.sync.upToDateDesc": "Up to date with {ref}. Fetch checks for remote updates.",
   "gitClientWindow.sync.mergeHint":
     "Use the Merge entry point after fetching to reconcile diverged branches.",

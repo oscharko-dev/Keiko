@@ -2077,6 +2077,27 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           (new there)" ("feature-x, auf dem Server team-x", "feature-x, auf dem Server team-x (dort
           neu)"). The other server's row is called Address ("Adresse").
         </p>
+        <p>
+          The toolbar can say a branch is ahead of its local tracking ref. Preview supplies the
+          number of commits to send, taking into account other branches the server already has.
+          While the question is open, both places use that preview and say so if the number is
+          unavailable.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="card" lang="en">
+            <p>Your branch is ahead of origin/feature-x. Review the push before sending it.</p>
+            <p>
+              Keiko can't tell which commits the server already has, so it can't count the new ones.
+            </p>
+          </div>
+          <div class="card" lang="de">
+            <p>Dein Branch liegt vor origin/feature-x. Prüfe den Push vor dem Senden.</p>
+            <p>
+              Keiko kann nicht feststellen, welche Commits der Server schon hat, und deshalb die
+              neuen nicht zählen.
+            </p>
+          </div>
+        </div>
         <div class="gw-ask-pair">
           <section class="gw-ask" lang="en" aria-label="Push 3 commits?">
             <h3>Push 3 commits?</h3>

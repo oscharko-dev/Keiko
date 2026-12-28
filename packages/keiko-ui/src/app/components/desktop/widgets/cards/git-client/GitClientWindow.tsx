@@ -110,7 +110,7 @@ import {
 } from "./WorktreeMutationConfirmDialog";
 import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { UnansweredSendError } from "@/lib/unanswered-send";
-import { PersonPushConfirmDialog } from "./PersonSendConfirmDialog";
+import { PersonPushConfirmDialog, pushReviewCountText } from "./PersonSendConfirmDialog";
 import {
   knownRefusal,
   PersonSendNotice,
@@ -1680,16 +1680,39 @@ function reviewOriginPush(projectId: string, branch: string): SyncRequest {
   };
 }
 
+type PendingPushReview = Extract<PushStage, { readonly kind: "ask" }>;
+
+function pushQuestionFor(
+  stage: PushStage | null,
+  projectId: string | null,
+): PendingPushReview | null {
+  return stage?.kind === "ask" && stage.input.projectId === projectId ? stage : null;
+}
+
+function syncViewWithPushReview(
+  view: SyncView,
+  stage: PendingPushReview | null,
+  t: OptionalWidgetTranslate,
+): SyncView {
+  if (stage === null || !sendsCommits(view)) return view;
+  const { remoteAlias, sourceBranchName, remoteBranchName } = stage.input;
+  if (
+    view.remoteAlias !== remoteAlias ||
+    view.sourceBranchName !== sourceBranchName ||
+    view.remoteBranchName !== remoteBranchName
+  )
+    return view;
+  return { ...view, description: pushReviewCountText(stage.review.commitCount, t) };
+}
+
 function PushQuestion({
   stage,
-  projectId,
   onAnswer,
 }: {
-  readonly stage: PushStage | null;
-  readonly projectId: string | null;
+  readonly stage: PendingPushReview | null;
   readonly onAnswer: (confirmed: boolean) => void;
 }): ReactNode {
-  if (stage?.kind !== "ask" || stage.input.projectId !== projectId) return null;
+  if (stage === null) return null;
   return (
     <PersonPushConfirmDialog
       review={stage.review}
@@ -2815,6 +2838,7 @@ export function GitClientWindow({
   );
 
   const syncView = deriveSyncView(activeSummary, summaryRead.loading, t, hasActiveConflicts);
+  const pushQuestion = pushQuestionFor(pushStage, selectedPath);
   const toolbarRepositories = repositoryToolbarList(
     repositories,
     selectedPath,
@@ -3035,7 +3059,12 @@ export function GitClientWindow({
         branchesError={readFailureForDisplay(branchesRead, activeStatus)}
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
-        syncView={syncViewForDisplay(syncView, visibleSummaryError, t, hasActiveConflicts)}
+        syncView={syncViewForDisplay(
+          syncViewWithPushReview(syncView, pushQuestion, t),
+          visibleSummaryError,
+          t,
+          hasActiveConflicts,
+        )}
         syncBusy={syncBusy}
         syncOutcome={syncOutcome}
         syncError={syncError}
@@ -3224,7 +3253,7 @@ export function GitClientWindow({
           onConfirm={confirmWorktreeMutation}
         />
       )}
-      <PushQuestion stage={pushStage} projectId={selectedPath} onAnswer={answerPush} />
+      <PushQuestion stage={pushQuestion} onAnswer={answerPush} />
       {connectToChatOpen && selectedPath !== null ? (
         <ConnectToChatDialog
           projectId={selectedPath}

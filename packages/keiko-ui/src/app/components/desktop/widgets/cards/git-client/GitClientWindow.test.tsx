@@ -5137,6 +5137,29 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(question).not.toHaveTextContent("Repository");
   });
 
+  it.each([
+    [undefined, "Push this branch?", "it can't count the new ones"],
+    [1, "Push 1 commit?", "Push 1 commit?"],
+  ] as const)(
+    "uses the push review count %s in the toolbar and the question",
+    async (count, title, words) => {
+      const client = pushClient(reviewedAs({ commitCount: count, commits: [] }));
+      const user = userEvent.setup();
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      const sync = await screen.findByRole("button", { name: "Run sync: Push" });
+      const status = document.getElementById(sync.getAttribute("aria-describedby") ?? "");
+      expect(status).toHaveTextContent(
+        "Your branch is ahead of origin/main. Review the push before sending it.",
+      );
+      expect(status).not.toHaveTextContent("2 ahead of");
+
+      await user.click(sync);
+      expect(await screen.findByRole("alertdialog", { name: title })).toHaveTextContent(words);
+      expect(status).toHaveTextContent(words);
+    },
+  );
+
   it("counts the commits it does not list", async () => {
     await pressPush(pushClient(reviewedAs({ commitCount: 62, targetState: "new" })));
     const question = await screen.findByRole("alertdialog", { name: "Push 62 commits?" });

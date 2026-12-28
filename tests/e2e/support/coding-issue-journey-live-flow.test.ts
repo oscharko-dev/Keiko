@@ -735,9 +735,11 @@ describe("controlled base sync verdict", () => {
         "Diverged: 1 ahead, 2 behind. Fetch latest, then use Merge to reconcile.",
       ),
     ).toThrow("diverged");
-    expect(() => classifySyncVerdict("1 ahead of origin/master. Push local commits.")).toThrow(
-      "local commits",
-    );
+    expect(() =>
+      classifySyncVerdict(
+        "Your branch is ahead of origin/master. Review the push before sending it.",
+      ),
+    ).toThrow("local commits");
     expect(() =>
       classifySyncVerdict("Publish master to origin and set upstream tracking."),
     ).toThrow("no upstream");

@@ -7681,7 +7681,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Abgewichen: {ahead} voraus, {behind} zurück. Fetche den neuesten Stand und gleiche ihn dann mit Merge ab.",
   "gitClientWindow.sync.behindDesc":
     "{behind} hinter {ref}. Hole die Fast-Forward-Änderungen per Pull.",
-  "gitClientWindow.sync.aheadDesc": "{ahead} vor {ref}. Pushe die lokalen Commits.",
+  "gitClientWindow.sync.aheadDesc": "Dein Branch liegt vor {ref}. Prüfe den Push vor dem Senden.",
   "gitClientWindow.sync.upToDateDesc":
     "Auf dem Stand von {ref}. Fetch prüft auf Remote-Aktualisierungen.",
   "gitClientWindow.sync.mergeHint":

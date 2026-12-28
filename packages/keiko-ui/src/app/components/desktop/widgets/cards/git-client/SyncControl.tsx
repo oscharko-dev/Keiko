@@ -190,10 +190,7 @@ function trackedSyncView(
     return {
       action: "push",
       label: t("gitClientWindow.sync.push"),
-      description: t("gitClientWindow.sync.aheadDesc", {
-        ahead: summary.ahead.toString(),
-        ref: upstream.ref,
-      }),
+      description: t("gitClientWindow.sync.aheadDesc", { ref: upstream.ref }),
       disabled: false,
       remoteAlias,
       remoteBranchName,

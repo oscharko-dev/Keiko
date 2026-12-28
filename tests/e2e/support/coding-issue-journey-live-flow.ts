@@ -508,7 +508,7 @@ export function classifySyncVerdict(text: string): SyncVerdict {
   if (text.startsWith("Diverged:")) {
     throw new Error(`the controlled base has diverged and cannot be fast-forwarded: ${text}`);
   }
-  if (/^\d+ ahead of /u.test(text)) {
+  if (text.startsWith("Your branch is ahead of ")) {
     throw new Error(
       `the controlled base carries local commits its upstream does not have, so a pull cannot make it the remote base: ${text}`,
     );
