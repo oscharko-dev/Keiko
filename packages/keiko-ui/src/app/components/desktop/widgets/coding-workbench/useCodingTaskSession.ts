@@ -1333,6 +1333,7 @@ function useSettledDraftOwner(
   controller: TaskLoader,
   offScreen: boolean,
   empty: boolean,
+  homeTaskId: string | undefined,
 ): boolean {
   const { detail, pending } = controller;
   const nothingHeld = offScreen && empty && !pending;
@@ -1340,8 +1341,9 @@ function useSettledDraftOwner(
     if (nothingHeld) forget();
   }, [forget, nothingHeld]);
   useEffect(() => {
-    if (detail !== null && detail.task.id === draftOwner.current) forget();
-  }, [draftOwner, forget, detail]);
+    if (detail !== null && detail.task.id === homeTaskId && homeTaskId === draftOwner.current)
+      forget();
+  }, [draftOwner, forget, detail, homeTaskId]);
   return offScreen && !nothingHeld;
 }
 
@@ -1454,9 +1456,11 @@ function useSyncScope(
       if (task === left.current) return;
       left.current = task;
       forgetDraftOwner();
-      // A restored task that was never at home here takes nothing the person wrote with it.
+      // History can appear before its workspace. A provisional task never owned the window's
+      // saved text, even when nobody has typed since the reload.
       const current = latest.current;
-      const keepsText = current.draftWritten === true && atHome.current !== task.task.id;
+      const hasDraft = current.draftWritten === true || current.draftEmpty === false;
+      const keepsText = hasDraft && atHome.current !== task.task.id;
       // Nor does that task keep holding it: a held draft would leave Start refused.
       if (keepsText) current.onDraftHeld?.(undefined);
       reportTaskLeft(keepsText ? { ...current, onDraftReset: undefined } : current);
@@ -1541,6 +1545,7 @@ function useTaskSwitch(
     controller,
     draftOffScreen(draftOwner.current, controller.detail, latest.current),
     latest.current.draftEmpty === true,
+    atHome.current,
   );
   return { switchTo, syncScope, forgetDraftOwner, releaseDraftOf, draftHeld };
 }
