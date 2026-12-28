@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { staleFileTypes } from "./generate-file-types.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = "packages/keiko-ui/src";
@@ -240,7 +240,7 @@ export function fileTypeIconFindings(repoRoot = REPO_ROOT) {
   ];
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const findings = fileTypeIconFindings();
   for (const { rule, path, line, fix } of findings) {
     console.error(`file-type-icons: FAIL - ${rule} ${path}:${String(line)} - ${fix}`);

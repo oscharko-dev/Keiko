@@ -42,6 +42,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonFile } from "./lib/json.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const DEFAULT_MATRIX = "docs/release/quality-intelligence-dependency-decision-matrix.md";
 
@@ -748,9 +749,7 @@ function main(argv) {
 }
 
 // Allow the test harness to import this module without running main().
-const invokedDirectly =
-  process.argv[1] &&
-  resolve(process.argv[1]).endsWith("check-quality-intelligence-supply-chain.mjs");
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   main(process.argv.slice(2));
 }

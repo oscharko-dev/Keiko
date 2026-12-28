@@ -1,7 +1,6 @@
 import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { runRuntimeSupervisorBuild } from "./build-runtime-supervisor.mjs";
 import { runSecureWorkspaceReadBuild } from "./build-secure-workspace-read.mjs";
@@ -10,6 +9,7 @@ import { loadWindowsPortableApproval } from "./lib/portable-step-node.mjs";
 import { resolveWindowsRuntimeMsvcEnv, WINDOWS_RUNTIME_TOOLCHAIN } from "./lib/windows-msvc.mjs";
 import { hashHelperSourceTree } from "./stage-dev-coding-runtime.mjs";
 import { windowsNativeHelperApprovalFailures } from "./stage-portable-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const TARGET = "windows-x64";
@@ -134,7 +134,7 @@ export async function verifyWindowsRuntimeHelperBuild(options = {}) {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     await verifyWindowsRuntimeHelperBuild();
     process.stdout.write("Windows runtime helper build proof passed.\n");

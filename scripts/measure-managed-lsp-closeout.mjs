@@ -1,9 +1,9 @@
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setImmediate } from "node:timers";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const DEFAULT_COLD_SAMPLES = 20;
 const DEFAULT_WARM_SAMPLES = 100;
@@ -250,5 +250,4 @@ async function main() {
   if (!result.passed) process.exitCode = 1;
 }
 
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(resolve(entry)).href) await main();
+if (startedDirectly(import.meta)) await main();

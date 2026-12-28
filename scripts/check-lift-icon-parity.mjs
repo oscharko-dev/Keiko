@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as babelParse, parseExpression } from "@babel/parser";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
@@ -656,7 +657,7 @@ export function checkParity({ jsxPath: jsxOverride, jsPath: jsOverride } = {}) {
 
 // ── CLI entry point ─────────────────────────────────────────────────────────
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = startedDirectly(import.meta);
 if (isMain) {
   const divergences = checkParity();
   if (divergences.length === 0) {

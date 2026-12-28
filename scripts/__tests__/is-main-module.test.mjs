@@ -1,12 +1,13 @@
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { URL, pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
 
 import { isMainModule } from "../lib/is-main-module.mjs";
 
-// Three direct-entry imports execute production bundle/evidence scans. Full script coverage
-// recorded 32.4 s under the deliberately bounded two-worker scheduler, while the same assertions
-// are fast in isolation. Keep the 15 s repository default intact and bound only this heavy proof.
+// Keep the existing per-case bound for direct-entry proofs on a busy test worker.
 const DIRECT_CLI_ENTRY_TEST_TIMEOUT_MS = 60_000;
 
 describe("isMainModule", () => {
@@ -51,75 +52,103 @@ describe("isMainModule", () => {
     // the module under test, so calling with only the URL argument must return false.
     expect(isMainModule("file:///not-the-real-entry-point.mjs")).toBe(false);
   });
+
+  it("runs a real module through a directory link and preserves its exit status", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-main-module-")));
+    const directory = join(root, "actual");
+    const alias = join(root, "directory link");
+    const helper = new URL("../lib/started-directly.mjs", import.meta.url).href;
+    try {
+      mkdirSync(directory);
+      symlinkSync(directory, alias, process.platform === "win32" ? "junction" : "dir");
+      writeFileSync(
+        join(directory, "entry.mjs"),
+        `import { startedDirectly } from ${JSON.stringify(helper)};
+if (startedDirectly(import.meta)) {
+  process.stdout.write("entry ran");
+  process.exitCode = 17;
+}
+`,
+      );
+      const shell = { cwd: root, encoding: "utf8" };
+      for (const location of [directory, alias]) {
+        expect(spawnSync(process.execPath, [join(location, "entry.mjs")], shell)).toMatchObject({
+          status: 17,
+          stdout: "entry ran",
+          stderr: "",
+        });
+      }
+
+      const entry = pathToFileURL(join(alias, "entry.mjs")).href;
+      const importEntry = `await import(${JSON.stringify(entry)})`;
+      for (const args of [
+        [],
+        ["missing.mjs"],
+        ["--not-a-path"],
+        [directory],
+        [join(alias, "entry.mjs")],
+      ]) {
+        expect(
+          spawnSync(
+            process.execPath,
+            ["--input-type=module", "-e", importEntry, "--", ...args],
+            shell,
+          ),
+        ).toMatchObject({ status: 0, stdout: "", stderr: "" });
+      }
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
 });
 
-// Every scripts/*.mjs file that switched to isMainModule() guards its CLI body behind
-// `if (isMainModule(import.meta.url)) <cliEntry>()`. Importing the module under test (as
-// every other test in this repo already does) only ever exercises the FALSE branch of that
-// guard, since process.argv[1] is the vitest worker, never the script itself. These prove
-// the TRUE branch — the actual fix's own effect — really fires on direct execution, driven
-// entirely in-process (no subprocess, whose coverage this test runner would not capture).
-// process.exit is stubbed to throw instead of killing the worker, in case any target's CLI
-// entry takes a real failure path in this environment.
-//
-// The import MUST use the plain pathToFileURL(absolutePath).href with no query/hash
-// suffix: isMainModule compares import.meta.url against that exact same canonical form, so
-// any decoration would make the guard permanently false and this test prove nothing (caught
-// in review — an earlier version of this file used a "?cache-busting" query for exactly
-// that mistaken reason). Freshness comes from a fresh module registry per case: some of these
-// scripts import others (check-lcov-source-mapping.mjs and check-sonar-pr-quality-gate.mjs both
-// import check-mutation-scope.mjs), so whichever case ran first would otherwise have cached its
-// dependency and the dependency's own case would never evaluate it again.
+// Node decides the entry point when it starts the process. Importing these scripts in
+// the worker cannot exercise that branch. Invalid CLI inputs reach the regular refusal
+// path without starting measurement, writing an export, or making a remote request.
 describe("isMainModule call sites actually fire their CLI entry on direct execution", () => {
-  const realArgv1 = process.argv[1];
-
-  afterEach(() => {
-    process.argv[1] = realArgv1;
-    vi.restoreAllMocks();
-  });
-
   it.each([
-    "../check-adr-index.mjs",
-    "../check-mutation-scope.mjs",
-    "../check-mutation-quality.mjs",
-    "../check-lcov-source-mapping.mjs",
-    "../check-sonar-pr-quality-gate.mjs",
-    "../check-ui-static-js-compat.mjs",
-    "../perf-evidence-gate.mjs",
-    "../transpile-ui-static-js.mjs",
+    ["../check-adr-index.mjs", [], 0, "check:adr-index OK"],
+    ["../check-mutation-scope.mjs", [], 1, "--base and --head are required."],
+    [
+      "../check-mutation-quality.mjs",
+      ["--strict", "--minimum-score", "invalid"],
+      1,
+      "--minimum-score must be a non-negative number",
+    ],
+    ["../check-lcov-source-mapping.mjs", [], 1, "--base is required."],
+    [
+      "../check-sonar-pr-quality-gate.mjs",
+      [],
+      1,
+      "SONAR_PULL_REQUEST and SONAR_HEAD_SHA are required.",
+    ],
+    [
+      "../check-ui-static-js-compat.mjs",
+      ["--unsupported-override"],
+      1,
+      "UI static root CLI overrides are not supported",
+    ],
+    ["../perf-evidence-gate.mjs", ["--unsupported"], 2, "usage: perf-evidence-gate.mjs"],
+    [
+      "../transpile-ui-static-js.mjs",
+      ["--unsupported-override"],
+      1,
+      "UI static root CLI overrides are not supported",
+    ],
   ])(
     "%s",
-    async (relativePath) => {
-      vi.resetModules();
-      const absolutePath = resolve(import.meta.dirname, relativePath);
-      process.argv[1] = absolutePath;
-      const exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {
-        throw new Error(`process.exit(${String(code)}) blocked in test`);
+    (relativePath, args, status, message) => {
+      const script = resolve(import.meta.dirname, relativePath);
+      const run = spawnSync(process.execPath, [script, ...args], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          SONAR_PULL_REQUEST: undefined,
+          SONAR_HEAD_SHA: undefined,
+        },
       });
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-      let threw = false;
-      try {
-        await import(pathToFileURL(absolutePath).href);
-      } catch {
-        // check-ui-static-js-compat.mjs and transpile-ui-static-js.mjs both call
-        // rejectUiStaticRootCliOverride(args[0]) before printing anything; with no real CLI
-        // args in this worker's process.argv, that throws synchronously before either spy
-        // below could fire. That thrown error IS this target's observable proof the guarded
-        // call ran (still target-specific: only the guarded call site can throw it, per its
-        // own source above), not a "some error, who knows why" empty catch.
-        threw = true;
-      }
-      // The guarded CLI entry always does at least one of: print a result (console.log),
-      // print a failure (console.error), set/throw an exit code, or throw synchronously —
-      // proving isMainModule returned true and the guarded call actually ran, not merely that
-      // the import resolved.
-      expect(
-        logSpy.mock.calls.length > 0 ||
-          errorSpy.mock.calls.length > 0 ||
-          exitSpy.mock.calls.length > 0 ||
-          threw,
-      ).toBe(true);
+      expect(run.status).toBe(status);
+      expect(run.stdout + run.stderr).toContain(message);
     },
     DIRECT_CLI_ENTRY_TEST_TIMEOUT_MS,
   );

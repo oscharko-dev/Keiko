@@ -2,8 +2,7 @@
 
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const MAX_EVENT_BYTES = 1_048_576;
 const SUPPRESSION_COMMAND = /@coderabbitai\s+(?:ignore|pause|resolve)\b/iu;
@@ -92,6 +91,6 @@ export function main(
   return evaluateEvent(eventPath, githubActions || eventName === "pull_request", log, error);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = main();
 }

@@ -24,6 +24,7 @@ import {
   takeLauncherSecret,
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiDir = join(repoRoot, "packages", "keiko-ui");
@@ -1335,7 +1336,7 @@ function shutdown(code = 0) {
   if (children.size === 0) process.exit(code);
 }
 
-const invokedDirectly = process.argv[1] && resolve(process.argv[1]).endsWith("dev-runner.mjs");
+const invokedDirectly = startedDirectly(import.meta);
 // Read once at start; held in memory only, never in this process's or a child's environment.
 const launcherSecret = invokedDirectly ? takeLauncherSecret(process.env) : undefined;
 

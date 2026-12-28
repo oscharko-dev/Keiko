@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pullRequestJobNames } from "./lib/workflow-trigger-scenarios.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const workflowsDir = join(repoRoot, ".github", "workflows");
@@ -190,5 +191,4 @@ function main() {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename))
-  main();
+if (startedDirectly(import.meta)) main();

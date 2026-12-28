@@ -15,7 +15,7 @@
 import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const API_ROOT = "https://api.github.com";
 const PAGE_SIZE = 100;
@@ -303,6 +303,6 @@ export async function cli(argv, { error = console.error, ...deps } = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await cli(process.argv.slice(2));
 }

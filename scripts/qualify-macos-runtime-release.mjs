@@ -10,6 +10,7 @@ import {
 } from "./runtime-activation-manifest.mjs";
 import { sha256File } from "./lib/digest.mjs";
 import { writeQualificationEvidenceReceipt } from "./lib/qualification-evidence-receipt.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export { writeQualificationEvidenceReceipt };
 
@@ -382,7 +383,7 @@ function persistQualificationReceipt(resourceRoot, receipt, verify) {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     qualifyMacosRuntimeRelease(parseMacosQualificationArgs(process.argv.slice(2)));
   } catch (error) {

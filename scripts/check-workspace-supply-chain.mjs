@@ -14,9 +14,9 @@ import { spawnSync } from "node:child_process";
 import { Buffer } from "node:buffer";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // SPDX IDs and names already present in the repo's resolved transitive graph plus a small
 // permissive set explicitly approved in spec D4. Adding a new license requires a deliberate edit
@@ -636,8 +636,7 @@ function main() {
   );
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   if (process.argv[2] === "--check-reviewed-dependency-licenses") {
     reviewedDependencyLicensePreflight();

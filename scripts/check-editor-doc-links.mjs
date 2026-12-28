@@ -16,7 +16,8 @@
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -200,7 +201,7 @@ export function runEditorDocLinkCheck({
   return reportResult({ failures: context.failures, files, log, error });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (startedDirectly(import.meta)) {
   const result = runEditorDocLinkCheck();
   if (!result.ok) process.exit(1);
 }

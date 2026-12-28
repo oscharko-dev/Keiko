@@ -20,6 +20,7 @@ import {
 } from "./portable-verification-input.mjs";
 import { rebindExistingSignedArchive, rebindSignedPayload } from "./portable-signed-archive.mjs";
 import { sha256File } from "./lib/digest.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const TEAM_PATTERN = /^[A-Z0-9]{10}$/u;
 const UUID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
@@ -439,7 +440,7 @@ function synchronousCommandHandlers(options) {
   };
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     await main();
   } catch (error) {

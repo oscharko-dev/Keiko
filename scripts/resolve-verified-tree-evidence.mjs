@@ -32,7 +32,6 @@
 
 import { appendFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 
 import { measuredPullRequest } from "./check-pull-request-base.mjs";
 import {
@@ -40,6 +39,7 @@ import {
   HOTFIX_LANE_JOB_NAME,
   HOTFIX_SKIPPED_JOB_NAMES,
 } from "./lib/hotfix-lane.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const shardLegs = (name, count) =>
   Array.from({ length: count }, (_, index) => ({
@@ -753,8 +753,7 @@ export async function publish(evidence) {
 
 // Only resolve when RUN as the workflow step. Importing this module — as the regression suite does
 // to prove `acceptMergedPullCandidate` — must not perform lookups or publish a verdict.
-const invokedDirectly =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const invokedDirectly = startedDirectly(import.meta);
 
 if (invokedDirectly) {
   try {

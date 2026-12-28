@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = join(repoRoot, "osv-scanner.toml");
@@ -286,5 +287,4 @@ export async function main(deps = {}) {
   );
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) await main();
+if (startedDirectly(import.meta)) await main();

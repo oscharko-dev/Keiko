@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SCRIPTS_DIR = join(ROOT, "scripts");
@@ -77,7 +77,6 @@ function main() {
   console.log("Shell spawn guardrail check passed.");
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main();
 }

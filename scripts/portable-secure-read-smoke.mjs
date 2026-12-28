@@ -19,6 +19,7 @@ import {
   sha256File,
 } from "./portable-runtime.mjs";
 import { portableResourceRoot } from "./portable-signed-archive.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function fail(message) {
   throw new Error(`portable-secure-read-smoke: ${message}`);
@@ -248,7 +249,7 @@ async function windowsHandleCount() {
   });
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   const [stageRoot, platformTarget, mode] = process.argv.slice(2);
   if (stageRoot === undefined || platformTarget === undefined) process.exitCode = 2;
   else {

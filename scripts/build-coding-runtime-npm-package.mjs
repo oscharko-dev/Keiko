@@ -40,7 +40,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { runRuntimeSupervisorBuild } from "./build-runtime-supervisor.mjs";
 import { runSecureWorkspaceReadBuild } from "./build-secure-workspace-read.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { prepareApprovedSidecarPayloads } from "./prepare-approved-sidecar-payloads.mjs";
@@ -825,6 +825,6 @@ function parseBuildArguments(argv) {
   return { target, version, outDir: resolve(outDir), prebuiltNativeDir: resolve(rest[1]) };
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await main(process.argv.slice(2));
 }

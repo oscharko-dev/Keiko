@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 
 import { sha256FileChunked } from "./lib/digest.mjs";
 import { folderChecksumText, folderPackageArchiveName } from "./lib/folder-package-release.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { credentialScope, teamConfig } from "./standalone/npm/keiko-npm.mjs";
 import {
   extractZipArchiveEntries,
@@ -500,7 +500,7 @@ export function runFolderPackageCli(argv, { form, command, usage, build }) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runFolderPackageCli(process.argv.slice(2), {
     form: "standalone",
     command: "build-standalone-package",

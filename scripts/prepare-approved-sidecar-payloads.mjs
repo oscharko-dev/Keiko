@@ -22,6 +22,7 @@ import { loadPortableRuntimeApprovals } from "./portable-runtime-approvals.mjs";
 import { hashDirectoryTree, PORTABLE_TARGET_NAMES, sha256File } from "./portable-runtime.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { createPortableZipAdapter } from "./stage-portable-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // A hosted runner occasionally loses one download (a stalled connection ends in the timeout). A
@@ -500,7 +501,7 @@ export async function prepareApprovedSidecarPayloads(
   return { results, target: options.target };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const summary = await prepareApprovedSidecarPayloads(process.argv.slice(2));
     for (const entry of summary.results) {

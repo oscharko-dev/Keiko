@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { expectViewportModal } from "./support/modal.js";
+import { gitFixtureEnv } from "../support/git-fixture-env.js";
 
 // Issue #1578 capstone evidence for Epic #1571. This spec verifies the completed Git client through
 // the real packaged app path with local fixtures and deterministic route stubs only. The child issue
@@ -107,7 +108,7 @@ function git(args: readonly string[], cwd: string): string {
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...gitFixtureEnv(),
       GIT_AUTHOR_DATE: "2026-06-28T10:00:00Z",
       GIT_COMMITTER_DATE: "2026-06-28T10:00:00Z",
     },

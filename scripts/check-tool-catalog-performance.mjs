@@ -44,7 +44,7 @@ import { join, relative, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { EXPECTED_NODE_BASELINE } from "./check-runtime-toolchain.mjs";
 import { listFilesSorted } from "./stage-dev-coding-runtime.mjs";
 import {
@@ -1060,7 +1060,7 @@ export async function checkToolCatalogPerformanceReference(
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const extendManaged = process.argv.includes("--extend-managed-runtime");
   const calibrate = process.argv.includes("--calibrate");
   const recalibrate = process.argv.includes("--recalibrate");

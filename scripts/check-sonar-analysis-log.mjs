@@ -2,9 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { optionValue } from "./sonar-analysis-scope.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function warningLines(contents) {
   return contents
@@ -557,4 +557,4 @@ export function executeSonarLogCli(input = {}) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) executeSonarLogCli();
+if (startedDirectly(import.meta)) executeSonarLogCli();

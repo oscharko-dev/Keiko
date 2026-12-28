@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { TOOL_CATALOG_REFERENCE_IMAGE } from "./check-tool-catalog-performance.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -136,6 +136,6 @@ export function regenerationOptions(arguments_) {
   };
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   regenerateToolCatalogPerformanceEvidence(regenerationOptions(process.argv.slice(2)));
 }

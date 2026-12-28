@@ -6,7 +6,7 @@ import { URL } from "node:url";
 
 import { parseChangedFiles } from "./check-mutation-scope.mjs";
 import { LCOV_CANDIDATES, readReports } from "./check-new-code-coverage.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { newCodeCoverage, parseDiffAddedLines } from "./lib/new-code-coverage.mjs";
 import {
   isCoverableProductSource,
@@ -358,4 +358,4 @@ export async function executeSonarPullRequestGateCli(input = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) await executeSonarPullRequestGateCli();
+if (startedDirectly(import.meta)) await executeSonarPullRequestGateCli();

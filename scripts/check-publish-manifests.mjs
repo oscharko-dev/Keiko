@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   explicitPrivateWorkspaceExclusions,
@@ -9,6 +8,7 @@ import {
   platformRuntimeDependencyEntries,
   scope,
 } from "./release-workspace-policy.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const expectedRepositoryUrl = "https://github.com/oscharko-dev/Keiko";
@@ -302,6 +302,6 @@ function main() {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main();
 }

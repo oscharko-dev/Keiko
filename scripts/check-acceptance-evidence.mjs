@@ -14,12 +14,11 @@
 //
 //   node scripts/check-acceptance-evidence.mjs <evidence.json> [--preconditions-only]
 
-import { pathToFileURL } from "node:url";
-
 import { containsCredentialShape } from "@oscharko-dev/keiko-security";
 
 import { readJsonArgument } from "./lib/json-argument.mjs";
 import ACCEPTANCE_CASE_SET from "./acceptance-case-ids.json" with { type: "json" };
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const NAME = "check-acceptance-evidence";
 const SCHEMA_VERSION = 5;
@@ -337,6 +336,6 @@ export function runCheck(argv, io = console) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runCheck(process.argv);
 }

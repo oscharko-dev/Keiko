@@ -89,7 +89,7 @@ import {
   ACTIVITY_LOG_FAILURE_SURFACES,
   FAILURE_SURFACE_INVENTORY_RELATIVE_PATH,
 } from "./lib/activity-log-failure-surfaces.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   TOOL_CATALOG_OPERATIONS_PATH,
   toolCatalogOperationsBytes,
@@ -2736,6 +2736,6 @@ async function main() {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await main();
 }

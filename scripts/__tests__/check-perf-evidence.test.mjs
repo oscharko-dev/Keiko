@@ -24,6 +24,7 @@ import {
 } from "../check-perf-evidence.mjs";
 import { readEvidence } from "../perf-evidence-gate.mjs";
 import { evaluateWorkspaceEvidenceFreshness } from "../workspace-performance-evidence-gate.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const BASELINE_COMMIT = "18750d079e2a61c7d7044f3f6ec977a104b9884f";
 const CANDIDATE_COMMIT = "6c3d061e6c3d061e6c3d061e6c3d061e6c3d061e";
@@ -45,10 +46,10 @@ function performanceSubjectDigest(files, trackedPaths = Object.keys(files)) {
 function withTemporaryGitRepository(callback) {
   const root = mkdtempSync(join(tmpdir(), "keiko-perf-evidence-"));
   try {
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    execFileSync("git", ["init", "--quiet"], { env: gitFixtureEnv(), cwd: root });
     writeFileSync(join(root, ".gitignore"), "ignored.ts\n", "utf8");
     writeFileSync(join(root, "package.json"), "{}\n", "utf8");
-    execFileSync("git", ["add", ".gitignore", "package.json"], { cwd: root });
+    execFileSync("git", ["add", ".gitignore", "package.json"], { env: gitFixtureEnv(), cwd: root });
     execFileSync(
       "git",
       [
@@ -61,7 +62,7 @@ function withTemporaryGitRepository(callback) {
         "-m",
         "test fixture",
       ],
-      { cwd: root },
+      { env: gitFixtureEnv(), cwd: root },
     );
     callback(root);
   } finally {

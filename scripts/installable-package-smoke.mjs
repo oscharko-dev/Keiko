@@ -71,6 +71,7 @@ import {
   yarnPackageManagerFromLocator,
 } from "./lib/pinned-yarn.mjs";
 import { createStagedPublishPackage, prepareRuntimeStagingPlan } from "./stage-publish-package.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const DEFAULT_NPM_INSTALL_TIMEOUT_MS = 600_000;
 export const WINDOWS_NPM_INSTALL_TIMEOUT_MS = 600_000;
@@ -3322,7 +3323,7 @@ function stageReleaseRoot(destination) {
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   try {
     if (process.argv[2] === "--stage-release-root") {
       if (process.argv.length !== 4)

@@ -11,8 +11,6 @@
 //
 // The decisions live in scripts/lib/release-prebuild.mjs and release-prebuild-files.mjs.
 
-import { resolve } from "node:path";
-
 import { spawnHostExecutable } from "./lib/host-command.mjs";
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
 import {
@@ -21,6 +19,7 @@ import {
   writeFileDigestList,
 } from "./lib/release-prebuild-files.mjs";
 import { prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function versionAt(runGit, commit) {
   const shown = runGit(["show", `${String(commit)}:package.json`]);
@@ -119,7 +118,7 @@ export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`release-prebuild: ${error.message}\n`);
     return 1;

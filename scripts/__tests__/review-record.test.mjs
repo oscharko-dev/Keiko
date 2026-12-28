@@ -24,6 +24,7 @@ import { DEFINITION, writeWhole } from "../lib/review-record/measure.mjs";
 import { exportRecords, importRecords, plan } from "../lib/review-record/prepare.mjs";
 import { kindOf, LIMITS, reportProblems, SMALL_CHANGE } from "../lib/review-record/rules.mjs";
 import { main } from "../review-record.mjs";
+import { stubGitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const lines = (count, word = "line") =>
   Array.from({ length: count }, (_, index) => `${word} ${String(index)}\n`).join("");
@@ -118,6 +119,7 @@ function devMoves(files) {
 }
 
 beforeEach(() => {
+  stubGitFixtureEnv(vi.stubEnv);
   repository();
   // A person's own record folder must never be what these runs write to.
   vi.stubEnv("KEIKO_REVIEW_DIR", "");

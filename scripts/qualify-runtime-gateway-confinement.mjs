@@ -5,12 +5,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { writeQualificationEvidenceReceipt } from "./lib/qualification-evidence-receipt.mjs";
 import { buildRuntimeGatewayConfinementArtifact } from "./lib/runtime-gateway-confinement-evidence.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { loadPortableRuntimeApprovals } from "./portable-runtime-approvals.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
 
@@ -126,7 +126,7 @@ export function qualifyRuntimeGatewayConfinement(options, run = spawnSync) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   try {
     qualifyRuntimeGatewayConfinement(parseArgs(process.argv.slice(2)));
     process.stdout.write("Runtime gateway confinement qualification passed.\n");

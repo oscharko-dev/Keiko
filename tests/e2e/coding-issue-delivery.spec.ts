@@ -52,6 +52,7 @@ import type { DeliveryDescriptionModelState } from "./servers/coding-issue-descr
 // ADR-0124 D6: a declined step answers with this exact result; imported from the server source
 // rather than restated (AGENTS.md #7).
 import { humanDecisionToolResult } from "../../packages/keiko-server/src/coding-runtime/codingToolFacade.js";
+import { gitFixtureEnv } from "../support/git-fixture-env.js";
 
 const stateDir = deliveryStateDir();
 const repository = deliveryRepository(stateDir);
@@ -180,7 +181,12 @@ async function readyProposal(
   return { proposed, proposalId: pending.proposalId };
 }
 function git(root: string, args: readonly string[]): string {
-  return execFileSync("git", [...args], { cwd: root, encoding: "utf8", timeout: 30_000 }).trim();
+  return execFileSync("git", [...args], {
+    env: gitFixtureEnv(),
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+  }).trim();
 }
 
 function activityLogLines(): readonly Record<string, unknown>[] {

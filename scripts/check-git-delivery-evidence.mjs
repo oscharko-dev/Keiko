@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
@@ -431,7 +432,7 @@ export function checkGitDeliveryEvidence(root = REPO_ROOT) {
   return failures;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   const failures = checkGitDeliveryEvidence();
   if (failures.length > 0) {
     console.error(`Governed Git delivery evidence check failed (${failures.length}):`);

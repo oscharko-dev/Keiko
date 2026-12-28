@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -58,6 +59,7 @@ import {
   REGISTER_PATH,
   WORKFLOW_PATH,
 } from "../verify-mac-proof.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const NOW = Date.parse("2026-12-23T12:00:00Z");
@@ -236,7 +238,8 @@ let work;
 let fresh;
 let key;
 
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const git = (cwd, ...args) =>
+  execFileSync("git", args, { env: gitFixtureEnv(), cwd, encoding: "utf8" }).trim();
 
 function newKey(name) {
   const path = join(root, name);
@@ -1220,7 +1223,7 @@ git --git-dir="$1" for-each-ref --format='%(objectname) %(refname)' refs/mac-cov
       base: "b",
       tree: "t",
       containersOnly: true,
-      directory: folder,
+      directory: join(realpathSync(root), "somewhere"),
       jobs: checks.map(({ name }) => name.toLowerCase()),
       keepArtifacts: true,
       list: false,

@@ -11,6 +11,7 @@ import {
   runCiMergeCandidateCheck,
 } from "../check-ci-merge-candidate.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
@@ -18,7 +19,7 @@ const mergeSha = "c".repeat(40);
 const gitExecutable = resolveHostExecutable("git");
 
 function git(cwd, args) {
-  return execFileSync(gitExecutable, args, { cwd, encoding: "utf8" }).trim();
+  return execFileSync(gitExecutable, args, { env: gitFixtureEnv(), cwd, encoding: "utf8" }).trim();
 }
 
 describe("CI merge candidate", () => {

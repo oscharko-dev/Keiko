@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   classifyHotfixChange,
   hotfixLaneInputs,
@@ -117,4 +117,4 @@ export function runHotfixLane(
   }
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = runHotfixLane();
+if (startedDirectly(import.meta)) process.exitCode = runHotfixLane();

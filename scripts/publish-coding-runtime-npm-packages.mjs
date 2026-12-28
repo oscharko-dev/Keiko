@@ -50,7 +50,7 @@ import {
   reviewedRelease,
 } from "./lib/coding-runtime-releases.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { oidcTrustedPublishingAvailable } from "./lib/npm-publish-preflight.mjs";
 
 export { CODING_RUNTIME_RELEASES_FILE, reviewedRelease };
@@ -506,6 +506,6 @@ function parsePublisherArguments(argv) {
   return { mode, version, assetDir, flags };
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await main(process.argv.slice(2));
 }

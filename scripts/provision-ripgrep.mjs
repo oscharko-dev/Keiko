@@ -28,7 +28,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { arch, platform } from "node:process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import {
   RIPGREP_LICENSE_MAX_BYTES,
@@ -40,6 +40,7 @@ import {
 } from "../packages/keiko-server/src/coding-runtime/ripgrepRuntime.ts";
 import { sha256File } from "./lib/digest.mjs";
 import { download, systemBinariesFor, systemBinary } from "./provision-usearch.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SYSTEM_BINARIES = systemBinariesFor(platform, process.env.SystemRoot);
@@ -191,7 +192,6 @@ export function provisionRipgrep(input = {}) {
   return installRipgrepRuntime(options, approval, targetDir, binaryPath, licensePath);
 }
 
-const entryPoint = process.argv[1];
-if (entryPoint !== undefined && import.meta.url === pathToFileURL(resolve(entryPoint)).href) {
+if (startedDirectly(import.meta)) {
   provisionRipgrep();
 }

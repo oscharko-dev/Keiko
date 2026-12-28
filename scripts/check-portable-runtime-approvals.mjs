@@ -5,6 +5,7 @@ import {
   loadPortableRuntimeApprovals,
   PORTABLE_RUNTIME_APPROVALS_FILE,
 } from "./portable-runtime-approvals.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -17,7 +18,7 @@ export function checkPortableRuntimeApprovals(root = repoRoot) {
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const summary = checkPortableRuntimeApprovals();
     console.log(

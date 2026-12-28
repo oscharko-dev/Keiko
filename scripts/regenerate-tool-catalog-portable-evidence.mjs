@@ -18,7 +18,7 @@ import {
   TOOL_CATALOG_PERFORMANCE_FILES,
 } from "./check-tool-catalog-performance.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { EXPECTED_NODE_BASELINE, EXPECTED_NPM_ENGINE } from "./check-runtime-toolchain.mjs";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -272,7 +272,7 @@ export async function regeneratePortableToolCatalogEvidence(
   return documents;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   await regeneratePortableToolCatalogEvidence(
     portableRegenerationOptions(process.argv.slice(2)),

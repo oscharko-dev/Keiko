@@ -12,6 +12,7 @@ import { prepareApprovedSidecarPayloads } from "./prepare-approved-sidecar-paylo
 import { runSecureWorkspaceReadBuild } from "./build-secure-workspace-read.mjs";
 import { runRuntimeSupervisorBuild } from "./build-runtime-supervisor.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STAGED_ROOT = ".portable-sidecar-payloads";
@@ -245,10 +246,10 @@ export async function stageDevCodingRuntime(argv, deps = {}) {
 }
 
 export function isDirectInvocation(argv1 = process.argv[1], moduleUrl = import.meta.url) {
-  return argv1 !== undefined && resolve(argv1) === fileURLToPath(moduleUrl);
+  return argv1 !== undefined && startedDirectly(moduleUrl, argv1);
 }
 
-if (isDirectInvocation()) {
+if (startedDirectly(import.meta)) {
   try {
     await stageDevCodingRuntime(process.argv.slice(2));
   } catch (error) {

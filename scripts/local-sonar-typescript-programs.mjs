@@ -16,6 +16,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
 const CHECKOUT_ID = /^[0-9a-f]{12}$/u;
@@ -152,7 +153,7 @@ export async function runCli({ argv, repoRoot, stdin, stdout, stderr }) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await runCli({
     argv: process.argv.slice(2),
     repoRoot: resolve(dirname(fileURLToPath(import.meta.url)), ".."),

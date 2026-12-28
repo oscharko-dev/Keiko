@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SCOPE_CHANGED = "changed";
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -339,6 +340,6 @@ function errorMessage(cause) {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (startedDirectly(import.meta)) {
   await executeLocalSonarCli();
 }

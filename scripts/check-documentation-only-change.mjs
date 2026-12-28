@@ -7,13 +7,12 @@
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isDocumentationOnlyChange } from "./lib/documentation-only-change.mjs";
 import { isBrowserEngineRelevantChange } from "./lib/browser-engine-relevant-change.mjs";
 import { isWindowsRelevantChange } from "./lib/windows-relevant-change.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // A rename lists its source path too (`--no-renames`): moving browser code into docs/ deletes
 // that code, which a browser can see (#4810 review).
@@ -116,5 +115,4 @@ export function main() {
   }
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) main();
+if (startedDirectly(import.meta)) main();

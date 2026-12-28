@@ -91,8 +91,8 @@ function readDeliveryLog(stateDir: string): readonly Record<string, unknown>[] {
 // production counterpart) missing from this list lets `journey-proof.json` attest reviewed
 // sources while the unlisted file drifts underneath it. `coding-issue-delivery-evidence.test.ts`
 // derives the journey's own fixture graph from its actual entry point
-// (coding-issue-delivery-server.mts) and pins that every sibling `tests/e2e/servers/` module it
-// reaches is present here — extend this list, never silently narrow it.
+// (coding-issue-delivery-server.mts) and pins every reachable browser server and shared test
+// fixture in this list.
 export const DELIVERY_SOURCE_PATHS: readonly string[] = [
   "tests/e2e/coding-issue-delivery.spec.ts",
   "tests/e2e/servers/coding-issue-delivery-fixture.mts",
@@ -104,6 +104,7 @@ export const DELIVERY_SOURCE_PATHS: readonly string[] = [
   "tests/e2e/servers/coding-issue-ci-driver.mts",
   "tests/e2e/servers/coding-runtime-server-shared.mts",
   "tests/e2e/servers/github-delivery-fixture-pod.mts",
+  "tests/support/git-fixture-env.ts",
   "packages/keiko-server/src/deps.ts",
   "packages/keiko-server/src/coding-runtime/productionCodingRuntimePorts.ts",
   "packages/keiko-server/src/coding-runtime/codingRuntimeDescriptionJobStore.ts",

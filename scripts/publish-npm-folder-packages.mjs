@@ -28,7 +28,7 @@ import {
 } from "./lib/folder-package-release.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { readFlagPairs } from "./lib/flag-pairs.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { CHECK_NAMES, DEFAULT_REPOSITORY, EVIDENCE_KIND } from "./lib/npm-folder-qualification.mjs";
 import { createdDraftId, remoteDigestFailures } from "./lib/portable-release-publication.mjs";
 
@@ -535,7 +535,7 @@ export function runMode(options) {
   console.log(`PASS published prerelease ${tag}`);
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     runMode(parsePublishArgs(process.argv.slice(2)));
   } catch (error) {

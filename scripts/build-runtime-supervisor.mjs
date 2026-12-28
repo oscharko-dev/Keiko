@@ -9,6 +9,7 @@ import {
   MACOS_MINIMUM_VERSION_FLAG,
 } from "./build-secure-workspace-read.mjs";
 import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const WINDOWS_SOURCE = fileURLToPath(
   new URL("../native/runtime-supervisor/windows/keiko_runtime_supervisor.c", import.meta.url),
@@ -272,6 +273,6 @@ function compileSupervisorBinary(compilerPath, args, compilerEnvironment, spawnS
   return result.status ?? 1;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await runRuntimeSupervisorBuild();
 }

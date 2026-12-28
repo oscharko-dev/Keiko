@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { gitFixtureEnv } from "../support/git-fixture-env.js";
 
 // Issue #1575 (Epic #1571) — browser evidence that the Git "Changes" view correctly renders all six
 // file states against a REAL local git fixture. The spec proves (#2485 realigned the assertions
@@ -50,7 +51,7 @@ test.afterAll(() => {
 });
 
 function git(args: readonly string[], cwd: string): string {
-  return execFileSync("git", [...args], { cwd, encoding: "utf8" });
+  return execFileSync("git", [...args], { env: gitFixtureEnv(), cwd, encoding: "utf8" });
 }
 
 // Build a hermetic git repository containing exactly the six change states the UI contract requires:

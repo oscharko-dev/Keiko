@@ -6,7 +6,7 @@ import { relative, resolve } from "node:path";
 
 import { parseChangedFiles } from "./check-mutation-scope.mjs";
 import { coverageSelection, selectLcovReports } from "./lib/ci-test-selection.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   isCoverableProductSource,
   optionValue,
@@ -105,4 +105,4 @@ export function runLcovSourceMappingCli(input = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) runLcovSourceMappingCli();
+if (startedDirectly(import.meta)) runLcovSourceMappingCli();

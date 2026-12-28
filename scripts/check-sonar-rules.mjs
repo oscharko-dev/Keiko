@@ -28,6 +28,7 @@ import {
   sonarExclusionMatchers,
   sonarWildcardMatcher,
 } from "./sonar-analysis-scope.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LINTABLE = /\.(?:ts|tsx|mjs|cjs|js|jsx)$/u;
@@ -596,9 +597,9 @@ export function rerunWithLargerHeap(
   exit(child.status);
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   if (process.env[SONAR_RULES_GROUP_ENV] === "1") await lintGroupMain();
-  else if (shouldRerunWithLargerHeap()) rerunWithLargerHeap(invokedPath, process.argv.slice(2));
+  else if (shouldRerunWithLargerHeap())
+    rerunWithLargerHeap(import.meta.filename, process.argv.slice(2));
   else await main();
 }

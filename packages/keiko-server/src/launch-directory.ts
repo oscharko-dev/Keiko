@@ -3,10 +3,10 @@
 // keiko-cli starts such a Keiko without a default project. Duplicated on purpose (keiko-cli
 // `portable-management.ts`): the server must not depend on the CLI; each side's tests pin the
 // literal.
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import { keikoDataFolders } from "./keiko-data-folders.js";
 
@@ -290,6 +290,21 @@ export function keikoDataFolderNames(folders: readonly string[] = keikoDataFolde
   return [...new Set(folders.flatMap(folderSystemNames))];
 }
 
+function prospectiveSystemName(path: string): string {
+  const resolved = resolveSystemName(path);
+  if (resolved.kind === "named") return resolved.name;
+  const parent = dirname(path);
+  if (resolved.kind === "failed" || parent === path) return path;
+  try {
+    // A genuinely missing name can inherit its parent's canonical spelling. An existing
+    // link with an unavailable destination cannot tell us where the folder will be.
+    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) return path;
+  } catch {
+    return path;
+  }
+  return join(prospectiveSystemName(parent), basename(path));
+}
+
 /**
  * The folder of the UI database, when it is a data folder of its own: it also holds the gateway
  * configuration and the managed checkouts. The home folder, or a folder that holds it, never becomes
@@ -298,7 +313,7 @@ export function keikoDataFolderNames(folders: readonly string[] = keikoDataFolde
  */
 export function uiDatabaseFolder(uiDbPath: string, home: string = homedir()): string | undefined {
   const folder = dirname(uiDbPath);
-  const holdsHome = containsPath(systemName(folder) ?? folder, systemName(home) ?? home);
+  const holdsHome = containsPath(prospectiveSystemName(folder), prospectiveSystemName(home));
   return holdsHome ? undefined : folder;
 }
 

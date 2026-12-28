@@ -3,6 +3,7 @@
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { sha256File } from "./lib/digest.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const MAX_FILES = 100_000;
 const RECEIPT_SUFFIX =
@@ -138,7 +139,7 @@ export function main(argv = process.argv.slice(2)) {
   else fail("unsupported command");
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     main();
   } catch (error) {

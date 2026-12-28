@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { ARCHIVES, scannerFor, secretScan } from "../lib/secret-scan.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const CI = readFileSync(join(import.meta.dirname, "..", "..", ".github/workflows/ci.yml"), "utf8");
 const job = parse(CI).jobs["secret-scan"];
@@ -58,7 +59,11 @@ describe("the scanner the quick check takes", () => {
       execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", ...args], {
         cwd: repository,
         encoding: "utf8",
-        env: { ...process.env, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@keiko.invalid" },
+        env: {
+          ...gitFixtureEnv(),
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@keiko.invalid",
+        },
       });
     try {
       git("init", "--quiet");
@@ -105,7 +110,10 @@ describe("the scanner the quick check takes", () => {
 });
 
 // Git reads GIT_ATTR_SOURCE from 2.41 on; an older one still ends red on the scanner's error line.
-const [major, minor] = execFileSync("git", ["--version"], { encoding: "utf8" })
+const [major, minor] = execFileSync("git", ["--version"], {
+  env: gitFixtureEnv(),
+  encoding: "utf8",
+})
   .match(/\d+/gu)
   .map(Number);
 
@@ -113,7 +121,7 @@ describe.skipIf(major === 2 && minor < 41)("attributes of the tree", () => {
   // The scanner stops reading a range at an error line of Git and still exits 0.
   it("cannot make Git write one while the job reads the range", () => {
     const repository = mkdtempSync(join(tmpdir(), "secret-scan-attributes-"));
-    const env = { ...process.env, GIT_ATTR_SOURCE: job.env.GIT_ATTR_SOURCE };
+    const env = { ...gitFixtureEnv(), GIT_ATTR_SOURCE: job.env.GIT_ATTR_SOURCE };
     const git = (...args) =>
       spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", ...args], {
         cwd: repository,
@@ -146,7 +154,8 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
   let base;
   let downloads;
 
-  const git = (...args) => execFileSync("git", args, { cwd: repository, encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync("git", args, { env: gitFixtureEnv(), cwd: repository, encoding: "utf8" }).trim();
 
   const workflow = (file = archive) => {
     const sha = createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -327,7 +336,9 @@ describe.skipIf(process.platform === "win32")("the secret scan", () => {
 
   it("is red in a shallow clone, which lacks history the job scans", () => {
     const shallow = join(root, "shallow");
-    execFileSync("git", ["clone", "--quiet", "--depth=2", `file://${repository}`, shallow]);
+    execFileSync("git", ["clone", "--quiet", "--depth=2", `file://${repository}`, shallow], {
+      env: gitFixtureEnv(),
+    });
     const result = scan({ cwd: shallow });
     expect(result.code).toBe(1);
     expect(result.output).toContain("git fetch --unshallow");

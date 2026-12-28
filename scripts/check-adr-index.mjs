@@ -17,7 +17,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ADR_FILE = /^ADR-(\d{4})-.*\.md$/;
 
@@ -109,6 +109,6 @@ function main() {
 }
 
 // Run as a CLI unless imported by a test.
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main();
 }

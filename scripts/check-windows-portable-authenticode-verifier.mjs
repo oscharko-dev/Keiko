@@ -2,7 +2,6 @@ import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import {
   DEFAULT_GENERATED_ASSET,
@@ -25,6 +24,7 @@ import {
   WINDOWS_RFC3161_VERIFIER_SOURCE,
   WINDOWS_RFC3161_VERIFIER_SOURCE_SHA256,
 } from "../packages/keiko-server/src/coding-runtime/windowsPortableAuthenticodeVerifier.generated.ts";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
@@ -371,9 +371,6 @@ export function executeCheckCli({
   return options;
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+if (startedDirectly(import.meta)) {
   executeCheckCli();
 }

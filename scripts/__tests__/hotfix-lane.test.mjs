@@ -27,6 +27,7 @@ import {
   candidateProvedEveryReusedJob,
   runProvedHotfixLane,
 } from "../resolve-verified-tree-evidence.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 // docs/qa/hotfix-lane.md. The lane skips gates, so every refusal is driven directly: the half
 // that keeps a broad change on the full matrix is the half that matters.
@@ -283,7 +284,7 @@ describe("admitHotfixLane against a real Git history", () => {
   });
 
   function git(...args) {
-    return execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    return execFileSync("git", args, { env: gitFixtureEnv(), cwd: repo, encoding: "utf8" }).trim();
   }
 
   function commit(files) {

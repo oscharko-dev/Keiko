@@ -31,6 +31,7 @@ import {
   acceptedDevLauncherSecret,
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -816,6 +817,6 @@ export async function main() {
   }
 }
 
-if (process.argv[1] === scriptPath) {
+if (startedDirectly(import.meta)) {
   await main();
 }

@@ -15,7 +15,7 @@ import { performance } from "node:perf_hooks";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // The checks below load built package output (the registry vocabularies, the BFF the failure-path
 // probes drive). The build is therefore a prerequisite rather than a peer: a failed build would
@@ -169,4 +169,4 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   return runActivityLogGate(deps).passed ? 0 : 1;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = main();
+if (startedDirectly(import.meta)) process.exitCode = main();

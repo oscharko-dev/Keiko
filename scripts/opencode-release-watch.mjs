@@ -2,11 +2,11 @@
 // prints `current`, or `newer=<version>` when upstream published a release newer than the pin.
 // It loads no built package, so the lane asks it before anything is installed or built; only a
 // newer release then needs the detailed report (scripts/opencode-upgrade-report.mjs).
-import { fileURLToPath } from "node:url";
 
 import { watchAnswer } from "./lib/opencode-upstream.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     if (process.argv.length > 2) throw new Error("usage: node scripts/opencode-release-watch.mjs");
     const deps = {

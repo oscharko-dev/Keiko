@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 import { computeD12NearestRankPercentile } from "./check-perf-evidence.mjs";
 import { CODING_PERFORMANCE_METRICS } from "./coding-runtime-performance-evidence.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { runLength, walkCusum } from "./lib/process-control-charts.mjs";
 import { PLAN_PATH } from "./lib/process-control-plan.mjs";
 import { classify } from "./report-unstable-tests.mjs";
@@ -284,6 +284,6 @@ export function cli(
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = cli(process.argv.slice(2));
 }

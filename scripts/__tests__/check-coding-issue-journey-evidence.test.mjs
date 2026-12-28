@@ -46,6 +46,7 @@ import {
   CODING_ISSUE_JOURNEY_RECEIPTS_PATH,
 } from "../lib/coding-issue-journey-source-binding.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const GATE_PATH = fileURLToPath(
   new URL("../check-coding-issue-journey-evidence.mjs", import.meta.url),
@@ -434,7 +435,12 @@ function rebindStageArtifact(staged, flowIndex, stageName, artifactPatch) {
 }
 
 function git(root, ...args) {
-  return execFileSync(GIT, args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  return execFileSync(GIT, args, {
+    env: gitFixtureEnv(),
+    cwd: root,
+    encoding: "utf8",
+    stdio: "pipe",
+  }).trim();
 }
 
 function writePath(root, path, contents) {
@@ -452,6 +458,7 @@ function commit(root, message) {
 function replaceWithGitSymlink(root, path, target) {
   git(root, "config", "core.symlinks", "false");
   const oid = execFileSync(GIT, ["hash-object", "-w", "--stdin"], {
+    env: gitFixtureEnv(),
     cwd: root,
     encoding: "utf8",
     input: target,

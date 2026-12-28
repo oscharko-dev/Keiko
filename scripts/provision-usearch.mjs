@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { arch, env, platform } from "node:process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import {
   USEARCH_RUNTIME_MANIFEST,
@@ -28,6 +28,7 @@ import {
 } from "../packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts";
 import { resolveWindowsSystemDirectory } from "../packages/keiko-security/src/windows-system-directory.ts";
 import { sha256File } from "./lib/digest.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LICENSE_ARCHIVE_PATH = "package/LICENSE";
@@ -281,7 +282,6 @@ export function provisionUsearch(input = {}) {
   return installUsearchRuntime(options, targetKey, approval, targetDir, binaryPath, licensePath);
 }
 
-const entryPoint = process.argv[1];
-if (entryPoint !== undefined && import.meta.url === pathToFileURL(resolve(entryPoint)).href) {
+if (startedDirectly(import.meta)) {
   provisionUsearch();
 }

@@ -2,10 +2,11 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse as parseYaml } from "yaml";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CODERABBIT_POLICY_DIGEST = "3658e3444f9e43a5817276754ad388a9c9209f603da8371ff51ede57b105786b";
@@ -275,6 +276,6 @@ export function main(
   return 0;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = main();
 }

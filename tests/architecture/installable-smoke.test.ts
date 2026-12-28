@@ -31,8 +31,9 @@ describe("installable-package-smoke script", () => {
     expect(source).toContain("export function parseArgs");
     expect(source).toContain("export function parsePositiveTimeoutEnv");
     expect(source).toContain("export function logHasGracefulProcessExit");
-    expect(source).toContain("await main()");
-    expect(source).toContain("pathToFileURL(process.argv[1]).href");
+    expect(source).toContain('import { startedDirectly } from "./lib/started-directly.mjs";');
+    const entry = /^if \(startedDirectly\(import\.meta\)\) \{(.*?)^\}/msu.exec(source);
+    expect(entry?.[1]).toContain("await main();");
     expect(source).not.toMatch(/^export\s+default\b/m);
   });
 

@@ -2,9 +2,9 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const DEFAULT_SAMPLES = 50;
 const HISTORY_CHAIN_LENGTH = 64;
@@ -302,5 +302,4 @@ async function main() {
   if (!result.passed) process.exitCode = 1;
 }
 
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(resolve(entry)).href) await main();
+if (startedDirectly(import.meta)) await main();

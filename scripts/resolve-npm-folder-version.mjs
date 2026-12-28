@@ -7,11 +7,11 @@
 // so it fails the job; read as "not published" it would skip every native leg and look green.
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 
 import { spawnHostExecutable } from "./lib/host-command.mjs";
 import { npmHasVersion, releaseExists } from "./lib/release-candidate.mjs";
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const STABLE_VERSION = /^\d+\.\d+\.\d+$/u;
 const PUBLIC_REGISTRY = "--registry=https://registry.npmjs.org/";
@@ -46,7 +46,7 @@ export function resolveNpmFolderVersion({ env, rootPackage, runGh, runNpm }) {
   };
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runReleaseAutomationCli("resolve-npm-folder-version", ({ env, runGh }) =>
     resolveNpmFolderVersion({
       env,

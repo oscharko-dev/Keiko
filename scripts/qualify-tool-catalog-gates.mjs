@@ -17,7 +17,7 @@ import {
 } from "./check-tool-catalog-closeout.mjs";
 import { compareStrings } from "./lib/compare-strings.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { writeToolCatalogQualificationReports } from "./qualify-tool-catalog-consumers.mjs";
 
 const COMMAND_TIMEOUT_MS = 45 * 60 * 1_000;
@@ -354,7 +354,7 @@ function requiredArgument(argv, flag) {
   return argv[index + 1];
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const argv = process.argv.slice(2);
     const input = {

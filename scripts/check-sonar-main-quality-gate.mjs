@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 
-import { pathToFileURL } from "node:url";
-
 import {
   evaluateSonarAnalysis,
   measuresFromPayload,
@@ -13,6 +11,7 @@ import {
   SONAR_ORGANIZATION,
   SONAR_PROJECT_KEY,
 } from "./sonar-quality-gate-contract.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function finiteNumber(value) {
   if (value === undefined || value === null || value === "") return undefined;
@@ -108,6 +107,6 @@ export async function executeSonarMainGateCli(input = {}) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (startedDirectly(import.meta)) {
   await executeSonarMainGateCli();
 }

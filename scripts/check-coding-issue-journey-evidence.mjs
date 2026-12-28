@@ -33,6 +33,7 @@ import {
 import { sha256 } from "./lib/digest.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { readJsonFile } from "./lib/json.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
@@ -582,7 +583,7 @@ async function runCli(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   try {
     await runCli(process.argv.slice(2));
   } catch (error) {

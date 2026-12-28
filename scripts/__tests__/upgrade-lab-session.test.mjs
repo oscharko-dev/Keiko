@@ -1323,15 +1323,14 @@ describe("prepare", () => {
     // The configuration and the scripts each step reads beside the packages.
     const uiScripts = [...importedScripts("scripts/build-ui.mjs")];
     expect(uiScripts).toContain("scripts/lib/ui-static-root-boundary.mjs");
-    expect([...importedScripts("scripts/build-packages.mjs")]).toEqual([
-      "scripts/build-packages.mjs",
-    ]);
+    const buildScripts = [...importedScripts("scripts/build-packages.mjs")];
+    expect(buildScripts).toContain("scripts/lib/started-directly.mjs");
     expect(install.inputs).toEqual(["package-lock.json"]);
     expect(build.inputs).toEqual(
       expect.arrayContaining([
         "node_modules/.package-lock.json",
         "package.json",
-        "scripts/build-packages.mjs",
+        ...buildScripts,
         "src",
         ...["base", "build", "packages"].map((name) => `tsconfig.${name}.json`),
         "tsconfig.json",

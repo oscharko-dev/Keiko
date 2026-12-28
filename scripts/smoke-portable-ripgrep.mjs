@@ -29,6 +29,7 @@ import {
 import { portableTargetByName, ripgrepApprovalForPortableTarget } from "./portable-runtime.mjs";
 import { portableResourceRoot } from "./portable-signed-archive.mjs";
 import { ripgrepToolOf } from "./lib/portable-step-node.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const MAX_EVIDENCE_BYTES = 16 * 1024 * 1024;
 const MAX_NATIVE_BINARY_BYTES = 128 * 1024 * 1024;
@@ -261,6 +262,6 @@ export function runPortableRipgrepSmokeCli(
   log(`portable-ripgrep-smoke: PASS ${targetName}`);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   runPortableRipgrepSmokeCli();
 }

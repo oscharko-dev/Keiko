@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FAILURE_SURFACE_INVENTORY_RELATIVE_PATH } from "./lib/activity-log-failure-surfaces.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TEST_FILE = /^(?:packages\/[a-z0-9-]+\/src|tests)\/[\w./-]+\.test\.(?:ts|tsx|mts)$/u;
@@ -83,4 +83,4 @@ export function main(dependencies = {}) {
   return passed ? 0 : 1;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = main();
+if (startedDirectly(import.meta)) process.exitCode = main();

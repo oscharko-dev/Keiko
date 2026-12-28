@@ -16,10 +16,9 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 // Where the Linux runner and macOS keep them; a PATH lookup could be answered by the checkout.
 export const GIT = "/usr/bin/git";
@@ -337,11 +336,10 @@ const CLOCK = { now: Date.now, pause: sleep };
  * Asks until a proof for `check` is there, can no longer come, or `minutes` are over: the Mac signs
  * after the push, while the run that asks has already started.
  */
-function awaitProof(check, minutes, question, clock) {
+export function awaitProof(check, minutes, observe, clock) {
   const until = clock.now() + Math.min(minutes, LONGEST_WAIT_MINUTES) * 60_000;
-  const quiet = () => inspect({ ...question, now: clock.now(), log: () => undefined });
   const open = ({ pending, unread }) => unread === true || pending.includes(check);
-  while (clock.now() < until && open(quiet())) clock.pause(POLL_MS);
+  while (clock.now() < until && open(observe(clock.now()))) clock.pause(POLL_MS);
 }
 
 const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -351,7 +349,10 @@ function asked(argv, cwd, { base, pushed }, clock) {
   const awaited = valueOf(argv, "--await");
   const minutes = Number(valueOf(argv, "--wait-minutes") ?? 0);
   const question = { base, cwd, pushed };
-  if (awaited !== undefined && minutes > 0) awaitProof(awaited, minutes, question, clock);
+  if (awaited !== undefined && minutes > 0) {
+    const quiet = (now) => inspect({ ...question, now, log: () => undefined });
+    awaitProof(awaited, minutes, quiet, clock);
+  }
   return inspect({ ...question, now: clock.now() });
 }
 
@@ -381,8 +382,7 @@ export function main(argv, cwd, environment = process.env, clock = CLOCK) {
   return 1;
 }
 
-// The real path, so that a start through a link still answers.
-const started = process.argv[1];
-if (started !== undefined && import.meta.url === pathToFileURL(realpathSync(started)).href) {
+// The proof workflow copies this verifier as a single file.
+if (import.meta.main) {
   process.exitCode = main(process.argv.slice(2), process.cwd());
 }

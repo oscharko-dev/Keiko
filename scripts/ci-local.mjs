@@ -434,7 +434,7 @@ export async function main(argv, host) {
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   surviveClosedOutput();
   try {
     process.exitCode = await main(process.argv.slice(2), {

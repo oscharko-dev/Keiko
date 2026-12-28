@@ -22,7 +22,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import {
   ModelGatewayAnswerGenerator,
@@ -47,6 +47,7 @@ import { buildRedactor, rerankSelection } from "@oscharko-dev/keiko-server";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 
 import { provisionedUsearchBinaryPath } from "../provision-usearch.mjs";
+import { startedDirectly } from "./started-directly.mjs";
 
 const REPO_ROOT_DEFAULT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const EMBEDDING_MODEL_ID = "keiko-clean-checkout-embedding";
@@ -1097,11 +1098,7 @@ export function renderAcceptanceReport(evidence) {
 // Direct invocation (`node scripts/lib/clean-checkout-demo.mjs`) is not the supported entry point
 // — the CLI wrapper handles process orchestration. This guard keeps a stray `node lib/...` from
 // silently doing nothing.
-const invokedDirectly = (() => {
-  const entryPoint = process.argv[1];
-  return entryPoint !== undefined && import.meta.url === pathToFileURL(resolve(entryPoint)).href;
-})();
-if (invokedDirectly) {
+if (startedDirectly(import.meta)) {
   console.error(
     "clean-checkout-demo library is not runnable directly; use scripts/knowledge-m2-clean-checkout-demo.mjs.",
   );

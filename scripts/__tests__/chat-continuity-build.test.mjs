@@ -7,6 +7,7 @@ import {
   recordContinuityBuild,
   readContinuityBuildIdentity,
 } from "../testing/coding-workbench-lab/chat-continuity-build.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const roots = [];
 afterEach(() => {
@@ -18,6 +19,7 @@ function write(root, path, value) {
 }
 function git(root, args) {
   return execFileSync("git", ["-C", root, ...args], {
+    env: gitFixtureEnv(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();

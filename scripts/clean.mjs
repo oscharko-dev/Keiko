@@ -12,6 +12,7 @@ const ROOT_TARGETS = ["dist", "coverage"];
 const UI_TARGETS = ["dist", ".next", "out"];
 
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function isWithin(rootPath, candidatePath) {
   const relativePath = relative(rootPath, candidatePath);
@@ -70,7 +71,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
 }
 
-const invokedDirectly = process.argv[1] && resolve(process.argv[1]).endsWith("clean.mjs");
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   await main();
 }

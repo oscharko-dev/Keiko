@@ -100,10 +100,13 @@ describe("mapPositionAfterEdit", () => {
     expect(mapPositionAfterEdit(pos(4, 7), edit)).toEqual(pos(6, 7));
   });
 
-  it("handles a deletion (empty newText)", () => {
-    const edit: EditorTextEdit = { range: range(3, 2, 3, 7), newText: "" };
-    expect(mapPositionAfterEdit(pos(3, 10), edit)).toEqual(pos(3, 5));
-    expect(mapPositionAfterEdit(pos(3, 4), edit)).toEqual(pos(3, 2));
+  it.each([
+    { label: "a deletion (empty newText)", newText: "", shifted: 5, collapsed: 2 },
+    { label: "a one-character replacement", newText: "x", shifted: 6, collapsed: 3 },
+  ])("handles $label", ({ newText, shifted, collapsed }) => {
+    const edit: EditorTextEdit = { range: range(3, 2, 3, 7), newText };
+    expect(mapPositionAfterEdit(pos(3, 10), edit)).toEqual(pos(3, shifted));
+    expect(mapPositionAfterEdit(pos(3, 4), edit)).toEqual(pos(3, collapsed));
   });
 
   it("handles a multi-line deletion collapsing later lines", () => {

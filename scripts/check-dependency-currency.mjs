@@ -36,6 +36,7 @@ import { parseDocument, visit } from "yaml";
 import { documentLines, isSeparatorRow, unquote } from "./lib/markdown-table.mjs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -262,6 +263,6 @@ export function main(seams = defaultSeams()) {
   return 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exit(main());
 }

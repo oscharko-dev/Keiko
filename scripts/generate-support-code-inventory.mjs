@@ -10,6 +10,7 @@ import { releasePrecedes, supportedReleases } from "./generate-support-registry-
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 
 import { normalizeKeikoFrame } from "../packages/keiko-contracts/dist/observability.js";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const target = "packages/keiko-activity-log/src/reader/support-code-inventory.generated.ts";
@@ -484,7 +485,7 @@ export function generateSupportCodeInventoryJson(root = repoRoot) {
   return formatSupportCodeInventoryData(generateSupportCodeInventoryData(root));
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const { generated, data } = await generateSupportCodeInventoryFiles();
   if (process.argv.includes("--check")) {
     if (readFileSync(join(repoRoot, target), "utf8") !== generated)

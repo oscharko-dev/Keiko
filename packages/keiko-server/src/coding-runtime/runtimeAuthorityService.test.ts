@@ -25,6 +25,7 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import {
@@ -278,11 +279,17 @@ function facts(
   };
 }
 
-function service(): CodingRuntimeAuthorityService {
+function service(
+  capabilities = createInMemoryRuntimeCapabilityStore(),
+): CodingRuntimeAuthorityService {
+  // A file-backed Activity Log has a segment timer of its own.
   return new CodingRuntimeAuthorityService(
     new EditorAgentAuthorityRegistry(),
     () => "run-1",
     () => "nonce-1",
+    undefined,
+    capabilities,
+    createBufferedServerLogSink(),
   );
 }
 
@@ -703,14 +710,7 @@ describe("CodingRuntimeAuthorityService", () => {
   it("holds a paused run's call past the tool and header bounds until Resume, and ends it at the pause's upper bound", async () => {
     vi.useFakeTimers({ now: Date.parse(NOW) });
     try {
-      const capabilities = createInMemoryRuntimeCapabilityStore();
-      const authority = new CodingRuntimeAuthorityService(
-        new EditorAgentAuthorityRegistry(),
-        () => "run-1",
-        () => "nonce-1",
-        undefined,
-        capabilities,
-      );
+      const authority = service();
       const longRun = context();
       const trusted = {
         ...longRun,
@@ -839,11 +839,7 @@ describe("CodingRuntimeAuthorityService", () => {
   it("ends a run's watched work at its own time limit", async () => {
     vi.useFakeTimers({ now: Date.parse(NOW) });
     try {
-      const authority = new CodingRuntimeAuthorityService(
-        new EditorAgentAuthorityRegistry(),
-        () => "run-1",
-        () => "nonce-1",
-      );
+      const authority = service();
       const minted = mint(authority, intent, false);
       if (!minted.ok) throw new Error("expected mint");
       expect(authority.transition("run-1", "ready", NOW)).toBe(true);
@@ -935,25 +931,32 @@ describe("CodingRuntimeAuthorityService", () => {
   });
 
   it("keeps a refused replacement's predecessor held when its turn never ended", async () => {
-    const capabilities = createInMemoryRuntimeCapabilityStore({ nowMs: () => Date.parse(NOW) });
-    const authority = new CodingRuntimeAuthorityService(
-      new EditorAgentAuthorityRegistry(),
-      () => "run-1",
-      () => "nonce-1",
-      undefined,
-      capabilities,
-    );
-    const AT = (): number => Date.parse(NOW);
-    const minted = mint(authority, intent, false);
-    if (!minted.ok) throw new Error("expected mint");
-    expect(authority.transition("run-1", "ready", NOW)).toBe(true);
-    expect(authority.transition("run-1", "running", NOW)).toBe(true);
-    expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
-    void whilePaused(authority, minted.toolFacadeCapability, new AbortController().signal, AT);
-    const keep = authority.keepPauseHold("run-1");
-    keep.release();
-    await Promise.resolve();
-    expect(authority.heldByPause()).toBe(1);
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const authority = service();
+      const minted = mint(authority, intent, false);
+      if (!minted.ok) throw new Error("expected mint");
+      expect(authority.transition("run-1", "ready", NOW)).toBe(true);
+      expect(authority.transition("run-1", "running", NOW)).toBe(true);
+      expect(authority.pause("run-1", NOW)).toMatchObject({ ok: true });
+      const caller = new AbortController();
+      const held = whilePaused(authority, minted.toolFacadeCapability, caller.signal);
+      try {
+        const keep = authority.keepPauseHold("run-1");
+        keep.release();
+        await Promise.resolve();
+        expect(authority.heldByPause()).toBe(1);
+        expect(vi.getTimerCount()).toBe(1);
+      } finally {
+        caller.abort();
+        await held;
+      }
+      await expect(held).resolves.toBe("ended");
+      expect(authority.heldByPause()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // #4698 review: revoking a run's authority changes no state, yet a call the pause holds must end

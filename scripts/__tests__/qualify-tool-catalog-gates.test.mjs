@@ -21,6 +21,7 @@ import {
   qualifyLocalCatalogGate,
   qualifyRequiredCi,
 } from "../qualify-tool-catalog-gates.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const roots = [];
 const HEAD = "a".repeat(40);
@@ -41,12 +42,15 @@ async function fixture() {
 }
 
 function initGit(root) {
-  execFileSync("git", ["init", "--quiet"], { cwd: root });
-  execFileSync("git", ["config", "user.email", "fixture@example.invalid"], { cwd: root });
-  execFileSync("git", ["config", "user.name", "Fixture"], { cwd: root });
-  execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: root });
-  execFileSync("git", ["add", "."], { cwd: root });
-  execFileSync("git", ["commit", "--quiet", "-m", "fixture"], { cwd: root });
+  execFileSync("git", ["init", "--quiet"], { env: gitFixtureEnv(), cwd: root });
+  execFileSync("git", ["config", "user.email", "fixture@example.invalid"], {
+    env: gitFixtureEnv(),
+    cwd: root,
+  });
+  execFileSync("git", ["config", "user.name", "Fixture"], { env: gitFixtureEnv(), cwd: root });
+  execFileSync("git", ["config", "commit.gpgsign", "false"], { env: gitFixtureEnv(), cwd: root });
+  execFileSync("git", ["add", "."], { env: gitFixtureEnv(), cwd: root });
+  execFileSync("git", ["commit", "--quiet", "-m", "fixture"], { env: gitFixtureEnv(), cwd: root });
 }
 
 function dependencies(result = { status: 0, signal: null }) {
@@ -232,9 +236,13 @@ describe("tool catalog closeout gate receipt producer", () => {
       expect(existsSync(output.receiptsDir)).toBe(false);
       expect(existsSync(output.logsDir)).toBe(false);
     }
-    expect(execFileSync("git", ["status", "--porcelain=v1"], { cwd: root, encoding: "utf8" })).toBe(
-      "",
-    );
+    expect(
+      execFileSync("git", ["status", "--porcelain=v1"], {
+        env: gitFixtureEnv(),
+        cwd: root,
+        encoding: "utf8",
+      }),
+    ).toBe("");
   });
 
   it.each([

@@ -739,5 +739,5 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   return conclude(failed, { leftOut, unchecked, expected, affected, untested, elsewhere });
 }
 
-if (startedDirectly(import.meta.url))
+if (startedDirectly(import.meta))
   process.exitCode = await main(process.argv.slice(2), process.cwd());

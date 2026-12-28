@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const HOOKS_PATH = ".githooks";
 
@@ -56,4 +56,4 @@ export function runInstall({
   return 0;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = runInstall();
+if (startedDirectly(import.meta)) process.exitCode = runInstall();

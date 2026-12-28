@@ -33,6 +33,7 @@ import {
   runCodingRuntimeJourneyServer,
   scriptedGatewayConfig,
 } from "./coding-runtime-server-shared.mjs";
+import { gitFixtureEnv } from "../../support/git-fixture-env.js";
 
 export async function runIssueDeliveryServer(
   options: {
@@ -95,7 +96,7 @@ function initializeDeliveryIssue(dir: string, realGit: string): void {
     ["commit", "--quiet", "-m", "fixture: preserve repository template"],
     ["update-ref", "refs/remotes/origin/main", "HEAD"],
   ])
-    execFileSync(realGit, args, { cwd: root, timeout: 30_000 });
+    execFileSync(realGit, args, { env: gitFixtureEnv(), cwd: root, timeout: 30_000 });
   writeFileSync(deliveryRevisionPath(dir), "1");
   initializeDeliveryRemote(dir, realGit);
 }

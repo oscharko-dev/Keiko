@@ -16,6 +16,7 @@ import {
 } from "./coding-issue-journey-live-resume.js";
 import { createHash } from "node:crypto";
 import { e2eStateDir } from "./e2e-state-dir.js";
+import { gitFixtureEnv } from "../../support/git-fixture-env.js";
 
 const PRIOR_RUN_ID = "run-215162337154423732873987034429728011180";
 const ISSUE_BINDING_DIGEST = "a".repeat(64);
@@ -402,7 +403,12 @@ describe("live qualification continuation", () => {
 const temporaryRepositories: string[] = [];
 
 function git(repository: string, ...args: string[]): void {
-  execFileSync("git", args, { cwd: repository, stdio: "ignore", timeout: 30_000 });
+  execFileSync("git", args, {
+    env: gitFixtureEnv(),
+    cwd: repository,
+    stdio: "ignore",
+    timeout: 30_000,
+  });
 }
 
 function repositoryFixture(): string {

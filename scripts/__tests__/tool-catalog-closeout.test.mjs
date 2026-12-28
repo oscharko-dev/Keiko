@@ -20,6 +20,7 @@ import {
   requireExternalManifest,
 } from "../check-tool-catalog-closeout.mjs";
 import { TOOL_CATALOG_QUALIFICATION_PACKAGES } from "../lib/tool-catalog-qualification-observation.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const roots = [];
 const UNAVAILABLE_COMPONENTS = new Set(["cli", "server", "sdk"]);
@@ -157,7 +158,11 @@ describe("exact-head catalog closeout artifact", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-closeout-clean-"));
     roots.push(root);
     const git = (...args) =>
-      execFileSync(resolveHostExecutable("git"), args, { cwd: root, stdio: "pipe" });
+      execFileSync(resolveHostExecutable("git"), args, {
+        env: gitFixtureEnv(),
+        cwd: root,
+        stdio: "pipe",
+      });
     git("init", "--quiet");
     git("config", "user.email", "fixture@example.invalid");
     git("config", "user.name", "Fixture");

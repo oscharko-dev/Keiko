@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { BASELINE_COMMIT } from "./run-d12-perf-comparison.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EVIDENCE_FILES = [
@@ -343,5 +344,4 @@ export function executeRegenerationCli(argv = process.argv, io = {}) {
   return result;
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) executeRegenerationCli();
+if (startedDirectly(import.meta)) executeRegenerationCli();

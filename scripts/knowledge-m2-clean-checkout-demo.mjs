@@ -9,16 +9,12 @@
 // failure-line discipline.
 
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { runCliFromEntryPoint } from "./lib/clean-checkout-demo-cli.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const entryPoint = process.argv[1];
-const isDirectInvocation =
-  entryPoint !== undefined &&
-  import.meta.url === pathToFileURL(resolve(entryPoint)).href &&
-  existsSync(entryPoint);
+const isDirectInvocation = startedDirectly(import.meta) && existsSync(entryPoint);
 if (isDirectInvocation) {
   await runCliFromEntryPoint();
 }

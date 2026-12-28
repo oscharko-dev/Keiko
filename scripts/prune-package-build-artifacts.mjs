@@ -4,10 +4,9 @@
 
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const defaultRepoRoot = resolve(process.env.KEIKO_REPO_ROOT ?? resolve(import.meta.dirname, ".."));
-const currentFile = fileURLToPath(import.meta.url);
 
 function isWithin(rootPath, candidatePath) {
   const rel = relative(rootPath, candidatePath);
@@ -104,8 +103,7 @@ export function prunePackageBuildArtifacts(repoRoot = defaultRepoRoot) {
   return removed;
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(currentFile);
+const invokedDirectly = startedDirectly(import.meta);
 
 if (invokedDirectly) {
   const removed = prunePackageBuildArtifacts();

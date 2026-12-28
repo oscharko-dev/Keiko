@@ -34,7 +34,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ESLINT_BIN = join("node_modules", "eslint", "bin", "eslint.js");
 const PEAK_REPORTER = pathToFileURL(
@@ -241,4 +241,4 @@ export async function main(deps = {}) {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = await main();
+if (startedDirectly(import.meta)) process.exitCode = await main();

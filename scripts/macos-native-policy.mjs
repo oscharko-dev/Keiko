@@ -2,6 +2,7 @@
 
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const TARGETS = new Set(["macos-arm64", "macos-x64"]);
 const CREDENTIAL_ENV = [
@@ -252,7 +253,7 @@ export async function main(argv = process.argv.slice(2)) {
   else fail("unsupported command");
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     await main();
   } catch (error) {

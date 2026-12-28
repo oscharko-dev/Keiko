@@ -10,12 +10,12 @@ import { execFileSync } from "node:child_process";
 import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { api, requireEnv } from "./resolve-verified-tree-evidence.mjs";
 import { coverageSelection, testPlanScope } from "./lib/ci-test-selection.mjs";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 /** Every artifact `Coverage and SonarCloud` downloads, as the coverage jobs name them. */
 const PACKAGE_SHARDS = [1, 2, 3, 4, 5, 6];
@@ -257,8 +257,7 @@ export async function publishCoverage(verdict) {
   }
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const invokedDirectly = startedDirectly(import.meta);
 
 if (invokedDirectly) {
   try {

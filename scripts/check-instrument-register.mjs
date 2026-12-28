@@ -27,7 +27,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "./lib/compare-strings.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REGISTER_PATH = "docs/qa/instruments/register.json";
@@ -299,6 +299,6 @@ export function cli(argv, { root = ROOT, log = console.log, error = console.erro
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = cli(process.argv.slice(2));
 }

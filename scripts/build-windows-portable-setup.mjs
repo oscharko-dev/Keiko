@@ -50,6 +50,7 @@ import {
   windowsGenerationBindingValidationFailures,
   WINDOWS_PORTABLE_SETUP_ASSET_NAME,
 } from "./portable-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // Issue #2992: the setup companion is a Keiko-owned native bootstrap (MSVC-compiled,
 // /SUBSYSTEM:CONSOLE, same lane as native/portable-launcher) with the portable ZIP appended as a
@@ -736,7 +737,7 @@ export async function buildWindowsPortableSetup(argv, deps = {}) {
 }
 
 /* v8 ignore start -- CLI error plumbing is covered by the protected Windows workflow. */
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const setupPath = await buildWindowsPortableSetup(process.argv.slice(2));
     console.log(`build-windows-portable-setup: ready ${setupPath}`);

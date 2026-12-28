@@ -3,11 +3,10 @@
 // release does not wait for a macOS runner to prove them again. The decision lives in
 // scripts/lib/release-tree-proof.mjs; this file only wires the host executables.
 
-import { resolve } from "node:path";
-
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
 import { runReleaseTreeProof } from "./lib/release-tree-proof.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runReleaseAutomationCli("release-tree-proof", runReleaseTreeProof);
 }

@@ -23,6 +23,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runGroundedRetrievalLatencyEval } from "@oscharko-dev/keiko-server";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_BUDGET_PATH = resolve(HERE, "check-grounded-retrieval-latency.budget.json");
@@ -265,6 +266,6 @@ export async function runGroundedRetrievalLatencyGate({
 }
 
 // Run when invoked directly, not when imported by a test.
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runGroundedRetrievalLatencyGate();
 }

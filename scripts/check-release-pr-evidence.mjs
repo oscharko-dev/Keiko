@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -139,4 +139,4 @@ function reportChecks({ log, release, failed, unsearched }) {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = runReleasePrEvidence();
+if (startedDirectly(import.meta)) process.exitCode = runReleasePrEvidence();

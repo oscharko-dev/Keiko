@@ -20,6 +20,7 @@ import {
   manifestRuntimeEdges,
   resolveLockfileEdge,
 } from "./lib/runtime-requirements.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, ".keiko", "standalone-mcp");
@@ -215,7 +216,7 @@ export async function buildConnectorPackage(destination = output) {
   }
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (startedDirectly(import.meta)) {
   const artifact = await buildConnectorPackage();
   process.stdout.write(`Packed ${artifact.filename} (SHA-512 integrity ${artifact.integrity}).\n`);
 }

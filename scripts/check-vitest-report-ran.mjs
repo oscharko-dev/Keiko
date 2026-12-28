@@ -11,9 +11,8 @@
 //
 //   node scripts/check-vitest-report-ran.mjs <report.json> [--select <pattern>]
 
-import { pathToFileURL } from "node:url";
-
 import { readJsonArgument } from "./lib/json-argument.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const NAME = "check-vitest-report-ran";
 
@@ -82,6 +81,6 @@ export function runCheck(argv, io = console) {
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runCheck(process.argv);
 }

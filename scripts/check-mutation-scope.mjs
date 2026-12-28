@@ -3,7 +3,7 @@
 import { appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const criticalPrefixes = [
   "packages/keiko-evidence/src/",
@@ -126,4 +126,4 @@ export function runMutationScopeCli(input = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) runMutationScopeCli();
+if (startedDirectly(import.meta)) runMutationScopeCli();

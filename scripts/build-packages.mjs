@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const compiler = join(repoRoot, "node_modules", "@typescript", "native", "bin", "tsc");
@@ -94,8 +95,7 @@ export function buildPackages({ root = repoRoot, runCompiler = defaultCompilerRu
   }
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   try {
     buildPackages();

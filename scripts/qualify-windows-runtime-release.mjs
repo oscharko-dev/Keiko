@@ -19,6 +19,7 @@ import { nativeToolSetIsValid } from "./lib/portable-step-node.mjs";
 import { sha256File } from "./lib/digest.mjs";
 import { writeQualificationEvidenceReceipt } from "./lib/qualification-evidence-receipt.mjs";
 import { portableResourceRoot } from "./portable-signed-archive.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export { writeQualificationEvidenceReceipt };
 
@@ -316,7 +317,7 @@ export function qualifyWindowsRuntimeRelease(
   maybeWriteQualificationEvidence(options, receipt);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     qualifyWindowsRuntimeRelease(parse(process.argv.slice(2)));
   } catch (error) {

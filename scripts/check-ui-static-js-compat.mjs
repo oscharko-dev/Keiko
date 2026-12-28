@@ -9,7 +9,7 @@ import { parse } from "acorn";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, URL } from "node:url";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   rejectUiStaticRootCliOverride,
   rejectUiStaticSymlink,
@@ -163,6 +163,6 @@ export async function runUiStaticJavaScriptCompatibilityCli(
   await operation();
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runUiStaticJavaScriptCompatibilityCli(process.argv.slice(2));
 }

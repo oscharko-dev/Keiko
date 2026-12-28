@@ -27,6 +27,7 @@ import {
   YARN_RC_FILENAME,
 } from "./installable-package-smoke.mjs";
 import rootManifest from "../package.json" with { type: "json" };
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const packageSpec =
   process.env.KEIKO_REGISTRY_INSTALL_PACKAGE ?? `${rootManifest.name}@${rootManifest.version}`;
@@ -548,7 +549,7 @@ export const registryInstallSmokeInternalsForTest = {
   yarnSmoke,
 };
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   try {
     await runRegistryInstallSmoke();
   } catch (error) {

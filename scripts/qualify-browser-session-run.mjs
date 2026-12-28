@@ -29,6 +29,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MINUTE_MS = 60_000;
@@ -302,8 +303,4 @@ async function main() {
   process.exit(conclude(report, smoke) ? 0 : 1);
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-)
-  await main();
+if (startedDirectly(import.meta)) await main();

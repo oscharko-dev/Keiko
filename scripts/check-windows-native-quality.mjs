@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { executeCheckCli } from "./check-windows-portable-authenticode-verifier.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   resolveWindowsRuntimeMsvcEnv,
   WINDOWS_RUNTIME_TOOLCHAIN,
@@ -38,4 +38,4 @@ export function runWindowsNativeQuality() {
   return result.status;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = runWindowsNativeQuality();
+if (startedDirectly(import.meta)) process.exitCode = runWindowsNativeQuality();

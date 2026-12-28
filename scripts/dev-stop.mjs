@@ -4,6 +4,7 @@ import { probePortFree } from "./lib/port-probe.mjs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -191,6 +192,6 @@ export async function main(argv = process.argv.slice(2), seams = {}) {
     : ops.stopStaleRunner(state, force);
 }
 
-if (process.argv[1] === scriptPath) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await main();
 }

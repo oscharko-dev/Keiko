@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { gitFixtureEnv } from "../support/git-fixture-env.js";
 
 // Issue #1576 (Epic #1571) browser evidence for the Git client branch, history, and sync
 // workflows. The spec seeds the real governedGit window and builds a local bare remote plus working
@@ -91,7 +92,7 @@ function git(args: readonly string[], cwd: string): string {
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...gitFixtureEnv(),
       GIT_AUTHOR_DATE: "2026-06-27T12:00:00Z",
       GIT_COMMITTER_DATE: "2026-06-27T12:00:00Z",
     },

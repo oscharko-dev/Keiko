@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { sha256 } from "./lib/digest.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   gitSearchRead,
   searchCommit,
@@ -461,5 +461,5 @@ function reportNotice(reason, env, log) {
   }
 }
 
-if (isMainModule(import.meta.url))
+if (startedDirectly(import.meta))
   process.exitCode = await runSearchQualityCommand(process.argv.slice(2));

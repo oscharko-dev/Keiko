@@ -19,7 +19,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "./lib/compare-strings.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 import StabilityReporter from "./lib/vitest-stability-reporter.mjs";
 
@@ -390,6 +390,6 @@ export async function cli(argv, { error = console.error, ...deps } = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await cli(process.argv.slice(2));
 }

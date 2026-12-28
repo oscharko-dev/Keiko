@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const MATRIX_PATH = join(import.meta.dirname, "security-regression-matrix.json");
 const REPO_ROOT = join(import.meta.dirname, "..");
@@ -288,6 +288,6 @@ export function main({
 }
 
 // Run as a CLI unless imported by a test.
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main();
 }

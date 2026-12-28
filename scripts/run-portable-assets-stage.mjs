@@ -9,6 +9,7 @@ import {
 } from "./portable-runtime-approvals.mjs";
 import { PORTABLE_TARGET_NAMES } from "./portable-runtime.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
@@ -204,7 +205,7 @@ export function runPortableAssetsStage(argv, env = process.env) {
   return { specCount, target: options.target };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     runPortableAssetsStage(process.argv.slice(2));
   } catch (error) {

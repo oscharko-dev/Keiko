@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { format } from "prettier";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { compareStrings } from "./lib/compare-strings.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import {
@@ -1293,7 +1293,7 @@ export function checkToolCatalogConformanceNegatives() {
       : [],
   );
 }
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   if (process.argv.includes("--write")) {
     writeFileSync(
       join(process.cwd(), TOOL_CATALOG_MANIFEST_PATH),

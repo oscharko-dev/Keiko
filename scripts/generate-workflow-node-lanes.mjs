@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { format, resolveConfig } from "prettier";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { WORKFLOW_NODE_LANES_PATH, workflowNodeLanes } from "./lib/workflow-node-lanes.mjs";
 
 export async function renderWorkflowNodeLanes(repoRoot) {
@@ -51,4 +51,4 @@ export async function main(options = {}) {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = await main();
+if (startedDirectly(import.meta)) process.exitCode = await main();

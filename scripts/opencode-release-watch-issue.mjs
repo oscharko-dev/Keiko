@@ -12,7 +12,7 @@
 //
 // Needs GH_TOKEN and GITHUB_REPOSITORY; GITHUB_API_URL defaults to https://api.github.com.
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const WATCH_MARKER = "<!-- keiko-opencode-upgrade-available -->";
 /** The account GITHUB_TOKEN writes as. */
@@ -140,7 +140,7 @@ export async function main(argv, api, print = console.log) {
   return 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (startedDirectly(import.meta)) {
   try {
     process.exitCode = await main(process.argv.slice(2), restApi(process.env));
   } catch (error) {

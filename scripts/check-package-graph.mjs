@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const UI_PACKAGE = "@oscharko-dev/keiko-ui";
 const NATIVE_TSC = "node node_modules/@typescript/native/bin/tsc";
@@ -457,8 +458,7 @@ export async function main(argv = process.argv.slice(2)) {
   );
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]).endsWith("check-package-graph.mjs");
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   await main();
 }

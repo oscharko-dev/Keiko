@@ -14,7 +14,7 @@ import {
 } from "./coding-runtime-performance-toolchain.mjs";
 import { listChangedGitPaths } from "./lib/git-changed-paths.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -117,7 +117,7 @@ export function parseCodingPerformanceGateArgs(args) {
   return { enforceSourceFreshness, reportSubjectDrift };
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const {
       defects,

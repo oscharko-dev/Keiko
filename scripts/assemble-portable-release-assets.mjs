@@ -32,6 +32,7 @@ import { nativeToolSetIsCompleteFor } from "./lib/portable-step-node.mjs";
 import { isPortableExecutableFile } from "./lib/portable-executable.mjs";
 import { readZipArchiveUncompressedSize } from "./lib/zip-archive.mjs";
 import { qualificationReceiptFor as macosQualificationReceiptFor } from "./qualify-macos-runtime-release.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
@@ -782,7 +783,7 @@ export async function assemblePortableReleaseAssets(argv, deps = {}) {
   return manifest;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const manifest = await assemblePortableReleaseAssets(process.argv.slice(2));
     console.log(

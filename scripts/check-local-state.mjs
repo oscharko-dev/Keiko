@@ -16,9 +16,9 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { auditLocalState } from "./lib/local-state-audit.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const TAG = { pass: "PASS", fail: "FAIL", skip: "skip" };
 
@@ -116,7 +116,7 @@ export const _testables = Object.freeze({ parseArgs });
 // interpolation) is required for this comparison to hold on a path containing a space,
 // `%`, `#`, `?`, or a Windows drive letter — all of which import.meta.url always encodes
 // canonically.
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   main()
     .then((code) => process.exit(code))
     .catch((error) => {

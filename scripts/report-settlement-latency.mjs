@@ -25,6 +25,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONTRIBUTING = resolve(repoRoot, "CONTRIBUTING.md");
@@ -637,6 +638,6 @@ export function executeSettlementCli(io = {}) {
   }
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (startedDirectly(import.meta)) {
   executeSettlementCli();
 }

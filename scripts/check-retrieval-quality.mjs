@@ -16,6 +16,7 @@ import {
 import { DEFAULT_SEARCH_LIMITS, readExcerpt, searchText } from "@oscharko-dev/keiko-workspace";
 import { runConnectedRetrievalEval } from "../packages/keiko-server/dist/grounded-eval-support.js";
 import { memFs } from "@oscharko-dev/keiko-workspace/testing";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const {
   ALL_FIXTURES,
@@ -887,6 +888,6 @@ export async function runRetrievalQualityCheck({
   return { summary, results, budgetResult, localKnowledge, regression, incidentRegression };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runRetrievalQualityCheck();
 }

@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 
 import { resolveWindowsRuntimeMsvcEnv, windowsToolFromPath } from "./lib/windows-msvc.mjs";
 import { fileURLToPath, URL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const source = fileURLToPath(
   new URL("../native/secure-workspace-read/secure_workspace_read.c", import.meta.url),
@@ -157,5 +158,4 @@ export async function compileWithPrivateObjects(target, args, compile) {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  process.exitCode = await runSecureWorkspaceReadBuild();
+if (startedDirectly(import.meta)) process.exitCode = await runSecureWorkspaceReadBuild();

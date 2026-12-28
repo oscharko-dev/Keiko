@@ -85,4 +85,4 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   return 0;
 }
 
-if (startedDirectly(import.meta.url)) process.exitCode = await main();
+if (startedDirectly(import.meta)) process.exitCode = await main();

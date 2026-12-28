@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { startedDirectly } from "./lib/started-directly.mjs";
+
 // Reports the body-free workflow-run envelope for the infrastructure re-run observer.
 //
 // GitHub caps one workflow-runs listing at 1,000 records. This reporter requests one UTC day at a
@@ -186,7 +188,7 @@ async function main() {
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }
 
-if (process.argv[1]?.endsWith("report-infra-failure-observation.mjs") === true) {
+if (startedDirectly(import.meta)) {
   try {
     await main();
   } catch (error) {

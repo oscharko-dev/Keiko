@@ -15,6 +15,7 @@ import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { readJsonFile } from "./lib/json.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const defaultRepoRoot = resolve(here, "..");
@@ -381,6 +382,6 @@ function main(argv) {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main(process.argv.slice(2));
 }

@@ -199,6 +199,6 @@ export function main([command, first, second]) {
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = main(process.argv.slice(2));
 }

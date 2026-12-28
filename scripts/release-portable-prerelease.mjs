@@ -71,6 +71,7 @@ import { envValue, releaseRequiredChecks } from "./check-release-required-workfl
 // stay the gate on it; a second producer here would let the two lanes drift (#3054, #4871).
 import { changelogEntryForRelease } from "./lib/changelog-release.mjs";
 import { renderReleaseImpactNotesFromRoot } from "./release-impact-notes.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
 
@@ -1275,8 +1276,7 @@ function runPublishSteps(input) {
   );
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].replaceAll("\\", "/"));
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   try {
     runPortablePrerelease(process.argv.slice(2));

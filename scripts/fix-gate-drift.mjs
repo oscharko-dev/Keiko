@@ -26,7 +26,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const COVERAGE_BASELINE = "docs/qa/package-coverage-baseline.json";
 
@@ -308,4 +308,4 @@ export function main(options = {}) {
   return outcome;
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = main();
+if (startedDirectly(import.meta)) process.exitCode = main();

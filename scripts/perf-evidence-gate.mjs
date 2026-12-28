@@ -29,7 +29,7 @@ import {
   partitionFreshnessFindings,
   toolchainTouchedAgainst,
 } from "./check-perf-evidence.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { computeWorkspacePerformanceMeasurementToolchainDigest } from "./workspace-performance-measurement-toolchain.mjs";
 import { evaluateWorkspaceEvidenceFreshness } from "./workspace-performance-evidence-gate.mjs";
 
@@ -296,4 +296,4 @@ export function executePerfEvidenceCli(cliArgs = process.argv.slice(2), io = {})
   return deps.gate(target, enforceSourceFreshness, reportSubjectDrift);
 }
 
-if (isMainModule(import.meta.url)) executePerfEvidenceCli();
+if (startedDirectly(import.meta)) executePerfEvidenceCli();

@@ -16,7 +16,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // ci.yml is the reference: it is the required check, and its list is the one the protected-branch
 // gate's own case statement is kept in step with.
@@ -134,6 +134,6 @@ export function runCli(workflowsDir) {
 // Run as a CLI unless imported by a test. `pathToFileURL` (not manual `file://` interpolation) is
 // required for this comparison to hold on a path containing a space, `%`, `#`, `?`, or a Windows
 // drive letter — all of which import.meta.url always encodes canonically.
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   process.exit(runCli(join(process.cwd(), ".github", "workflows")));
 }

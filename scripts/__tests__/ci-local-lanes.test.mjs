@@ -25,6 +25,7 @@ import { UnavailableHereError } from "../lib/ci-local/expressions.mjs";
 import { LinuxLane, MacLane, readResult } from "../lib/ci-local/lanes.mjs";
 import { approvedRelease, nodeRelease } from "../lib/ci-local/node-release.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const CONTEXTS = {
   github: {
@@ -261,7 +262,8 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     writeFileSync(join(source, "packages", "a", "index.ts"), "");
     writeFileSync(join(source, "package.json"), "{}");
     const git = resolveHostExecutable("git");
-    const run = (...args) => execFileSync(git, args, { cwd: source, encoding: "utf8" });
+    const run = (...args) =>
+      execFileSync(git, args, { env: gitFixtureEnv(), cwd: source, encoding: "utf8" });
     run("init", "--quiet");
     run("add", ".");
     const identity = ["-c", "user.name=a", "-c", "user.email=a@b.invalid"];
@@ -273,7 +275,7 @@ describe.skipIf(process.platform === "win32")("the Linux lane", () => {
     const script = readFileSync(join(root, "state", "install"), "utf8")
       .replace(/file:\S+/u, `file://${source}`)
       .replace(PREPARE.sha, run("rev-parse", "HEAD").trim());
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const env = { ...gitFixtureEnv(), PATH: `${bin}:${process.env.PATH}` };
     execFileSync("/bin/bash", ["-eo", "pipefail"], { cwd: work, env, input: script });
     expect(readdirSync(work).toSorted()).toEqual(["node_modules", "packages"]);
     expect(readdirSync(join(work, "packages", "a"))).toEqual(["node_modules"]);
@@ -479,7 +481,7 @@ describe.skipIf(process.platform === "win32")("the macOS lane", () => {
     const start = `#!/bin/sh\nexec "${process.execPath}" "$@"\n`;
     writeFileSync(join(bin, "node"), start, { mode: 0o755 });
     for (const name of ["npm", "npx"]) {
-      writeFileSync(join(folder, "lib", `${name}.js`), "");
+      writeFileSync(join(folder, "lib", `${name}.js`), "#!/usr/bin/env node\n", { mode: 0o755 });
       symlinkSync(join("..", "lib", `${name}.js`), join(bin, name));
     }
     return folder;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readGitSourceContent } from "../lib/git-source-content.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 function blob(content) {
   return Buffer.concat([
@@ -94,18 +95,29 @@ describe("Git source batch framing", () => {
   it("rejects a real historical Git symlink entry before reading its blob", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-h1-git-symlink-"));
     try {
-      execFileSync("git", ["init", "--quiet"], { cwd: root });
-      execFileSync("git", ["config", "user.email", "fixture@keiko.invalid"], { cwd: root });
-      execFileSync("git", ["config", "user.name", "Keiko Fixture"], { cwd: root });
+      execFileSync("git", ["init", "--quiet"], { env: gitFixtureEnv(), cwd: root });
+      execFileSync("git", ["config", "user.email", "fixture@keiko.invalid"], {
+        env: gitFixtureEnv(),
+        cwd: root,
+      });
+      execFileSync("git", ["config", "user.name", "Keiko Fixture"], {
+        env: gitFixtureEnv(),
+        cwd: root,
+      });
       const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+        env: gitFixtureEnv(),
         cwd: root,
         encoding: "utf8",
         input: "outside.ts",
       }).trim();
       execFileSync("git", ["update-index", "--add", "--cacheinfo", "120000", oid, "src/a.ts"], {
+        env: gitFixtureEnv(),
         cwd: root,
       });
-      execFileSync("git", ["commit", "--quiet", "-m", "symlink source"], { cwd: root });
+      execFileSync("git", ["commit", "--quiet", "-m", "symlink source"], {
+        env: gitFixtureEnv(),
+        cwd: root,
+      });
       expect(() => readGitSourceContent("HEAD", ["src/a.ts"], root, execFileSync)).toThrow(
         TypeError,
       );

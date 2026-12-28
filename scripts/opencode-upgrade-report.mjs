@@ -5,7 +5,6 @@
 // newer than the pin is answered by scripts/opencode-release-watch.mjs, which needs neither an install
 // nor a build.
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 
 import {
   API_BASE,
@@ -17,6 +16,7 @@ import {
   fetchText,
   request,
 } from "./lib/opencode-upstream.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export { RELEASE_PAGE_LIMIT, newerUpstreamRelease, watchAnswer } from "./lib/opencode-upstream.mjs";
 
@@ -329,7 +329,7 @@ function parseTarget(argv) {
   return version;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const deps = {
       fetchFn: globalThis.fetch,

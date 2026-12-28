@@ -16,6 +16,7 @@ import {
 import { SUMMARY_SYSTEM_PROMPT } from "../../packages/keiko-server/dist/chat-compaction-model-summary.js";
 import { PROMPT_COMPACTION_SYSTEM } from "../../packages/keiko-server/dist/chat-prompt-compaction.js";
 import { EXPECTED_NODE_BASELINE } from "../check-runtime-toolchain.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const scope = {
   question: "Review the boundary",
@@ -84,7 +85,8 @@ describe("private Chat skill qualification observations", () => {
   it("hashes a large release diff completely without retaining it in an error", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "skill-lab-provenance-"));
     try {
-      const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+      const git = (...args) =>
+        execFileSync("git", args, { env: gitFixtureEnv(), cwd, stdio: "pipe" });
       git("init");
       git(
         "-c",
@@ -100,7 +102,9 @@ describe("private Chat skill qualification observations", () => {
       );
       writeFileSync(join(cwd, "release.txt"), "Synthetic release row.\n".repeat(100_000));
       git("add", "release.txt");
-      const expected = digest(execFileSync("git", ["diff", "HEAD"], { cwd, maxBuffer: 8_000_000 }));
+      const expected = digest(
+        execFileSync("git", ["diff", "HEAD"], { env: gitFixtureEnv(), cwd, maxBuffer: 8_000_000 }),
+      );
       await expect(workingDiffDigest(cwd)).resolves.toBe(expected);
       await expect(workingDiffDigest(join(cwd, "missing"))).rejects.toThrow(
         "source-diff-unavailable",

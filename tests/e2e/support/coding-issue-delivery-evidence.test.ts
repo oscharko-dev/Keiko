@@ -5,9 +5,8 @@
 // one checkpoint it was silently absent from that list — so a regenerated `journey-proof.json`
 // could attest reviewed sources while the unlisted fixture's evidence-id extraction drifted
 // underneath it. This pin does not restate the list: it walks the ACTUAL import graph starting at
-// the journey's real entry point and asserts every sibling `tests/e2e/servers/` fixture module it
-// reaches is present in `DELIVERY_SOURCE_PATHS`, so a future fixture left out fails here instead
-// of failing silently (AGENTS.md §7 — derive the expectation from the production entry point).
+// the journey's entry point and requires the provenance list to cover each browser server and
+// shared test fixture it reaches (AGENTS.md §7).
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import { DELIVERY_SOURCE_PATHS } from "./coding-issue-delivery-evidence.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const SERVERS_PREFIX = "tests/e2e/servers/";
+const FIXTURE_PREFIXES = ["tests/e2e/servers/", "tests/support/"];
 
 // Matches a single (possibly multi-line, `import type` handled via the captured group)
 // `import ... from "<relative specifier>";` statement.
@@ -48,12 +47,8 @@ function resolveToSourcePath(fromFile: string, specifier: string): string {
   return relative;
 }
 
-/**
- * Every `tests/e2e/servers/` fixture module transitively reachable from the journey's real entry
- * point, by following only relative value imports that land back inside that same directory —
- * production package files are an intentionally curated subset, not walked here.
- */
-function reachableServerFixtures(entry: string): ReadonlySet<string> {
+/** Walks relative imports of browser server modules and shared test fixtures from the real entry. */
+function reachableFixtures(entry: string): ReadonlySet<string> {
   const visited = new Set<string>();
   const queue = [entry];
   while (queue.length > 0) {
@@ -62,7 +57,7 @@ function reachableServerFixtures(entry: string): ReadonlySet<string> {
     visited.add(current);
     for (const specifier of relativeValueImportSpecifiers(current)) {
       const target = resolveToSourcePath(current, specifier);
-      if (target.startsWith(SERVERS_PREFIX) && !visited.has(target)) queue.push(target);
+      if (FIXTURE_PREFIXES.some((prefix) => target.startsWith(prefix))) queue.push(target);
     }
   }
   visited.delete(entry);
@@ -70,9 +65,9 @@ function reachableServerFixtures(entry: string): ReadonlySet<string> {
 }
 
 describe("delivery journey provenance stays bound to its actual fixture graph (#3401)", () => {
-  it("hashes every sibling fixture reachable from the journey's entry server", () => {
+  it("hashes browser server and shared fixtures reachable from the journey's entry server", () => {
     const entry = "tests/e2e/servers/coding-issue-delivery-server.mts";
-    const fixtures = reachableServerFixtures(entry);
+    const fixtures = reachableFixtures(entry);
     // Guards the guard: if the parser ever stops matching anything, this must fail loudly rather
     // than pass vacuously.
     expect(fixtures.size).toBeGreaterThan(0);

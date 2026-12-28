@@ -1,10 +1,10 @@
 // Required macOS smoke: run the existing direct native profile consumers and separately prove
 // that the public command owner refuses Seatbelt-only assured execution. This is not ES proof.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SUITE = "native profile containment only";
 const OWNER = "packages/keiko-tools/src/exec.test.ts";
@@ -126,10 +126,10 @@ export function checkMacNativeContainment({
 }
 
 export function isMacNativeContainmentEntryPoint(entryPath, moduleURL) {
-  return entryPath !== undefined && fileURLToPath(moduleURL) === realpathSync(entryPath);
+  return entryPath !== undefined && startedDirectly(moduleURL, entryPath);
 }
 
-if (isMacNativeContainmentEntryPoint(process.argv[1], import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const result = checkMacNativeContainment();
     process.stdout.write(

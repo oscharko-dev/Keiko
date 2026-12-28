@@ -34,6 +34,7 @@ import {
 } from "./runtime-activation-manifest.mjs";
 import { sha256, sha256File } from "./lib/digest.mjs";
 import { openExternal, openPairedUrl } from "./lib/browser-opener.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
@@ -1786,9 +1787,6 @@ export async function runPortableManualReview(argv = process.argv.slice(2)) {
   return startScenarioServer({ ...options, outDir });
 }
 
-if (
-  process.argv[1] !== undefined &&
-  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (startedDirectly(import.meta)) {
   await runPortableManualReview();
 }

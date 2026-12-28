@@ -20,6 +20,7 @@ import {
   SPEC_EXECUTABLE_DIR,
 } from "./prepare-approved-sidecar-payloads.mjs";
 import { sha256 } from "./lib/digest.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DOWNLOAD_TIMEOUT_MS = 300_000;
@@ -307,7 +308,7 @@ export async function updatePortableRuntimeApprovals(
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const summary = await updatePortableRuntimeApprovals(process.argv.slice(2));
     console.log(

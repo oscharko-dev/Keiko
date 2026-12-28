@@ -3,6 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { extname, join, posix, relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
 const FIXTURE_ROOT = "tests/architecture/fixtures";
@@ -757,8 +758,7 @@ export async function main(argv = process.argv.slice(2)) {
   console.log("import-policy: PASS - ADR-0019 import-specifier policies passed.");
 }
 
-const invokedDirectly =
-  process.argv[1] && resolve(process.argv[1]).endsWith("check-import-policy.mjs");
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   await main();
 }

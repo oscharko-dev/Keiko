@@ -20,6 +20,7 @@ import {
   reviewedRelease,
   verifyDownloadedRuntime,
 } from "../publish-coding-runtime-npm-packages.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const VERSION = "1.1.4";
 const OPENCODE = "2.2.5";
@@ -654,7 +655,7 @@ describe("coding-runtime package publisher", () => {
       execFileSync(
         "git",
         ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args],
-        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+        { env: gitFixtureEnv(), cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
       ).trim();
     mkdirSync(origin);
     git(origin, "init", "-q", "-b", "dev");

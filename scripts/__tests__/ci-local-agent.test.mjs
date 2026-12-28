@@ -23,10 +23,12 @@ import { createCandidate, currentBase, gitIn, sealOrigin } from "../lib/ci-local
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
 import { manifestRows } from "../lib/ci-local/actions.mjs";
+import { stubGitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 let root;
 
 beforeEach(() => {
+  stubGitFixtureEnv(vi.stubEnv);
   root = realpathSync(mkdtempSync(join(tmpdir(), "ci-local-")));
 });
 

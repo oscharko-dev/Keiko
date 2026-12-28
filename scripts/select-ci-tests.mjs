@@ -6,7 +6,7 @@ import { collectWorkspacePackages } from "./workspace-graph.mjs";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isReleasePullRequest } from "./check-release-pr-evidence.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   keepPlatformClassification,
   selectPackages,
@@ -156,4 +156,4 @@ export async function runSelector(env = process.env, cwd = process.cwd()) {
   publishPlan(await resolvePlan(env, cwd), env, cwd);
 }
 
-if (isMainModule(import.meta.url)) await runSelector();
+if (startedDirectly(import.meta)) await runSelector();

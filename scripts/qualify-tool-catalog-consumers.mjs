@@ -7,7 +7,7 @@ import { compareStrings } from "./lib/compare-strings.mjs";
 import { sha256, sha256File } from "./lib/digest.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   TOOL_CATALOG_QUALIFICATION_COMPONENTS,
   TOOL_CATALOG_QUALIFICATION_DIR_ENV,
@@ -341,7 +341,7 @@ function requiredPath(argv, flag) {
   return resolve(argv[index + 1]);
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const argv = process.argv.slice(2);
   const root = process.cwd();
   const currentHead = catalogCloseoutHead(root);

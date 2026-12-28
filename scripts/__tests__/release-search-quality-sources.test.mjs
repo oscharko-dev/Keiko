@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { gitFixtureEnv, stubGitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 import { checkReleaseSearchQuality, defaultIo } from "../check-release-search-quality.mjs";
 import {
   productionSource,
@@ -24,19 +25,11 @@ function fixtureWriter(rootDir) {
   };
 }
 
-// An inherited GIT_DIR would point the fixture's and the listing's Git at another repository.
-function repositoryFreeEnv() {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
-}
-
-// The gate's own Git calls inherit the environment too: a hook's GIT_DIR must not reach them.
-for (const name of Object.keys(process.env))
-  if (name.startsWith("GIT_")) vi.stubEnv(name, undefined);
+beforeEach(() => stubGitFixtureEnv(vi.stubEnv));
+afterEach(() => vi.unstubAllEnvs());
 
 function fixtureGit(cwd) {
-  const env = repositoryFreeEnv();
+  const env = gitFixtureEnv();
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
   git("init", "--template=");
   git("config", "core.autocrlf", "false");
@@ -515,7 +508,7 @@ describe("search inventory closure", () => {
       const files = execFileSync("git", ["ls-files", "packages"], {
         cwd: root,
         encoding: "utf8",
-        env: repositoryFreeEnv(),
+        env: gitFixtureEnv(),
       })
         .split("\n")
         .filter((file) => file.endsWith(".ts") && !/\.(?:test|spec|bench)\.ts$/u.test(file));

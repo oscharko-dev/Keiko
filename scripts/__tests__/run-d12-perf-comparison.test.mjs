@@ -12,6 +12,7 @@ import {
   runD12Comparison,
 } from "../run-d12-perf-comparison.mjs";
 import { createD12RuntimeEnvironment } from "../d12-runtime-environment.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const BASELINE_COMMIT = "18750d079e2a61c7d7044f3f6ec977a104b9884f";
 const CANDIDATE_COMMIT = "6c3d061e6c3d061e6c3d061e6c3d061e6c3d061e";
@@ -483,8 +484,11 @@ describe("D12 performance comparison runner", () => {
 
   it("discovers an untracked toolchain path through the default Git preflight", async () => {
     const paths = fixture();
-    execFileSync("git", ["init", "--quiet"], { cwd: paths.candidateRoot });
-    execFileSync("git", ["add", "package-lock.json"], { cwd: paths.candidateRoot });
+    execFileSync("git", ["init", "--quiet"], { env: gitFixtureEnv(), cwd: paths.candidateRoot });
+    execFileSync("git", ["add", "package-lock.json"], {
+      env: gitFixtureEnv(),
+      cwd: paths.candidateRoot,
+    });
     execFileSync(
       "git",
       [
@@ -497,7 +501,7 @@ describe("D12 performance comparison runner", () => {
         "-m",
         "fixture",
       ],
-      { cwd: paths.candidateRoot },
+      { env: gitFixtureEnv(), cwd: paths.candidateRoot },
     );
     mkdirSync(join(paths.candidateRoot, "scripts"));
     writeFileSync(

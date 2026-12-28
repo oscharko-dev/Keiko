@@ -70,6 +70,7 @@ import {
   buildToolObservationFixtures,
   corpusAbsolutePath,
 } from "./lib/context-quality-corpus.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // The minimum number of EXCLUDED meta-backed repo-evidence items the corpus must produce. Below
 // this the rehydrationReadiness denominator would be vacuous (the silent-cap regression PR2 closes),
@@ -1194,6 +1195,6 @@ export async function runContextQualityCheck({ budgetPath = DEFAULT_BUDGET_PATH,
   return { summary, budgetResult, vacuity };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runContextQualityCheck();
 }

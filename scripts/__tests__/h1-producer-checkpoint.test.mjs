@@ -12,6 +12,7 @@ import {
   realProducerIdentityFailures,
 } from "../check-tool-catalog-conformance.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const ROOT = process.cwd();
 const roots = [];
@@ -25,7 +26,12 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function git(root, ...args) {
-  return execFileSync(gitExecutable, args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  return execFileSync(gitExecutable, args, {
+    env: gitFixtureEnv(),
+    cwd: root,
+    encoding: "utf8",
+    stdio: "pipe",
+  }).trim();
 }
 function write(root, path, content) {
   mkdirSync(dirname(join(root, path)), { recursive: true });

@@ -11,6 +11,7 @@ import {
 } from "../packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts";
 import { portableTargetByName } from "./portable-runtime.mjs";
 import { portableResourceRoot } from "./portable-signed-archive.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const MAX_EVIDENCE_BYTES = 16 * 1024 * 1024;
 const MAX_NATIVE_BINARY_BYTES = 128 * 1024 * 1024;
@@ -252,6 +253,6 @@ function main() {
   console.log(`portable-usearch-smoke: PASS ${targetName}`);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main();
 }

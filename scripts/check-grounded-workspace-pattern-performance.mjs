@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const GROUNDED_WORKSPACE_PATTERN_TEST =
@@ -108,6 +108,6 @@ export function runGroundedWorkspacePatternPerformance(options = {}) {
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runGroundedWorkspacePatternPerformance();
 }

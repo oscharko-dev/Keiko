@@ -48,7 +48,7 @@ import {
   writePackageFile,
 } from "./build-standalone-package.mjs";
 import { sha256File } from "./lib/digest.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { extractZipArchiveEntries } from "./lib/zip-archive.mjs";
 
 const TEMPLATE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "standalone", "npm");
@@ -389,7 +389,7 @@ export function buildNpmPackage(options) {
   );
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runFolderPackageCli(process.argv.slice(2), {
     form: "npm",
     command: "build-standalone-npm-package",

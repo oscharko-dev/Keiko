@@ -52,7 +52,7 @@ export function sizesNote(committed, measured) {
     : "Its compressed sizes differ from this machine's; only GitHub judges them.";
 }
 
-if (startedDirectly(import.meta.url)) {
+export function runEditorEvidenceOriginCheck() {
   const committed = JSON.parse(readFileSync(EVIDENCE, "utf8"));
   const stale = uiOutputProblem(process.cwd());
   const measured = stale === undefined ? measureReleaseEvidence(process.cwd()) : undefined;
@@ -65,3 +65,5 @@ if (startedDirectly(import.meta.url)) {
     process.exitCode = 1;
   }
 }
+
+if (startedDirectly(import.meta)) runEditorEvidenceOriginCheck();

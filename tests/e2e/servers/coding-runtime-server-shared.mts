@@ -97,6 +97,7 @@ import {
   createRelationshipStorePort,
   type RelationshipHandlerDeps,
 } from "../../../packages/keiko-server/src/relationship-handlers.js";
+import { gitFixtureEnv } from "../../support/git-fixture-env.js";
 
 type WorkspaceAdapterFactory = (
   workspace: Parameters<typeof createNodeGitWorktreeAdapter>[0]["workspace"],
@@ -235,7 +236,12 @@ interface JourneyComposition {
 // indefinitely — a 30-second ceiling is generous relative to the sub-second local-only cost.
 const GIT_HELPER_TIMEOUT_MS = 30_000;
 function git(cwd: string, args: readonly string[]): void {
-  execFileSync("git", [...args], { cwd, encoding: "utf8", timeout: GIT_HELPER_TIMEOUT_MS });
+  execFileSync("git", [...args], {
+    env: gitFixtureEnv(),
+    cwd,
+    encoding: "utf8",
+    timeout: GIT_HELPER_TIMEOUT_MS,
+  });
 }
 
 function configureFixtureCommitSigning(repository: string, stateDir: string, email: string): void {

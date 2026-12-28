@@ -8,12 +8,11 @@
 // failing the release.
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { readFound } from "./lib/github-api.mjs";
 import { spawnHostExecutable } from "./lib/host-command.mjs";
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const RUN_ID = /^[1-9]\d*$/u;
@@ -74,7 +73,7 @@ export function releaseTiming({ env, runGh, runNpm, spec }) {
   };
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runReleaseAutomationCli("report-release-timing", ({ env, runGh }) =>
     releaseTiming({
       env,

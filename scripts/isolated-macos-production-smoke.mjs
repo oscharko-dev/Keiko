@@ -14,6 +14,7 @@ import {
   sha256File,
   validatePortableCandidateManifest,
 } from "./portable-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const TARGETS = new Set(["macos-arm64", "macos-x64"]);
 const MACOS_DITTO_EXECUTABLE = "/usr/bin/ditto";
@@ -143,7 +144,7 @@ export async function main(argv = process.argv.slice(2)) {
   await prepareIsolatedMacSmoke(options);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     await main();
   } catch (error) {

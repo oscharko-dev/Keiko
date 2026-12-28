@@ -2,7 +2,7 @@ import updateUiSourcePaths from "./lib/update-ui-evidence-sources.json" with { t
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const EVIDENCE_DIRECTORY = "docs/design-system/evidence/3405";
 const EVIDENCE_RECORDS = [
@@ -114,10 +114,7 @@ export function checkUpdateUiEvidence(repoRoot = process.cwd()) {
   }
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+if (startedDirectly(import.meta)) {
   checkUpdateUiEvidence();
   console.log("Updater UI evidence freshness: PASS");
 }

@@ -11,7 +11,7 @@ import {
 import { buildCodingIssueJourneyPerformanceArtifact } from "./lib/coding-issue-journey-functional-evidence.mjs";
 import { writeQualificationEvidenceReceipt } from "./lib/qualification-evidence-receipt.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -63,7 +63,7 @@ export function qualifyCodingIssueJourneyPerformance(options) {
   return artifact;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     qualifyCodingIssueJourneyPerformance(parseArgs(process.argv.slice(2)));
     process.stdout.write("Coding-issue journey native performance qualification passed.\n");

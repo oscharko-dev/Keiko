@@ -35,7 +35,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { env } from "node:process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURES = join(REPO_ROOT, "tests", "fixtures", "coding-acceptance");
@@ -252,4 +253,4 @@ export function runCli(argv, io = {}) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) runCli(process.argv.slice(2));
+if (startedDirectly(import.meta)) runCli(process.argv.slice(2));

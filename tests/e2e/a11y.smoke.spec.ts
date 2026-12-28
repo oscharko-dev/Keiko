@@ -14,6 +14,7 @@ import {
 import { type AxeViolation, formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { openEditorWorkspace, seedEditorWindow } from "./support/editorWorkspace.js";
+import { gitFixtureEnv } from "../support/git-fixture-env.js";
 
 // Documented baseline of pre-existing real-browser serious/critical violations that this gate does
 // NOT own the fix for. Each entry must carry a reason and an owner. The gate fails on ANY
@@ -105,7 +106,7 @@ function createGitFixture(): string {
   const git = (args: readonly string[]): void => {
     execFileSync("git", [...args], {
       cwd: root,
-      env: { ...process.env, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1" },
+      env: gitFixtureEnv(),
     });
   };
   git(["init", "--initial-branch=main"]);

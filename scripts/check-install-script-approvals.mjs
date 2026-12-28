@@ -20,7 +20,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 /**
  * Every third-party package permitted to run an install script, at the exact version reviewed.
@@ -181,6 +181,6 @@ export function runCli(repoRoot = process.cwd()) {
 }
 
 // Run as a CLI unless imported by a test.
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   process.exit(runCli());
 }

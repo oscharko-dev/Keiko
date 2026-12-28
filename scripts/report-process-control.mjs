@@ -18,7 +18,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   answerAuthors,
   answeredAlarms,
@@ -227,6 +227,6 @@ export async function cli(argv, { error = console.error, ...deps } = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await cli(process.argv.slice(2));
 }

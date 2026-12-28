@@ -11,14 +11,13 @@
 //
 // Idempotent: a cached tool and an existing seed are left alone.
 
-import { pathToFileURL } from "node:url";
-
 import {
   isSmokeGateFailure,
   prepareOfflineSmokeForSetup,
   smokeGateFailureLogSummary,
   smokeGateFailureSetupSummary,
 } from "./installable-package-smoke.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export async function runPrepareOfflineSmoke(options = {}) {
   const {
@@ -47,6 +46,6 @@ export async function runPrepareOfflineSmoke(options = {}) {
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta)) {
   await runPrepareOfflineSmoke();
 }

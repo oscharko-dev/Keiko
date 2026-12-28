@@ -50,6 +50,7 @@ import {
   hashPortableHandoffTree,
   PORTABLE_HANDOFF_TREE_HASH_SCHEMA,
 } from "../packages/keiko-server/src/update-portable-handoff-tree.ts";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const MAX_PE_FILES = 4_096;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
@@ -921,7 +922,7 @@ export async function main(argv = process.argv.slice(2)) {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     await main();
   } catch (error) {

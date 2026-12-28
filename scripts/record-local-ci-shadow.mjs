@@ -199,4 +199,4 @@ export function main(argv, read = text) {
   for (const { job } of missed) console.log(`  ${job}`);
 }
 
-if (startedDirectly(import.meta.url)) main(process.argv.slice(2));
+if (startedDirectly(import.meta)) main(process.argv.slice(2));

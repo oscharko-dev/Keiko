@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { PORTABLE_TARGETS, findPortableMetadataRedactionFailures } from "./portable-runtime.mjs";
 import { validateStageRoot, validateStageTargets } from "./portable-launch-setup-stage.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
@@ -541,6 +542,6 @@ export async function runPortableLaunchSetupSmoke(argv = process.argv.slice(2), 
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runPortableLaunchSetupSmoke();
 }

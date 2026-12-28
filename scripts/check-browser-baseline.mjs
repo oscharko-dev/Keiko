@@ -42,7 +42,7 @@ import { parse as babelParse } from "@babel/parser";
 // own copy exactly the way the browserslist declaration drifted from the product. The module is
 // `isMainModule`-guarded, so importing it runs no transpilation.
 import { TARGETS as TRANSPILE_TARGETS } from "./transpile-ui-static-js.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const UI_PACKAGE = "packages/keiko-ui/package.json";
 const SOURCE_ROOTS = ["packages/keiko-ui/src", "packages/keiko-editor/src"];
@@ -1043,6 +1043,6 @@ export function main(options = {}) {
 }
 
 // Run as a CLI unless imported by a test.
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   main();
 }

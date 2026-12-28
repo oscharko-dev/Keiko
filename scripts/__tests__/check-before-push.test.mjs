@@ -37,6 +37,7 @@ import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { judgeReview } from "../lib/review-record/check.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
+import { stubGitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 // Every script the quick check starts, and when it ended.
 const spawned = vi.hoisted(() => []);
@@ -320,6 +321,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   }
 
   beforeEach(() => {
+    stubGitFixtureEnv(vi.stubEnv);
     root = realpathSync(mkdtempSync(join(tmpdir(), "check-before-push-")));
     printed = "";
     vi.spyOn(console, "log").mockImplementation((line) => {

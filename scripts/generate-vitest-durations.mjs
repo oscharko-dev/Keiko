@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = join(ROOT, "scripts", "lib", "vitest-file-durations.json");
@@ -101,4 +101,4 @@ export function main(argv, { output = OUTPUT, log = console.log, error = console
   }
 }
 
-if (isMainModule(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (startedDirectly(import.meta)) process.exitCode = main(process.argv.slice(2));

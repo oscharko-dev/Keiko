@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
-import { fileURLToPath, URL } from "node:url";
+import { URL } from "node:url";
 
 import {
   createPortableVerificationChecks,
@@ -79,6 +79,7 @@ import { MACOS_MINIMUM_VERSION_FLAG } from "./build-secure-workspace-read.mjs";
 import { NPM_PACK_STDIO_MAX_BUFFER } from "./package-surface-pack.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { parseStableVersion } from "./lib/stable-version.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const rootPackage = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
@@ -2918,6 +2919,6 @@ export async function runPortableStage(argv = process.argv.slice(2)) {
   );
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runPortableStage();
 }

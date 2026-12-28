@@ -42,9 +42,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { URL, fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scriptPath = fileURLToPath(import.meta.url);
 const serverEntry = resolve(here, "../packages/keiko-server/dist/index.js");
 
 const SECRET_MARKER = "gate-secret-DO-NOT-LEAK";
@@ -1319,7 +1319,7 @@ export async function main(findStaticViolations = failurePathRegisterViolations)
   );
 }
 
-if (process.argv[1] === scriptPath) {
+if (startedDirectly(import.meta)) {
   try {
     if (process.argv.includes("--prune-register")) {
       const { before, after } = pruneFailurePathRegister();

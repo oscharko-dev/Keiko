@@ -24,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveGitExecutable } from "./check-dependency-hygiene.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DUPES_BASELINE = "docs/qa/fallow/dupes-baseline.json";
@@ -198,6 +199,6 @@ function main(argv) {
   return check(ref);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = main(process.argv.slice(2));
 }

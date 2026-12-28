@@ -20,6 +20,7 @@ import { resolveWindowsMsvcEnv } from "./lib/windows-msvc.mjs";
 import { RUNTIME_QUALIFICATION_SUITE } from "./runtime-activation-manifest.mjs";
 import { sha256File } from "./lib/digest.mjs";
 import { portableResourceRoot } from "./portable-signed-archive.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/u;
 const COMMIT = /^[a-f0-9]{40}$/u;
@@ -263,7 +264,7 @@ function bindCarrierManifest(stageRoot, destination) {
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     generateWindowsRuntimeAttestation(parse(process.argv.slice(2)));
   } catch (error) {

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { pullRequestJobNames } from "./lib/workflow-trigger-scenarios.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const githubApiVersion = "2022-11-28";
 const defaultBaseBranch = "release/1.0";
@@ -712,8 +712,7 @@ async function waitForRequiredChecks(config, requiredChecks, timeoutAt) {
   }
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const invokedDirectly = startedDirectly(import.meta);
 
 if (invokedDirectly) {
   try {

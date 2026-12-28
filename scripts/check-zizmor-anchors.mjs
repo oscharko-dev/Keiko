@@ -19,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG = join(repoRoot, ".github", "zizmor.yml");
@@ -390,6 +391,6 @@ function repairAnchors({ anchors, config, readPrevious, readWorkflow, writeConfi
   }
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (startedDirectly(import.meta)) {
   main();
 }

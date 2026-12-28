@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
 import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
@@ -17,6 +17,7 @@ import { folderView } from "./task-workspace/folder-workspace.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { resolveUiDbPath, uiDbOverlapsProject } from "./store/paths.js";
 
 const roots: string[] = [];
 
@@ -255,18 +256,51 @@ describe("a place beside Keiko's data (#4847)", () => {
 
 describe("the folder of the UI database (#4887)", () => {
   it("is a data folder wherever a person put the database", () => {
-    const folder = join(sep, "srv", "keiko-db");
-    expect(uiDatabaseFolder(join(folder, "keiko-ui.db"), join(sep, "home", "a"))).toBe(folder);
+    const { root } = layout();
+    const folder = join(root, "keiko-db");
+    expect(uiDatabaseFolder(join(folder, "keiko-ui.db"), join(root, "home"))).toBe(folder);
   });
 
   it("is not named when it is the home folder itself", () => {
-    const home = join(sep, "home", "a");
-    expect(uiDatabaseFolder(join(home, "keiko-ui.db"), home)).toBeUndefined();
+    const { root } = layout();
+    const alias = join(root, "root-alias");
+    symlinkSync(root, alias, "junction");
+
+    expect(
+      uiDatabaseFolder(join(alias, "person", "keiko-ui.db"), join(root, "person")),
+    ).toBeUndefined();
   });
 
   it("is not named when it is a folder around the home folder", () => {
-    const around = join(sep, "home");
-    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), join(around, "a"))).toBeUndefined();
+    const around = join(layout().root, "accounts");
+    const home = join(around, "person");
+    mkdirSync(home, { recursive: true });
+    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), home)).toBeUndefined();
+  });
+
+  it("recognizes the parent of an unavailable home entered through a directory link", () => {
+    const { root } = layout();
+    const accounts = join(root, "accounts");
+    const alias = join(root, "account-link");
+    mkdirSync(accounts);
+    symlinkSync(accounts, alias, "junction");
+
+    // Only the home uses an alias. The explicitly configured database passes the real path guard.
+    const database = resolveUiDbPath(join(accounts, "ui.db"), {});
+    expect(uiDatabaseFolder(database, join(alias, "not-mounted", "person"))).toBeUndefined();
+    expect(uiDbOverlapsProject(database, accounts)).toBe(true);
+  });
+
+  it("keeps a database folder when an existing home link inside it leads elsewhere", () => {
+    const { root } = layout();
+    const folder = join(root, "database");
+    const home = join(root, "home");
+    mkdirSync(folder);
+    mkdirSync(home);
+    const alias = join(folder, "home");
+    symlinkSync(home, alias, "junction");
+
+    expect(uiDatabaseFolder(resolveUiDbPath(join(folder, "ui.db"), {}), alias)).toBe(folder);
   });
 
   it("is not named when it is the home folder under another, linked name", () => {

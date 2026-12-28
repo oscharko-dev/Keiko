@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { changelogReleaseText, changelogRuleFailures } from "./lib/changelog-release.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { compareStableVersions, parseStableVersion } from "./lib/stable-version.mjs";
 import {
@@ -851,6 +851,6 @@ export function runReleaseImpactCheck(
   return 0;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runReleaseImpactCheck(process.argv.slice(2));
 }

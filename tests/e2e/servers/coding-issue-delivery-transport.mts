@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
+import { gitFixtureEnv } from "../../support/git-fixture-env.js";
 import {
   DELIVERY_REPOSITORY,
   DELIVERY_URL,
@@ -123,7 +124,7 @@ export function initializeDeliveryRemote(stateDir: string, realGit: string): voi
   execFileSync(
     realGit,
     ["clone", "--bare", "--quiet", deliveryRepository(stateDir), deliveryRemote(stateDir)],
-    { timeout: 30_000 },
+    { timeout: 30_000, env: gitFixtureEnv() },
   );
   initializeProviderState(stateDir);
 }

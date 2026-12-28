@@ -14,6 +14,7 @@ import {
   validateJiraApiProvenance,
   validateJiraApiSourceBytes,
 } from "./lib/jira-api-sources.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -108,7 +109,7 @@ export async function provisionJiraApiSources({
   };
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (startedDirectly(import.meta)) {
   try {
     const result = await provisionJiraApiSources();
     console.log(

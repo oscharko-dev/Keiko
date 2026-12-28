@@ -62,6 +62,7 @@ import {
   regenerateToolCatalogPerformanceEvidence,
 } from "../regenerate-tool-catalog-perf-evidence.mjs";
 import * as sharedNegativeFixture from "../../tests/architecture/fixtures/tool-catalog-negatives/_shared.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const ROOT = process.cwd();
 const PROBE = "packages/keiko-server/src/gateway-tool-calling-probe.ts";
@@ -70,7 +71,7 @@ const gitExecutable = resolveHostExecutable("git");
 // Hermetic Git helper for building throwaway H1-handoff repositories (no network, no shared
 // state): every caller below creates its own mkdtempSync directory and removes it afterward.
 function git(cwd, args) {
-  return execFileSync(gitExecutable, args, { cwd, encoding: "utf8" }).trim();
+  return execFileSync(gitExecutable, args, { env: gitFixtureEnv(), cwd, encoding: "utf8" }).trim();
 }
 function initHermeticRepo(cwd) {
   git(cwd, ["init", "--quiet", "--initial-branch=dev"]);
@@ -1347,6 +1348,7 @@ describe("#3414 AC7 / #3415 AC5-AC6: H1 dev-handoff evidence recheck", () => {
     let devTip;
     try {
       devTip = execFileSync("git", ["rev-parse", "--verify", "dev"], {
+        env: gitFixtureEnv(),
         cwd: ROOT,
         encoding: "utf8",
       }).trim();

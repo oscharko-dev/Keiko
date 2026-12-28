@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
@@ -99,8 +100,7 @@ export function run(spawn = spawnKnip, resolveEntry = resolveInstalledKnipEntry)
   return code;
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   process.exitCode = run();
 }

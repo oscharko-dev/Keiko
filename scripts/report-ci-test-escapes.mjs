@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { permittedDirectoryPath } from "./lib/json-argument.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
@@ -325,6 +325,6 @@ function gitSha(ref) {
   return commit;
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runReportEscapes(process.argv, process.env);
 }

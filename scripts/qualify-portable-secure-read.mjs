@@ -8,6 +8,7 @@ import { runSecureWorkspaceReadBuild } from "./build-secure-workspace-read.mjs";
 import { smokeSecureReadExecutable } from "./portable-secure-read-smoke.mjs";
 import { PORTABLE_TARGETS, portableTargetByName, sha256File } from "./portable-runtime.mjs";
 import { hashHelperSourceTree } from "./stage-dev-coding-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const helperSource = resolve(dirname(import.meta.filename), "../native/secure-workspace-read");
 
@@ -74,5 +75,4 @@ export async function runPortableSecureReadQualification(argv = process.argv) {
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename))
-  process.exitCode = await runPortableSecureReadQualification();
+if (startedDirectly(import.meta)) process.exitCode = await runPortableSecureReadQualification();

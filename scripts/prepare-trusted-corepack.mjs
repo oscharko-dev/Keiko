@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import corepackManifest from "corepack/package.json" with { type: "json" };
+import { startedDirectly } from "./lib/started-directly.mjs";
 
-const modulePath = fileURLToPath(import.meta.url);
 const corepackPackageRoot = dirname(fileURLToPath(import.meta.resolve("corepack/package.json")));
 
 function shimSource() {
@@ -37,6 +37,6 @@ export function prepareTrustedCorepack(options = {}) {
   return { binDir, packageRoot, version: corepackManifest.version };
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === modulePath) {
+if (startedDirectly(import.meta)) {
   process.stdout.write(`${prepareTrustedCorepack().binDir}\n`);
 }

@@ -27,10 +27,10 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { optionValue } from "./sonar-analysis-scope.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const INFRA = "infra";
 const GENUINE = "genuine";
@@ -702,6 +702,6 @@ export function executeInfraFailureCli(io = {}) {
   }
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (startedDirectly(import.meta)) {
   executeInfraFailureCli();
 }

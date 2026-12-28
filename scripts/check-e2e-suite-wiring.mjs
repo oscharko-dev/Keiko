@@ -42,12 +42,13 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { parseDocument } from "yaml";
 
 import { compareStrings } from "./lib/compare-strings.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_PATH = join("docs", "qa", "unwired-e2e-suites.json");
@@ -1779,7 +1780,6 @@ export async function main(write = (text) => process.stdout.write(text)) {
   return result.problems.length > 0 ? 1 : 0;
 }
 
-const entry = process.argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(resolve(entry)).href) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await main();
 }

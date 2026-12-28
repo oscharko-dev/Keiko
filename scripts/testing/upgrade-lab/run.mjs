@@ -12,7 +12,7 @@ import { inspect } from "node:util";
 import { clearTimeout as clearTimer, setTimeout as setTimer } from "node:timers";
 import { setTimeout as delay } from "node:timers/promises";
 import { URL, fileURLToPath, pathToFileURL } from "node:url";
-import { isMainModule } from "../../lib/is-main-module.mjs";
+import { startedDirectly } from "../../lib/started-directly.mjs";
 import { reserveLoopbackPort } from "../../lib/smoke-browser-pairing.mjs";
 import { adapterFor, compareVersions } from "./adapters/index.mjs";
 import {
@@ -62,6 +62,7 @@ export const SHARED_SOURCES = Object.freeze(
     ["scripts", "testing", "release-lab", "windows-command.mjs"],
     ["scripts", "lib", "smoke-browser-pairing.mjs"],
     ["scripts", "lib", "is-main-module.mjs"],
+    ["scripts", "lib", "started-directly.mjs"],
   ].map((parts) => join(REPO_ROOT, ...parts)),
 );
 const USAGE =
@@ -558,7 +559,7 @@ export function installExitHandlers(proc = process, interrupted = interruptHandl
   for (const signal of INTERRUPT_SIGNALS) proc.on(signal, interrupted);
 }
 
-if (isMainModule(import.meta.url, process.argv[1])) {
+if (startedDirectly(import.meta)) {
   installExitHandlers();
   main(process.argv.slice(2)).then(
     (code) => {

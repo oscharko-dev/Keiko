@@ -9,6 +9,7 @@ import { redact } from "@oscharko-dev/keiko-security";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_ATTEMPTS = 3;
@@ -116,7 +117,6 @@ export async function runAuditWithRetry(arguments_, dependencies = {}) {
   return 1;
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await runAuditWithRetry(process.argv.slice(2));
 }

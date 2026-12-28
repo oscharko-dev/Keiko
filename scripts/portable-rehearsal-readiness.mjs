@@ -2,6 +2,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { PORTABLE_RELEASE_TARGET_NAMES, reviewedStagingEntryMatches } from "./portable-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // Decides whether a dev push can rehearse the stable portable release at all. A tagged run stages
 // every target from the reviewed release-impact entry of the current version; when that approval does
@@ -66,7 +67,7 @@ export function runPortableRehearsalReadiness(root = process.cwd(), env = proces
   return result;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   try {
     runPortableRehearsalReadiness();
   } catch (error) {

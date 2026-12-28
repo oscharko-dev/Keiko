@@ -13,6 +13,7 @@ import {
   evaluateGroundedEntailmentBudget,
   runGroundedEntailmentEval,
 } from "@oscharko-dev/keiko-server";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function formatPct(value) {
   return `${(value * 100).toFixed(1)}%`;
@@ -56,9 +57,6 @@ export async function runGroundedEntailmentGate({ log, fail } = {}) {
   return { ok: true, failures: [] };
 }
 
-if (
-  process.argv[1] &&
-  (await import("node:url")).fileURLToPath(import.meta.url) === process.argv[1]
-) {
+if (startedDirectly(import.meta)) {
   await runGroundedEntailmentGate();
 }

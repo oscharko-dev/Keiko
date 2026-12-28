@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "./lib/digest.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const SCHEMA_BUNDLE_ALGORITHM = "keiko-codex-schema-bundle-v1";
 
@@ -199,7 +200,7 @@ export function verifyGeneratedSchemaDirectory(
   return { ...result, manifest };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const generatedIndex = process.argv.indexOf("--generated-dir");
     if (

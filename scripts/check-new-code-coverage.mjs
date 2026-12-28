@@ -23,6 +23,7 @@ import {
 } from "./lib/new-code-coverage.mjs";
 import { isCoverableProductSource } from "./sonar-analysis-scope.mjs";
 import { KEIKO_REPOSITORY_GATE_CONTRACT } from "./sonar-quality-gate-contract.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // ADR-0158: every LCOV report SonarCloud ingests, and ONLY those. Identical to
@@ -132,5 +133,4 @@ export function main(argv = process.argv.slice(2), env = process.env, deps = {})
   if (!verdict.ok) process.exit(1);
 }
 
-const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
-if (invokedPath === fileURLToPath(import.meta.url)) main();
+if (startedDirectly(import.meta)) main();

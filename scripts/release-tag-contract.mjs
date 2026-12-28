@@ -22,6 +22,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 /** The governed beta index: no leading zeros, so every tag has exactly one spelling. */
 export const BETA_INDEX = "(?:0|[1-9][0-9]*)";
@@ -78,8 +79,7 @@ export function runReleaseTagContractCli(argv) {
   process.stdout.write(`release-tag-contract: PASS - ${tag} matches package version ${version}.\n`);
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].replaceAll("\\", "/"));
+const invokedDirectly = startedDirectly(import.meta);
 if (invokedDirectly) {
   runReleaseTagContractCli(process.argv.slice(2));
 }

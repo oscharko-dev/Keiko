@@ -18,6 +18,7 @@ import {
   evaluateEditorEvidence,
   evaluateFreshness,
 } from "../check-perf-evidence.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const BASELINE_COMMIT = "18750d079e2a61c7d7044f3f6ec977a104b9884f";
 const CANDIDATE_COMMIT = "6c3d061e6c3d061e6c3d061e6c3d061e6c3d061e";
@@ -1156,8 +1157,8 @@ describe("D12 performance comparison builder", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-d12-clean-head-"));
     roots.push(root);
     writeFileSync(join(root, "package-lock.json"), "{}\n", "utf8");
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
-    execFileSync("git", ["add", "package-lock.json"], { cwd: root });
+    execFileSync("git", ["init", "--quiet"], { env: gitFixtureEnv(), cwd: root });
+    execFileSync("git", ["add", "package-lock.json"], { env: gitFixtureEnv(), cwd: root });
     execFileSync(
       "git",
       [
@@ -1170,7 +1171,7 @@ describe("D12 performance comparison builder", () => {
         "fixture",
         "--quiet",
       ],
-      { cwd: root },
+      { env: gitFixtureEnv(), cwd: root },
     );
     mkdirSync(join(root, "packages", "keiko-ui", "src"), { recursive: true });
     writeFileSync(

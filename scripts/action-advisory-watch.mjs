@@ -11,13 +11,11 @@
 // Affected pins keep one tracking issue open; the first clean run closes it. A source that cannot
 // answer fails the job and writes nothing. The issue carries names, versions and advisory ids only.
 
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import semver from "semver";
 
 import { collectWorkflowPins, defaultSeams } from "./check-dependency-currency.mjs";
 import { close, restApi, upsert } from "./opencode-release-watch-issue.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const ADVISORY_MARKER = "<!-- keiko-action-advisories -->";
 const TITLE = "A pinned GitHub Action has a published security advisory";
@@ -151,7 +149,7 @@ export async function watch({ files, globalApi, issueApi }) {
   return `${String(pinned.length)} pinned actions, ${String(findings.length)} advisories, issue: ${outcome.action}`;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     const line = await watch({
       files: defaultSeams().readWorkflows(),

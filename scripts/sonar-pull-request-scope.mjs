@@ -26,7 +26,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path";
 
 import { coverageSelection, selectLcovReports } from "./lib/ci-test-selection.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   readPathListProperty,
   writeChangedTypeScriptPrograms,
@@ -273,4 +273,4 @@ export async function executePullRequestScopeCli(input = {}) {
   }
 }
 
-if (isMainModule(import.meta.url)) await executePullRequestScopeCli();
+if (startedDirectly(import.meta)) await executePullRequestScopeCli();

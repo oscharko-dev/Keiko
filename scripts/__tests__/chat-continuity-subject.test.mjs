@@ -7,6 +7,7 @@ import { fileURLToPath, URL } from "node:url";
 import { recordContinuityBuild } from "../testing/coding-workbench-lab/chat-continuity-build.mjs";
 import { replayContinuityCases } from "../testing/coding-workbench-lab/chat-continuity-replay.mjs";
 import { continuityCorpusManifest } from "../testing/coding-workbench-lab/chat-continuity-corpus.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const roots = [];
 afterEach(() => {
@@ -30,7 +31,8 @@ function subject(runtime) {
     "scripts/testing/coding-workbench-lab/chat-continuity-runtime.mjs",
     `import "../helper.mjs";\n${runtime}`,
   );
-  const git = (args) => execFileSync("git", ["-C", root, ...args], { stdio: "ignore" });
+  const git = (args) =>
+    execFileSync("git", ["-C", root, ...args], { env: gitFixtureEnv(), stdio: "ignore" });
   git(["init"]);
   git(["add", "."]);
   git([

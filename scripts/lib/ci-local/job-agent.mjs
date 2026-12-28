@@ -9,7 +9,6 @@ import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "no
 import { delimiter, dirname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { clearTimeout, setTimeout } from "node:timers";
-import { pathToFileURL } from "node:url";
 
 import { localAction, matchesPreparedTree, showPreparedTree } from "./actions.mjs";
 import { inOrder } from "./in-order.mjs";
@@ -420,6 +419,7 @@ async function main() {
   writeFileSync(spec.paths.result, JSON.stringify(result));
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// The job runner copies the agent and its sibling modules into the job's own directory.
+if (import.meta.main) {
   await main();
 }

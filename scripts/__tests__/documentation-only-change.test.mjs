@@ -15,6 +15,7 @@ import {
   resolveVerdict,
   verdictLine,
 } from "../check-documentation-only-change.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 describe("isDocumentationOnlyChange", () => {
   it("accepts prose, ADRs and root markdown", () => {
@@ -189,7 +190,7 @@ describe("changedPaths", () => {
         cwd: repository,
         encoding: "utf8",
         env: {
-          ...process.env,
+          ...gitFixtureEnv(),
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@example.invalid",
           GIT_COMMITTER_NAME: "t",

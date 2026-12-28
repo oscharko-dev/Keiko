@@ -17,7 +17,7 @@ import { sha256File } from "./lib/digest.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
 import { REQUIRED_INTERFACE_FIELDS } from "./lib/governed-tool-contract-shape.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   TOOL_CATALOG_QUALIFICATION_COMPONENTS,
   TOOL_CATALOG_QUALIFICATION_PACKAGES,
@@ -507,7 +507,7 @@ function requiredArgument(argv, flag) {
 function requiredPath(argv, flag) {
   return resolve(requiredArgument(argv, flag));
 }
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const argv = process.argv.slice(2);
   await checkToolCatalogCloseoutFiles({
     artifactPath: requiredPath(argv, "--artifact"),

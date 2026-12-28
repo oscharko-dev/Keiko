@@ -12,6 +12,7 @@ import {
   GIT_CHANGE_CHAT_REPOSITORY,
   writeGitChangeChatProviderState,
 } from "./git-change-chat-3400-provider.js";
+import { gitFixtureEnv } from "../../support/git-fixture-env.js";
 
 export {
   GIT_CHANGE_CHAT_REPOSITORY,
@@ -21,11 +22,11 @@ export {
 export const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
 function git(args: readonly string[], cwd: string): void {
-  execFileSync("git", args, { cwd, encoding: "utf8" });
+  execFileSync("git", args, { env: gitFixtureEnv(), cwd, encoding: "utf8" });
 }
 
 function gitOutput(args: readonly string[], cwd: string): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  return execFileSync("git", args, { env: gitFixtureEnv(), cwd, encoding: "utf8" }).trim();
 }
 
 export interface GitChangeChatFixture {

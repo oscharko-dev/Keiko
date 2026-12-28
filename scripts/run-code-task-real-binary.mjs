@@ -19,7 +19,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { clearInterval, setInterval } from "node:timers";
-import { fileURLToPath } from "node:url";
 
 import {
   loadConfigFromFile,
@@ -44,6 +43,7 @@ import {
 } from "./lib/tool-catalog-qualification-observation.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { activityLogFiles, readActivityLogText } from "./lib/activity-log-files.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const MAX_DISTINCT_CONNECTIONS = 4_096;
@@ -1146,12 +1146,7 @@ export async function runRealBinaryJourney() {
   return report;
 }
 
-function isDirectInvocation() {
-  const argv1 = process.argv[1];
-  return argv1 !== undefined && resolve(argv1) === fileURLToPath(import.meta.url);
-}
-
-if (isDirectInvocation()) {
+if (startedDirectly(import.meta)) {
   try {
     await runRealBinaryJourney();
   } catch (error) {

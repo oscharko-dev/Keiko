@@ -13,9 +13,8 @@
 // rules for signer, register, base and changed files hold here too, a workflow runs dev's copy
 // of both files. Node built-ins only.
 
-import { appendFileSync, realpathSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 
 import {
   checkoutRefusal,
@@ -377,7 +376,6 @@ export async function main(argv, cwd, environment = process.env, outside = OUTSI
   return 0;
 }
 
-const started = process.argv[1];
-if (started !== undefined && import.meta.url === pathToFileURL(realpathSync(started)).href) {
+if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2), process.cwd());
 }

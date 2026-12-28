@@ -1,7 +1,7 @@
 import { appendFileSync, lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { spawnHostExecutable } from "./lib/host-command.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const bundleRootName = ".portable-release-assets";
 export const PORTABLE_ASSETS_ARTIFACT_NAME = "portable-release-assets";
@@ -197,7 +197,7 @@ export function writeGithubOutput(manifest, env = process.env) {
   appendFileSync(env.GITHUB_OUTPUT, `manifest=${manifest}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     if (process.argv.includes("--validate-run")) {
       const result = validatePortableAssetsRun();

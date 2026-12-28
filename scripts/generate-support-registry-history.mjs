@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { URL, fileURLToPath } from "node:url";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { compareStableVersions, parseStableVersion } from "./lib/stable-version.mjs";
 
 export const FIRST_SUPPORTED_RELEASE = "1.1.9";
@@ -195,4 +195,4 @@ export async function main(generate = generateSupportRegistryHistory, io = proce
   return snapshots.length;
 }
 
-if (isMainModule(import.meta.url)) await main();
+if (startedDirectly(import.meta)) await main();

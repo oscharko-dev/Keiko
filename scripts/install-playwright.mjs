@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const BROWSERS = new Set(["chromium", "firefox", "webkit"]);
 // The hosted image's mirror list, which its apt sources point at.
@@ -127,4 +127,4 @@ export function executeInstallPlaywrightCli({
   }
 }
 
-if (isMainModule(import.meta.url)) executeInstallPlaywrightCli();
+if (startedDirectly(import.meta)) executeInstallPlaywrightCli();

@@ -119,9 +119,9 @@ describe("check-editor-evidence-origin, started on its own", () => {
     });
     mock("../lib/ui-output-freshness.mjs", () => ({ uiOutputProblem: () => stale }));
     mock("../editor-release-evidence.mjs", () => ({ measureReleaseEvidence: measure }));
-    process.argv = [process.execPath, resolve(scripts, "check-editor-evidence-origin.mjs")];
+    const { runEditorEvidenceOriginCheck } = await import("../check-editor-evidence-origin.mjs");
     process.exitCode = 0;
-    await import("../check-editor-evidence-origin.mjs");
+    runEditorEvidenceOriginCheck();
     return { measure, code: process.exitCode };
   }
 

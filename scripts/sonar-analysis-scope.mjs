@@ -4,8 +4,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const binaryExtensions = new Set([
   "7z",
@@ -696,7 +696,7 @@ export function executeAnalysisScopeCli(input = {}) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (startedDirectly(import.meta)) {
   if (process.argv[2] === "--partition-inclusions") {
     process.exitCode = executeSonarInclusionPartitionCli();
   } else if (process.argv[2] === "--needs-full-scan") {

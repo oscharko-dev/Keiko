@@ -8,7 +8,7 @@ import presetEnv from "@babel/preset-env";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   rejectUiStaticRootCliOverride,
   rejectUiStaticSymlink,
@@ -110,6 +110,6 @@ export async function runTranspileUiStaticJavaScriptCli(
   await operation();
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runTranspileUiStaticJavaScriptCli(process.argv.slice(2));
 }

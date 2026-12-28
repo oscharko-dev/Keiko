@@ -13,6 +13,7 @@ import {
 } from "../lib/coding-issue-journey-source-binding.mjs";
 import { evidenceGateFailures } from "../lib/coding-issue-journey-evidence.mjs";
 import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const roots = [];
 const gitExecutable = resolveHostExecutable("git");
@@ -23,6 +24,7 @@ afterEach(() => {
 
 function git(root, ...args) {
   return execFileSync(gitExecutable, args, {
+    env: gitFixtureEnv(),
     cwd: root,
     encoding: "utf8",
     stdio: "pipe",
@@ -99,6 +101,7 @@ function commitEvidence(input, ids = ["egress-confinement-macos-arm64", "issue-t
 function replaceWithGitSymlink(root, path, target) {
   git(root, "config", "core.symlinks", "false");
   const oid = execFileSync(gitExecutable, ["hash-object", "-w", "--stdin"], {
+    env: gitFixtureEnv(),
     cwd: root,
     encoding: "utf8",
     input: target,

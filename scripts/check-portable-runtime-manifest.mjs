@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { readPortableManifest, validatePortableManifest } from "./portable-runtime.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function fail(message) {
   console.error(`portable-manifest check failed: ${message}`);
@@ -63,6 +62,6 @@ export function runPortableManifestCheck(argv = process.argv.slice(2)) {
   console.log(`portable-manifest check passed: ${String(checked)} manifest(s).`);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   runPortableManifestCheck();
 }

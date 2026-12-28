@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { crc32 as zlibCrc32 } from "node:zlib";
 
 import { GROUPS } from "./lastenheft-golden-features.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 export const DOCUMENT_TITLE = "Lastenheft Kundenportal und Zahlungsverkehr";
 export const FILE_BASE = "lastenheft-kundenportal-zahlungsverkehr";
@@ -945,4 +946,4 @@ export function main(argv) {
     writeFileSync(join(directory, name), bytes);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (startedDirectly(import.meta)) main(process.argv.slice(2));

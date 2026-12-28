@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import {
   checkContractExamples,
   checkInventoryProbes,
@@ -18,7 +18,7 @@ export function checkGovernedToolContract(root = process.cwd()) {
     ...checkInventoryProbes(contract, root),
   ];
 }
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   const errors = checkGovernedToolContract();
   for (const error of errors) console.error(`governed-tool-contract: ${error}`);
   console.log(

@@ -8,6 +8,7 @@ import { KEIKO_REPOSITORY_GATE_CONTRACT } from "./sonar-quality-gate-contract.mj
 import { readJsonFile } from "./lib/json.mjs";
 import { coverageSelection } from "./lib/ci-test-selection.mjs";
 import { PACKAGE_COVERAGE_GATE_SCRIPTS } from "./lib/package-coverage-gate-scripts.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 // ADR-0158 D3: the constitutional 85 has exactly one definition. The package ratchet target and
 // SonarCloud's `new_coverage` condition are the same number by construction rather than by two
@@ -945,7 +946,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   return evaluation;
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (startedDirectly(import.meta)) {
   try {
     await runCli();
   } catch (error) {

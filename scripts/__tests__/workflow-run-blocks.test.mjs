@@ -27,17 +27,31 @@ function bashBlocks(file) {
   });
 }
 
-// GitHub puts the value of an expression in place before bash reads the block.
-const readByBash = (run) =>
+const readByBash = (input) =>
   spawnSync("bash", ["-n"], {
-    input: run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x"),
+    input,
     encoding: "utf8",
     // Without a locale of its own: a bash that lacks the caller's would warn about it.
     env: { ...process.env, LC_ALL: "C" },
   });
 
-// An unterminated here-document ends with status 0 and a warning, so silence is asked for too.
-const accepted = (read) => read.status === 0 && read.stderr === "";
+function syntaxProblem(run) {
+  // GitHub puts the value of an expression in place before bash reads the block.
+  const source = run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x");
+  const read = readByBash(source);
+  if (read.status !== 0 || read.stderr !== "")
+    return read.stderr.trim() || "Bash could not read it";
+  if (!source.replaceAll("\\\n", "").includes("<<")) return undefined;
+
+  // Bash 3.2 may stop silently inside a here-document. Reaching the final parenthesis
+  // produces its specific parse error. The comment absorbs a trailing continuation
+  // and is longer than any delimiter that could have come from the original source.
+  const nextLine = source.endsWith("\n") ? "" : "\n";
+  const comment = "#".repeat(source.length + 1);
+  const end = readByBash(`${source}${nextLine}${comment}\n)\n`);
+  if (end.status === 2 && end.stderr.includes("unexpected token `)'")) return undefined;
+  return "Bash did not parse past the final line";
+}
 
 describe.skipIf(process.platform === "win32")("the shell of the workflows", () => {
   const blocks = readdirSync(WORKFLOWS)
@@ -47,16 +61,28 @@ describe.skipIf(process.platform === "win32")("the shell of the workflows", () =
   it("is read by bash without a syntax error", () => {
     expect(blocks.length).toBeGreaterThan(100);
     const broken = blocks.flatMap(({ step, at }) => {
-      const read = readByBash(step.run);
-      return accepted(read) ? [] : [`${at}: ${read.stderr.trim()}`];
+      const problem = syntaxProblem(step.run);
+      return problem === undefined ? [] : [`${at}: ${problem}`];
     });
     expect(broken).toEqual([]);
   });
 
-  it.each(["if true; then echo", "cat <<EOF\nnever closed", "echo '${{ a }}"])(
-    "refuses the block %j",
+  it.each([
+    "if true; then echo",
+    "cat <<EOF\nnever closed",
+    "cat <<''\nnever closed",
+    "cat <<''\nnever closed\n",
+    "cat <<EOF\\\n",
+    "cat <\\\n<EOF\nnever closed",
+    "echo '${{ a }}",
+  ])("refuses the block %j", (run) => {
+    expect(syntaxProblem(run)).toBeDefined();
+  });
+
+  it.each(["cat <<'EOF'\n)\nEOF\n", "cat <<''\n)\n\n", "cat <\\\n<EOF\nbody\nEOF"])(
+    "accepts the complete block %j",
     (run) => {
-      expect(accepted(readByBash(run))).toBe(false);
+      expect(syntaxProblem(run)).toBeUndefined();
     },
   );
 });

@@ -1,3 +1,4 @@
+import { throws } from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -20,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { containerLimits, main } from "../ci-local.mjs";
 import { CandidateError, gitIn, quietGit } from "../lib/ci-local/candidate.mjs";
+import { stubGitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 const LIBRARY = resolve(import.meta.dirname, "..", "lib", "ci-local");
 const WORKFLOW = `
@@ -112,6 +114,7 @@ function runMain(...options) {
 const runs = () => readdirSync(join(root, "work")).filter((name) => name.startsWith("run-"));
 
 beforeEach(() => {
+  stubGitFixtureEnv(vi.stubEnv);
   root = realpathSync(mkdtempSync(join(tmpdir(), "ci-local-main-")));
   mkdirSync(join(root, "state"));
   docker = fakeDocker();
@@ -126,6 +129,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   for (const [signal, before] of handlers) {
     for (const listener of process.listeners(signal)) {
@@ -334,11 +338,29 @@ jobs:
   it.skipIf(process.getuid?.() === 0)("starts although a killed run's folder stays", async () => {
     leaveKilledRun();
     const blocked = join(root, "work", "run-AbC", "macos");
-    writeFileSync(join(blocked, "file"), "");
+    const file = join(blocked, "file");
+    writeFileSync(file, "");
     chmodSync(blocked, 0o500);
-    expect(await runMain()).toBe(0);
-    chmodSync(blocked, 0o700);
-    expect(written).toMatch(/Could not remove \S+macos\S*: EACCES\./u);
+    try {
+      let removalError;
+      throws(
+        () => rmSync(blocked, { recursive: true, force: true }),
+        (error) => {
+          removalError = error;
+          return true;
+        },
+      );
+      expect(removalError).toMatchObject({
+        path: expect.any(String),
+        code: expect.stringMatching(/^E[A-Z]+$/u),
+      });
+
+      expect(await runMain()).toBe(0);
+      expect(existsSync(file)).toBe(true);
+      expect(written).toContain(`Could not remove ${removalError.path}: ${removalError.code}.`);
+    } finally {
+      if (existsSync(blocked)) chmodSync(blocked, 0o700);
+    }
   });
 
   it("remembers what it could not remove for the next run", async () => {

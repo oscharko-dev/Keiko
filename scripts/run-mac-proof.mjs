@@ -582,6 +582,6 @@ export async function main(argv, cwd, tools = TOOLS) {
   }
 }
 
-if (startedDirectly(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = await main(process.argv.slice(2), process.cwd());
 }

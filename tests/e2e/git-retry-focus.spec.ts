@@ -5,6 +5,7 @@ import { expect, test, type APIRequestContext, type Locator, type Page } from "@
 
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
+import { gitFixtureEnv } from "../support/git-fixture-env.js";
 
 const REPOSITORY_NAME = "Git retry fixture";
 
@@ -30,7 +31,7 @@ test.afterEach(async ({ request }) => {
 function stagedRepository(): string {
   const { root } = createEditorWorkspace([{ path: "note.txt", content: "initial\n" }]);
   const git = (args: readonly string[]): void => {
-    execFileSync("git", args, { cwd: root });
+    execFileSync("git", args, { env: gitFixtureEnv(), cwd: root });
   };
   git(["init", "-q", "-b", "feature/retry"]);
   git(["config", "core.hooksPath", ".git/disabled-hooks"]);

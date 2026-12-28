@@ -66,4 +66,4 @@ export function main(argv, cwd) {
   }
 }
 
-if (startedDirectly(import.meta.url)) process.exitCode = main(process.argv.slice(2), process.cwd());
+if (startedDirectly(import.meta)) process.exitCode = main(process.argv.slice(2), process.cwd());

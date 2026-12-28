@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -32,6 +33,7 @@ import { pinnedParser } from "../lib/mac-proof/yaml.mjs";
 import { main as runProof, publicAddress, stepScript, running } from "../run-mac-proof.mjs";
 import { publish, pushRefs, signText, storeCommit } from "../sign-mac-proof.mjs";
 import {
+  awaitProof,
   git as verifierGit,
   inspect,
   definitionDigest,
@@ -44,6 +46,7 @@ import {
   guardedChange,
   releasesVersion,
 } from "../verify-mac-proof.mjs";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 
 // Counted, not replaced: a log that is opened and never closed is seen only here.
 vi.mock("node:child_process", async (original) => {
@@ -131,7 +134,8 @@ let work;
 let key;
 let register;
 
-const raw = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const raw = (cwd, ...args) =>
+  execFileSync("git", args, { env: gitFixtureEnv(), cwd, encoding: "utf8" });
 const git = (cwd, ...args) => raw(cwd, ...args).trim();
 
 function write(file, content) {
@@ -176,9 +180,9 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "mac-proof-"));
   work = join(root, "work");
   const origin = join(root, "origin.git");
-  execFileSync("git", ["init", "-q", "--bare", origin]);
+  execFileSync("git", ["init", "-q", "--bare", origin], { env: gitFixtureEnv() });
   git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true");
-  execFileSync("git", ["init", "-q", "-b", "dev", work]);
+  execFileSync("git", ["init", "-q", "-b", "dev", work], { env: gitFixtureEnv() });
   for (const [name, value] of [
     ["user.name", "t"],
     ["user.email", "t@t"],
@@ -332,7 +336,7 @@ posix("several refs in one push", () => {
 
   it("go to the origin of the folder, whatever repository GIT_DIR names", () => {
     const other = join(root, "other.git");
-    execFileSync("git", ["init", "-q", "--bare", other]);
+    execFileSync("git", ["init", "-q", "--bare", other], { env: gitFixtureEnv() });
     vi.stubEnv("GIT_DIR", other);
     pushRefs(work, { "refs/mac-proofs/own/a": storeCommit(work, { x: "x" }, "own folder") });
     vi.unstubAllEnvs();
@@ -701,8 +705,17 @@ posix("the wait for a proof", () => {
   });
 
   it("waits one hour at most, whatever minutes it was given", () => {
-    const args = ["--await", CHECK, "--wait-minutes", "Infinity"];
-    expect(waiting(pullRequest(), args).pauses).toBe(120);
+    let time = NOW;
+    const pause = vi.fn((milliseconds) => {
+      time += milliseconds;
+    });
+    const observe = vi.fn(() => ({ covered: [], pending: [CHECK] }));
+
+    awaitProof(CHECK, Infinity, observe, { now: () => time, pause });
+
+    expect(pause).toHaveBeenCalledTimes(120);
+    expect(observe).toHaveBeenCalledTimes(120);
+    expect(time).toBe(NOW + HOUR);
   });
 
   it("leaves open only what a proof answers or can still come for", () => {
@@ -1293,7 +1306,7 @@ posix("a run in the VM", () => {
     // A real VM sees none of this machine's variables.
     const mac = machine({ ssh: (shell) => `unset GIT_DIR\n${shell}` });
     const other = join(root, "other.git");
-    execFileSync("git", ["init", "-q", "--bare", other]);
+    execFileSync("git", ["init", "-q", "--bare", other], { env: gitFixtureEnv() });
     // Before the variable is set: this checkout belongs to the test, not to the runner.
     git(work, "checkout", "-q", "dev");
     vi.stubEnv("GIT_DIR", other);
@@ -1467,7 +1480,7 @@ posix("a run in the VM", () => {
     const started = join(root, "started");
     const mac = machine({ vmtool: `echo "$2" > ${started}\nexec sleep 600` });
     expect((await prove(pullRequest(), mac)).code).toBe(0);
-    expect(readFileSync(started, "utf8").trim()).toBe(join(root, "out", CLONE));
+    expect(readFileSync(started, "utf8").trim()).toBe(join(realpathSync(root), "out", CLONE));
   });
 
   it("boots no VM while one of an earlier run is still running", async () => {
@@ -1756,7 +1769,11 @@ describe("this repository", () => {
       expect(steps, id).toContain(redControl?.step);
       expect(redControl.reason, id).toBeTruthy();
       const patch = join(root, "docs", "qa", "mac-proof-controls", `${id}.patch`);
-      execFileSync("git", ["apply", "--check", patch], { cwd: root, stdio: "pipe" });
+      execFileSync("git", ["apply", "--check", patch], {
+        env: gitFixtureEnv(),
+        cwd: root,
+        stdio: "pipe",
+      });
     }
   });
 

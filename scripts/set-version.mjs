@@ -7,8 +7,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { nodeSetVersionHost, setVersionMain } from "./lib/set-version.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = setVersionMain({
     ...nodeSetVersionHost(),
     argv: process.argv.slice(2),

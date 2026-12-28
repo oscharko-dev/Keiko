@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { TextEncoder } from "node:util";
 
 import { DEFAULT_SEARCH_LIMITS, searchText } from "@oscharko-dev/keiko-workspace";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_BUDGET_PATH = resolve(HERE, "check-retrieval-latency.budget.json");
@@ -249,6 +250,6 @@ export async function runRetrievalLatencyCheck({
 }
 
 // Run when invoked directly, not when imported by a test.
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   await runRetrievalLatencyCheck();
 }

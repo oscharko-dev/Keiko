@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const CHILD_TIMEOUT_MS = 40_000;
 const CHILD_OUTPUT_BYTES = 16_384;
@@ -174,10 +175,7 @@ export async function checkWindowsPortableAuthenticodeLoader({
   assertCorruptInputsDenied({ helperPath, input, powershellPath, probe, run, systemRoot });
 }
 
-if (
-  process.argv[1] !== undefined &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-) {
+if (startedDirectly(import.meta)) {
   const context = resolveTrustedLoaderContext(process.env);
   await checkWindowsPortableAuthenticodeLoader(context);
   process.stdout.write("windows-portable-authenticode-loader: PASS\n");

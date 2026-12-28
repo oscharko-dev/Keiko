@@ -37,7 +37,7 @@ import {
   FOLDER_RELEASE_TARGETS,
   folderPackagesManifest,
 } from "./lib/folder-package-release.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 
 const USAGE = `Usage:
@@ -182,6 +182,6 @@ export function runFolderReleaseCli(argv) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   process.exitCode = runFolderReleaseCli(process.argv.slice(2));
 }

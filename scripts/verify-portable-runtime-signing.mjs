@@ -1,6 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   assertContainedPath,
@@ -16,6 +15,7 @@ import {
   PortableVerificationInputError,
   readPortableVerificationInput,
 } from "./portable-verification-input.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 function fail(message) {
   console.error(`portable-signing verify failed: ${message}`);
@@ -316,6 +316,6 @@ function verificationManifestFailures(manifest, policy) {
   return validatePortableManifest(manifest, { context: "non-production" });
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   runPortableRuntimeSigningVerify();
 }

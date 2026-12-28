@@ -22,7 +22,7 @@ import {
   prepareSmokeUiLaunch,
   unpairedRefusalProblem,
 } from "./lib/smoke-browser-pairing.mjs";
-import { isMainModule } from "./lib/is-main-module.mjs";
+import { startedDirectly } from "./lib/started-directly.mjs";
 
 const NPM_INSTALL_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -744,7 +744,7 @@ async function main() {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+if (startedDirectly(import.meta)) {
   try {
     await main();
   } catch (error) {
