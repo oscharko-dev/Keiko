@@ -114,11 +114,12 @@
 }
 .c-btn--danger {
   background: transparent;
-  border-color: var(--text-tertiary);
-  color: var(--text-primary);
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  color: var(--feedback-danger);
 }
-.c-btn--danger:hover {
-  background: var(--surface-secondary);
+.c-btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
 }
 /* quiet destructive — a delete that must be easy to find but must not shout. Neutral at rest
    (same as a secondary button or icon button); red only on hover and keyboard focus, where the

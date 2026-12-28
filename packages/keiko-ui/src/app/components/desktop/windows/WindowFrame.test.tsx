@@ -1,4 +1,5 @@
 import { createRef, useCallback, useState, type ReactNode, type RefObject } from "react";
+import * as diagnostics from "@/lib/client-diagnostics";
 import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ function stubPlatform(platform: string): void {
 
 afterEach(() => {
   stubPlatform(originalPlatform);
+  vi.restoreAllMocks();
 });
 
 function appWindow(patch: Partial<AppWindow> = {}): AppWindow {
@@ -1959,6 +1961,222 @@ describe("WindowFrame content zoom controls", () => {
       "data-mode",
       "tiny",
     );
+  });
+
+  it.each([
+    { type: "governedGit", id: "git-1", w: 360, h: 640, zoom: 2, next: 0.9, gesture: "keyboard" },
+    { type: "files", id: "files-1", w: 250, h: 300, zoom: 2, next: 1.2, gesture: "pointer" },
+  ] as const)("fits a tiny $type window with the $gesture", async ({ next, gesture, ...win }) => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    const { container } = render(
+      <WindowFrame
+        win={appWindow(win)}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    const fit = screen.getByRole("button", { name: "Fit content" });
+    expect(fit.closest(".win-body")).toHaveAttribute("data-mode", "tiny");
+    expect(container.querySelector(".win-content-zoom")).toHaveStyle({ transform: "scale(1)" });
+    if (gesture === "keyboard") {
+      const close = container.querySelector<HTMLElement>(".win-traffic-close");
+      close?.focus();
+      await user.tab();
+      expect(fit).toHaveFocus();
+      await user.keyboard("{Enter}");
+    } else {
+      await user.click(fit);
+    }
+    expect(update).toHaveBeenCalledWith(win.id, { zoom: next });
+    expect(fit.closest(".window")).toHaveFocus();
+  });
+
+  // A window resized under a scaled workspace has a fractional width, while clientWidth is rounded.
+  it("fits a tiny window of fractional width below the width that selected the recovery", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(720);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(638);
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 721.6667, h: 640, zoom: 2 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fit content" }));
+
+    expect(update).toHaveBeenCalledWith("git-1", { zoom: 1.9 });
+    // A person's own recovery click is routine stage evidence, never a failure report.
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({
+      stageReport: { stage: "window recovery fit", phase: "settled" },
+    });
+  });
+
+  it("fits a tiny window into the part of its frame that the viewport leaves", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(360);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(638);
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 721.6667, h: 640, zoom: 2 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fit content" }));
+
+    expect(update).toHaveBeenCalledWith("git-1", { zoom: 1 });
+  });
+
+  it("fits a tiny window into the part of its frame that the viewport leaves in height", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(720);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(160);
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 721.6667, h: 640, zoom: 2 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fit content" }));
+
+    expect(update).toHaveBeenCalledWith("git-1", { zoom: 0.6 });
+  });
+
+  it.each([
+    { layoutLocked: true, max: false, button: "Unlock layout", stage: "window recovery unlock" },
+    {
+      layoutLocked: false,
+      max: false,
+      button: "Full screen",
+      stage: "window recovery full screen",
+    },
+    {
+      layoutLocked: false,
+      max: true,
+      button: "Zoom workspace out",
+      stage: "window recovery workspace zoom",
+    },
+  ])("records the $stage recovery as a routine stage", async ({ button, stage, ...state }) => {
+    const user = userEvent.setup();
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    render(
+      <WindowFrame
+        win={appWindow({
+          id: "git-1",
+          type: "governedGit",
+          w: 174,
+          h: 260,
+          zoom: 0.5,
+          max: state.max,
+        })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api()}
+        layoutLocked={state.layoutLocked}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: button }));
+
+    expect(report.mock.calls.map(([, meta]) => meta?.stageReport?.stage)).toEqual([stage]);
+  });
+
+  it("offers a full-screen recovery at the existing minimum zoom when the layout allows it", async () => {
+    const user = userEvent.setup();
+    const maximize = vi.fn();
+    const update = vi.fn();
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 174, h: 260, zoom: 0.5 })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ maximize, update })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    const fallback = screen.getByText("Too small to show Git").closest(".win-body");
+    const fullScreen = screen.getByRole("button", { name: "Full screen" });
+    expect(fallback).toContainElement(fullScreen);
+    await user.click(fullScreen);
+    expect(maximize).toHaveBeenCalledWith("git-1");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { layoutLocked: true, max: false, button: "Unlock layout", action: "unlock" },
+    { layoutLocked: false, max: true, button: "Zoom workspace out", action: "zoom" },
+  ] as const)(
+    "offers $button when a tiny window is already at minimum content zoom",
+    async ({ layoutLocked, max, button, action }) => {
+      const user = userEvent.setup();
+      const update = vi.fn();
+      const maximize = vi.fn();
+      const unlock = vi.fn();
+      const zoom = vi.fn();
+      render(
+        <WindowFrame
+          win={appWindow({ id: "git-1", type: "governedGit", w: 174, h: 260, zoom: 0.5, max })}
+          top
+          connState={null}
+          linkRevision={0}
+          layoutLocked={layoutLocked}
+          api={api({ maximize, update, toggleLayoutLock: unlock, zoomTo: zoom })}
+          wsRef={createRef<HTMLElement>()}
+        />,
+      );
+
+      const control = screen.getByRole("button", { name: button });
+      await user.click(control);
+      expect(unlock).toHaveBeenCalledTimes(action === "unlock" ? 1 : 0);
+      if (action === "zoom") expect(zoom).toHaveBeenCalledWith(expect.any(Number));
+      else expect(zoom).not.toHaveBeenCalled();
+      expect(maximize).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(control.closest(".window")).toHaveFocus();
+    },
+  );
+
+  it("names the browser zoom when a maximized window has reached both zoom limits", () => {
+    render(
+      <WindowFrame
+        win={appWindow({ id: "git-1", type: "governedGit", w: 174, h: 260, zoom: 0.5, max: true })}
+        top
+        connState={null}
+        linkRevision={0}
+        api={api({ currentView: () => ({ x: 0, y: 0, zoom: 0.3 }) })}
+        wsRef={createRef<HTMLElement>()}
+      />,
+    );
+
+    expect(screen.getByText("Zoom the browser out to make room for this window.")).toBeVisible();
   });
 
   it("renders the full Coding Workbench at a 304px frame width and 100% content zoom", () => {

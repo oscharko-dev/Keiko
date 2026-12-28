@@ -799,6 +799,12 @@ identities and returned source content stay out of the log.
 
 ## Governed merge confirmation
 
+The `git.delivery.readiness.observed` timeline line for a Merge preview contains
+`mergeAuthority` when the route checked availability. It records `available`,
+`no-code-task` or `unavailable` under the preview correlation ID. A local lookup failure
+sets `mergeAuthorityReadFailed` and carries structured diagnostics. Approval and execution
+record their own admissions.
+
 `git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
 acknowledged the merge and Keiko could not verify it with a separate native read, and
 `mergeConfirmation: unknown` when no acknowledgement arrived either (the write ended without a
@@ -1886,6 +1892,11 @@ held and no identity, key or cookie. A refused renewal is the `prove` action of
 
 `client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
 closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.
+
+`client.stage.settled` also records a person's recovery click on a window that is too small to show
+its content, at info on the routine budget. The closed stage names the action:
+`window-recovery-fit`, `window-recovery-unlock`, `window-recovery-full-screen` or
+`window-recovery-workspace-zoom`. The event carries no window title or content.
 
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
 Monaco model adopted the line ending of text Keiko wrote into it (#4123): `lineEnding` (`lf`,
@@ -3038,6 +3049,9 @@ was reopened. Failures before delegation remain in the clicked invocation's fail
 installed launcher records its own diagnostics after delegation. The clicked Windows launcher
 can display the relayed closed reason after its progress window closes. `feedback-unavailable`
 records a refused relay while the installed launcher keeps its own presentation.
+When the installed launcher ends non-zero for any reason other than a bootstrap refusal, the
+clicked invocation also records `portable.launch.failed` with reason `launch-error`, even if the
+installed side recorded its own, because the installed CLI may never have run.
 
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,
 and `smartAppControl` (`on`, `evaluation`, `off`, `unknown`, `not-windows`). The policy is inspected

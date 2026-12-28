@@ -502,6 +502,7 @@ function makeMergePreview(
     riskSeverity: 4,
     requestedStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     recommendation: "merge-ready",
@@ -1115,7 +1116,18 @@ describe("GitClientWindow — repository list", () => {
     act((): void => {
       window.dispatchEvent(new Event("focus"));
     });
-    expect(await screen.findByRole("button", { name: /^src\/index\.ts, / })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^index\.ts src\/, / })).toBeInTheDocument();
+  });
+
+  // WCAG 2.5.3: a person who speaks what the row shows, name first and folder after, must reach it.
+  it("names a changed file by the text its row shows, in that order", async (): Promise<void> => {
+    const getStatus = vi.fn(async () => makeStatusWithChanges());
+    render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
+    const row = await screen.findByRole("button", { name: /index\.ts.*, / });
+    // axe and speech input read the button's text nodes as its label, joined as they stand: what
+    // they read has to open the accessible name word for word, a screen-reader-only span included.
+    expect(row.textContent).toBe("index.ts src/");
+    expect(row.getAttribute("aria-label")).toMatch(/^index\.ts src\/, /u);
   });
 
   // U-35 (#4491): a change made by an IDE or a terminal converges when the document becomes
@@ -1125,7 +1137,7 @@ describe("GitClientWindow — repository list", () => {
     let current = makeStatusWithChanges();
     const getStatus = vi.fn(async (): Promise<GitRepositoryStatusResponse> => current);
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
-    await user.click(await screen.findByRole("button", { name: /^src\/index\.ts, / }));
+    await user.click(await screen.findByRole("button", { name: /^index\.ts src\/, / }));
     const summary = await screen.findByLabelText("Summary");
     fireEvent.change(summary, { target: { value: "feat: keep me" } });
     const initialReads = getStatus.mock.calls.length;
@@ -1141,9 +1153,9 @@ describe("GitClientWindow — repository list", () => {
     act((): void => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await screen.findByRole("button", { name: /^scripts\/gen\.js, / });
+    await screen.findByRole("button", { name: /^gen\.js scripts\/, / });
     expect(getStatus.mock.calls.length).toBeGreaterThan(initialReads);
-    expect(screen.getByRole("button", { name: /^src\/index\.ts, / })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^index\.ts src\/, / })).toHaveAttribute(
       "aria-current",
       "true",
     );
@@ -1164,7 +1176,7 @@ describe("GitClientWindow — repository list", () => {
         client={makeClient({ getStatus, getSummary, listBranches })}
       />,
     );
-    await screen.findByRole("button", { name: /^src\/index\.ts, / });
+    await screen.findByRole("button", { name: /^index\.ts src\/, / });
     const before = {
       status: getStatus.mock.calls.length,
       summary: getSummary.mock.calls.length,
@@ -1182,7 +1194,7 @@ describe("GitClientWindow — repository list", () => {
     act((): void => {
       window.dispatchEvent(new Event("focus"));
     });
-    await screen.findByRole("button", { name: /^scripts\/gen\.js, / });
+    await screen.findByRole("button", { name: /^gen\.js scripts\/, / });
     await waitFor((): void => expect(getSummary).toHaveBeenCalledTimes(before.summary + 1));
 
     expect(getStatus).toHaveBeenCalledTimes(before.status + 1);
@@ -1200,7 +1212,7 @@ describe("GitClientWindow — repository list", () => {
     current = makeStatusWithChanges();
     act((): void => notifyWorkspaceFileMutated(REPO_A.path));
     await waitFor((): void => expect(getStatus.mock.calls.length).toBeGreaterThan(reads));
-    await screen.findByRole("button", { name: /^src\/index\.ts, / });
+    await screen.findByRole("button", { name: /^index\.ts src\/, / });
     expect(screen.getByRole("menuitemradio", { name: /feat\/x/ })).toBeInTheDocument();
   });
 
@@ -4963,6 +4975,77 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(JSON.stringify(stages)).not.toContain(REPO_A.path);
   });
 
+  it.each(["open confirmation", "refresh current tracking"] as const)(
+    "explains a deleted upstream after Fetch and reacts to %s",
+    async (step) => {
+      const user = userEvent.setup();
+      const upstream = { ref: "origin/main", remote: "origin", branch: "main" };
+      let remoteGone = false;
+      const client = makeClient({
+        getSummary: vi.fn(async () =>
+          makeSummary({
+            upstream: remoteGone ? { ...upstream, gone: true } : upstream,
+            ahead: 0,
+            behind: 0,
+          }),
+        ),
+        syncExecute: vi.fn<GitClientSeam["syncExecute"]>(async () => {
+          remoteGone = true;
+          return {
+            schemaVersion: "1",
+            operation: "fetch",
+            branch: "main",
+            status: "succeeded",
+            available: true,
+            truncated: false,
+            upstream: { ...upstream, gone: true },
+            ahead: 0,
+            behind: 0,
+          };
+        }),
+        pushPreview: vi.fn(async () =>
+          makePushPreview({
+            wouldCreateRemoteBranch: true,
+            review: makePushReview({ targetState: "new" }),
+          }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      await user.click(await screen.findByRole("button", { name: "Run sync: Fetch" }));
+      const settled = await screen.findByRole("status", { name: /Fetch: succeeded/ });
+      const push = await screen.findByRole("button", { name: "Run sync: Push" });
+      await waitFor(() =>
+        expect(settled).toHaveTextContent(
+          "origin/main is no longer on the server. You can push this branch again.",
+        ),
+      );
+      expect(settled).not.toHaveTextContent(/ahead|behind/);
+      if (step === "refresh current tracking") {
+        remoteGone = false;
+        await act(async () => notifyGitRepositoryStateInvalidated(REPO_A.path));
+        const fetch = await screen.findByRole("button", { name: "Run sync: Fetch" });
+        const description = document.getElementById(fetch.getAttribute("aria-describedby") ?? "");
+        expect(description).toHaveTextContent("Fetch: succeeded");
+        expect(description).not.toHaveTextContent("You can push this branch again");
+        return;
+      }
+      await user.click(push);
+      expect(await screen.findByRole("alertdialog", { name: "Push 2 commits?" })).toHaveTextContent(
+        "main (new on the server)",
+      );
+      expect(client.pushPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceBranchName: "main",
+          remoteBranchName: "main",
+          remoteAlias: "origin",
+          forcePush: false,
+          setUpstreamTracking: false,
+        }),
+      );
+    },
+  );
+
   it("does not present pre-push counts as post-push state", async () => {
     const user = userEvent.setup();
     const client = makeClient({ getSummary: vi.fn(async () => makeSummary({ ahead: 2 })) });
@@ -5136,6 +5219,108 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(question).not.toHaveTextContent("Repository");
   });
 
+  it.each([
+    [undefined, "Push this branch?", "it can't count the new ones"],
+    [0, "Push this branch?", "The review found no new commits to send."],
+    [1, "Push 1 commit?", "Push 1 commit?"],
+  ] as const)(
+    "uses the push review count %s in the toolbar and the question",
+    async (count, title, words) => {
+      const client = pushClient(reviewedAs({ commitCount: count, commits: [] }));
+      const user = userEvent.setup();
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      const sync = await screen.findByRole("button", { name: "Run sync: Push" });
+      const status = document.getElementById(sync.getAttribute("aria-describedby") ?? "");
+      expect(status).toHaveTextContent(
+        "Your branch is ahead of origin/main. Review the push before sending it.",
+      );
+      expect(status).not.toHaveTextContent("2 ahead of");
+
+      await user.click(sync);
+      const question = await screen.findByRole("alertdialog", { name: title });
+      expect(question).toHaveTextContent(words);
+      expect(status).toHaveTextContent(words);
+      await user.click(within(question).getByRole("button", { name: "Cancel" }));
+      expect(status).toHaveTextContent(
+        "Your branch is ahead of origin/main. Review the push before sending it.",
+      );
+    },
+  );
+
+  it("keeps a pull request push review for another target out of the toolbar", async () => {
+    const user = userEvent.setup();
+    const client = pushClient({
+      ...reviewedAs({
+        commitCount: 1,
+        commits: [],
+        sourceBranch: "feature",
+        targetBranch: "feature",
+      }),
+      getStatus: vi.fn(async () => makeStatus({ branch: "feature" })),
+      getRemotes: vi.fn<GitClientSeam["getRemotes"]>(async () => ({
+        schemaVersion: "1",
+        root: REPO_A.path,
+        state: "available",
+        available: true,
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "https://github.com/acme/app.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "acme/app" },
+          },
+        ],
+        truncated: false,
+      })),
+      getSummary: vi.fn(async () =>
+        makeSummary({
+          branch: "feature",
+          ahead: 2,
+          upstream: {
+            ref: "origin/integration",
+            remote: "origin",
+            branch: "integration",
+          },
+        }),
+      ),
+      prPreview: vi.fn(async () =>
+        makePrPreview({
+          review: {
+            digest: PUSH_DIGEST,
+            title: "Test change",
+            headBranch: "feature",
+            baseBranch: "main",
+            refusal: "branch-not-sent",
+          },
+        }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const sync = await screen.findByRole("button", { name: "Run sync: Push" });
+    const status = document.getElementById(sync.getAttribute("aria-describedby") ?? "");
+    await user.click(screen.getByRole("button", { name: "Create pull request" }));
+    const panel = await screen.findByRole("region", { name: "Pull Request" });
+    await waitFor(() =>
+      expect(within(panel).getByTestId("gpr-facts")).toHaveTextContent("acme/app"),
+    );
+    const title = within(panel).getByLabelText("Pull Request title");
+    fireEvent.change(title, { target: { value: "Test change" } });
+    const create = within(panel).getByRole("button", { name: "Create pull request" });
+    expect(create).toBeEnabled();
+    await user.click(create);
+    const notice = await within(panel).findByTestId("git-send-notice");
+    await user.click(within(notice).getByRole("button", { name: "Push" }));
+
+    expect(await screen.findByRole("alertdialog", { name: "Push 1 commit?" })).toBeVisible();
+    expect(client.pushPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceBranchName: "feature", remoteBranchName: "feature" }),
+    );
+    expect(status).toHaveTextContent(
+      "Your branch is ahead of origin/integration. Review the push before sending it.",
+    );
+  });
+
   it("counts the commits it does not list", async () => {
     await pressPush(pushClient(reviewedAs({ commitCount: 62, targetState: "new" })));
     const question = await screen.findByRole("alertdialog", { name: "Push 62 commits?" });
@@ -5158,9 +5343,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
   it("asks without a number when the server already has every commit", async () => {
     await pressPush(pushClient(reviewedAs({ commitCount: 0, commits: [], targetState: "new" })));
     const question = await screen.findByRole("alertdialog", { name: "Push this branch?" });
-    expect(question).toHaveTextContent(
-      "At the last fetch, the server already had all commits of this branch.",
-    );
+    expect(question).toHaveTextContent("The review found no new commits to send.");
     expect(within(question).queryByRole("group")).not.toBeInTheDocument();
   });
 

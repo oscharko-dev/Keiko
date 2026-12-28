@@ -262,7 +262,7 @@ describe("paired coding conversation history", () => {
         id: `msg_assistant_${String(index)}`,
         type: "assistant",
         time: { created: now },
-        content: [{ type: "text", text: `${String(index)}:${"a".repeat(2_000)}` }],
+        content: [{ type: "text", text: `${String(index)}:${"z".repeat(2_000)}` }],
       },
     ]).flat();
     const events = native.project("ses_durable", messages, undefined);
@@ -296,7 +296,8 @@ describe("paired coding conversation history", () => {
       messageCount: 79,
       truncated: false,
     });
-    expect(line).not.toContain("aaaaa");
+    // "z" is no hexadecimal digit, so no digest or id on the line can contain the marker by chance.
+    expect(line).not.toContain("zzzzz");
   });
 
   it("updates streamed native text idempotently, chunks long responses and rejects rewritten prefixes", () => {

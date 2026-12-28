@@ -22,6 +22,7 @@ import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { randomUUID } from "node:crypto";
 import { isValidCorrelationId } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
 import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
@@ -181,14 +182,16 @@ export interface GitSyncResultInput {
 }
 
 /**
- * Appends the content-free evidence record of one settled fetch or pull. The Git Client's sync
- * routes and the coding runtime's governed sync (#3902 AC2) record through this one function.
+ * Records one settled fetch or pull and invalidates summaries read before it. The Git Client's sync
+ * routes and the coding runtime's governed sync (#3902 AC2) settle through this function.
  */
 export function persistGitSyncResult(
   deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
     Partial<Pick<UiHandlerDeps, "diagnostics">>,
   input: GitSyncResultInput,
 ): void {
+  // A pull can fetch new refs before its join fails, so every settled sync can change the summary.
+  invalidateGitSummaryCache(deps);
   const { before, result } = input;
   recordGitSyncEvidence(
     {

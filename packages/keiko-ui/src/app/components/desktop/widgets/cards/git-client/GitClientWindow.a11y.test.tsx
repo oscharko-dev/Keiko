@@ -25,7 +25,7 @@ import type {
   ProjectWithAvailability,
 } from "@/lib/types";
 import type { GitClientSeam } from "./git-client-seam";
-import { SIDEBAR_STYLE, TOOLBAR_STYLE, WORKSPACE_STYLE } from "./git-client-styles";
+import { SIDEBAR_STYLE, WORKSPACE_STYLE } from "./git-client-styles";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
 import { GitClientWindow } from "./GitClientWindow";
 
@@ -400,6 +400,42 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       const search = screen.getByRole("searchbox", { name: "Search branches" });
       expect(search).not.toHaveStyle({ outline: "none" });
     });
+
+    it.each([
+      { bodyHeight: 300, placement: "above", available: "120px" },
+      { bodyHeight: 600, placement: "below", available: "240px" },
+    ])(
+      "keeps the branch list $placement the trigger within the scaled window",
+      async ({ bodyHeight, placement, available }) => {
+        const { getByTestId } = render(
+          <div data-window-body data-testid="branch-window">
+            <GitClientWindow projectId={REPO_A.path} client={makeClient()} />
+          </div>,
+        );
+        const trigger = await screen.findByRole("button", { name: "Branch: main" });
+        await waitFor(() => expect(trigger).toBeEnabled());
+        const row = trigger.parentElement;
+        if (row === null) throw new Error("Missing branch controls");
+        vi.spyOn(getByTestId("branch-window"), "getBoundingClientRect").mockReturnValue(
+          DOMRect.fromRect({ height: bodyHeight }),
+        );
+        vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+          DOMRect.fromRect({ y: 180, height: 60 }),
+        );
+        Object.defineProperty(row, "offsetHeight", { value: 40 });
+        const menuHeight = vi
+          .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+          .mockReturnValue(180);
+        try {
+          fireEvent.click(trigger);
+          const menu = screen.getByRole("menu", { name: "Branches" }).parentElement;
+          expect(menu).toHaveAttribute("data-placement", placement);
+          expect(menu?.style.getPropertyValue("--branch-menu-max-height")).toBe(available);
+        } finally {
+          menuHeight.mockRestore();
+        }
+      },
+    );
   });
 
   describe("connect panel repository list", () => {
@@ -527,7 +563,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       const client = makeClient();
       render(<GitClientWindow projectId={REPO_A.path} client={client} />);
       expect(
-        await screen.findByRole("button", { name: /src\/foo\.ts, staged modified/i }),
+        await screen.findByRole("button", { name: /foo\.ts src\/, staged modified/i }),
       ).toBeInTheDocument();
     });
 
@@ -540,7 +576,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(screen.getAllByRole("region", { name: "Commit draft" })).toHaveLength(1);
 
       const changedFile = await screen.findByRole("button", {
-        name: /src\/foo\.ts, staged modified/i,
+        name: /foo\.ts src\/, staged modified/i,
       });
       await user.click(changedFile);
       const diffRegion = await screen.findByRole("region", { name: "Diff" });
@@ -632,19 +668,18 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(box!.getAttribute("data-focus-visible")).toBeNull();
       fireEvent.focus(checkbox);
       expect(box!.getAttribute("data-focus-visible")).toBe("true");
-      // The ring is rendered on the visible box, not the invisible input.
-      expect(box!.style.boxShadow).toContain("var(--focus-ring)");
+      // The ring is rendered on the visible box, not the invisible input; GitClient.module.css.test.ts
+      // pins the focus token of the rule this class and attribute select.
+      expect(box!.className).toMatch(/cmpStageBox/u);
 
       fireEvent.blur(checkbox);
       expect(box!.getAttribute("data-focus-visible")).toBeNull();
     });
 
     it("narrow layout lets the toolbar wrap and keeps a diff-pane floor (GEN-UI-LAYOUT-003)", async () => {
-      // jsdom has no layout, so assert the style contract that keeps controls reachable and the
-      // diff pane usable when the window is narrowed: controls wrap instead of forcing horizontal
-      // scrolling, and the sidebar cannot squeeze the diff pane to zero.
-      expect(TOOLBAR_STYLE.flexWrap).toBe("wrap");
-      expect(TOOLBAR_STYLE.overflowX).not.toBe("auto");
+      // jsdom has no layout, so assert the style contract that keeps the diff pane usable when the
+      // window is narrowed: the sidebar cannot squeeze it to zero. GitClient.module.css.test.ts pins
+      // the toolbar, whose controls take more rows instead of forcing horizontal scrolling.
       expect(String(SIDEBAR_STYLE.width)).toMatch(/min\(/);
       expect(WORKSPACE_STYLE.height).toBe("100%");
       expect(WORKSPACE_STYLE.overflow).toBe("hidden");
@@ -657,7 +692,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(await screen.findByRole("combobox", { name: "Repository" })).toBeInTheDocument();
       expect(await screen.findByRole("button", { name: "Branch: main" })).toBeInTheDocument();
       expect(screen.getByRole("region", { name: "Commit draft" })).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: /src\/foo\.ts, staged modified/i }));
+      await user.click(screen.getByRole("button", { name: /foo\.ts src\/, staged modified/i }));
       expect(await screen.findByRole("region", { name: "Diff" })).toBeInTheDocument();
     });
 

@@ -8,7 +8,8 @@
 // through the existing governed mutation routes via the injected seam (stage/unstage/commit*).
 //
 // Visible product text says "Git" only — never "Governed Git", "Governance", or "Delivery path"
-// (contract §7). Styling composes existing globals.css tokens via inline styles (ADR-0051); no new CSS.
+// (contract §7). git-client-styles.ts holds the shell, GitClient.module.css what stands inside it, both
+// on the existing tokens (#4967).
 // See ADR-0098 for the git-client window conventions (layout contract, vocabulary, seam boundaries).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -109,7 +110,7 @@ import {
 } from "./WorktreeMutationConfirmDialog";
 import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { UnansweredSendError } from "@/lib/unanswered-send";
-import { PersonPushConfirmDialog } from "./PersonSendConfirmDialog";
+import { PersonPushConfirmDialog, pushReviewCountText } from "./PersonSendConfirmDialog";
 import {
   knownRefusal,
   PersonSendNotice,
@@ -133,14 +134,13 @@ import {
   STACKED_BODY_STYLE,
   STACKED_RIGHT_STYLE,
   STACKED_SIDEBAR_STYLE,
-  COMMIT_WORKSPACE_PANE_STYLE,
-  DIFF_HEADER_STYLE,
   PANE_STYLE,
-  SECONDARY_BTN,
   SIDEBAR_RESIZER_STYLE,
   sidebarStyle,
   WORKSPACE_STYLE,
 } from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 const EMPTY_BRANCHES: readonly GitBranchListEntry[] = [];
 const HISTORY_PAGE_SIZE = 50;
@@ -580,6 +580,26 @@ function failSync(context: SyncExecutionContext, error: unknown): void {
   context.setError(formatGitError(error));
 }
 
+function fetchOrPullOutcome(
+  context: SyncExecutionContext,
+  operation: "fetch" | "pull",
+  result: GitSyncExecuteResponse,
+  t: I18nTranslate,
+): SyncOutcomeView {
+  const label = t(
+    operation === "fetch" ? "gitClientWindow.sync.fetch" : "gitClientWindow.sync.pull",
+  );
+  const presentation = syncOutcomePresentation(label, result.status, t);
+  const upstream = result.upstream;
+  if (operation === "fetch" && result.status === "succeeded" && upstream?.gone === true) {
+    return {
+      ...syncOutcomeWithMetrics(context, presentation, t),
+      deletedUpstream: { ref: upstream.ref, sourceBranch: result.branch },
+    };
+  }
+  return syncOutcomeWithMetrics(context, presentation, t, result);
+}
+
 function settleFetchOrPullSync(
   context: SyncExecutionContext,
   operation: "fetch" | "pull",
@@ -588,14 +608,7 @@ function settleFetchOrPullSync(
   optionalT: OptionalWidgetTranslate,
 ): Promise<void> | undefined {
   if (result === undefined) return undefined;
-  const label =
-    operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
-  const outcome = syncOutcomeWithMetrics(
-    context,
-    syncOutcomePresentation(label, result.status, t),
-    t,
-    result,
-  );
+  const outcome = fetchOrPullOutcome(context, operation, result, t);
   if (operation !== "pull" || result.status !== "succeeded") {
     completeSync(context, outcome, true);
     return undefined;
@@ -944,7 +957,7 @@ function CommitWorkspacePane({
 }): ReactNode {
   return (
     <section
-      style={COMMIT_WORKSPACE_PANE_STYLE}
+      className={styles.cmpWorkspacePane}
       aria-label={label}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The right pane remains a named keyboard-scrollable region while it hosts the commit workspace.
       tabIndex={0}
@@ -973,11 +986,13 @@ function GitRightPaneContent(props: GitRightPaneContentProps): ReactNode {
   const content = props.mode === "pull-request" ? props.pullRequestPane : props.mergePane;
   return (
     <section ref={props.rightPaneRef} style={PANE_STYLE} aria-label={label}>
-      <div style={DIFF_HEADER_STYLE}>
-        <button type="button" style={SECONDARY_BTN} onClick={props.returnToDiff}>
-          <ChevronRightIcon size={12} style={{ transform: "rotate(180deg)" }} />{" "}
+      <div className={styles.cmpDiffHeader}>
+        <Button onClick={props.returnToDiff}>
+          <span aria-hidden="true" className={styles.cmpBackIcon}>
+            <ChevronRightIcon size={12} />
+          </span>
           {props.t("gitClientWindow.action.backToDiff")}
-        </button>
+        </Button>
       </div>
       {content}
     </section>
@@ -1348,7 +1363,7 @@ function RemotesReadNotice({
   const optionalT = useOptionalWidgetTranslate();
   if (failure === null) return null;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       <GitReadNotice
         read="gitRemotes"
         message={optionalT("gitClientWindow.remotes.loadFailed")}
@@ -1359,13 +1374,6 @@ function RemotesReadNotice({
     </div>
   );
 }
-
-const CREATED_BRANCH_NOTICE_STYLE: CSSProperties = {
-  display: "block",
-  margin: "0 0 8px",
-  font: "500 12.5px var(--font-ui)",
-  color: "var(--fg)",
-};
 
 // A branch action's outcome, and the branch a failed follow-up switch left created (#3645).
 function BranchOutcomeBanner({
@@ -1379,9 +1387,9 @@ function BranchOutcomeBanner({
 }): ReactNode {
   const createdBranchName = outcome?.createdBranchName;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       {createdBranchName === undefined ? null : (
-        <output data-testid="git-branch-created-notice" style={CREATED_BRANCH_NOTICE_STYLE}>
+        <output data-testid="git-branch-created-notice" className={styles.cmpCreatedBranch}>
           {optionalT("gitClientWindow.branch.createdPendingSwitch", { branch: createdBranchName })}
         </output>
       )}
@@ -1417,7 +1425,7 @@ function PushNotice({
     ]),
   );
   return (
-    <div ref={place} tabIndex={-1} style={shown === null ? undefined : { padding: "10px 18px" }}>
+    <div ref={place} tabIndex={-1} className={shown === null ? undefined : styles.cmpPushNotice}>
       {shown === null ? null : (
         <PersonSendNotice
           reason={shown.reason}
@@ -1481,7 +1489,7 @@ function ConnectedRepositoryError({
 }): ReactNode {
   if (lockedToActiveRoot || selectedPath === null || error === null) return null;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       <RepositoryErrorNotice error={error} busy={busy} onRetry={onRetry} />
     </div>
   );
@@ -1685,16 +1693,39 @@ function reviewOriginPush(projectId: string, branch: string): SyncRequest {
   };
 }
 
+type PendingPushReview = Extract<PushStage, { readonly kind: "ask" }>;
+
+function pushQuestionFor(
+  stage: PushStage | null,
+  projectId: string | null,
+): PendingPushReview | null {
+  return stage?.kind === "ask" && stage.input.projectId === projectId ? stage : null;
+}
+
+function syncViewWithPushReview(
+  view: SyncView,
+  stage: PendingPushReview | null,
+  t: OptionalWidgetTranslate,
+): SyncView {
+  if (stage === null || !sendsCommits(view)) return view;
+  const { remoteAlias, sourceBranchName, remoteBranchName } = stage.input;
+  if (
+    view.remoteAlias !== remoteAlias ||
+    view.sourceBranchName !== sourceBranchName ||
+    view.remoteBranchName !== remoteBranchName
+  )
+    return view;
+  return { ...view, description: pushReviewCountText(stage.review.commitCount, t) };
+}
+
 function PushQuestion({
   stage,
-  projectId,
   onAnswer,
 }: {
-  readonly stage: PushStage | null;
-  readonly projectId: string | null;
+  readonly stage: PendingPushReview | null;
   readonly onAnswer: (confirmed: boolean) => void;
 }): ReactNode {
-  if (stage?.kind !== "ask" || stage.input.projectId !== projectId) return null;
+  if (stage === null) return null;
   return (
     <PersonPushConfirmDialog
       review={stage.review}
@@ -2820,6 +2851,7 @@ export function GitClientWindow({
   );
 
   const syncView = deriveSyncView(activeSummary, summaryRead.loading, t, hasActiveConflicts);
+  const pushQuestion = pushQuestionFor(pushStage, selectedPath);
   const toolbarRepositories = repositoryToolbarList(
     repositories,
     selectedPath,
@@ -3026,19 +3058,9 @@ export function GitClientWindow({
     },
   );
   return (
-    <div ref={workspaceRef} style={WORKSPACE_STYLE} aria-label="Git">
+    <div ref={workspaceRef} className={styles.cmpWindow} style={WORKSPACE_STYLE} aria-label="Git">
       <h2 className="rv-sr-only">Git</h2>
-      <p
-        role="status"
-        aria-live="polite"
-        style={{
-          position: "absolute",
-          width: 1,
-          height: 1,
-          overflow: "hidden",
-          clip: "rect(0 0 0 0)",
-        }}
-      >
+      <p role="status" aria-live="polite" className="rv-sr-only">
         {rightPaneAnnouncement}
       </p>
       <RepositoryToolbar
@@ -3050,7 +3072,12 @@ export function GitClientWindow({
         branchesError={readFailureForDisplay(branchesRead, activeStatus)}
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
-        syncView={syncViewForDisplay(syncView, visibleSummaryError, t, hasActiveConflicts)}
+        syncView={syncViewForDisplay(
+          syncViewWithPushReview(syncView, pushQuestion, t),
+          visibleSummaryError,
+          t,
+          hasActiveConflicts,
+        )}
         syncBusy={syncBusy}
         syncOutcome={syncOutcome}
         syncError={syncError}
@@ -3239,7 +3266,7 @@ export function GitClientWindow({
           onConfirm={confirmWorktreeMutation}
         />
       )}
-      <PushQuestion stage={pushStage} projectId={selectedPath} onAnswer={answerPush} />
+      <PushQuestion stage={pushQuestion} onAnswer={answerPush} />
       {connectToChatOpen && selectedPath !== null ? (
         <ConnectToChatDialog
           projectId={selectedPath}

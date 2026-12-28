@@ -19,6 +19,7 @@ import {
   type PortableFailureNotifierFn,
 } from "./portable-launch-notifier.js";
 import {
+  canRelayInstalledLauncherNote,
   relayInstalledLauncherNote,
   writeLaunchFailureNote,
   type LaunchFailureReason,
@@ -1135,9 +1136,35 @@ function finishPortableLaunch(
     commandOptions.launchFailure?.record("installed-launcher-unavailable");
     notifyPortableFailureIfNeeded(code, message, env, io, deps, commandOptions);
   } else if (code !== 0) {
-    relayInstalledLauncherNote(env, result.launcherPid, result.expectsRelay, () => {
-      reportLaunchNoteFailure(io);
-    });
+    reportInstalledLauncherFailure(result, env, io, deps, commandOptions);
   }
   return code;
+}
+
+// The installed launcher shows its own message. It can also end before its CLI runs (a blocked
+// runtime), so this command records its own line whatever the installed side managed to write.
+function reportInstalledLauncherFailure(
+  result: InstalledLauncherResult,
+  env: EnvSource,
+  io: CliIo,
+  deps: PortableSetupDeps,
+  options: PortableCliOptions,
+): void {
+  const state = { failed: false };
+  const reportFailure = (): void => {
+    state.failed = true;
+    reportLaunchNoteFailure(io);
+  };
+  const requested = canRelayInstalledLauncherNote(env, reportFailure);
+  if (requested) {
+    relayInstalledLauncherNote(env, result.launcherPid, result.expectsRelay, reportFailure);
+  }
+  let note: "failed" | "written" | "not-requested" = requested ? "written" : "not-requested";
+  if (state.failed) note = "failed";
+  emitPortableLaunchFailed(
+    options.securityLogSink,
+    "launch-error",
+    note,
+    smartAppControlForFailure(env, deps),
+  );
 }

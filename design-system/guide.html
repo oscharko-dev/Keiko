@@ -380,14 +380,74 @@
               <p>
                 Use the content area after zoom. Chat below 430 CSS pixels wide uses its mini view.
                 Under 360 wide or 320 high use minimal Chat, keeping the draft when the layout
-                changes. Other windows use the registered minimum width and height. Below either,
-                show the window icon, name and a quiet instruction to enlarge or zoom out.
+                changes. Other windows use the registered content width and height. Below either
+                size, show the window icon and title with a button that fits the content inside the
+                window's existing zoom range. Keep this panel at its ordinary size. At minimum zoom
+                offer Unlock layout if needed, then Full screen. A full-screen window can offer Zoom
+                workspace out while the workspace zoom can still decrease.
               </p>
               <p>
                 <strong>Access</strong> · Keep keyboard access to resize and zoom. Move focus to the
-                frame when content becomes unavailable. Announce the fallback once and restore the
-                previous control when the pane fits.
+                frame when the recovery button disappears. Keep the fallback scrollable so its
+                action is visible on keyboard focus.
               </p>
+              <div id="small-window-recovery" class="row">
+                <div class="card compact-stack" lang="en">
+                  <strong>Too small to show Git</strong>
+                  <span>Enlarge the window or zoom its content out</span>
+                  <div><button class="c-btn">Fit content</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <strong>Zu klein für Git</strong>
+                  <span>Vergrößere das Fenster oder zoome den Inhalt heraus</span>
+                  <div><button class="c-btn">Inhalt einpassen</button></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Unlock the layout to enlarge this window.</span>
+                  <div><button class="c-btn">Unlock layout</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span>Entsperre die Anordnung, um dieses Fenster zu vergrößern.</span>
+                  <div><button class="c-btn">Anordnung entsperren</button></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Use the full workspace to make room for this window.</span>
+                  <div><button class="c-btn">Full screen</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span
+                    >Nutze die ganze Arbeitsfläche, um Platz für dieses Fenster zu schaffen.</span
+                  >
+                  <div><button class="c-btn">Vollbild</button></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Zoom the workspace out to make room for this window.</span>
+                  <div><button class="c-btn">Zoom workspace out</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span
+                    >Verkleinere die Arbeitsfläche, um Platz für dieses Fenster zu schaffen.</span
+                  >
+                  <div><button class="c-btn">Arbeitsfläche verkleinern</button></div>
+                </div>
+              </div>
+              <p>At the lowest zoom levels for both the content and the workspace:</p>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Zoom the browser out to make room for this window.</span>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span
+                    >Verkleinere den Browser-Zoom, um Platz für dieses Fenster zu schaffen.</span
+                  >
+                </div>
+              </div>
             </div>
             <div class="compact-stack">
               <h3>New chat and Files</h3>

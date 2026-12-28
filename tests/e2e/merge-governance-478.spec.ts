@@ -70,6 +70,7 @@ function previewBody(pr: string): unknown {
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     policyOutcome: "approval-gated",
     requiresApproval: true,
     headRefHash: HEAD_REF_HASH,
@@ -223,15 +224,17 @@ function artifactPath(name: ArtifactName): string {
   return resolved;
 }
 
-async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise<void> {
+async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise<string> {
   await interceptGovernedMergeRoutes(page, ledger);
-  await seedGitWindow(page, createGitEditorWorkspace().root);
+  const { root } = createGitEditorWorkspace();
+  await seedGitWindow(page, root);
   await page.goto("/");
   const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
   await expect(git.getByRole("button", { name: "Branch: main" })).toBeVisible();
   await git.getByRole("button", { name: "Merge…", exact: true }).click();
   await expect(git.getByRole("region", { name: "Merge", exact: true })).toBeVisible();
   await expect(page.getByTestId("gm-empty")).toHaveCount(0);
+  return root;
 }
 
 async function fillTarget(page: Page, pr: string): Promise<void> {
@@ -249,10 +252,11 @@ async function assertNotMergeableIsBlocked(page: Page, ledger: RouteLedger): Pro
 
   const readiness = page.getByTestId("gm-readiness");
   await expect(readiness).toBeVisible();
-  await expect(readiness).toContainText("Mergeable: no");
-  await expect(readiness).toContainText("blocker: conflicts");
-  // AC3: the readiness block surfaces recovery guidance, not just the bare code.
-  await expect(readiness).toContainText("resolve-conflicts");
+  await expect(readiness.getByText(/Resolve them on GitHub or in Git/u)).toBeVisible();
+  const technical = readiness.locator("details");
+  await expect(technical.getByText(/blocker: conflicts.*resolve-conflicts/u)).toBeHidden();
+  await technical.getByText("Technical details").click();
+  await expect(technical.getByText(/blocker: conflicts.*resolve-conflicts/u)).toBeVisible();
 
   // The only merge affordance must be disabled — no approval mint or execute request is reachable.
   await expect(page.getByTestId("gm-submit")).toBeDisabled();
@@ -280,7 +284,10 @@ async function assertMergeableReachesGovernedExecute(
 
   // High-risk confirmation gates the Merge button until explicitly checked (AC1).
   await expect(page.getByTestId("gm-submit")).toBeDisabled();
-  await page.getByLabel("I confirm this high-risk merge").check();
+  const approval = page.getByTestId("gm-approval");
+  const confirmation = "I confirm this high-risk merge";
+  await approval.getByText(confirmation, { exact: true }).click();
+  await expect(approval.getByRole("checkbox", { name: confirmation })).toBeChecked();
   await expect(page.getByTestId("gm-submit")).toBeEnabled();
   // Confirming alone mints nothing and merges nothing: only the explicit Merge click reaches the routes.
   expect(ledger.approveBodies).toHaveLength(0);
@@ -289,8 +296,7 @@ async function assertMergeableReachesGovernedExecute(
   await page.getByTestId("gm-submit").click();
   const outcome = page.getByTestId("gm-outcome");
   await expect(outcome).toBeVisible();
-  await expect(outcome).toContainText("merge: succeeded");
-  await expect(outcome).toContainText("merged: yes");
+  await expect(outcome.getByText("GitHub merged the pull request.")).toBeVisible();
 
   expect(ledger.approveBodies).toHaveLength(1);
   expect(ledger.executeBodies).toHaveLength(1);
@@ -346,7 +352,7 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
     notes: [
       "The packaged Git window opens GovernedMergeCard from its Merge toolbar action.",
       "Merge routes intercepted with governed JSON for determinism; routing enforcement is proven by the integration/route/contract suites.",
-      "The UI exposes no merge-anyway escape: the Merge button is disabled when not mergeable, and gated behind the eligible-strategy + high-risk confirmation otherwise; it mints the server-issued approval claim via /merge/approve, then always routes through /merge/execute with that claim and renders its governed response verbatim.",
+      "The Merge button stays disabled while readiness blocks the action. An eligible strategy and explicit high-risk confirmation enable it. The browser sends the server-issued approval from /merge/approve to /merge/execute and shows a plain-language result with the original values in Technical details.",
     ],
     artifacts: ARTIFACT_NAMES,
   };
@@ -366,9 +372,19 @@ test("Issue #478 — browser merge path cannot bypass governed readiness/approva
     mutationOrder: [],
   };
 
-  await openGovernedMergeWindow(page, ledger);
+  const root = await openGovernedMergeWindow(page, ledger);
   await assertNotMergeableIsBlocked(page, ledger);
-  await page.locator("body").screenshot({ path: artifactPath("governed-merge-block.png") });
+  // The workspace toolbar includes the absolute checkout path. Capture the complete Merge region.
+  const panel = page.getByRole("region", { name: "Merge", exact: true });
+  const contents = await panel.evaluate((node) =>
+    [node.textContent, ...Array.from(node.querySelectorAll("input"), (input) => input.value)].join(
+      "\n",
+    ),
+  );
+  expect(contents).not.toContain(root);
+  expect(contents).not.toMatch(/\/private\/|\/var\/folders\/|\/Users\/|[A-Za-z]:\\/u);
+  await expect(panel.getByTestId("gm-submit")).toBeInViewport({ ratio: 1 });
+  await panel.screenshot({ path: artifactPath("governed-merge-block.png") });
   await assertMergeableReachesGovernedExecute(page, ledger);
 
   writeEvidenceManifest(ledger);

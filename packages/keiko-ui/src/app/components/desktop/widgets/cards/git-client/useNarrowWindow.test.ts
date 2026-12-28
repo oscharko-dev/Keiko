@@ -2,39 +2,49 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useNarrowWindow, useShowRequested } from "./useNarrowWindow";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.documentElement.style.removeProperty("font-size");
+});
 
 describe("useNarrowWindow (#4967)", () => {
-  it("stacks below the stacking width and keeps the layout while the window has none", () => {
-    let resized: () => void = () => undefined;
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          resized = callback;
-        }
-        observe(): void {}
-        disconnect(): void {}
-      },
-    );
-    let width = 895;
-    const element = document.createElement("div");
-    Object.defineProperty(element, "offsetWidth", { get: () => width });
-    const ref = { current: element };
-    const { result } = renderHook(() => useNarrowWindow(ref));
-    const resizeTo = (next: number): boolean => {
-      width = next;
-      act(() => resized());
-      return result.current;
-    };
+  it.each([
+    ["16px", 896],
+    ["20px", 1120],
+  ] as const)(
+    "matches the inclusive 56rem container query at root font %s",
+    (fontSize, boundary) => {
+      document.documentElement.style.fontSize = fontSize;
+      let resized: (entries: readonly { contentRect: { width: number } }[]) => void = () =>
+        undefined;
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback: typeof resized) {
+            resized = callback;
+          }
+          observe(): void {}
+          disconnect(): void {}
+        },
+      );
+      let width: number = boundary - 1;
+      const element = document.createElement("div");
+      Object.defineProperty(element, "offsetWidth", { get: () => Math.round(width) });
+      const ref = { current: element };
+      const { result } = renderHook(() => useNarrowWindow(ref));
+      const resizeTo = (next: number): boolean => {
+        width = next;
+        act(() => resized([{ contentRect: { width } }]));
+        return result.current;
+      };
 
-    expect(result.current).toBe(true);
-    expect(resizeTo(896)).toBe(false);
-    expect(resizeTo(400)).toBe(true);
-    expect(resizeTo(896)).toBe(false);
-    // A minimized window reports no width at all.
-    expect(resizeTo(0)).toBe(false);
-  });
+      expect(result.current).toBe(true);
+      expect(resizeTo(boundary)).toBe(true);
+      expect(resizeTo(boundary + 0.25)).toBe(false);
+      expect(resizeTo(0)).toBe(false);
+      expect(resizeTo(400)).toBe(true);
+    },
+  );
 });
 
 describe("useShowRequested (#4967)", () => {

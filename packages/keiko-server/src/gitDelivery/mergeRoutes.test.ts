@@ -316,7 +316,11 @@ function providerResponse(body: unknown, status = 200): GitHubHttpReadResult {
 
 function connectedMergeReads(merged: boolean): Record<string, GitHubHttpReadResult> {
   return {
-    "/repositories/21": providerResponse({ allow_squash_merge: true }),
+    "/repositories/21": providerResponse({
+      allow_squash_merge: true,
+      allow_rebase_merge: false,
+      allow_merge_commit: false,
+    }),
     "/repositories/21/pulls/42/reviews": providerResponse([]),
     "/repositories/21/branches/main/protection": providerResponse({}, 404),
     "/repositories/21/branches/main": providerResponse({ name: "main", protected: false }),
@@ -511,6 +515,153 @@ describe("merge preview (read-only)", () => {
     expect(body.recommendation).toBe("needs-approval");
   });
 
+  it("reports missing Code task authority before any approval or merge call", async () => {
+    const adapter = recordingMergeAdapter({ ...READY_PROVIDER, headRefHash: "1".repeat(40) });
+    const activity: ServerLogEvent[] = [];
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const issue = vi.spyOn(approvalStore, "issue");
+    const handler = createHandleMergePreview({
+      execution: seams({
+        approvalStore,
+        mergeAdapterFactory: () => adapter.adapter,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+
+    const res = await handler(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-preview-no-task" },
+      deps({ gitDeliveryAuthority: undefined }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      mergeAuthority: "no-code-task",
+      server: "https://github.com",
+      readiness: { mergeable: true },
+    });
+    const observation = activity.find(({ op }) => op === "git.delivery.readiness.observed");
+    expect(observation).toMatchObject({
+      correlationId: "merge-preview-no-task",
+      status: 200,
+      extra: { state: "observed", mergeAuthority: "no-code-task" },
+    });
+    expect(observation?.errorKind).toBeUndefined();
+    expect(activity.some(({ op }) => op === "git.delivery.authority.denied")).toBe(false);
+    expect(
+      expectActivityLogProof(
+        "git.delivery.readiness.observed.emitted-line",
+        formatActivityLogProofLine(observation ?? {}),
+      ),
+    ).toMatchObject({ mergeAuthority: "no-code-task" });
+    expect(issue).not.toHaveBeenCalled();
+    expect(adapter.merges()).toBe(0);
+  });
+
+  it("keeps the preview and link when the local authority record cannot be read", async () => {
+    const adapter = recordingMergeAdapter({ ...READY_PROVIDER, headRefHash: "1".repeat(40) });
+    const activity: ServerLogEvent[] = [];
+    const current = vi.fn(() => {
+      throw new Error("private authority store detail", {
+        cause: new Error("private query detail"),
+      });
+    });
+    const result = await createHandleMergePreview({
+      execution: seams({
+        mergeAdapterFactory: () => adapter.adapter,
+        activityLog: { write: (event): void => void activity.push(event) },
+      }),
+    })(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-preview-authority-read" },
+      deps({
+        gitDeliveryAuthority: undefined,
+        codingRuntimeSnapshotStore: {
+          deliveredPullRequests: { current },
+        } as unknown as CodingRuntimeSnapshotStore,
+      }),
+    );
+
+    expect(current).toHaveBeenCalledOnce();
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      mergeAuthority: "unavailable",
+      server: "https://github.com",
+      readiness: { mergeable: true },
+    });
+    const observed = activity.find(({ op }) => op === "git.delivery.readiness.observed");
+    expect(observed).toMatchObject({
+      status: 200,
+      errorKind: "internal",
+      correlationId: "merge-preview-authority-read",
+      extra: {
+        state: "observed",
+        providerError: false,
+        mergeAuthority: "unavailable",
+        mergeAuthorityReadFailed: true,
+      },
+    });
+    expect(Array.isArray(observed?.extra?.causeChain)).toBe(true);
+    expect(JSON.stringify(activity)).not.toContain("private authority store detail");
+    expect(adapter.merges()).toBe(0);
+  });
+
+  it.each([
+    ["1", "available"],
+    ["2", "no-code-task"],
+  ] as const)(
+    "checks the observed head against the delivered record (%s)",
+    async (head, expected) => {
+      const current = vi.fn(() => ({
+        runId: "run-settled",
+        envelopeDigest: "e".repeat(64),
+        headSha: "1".repeat(40),
+      }));
+      const settled = deps({
+        gitDeliveryAuthority: undefined,
+        codingRuntimeSnapshotStore: {
+          deliveredPullRequests: { current },
+        } as unknown as CodingRuntimeSnapshotStore,
+      });
+      const adapter = recordingMergeAdapter({ ...READY_PROVIDER, headRefHash: head.repeat(40) });
+
+      const result = await createHandleMergePreview({
+        execution: seams({ mergeAdapterFactory: () => adapter.adapter }),
+      })(ctxFor(PREVIEW, mergeBody({ expectedHeadRefHash: "1".repeat(40) })), settled);
+
+      expect(result.body).toMatchObject({ mergeAuthority: expected, headRefHash: head.repeat(40) });
+      expect(current).toHaveBeenCalledWith({
+        remoteDigest: githubOriginDigest(githubComOrigin("oscharko-dev/Keiko")),
+        prNumber: 42,
+      });
+      expect(adapter.merges()).toBe(0);
+    },
+  );
+
+  it.each([
+    { pullRequest: prState({ externalId: "43" }) },
+    { pullRequest: prState({ baseBranchName: "another-base" }) },
+    { pullRequest: prState({ headBranchName: "other/branch" }) },
+    { headRefHash: "1111111" },
+    { headRefHash: undefined },
+    { providerError: true },
+  ])("keeps an unverified merge target unavailable (%j)", async (unverified) => {
+    const adapter = recordingMergeAdapter({
+      ...READY_PROVIDER,
+      headRefHash: "1".repeat(40),
+      ...unverified,
+    });
+    const result = await createHandleMergePreview({
+      execution: seams({ mergeAdapterFactory: () => adapter.adapter }),
+    })(ctxFor(PREVIEW, mergeBody()), deps());
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ mergeAuthority: "unavailable" });
+    expect(adapter.merges()).toBe(0);
+  });
+
   it("reports the precise readiness blockers for a not-mergeable PR (AC3)", async () => {
     const blocked = recordingMergeAdapter({
       pullRequest: prState({
@@ -535,6 +686,76 @@ describe("merge preview (read-only)", () => {
     expect(conflictsBlocker?.remediation).toBe("user-actionable");
     expect(conflictsBlocker?.actionHint).toBe("resolve-conflicts");
     expect(body.recommendation).toBe("blocked");
+  });
+
+  it("records an observed empty strategy list as a known refusal", async () => {
+    const activity: ServerLogEvent[] = [];
+    const handler = createHandleMergePreview({
+      execution: seams({
+        mergeAdapterFactory: () =>
+          recordingMergeAdapter({
+            ...READY_PROVIDER,
+            providerCapableStrategies: [],
+          }).adapter,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+    const res = await handler(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-strategies-empty" },
+      deps(),
+    );
+    expect(res.body).toMatchObject({
+      requestedStrategyEligible: false,
+      eligibleStrategies: [],
+      readiness: { blockers: [expect.objectContaining({ code: "strategy-unavailable" })] },
+    });
+    expect(activity.find(({ op }) => op === "git.delivery.readiness.observed")).toMatchObject({
+      correlationId: "merge-strategies-empty",
+      extra: { state: "observed", strategyCount: 0 },
+    });
+  });
+
+  it("reports unreadable strategy eligibility separately from a verified policy refusal", async () => {
+    const activity: ServerLogEvent[] = [];
+    const handler = createHandleMergePreview({
+      execution: seams({
+        mergeAdapterFactory: () =>
+          recordingMergeAdapter({
+            ...READY_PROVIDER,
+            providerError: true,
+          }).adapter,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+    const res = await handler(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-strategies-unavailable" },
+      deps(),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      requestedStrategyEligible: null,
+      eligibleStrategies: [],
+      readiness: {
+        mergeable: false,
+        blockers: [expect.objectContaining({ code: "provider-error" })],
+      },
+    });
+    expect(res.body).not.toHaveProperty("selectedDefaultStrategy");
+    const readiness = activity.filter(({ op }) => op === "git.delivery.readiness.observed");
+    expect(readiness).toHaveLength(1);
+    expect(readiness[0]?.extra).not.toHaveProperty("strategyCount");
+    expect(readiness[0]).toMatchObject({
+      correlationId: "merge-strategies-unavailable",
+      extra: { state: "unknown", providerError: true },
+    });
   });
 
   it("marks a provider-incapable strategy as not eligible (AC2)", async () => {
@@ -1339,7 +1560,7 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
     mergeRemoteReadCalls.length = 0;
   });
 
-  it("records unknown readiness and structured throws without provider bodies", async () => {
+  it.each([false, true])("records a structured provider throw (preview: %s)", async (preview) => {
     const events: ServerLogEvent[] = [];
     const result = await readMergeProviderReadiness(
       WIRING_COMMAND,
@@ -1355,10 +1576,12 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
             Promise.reject(new Error("private provider body")),
           mergePullRequest: (): Promise<never> => Promise.reject(new Error("must not merge")),
         }),
+        ...(preview ? { inspectAuthority: () => "unavailable" as const } : {}),
       },
       "readiness-correlation",
     );
     expect(result.providerError).toBe(true);
+    expect(result.mergeAuthority).toBe(preview ? "unavailable" : undefined);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       op: "git.delivery.readiness.observed",
@@ -1366,6 +1589,9 @@ describe("readMergeProviderReadiness — default merge-adapter termination wirin
       errorKind: "internal",
       extra: { state: "unknown", providerError: true },
     });
+    if (preview) {
+      expect(events[0]).toMatchObject({ status: 200, extra: { mergeAuthority: "unavailable" } });
+    }
     expect(JSON.stringify(events)).not.toContain("private provider body");
     const persisted = expectActivityLogProof(
       "git.delivery.readiness.observed.emitted-line",

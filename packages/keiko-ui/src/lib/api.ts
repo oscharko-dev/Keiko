@@ -3545,6 +3545,8 @@ export interface GitDeliveryMergePreviewResponse {
   readonly actionKind: "merge";
   readonly repositoryDigest?: string;
   readonly server?: string;
+  // Read-only observation. Approve and execute each still check the live authority.
+  readonly mergeAuthority?: "available" | "no-code-task" | "unavailable";
   readonly baseBranchName: string;
   readonly headBranchName: string;
   readonly prExternalId: string;
@@ -3555,7 +3557,8 @@ export interface GitDeliveryMergePreviewResponse {
   // default; it defaults the selection to selectedDefaultStrategy (AC2).
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategy[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategy;
-  readonly requestedStrategyEligible: boolean;
+  // Null when GitHub’s repository settings or branch rules could not be verified.
+  readonly requestedStrategyEligible: boolean | null;
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
   readonly requiresApproval: boolean;

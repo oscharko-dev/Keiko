@@ -338,10 +338,18 @@ The Git window's settled Fetch/Pull result uses only the execute response's post
 (#4414, 2026-11-16). It shows each known ahead/behind count and omits unknown counts; the cached
 summary from before the operation never supplies these values. Push has no post-operation counts
 in its response, so its result carries status and duration alone. No extra read is added for these
-metrics. Existing repository invalidation, scope sequencing and Pull's editor-buffer reconciliation
-remain unchanged. The existing client stage lifecycle records `git-sync-outcome` when the current
+metrics. Settling Fetch or Pull clears the shared server summary cache before the caller can ask
+for a refresh. This covers a Pull that changes tracking refs before its join fails. The client
+stage lifecycle records `git-sync-outcome` when the current
 scope accepts a result presentation, with no repository or text content; this immediate presentation
 decision has duration zero, independently of the operation duration shown in the window.
+A successful Fetch that observes a deleted upstream omits the incomparable counts. The
+window offers a normal Push to that tracking branch and names the deletion while the selected
+branch and its tracking state match the observation.
+
+The toolbar can identify local branch divergence before a push review. While a confirmation is
+open, the toolbar and the question use the same server-reviewed delivery count when their
+repository, remote, source branch and target branch agree.
 
 ### D4 — Fetch/pull deliberately do NOT enter `GitDeliveryActionKind` / `runGitMutation`
 
@@ -638,9 +646,15 @@ the extension grants no new authority and requires no schema-version bump.
 ## Presentation convention
 
 The git-client surfaces that consume these routes compose existing `globals.css` design-system
-tokens through inline styles and introduce no `globals.css` changes. They therefore respect the
+tokens and introduce no `globals.css` changes. What stands inside the window is styled by one CSS
+Module, `GitClient.module.css`, because container queries and hover states cannot be inline styles.
+The shell, whose two columns become rows in a narrow window, keeps its inline styles in
+`git-client-styles.ts`; the dialogs keep inline styles of their own and share a few from that file.
+Every action button of the window and its dialogs is the shared `Button`; the pull request and merge
+views keep their own buttons, and tabs, rows, menu options and the diff scope switch are native
+controls (#4967). The surfaces respect the
 [ADR-0051](ADR-0051-design-system-visual-regression-and-acceptance-gate.md) visual-regression and
-acceptance gate by construction: no new token, theme override, or stylesheet rule is added, so the
+acceptance gate by construction: no new token, theme override, or global rule is added, so the
 `#1300` `globals.css.test.ts` proof remains untouched.
 
 ## Related

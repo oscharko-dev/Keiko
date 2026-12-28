@@ -12,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { useDialogTabTrap } from "../../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock";
-import { disabledStyle, PRIMARY_BTN, SECONDARY_BTN } from "./git-client-styles";
+import { Button } from "../../shared/Button";
 
 // The modal layer of the design system: above the dropdown layer, below toasts and tooltips.
 const OVERLAY_STYLE: CSSProperties = {
@@ -37,16 +37,6 @@ const PANEL_STYLE: CSSProperties = {
   borderRadius: "var(--radius-lg)",
   background: "var(--surface-primary)",
   boxShadow: "var(--shadow-pop)",
-};
-
-// The action that destroys something looks like what it is, not like the main call to action: the
-// design system's danger outline. A solid danger fill under the inverse ink read 2.85:1 in the light
-// theme, below WCAG AA (#4667); danger-colored text on the card surface passes in both themes.
-const DANGER_BTN: CSSProperties = {
-  ...PRIMARY_BTN,
-  border: "1px solid color-mix(in oklch, var(--feedback-danger) 45%, transparent)",
-  background: "var(--card)",
-  color: "var(--feedback-danger)",
 };
 
 const ACTIONS_STYLE: CSSProperties = {
@@ -121,20 +111,18 @@ function ConfirmActions({
   onConfirm,
 }: ConfirmActionsProps): ReactNode {
   const cancelButton = (
-    <button ref={cancelRef} type="button" style={SECONDARY_BTN} onClick={onCancel}>
+    <Button ref={cancelRef} onClick={onCancel}>
       {cancelLabel}
-    </button>
+    </Button>
   );
   return (
     <div style={ACTIONS_STYLE}>
       {cancelButton}
       {confirmLabel === undefined ? null : (
-        <button
-          type="button"
-          style={{
-            ...(tone === "danger" ? DANGER_BTN : PRIMARY_BTN),
-            ...disabledStyle(confirmBlocked),
-          }}
+        <Button
+          // The action that destroys something looks like what it is: the danger outline. A solid
+          // danger fill read 2.85:1 in the light theme, below WCAG AA (#4667).
+          variant={tone}
           aria-disabled={confirmBlocked}
           data-tone={tone}
           onClick={(event): void => {
@@ -145,7 +133,7 @@ function ConfirmActions({
           }}
         >
           {confirmLabel}
-        </button>
+        </Button>
       )}
     </div>
   );

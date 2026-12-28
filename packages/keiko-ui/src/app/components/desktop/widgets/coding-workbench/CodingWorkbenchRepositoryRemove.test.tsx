@@ -266,9 +266,12 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     const remove = screen.getByRole("button", { name: "Remove" });
     expect(remove).toHaveAttribute("data-tone", "danger");
     // #4667: near-black ink on the solid danger fill read 2.85:1 in the light theme; the danger
-    // outline keeps the design system's danger color as text on the card surface.
-    expect(remove.style.color).toBe("var(--feedback-danger)");
-    expect(remove.style.background).toBe("var(--card)");
+    // outline of the shared Button keeps danger as the text color. Button.test.tsx pins its ink and
+    // fill, and the dialog behind it stays on the card surface.
+    expect(remove.className).toMatch(/cmpButton_danger/);
+    const panel = screen.getByRole("alertdialog").firstElementChild;
+    expect(panel).toBeInstanceOf(HTMLElement);
+    expect((panel as HTMLElement).style.background).toBe("var(--surface-primary)");
   });
 
   it("tells an open Coding History that tasks went with the repository", async () => {
