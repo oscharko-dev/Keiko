@@ -1,5 +1,6 @@
 // The job classification and the actions form one decision table. The workflow
 // still owns event eligibility, runner labels and its executable matrix.
+import { knownCorrectionInputs } from "./ci-correction.mjs";
 const columns = "A Q S P U C B W M T N".split(" ");
 const labels = [
   "Change",
@@ -75,6 +76,12 @@ function productKind(active) {
   if (active.every((path) => /^packages\/keiko-[a-z0-9-]+\/src\//u.test(path)))
     return "One product package";
   return "Full";
+}
+
+// Keep the measurement owners defined by the signed correction proposal.
+// They decide which earlier results still apply, including on an opted-in suite.
+export function reviewedCorrection(paths) {
+  return !paths.some((path) => SELECTOR.test(path)) && knownCorrectionInputs(paths);
 }
 
 export function changeKind(paths) {
@@ -488,7 +495,12 @@ export function planFor(kind, key, leg = "") {
 export function renderDecisions() {
   const rows = [labels];
   for (const [kind, cells] of Object.entries(decisions)) rows.push([kind, ...cells]);
-  const lines = rows.map((row) => `| ${row.join(" | ")} |`);
-  lines.splice(1, 0, `|${"---|".repeat(labels.length)}`);
-  return lines.join("\n");
+  const widths = labels.map((_, column) => Math.max(3, ...rows.map((row) => row[column].length)));
+  const lines = rows.map((row) => row.map((cell, index) => cell.padEnd(widths[index])));
+  lines.splice(
+    1,
+    0,
+    widths.map((width) => "-".repeat(width)),
+  );
+  return lines.map((row) => `| ${row.join(" | ")} |`).join("\n");
 }

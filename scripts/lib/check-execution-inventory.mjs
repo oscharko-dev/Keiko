@@ -129,6 +129,16 @@ function stepChecks(step, scripts) {
     : checks;
 }
 
+function hasTrustedOmission(jobId, job) {
+  const exact = `!contains(needs.verified-tree.outputs.ci-out, ',${jobId},') && !cancelled() && `;
+  // GitHub && binds more tightly than ||. Never claim an exclusion when
+  // a trailing alternative outside the parenthesized event test can run.
+  const path = job.if?.slice(("${{ " + exact).length);
+  if (!job.if?.startsWith("${{ " + exact) || !path?.startsWith("(github.event_name")) return false;
+  if (path.includes(" || ") && !/^[^)]*\|\|[^)]*\)(?: && [^|]+)? \}\}$/u.test(path)) return false;
+  return true;
+}
+
 // Only exact conditions on the trusted result can partition a job. Unknown
 // expressions participate in every row, including the default full event.
 export function applicableInPlan(jobId, job, step, plan) {
@@ -137,12 +147,7 @@ export function applicableInPlan(jobId, job, step, plan) {
     const guard = "${{ !cancelled() && " + selector + " != '' }}";
     return plan === "Version cut" || job.if !== guard;
   }
-  const exact = `!contains(needs.verified-tree.outputs.ci-out, ',${jobId},') && !cancelled() && `;
-  // GitHub && binds more tightly than ||. Never claim an exclusion when
-  // a trailing alternative outside the parenthesized event test can run.
-  const path = job.if?.slice(("${{ " + exact).length);
-  if (!job.if?.startsWith("${{ " + exact) || !path?.startsWith("(github.event_name")) return true;
-  if (path.includes(" || ") && !/^[^)]*\|\|[^)]*\)(?: && [^|]+)? \}\}$/u.test(path)) return true;
+  if (!hasTrustedOmission(jobId, job)) return true;
   return planFor(plan, `ci/${jobId}`) !== "out";
 }
 

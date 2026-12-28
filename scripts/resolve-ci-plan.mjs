@@ -5,10 +5,12 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   jobGroups,
   planFor,
+  reviewedCorrection,
   changeKind,
   forcedMatrix,
   isolatedPlan,
 } from "./lib/ci-test-concept.mjs";
+import { versionReceipt } from "./lib/ci-version-receipt.mjs";
 import { measuredPaths, releasePlan } from "./resolve-ci-version-cut.mjs";
 
 export function omissions(kind, workflow = "ci") {
@@ -59,24 +61,34 @@ function canMeasure(env) {
   );
 }
 
-async function classifyPaths(paths, env, cwd, release) {
+async function classifyPaths(paths, env, cwd, release, receipt) {
   if (!paths.length) return ordinary("no changed files");
   const { kind, product } = sourcePlan(paths);
+  if (reviewedCorrection(paths)) return { ...ordinary(paths[0]), canCorrect: true };
   if (kind === "Full")
     return ordinary(paths.find((path) => changeKind([path]) === "Full") ?? paths[0]);
   if (!product) return { cut: false, row: kind, reason: paths[0] };
-  if (paths.includes("package.json")) return await release(env, cwd);
+  if (paths.includes("package.json")) {
+    if (env.KEIKO_PLAN_WORKFLOW) return receipt(env, cwd);
+    return release(env, cwd);
+  }
   return {
     ...ordinary(paths.find((path) => sourcePlan([path]).product) ?? paths[0]),
     canCorrect: true,
   };
 }
 
-export async function measuredPlan(env, cwd, changed = measuredPaths, release = releasePlan) {
+export async function measuredPlan(
+  env,
+  cwd,
+  changed = measuredPaths,
+  release = releasePlan,
+  receipt = versionReceipt,
+) {
   if (!canMeasure(env)) return ordinary("event or override");
   try {
     const paths = changed(env, cwd);
-    return await classifyPaths(paths, env, cwd, release);
+    return await classifyPaths(paths, env, cwd, release, receipt);
   } catch (error) {
     return ordinary(error.message);
   }

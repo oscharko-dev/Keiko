@@ -82,7 +82,7 @@ describe("the test contract (#5026)", () => {
     const rows = inventory
       .split("### Job ledger")[1]
       .split("\n")
-      .filter((line) => line.startsWith("| "));
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| ---"));
     const covered = new Set();
     for (const line of rows.slice(1)) {
       const [, flow, , , leg, group] = line.split("|").map((cell) => cell.trim());

@@ -53,6 +53,9 @@ const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
  * `job/step`, by what happens to them. A step that is not listed turns the check red.
  */
 export const OTHER_STEPS = Object.freeze({
+  "GitHub only: publish the measured base and exact candidate in the successful attempt's job record": [
+    "change-scope/Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}",
+  ],
   "GitHub only: read the merge object without running it so the trusted base can classify the diff":
     [
       "input-plan/Read portable-assets merge revision as data",

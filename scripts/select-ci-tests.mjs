@@ -26,6 +26,11 @@ function git(cwd, ...args) {
   });
 }
 
+function recordModeMatches(header) {
+  const [before, after] = header.slice(1).split(" ");
+  return before === after;
+}
+
 /** Every change of the candidate against the base, with its status, refusing special files. */
 export function changedEntries(cwd, base, candidate) {
   const records = git(cwd, "diff", "--raw", "--no-renames", "-z", base, candidate, "--").split(
@@ -38,6 +43,8 @@ export function changedEntries(cwd, base, candidate) {
       /^:(?:000000|100644|100755) (?:000000|100644|100755) [a-f0-9]+ [a-f0-9]+ ([AMD])$/u.exec(
         records[index],
       );
+    if (match && match[1] === "M" && !recordModeMatches(records[index]))
+      throw new Error("mode change: " + records[index + 1]);
     if (match === null) throw new Error("Change includes a special file");
     entries.push({ status: match[1], path: records[index + 1] });
   }

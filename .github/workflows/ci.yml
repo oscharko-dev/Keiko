@@ -236,6 +236,9 @@ jobs:
           KEIKO_CI_FULL_TESTS: ${{ vars.KEIKO_CI_FULL_TESTS }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/resolve-ci-plan.mjs
+      - name: Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}
+        if: steps.plan.outputs.ci-plan == 'Version cut'
+        run: echo "The trusted base reproduced the version diff on this exact merge revision."
       - name: Record the test scope for evidence reuse
         if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

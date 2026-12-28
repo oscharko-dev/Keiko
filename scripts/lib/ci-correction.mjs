@@ -69,6 +69,10 @@ export const policy = Object.freeze({
   "cross-platform-smoke": native,
 });
 
+export function knownCorrectionInputs(paths) {
+  return paths.length > 0 && paths.every(path=>inputs.has(path));
+}
+
 export function affected(job, paths, table = policy) {
   const reads = table[job];
   if (!Array.isArray(reads) || !Array.isArray(paths) || paths.length === 0) return true;

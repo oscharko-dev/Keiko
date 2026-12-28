@@ -6,7 +6,7 @@ import { measuredPaths } from "../resolve-ci-version-cut.mjs";
 import { describe, expect, it } from "vitest";
 import { changeKind, forcedMatrix, eventPlan } from "../lib/ci-test-concept.mjs";
 import { checksFor, runScope } from "../run-ci-scope.mjs";
-import { sourcePlan, measuredPlan, omissions } from "../resolve-ci-plan.mjs";
+import { sourcePlan, measuredPlan, omissions, planOutputs } from "../resolve-ci-plan.mjs";
 
 const examples = [
   [
@@ -128,6 +128,25 @@ describe("top-level non-product admission", () => {
       expect((await measuredPlan(sameRepo, ".", read)).row).toBe("");
     }
   });
+  it.each([
+    "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts",
+    "tests/e2e/coding-workbench-work-in-busy.spec.ts",
+    "scripts/__tests__/support/compile-c.mjs",
+  ])("lets the producer matcher see #5028 on %s", async (path) => {
+    const pick = async (env, cwd) => measuredPlan(env, cwd, () => [path]);
+    const { fields } = await planOutputs(sameRepo, ".", pick);
+    expect(fields["allow-correction"]).toBe("true");
+    expect(fields["ci-plan"]).toBe("");
+    for (const unknown of ["new-file.txt", "scripts/resolve-ci-plan.mjs"]) {
+      const result = await measuredPlan(sameRepo, ".", () => [path, unknown]);
+      expect(result.canCorrect).not.toBe(true);
+    }
+    const forced = await measuredPlan({ ...sameRepo, KEIKO_CI_FULL_TESTS: "true" }, ".", () => [
+      path,
+    ]);
+    expect(forced.canCorrect).not.toBe(true);
+  });
+
   it("conserves a product measurement and keeps the changed test", async () => {
     const [number, kind, file] = examples[0];
     const result = await measuredPlan(sameRepo, ".", () => [file]);
@@ -249,6 +268,46 @@ describe("real changed test runners", () => {
     expect(checks.flat(2)).toContain("check:release-required-workflows");
     expect(checks.flat(2)).toContain("test:coverage:scripts:merge");
   });
+  it("rejects a mode-only change to a document", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "plan-test-"));
+    const git = (...args) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=CI fixture",
+          "-c",
+          "user.email=ci@example.test",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      ).trim();
+    try {
+      git("init", "-q");
+      writeFileSync(join(cwd, "README.md"), "a");
+      git("add", ".");
+      git("commit", "-qm", "initial");
+      const base = git("rev-parse", "HEAD");
+      git("config", "core.filemode", "false");
+      git("update-index", "--chmod=+x", "README.md");
+      git("commit", "-qm", "correction");
+      const head = git("rev-parse", "HEAD");
+      const tree = git("rev-parse", "HEAD^{tree}");
+      const candidate = git("commit-tree", tree, "-p", base, "-p", head, "-m", "merge");
+      git("checkout", "-q", "--detach", base);
+      const mode = {
+        KEIKO_CHANGE_BASE_SHA: base,
+        KEIKO_CHANGE_HEAD_SHA: head,
+        KEIKO_CANDIDATE_SHA: candidate,
+      };
+      expect(() => measuredPaths(mode, cwd)).toThrow("mode");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("measures an added file and a deletion on a real candidate", () => {
     const cwd = mkdtempSync(join(tmpdir(), "plan-test-"));
     const git = (...args) =>

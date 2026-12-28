@@ -2013,7 +2013,8 @@ describe("this repository", () => {
       expect(job.steps[0].with["fetch-depth"]).toBe(0);
       const checkout = smoke().steps.find(({ uses }) => uses?.startsWith("actions/checkout@"));
       expect(checkout.with).toMatchObject({
-        "fetch-depth": "${{ (env.OURS == 'true' || needs.verified-tree.outputs.ci-plan == 'Version cut') && '0' || '1' }}",
+        "fetch-depth":
+          "${{ (env.OURS == 'true' || needs.verified-tree.outputs.ci-plan == 'Version cut') && '0' || '1' }}",
       });
       const decide = job.steps.at(-1);
       expect(decide.env).toEqual({

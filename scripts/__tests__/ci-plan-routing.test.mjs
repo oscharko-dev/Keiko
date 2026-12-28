@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { omissions, planOutputs } from "../resolve-ci-plan.mjs";
+import { versionReceipt, admissionId } from "../lib/ci-version-receipt.mjs";
+import { omissions, planOutputs, measuredPlan } from "../resolve-ci-plan.mjs";
 
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
 const { jobs } = parse(source);
@@ -206,5 +207,115 @@ describe("the actual required shell decision", () => {
     expect(evaluateSelected("Version cut", { "cross-platform-smoke": "skipped" })).toBe(1);
     expect(evaluateSelected("Documents only", { ui: "success" })).toBe(1);
     expect(evaluateSelected("Check scripts", { "coverage-scripts": "skipped" })).toBe(1);
+  });
+});
+
+it("never asks independent owners to run the version generators of #5029 again", async () => {
+  const env = {
+    GITHUB_REPOSITORY: "owner/repo",
+    GITHUB_BASE_REF: "dev",
+    GITHUB_EVENT_NAME: "pull_request",
+    KEIKO_HEAD_REPOSITORY: "owner/repo",
+    KEIKO_PLAN_WORKFLOW: "portable-assets",
+  };
+  const reproduce = () => {
+    throw new Error("duplicate installation");
+  };
+  const paths = () => ["package.json", "CHANGELOG.md"];
+  const proof = async () => ({ cut: true, reason: "trusted producer" });
+  expect((await measuredPlan(env, ".", paths, reproduce, proof)).cut).toBe(true);
+  expect(
+    (
+      await measuredPlan(env, ".", paths, reproduce, async () => ({
+        cut: false,
+        reason: "missing",
+      }))
+    ).cut,
+  ).toBe(false);
+});
+
+describe("one release producer, no borrowing by runner label", () => {
+  const env = {
+    GITHUB_REPOSITORY: "owner/repo",
+    KEIKO_CHANGE_BASE_SHA: "a".repeat(40),
+    KEIKO_CANDIDATE_SHA: "b".repeat(40),
+    KEIKO_CHANGE_HEAD_SHA: "c".repeat(40),
+  };
+  const repo = { full_name: env.GITHUB_REPOSITORY };
+  const run = {
+    id: 195,
+    path: ".github/workflows/ci.yml",
+    event: "pull_request",
+    head_sha: env.KEIKO_CHANGE_HEAD_SHA,
+    repository: repo,
+    head_repository: repo,
+    run_attempt: 1,
+  };
+  const pass = { status: "completed", conclusion: "success", name: admissionId(env) };
+  const job = {
+    ...pass,
+    run_attempt: 1,
+    name: "Change scope",
+    run_id: run.id,
+    head_sha: run.head_sha,
+    steps: [pass],
+  };
+
+  function read(producer = run, owner = job) {
+    return async (path) =>
+      path.includes("/attempts/")
+        ? { total_count: 1, jobs: [owner] }
+        : { workflow_runs: [producer] };
+  }
+  it("requires the exact merge, attempt and successful step", async () => {
+    expect((await versionReceipt(env, ".", read())).cut).toBe(true);
+    const authority = jobs["change-scope"].steps.find(({ name }) =>
+      name?.startsWith("Version reproduction "),
+    );
+    expect(authority.if).toBe("steps.plan.outputs.ci-plan == 'Version cut'");
+    expect(authority.name).toBe(
+      "Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}",
+    );
+    for (const name of [
+      "portable-assets",
+      "windows-governed-checks",
+      "windows-native-toolchain",
+      "workbench-journeys",
+    ]) {
+      expect(omissions("Version cut", name)).not.toBe(",,");
+    }
+  });
+  it.each([
+    { conclusion: "cancelled" },
+    { conclusion: "skipped" },
+    { conclusion: "failure" },
+    { steps: [] },
+    { head_sha: "d".repeat(40) },
+    { run_id: 396 },
+    { run_attempt: 2 },
+    { steps: [{ ...pass, conclusion: "failure" }] },
+    { steps: [{ ...pass, name: admissionId({ ...env, KEIKO_CANDIDATE_SHA: "e".repeat(40) }) }] },
+  ])("rejects foreign, red and unmeasured jobs %j", async (extra) => {
+    expect((await versionReceipt(env, ".", read(run, { ...job, ...extra }))).cut).toBe(false);
+  });
+  it.each([
+    { head_repository: { full_name: "fork/repo" } },
+    { event: "push" },
+    { conclusion: "cancelled" },
+    { conclusion: "failure" },
+    { run_attempt: 0 },
+  ])("refuses an inadmissible attempt %j", async (extra) => {
+    expect((await versionReceipt(env, ".", read({ ...run, ...extra }))).cut).toBe(false);
+  });
+  it("runs ordinary controls without a complete inventory", async () => {
+    const page = async (path) =>
+      path.includes("/attempts/") ? { total_count: 2, jobs: [job] } : { workflow_runs: [run] };
+    expect((await versionReceipt(env, ".", page)).cut).toBe(false);
+    const incomplete = async () => ({ workflow_runs: [] });
+    const waits = [];
+    expect((await versionReceipt(env, ".", incomplete, async (ms) => waits.push(ms))).cut).toBe(
+      false,
+    );
+    expect(waits).toHaveLength(11);
   });
 });
