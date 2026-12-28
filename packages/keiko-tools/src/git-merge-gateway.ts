@@ -43,7 +43,10 @@ import type {
   GitMergeRejectionReason,
   GitMergeStrategyPolicy,
 } from "@oscharko-dev/keiko-contracts";
-import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
+import type {
+  GitMergeConfirmation,
+  GitMergeStrategyEligibility,
+} from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import {
   deriveEligibleMergeStrategies,
   gitMergeReadinessFor,
@@ -495,25 +498,40 @@ async function readReadiness(
   const strategyPolicy = deps.strategyPolicy ?? {
     allowedStrategies: [...GIT_DELIVERY_MERGE_STRATEGY_HINTS],
   };
-  const eligibility = deriveEligibleMergeStrategies(
+  const { summary } = evaluateMergeProviderReadiness(
     command.mergeStrategy,
     strategyPolicy,
-    provider.providerCapableStrategies,
-    // The base branch's own history rule decides whether a merge-commit-shaped strategy can
-    // succeed at all; the gateway already reads it, and an ineligible request now surfaces as the
-    // existing user-actionable `strategy-unavailable` blocker instead of a provider rejection.
-    { linearHistoryRequired: provider.branchProtection?.linearHistoryRequired ?? false },
+    provider,
   );
-  const summary = gitMergeReadinessFor({
-    ...(provider.pullRequest !== undefined ? { pullRequest: provider.pullRequest } : {}),
-    ...(provider.checks !== undefined ? { checks: provider.checks } : {}),
-    ...(provider.branchProtection !== undefined
-      ? { branchProtection: provider.branchProtection }
-      : {}),
-    strategyEligible: eligibility.requestedEligible,
-    ...(provider.providerError === true ? { providerError: true } : {}),
-  });
   return { provider, summary };
+}
+
+/** Project the same provider observations into Preview and the live merge gate. */
+export function evaluateMergeProviderReadiness(
+  requested: GitDeliveryMergeStrategyHint,
+  policy: GitMergeStrategyPolicy,
+  provider: GitMergeProviderReadiness,
+): {
+  readonly eligibility: GitMergeStrategyEligibility | undefined;
+  readonly summary: GitMergeReadinessSummary;
+} {
+  const { providerError, pullRequest, checks, branchProtection } = provider;
+  // A failed read can miss capabilities or the base branch's history rule. Only complete facts
+  // establish which strategies are allowed and whether the eligible set is empty.
+  const eligibility =
+    providerError === true
+      ? undefined
+      : deriveEligibleMergeStrategies(requested, policy, provider.providerCapableStrategies, {
+          linearHistoryRequired: branchProtection?.linearHistoryRequired ?? false,
+        });
+  const summary = gitMergeReadinessFor({
+    pullRequest,
+    checks,
+    branchProtection,
+    strategyEligible: eligibility?.requestedEligible,
+    providerError,
+  });
+  return { eligibility, summary };
 }
 
 async function runMergeAdapter(

@@ -160,6 +160,7 @@ Preview distinguishes a verified empty intersection from a read that could not v
 capabilities or branch rules. An incomplete read reports unknown requested-strategy eligibility and
 offers no strategies. A new Preview retires the previous choices until its own response arrives.
 The correlated readiness observation records the provider strategy count only for a complete read.
+Preview and the live merge gate project these facts through the same provider readiness evaluation.
 
 
 ### D5 — Provider-failure normalization: neutral rejection enum in contracts, GitHub classifier in keiko-tools

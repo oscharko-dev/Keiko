@@ -19,9 +19,7 @@ import type {
   GitMergeStrategyPolicy,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  deriveEligibleMergeStrategies,
   gitMergeBlockerActionHintFor,
-  gitMergeReadinessFor,
   gitMergeRecommendationFor,
   type GitMergeConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
@@ -45,6 +43,7 @@ import {
 } from "@oscharko-dev/keiko-tools";
 import {
   createGitHubMergeAdapter,
+  evaluateMergeProviderReadiness,
   providerPullRequestMatchesCommand,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
@@ -417,26 +416,11 @@ function deriveMergePreviewParts(
     activeProviderCapabilities: [],
   });
   const effective = evaluateGitMergeEffectivePolicy(decision, command.baseBranchName, []);
-  // An incomplete read can miss either repository capabilities or the base branch's rules.
-  // An empty intersection is a result only when those observations are complete.
-  const eligibility =
-    provider.providerError === true
-      ? undefined
-      : deriveEligibleMergeStrategies(
-          command.mergeStrategy,
-          strategyPolicy,
-          provider.providerCapableStrategies,
-          { linearHistoryRequired: provider.branchProtection?.linearHistoryRequired ?? false },
-        );
-  const readiness = gitMergeReadinessFor({
-    ...(provider.pullRequest !== undefined ? { pullRequest: provider.pullRequest } : {}),
-    ...(provider.checks !== undefined ? { checks: provider.checks } : {}),
-    ...(provider.branchProtection !== undefined
-      ? { branchProtection: provider.branchProtection }
-      : {}),
-    strategyEligible: eligibility?.requestedEligible,
-    ...(provider.providerError === true ? { providerError: true } : {}),
-  });
+  const { eligibility, summary: readiness } = evaluateMergeProviderReadiness(
+    command.mergeStrategy,
+    strategyPolicy,
+    provider,
+  );
   const requiresApproval = effective.outcome === "approval-gated";
   return {
     effectiveOutcome: effective.outcome,
