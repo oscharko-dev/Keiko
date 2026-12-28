@@ -3427,14 +3427,58 @@ describe("runPortableCli", () => {
     );
 
     expect(code).toBe(1);
-    // two lines, in order: the failed upgrade, then the end of the command. The command's reason (the
-    // one the box and the note carry) is the relaunch's: Keiko does not run at all, which is what the
-    // person must act on; the failed upgrade is recorded as its own line.
+    // Three lines, in order: the failed upgrade, the end of the installed command with the
+    // relaunch's reason (the one the box and the note carry: Keiko does not run at all, which is
+    // what the person must act on), then the clicked command, which cannot know what ran below it.
     const failed = logged.filter((event) => event.op === "portable.launch.failed");
     expect(failed.map((event) => event.extra?.reason)).toEqual([
       "upgrade-failed",
       "health-timeout",
+      "launch-error",
     ]);
+  });
+
+  // The installed launcher can end before its CLI runs (a blocked runtime), so no line comes from the
+  // installed side: the clicked command records its own.
+  it("records its own failure line when the installed launcher ends non-zero before its CLI runs", async () => {
+    const root = tempRoot();
+    const home = join(root, "home");
+    const stateDir = join(root, "state");
+    const target: PortableTarget = "windows-x64";
+    const managedRoot = managedRootForTarget(home, target);
+    const env = windowsPortableEnv(home);
+    const source = writePortableFixture(join(root, "downloaded"), target, "0.2.11");
+    const args = portableLaunchArgs(target, source, managedRoot, stateDir);
+    const logged: SecurityLogEvent[] = [];
+    const deps: PortableSetupDeps = {
+      homedir: () => home,
+      now: () => NOW,
+      securityLogSinkFactory: () => ({ write: (event): void => void logged.push(event) }),
+      notifyFailureFn: () => undefined,
+      smartAppControlStateFn: () => "unknown",
+      spawnFn: () => spawn(process.execPath, ["-e", ""], { stdio: "ignore" }),
+    };
+    expect(await runPortableCli(args, capture().io, env, deps)).toBe(0);
+    logged.length = 0;
+
+    const code = await runPortableCli(args, capture().io, env, {
+      ...deps,
+      // The capability question is answered; the start itself ends before any CLI runs.
+      spawnFn: (_command, launcherArgs) =>
+        spawn(process.execPath, ["-e", launcherArgs.length > 0 ? "" : "process.exit(5)"], {
+          stdio: "ignore",
+        }),
+    });
+
+    expect(code).toBe(5);
+    const failed = logged.filter((event) => event.op === "portable.launch.failed");
+    expect(failed.map((event) => [event.errorKind, event.extra?.reason])).toEqual([
+      ["unavailable", "launch-error"],
+    ]);
+    expect(failed[0]?.extra).toMatchObject({
+      launcherBox: "not-requested",
+      smartAppControl: "unknown",
+    });
   });
 
   // #4358: every non-zero exit of `portable launch` leaves a closed reason (for the native
