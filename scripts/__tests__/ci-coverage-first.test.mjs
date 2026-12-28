@@ -19,6 +19,8 @@ const BESIDE_THE_SHARDS = [
   "coverage-first",
   "hotfix-lane",
   "mac-coverage",
+  // Runs only when the change is measurement records, and then no shard does.
+  "measurement-records",
   "mac-proof",
   "mac-smoke-proof",
   "protected-branch-gate",

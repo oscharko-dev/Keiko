@@ -476,7 +476,11 @@ function answeringMachine(event, outputs = {}) {
   const ours = String(interpolate(jobs["mac-proof"].outputs.ours, scope));
   const leg = expressionScope({
     matrix: { platform_target: "macos-arm64", runner: "macos-26" },
-    needs: { "mac-proof": { result: "success", outputs: { ours } } },
+    github: { event_name: event, base_ref: "dev", ref: "refs/heads/dev" },
+    needs: {
+      "mac-proof": { result: "success", outputs: { ours } },
+      "verified-tree": { outputs: {} },
+    },
   });
   return interpolate(jobs["portable-secure-read"]["runs-on"], leg);
 }
@@ -504,25 +508,25 @@ posix("after a merge, a proof answers only while it counts", () => {
   it.each([
     ["its key was removed", () => []],
     ["another signer is registered", () => [newKey("other").public]],
-  ])("sends the leg to a hosted Mac once %s", (_, signers) => {
+  ])("routes a refused proof to the nightly control once %s", (_, signers) => {
     const pr = merged();
     registered(signers());
     squashed(pr);
     expect(decidedBy(pr, "push").covered).toBe("[]");
-    expect(ofDev(pr)).toBe("macos-26");
+    expect(ofDev(pr)).toBe("ubuntu-latest");
   });
 
-  it("sends the leg to a hosted Mac without a proof, and after the switch is off", () => {
+  it("defers to nightly control without a proof and after the switch is off", () => {
     const pr = touching("src/change.txt");
     squashed(pr);
-    expect(ofDev(pr)).toBe("macos-26");
+    expect(ofDev(pr)).toBe("ubuntu-latest");
     // `mac-proof` is skipped by the switch, so it says nothing.
-    expect(answeringMachine("push")).toBe("macos-26");
+    expect(answeringMachine("push")).toBe("ubuntu-latest");
   });
 
   const ofPullRequest = (pr) => answeringMachine("pull_request", decidedBy(pr, "pull_request"));
 
-  it("demands a proof of a pull request wherever one counts or can still come", () => {
+  it("checks a signed measurement when present and routes a pending proof to the Linux summary", () => {
     const pr = pullRequest();
     expect(ofPullRequest(pr)).toBe("ubuntu-latest");
     sign(pr);
@@ -539,13 +543,13 @@ posix("after a merge, a proof answers only while it counts", () => {
         return {};
       },
     ],
-  ])("sends a pull request to a hosted Mac once %s", (_, spoil) => {
+  ])("defers the measurement to nightly control once %s", (_, spoil) => {
     const pr = pullRequest();
     const options = spoil();
     git(work, "checkout", "-q", "--detach", pr.base);
     git(work, "merge", "-q", "--no-ff", pr.head, "-m", "merge");
     if (options.signature !== undefined) sign(pr, {}, options);
-    expect(ofPullRequest(pr)).toBe("macos-26");
+    expect(ofPullRequest(pr)).toBe("ubuntu-latest");
   });
 });
 
@@ -599,11 +603,11 @@ posix("a check that a release runs on a hosted Mac", () => {
     expect(covered(pr)).toEqual([OTHER]);
   });
 
-  it("is not signed for a release", async () => {
+  it("reserves release smoke for nightly control and the release gate", async () => {
     const pr = release();
     const { code, text } = await prove(pr, machine(), ["--key", key.path, "--check", OTHER]);
     expect(code).toBe(2);
-    expect(text).toContain("a release is checked on GitHub only");
+    expect(text).toContain("nightly control or the release gate measures the release on GitHub");
     expect(proofRefs()).toBe("");
   });
 });
@@ -698,6 +702,15 @@ posix("the wait for a proof", () => {
       pauses: 2,
       output: `covered=["${CHECK}"]\nopen=["${CHECK}","${OTHER}"]\n`,
     });
+  });
+
+  it("reopens the full question when dev changes while the proof is absent", () => {
+    const pr = pullRequest();
+    const revoke = (pause) => {
+      if (pause === 2)
+        moveDev(WORKFLOW_PATH, WORKFLOW.replace("timeout-minutes: 10", "timeout-minutes: 11"));
+    };
+    expect(waiting(pr, WAIT, revoke)).toMatchObject({ pauses: 2, output: "covered=[]\nopen=[]\n" });
   });
 
   it("waits one hour at most, whatever minutes it was given", () => {
@@ -914,7 +927,9 @@ posix("the verifier as the workflow runs it", () => {
     vi.spyOn(console, "log").mockImplementation((line) => lines.push(line));
     const args = ["--base", pr.base, "--require", CHECK];
     expect(main(args, work, { GITHUB_OUTPUT: join(root, "output") })).toBe(status);
-    expect(lines.join("\n").includes("re-run the failed jobs")).toBe(!proven);
+    expect(
+      lines.join("\n").includes("run the decision jobs again after signing the current tree"),
+    ).toBe(!proven);
   });
 
   it("takes one pushed commit for a merge only when the run says it is a push", () => {
@@ -1813,19 +1828,16 @@ describe("this repository", () => {
     // Without it the condition on `proven-gates` would always read as nothing proven.
     expect(job.needs).toBe("verified-tree");
     expect(job.if).toBe(
-      "${{ !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') && " +
+      "${{ !contains(needs.verified-tree.outputs.ci-out, ',mac-proof,') && !contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read,') && " +
         "!contains(needs.verified-tree.outputs.proven-gates, ',portable-secure-read/macos-arm64,') && " +
         "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
         "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
         "github.event.pull_request.state == 'open' && " +
         "github.event.pull_request.head.repo.full_name == github.repository && " +
-        "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
+        "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) && needs.verified-tree.outputs.measurements-only != 'true' }}",
     );
     expect(job.outputs).toEqual({
-      ours:
-        "${{ github.event_name == 'pull_request' && " +
-        "contains(steps.decide.outputs.open, '\"mac-arm64-secure-read\"') || " +
-        "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
+      ours: "${{ " + "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
     });
     // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
     expect(job.steps[0].with["fetch-depth"]).toBe(0);
@@ -1882,7 +1894,7 @@ describe("this repository", () => {
       expect(step.run).toContain("git show FETCH_HEAD:scripts/verify-mac-proof.mjs");
       expect(step.run).toContain('node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"');
     }
-    expect(required.if).toBe("env.OURS == 'true'");
+    expect(required.if).toBe("env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'");
     expect(required.run).toContain(`--require ${own.checks[0].id}`);
     // A pipe would swallow the verdict: the runner's shell has no pipefail.
     expect(required.run).not.toContain("|");
@@ -1923,6 +1935,7 @@ describe("this repository", () => {
       (step) =>
         // A leg `dev` reuses asks nothing: that step only says so.
         step.if !== "env.PROVEN == 'true'" &&
+        step.name !== "Mac measurement deferred" &&
         step.name !== require &&
         !step.uses?.startsWith("actions/checkout@"),
     );
@@ -1937,6 +1950,7 @@ describe("this repository", () => {
     const deciding = () => parse(workflow).jobs["mac-smoke-proof"];
     const scopeFor = (os, ours) =>
       expressionScope({
+        github: { event_name: "schedule", base_ref: "", ref: "refs/heads/dev" },
         matrix: { os, leg: "full" },
         needs: {
           "mac-smoke-proof": { result: "success", outputs: ours === undefined ? {} : { ours } },
@@ -1958,7 +1972,10 @@ describe("this repository", () => {
 
     it("runs nothing of the change where our Mac answers", () => {
       const rest = smoke().steps.filter(
-        (step) => step.name !== require && !step.uses?.startsWith("actions/checkout@"),
+        (step) =>
+          step.name !== "Mac measurement deferred" &&
+          step.name !== require &&
+          !step.uses?.startsWith("actions/checkout@"),
       );
       // A step for Windows or macOS does not start on the Linux runner that asks for the proof.
       const elsewhere = ["env.OURS != 'true'", "runner.os == 'Windows'", "runner.os == 'macOS'"];
@@ -1975,7 +1992,7 @@ describe("this repository", () => {
         "actions/checkout",
         "decide",
       ]);
-      // A hosted Mac does the leg when this job is skipped or fails.
+      // An absent decision defers to the scheduled full control.
       expect(smoke().if).toContain("!cancelled()");
       expect(smoke().needs).toContain("mac-smoke-proof");
     });
@@ -1984,19 +2001,20 @@ describe("this repository", () => {
       const job = deciding();
       expect(job.needs).toEqual(["change-scope", "verified-tree"]);
       expect(job.if).toBe(
-        "${{ needs.change-scope.outputs.documentation-only != 'true' && " +
+        "${{ !contains(needs.verified-tree.outputs.ci-out, ',mac-smoke-proof,') && needs.change-scope.outputs.documentation-only != 'true' && " +
           "!contains(needs.verified-tree.outputs.proven-gates, ',cross-platform-smoke,') && " +
           "vars.KEIKO_MAC_PROOF != 'off' && ((github.event_name == 'push' && " +
           "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
           "github.event.pull_request.state == 'open' && " +
           "github.event.pull_request.head.repo.full_name == github.repository && " +
-          "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
+          "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) && needs.verified-tree.outputs.measurements-only != 'true' }}",
       );
       // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
       expect(job.steps[0].with["fetch-depth"]).toBe(0);
       const checkout = smoke().steps.find(({ uses }) => uses?.startsWith("actions/checkout@"));
       expect(checkout.with).toMatchObject({
-        "fetch-depth": "${{ env.OURS == 'true' && '0' || '1' }}",
+        "fetch-depth":
+          "${{ (env.OURS == 'true' || needs.verified-tree.outputs.ci-plan == 'Version cut') && '0' || '1' }}",
       });
       const decide = job.steps.at(-1);
       expect(decide.env).toEqual({
@@ -2018,7 +2036,7 @@ describe("this repository", () => {
     const SMOKE = '["mac-arm64-smoke"]';
 
     it.each([
-      ["a pull request whose proof can still come", "pull_request", "[]", SMOKE, true],
+      ["a pull request still awaiting a proof", "pull_request", "[]", SMOKE, false],
       ["a pull request no proof can answer", "pull_request", "[]", "[]", false],
       ["a push of dev with a proof that counts", "push", SMOKE, SMOKE, true],
       // `dev` does not wait, so the chance of a proof is not enough there.
@@ -2032,7 +2050,10 @@ describe("this repository", () => {
       ["the secure-read leg of a pull request", "require", "mac-arm64-secure-read", leg, "20"],
     ])("waits inside %s for the signed proof", (_, __, check, job, minutes) => {
       const required = job().steps.find((step) => step.name === require);
-      expect(required.if).toBe("env.OURS == 'true'");
+      const decision = job === smoke ? "mac-smoke-proof" : "mac-proof";
+      expect(required.if).toBe(
+        "env.OURS == 'true' && needs." + decision + ".outputs.ours == 'true'",
+      );
       expect(required.env.BASE_SHA).toBe(
         "${{ github.event.pull_request.base.sha || github.event.before }}",
       );
@@ -2074,16 +2095,17 @@ describe("this repository", () => {
   });
 
   it.each([
-    ["true", "ubuntu-latest"],
-    ["false", "macos-26"],
-    [undefined, "macos-26"],
-  ])("takes the Apple Silicon leg off the hosted Mac when ours is %s", (ours, runner) => {
+    ["true", "ubuntu-latest", true],
+    ["false", "macos-26", false],
+    [undefined, "macos-26", false],
+  ])("routes Apple Silicon outside dev when ours is %s", (ours, runner, expected) => {
     const outputs = ours === undefined ? {} : { ours };
     const scope = expressionScope({
+      github: { event_name: "pull_request", base_ref: "release" },
       matrix: { platform_target: "macos-arm64", runner: "macos-26" },
-      needs: { "mac-proof": { result: "success", outputs } },
+      needs: { "mac-proof": { result: "success", outputs }, "verified-tree": { outputs: {} } },
     });
     expect(interpolate(leg()["runs-on"], scope)).toBe(runner);
-    expect(interpolate(leg().env.OURS, scope)).toBe(ours === "true");
+    expect(interpolate(leg().env.OURS, scope)).toBe(expected);
   });
 });

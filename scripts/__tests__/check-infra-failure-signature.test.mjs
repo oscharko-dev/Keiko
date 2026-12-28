@@ -768,11 +768,24 @@ describe("the dev rehearsal", () => {
   });
 
   it.each([
+    ".github/workflows/macos-native-boundary.yml",
+    ".github/workflows/npm-folder-qualify.yml",
+  ])("does not reserve a PR place for nightly qualification %s", (name) => {
+    const { decision, rerun } = sweep({ active: { in_progress: running(name) } });
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(
+      own.id,
+      path,
+      expect.objectContaining({ keepsEarlierStages: false }),
+    );
+  });
+
+  it.each([
     ["requested", ".github/workflows/ci.yml"],
-    ["waiting", ".github/workflows/npm-folder-qualify.yml"],
+    ["waiting", ".github/workflows/portable-assets.yml"],
     ["queued", ".github/workflows/ci.yml"],
     ["pending", ".github/workflows/coding-workbench-customer-shape.yml"],
-    ["in_progress", ".github/workflows/macos-native-boundary.yml"],
+    ["in_progress", ".github/workflows/portable-assets.yml"],
   ])("waits while a %s pull request run of %s needs the runners", (status, workflowPath) => {
     const { decision, rerun } = sweep({ active: { [status]: running(workflowPath) } });
     expect(decision).toMatchObject({

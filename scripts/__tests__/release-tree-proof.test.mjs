@@ -9,13 +9,10 @@ import {
   treeProvenReleaseJobs,
 } from "../lib/release-tree-proof.mjs";
 
-// #4804: 1.5.17 lost three publish attempts because GitHub assigned no macOS arm64 runner to the
-// customer-shape and native-boundary jobs, which the pull request had already passed on the same tree.
-
+// Every success in this fixture was measured by the nightly run on the release commit.
 const REPO = "oscharko-dev/Keiko";
 const SHA = "a".repeat(40);
 const HEAD = "b".repeat(40);
-const TREE = "c".repeat(40);
 const [CUSTOMER, BOUNDARY] = TREE_PROVEN_RELEASE_JOBS;
 
 function ok(value) {
@@ -31,8 +28,8 @@ function check(entry, index, overrides = {}) {
     app: { slug: "github-actions" },
     conclusion: "success",
     details_url: `https://github.com/${REPO}/actions/runs/${String(runId)}/job/${String(jobId)}`,
-    head_sha: HEAD,
-    name: entry.pullRequestCheck,
+    head_sha: SHA,
+    name: entry.nightlyCheck,
     status: "completed",
     ...overrides,
   };
@@ -41,7 +38,10 @@ function check(entry, index, overrides = {}) {
 function job(index, overrides = {}) {
   return {
     conclusion: "success",
-    head_sha: HEAD,
+    head_sha: SHA,
+    name: TREE_PROVEN_RELEASE_JOBS[index].nightlyCheck,
+    id: 800 + index,
+    run_attempt: 1,
     run_id: 900 + index,
     status: "completed",
     ...overrides,
@@ -50,9 +50,13 @@ function job(index, overrides = {}) {
 
 function run(entry, index, overrides = {}) {
   return {
-    event: "pull_request",
+    event: "schedule",
+    run_attempt: 1,
+    head_branch: "dev",
+    status: "completed",
+    conclusion: "success",
     head_repository: { full_name: REPO },
-    head_sha: HEAD,
+    head_sha: SHA,
     id: 900 + index,
     path: entry.workflowPath,
     repository: { full_name: REPO },
@@ -61,14 +65,11 @@ function run(entry, index, overrides = {}) {
 }
 
 function fakeGithub({ checks, routes = {} } = {}) {
+  const records = checks ?? TREE_PROVEN_RELEASE_JOBS.map((entry, index) => check(entry, index));
   const defaults = {
-    [`repos/${REPO}/commits/${SHA}`]: ok({ commit: { tree: { sha: TREE } } }),
-    [`repos/${REPO}/commits/${HEAD}`]: ok({ commit: { tree: { sha: TREE } } }),
-    [`repos/${REPO}/commits/${SHA}/pulls?per_page=100`]: ok([
-      { head: { sha: HEAD }, merged_at: "2026-12-21T13:03:56Z", merge_commit_sha: SHA },
-    ]),
-    [`repos/${REPO}/commits/${HEAD}/check-runs?filter=latest&per_page=100&page=1`]: ok({
-      check_runs: checks ?? TREE_PROVEN_RELEASE_JOBS.map((entry, index) => check(entry, index)),
+    [`repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=1`]: ok({
+      check_runs: records,
+      total_count: records.length,
     }),
   };
   TREE_PROVEN_RELEASE_JOBS.forEach((entry, index) => {
@@ -86,23 +87,24 @@ function proven(runGh) {
   return [...treeProvenReleaseJobs({ runGh, repository: REPO, sha: SHA })];
 }
 
-describe("release qualifications proven by the pull request on the same tree", () => {
+describe("release qualifications proven on the publication commit", () => {
   it.each(TREE_PROVEN_RELEASE_JOBS)(
     "matches a check name that $workflowPath really reports",
-    ({ pullRequestCheck, workflowPath }) => {
+    ({ nightlyCheck, workflowPath }) => {
       const workflow = parse(
         readFileSync(join(import.meta.dirname, "../..", workflowPath), "utf8"),
       );
 
-      expect(Object.values(workflow.jobs).map((entry) => entry.name)).toContain(pullRequestCheck);
+      expect(Object.values(workflow.jobs).map((entry) => entry.name)).toContain(nightlyCheck);
     },
   );
 
-  it("reuses both macOS proofs bound to the committed pull-request workflows", () => {
+  it("reuses green nightly qualifications from each committed workflow", () => {
     expect(proven(fakeGithub())).toStrictEqual([CUSTOMER.releaseJob, BOUNDARY.releaseJob]);
   });
 
   it.each([
+    ["a stale check from another commit", { head_sha: HEAD }],
     ["a failed check", { conclusion: "failure" }],
     ["a running check", { status: "in_progress", conclusion: null }],
     ["a check from another app", { app: { slug: "some-app" } }],
@@ -121,6 +123,11 @@ describe("release qualifications proven by the pull request on the same tree", (
   it.each([
     ["another workflow", { path: ".github/workflows/ci.yml" }],
     ["a workflow at another ref", { path: `${CUSTOMER.workflowPath}@refs/heads/x` }],
+    ["a pull request", { event: "pull_request" }],
+    ["a manual run", { event: "workflow_dispatch" }],
+    ["a different branch", { head_branch: "release/1.12" }],
+    ["a red nightly run", { conclusion: "failure" }],
+    ["an incomplete nightly run", { status: "in_progress" }],
     ["a push run", { event: "push" }],
     ["a fork head", { head_repository: { full_name: "someone/Keiko" } }],
     ["another head", { head_sha: "d".repeat(40) }],
@@ -130,6 +137,10 @@ describe("release qualifications proven by the pull request on the same tree", (
   });
 
   it.each([
+    ["a renamed job", { name: "Other qualification" }],
+    ["a job from a different attempt", { run_attempt: 2 }],
+    ["a different job", { id: 802 }],
+    ["a skipped job", { conclusion: "skipped" }],
     ["a failed job", { conclusion: "failure" }],
     ["a job of another run", { run_id: 901 }],
     ["a job on another head", { head_sha: "d".repeat(40) }],
@@ -138,18 +149,75 @@ describe("release qualifications proven by the pull request on the same tree", (
     expect(proven(fakeGithub({ routes }))).toStrictEqual([BOUNDARY.releaseJob]);
   });
 
-  it("proves nothing when the tree differs or any read fails", () => {
-    const differentTree = {
-      [`repos/${REPO}/commits/${HEAD}`]: ok({ commit: { tree: { sha: "e".repeat(40) } } }),
-    };
-    expect(proven(fakeGithub({ routes: differentTree }))).toStrictEqual([]);
-    for (const path of [
-      `repos/${REPO}/commits/${SHA}/pulls?per_page=100`,
-      `repos/${REPO}/actions/jobs/800`,
-      `repos/${REPO}/actions/runs/900`,
+  it.each([HEAD, "d".repeat(40)])(
+    "rejects a green native boundary on %s even for the same tree",
+    (head) => {
+      const checks = [check(CUSTOMER, 0), check(BOUNDARY, 1, { head_sha: head })];
+      expect(proven(fakeGithub({ checks }))).toEqual([CUSTOMER.releaseJob]);
+    },
+  );
+
+  it("falls back on both jobs if the release inventory is incomplete or unreadable", () => {
+    const page = `repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=1`;
+    const list = [check(CUSTOMER, 0), check(BOUNDARY, 1)];
+    for (const result of [
+      FAILED,
+      ok({
+        total_count: 101,
+        check_runs: [...list, ...Array.from({ length: 98 }, () => ({ name: "gate" }))],
+      }),
+      ok({ check_runs: false }),
+      ok({ total_count: 0, check_runs: [] }),
     ]) {
-      expect(proven(fakeGithub({ routes: { [path]: FAILED } }))).not.toContain(CUSTOMER.releaseJob);
+      expect(proven(fakeGithub({ routes: { [page]: result } }))).toStrictEqual([]);
     }
+    for (const path of ["actions/jobs/800", "actions/runs/900"]) {
+      expect(
+        proven(fakeGithub({ routes: { ["repos/" + REPO + "/" + path]: FAILED } })),
+      ).toStrictEqual([BOUNDARY.releaseJob]);
+    }
+  });
+
+  it("rechecks the actual job conclusions on every publisher read", () => {
+    const routes = {};
+    const reader = fakeGithub();
+    const publish = (args) => routes[args.at(-1)] ?? reader(args);
+    expect(proven(publish)).toEqual([CUSTOMER.releaseJob, BOUNDARY.releaseJob]);
+    routes[`repos/${REPO}/actions/jobs/801`] = ok(job(1, { conclusion: "failure" }));
+    expect(proven(publish)).toEqual([CUSTOMER.releaseJob]);
+  });
+
+  it.each(TREE_PROVEN_RELEASE_JOBS)(
+    "keeps $releaseJob live on empty or unreadable inputs",
+    (entry) => {
+      expect(proven(fakeGithub({ checks: [] }))).not.toContain(entry.releaseJob);
+      expect(proven(() => FAILED)).not.toContain(entry.releaseJob);
+    },
+  );
+  it.each([
+    [101, 101, 1],
+    [undefined, undefined, 1],
+    [101, 102, 100],
+    [102, 102, 100],
+  ])("rejects incomplete or changing page counts %s to %s after %i checks", (first, last, size) => {
+    const prefix = `repos/${REPO}/commits/${SHA}/check-runs?filter=latest&per_page=100&page=`;
+    const records = Array.from({ length: size }, (_, i) => ({
+      id: i + 1,
+      name: "check " + String(i),
+    }));
+    records[0] = check(BOUNDARY, 1);
+    const routes = {
+      [prefix + "1"]: ok({ total_count: first, check_runs: records }),
+      [prefix + "2"]: ok({ total_count: last, check_runs: [check(CUSTOMER, 0)] }),
+    };
+    expect(proven(fakeGithub({ routes }))).toEqual([]);
+  });
+
+  it("keeps the native boundary live when the tag commit has only a green PR check", () => {
+    const routes = {
+      [`repos/${REPO}/actions/runs/901`]: ok(run(BOUNDARY, 1, { event: "pull_request" })),
+    };
+    expect(proven(fakeGithub({ routes }))).toEqual([CUSTOMER.releaseJob]);
   });
 
   it("writes one output per qualification for the release workflow", () => {
@@ -159,7 +227,7 @@ describe("release qualifications proven by the pull request on the same tree", (
     );
     const none = fakeGithub({ checks: [] });
     expect(runReleaseTreeProof({ env, runGh: none })).toStrictEqual({
-      line: `Release tree proof: no pull-request proof binds to ${SHA}; every qualification runs.`,
+      line: `Release tree proof: no nightly proof binds to ${SHA}; every qualification runs.`,
       outputs: "customer-shape=run\nnative-boundary=run\n",
     });
     expect(() => runReleaseTreeProof({ env: { GITHUB_SHA: SHA }, runGh: none })).toThrow(

@@ -1,31 +1,9 @@
 name: macOS native boundary
 
 # #4521: every statement Keiko publishes about the macOS coding sandbox is proven against the real
-# kernel from the shell of a run of the pinned runtime, and a regression of that boundary turns this
-# lane red. It runs on a pull request that touches the boundary, every night on which `dev` moved
-# since its last green run, and before every release: release.yml calls it, and the npm publish
-# needs it to succeed. A skipped test certifies nothing, so `check-vitest-report-ran.mjs` fails the
-# lane on any skip.
+# kernel. Nightly dev, manual dispatch and release calls require the real suites.
+# The report gate rejects any skipped case.
 on:
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - ".github/actions/macos-standard-account/**"
-      - ".github/workflows/macos-native-boundary.yml"
-      - "package.json"
-      - "package-lock.json"
-      - "packages/keiko-contracts/**"
-      - "packages/keiko-sandbox/**"
-      - "packages/keiko-security/src/browser-handoff-page.ts"
-      - "packages/keiko-security/src/loopback-browser-url.ts"
-      - "packages/keiko-security/src/macos-url-opener*.ts"
-      - "packages/keiko-server/src/coding-runtime/**"
-      - "packages/keiko-tools/src/darwin-step-custody.ts"
-      - "packages/keiko-tools/src/exec.darwin-custody.test.ts"
-      - "packages/keiko-tools/src/exec.ts"
-      - "scripts/check-vitest-report-ran.mjs"
-      - "scripts/stage-dev-coding-runtime.mjs"
   schedule:
     # Early on purpose: GitHub starts scheduled runs hours late, and this one belongs into the
     # evening, when the fewest pull-request runs start (docs/qa/process-control.md, "Start times").
@@ -34,12 +12,6 @@ on:
   workflow_call: {}
 
 permissions: {}
-
-# A newer head of a pull request replaces the run of the older one, which would otherwise ask for a
-# Mac once ci.yml cancelled the jobs it waited for. Every other start keeps a group of its own.
-concurrency:
-  group: macos-native-boundary-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A night on which dev did not move since this workflow's last green run has nothing to measure.
@@ -71,36 +43,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/resolve-nightly-need.mjs macos-native-boundary.yml
 
-  # A pull request's run here is not required for its merge and asks for the same hosted Mac as two
-  # jobs behind the required `ci` check. It asks after them. A release is not held back, because its
-  # publish reads this proof. Only an order, no gate: the proofs run whatever this job ends as.
-  required-mac-jobs:
-    name: Required macOS jobs first
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 70
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.13.1"
-          package-manager-cache: false
-      - name: Verify governed Node.js and npm toolchain
-        run: node scripts/check-runtime-toolchain.mjs --exact
-      - name: Wait for the required macOS jobs of this head
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/wait-for-required-mac-jobs.mjs
-
   native-boundary:
     name: macOS native boundary from the model's shell
-    needs: [nightly-need, required-mac-jobs]
+    needs: nightly-need
     if: ${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45

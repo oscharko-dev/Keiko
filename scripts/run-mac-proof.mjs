@@ -140,13 +140,13 @@ export function requireAcceptable(
   // What dev already holds is what the verification is: the verifier's push run judges it so.
   const guarded = landed ? undefined : guardedChange(changed.split("\0").filter(Boolean), more);
   if (hostedRelease && releasesVersion(merged, tree, cwd)) {
-    throw new NotCheckedError("a release is checked on GitHub only");
+    throw new NotCheckedError("nightly control or the release gate measures the release on GitHub");
   }
   const own = file(cwd, `${dev}:${WORKFLOW_PATH}`);
   if (landed && workflow !== own) {
     throw new NotCheckedError(
       "no proof would be accepted: the workflow of dev is no longer the one of this commit; " +
-        '"Re-run all jobs" moves its push run to a hosted Mac',
+        "nightly full control measures the current dev commit on a hosted Mac",
     );
   }
   if (workflow !== own || guarded !== undefined) {

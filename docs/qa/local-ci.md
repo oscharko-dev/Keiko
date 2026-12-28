@@ -225,26 +225,15 @@ The red one must fail in the same job for the same reason.
 ## Signed proofs from the project's Mac
 
 Two checks behind the required `ci` check are answered by the project's own Mac:
-`Portable secure-read smoke (macos-arm64)` and `Cross-platform smoke (macos-latest)`. An answered leg
-keeps its name, runs on a Linux runner and passes only with a signed proof for this exact tree. Keys,
-checks and calibrations are in [`docs/qa/mac-proof.json`](mac-proof.json). The repository variable
-`KEIKO_MAC_PROOF=off` puts both legs back on a hosted Mac, after "Re-run all jobs": a re-run of failed
-jobs keeps who answers.
-
-The Mac proves a head after its push, so on a pull request a leg our Mac answers waits for the
-proof: the smoke leg at most 30 minutes, the secure-read leg at most 20. Without a proof by then the
-leg is red. Prove the head and re-run the failed jobs, or take a hosted Mac with the switch above.
-The legs for Linux and Windows do not wait for it, and each check keeps one name, carried by one job.
-
-The push run of `dev` does not wait: without a proof that counts then, a hosted Mac does the check.
-A proof that stops counting between that question and the leg's own turns the leg red; "Re-run all
-jobs" asks anew. A release, a change of the version in `package.json`, always runs the smoke leg on a
-hosted Mac, and no proof of it is signed.
-
-A leg stays on a hosted Mac where no proof could count: a pull request from a fork or a Dependabot
-branch, whose code must not run on our Mac; one that touches a check or its verification; a check
-that `dev` has no key, macOS or step for, or whose proof is there and refused for anything but its
-age; and the nightly and dispatched runs.
+`Portable secure-read smoke (macos-arm64)` and `Cross-platform smoke (macos-latest)`. A pull request into `dev` and an integration push there allocate Linux for these
+two Apple Silicon decisions. The verifier of dev still checks the registered
+identity, signing key, tree, workflow, runtime and every required step. An
+accepted proof is required a second time in the leg. A refusal, fork, disabled
+verification (`KEIKO_MAC_PROOF=off`), or missing proof produces a summary
+saying the head was not measured on macOS. A new measurement needs its own
+decision on a new run. Linux and Windows keep their native work. Scheduled full
+control runs the Apple Silicon and Intel measurements on GitHub every night.
+The register and calibrations are in [mac-proof.json](mac-proof.json).
 
 ```bash
 node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \
@@ -274,15 +263,16 @@ the working directory, the home folder or the temporary folder, after links are 
 Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
 refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
 downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
-an earlier run is still running, and none for a `dependabot/` head. To have the pull request's run
-green at once, push the commit to a branch of its own first, prove it, and then push it to the pull
-request's branch. A proof made later counts too, as long as `dev` has not moved since the run started:
-re-run the failed job. Once it has, update the branch, which starts a new run.
+an earlier run is still running, and none for a `dependabot/` head. To attach the measurement to a pull request's current head, publish its proof
+before the verifier decides. If it arrives later, use “Re-run all jobs” so both
+decision jobs and both summaries see it. Once `dev` has moved, update the branch
+and sign its current candidate.
 
 For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
 its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still
-the one that commit has. Once `ci.yml` of `dev` differs, no proof can count for that run: "Re-run all
-jobs" moves its leg to a hosted Mac.
+the one that commit has. Once `ci.yml` on `dev` differs,
+the deferred result identifies the missing measurement. Nightly full control
+uses the current workflow.
 
 The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
 runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the
@@ -312,11 +302,9 @@ for the proof:
   pull request cannot bring its own, and taking a key or a check off `dev` counts at once.
 - Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
   no script of its tree. The verifier runs on the Node.js of the runner image.
-- On a pull request into `dev` from a branch of this repository that is no Dependabot branch, each
-  job hands its leg to our Mac while a proof counts or can still come. That includes a release for
-  the secure-read leg and never for the smoke leg. The push run of `dev` hands a leg over only while a
-  signed proof counts at that moment, unless it reuses a result of a hosted Mac. If a job cannot tell,
-  for example while `dev` has no verifier yet or no key, the leg runs on a hosted Mac.
+- A pull request into `dev` from this repository may present a signed proof where
+  the decision permits it. The summary distinguishes an absent measurement from
+  a valid proof. A fork or a Dependabot branch never runs on the project's Mac.
 - A push run of `dev` judges what `dev` already holds, so there a change to the verification is
   answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
   proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,
@@ -338,8 +326,7 @@ What stays open:
   proof states the guest's versions; the nightly run keeps the hosted side in view.
 - The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
   that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
-  is not among them: it is checked against the key and the signer of that moment, and after a switch to
-  `off` it runs on a hosted Mac.
+  is not among them: it is checked against the key and the signer of that moment, and disabling local proof defers measurement to nightly full control.
 
 ## Coverage jobs proven while GitHub runs (built, switched off)
 

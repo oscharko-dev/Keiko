@@ -1279,9 +1279,9 @@ describe("native npm runtime qualification", () => {
     ]);
   });
 
-  // #4804: the release skips a macOS qualification the pull request proved on the same tree. The
+  // #4804: the release skips a macOS qualification the nightly run proved on the publication commit. The
   // publisher accepts that skip only for a job its own fresh derivation names as proven.
-  it("accepts a skipped macOS qualification only when the publisher proved it from the pull request", () => {
+  it("accepts a skipped macOS qualification only when the publisher proved it on the publication commit", () => {
     const { run, jobs, stage, receipts, release } = nativeArtifactFixture();
     const boundary =
       "Prove the macOS native boundary / macOS native boundary from the model's shell";

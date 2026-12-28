@@ -51,9 +51,11 @@ const read = (path) => readFileSync(join(repoRoot, path), "utf8");
 // Harness deadline for the one fixture registry program this suite compiles, not a product budget.
 const FIXTURE_PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const GATE_COMMAND = "npm run check:activity-log";
-// ADR-0178 reuse plus #4042 live-PR admission; no product-change filtering (matched exactly).
+// ADR-0178 reuse, #4042 live-PR admission, the base-owned check plan and a change of measurement
+// records alone (#5030); no product-change filtering (matched exactly). The `ci` aggregate accepts
+// each of these skips only with its own proof (verified-tree-evidence-reuse, dev-quality-workflows).
 const ACTIVITY_LOG_REUSE_GUARD =
-  "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') }}";
+  "${{ !contains(needs.verified-tree.outputs.ci-out, ',core-quality,') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') && needs.verified-tree.outputs.measurements-only != 'true' }}";
 
 /**
  * The gate's hosting job header, anchored by its own `name:`. The guard line alone appears on all

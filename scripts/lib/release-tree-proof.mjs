@@ -1,27 +1,20 @@
-// #4804: the release qualifications a pull request already proved on the byte-identical tree.
-//
-// Two release jobs run the same committed qualification as a pull-request workflow on the same tree:
-// the staged customer-shape Workbench journey and the macOS native boundary. Both need a hosted macOS
-// arm64 runner, which GitHub often cannot assign (1.5.17 lost three publish attempts to it), and both
-// already passed on the pull request whose head carries the released tree (ADR-0178). The release
-// reuses that proof instead of executing it again, and runs the job as before whenever the proof
-// cannot be bound exactly. The release workflow decides with this module and the publisher decides
-// again with a fresh read of the same facts, so neither trusts the other's output.
-
+// The authorization job and the publisher independently read the scheduled
+// qualification on the publication commit. Missing evidence runs the release job.
 import { readGithub } from "./github-api.mjs";
-import { readTreeIdenticalCheckRuns } from "./release-automation.mjs";
+import { readQualificationChecks } from "./release-automation.mjs";
 
+// The same display names must bind the job and the result.
 export const TREE_PROVEN_RELEASE_JOBS = Object.freeze([
   Object.freeze({
     output: "customer-shape",
     releaseJob: "Qualify staged Coding Workbench on customer shape",
-    pullRequestCheck: "Qualify staged Coding Workbench on macOS 26",
+    nightlyCheck: "Qualify staged Coding Workbench on macOS 26",
     workflowPath: ".github/workflows/coding-workbench-customer-shape.yml",
   }),
   Object.freeze({
     output: "native-boundary",
     releaseJob: "Prove the macOS native boundary / macOS native boundary from the model's shell",
-    pullRequestCheck: "macOS native boundary from the model's shell",
+    nightlyCheck: "macOS native boundary from the model's shell",
     workflowPath: ".github/workflows/macos-native-boundary.yml",
   }),
 ]);
@@ -57,39 +50,58 @@ function successfulJobOf(job, runId, check) {
   );
 }
 
-function pullRequestRunOf(run, job, check, workflowPath, repository) {
+function currentAttempt(run, job) {
+  return (
+    Number.isSafeInteger(job.run_attempt) &&
+    job.run_attempt > 0 &&
+    run.run_attempt === job.run_attempt
+  );
+}
+
+function nightlyRunOf(run, job, check, workflowPath, repository) {
   return (
     run?.id === job.run_id &&
-    run.event === "pull_request" &&
+    run.event === "schedule" &&
+    run.head_branch === "dev" &&
+    run.status === "completed" &&
+    run.conclusion === "success" &&
+    currentAttempt(run, job) &&
     run.head_sha === check.head_sha &&
     run.path === workflowPath &&
     sameRepository(run, repository)
   );
 }
 
-/** The check run's job and workflow run, bound to the committed pull-request workflow. */
+/** The check run's job and workflow run, bound to the committed nightly workflow. */
 function boundToWorkflow(runGh, repository, check, workflowPath) {
   const [, runId, jobId] = JOB_URL.exec(String(check.details_url ?? "")) ?? [];
   if (runId === undefined) return false;
   const job = found(runGh, `repos/${repository}/actions/jobs/${jobId}`);
-  if (!successfulJobOf(job, runId, check)) return false;
+  if (!successfulJobOf(job, runId, check) || job.name !== check.name || String(job.id) !== jobId) {
+    return false;
+  }
   const run = found(runGh, `repos/${repository}/actions/runs/${runId}`);
-  return pullRequestRunOf(run, job, check, workflowPath, repository);
+  return nightlyRunOf(run, job, check, workflowPath, repository);
 }
 
 /**
- * The release jobs whose qualification a same-repository pull request proved on the tree of `sha`:
- * one successful GitHub Actions check of the expected name, whose job ran in the committed
- * pull-request workflow on that head. Every unreadable or ambiguous fact proves nothing.
- *
+ * Each hosted qualification binds to the published SHA. A pre-squash result
+ * has a different identity even if its files are identical. Treat an unreadable
+ * or ambiguous listing on this SHA as an instruction to measure.
  * @returns {Set<string>} release job names
  */
 export function treeProvenReleaseJobs({ runGh, repository, sha }) {
-  const checkRuns = readTreeIdenticalCheckRuns(runGh, repository, sha);
   const proven = new Set();
+  let checkRuns;
+  try {
+    checkRuns = readQualificationChecks(runGh, repository, sha);
+  } catch {
+    // The existing paged reader rejects incomplete answers.
+    return proven;
+  }
   for (const entry of TREE_PROVEN_RELEASE_JOBS) {
-    const check = uniqueSuccessfulCheck(checkRuns, entry.pullRequestCheck);
-    if (check !== undefined && boundToWorkflow(runGh, repository, check, entry.workflowPath)) {
+    const check = uniqueSuccessfulCheck(checkRuns, entry.nightlyCheck);
+    if (check?.head_sha === sha && boundToWorkflow(runGh, repository, check, entry.workflowPath)) {
       proven.add(entry.releaseJob);
     }
   }
@@ -105,7 +117,7 @@ function treeProofOutputs(proven) {
 
 /**
  * The run behind scripts/release-tree-proof.mjs in the authorize job: which release qualifications
- * the pull request already proved on this tag's tree. Its outputs only skip a job; the publisher
+ * the scheduled checks proved on the exact release commit. Its outputs only skip a job; the publisher
  * re-derives the same facts itself before it accepts a skipped qualification.
  */
 export function runReleaseTreeProof({ env, runGh }) {
@@ -119,8 +131,8 @@ export function runReleaseTreeProof({ env, runGh }) {
   return {
     line:
       names.length === 0
-        ? `Release tree proof: no pull-request proof binds to ${sha}; every qualification runs.`
-        : `Release tree proof: reusing the pull-request proof of ${names.join(", ")} for ${sha}.`,
+        ? `Release tree proof: no nightly proof binds to ${sha}; every qualification runs.`
+        : `Release tree proof: reusing the nightly proof of ${names.join(", ")} for ${sha}.`,
     outputs: treeProofOutputs(proven),
   };
 }

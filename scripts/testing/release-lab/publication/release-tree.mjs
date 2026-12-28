@@ -81,16 +81,14 @@ function missingAtPublication(root, run, published) {
     "lost qualification",
   );
   const base = "repos/" + repository;
-  const pulls = before.read(base + "/commits/" + sha + "/pulls?per_page=100").body;
-  const head = single(pulls, "release pull").head.sha;
-  const checks = base + "/commits/" + head + "/check-runs?filter=latest&per_page=100&page=1";
+  const checks = base + "/commits/" + sha + "/check-runs?filter=latest&per_page=100&page=1";
   const prior = single(
-    before.read(checks).body.check_runs.filter((entry) => entry.name === lost.pullRequestCheck),
+    before.read(checks).body.check_runs.filter((entry) => entry.name === lost.nightlyCheck),
     "original check",
   );
   const current = after.read(checks);
   requireProof(current.status === 200, "fresh check listing");
-  const latest = current.body.check_runs.find((entry) => entry.name === lost.pullRequestCheck);
+  const latest = current.body.check_runs.find((entry) => entry.name === lost.nightlyCheck);
   if (!latest || latest.id !== prior.id || latest.conclusion !== "success") return;
   const jobId = /\/job\/(\d+)$/u.exec(prior.details_url)?.[1];
   const job = base + "/actions/jobs/" + jobId;
@@ -128,10 +126,29 @@ async function reuse(root, lost) {
   return release.proof;
 }
 
-function treeDiffers(root, run, phase) {
+function commitDiffers(root, run, phase) {
   const { repository, sha } = coordinates(run);
   const { read } = records(directory(root, phase));
   const base = "repos/" + repository + "/commits/";
+  const query = "/check-runs?filter=latest&per_page=100&page=1";
+  const listing = read(base + sha + query).body;
+  requireProof(
+    Array.isArray(listing.check_runs) &&
+      listing.total_count === listing.check_runs.length &&
+      listing.check_runs.length < 100,
+    "complete publication inventory",
+  );
+  for (const entry of TREE_PROVEN_RELEASE_JOBS) {
+    requireProof(
+      !listing.check_runs.some(
+        (check) =>
+          check.name === entry.nightlyCheck &&
+          check.head_sha === sha &&
+          check.conclusion === "success",
+      ),
+      "changed publication commit",
+    );
+  }
   const original = read(base + sha).body.commit.tree.sha;
   const pulls = read(base + sha + "/pulls?per_page=100").body;
   requireProof(pulls.length > 0 && /^[a-f0-9]{40}$/u.test(original), "reference tree");
@@ -147,7 +164,7 @@ export async function releaseTree(root) {
   const changed = directory(root, "changed");
   const run = json(changed, "run.json");
   for (const phase of ["authorize", "publisher"]) {
-    treeDiffers(changed, run, phase);
+    commitDiffers(changed, run, phase);
     requireProof(stage(changed, phase, run).size === 0, "tree reuse");
   }
   const { input, proof } = await artifacts(changed, new Set());
@@ -635,13 +652,7 @@ export async function npmPrereleaseUpdater({
 }
 
 const resolverWorkflow = ".github/workflows/npm-folder-qualify.yml";
-const resolverPaths = [
-  resolverWorkflow,
-  "scripts/build-standalone-npm-package.mjs",
-  "scripts/resolve-npm-folder-version.mjs",
-  "scripts/standalone/**",
-  "scripts/testing/qualify-npm-folder-package.mjs",
-];
+const qualificationNight = "47 14 * * *";
 const bash = "/bin/bash";
 const resolverToken = "lab-placeholder";
 const resolverStandIn = String.raw`#!/bin/bash
@@ -705,14 +716,10 @@ function assertResolverShell(resolve, defaults, step) {
   );
 }
 
-function assertResolverPullTrigger(pull) {
+function assertResolverNight(triggers) {
   check(
-    isDeepStrictEqual(pull?.branches, ["dev"]) &&
-      Array.isArray(pull.paths) &&
-      resolverPaths.every((path) => pull.paths.includes(path)) &&
-      (pull.types === undefined ||
-        (Array.isArray(pull.types) &&
-          ["opened", "reopened", "synchronize"].every((event) => pull.types.includes(event)))),
+    triggers.pull_request === undefined &&
+      isDeepStrictEqual(triggers.schedule, [{ cron: qualificationNight }]),
     "npm-resolver-workflow-trigger",
   );
 }
@@ -729,7 +736,7 @@ function assertResolverVersionInputs(manual, called) {
 
 function assertResolverEvents(triggers, step, job) {
   check(triggers, "npm-resolver-workflow-trigger");
-  assertResolverPullTrigger(triggers.pull_request);
+  assertResolverNight(triggers);
   assertResolverVersionInputs(
     triggers.workflow_dispatch?.inputs?.version,
     triggers.workflow_call?.inputs?.version,
@@ -889,13 +896,16 @@ export async function rejectBlindNpmFolderPrResolver({ missingNpm, missingReleas
   await mustReject("npm-resolver-workflow-environment", () =>
     assertResolverEnvironment({ ...step, env: { ...step.env, GITHUB_TOKEN: undefined } }),
   );
-  await mustReject("npm-resolver-workflow-trigger", () =>
-    assertResolverEvents({ ...on, pull_request: undefined }, step, resolve),
-  );
-  for (const omitted of resolverPaths) {
-    const pull = on.pull_request;
+  for (const change of [
+    { schedule: undefined },
+    { schedule: [] },
+    { schedule: [{ cron: "47 14 * * 1" }] },
+    { pull_request: { branches: ["dev"] } },
+    { workflow_dispatch: undefined },
+    { workflow_call: undefined },
+  ]) {
     await mustReject("npm-resolver-workflow-trigger", () =>
-      assertResolverPullTrigger({ ...pull, paths: pull.paths.filter((path) => path !== omitted) }),
+      assertResolverEvents({ ...on, ...change }, step, resolve),
     );
   }
   await mustReject("npm-resolver-transport-false-green", () =>

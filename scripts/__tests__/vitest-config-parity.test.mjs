@@ -198,24 +198,13 @@ describe("disjoint CI test and coverage lanes", () => {
     expect(pkg.test.coverage.include.every((glob) => !glob.startsWith("scripts/"))).toBe(true);
     expect(scr.test.include).toEqual(["scripts/__tests__/**/*.test.mjs"]);
     expect(scr.test.coverage.include).toContain("scripts/**/*.{js,mjs}");
-    expect(scr.test.coverage.exclude).toContain("scripts/arch-check-negative.mjs");
+    expect(scr.test.coverage.exclude).not.toContain("scripts/arch-check-negative.mjs");
+    expect(scr.test.coverage.provider).toBe("custom");
+    expect(scr.test.coverage.customProviderModule).toBe("./scripts/lib/subprocess-coverage.mjs");
   });
 
-  // KEIKO-0540 ownership property, kept after the lane split: no script source may fall out of
-  // both lanes. Every script file the scripts run excludes must be a NON_LCOV_SCRIPTS entry
-  // (measured by static analysis instead), since the packages run no longer measures scripts.
-  it("every script source excluded from the scripts lane is owned by NON_LCOV_SCRIPTS", async () => {
+  it("keeps every script in the denominator, including process-only entry points", async () => {
     const scr = await loadConfig("vitest.coverage.scripts.config.ts");
-    const { NON_LCOV_SCRIPTS } = await import(
-      resolve(repoRoot, "scripts/sonar-analysis-scope.mjs")
-    );
-    // Only these two globs may exclude script paths; every other entry is an exact file that
-    // NON_LCOV_SCRIPTS owns. A new glob of any shape fails here instead of hiding scripts.
-    const allowedGlobs = new Set(["scripts/__tests__/**", "scripts/**/*.config.{js,mjs}"]);
-    const fileEntries = scr.test.coverage.exclude.filter((entry) => !allowedGlobs.has(entry));
-    expect(fileEntries.length).toBeGreaterThan(0);
-    for (const entry of fileEntries) {
-      expect(NON_LCOV_SCRIPTS.has(entry), `${entry} must be owned by NON_LCOV_SCRIPTS`).toBe(true);
-    }
+    expect(scr.test.coverage.exclude).toEqual(["scripts/__tests__/**"]);
   });
 });

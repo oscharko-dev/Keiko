@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import {
@@ -51,9 +51,10 @@ function npmRuns(text) {
 
 function workflowRuns(file) {
   const workflow = parse(readFileSync(join(workflowsDir, file), "utf8"));
-  const runs = Object.values(workflow.jobs ?? {}).flatMap((job) =>
-    (job.steps ?? []).map((step) => withoutComments(step.run ?? "")),
-  );
+  // Scoped readers run only for data changes. A version cut cannot qualify for that plan.
+  const runs = Object.entries(workflow.jobs ?? {})
+    .filter(([name]) => file !== "ci.yml" || name !== "measurement-records")
+    .flatMap(([, job]) => (job.steps ?? []).map((step) => withoutComments(step.run ?? "")));
   const on = workflow.on ?? workflow[true] ?? {};
   const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
   return { runs, pullRequest: triggers.includes("pull_request") };
@@ -168,6 +169,151 @@ describe("isReleasePullRequest", () => {
   });
 });
 
+describe("OpenCode release evidence", () => {
+  const approvals = (version) =>
+    JSON.stringify({ sidecarRuntimes: [{ name: "opencode-compatible", upstream: { version } }] });
+  it.each([
+    ["2.6.1", "2.6.7", 1],
+    ["2.6.7", "2.6.7", 0],
+    ["2.6.7", "2.6.2", 1],
+  ])("checks the selected upstream %s to %s before the cut", (base, head, expected) => {
+    const log = vi.fn();
+    const args = [];
+    const code = runReleasePrEvidence(
+      { KEIKO_PR_BASE_SHA: BASE },
+      {
+        log,
+        readBaseManifest: () => manifestSame,
+        readHeadManifest: () => manifestSame,
+        readBaseApproval: () => approvals(base),
+        readHeadApproval: () => approvals(head),
+        readBaseEvidenceDigest: () => "a".repeat(64),
+        readRuntimeEvidence: () => ({
+          environment: { runtimeVersion: head },
+          documentSha256: "b".repeat(64),
+        }),
+        runCheck: (name) => {
+          args.push(name);
+          return name !== "check:perf-evidence:coding-runtime";
+        },
+      },
+    );
+    expect(args).toEqual(RELEASE_PR_CHECKS);
+    expect(code).toBe(expected);
+  });
+  it("rejects a payload-only approval move with stale runtime evidence", () => {
+    const io = {
+      log: vi.fn(),
+      readBaseManifest: () => manifestSame,
+      readHeadManifest: () => manifestSame,
+      readBaseApproval: () => approvals("2.6.7"),
+      readHeadApproval: () => approvals("2.6.7").replace('"upstream"', '"managed":true,"upstream"'),
+      readBaseEvidenceDigest: () => "a".repeat(64),
+      readRuntimeEvidence: () => ({ environment: { runtimeVersion: "2.6.7" } }),
+      runCheck: () => true,
+    };
+    expect(runReleasePrEvidence({ KEIKO_PR_BASE_SHA: BASE }, io)).toBe(1);
+  });
+  it("refuses an unchanged receipt on a platform pin move even if its version already matches", () => {
+    const io = {
+      log: vi.fn(),
+      readBaseManifest: () => manifestSame,
+      readHeadManifest: () => readFileSync(join(root, "package.json"), "utf8"),
+      readBaseApproval: () => approvals("2.6.7"),
+      readHeadApproval: () => approvals("2.6.7"),
+      readBaseEvidenceDigest: () => "a".repeat(64),
+      readRuntimeEvidence: () => ({
+        environment: { runtimeVersion: "2.6.7" },
+        documentSha256: "a".repeat(64),
+      }),
+      runCheck: () => true,
+    };
+    expect(
+      runReleasePrEvidence(
+        { KEIKO_PR_BASE_SHA: BASE },
+        {
+          ...io,
+          readHeadManifest: () =>
+            JSON.stringify({ ...JSON.parse(io.readHeadManifest()), version: "1.0.0" }),
+        },
+      ),
+    ).toBe(1);
+  });
+  it("requests strict source freshness through npm and fails closed if approvals cannot be read", () => {
+    const spawn = vi.fn(() => ({ status: 0 }));
+    expect(
+      runNpmCheck("check:perf-evidence:coding-runtime", {
+        npm: () => ({ command: "npm", args: [] }),
+        spawn,
+        strict: true,
+      }),
+    ).toBe(true);
+    expect(spawn.mock.calls[0][1].slice(-2)).toEqual(["--", "--enforce-source-freshness"]);
+    expect(
+      runReleasePrEvidence(
+        { KEIKO_PR_BASE_SHA: BASE },
+        {
+          log: vi.fn(),
+          readBaseManifest: () => manifestSame,
+          readHeadManifest: () => manifestSame,
+          readHeadApproval: () => approvals("2.6.7"),
+          readBaseApproval: () => "{",
+          runCheck: () => true,
+        },
+      ),
+    ).toBe(1);
+  });
+  const manifestSame = '{"version":"1.0.0"}';
+  it("requires a fresh positive ruling even on a pin-only change", () => {
+    const io = {
+      log: vi.fn(),
+      readBaseManifest: () => manifestSame,
+      readHeadManifest: () =>
+        JSON.stringify({
+          version: "1.0.0",
+          optionalDependencies: JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+            .optionalDependencies,
+        }),
+      readBaseApproval: () => approvals("2.6.7"),
+      readHeadApproval: () => approvals("2.6.7"),
+      readBaseEvidenceDigest: () => "a".repeat(64),
+      readRuntimeEvidence: () => ({
+        environment: { runtimeVersion: "2.6.7" },
+        documentSha256: "b".repeat(64),
+      }),
+      runCheck: (name, strict) => name !== "check:perf-evidence:coding-runtime" || !strict,
+    };
+    expect(runReleasePrEvidence({ KEIKO_PR_BASE_SHA: BASE }, io)).toBe(1);
+  });
+  it("refuses even a well formed prior measurement on another OpenCode", () => {
+    const io = {
+      log: vi.fn(),
+      readBaseManifest: () => manifestSame,
+      readHeadManifest: () => manifestSame,
+      readBaseApproval: () => approvals("2.6.1"),
+      readHeadApproval: () => approvals("2.6.7"),
+      readBaseEvidenceDigest: () => "a".repeat(64),
+      readRuntimeEvidence: () => ({ environment: { runtimeVersion: "2.6.1" } }),
+      runCheck: () => true,
+    };
+    expect(runReleasePrEvidence({ KEIKO_PR_BASE_SHA: BASE }, io)).toBe(1);
+    expect(
+      runReleasePrEvidence(
+        { KEIKO_PR_BASE_SHA: BASE },
+        {
+          ...io,
+          readBaseEvidenceDigest: () => "a".repeat(64),
+          readRuntimeEvidence: () => ({
+            environment: { runtimeVersion: "2.6.7" },
+            documentSha256: "b".repeat(64),
+          }),
+        },
+      ),
+    ).toBe(0);
+  });
+});
+const unchangedApproval = () => readFileSync(join(root, "portable-runtime-approvals.json"), "utf8");
+
 describe("runReleasePrEvidence", () => {
   function run({ base = "1.5.19", head = "1.5.19", failing = [], sha = BASE } = {}) {
     const lines = [];
@@ -176,6 +322,7 @@ describe("runReleasePrEvidence", () => {
       { KEIKO_PR_BASE_SHA: sha },
       {
         log: (line) => lines.push(line),
+        readBaseApproval: unchangedApproval,
         readBaseManifest: (received) => {
           expect(received).toBe(sha);
           return JSON.stringify({ version: base });
@@ -252,6 +399,7 @@ describe("runReleasePrEvidence", () => {
         { KEIKO_PR_BASE_SHA: "a".repeat(40) },
         {
           log: (line) => lines.push(line),
+          readBaseApproval: unchangedApproval,
           readBaseManifest: () => '{"version":"1.0.0"}',
           readHeadManifest: () => '{"version":"1.1.0"}',
           runCheck: (name) => name !== "check:perf-evidence:editor",
@@ -270,6 +418,7 @@ describe("runReleasePrEvidence", () => {
       { KEIKO_PR_BASE_SHA: "a".repeat(40) },
       {
         log: (line) => lines.push(line),
+        readBaseApproval: unchangedApproval,
         readBaseManifest: () => '{"version":"1.0.0"}',
         readHeadManifest: () => '{"version":"1.1.0"}',
         runCheck: () => true,
@@ -304,6 +453,7 @@ describe("the start of one release-only check", () => {
       {
         spawn,
         log: (line) => lines.push(line),
+        readBaseApproval: unchangedApproval,
         readBaseManifest: () => '{"version":"1.0.0"}',
         readHeadManifest: () => '{"version":"1.0.0"}',
       },

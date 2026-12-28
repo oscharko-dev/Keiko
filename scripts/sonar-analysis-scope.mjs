@@ -120,7 +120,8 @@ const approvedScopeValueDigests = new Map([
   // Re-pinned for PR #4292: Office Open XML containers (`docx`, `pptx`, `xlsx`) are zip archives
   // like the other binary formats; the golden requirements fixture made the scanner warn about
   // invalid UTF-8, which the analysis-log gate rejects. Same change in sonar.test.exclusions.
-  ["sonar.exclusions", "3aaaa5af6e53b7c0d7462794cb16ee93624c281a047d74324359a685c8948e17"],
+  // Process-only scripts participate in both static analysis and LCOV.
+  ["sonar.exclusions", "58a2df62848d00830dacac8d34d5b9aa07f9abdf22ea370823a6532ce733bc4e"],
   ["sonar.test.inclusions", "8db9d0077b198b3b047e46ea3c5151f1b30aef42dabc06be1e589c8c475e1704"],
   // Re-pinned for PR #3876: `tests/fixtures/coding-workbench-lab/ledger-lab/**` is the live lab's
   // target repository, fixture data with deliberately planted defects, excluded from test analysis
@@ -338,16 +339,12 @@ export function isGeneratedOrBinaryPath(input) {
   );
 }
 
-// Top-level subprocess gates whose behavior cannot cross the Linux v8 coverage boundary.
-export const NON_LCOV_SCRIPTS = new Set(["scripts/arch-check-negative.mjs"]);
-
 export function isCoverableProductSource(input) {
   const path = normalizePath(input);
   if (
     isTestPath(path) ||
     isGeneratedOrBinaryPath(path) ||
-    !coverableExtensions.has(fileExtension(path)) ||
-    NON_LCOV_SCRIPTS.has(path)
+    !coverableExtensions.has(fileExtension(path))
   ) {
     return false;
   }
@@ -438,7 +435,6 @@ export function coverageDisposition(input, nativeSources = new Set()) {
   const scope = classifyAnalysisPath(path, nativeSources);
   if (scope === "native-compensated") return "native-quality";
   if (scope !== "source") return undefined;
-  if (NON_LCOV_SCRIPTS.has(path)) return "static-analysis";
   if (isCoverableProductSource(path)) return "lcov";
   if (path.startsWith(".github/workflows/")) return "actionlint-zizmor";
   if (/\.(?:ps1|sh)$/u.test(path)) return "shell-guardrails";

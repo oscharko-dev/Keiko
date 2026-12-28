@@ -138,8 +138,7 @@ describe("resolve-nightly-need", () => {
 });
 
 describe.each([
-  // The boundary also asks after the required macOS jobs of a pull request.
-  ["macos-native-boundary.yml", "native-boundary", ["nightly-need", "required-mac-jobs"]],
+  ["macos-native-boundary.yml", "native-boundary", "nightly-need"],
   ["windows-governed-checks.yml", "governed-checks", "nightly-need"],
 ])("the nightly start of %s", (file, job, needs) => {
   const workflow = parse(readFileSync(join(ROOT, ".github/workflows", file), "utf8"));
@@ -148,9 +147,12 @@ describe.each([
     const need = workflow.jobs["nightly-need"];
     expect(need.if).toBe("github.event_name == 'schedule'");
     expect(need.steps.at(-1).run).toBe(`node scripts/resolve-nightly-need.mjs ${file}`);
-    expect(workflow.jobs[job].needs).toEqual(needs);
-    expect(workflow.jobs[job].if).toBe(
-      "${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}",
-    );
+    const admission = file === "windows-governed-checks.yml";
+    const original = "!cancelled() && needs.nightly-need.outputs.proven != 'true'";
+    const when = admission
+      ? "!cancelled() && !contains(needs.input-plan.outputs.omitted, ',governed-checks,') && needs.nightly-need.outputs.proven != 'true'"
+      : original;
+    expect(workflow.jobs[job].needs).toEqual(admission ? [needs, "input-plan"] : needs);
+    expect(workflow.jobs[job].if).toBe("${{ " + when + " }}");
   });
 });

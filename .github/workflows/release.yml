@@ -125,10 +125,9 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: node scripts/release-authorize.mjs
-      - name: Reuse the pull request's proof of this tree
-        # #4804: the customer-shape journey and the macOS native boundary already passed on the
-        # pull-request head that carries this exact tree (ADR-0178). Reusing that proof spares a
-        # hosted macOS arm64 runner GitHub often cannot assign. Anything unbound runs the job.
+      - name: Check nightly qualifications on the publication commit
+        # The publisher rechecks each successful job on this exact SHA.
+        # Missing or incomplete evidence runs the release qualification here.
         id: tree-proof
         # A failed lookup proves nothing and must not stop the release: the jobs then run.
         continue-on-error: true
@@ -185,7 +184,7 @@ jobs:
     needs: [authorize, qualify-customer-shape, native-boundary]
     # authorize is tag-only and refuses every dispatch no release owner authorized, so a skipped or
     # failed authorize never reaches the release credentials below.
-    # A qualification the pull request proved on this tree is skipped; publish re-derives that proof
+    # The publisher rechecks every qualification the scheduled run proved on this SHA
     # itself before it accepts the skip (#4804).
     if: ${{ !cancelled() && needs.authorize.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest

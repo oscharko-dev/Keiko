@@ -12,6 +12,8 @@
     ".github/workflows/ci.yml:cross-platform-smoke",
     ".github/workflows/ci.yml:firefox-smoke",
     ".github/workflows/ci.yml:hotfix-lane",
+    ".github/workflows/ci.yml:measurement-records",
+    ".github/workflows/ci.yml:plan-checks",
     ".github/workflows/ci.yml:portable-secure-read",
     ".github/workflows/ci.yml:repository-lint",
     ".github/workflows/ci.yml:secret-scan",
@@ -33,7 +35,6 @@
     ".github/workflows/e2e-extended.yml:extended-e2e",
     ".github/workflows/macos-native-boundary.yml:native-boundary",
     ".github/workflows/macos-native-boundary.yml:nightly-need",
-    ".github/workflows/macos-native-boundary.yml:required-mac-jobs",
     ".github/workflows/mutation-security.yml:mutation",
     ".github/workflows/mutation-security.yml:mutation-quality-gate",
     ".github/workflows/nightly-perf-evidence.yml:detect-drift",
@@ -49,6 +50,7 @@
     ".github/workflows/osv-scanner.yml:action-advisories",
     ".github/workflows/portable-assets.yml:assemble",
     ".github/workflows/portable-assets.yml:attest-release-files",
+    ".github/workflows/portable-assets.yml:input-plan",
     ".github/workflows/portable-assets.yml:rehearsal-readiness",
     ".github/workflows/portable-assets.yml:release-files",
     ".github/workflows/portable-assets.yml:release-inputs",
@@ -71,19 +73,22 @@
     ".github/workflows/windows-gateway-confinement.yml:filter-lifecycle",
     ".github/workflows/windows-gateway-confinement.yml:relay-confinement",
     ".github/workflows/windows-governed-checks.yml:governed-checks",
+    ".github/workflows/windows-governed-checks.yml:input-plan",
     ".github/workflows/windows-governed-checks.yml:nightly-need",
+    ".github/workflows/windows-native-toolchain.yml:input-plan",
     ".github/workflows/windows-native-toolchain.yml:verify",
     ".github/workflows/windows-step-node.yml:build",
     ".github/workflows/windows-step-node.yml:verify",
     ".github/workflows/workbench-journeys.yml:code-task",
+    ".github/workflows/workbench-journeys.yml:input-plan",
     ".github/workflows/workbench-journeys.yml:publish",
     ".github/workflows/workbench-journeys.yml:review"
   ],
   "governedRuntimePins": {
-    ".github/workflows/ci.yml": 20,
+    ".github/workflows/ci.yml": 22,
     ".github/workflows/e2e-extended.yml": 2,
     ".github/workflows/release.yml": 4,
-    ".github/workflows/portable-assets.yml": 8,
+    ".github/workflows/portable-assets.yml": 9,
     ".github/workflows/release-candidate.yml": 2,
     ".github/workflows/release-advance.yml": 1,
     ".github/workflows/mutation-security.yml": 2,
@@ -91,6 +96,6 @@
     ".github/workflows/release-alignment.yml": 1,
     ".github/workflows/nightly-perf-evidence.yml": 1,
     ".github/workflows/code-task-real-binary.yml": 1,
-    ".github/workflows/workbench-journeys.yml": 3
+    ".github/workflows/workbench-journeys.yml": 4
   }
 }

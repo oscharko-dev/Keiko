@@ -188,32 +188,20 @@ describe("the boundary workflow", () => {
     ),
   );
 
-  it("replaces the run of an older head of a pull request, and no other run", () => {
-    expect(workflow.concurrency).toEqual({
-      group:
-        "macos-native-boundary-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}",
-      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
-    });
-  });
-
-  it("waits on Linux for a pull request only, and proves whatever the wait ends as", () => {
-    const first = workflow.jobs["required-mac-jobs"];
-    expect(first.if).toBe("github.event_name == 'pull_request'");
-    expect(first["runs-on"]).toBe("ubuntu-latest");
-    // The release calls this workflow and grants it no more than this.
-    expect(first.permissions).toEqual({ contents: "read" });
-    expect(first["timeout-minutes"]).toBeGreaterThan(60);
-    expect(first.steps.at(-1)).toMatchObject({
-      run: "node scripts/wait-for-required-mac-jobs.mjs",
-      env: {
-        BASE_SHA: "${{ github.event.pull_request.base.sha }}",
-        HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
-        GITHUB_TOKEN: "${{ github.token }}",
-      },
-    });
+  it("keeps every nightly, manual and release measurement independent", () => {
+    expect(workflow.on.pull_request).toBeUndefined();
+    expect(workflow.on).toHaveProperty("workflow_call");
+    expect(workflow.on).toHaveProperty("workflow_dispatch");
+    expect(workflow.on.schedule).toHaveLength(1);
+    expect(workflow.jobs["required-mac-jobs"]).toBeUndefined();
     const proofs = workflow.jobs["native-boundary"];
-    expect(proofs.needs).toContain("required-mac-jobs");
-    // `!cancelled()` starts it after a skipped or failed wait alike.
+    expect(proofs.needs).toBe("nightly-need");
     expect(proofs.if).toBe("${{ !cancelled() && needs.nightly-need.outputs.proven != 'true' }}");
+    expect(proofs["runs-on"]).toBe("macos-26");
+    expect(
+      Object.values(workflow.jobs).some((job) =>
+        job.steps.some((step) => step.run?.includes("wait-for-required-mac-jobs")),
+      ),
+    ).toBe(false);
   });
 });
