@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0b20d6eaabc877547be40810448b7a09ba0cd965887da0322dba42a19bcb24e3",
+    "catalogDigest": "edc17c29523bbabb008562d8a0a0483618a2dcf5103b17d122bcd789af95e961",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -37222,6 +37222,11 @@
             "required": false,
             "values": ["available", "no-code-task", "unavailable"]
           },
+          "mergeAuthorityReadFailed": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": false
+          },
           "count": {
             "type": "integer",
             "dataClass": "count",
@@ -37281,8 +37286,8 @@
         "failureClasses": ["git-delivery-readiness-provider"],
         "proofIds": ["git.delivery.readiness.observed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:54",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:243"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:56",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:258"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -123840,6 +123845,12 @@
                   "required": false
                 },
                 {
+                  "name": "mergeAuthorityReadFailed",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "providerError",
                   "type": "boolean",
                   "dataClass": "closed-enum",
@@ -157420,7 +157431,7 @@
     {
       "op": "git.delivery.readiness.observed",
       "category": "process",
-      "site": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:57",
+      "site": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:59",
       "package": "keiko-server"
     },
     {

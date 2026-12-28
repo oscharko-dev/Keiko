@@ -2097,6 +2097,7 @@ export {
   type GitBranchProtectionReadResult,
   type GitHubMergeAdapterDependencies,
 } from "./git-merge-node.js";
+export { providerPullRequestMatchesCommand } from "./git-merge-gateway.js";
 
 export {
   GitRawWorktreeReadError,

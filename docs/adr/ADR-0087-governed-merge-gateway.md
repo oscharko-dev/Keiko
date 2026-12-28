@@ -173,7 +173,9 @@ The correlated readiness observation records the provider strategy count only fo
 Preview checks the same admission using the observed pull request head and reports a read-only
 availability verdict. A missing accepted task or a delivery for a different revision leaves Merge
 disabled and links to the pull request on its repository's GitHub server. The Preview check issues
-no approval or execution claim. Its correlated admission record has phase "preview".
+no approval or execution claim. The correlated `git.delivery.readiness.observed` line carries a
+closed `mergeAuthority` value. If the local lookup fails, the preview keeps the repository link and
+records the failure on its readiness line.
 
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
 before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`

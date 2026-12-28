@@ -204,7 +204,7 @@ export const createHandleMergePreview = (
     const prepared = await prepareMergeRequest(ctx, deps);
     if (!prepared.ok) return prepared.result;
     const { workspace, origin } = prepared;
-    const { command, projectId } = prepared.value;
+    const { command } = prepared.value;
     const repositoryDigest = githubOriginDigest(origin);
     const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_MERGE_POLICY_PACK);
     const strategyPolicy = seams.strategyPolicy ?? {

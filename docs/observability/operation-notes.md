@@ -801,8 +801,9 @@ identities and returned source content stay out of the log.
 
 The `git.delivery.readiness.observed` timeline line for a Merge preview contains
 `mergeAuthority` when the route checked availability. It records `available`,
-`no-code-task` or `unavailable` under the preview correlation ID. Approval and
-execution record their own admissions.
+`no-code-task` or `unavailable` under the preview correlation ID. A local lookup failure
+sets `mergeAuthorityReadFailed` and carries structured diagnostics. Approval and execution
+record their own admissions.
 
 `git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
 acknowledged the merge and Keiko could not verify it with a separate native read, and

@@ -36,7 +36,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   evaluateGitMergeEffectivePolicy,
-  providerPullRequestMatchesCommand,
   runGitMerge,
   type GitMergeAdapter,
   type GitMergeCommand,
@@ -44,7 +43,10 @@ import {
   type GitMergeLifecycleResult,
   type GitMergeProviderReadiness,
 } from "@oscharko-dev/keiko-tools";
-import { createGitHubMergeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  createGitHubMergeAdapter,
+  providerPullRequestMatchesCommand,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { describeError } from "../diagnostics-log.js";
@@ -72,6 +74,7 @@ const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
       required: false,
       values: ["available", "no-code-task", "unavailable"],
     },
+    mergeAuthorityReadFailed: { type: "boolean", dataClass: "closed-enum", required: false },
     count: { type: "integer", dataClass: "count", required: true },
     strategyCount: { type: "integer", dataClass: "count", required: false },
     errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
@@ -189,6 +192,11 @@ interface ObservedMergeReadiness extends GitMergeProviderReadiness {
   readonly mergeAuthority?: MergeAvailability | undefined;
 }
 
+interface ReadinessObservationFailure {
+  readonly source: "provider" | "authority";
+  readonly error: unknown;
+}
+
 interface MergeReadinessSeams extends GitDeliveryMergeSeams {
   readonly inspectAuthority?: (provider: GitMergeProviderReadiness) => MergeAvailability;
 }
@@ -202,7 +210,7 @@ export async function readMergeProviderReadiness(
   deps?: GitHubDeliveryTransportDeps,
 ): Promise<ObservedMergeReadiness> {
   let result: GitMergeProviderReadiness;
-  let failure: { readonly error: unknown } | undefined;
+  let failure: ReadinessObservationFailure | undefined;
   try {
     const adapter = mergeAdapterFor(workspace, seams, correlationId, deps);
     result = await adapter.readMergeReadiness({
@@ -211,7 +219,7 @@ export async function readMergeProviderReadiness(
       baseBranchName: command.baseBranchName,
     });
   } catch (error) {
-    failure = { error };
+    failure = { source: "provider", error };
     result = { providerCapableStrategies: [], providerError: true };
   }
   if (
@@ -221,7 +229,14 @@ export async function readMergeProviderReadiness(
     result = { providerCapableStrategies: [], providerError: true };
   }
   const provider = { ...result, headRefHash: nativeGitHubCommit(result.headRefHash) };
-  const observed = { ...provider, mergeAuthority: seams.inspectAuthority?.(provider) };
+  let mergeAuthority: MergeAvailability | undefined;
+  try {
+    mergeAuthority = seams.inspectAuthority?.(provider);
+  } catch (error) {
+    failure = { source: "authority", error };
+    mergeAuthority = "unavailable";
+  }
+  const observed = { ...provider, mergeAuthority };
   logReadinessObservation(seams, observed, correlationId, failure);
   return observed;
 }
@@ -230,7 +245,7 @@ function logReadinessObservation(
   seams: GitDeliveryMergeSeams,
   result: ObservedMergeReadiness,
   correlationId: string | undefined,
-  failure: { readonly error: unknown } | undefined,
+  failure: ReadinessObservationFailure | undefined,
 ): void {
   const providerFailed = result.providerError === true;
   let failureFields: Record<string, unknown> = {};
@@ -245,7 +260,7 @@ function logReadinessObservation(
       {
         correlationId: correlationIdOrUnknown(correlationId),
         ...(result.mergeAuthority === undefined ? {} : { status: 200 }),
-        ...(providerFailed
+        ...(providerFailed || failure !== undefined
           ? {
               level: "warn",
               errorKind: failure === undefined ? ("unavailable" as const) : ("internal" as const),
@@ -256,6 +271,7 @@ function logReadinessObservation(
         state: providerFailed ? "unknown" : "observed",
         providerError: providerFailed,
         ...(result.mergeAuthority === undefined ? {} : { mergeAuthority: result.mergeAuthority }),
+        ...(failure?.source === "authority" ? { mergeAuthorityReadFailed: true } : {}),
         ...(!providerFailed ? { strategyCount: result.providerCapableStrategies.length } : {}),
         count: result.checks?.total ?? 0,
         ...failureFields,

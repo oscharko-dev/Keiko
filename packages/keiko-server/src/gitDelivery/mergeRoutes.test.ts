@@ -561,6 +561,53 @@ describe("merge preview (read-only)", () => {
     expect(adapter.merges()).toBe(0);
   });
 
+  it("keeps the preview and link when the local authority record cannot be read", async () => {
+    const adapter = recordingMergeAdapter({ ...READY_PROVIDER, headRefHash: "1".repeat(40) });
+    const activity: ServerLogEvent[] = [];
+    const current = vi.fn(() => {
+      throw new Error("private authority store detail", {
+        cause: new Error("private query detail"),
+      });
+    });
+    const result = await createHandleMergePreview({
+      execution: seams({
+        mergeAdapterFactory: () => adapter.adapter,
+        activityLog: { write: (event): void => void activity.push(event) },
+      }),
+    })(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-preview-authority-read" },
+      deps({
+        gitDeliveryAuthority: undefined,
+        codingRuntimeSnapshotStore: {
+          deliveredPullRequests: { current },
+        } as unknown as CodingRuntimeSnapshotStore,
+      }),
+    );
+
+    expect(current).toHaveBeenCalledOnce();
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      mergeAuthority: "unavailable",
+      server: "https://github.com",
+      readiness: { mergeable: true },
+    });
+    const observed = activity.find(({ op }) => op === "git.delivery.readiness.observed");
+    expect(observed).toMatchObject({
+      status: 200,
+      errorKind: "internal",
+      correlationId: "merge-preview-authority-read",
+      extra: {
+        state: "observed",
+        providerError: false,
+        mergeAuthority: "unavailable",
+        mergeAuthorityReadFailed: true,
+        causeChain: expect.any(Array),
+      },
+    });
+    expect(JSON.stringify(activity)).not.toContain("private authority store detail");
+    expect(adapter.merges()).toBe(0);
+  });
+
   it.each([
     ["1", "available"],
     ["2", "no-code-task"],

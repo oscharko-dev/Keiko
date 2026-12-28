@@ -35765,6 +35765,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["available", "no-code-task", "unavailable"],
       },
+      mergeAuthorityReadFailed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       count: {
         type: "integer",
         dataClass: "count",
