@@ -36,6 +36,26 @@ describe("deriveSyncView (Issue #1576)", () => {
     expect(deriveSyncView(summary({ ahead: 2 }), false).action).toBe("push");
   });
 
+  it("keeps the existing upstream when offering to recreate its deleted branch", () => {
+    const view = deriveSyncView(
+      summary({
+        branch: "feature",
+        upstream: { ref: "origin/topic", remote: "origin", branch: "topic", gone: true },
+      }),
+      false,
+    );
+
+    expect(view).toMatchObject({
+      action: "push",
+      remoteAlias: "origin",
+      sourceBranchName: "feature",
+      remoteBranchName: "topic",
+      setUpstreamTracking: false,
+      disabled: false,
+    });
+    expect(view.description).toContain("origin/topic");
+  });
+
   it("resolves behind-only branches to pull", () => {
     expect(deriveSyncView(summary({ behind: 3 }), false).action).toBe("pull");
   });

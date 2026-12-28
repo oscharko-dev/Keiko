@@ -321,7 +321,7 @@ function RepositoryCell({
         <KeikoSelect
           value={selectedPath ?? ""}
           ariaLabel={t("gitClientWindow.ui.repository")}
-          menuTitle="Repository"
+          menuTitle={t("gitClientWindow.ui.repository")}
           placeholder={t("gitClientWindow.ui.selectRepository")}
           disabled={repositorySelectionLocked}
           triggerStyle={REPOSITORY_TRIGGER_STYLE}

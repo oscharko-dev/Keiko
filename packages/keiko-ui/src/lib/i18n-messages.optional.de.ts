@@ -7443,7 +7443,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.changes.stagingScopeHint":
     "Dateien über die Kontrollkästchen auswählen. Keiko verwendet für den Commit-Entwurf nur vorgemerkte Dateien.",
   "gitClientWindow.connect.stagedDraftHint":
-    "Nach dem Vormerken der Änderungen zeigt Keiko ihre strukturelle Zusammenfassung und einen zulässigen Commit-Entwurf zur Prüfung.",
+    "Keiko zeigt eine Zusammenfassung der vorgemerkten Änderungen. Wähle Mit Keiko erzeugen für einen Entwurf der Commit-Nachricht.",
   "gitClientWindow.diff.regionAriaLabel": "Diff",
   "gitClientWindow.diff.scopeAriaLabel": "Diff-Bereich",
   "gitClientWindow.diff.scopeWorktree": "Arbeitsverzeichnis",
@@ -7453,8 +7453,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.history.committed": "committete",
   "gitClientWindow.history.filesChangedOne": "{count} Datei geändert",
   "gitClientWindow.history.filesChangedMany": "{count} Dateien geändert",
-  "gitClientWindow.changes.truncated":
-    "Es werden die ersten {count} Änderungen angezeigt; die Liste ist gekürzt.",
+  "gitClientWindow.changes.truncated": "Die Liste ist unvollständig. {shown} im Fenster.",
   "gitClientWindow.ui.currentBranchNote": "aktuell",
   "gitClientWindow.outcome.status.succeeded": "Erfolgreich",
   "gitClientWindow.outcome.status.blocked": "Blockiert",

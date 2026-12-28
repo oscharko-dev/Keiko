@@ -199,8 +199,9 @@ export function CodeList({
 
 function outcomeTone(status: GitMutationOutcome["status"]): PillTone {
   if (status === "succeeded") return "success";
-  if (status === "approval-required" || status === "recovery-required") return "warning";
-  if (status === "blocked" || status === "failed") return "danger";
+  if (status === "failed") return "danger";
+  if (status === "blocked" || status === "approval-required" || status === "recovery-required")
+    return "warning";
   return "neutral";
 }
 

@@ -361,7 +361,14 @@ function ChangesList({
 
       {status.truncated ? (
         <output className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpInset}`}>
-          {t("gitClientWindow.changes.truncated", { count: status.maxChanges })}
+          {t("gitClientWindow.changes.truncated", {
+            shown: t(
+              status.changes.length === 1
+                ? "gitClientWindow.changes.countOne"
+                : "gitClientWindow.changes.countMany",
+              { count: status.changes.length },
+            ),
+          })}
         </output>
       ) : null}
 

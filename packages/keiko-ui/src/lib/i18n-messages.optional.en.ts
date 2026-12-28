@@ -7104,7 +7104,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.changes.stagingScopeHint":
     "Select files with the checkboxes. Keiko uses only staged files for the commit draft.",
   "gitClientWindow.connect.stagedDraftHint":
-    "After changes are staged, Keiko shows their structural summary and an eligible commit draft for your review.",
+    "Keiko shows a summary of the staged changes. Use Generate with Keiko to draft the commit message.",
   "gitClientWindow.diff.regionAriaLabel": "Diff",
   "gitClientWindow.diff.scopeAriaLabel": "Diff scope",
   "gitClientWindow.diff.scopeWorktree": "Worktree",
@@ -7114,7 +7114,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.history.committed": "committed",
   "gitClientWindow.history.filesChangedOne": "{count} file changed",
   "gitClientWindow.history.filesChangedMany": "{count} files changed",
-  "gitClientWindow.changes.truncated": "Showing the first {count} changes; the list is truncated.",
+  "gitClientWindow.changes.truncated": "The list is incomplete. {shown} shown.",
   "gitClientWindow.ui.currentBranchNote": "current",
   "gitClientWindow.outcome.status.succeeded": "Succeeded",
   "gitClientWindow.outcome.status.blocked": "Blocked",

@@ -1412,7 +1412,7 @@ function PushNotice({
     ]),
   );
   return (
-    <div ref={place} tabIndex={-1} style={shown === null ? undefined : { padding: "10px 18px" }}>
+    <div ref={place} tabIndex={-1} className={shown === null ? undefined : styles.cmpPushNotice}>
       {shown === null ? null : (
         <PersonSendNotice
           reason={shown.reason}

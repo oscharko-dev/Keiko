@@ -1,7 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** Below this width the Git window stacks its two columns (design-system/git-window.html#narrow). */
-const GIT_NARROW_WIDTH = 896;
+const GIT_NARROW_WIDTH_REM = 56;
+const DEFAULT_ROOT_FONT_PX = 16;
+
+function stackingWidth(element: HTMLElement): number {
+  const size = parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize);
+  return GIT_NARROW_WIDTH_REM * (Number.isFinite(size) ? size : DEFAULT_ROOT_FONT_PX);
+}
 
 /**
  * Whether the window's content is narrower than the stacking width, counted in its own layout
@@ -12,13 +18,14 @@ export function useNarrowWindow(ref: RefObject<HTMLElement | null>): boolean {
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null || typeof ResizeObserver === "undefined") return;
-    const measure = (): void => {
+    const measure = (width: number): void => {
       // A minimized window has no width; it keeps the layout it had.
-      const width = element.offsetWidth;
-      if (width > 0) setNarrow(width < GIT_NARROW_WIDTH);
+      if (width > 0) setNarrow(width <= stackingWidth(element));
     };
-    measure();
-    const observer = new ResizeObserver(measure);
+    measure(parseFloat(getComputedStyle(element).width) || element.offsetWidth);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry !== undefined) measure(entry.contentRect.width);
+    });
     observer.observe(element);
     return (): void => observer.disconnect();
   }, [ref]);

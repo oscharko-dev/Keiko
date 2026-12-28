@@ -49,8 +49,17 @@ describe("Git window layout (#4967)", () => {
     expect(reference).toContain("@container (max-width: 56rem)");
     expect(() => container("git-window (max-width: 56rem)")).not.toThrow();
     expect(readFileSync(join(here, "useNarrowWindow.ts"), "utf8")).toContain(
-      `GIT_NARROW_WIDTH = ${String(56 * 16)};`,
+      `GIT_NARROW_WIDTH_REM = 56;`,
     );
+  });
+
+  it("wraps an unbroken branch name within the shared Commit button", () => {
+    expect(declarations(".cmpComposer button")).toMatchObject({
+      "min-height": "var(--control-height)",
+      "white-space": "normal",
+      "overflow-wrap": "anywhere",
+      "min-width": "0",
+    });
   });
 
   it("keeps two files in sight and lets the composer give way first (FU-1222-02.25)", () => {

@@ -143,6 +143,25 @@ function divergedView(
   };
 }
 
+function missingTrackingView(
+  ref: string,
+  branch: string,
+  remoteAlias: string,
+  remoteBranchName: string,
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  return {
+    action: "push",
+    label: t("gitClientWindow.sync.push"),
+    description: t("gitClientWindow.sync.upstreamGone", { ref }),
+    disabled: false,
+    remoteAlias,
+    remoteBranchName,
+    sourceBranchName: branch,
+    setUpstreamTracking: false,
+  };
+}
+
 function trackedSyncView(
   summary: GitRepositorySummary,
   upstream: NonNullable<GitRepositorySummary["upstream"]>,
@@ -152,6 +171,8 @@ function trackedSyncView(
 ): GitSyncView {
   const remoteAlias = upstream.remote ?? remote.name;
   const remoteBranchName = upstream.branch ?? branch;
+  if (upstream.gone === true)
+    return missingTrackingView(upstream.ref, branch, remoteAlias, remoteBranchName, t);
   if (summary.ahead > 0 && summary.behind > 0) return divergedView(summary, remoteAlias, t);
   if (summary.behind > 0) {
     return {

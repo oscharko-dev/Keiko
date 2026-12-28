@@ -26,7 +26,7 @@ afterEach(() => {
 describe("Git mutation outcome", () => {
   it.each([
     ["succeeded", "success", "Succeeded", "Erfolgreich"],
-    ["blocked", "danger", "Blocked", "Blockiert"],
+    ["blocked", "warning", "Blocked", "Blockiert"],
     ["failed", "danger", "Failed", "Fehlgeschlagen"],
     ["approval-required", "warning", "Approval required", "Freigabe erforderlich"],
     ["recovery-required", "warning", "Recovery required", "Wiederherstellung erforderlich"],
@@ -39,6 +39,11 @@ describe("Git mutation outcome", () => {
     cleanup();
     show(outcome({ status }));
     expect(await screen.findByText(`Commit: ${german}`)).toBeInTheDocument();
+  });
+
+  it("announces a blocked operation politely", () => {
+    show(outcome({ status: "blocked", blockReason: "checkout-busy" }));
+    expect(screen.getByTestId("git-outcome-headline")).toHaveRole("status");
   });
 
   it("says in English which rule a commit message breaks", () => {

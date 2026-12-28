@@ -105,9 +105,7 @@ describe("Changed files in German", () => {
   it("says that the list is cut short", async () => {
     renderInGerman([change("src/a.ts", { worktreeStatus: "M", unstaged: true })], true);
     expect(
-      await screen.findByText(
-        "Es werden die ersten 50 Änderungen angezeigt; die Liste ist gekürzt.",
-      ),
+      await screen.findByText("Die Liste ist unvollständig. 1 Änderung im Fenster."),
     ).toBeInTheDocument();
   });
 });
