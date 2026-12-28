@@ -2074,8 +2074,7 @@ describe("in-turn follow-up search over the attached Pods (#4799)", () => {
   // A long task gets its whole budget back for a new passage, less the places others still hold.
   it("keeps a second search's place out of the budget a long task reports", async () => {
     const f = await fixture();
-    const turn = createKnowledgeRetrievalTurn();
-    turn.longTask = true;
+    const turn = createKnowledgeRetrievalTurn("run");
 
     const results = await Promise.all([
       retrieve(f, "Schadenmeldungen telefonisch erfasst", turn),
