@@ -5,13 +5,13 @@ name: Release
 # exactly the dev commit it was started on. Everything after it is event-driven and needs no human:
 #
 #   1. request (this workflow on dev) points v<version> at that commit through the release tag App,
-#      which starts the stable tag build in portable-assets.yml.
+#      which starts npm qualification and the independent portable tag build.
 #   2. release-advance.yml runs whenever the request, the tag build, or a release-required check
 #      workflow completes, and dispatches this workflow on the tag once the build and every
 #      release-required check are green. Whichever finishes last starts the publish; nothing polls and
 #      nothing waits for a timeout.
 #   3. authorize (this workflow on the tag) accepts that dispatch only for a commit an allowlisted owner
-#      requested, and hands the exact stable build to publish.
+#      requested, and hands the exact reviewed npm qualification to publish.
 #
 # The npm Trusted Publisher is bound to this file and the npm-publish environment.
 on:
@@ -103,8 +103,6 @@ jobs:
     outputs:
       run-id: ${{ steps.authorize.outputs.run-id }}
       run-attempt: ${{ steps.authorize.outputs.run-attempt }}
-      customer-shape: ${{ steps.tree-proof.outputs.customer-shape }}
-      native-boundary: ${{ steps.tree-proof.outputs.native-boundary }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,24 +123,16 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: node scripts/release-authorize.mjs
-      - name: Check nightly qualifications on the publication commit
-        # The publisher rechecks each successful job on this exact SHA.
-        # Missing or incomplete evidence runs the release qualification here.
-        id: tree-proof
-        # A failed lookup proves nothing and must not stop the release: the jobs then run.
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release-tree-proof.mjs
 
-  qualify-customer-shape:
-    name: Qualify staged Coding Workbench on customer shape
+  mac-admission:
+    name: Verify the three signed Mac release checks
     needs: authorize
-    if: ${{ !cancelled() && needs.authorize.result == 'success' && needs.authorize.outputs.customer-shape != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: macos-26
+    if: ${{ !cancelled() && needs.authorize.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 45
+      actions: read
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,38 +145,29 @@ jobs:
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-      - name: Build workspace packages for qualification
-        run: npm run build:packages
-      - name: Provision the pinned ripgrep runtime
-        run: npm run provision:ripgrep
-      - name: Install Chromium for customer-shape qualification
-        timeout-minutes: 10
-        run: node node_modules/playwright/cli.js install --with-deps chromium
-      - name: Run customer-shape qualification
-        timeout-minutes: 25
-        run: npm run qualify:coding-workbench:customer-shape
-
-  # #4521: the guarantees Keiko publishes about the macOS coding sandbox, proven against the real
-  # kernel from the shell of real runs (macos-native-boundary.yml). A release whose boundary
-  # regressed never publishes.
-  native-boundary:
-    name: Prove the macOS native boundary
-    needs: authorize
-    if: ${{ !cancelled() && needs.authorize.result == 'success' && needs.authorize.outputs.native-boundary != 'proven' && startsWith(github.ref, 'refs/tags/v') }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/macos-native-boundary.yml
+      - name: Resolve the immutable staged root from the authorized attempt
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE_RUN: ${{ needs.authorize.outputs.run-id }}
+        run: node scripts/collect-release-mac-proofs.mjs --stage "$STAGE_RUN" >> "$GITHUB_OUTPUT"
+      - name: Download the immutable staged root
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.stage.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.authorize.outputs.run-id }}
+          path: ${{ runner.temp }}/stage
+          merge-multiple: true
+      - name: Verify the signed statements against the staged npm root
+        env:
+          PROOF_TOKEN: ${{ github.token }}
+        run: node scripts/collect-release-mac-proofs.mjs "$RUNNER_TEMP/mac-release.json" "$RUNNER_TEMP/stage/keiko-root.tgz"
 
   publish:
     name: Publish to npm
-    needs: [authorize, qualify-customer-shape, native-boundary]
-    # authorize is tag-only and refuses every dispatch no release owner authorized, so a skipped or
-    # failed authorize never reaches the release credentials below.
-    # The publisher rechecks every qualification the scheduled run proved on this SHA
-    # itself before it accepts the skip (#4804).
-    if: ${{ !cancelled() && needs.authorize.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [authorize, mac-admission]
+    if: ${{ !cancelled() && needs.authorize.result == 'success' && needs.mac-admission.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     # The environment scopes the signing key and the npm Trusted Publisher identity; it has no reviewer
     # rule. Human control is the owner's release request that authorize verified.
@@ -207,8 +188,8 @@ jobs:
       # The button releases stable versions only, and a stable version is npm's latest.
       NPM_DIST_TAG: latest
       PORTABLE_ASSETS_ARTIFACT_NAME: portable-release-assets
-      PORTABLE_ASSETS_RUN_ATTEMPT: ${{ needs.authorize.outputs.run-attempt }}
-      PORTABLE_ASSETS_RUN_ID: ${{ needs.authorize.outputs.run-id }}
+      KEIKO_NPM_BUILD_RUN_ATTEMPT: ${{ needs.authorize.outputs.run-attempt }}
+      KEIKO_NPM_BUILD_RUN_ID: ${{ needs.authorize.outputs.run-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -269,6 +250,90 @@ jobs:
             throw new Error("Prerelease versions must not be published with the latest dist-tag.");
           }
           NODE
+      - name: Fetch signed Mac statements for independent verification at publication
+        env:
+          PROOF_TOKEN: ${{ github.token }}
+        run: node scripts/collect-release-mac-proofs.mjs "$RUNNER_TEMP/mac-release.json"
+      - name: Restore this run's protected draft authorization on a retry
+        id: recovery
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prior="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+            jq -er 'if .total_count != (.artifacts | length) then error("incomplete handoff evidence")
+              else [.artifacts[] | select(.name | test("^portable-ownership-[1-9][0-9]*$"))] |
+                if length > 1 then error("ambiguous handoff") else (.[0].name // "unused") end end')"
+          if [[ "$prior" != unused ]]; then
+            gh run download "$GITHUB_RUN_ID" --name "$prior" --dir "$RUNNER_TEMP"
+            echo "restore=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Authenticate the new empty draft before writing to the registry
+        if: steps.recovery.outputs.restore != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KEIKO_RELEASE_MAC_PROOFS: ${{ runner.temp }}/mac-release.json
+          KEIKO_NPM_RELEASE_RUN_ID: ${{ github.run_id }}
+          # Keiko-owned, platform-neutral Ed25519 release trust. This replaces Apple/Microsoft
+          # platform signing as the updater's mandatory authenticity boundary; the protected
+          # npm-publish environment keeps the private key outside source and build artifacts.
+          KEIKO_PORTABLE_RELEASE_SIGNING_KEY: ${{ secrets.KEIKO_PORTABLE_RELEASE_SIGNING_KEY }}
+          KEIKO_RELEASE_OWNER_GITHUB_LOGINS: ${{ vars.KEIKO_RELEASE_OWNER_GITHUB_LOGINS }}
+        run: npm run release:publish -- --tag "$NPM_DIST_TAG" --reserve-draft
+      - name: Retain the protected draft identity before any registry write
+        if: steps.recovery.outputs.restore != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-ownership-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/portable-ownership.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish package
+        # No NODE_AUTH_TOKEN/NPM_TOKEN here by design: this job authenticates to the npm
+        # registry via OIDC trusted publishing (id-token: write above), scoped to this exact
+        # repository + workflow file on npmjs.com. No workflow provisions a classic registry
+        # token; recovery for a delayed npm registry write is wait/re-verify, not adding a secret.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KEIKO_RELEASE_MAC_PROOFS: ${{ runner.temp }}/mac-release.json
+          KEIKO_NPM_RELEASE_RUN_ID: ${{ github.run_id }}
+          # Keiko-owned, platform-neutral Ed25519 release trust. This replaces Apple/Microsoft
+          # platform signing as the updater's mandatory authenticity boundary; the protected
+          # npm-publish environment keeps the private key outside source and build artifacts.
+          KEIKO_PORTABLE_RELEASE_SIGNING_KEY: ${{ secrets.KEIKO_PORTABLE_RELEASE_SIGNING_KEY }}
+          KEIKO_RELEASE_OWNER_GITHUB_LOGINS: ${{ vars.KEIKO_RELEASE_OWNER_GITHUB_LOGINS }}
+          # npm Trusted Publishing can quarantine an OIDC/provenance publish after the CLI reports
+          # success and before the version-specific registry endpoint returns HTTP 200. v1.0.3 took
+          # roughly 14 minutes. Thirty reads, 30-second waits, and hard 15-second ceilings on each
+          # version and dist-tag probe give a provable worst-case verification time below 30 minutes.
+          KEIKO_RELEASE_VERIFY_ATTEMPTS: "80"
+          KEIKO_RELEASE_VERIFY_DELAY_MS: "60000"
+        run: npm run release:publish -- --tag "$NPM_DIST_TAG" --npm-first
+      - name: Retain the publisher-signed draft receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/portable-handoff.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Report the minutes from merge to npm
+        if: steps.recovery.outputs.restore != 'true'
+        # The version is published and served by now; a failed report must not turn the release red.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/report-release-timing.mjs
+      - name: Identify the independent portable tag build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/resolve-release-portable-assets.mjs --select-tag
+      - name: Wait for the independent portable tag build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 55m gh run watch "$PORTABLE_ASSETS_RUN_ID" --interval 60 --exit-status
       - name: Resolve successful stable portable-assets workflow run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -279,7 +344,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$PORTABLE_ASSETS_RUN_ID" ] || [ -z "$PORTABLE_ASSETS_ARTIFACT_NAME" ]; then
-            echo "authorize named no stable build run or artifact for this publish" >&2
+            echo "the stable tag has no verified portable build identity" >&2
             exit 1
           fi
           gh run download "$PORTABLE_ASSETS_RUN_ID" \
@@ -290,15 +355,10 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/resolve-release-portable-assets.mjs
-      - name: Publish package
-        # No NODE_AUTH_TOKEN/NPM_TOKEN here by design: this job authenticates to the npm
-        # registry via OIDC trusted publishing (id-token: write above), scoped to this exact
-        # repository + workflow file on npmjs.com. No workflow provisions a classic registry
-        # token; recovery for a delayed npm registry write is wait/re-verify, not adding a secret.
+      - name: Publish only the verified complete portable release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # #4931: the npm root was staged and qualified by the stable tag build authorize named
-          # (PORTABLE_ASSETS_RUN_ID); this run is the publisher bound to it.
+          KEIKO_RELEASE_MAC_PROOFS: ${{ runner.temp }}/mac-release.json
           KEIKO_NPM_RELEASE_RUN_ID: ${{ github.run_id }}
           KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: ${{ env.PORTABLE_ASSETS_ARTIFACT_NAME }}
           KEIKO_PORTABLE_ASSETS_MANIFEST: ${{ steps.portable_assets.outputs.manifest }}
@@ -319,11 +379,4 @@ jobs:
           # version and dist-tag probe give a provable worst-case verification time below 30 minutes.
           KEIKO_RELEASE_VERIFY_ATTEMPTS: "80"
           KEIKO_RELEASE_VERIFY_DELAY_MS: "60000"
-        run: npm run release:publish -- --tag "$NPM_DIST_TAG"
-      - name: Report the minutes from merge to npm
-        # The version is published and served by now; a failed report must not turn the release red.
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/report-release-timing.mjs
+        run: npm run release:publish -- --tag "$NPM_DIST_TAG" --complete-portable

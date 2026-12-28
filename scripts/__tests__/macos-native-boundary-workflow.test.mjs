@@ -65,10 +65,15 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-26");
   });
 
-  it("is granted by the release call everything any of its jobs asks for", () => {
-    const granted = release.jobs["native-boundary"].permissions;
+  it("grants no publishing permissions or deployment to a native Mac", () => {
+    expect(release.jobs["native-boundary"]).toBeUndefined();
+    expect(release.jobs["mac-admission"].permissions).toStrictEqual({
+      contents: "read",
+      actions: "read",
+    });
     for (const job of Object.values(boundary.jobs)) {
-      expect(granted).toMatchObject(job.permissions);
+      expect(job.permissions).toStrictEqual({ contents: "read" });
+      expect(job.environment).toBeUndefined();
     }
   });
 
@@ -158,12 +163,17 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(relay?.with).toEqual({ jdk: "true" });
   });
 
-  it("holds the npm publish until the boundary lane succeeded on the release commit", () => {
-    const job = release.jobs["native-boundary"];
-    expect(job.uses).toBe("./.github/workflows/macos-native-boundary.yml");
+  it("requires the boundary of the exact reviewed tree before publishing", () => {
+    const job = release.jobs["mac-admission"];
     expect(job.needs).toBe("authorize");
-    expect(job.permissions).toEqual({ contents: "read" });
-    expect(release.jobs.publish.needs).toContain("native-boundary");
-    expect(release.jobs.publish.if).toContain("needs.native-boundary.result == 'success'");
+    expect(job.steps.at(-1).run).toContain("scripts/collect-release-mac-proofs.mjs");
+    expect(job.steps.at(-1)["continue-on-error"]).toBeUndefined();
+    expect(release.jobs.publish.needs).toContain("mac-admission");
+    expect(release.jobs.publish.if).toContain("needs.mac-admission.result == 'success'");
+    const register = parse(read("docs/qa/mac-proof.json"));
+    const entry = register.releaseChecks.find((check) => check.purpose === "native-boundary");
+    expect(entry.product).toBe("checkout");
+    expect(entry.workflow).toBe(".github/workflows/macos-native-boundary.yml");
+    expect(entry.steps).toContain(proofStep().name);
   });
 });

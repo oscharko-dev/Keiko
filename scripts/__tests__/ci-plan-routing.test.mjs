@@ -108,18 +108,23 @@ describe("runtime release qualification", () => {
     expect(hotfix.if).toContain("vars.KEIKO_CI_FULL_TESTS");
   });
 
-  it("requires a real customer-shape check or a proof for the published tree", () => {
+  it("binds signed Mac admission and Windows to the same reviewed root before publication", () => {
     const readJobs = (name) => parse(readFileSync(`.github/workflows/${name}.yml`, "utf8")).jobs;
     const release = readJobs("release");
-    const tag = readJobs("portable-assets");
-    const measured = release["qualify-customer-shape"];
+    const tag = readJobs("npm-qualification");
+    const measured = release["mac-admission"];
     expect(measured.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(
       measured.steps.some(({ run }) => run === 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'),
     ).toBe(true);
-    expect(release.publish.needs).toContain("qualify-customer-shape");
-    expect(release.publish.if).toContain("needs.qualify-customer-shape.result == 'success'");
-    expect(release.publish.if).toContain("needs.authorize.outputs.customer-shape == 'proven'");
+    expect(measured.steps.at(-1).run).toContain("scripts/collect-release-mac-proofs.mjs");
+    expect(release.publish.needs).toContain("mac-admission");
+    expect(release.publish.if).toContain("needs.mac-admission.result == 'success'");
+    expect(
+      release.publish.steps.some(({ run }) =>
+        run?.includes("scripts/collect-release-mac-proofs.mjs"),
+      ),
+    ).toBe(true);
     const admission = tag["qualify-npm-runtime"];
     expect(admission.needs).toContain("stage-npm-root");
     expect(admission.uses).toContain("coding-workbench-customer-shape.yml");
@@ -132,6 +137,16 @@ describe("runtime release qualification", () => {
 });
 
 describe("independent PR entry points", () => {
+  it("keeps the reviewed npm archive producer in a confirmed version cut", async () => {
+    const { fields } = await planOutputs(
+      { KEIKO_PLAN_WORKFLOW: "portable-assets" },
+      ".",
+      async () => ({ cut: true }),
+    );
+    expect(fields["ci-plan"]).toBe("Version cut");
+    expect(fields["ci-out"]).not.toContain(",release-files,");
+  });
+
   it.each([
     ["workbench-journeys", "publish"],
     ["workbench-journeys", "review"],

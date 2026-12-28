@@ -315,7 +315,9 @@ function refuseUnvalidatedAssets(publisher, releaseInfo, assets, expected, publi
 // published, so an asset added, removed or replaced since then never becomes an immutable public
 // download: it must still carry exactly the assets this run verified, with the same digests.
 function refuseChangedDraft(publisher, releaseInfo, expected) {
-  const { assets } = publisher.snapshot(releaseInfo);
+  const snapshot = publisher.snapshot(releaseInfo);
+  const { assets } = snapshot;
+  publisher.verifyDraft?.(snapshot);
   refuseUnvalidatedAssets(publisher, releaseInfo, assets, expected, false);
   const changed = remoteDigestFailures(assets, expected);
   if (changed.length > 0) {
@@ -355,6 +357,7 @@ export function publishVerifiedPortableRelease(publisher, releaseInfo, remoteAss
     );
   }
   if (releaseInfo.draft !== true) return remoteAssets;
+  publisher.beforePromotion?.();
   publisher.assertTagAtHead(releaseInfo.tag);
   refuseChangedDraft(publisher, releaseInfo, pinned);
   publisher.runGh([

@@ -57,6 +57,7 @@ const KEPT = [
   "scripts/portable-runtime.mjs",
   "scripts/release-workspace-policy.mjs",
   "scripts/run-mac-proof.mjs",
+  "scripts/run-mac-release-proof.mjs",
   "scripts/sign-mac-proof.mjs",
   "scripts/verify-mac-proof.mjs",
 ];

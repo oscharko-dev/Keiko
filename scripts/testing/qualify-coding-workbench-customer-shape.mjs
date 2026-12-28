@@ -27,6 +27,7 @@ import {
   seedThenPack,
   seedVendoredRegistry,
 } from "../installable-package-smoke.mjs";
+import { prepareRuntimeStagingPlan } from "../stage-publish-package.mjs";
 import { customerShapeRipgrepEnvironment } from "../lib/customer-shape-ripgrep.mjs";
 import { FIRST_WORKBENCH_WINDOW_ID } from "../lib/first-workbench-window-id.mjs";
 import { workspaceStorageArgs } from "../lib/workspace-storage-fixture.mjs";
@@ -769,7 +770,22 @@ function reportQualification(start) {
   );
 }
 
-async function main() {
+// The registry serves the reviewed root unchanged. Derive the descriptor checks
+// from this same tree without building a replacement package on the Mac.
+export function reviewedCustomerRoot(release) {
+  assertNpmReleaseTarball(release.tarballPath, release.sha256);
+  const plan = prepareRuntimeStagingPlan();
+  return {
+    tarballPath: release.tarballPath,
+    manifest: plan.rootManifest,
+    bundledManifests: plan.packages.map((entry) => entry.stagedManifest),
+    cleanup() {
+      /* The release operator owns this archive. */
+    },
+  };
+}
+
+async function main(release) {
   const start = performance.now();
   // Canonical, as Keiko registers a project: macOS's temporary directory is reached through the
   // `/var` alias of `/private/var`. The saved Workbench window below names this repository the way
@@ -789,10 +805,14 @@ async function main() {
     // The qualify script runs after an explicit build; stage exactly that built package without
     // invoking the full prepack chain again. Publish still runs prepack independently.
     process.env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS = "1";
-    const seeded = seedThenPack(vendorTmp);
+    const seeded = seedThenPack(
+      vendorTmp,
+      release && { packRoot: () => reviewedCustomerRoot(release) },
+    );
     artifact = seeded.artifact;
     seedVendoredRegistry(vendorTmp, undefined, artifact.manifest, seeded.vendored);
     await installIntoWithYarn(project, artifact, seeded.vendored);
+    if (release) assertNpmReleaseTarball(artifact.tarballPath, release.sha256);
     await qualifyPhases({ project, configPath, twin, repository, scpRepository });
     reportQualification(start);
   } finally {
@@ -1045,13 +1065,16 @@ if (isMainModule(import.meta.url)) {
       tarballPath: resolve(tarballPath),
       sha256: productSha256,
     });
+  } else if (mode === "--customer-shape-release" && process.argv.length === 5) {
+    customerShapeRipgrepEnvironment();
+    await main({ tarballPath: resolve(target), sha256: receiptPath });
   } else if (mode === undefined) {
     // Fail before packing when the earlier qualification's ripgrep is not provisioned.
     customerShapeRipgrepEnvironment();
     await main();
   } else {
     throw new Error(
-      "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
+      "usage: qualify-coding-workbench-customer-shape [--customer-shape-release TARBALL SHA256 | --npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
     );
   }
 }

@@ -21,7 +21,7 @@ on:
   workflow_run:
     workflows:
       - Release
-      - Portable assets
+      - npm qualification
       - CI
       - CodeQL
       - Workflow hygiene

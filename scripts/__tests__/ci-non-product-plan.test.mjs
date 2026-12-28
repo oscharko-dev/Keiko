@@ -187,7 +187,11 @@ describe("top-level non-product admission", () => {
     expect(steps).not.toContain("scripts/__tests__/");
     expect(omissions("Check scripts")).not.toContain(",coverage-scripts,");
     expect(omissions("Tests only", "workbench-journeys")).toContain(",publish,");
-    expect(omissions("Version cut", "portable-assets")).toContain(",release-files,");
+    const skipped = omissions("Version cut", "portable-assets");
+    expect(skipped).toContain(",assemble,");
+    for (const producer of ["release-files", "stage-npm-root", "attest-npm-root"]) {
+      expect(skipped).not.toContain(`,${producer},`);
+    }
   });
   it("validates the workflow and check-script contracts without running package tests", () => {
     const path = examples[3][2];

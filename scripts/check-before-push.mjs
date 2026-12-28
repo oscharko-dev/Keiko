@@ -92,6 +92,10 @@ export const OTHER_STEPS = Object.freeze({
     "cross-platform-smoke/Restore the stock container access of the hosted Windows image",
     "firefox-smoke/Report whether a browser engine can see this change",
     "webkit-smoke/Report whether a browser engine can see this change",
+    "published-registry/Verify checked-out commit",
+    "published-mac-runtime/Verify checked-out commit",
+    "published-mac-runtime/Load the signed release inputs at the exact published tag",
+    "attest-npm-root/Verify checked-out commit",
     "qualify/Verify checked-out commit",
     "repository-relay/Show the Maven and Java the builds use",
     "qualify-npm-runtime/Restore the stock container access of the hosted Windows image",
@@ -112,6 +116,7 @@ export const OTHER_STEPS = Object.freeze({
     "workflow-hygiene/Download and verify actionlint",
   ],
   "GitHub only: it judges results of other jobs or GitHub's own event": [
+    "release-files/Refuse an unreviewed replacement for the release pull request root",
     "protected-branch-gate/Confirm dev branch gate",
     "coverage-sonar/Require every coverage suite to have executed",
     "coverage-sonar/Verify every package coverage shard delivered its evidence",
@@ -122,9 +127,9 @@ export const OTHER_STEPS = Object.freeze({
     "ui/Require verified-tree resolution",
     "ui-journeys/Require verified-tree resolution",
     "only-dev-may-merge-to-main/Confirm promotion source",
-    "rehearsal-readiness/Fail a re-run that no longer owns a build",
   ],
-  "GitHub only: it reports a deferred measurement in the pull-request summary": [
+  "GitHub only: it reports a deferred measurement in the run summary": [
+    "stage/Report the scope of this dev push",
     "pr-status/Explain the published runtime dependency",
     "portable-secure-read/Mac measurement deferred",
     "cross-platform-smoke/Mac measurement deferred",
