@@ -883,8 +883,7 @@ async function verifyPrAndMerge(
   // The control returns to the changes view; #3272 relabelled it from "Back to diff".
   await page.getByRole("button", { name: "Back to changes" }).click();
 
-  // The merge card seeds its form once, from the repository state at the moment it opens, so open
-  // it only after the Git window shows that state (the toolbar names the current branch).
+  // Verify the same checkout stays active across the handoff from Pull Request to Merge.
   await expect(gitWindow.getByRole("button", { name: "Branch: main" })).toBeVisible();
   await gitWindow.getByRole("button", { name: /Merge/u }).click();
   const mergePanel = page.getByRole("region", { name: "Merge", exact: true });

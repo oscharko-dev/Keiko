@@ -121,6 +121,14 @@ function initialForm({
   };
 }
 
+const TARGET_FIELDS = ["ownerAndRepo", "prExternalId", "baseBranchName", "headBranchName"] as const;
+
+function rememberTargetDefaults(draft: Partial<MergeForm>, form: MergeForm): Partial<MergeForm> {
+  const available = TARGET_FIELDS.filter((key) => draft[key] === undefined && form[key] !== "");
+  if (available.length === 0) return draft;
+  return { ...draft, ...Object.fromEntries(available.map((key) => [key, form[key]])) };
+}
+
 // A stable key over the merge-TARGET fields (not the strategy or delete flag). A loaded preview is only
 // valid for the exact target it was run against; changing any target field invalidates the gate so the
 // stale preview can never enable a merge of a different, never-previewed target (AC1 — visible gate).
@@ -598,9 +606,15 @@ function GovernedMergeBody({
 }): ReactNode {
   const tUi = useOptionalWidgetTranslate();
   const t = useOptionalWidgetTranslate();
-  const [form, setForm] = useState<MergeForm>(() =>
-    initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
-  );
+  // Status and remotes arrive independently. Keep the first known value per field, including
+  // an explicit edit to the empty string. A background refresh must never retarget a preview.
+  const [draft, setForm] = useState<Partial<MergeForm>>({});
+  const form = {
+    ...initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
+    ...draft,
+  };
+  const seeded = rememberTargetDefaults(draft, form);
+  if (seeded !== draft) setForm(seeded);
   const [confirmed, setConfirmed] = useState(false);
   // The merge-target key the loaded preview is valid for. Empty until a preview loads.
   const [previewedKey, setPreviewedKey] = useState("");
@@ -780,6 +794,7 @@ export function GovernedMergeCard({
   }
   return (
     <GovernedMergeBody
+      key={projectId}
       client={client}
       projectId={projectId}
       headBranchName={headBranchName}
