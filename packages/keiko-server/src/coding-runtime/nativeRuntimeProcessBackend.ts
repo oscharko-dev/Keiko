@@ -394,8 +394,8 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
-    // Every path without the sandbox ends here, so nothing gets past the person's answer. A person
-    // who chose this way of working for the project answered before the run (ADR-0043 D21).
+    // Native Workbench runs start directly on Windows. A supervised launch that lost its
+    // helper still needs the person's answer. Keep the two reasons distinct.
     if (outcome !== "chosen-standalone")
       requireUnguardedRunChoice(outcome, request.runId, this.options.activityLog);
     assertNativeGatewaySupported(this.options.gatewayConfinement, request, this.options);

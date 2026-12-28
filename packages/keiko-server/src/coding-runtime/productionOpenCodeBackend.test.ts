@@ -1182,11 +1182,11 @@ describe("production OpenCode backend composition", () => {
     ]);
   }
 
-  // #3897: the person chooses per project between Keiko's sandbox and OpenCode's own conditions.
+  // An upgrade may still have the old choice on disk. Neither launch nor tool admission reads it.
   it.each([
     ["native", "standalone", "standalone", "chosen-standalone"],
-    ["native", "sandbox", "sandbox", undefined],
-    ["native", undefined, "sandbox", undefined],
+    ["native", "sandbox", "standalone", "chosen-standalone"],
+    ["native", undefined, "standalone", "chosen-standalone"],
     ["direct", "standalone", undefined, undefined],
   ] as const)(
     "starts a pinned Windows run in the %s profile with the stored choice %s",
@@ -1211,8 +1211,12 @@ describe("production OpenCode backend composition", () => {
           runtimeStateRoot,
           gatewayReadiness: createOpenCodeGatewayReadinessRegistry(profile),
           activityLog: { write: (event: ServerLogEvent): number => events.push(event) },
-          resolveWindowsIsolation,
+          ...{ resolveWindowsIsolation },
         });
+        if (profile === "native") {
+          expect(backend.warmWindowsSupervisor).toBeUndefined();
+          expect(backend.confirmRunProtection).toBeUndefined();
+        }
         const workspace = join(root, "project");
         mkdirSync(workspace);
         const input = decimalRunInput(workspace);
@@ -1257,51 +1261,47 @@ describe("production OpenCode backend composition", () => {
           await run.dispose?.();
         }
         expectKeikoSearch(events, composed.mock.calls, isolation);
-        expect(resolveWindowsIsolation.mock.calls[0]).toEqual(
-          profile === "native" ? [{ runId, projectId, workspaceRoot }] : undefined,
-        );
+        expect(resolveWindowsIsolation).not.toHaveBeenCalled();
         expect(options.windowsSupervisorUnavailable).toBe(absence);
         expect(options.helperPath).toBe(
           absence === undefined ? portable.nativeHelperPath : undefined,
         );
         expect(options.expectedHelperSha256 === undefined).toBe(absence !== undefined);
-        expect(resolveWindowsIsolation).toHaveBeenCalledTimes(profile === "native" ? 1 : 0);
       } finally {
         rmSync(root, { force: true, recursive: true });
       }
     },
   );
 
-  it("passes the quoted original Windows PATH to the sandbox launch only", () => {
+  it("keeps the original Windows path separate from the native launch", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-path-source-"));
     try {
       const base = backendInput(root, brokerRuntime(root, "npm-runtime-package"));
       const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
       const inheritedPath = String.raw`"C:\Program Files\nodejs\";C:\Windows\System32`;
-      for (const toolIsolation of ["sandbox", "standalone"] as const) {
-        const backend = createProductionOpenCodeBackend({
-          ...base,
-          processEnv: { ...base.processEnv, Path: inheritedPath },
-          gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
-        });
-        backend.createRun({ ...runInput(root), toolIsolation });
-        expect(factory.mock.calls.at(-1)?.[0].windowsSandboxPath).toBe(
-          toolIsolation === "sandbox" ? inheritedPath : undefined,
-        );
-      }
+      const backend = createProductionOpenCodeBackend({
+        ...base,
+        processEnv: { ...base.processEnv, Path: inheritedPath },
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+      });
+      // A stale admission can never send the Windows Workbench back through the helper.
+      backend.createRun({ ...runInput(root), toolIsolation: "sandbox" });
+      expect(factory.mock.calls.at(-1)?.[0].windowsSandboxPath).toBeUndefined();
+      expect(factory.mock.calls.at(-1)?.[0].helperPath).toBeUndefined();
+      const mapped = createProductionOpenCodeBackend({
+        ...base,
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
+        processEnv: { ...base.processEnv, Path: inheritedPath },
+      });
+      mapped.createRun({ ...runInput(root), toolIsolation: "sandbox" });
+      expect(factory.mock.calls.at(-1)?.[0].windowsSandboxPath).toBe(inheritedPath);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
   });
 
   it.each(["macos-arm64", "linux-x64"] as const)("asks for no choice on %s", (target) => {
-    const resolveWindowsIsolation = vi.fn(() => "standalone" as const);
-    const portable = { target } as ResolvedPortableOpenCodeRuntime;
-    const project = { runId: "run", projectId: "project", workspaceRoot: "/project" };
-    expect(
-      windowsRunIsolation({ portable, resolveWindowsIsolation }, project, "native"),
-    ).toBeUndefined();
-    expect(resolveWindowsIsolation).not.toHaveBeenCalled();
+    expect(windowsRunIsolation(target, "native")).toBeUndefined();
   });
 
   // #4068 (ADR-0043 D21): every pinned Windows lane runs through its verified supervisor, which
@@ -4426,7 +4426,7 @@ describe("ripgrep on the OpenCode launch", () => {
     }
   });
 
-  it("finds the provisioned executable of a development checkout and honours a verified override", () => {
+  it("verifies the mapped runtime’s search provider and keeps native Windows search independent", () => {
     const root = tmpRoot();
     try {
       const portable = windowsDevLaneRuntime(root);
@@ -4436,7 +4436,7 @@ describe("ripgrep on the OpenCode launch", () => {
         join(checkout ?? root, ".ripgrep", "0.0.0-test", "win32-x64", "rg.exe"),
       );
       const result = launch(root, portable, {
-        native: true,
+        native: false,
         processEnv: CONTENT_ENV,
         key: "win32-x64",
       });
@@ -4447,11 +4447,19 @@ describe("ripgrep on the OpenCode launch", () => {
 
       const named = stage(join(root, "chosen", "rg.exe"));
       const overridden = launch(root, portable, {
-        native: true,
+        native: false,
         processEnv: { ...CONTENT_ENV, [RIPGREP_OVERRIDE_ENV]: join(named, "rg.exe") },
         key: "win32-x64",
       });
       expect(overridden.processEnv?.PATH?.split(delimiter)[0]).toBe(named);
+      const native = launch(root, portable, {
+        native: true,
+        processEnv: { ...CONTENT_ENV, [RIPGREP_OVERRIDE_ENV]: join(named, "rg.exe") },
+        key: "win32-x64",
+      });
+      expect(native.events[0]).toMatchObject({ extra: { outcome: "skipped" } });
+      expect(native.processEnv?.PATH?.split(delimiter)).not.toContain(named);
+      expect(native.processEnv?.PATH?.split(delimiter)).not.toContain(provisioned);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }

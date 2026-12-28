@@ -1,6 +1,5 @@
 import {
   searchesWithKeiko,
-  type OpenCodeRunProject,
   type OpenCodeToolIsolation,
 } from "./opencodeToolIsolation.js";
 import {
@@ -313,13 +312,6 @@ export interface ProductionOpenCodeBackendInput {
         "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
       >
     >;
-  /**
-   * The person's stored choice for one project on Windows: Keiko's sandbox, or the same conditions as
-   * OpenCode alone. Absent, or nothing stored, means the sandbox. A managed worktree has a root of its
-   * own, so the choice is looked up by `projectId`, the repository's id, and never by the root alone.
-   */
-  readonly resolveWindowsIsolation?:
-    ((project: OpenCodeRunProject) => OpenCodeToolIsolation | undefined) | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
   /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -445,21 +437,27 @@ export function createProductionOpenCodeBackend(
   const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);
   const windowsMappedShell = windowsShellBindingAvailable(input, toolProfile);
   const backend = { ...input, configuredMcpSelection, windowsMappedShell };
+  // The host binds the isolation before it admits any task, including a scheduled one.
+  const isolation = windowsRunIsolation(input.portable.target, toolProfile);
   return Object.freeze({
     toolProfile,
     portableTarget: input.portable.target,
-    runIsolation: runIsolationReader(input, toolProfile),
+    runIsolation: () => isolation,
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
-    ...windowsSupervisorChecks(input),
+    ...(isolation === undefined ? windowsSupervisorChecks(input) : {}),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
-      // A run the resolver admitted carries its snapshot; any other is read once here, never again.
+      // Native Windows always uses this backend’s profile, even for an old or resumed task.
       createOpenCodeRun(
         backend,
-        { ...run, request: admittedOpenCodeMcpRequest(backend, run.request) },
+        {
+          ...run,
+          ...(isolation === undefined ? {} : { toolIsolation: isolation }),
+          request: admittedOpenCodeMcpRequest(backend, run.request),
+        },
         safeActivityProjection,
         toolProfile,
       ),
@@ -482,13 +480,6 @@ function sweepRunStateDirectories(
       isRetained,
       diagnostics: input.diagnostics,
     });
-}
-
-function runIsolationReader(
-  input: ProductionOpenCodeBackendInput,
-  toolProfile: OpenCodeToolProfile,
-): NonNullable<ProductionRuntimeBackendResolver["runIsolation"]> {
-  return (project) => windowsRunIsolation(input, project, toolProfile);
 }
 
 type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
@@ -934,18 +925,12 @@ function withVerifiedRipgrep(
   };
 }
 
-/**
- * Where a native run on Windows was meant to work. "sandbox" does not promise that the helper starts:
- * a PC that refuses it runs the tree without it and says so (ADR-0043 D21). The value stays "sandbox"
- * there, because only the person's own choice may give a project the conditions of OpenCode alone.
- */
+/** One host decision for launch, tools and startup. Saved project preferences are never consulted. */
 export function windowsRunIsolation(
-  input: Pick<ProductionOpenCodeBackendInput, "portable" | "resolveWindowsIsolation">,
-  { runId, projectId, workspaceRoot }: OpenCodeRunProject,
+  target: ResolvedPortableOpenCodeRuntime["target"],
   toolProfile: OpenCodeToolProfile,
 ): OpenCodeToolIsolation | undefined {
-  if (toolProfile !== "native" || input.portable.target !== "windows-x64") return undefined;
-  return input.resolveWindowsIsolation?.({ runId, projectId, workspaceRoot }) ?? "sandbox";
+  return toolProfile === "native" && target === "windows-x64" ? "standalone" : undefined;
 }
 
 function compositionPortableInput(

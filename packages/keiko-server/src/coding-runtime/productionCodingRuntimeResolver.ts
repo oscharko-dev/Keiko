@@ -281,7 +281,7 @@ export interface ProductionRuntimeBackendResolver {
   /** LEGACY-WINDOWS-TOOLS: availability of the mapped Windows shell at the backend. */
   readonly windowsMappedShell?: boolean | undefined;
   /**
-   * A native run's isolation on Windows, chosen per project (`opencodeToolIsolation.ts`). Read once
+   * A native run's isolation on Windows, fixed by the backend. Read once
    * per run; the tool facade and the backend get the same value.
    */
   readonly runIsolation?: (project: OpenCodeRunProject) => OpenCodeToolIsolation | undefined;
@@ -1595,7 +1595,7 @@ function readRunIsolation(
   return isolation;
 }
 
-/** Only a person's choice gives "standalone", so the run can say that it was chosen. */
+/** The persisted standalone marker also keeps the Windows runtime details readable after an update. */
 function launchOfIsolation(
   launch: LaunchMaterial,
   isolation: OpenCodeToolIsolation | undefined,

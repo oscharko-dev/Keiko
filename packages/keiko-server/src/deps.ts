@@ -718,7 +718,6 @@ import {
 } from "./coding-sidecar-gateway.js";
 import type { OpenCodeToolProfile } from "./coding-runtime/opencodeToolSchemas.js";
 import { windowsRunChoiceOffered } from "./coding-runtime/opencodeToolIsolation.js";
-import { storedWindowsRunIsolation } from "./windows-run-choice.js";
 
 /**
  * The production tool-profile selection (#3897). macOS uses the native service with Seatbelt.
@@ -8538,15 +8537,6 @@ function createProcessCredentialRelays(): Pick<
   };
 }
 
-function windowsRunIsolationFor(
-  args: UiHandlerDepsAssemblyArgs,
-  workspaceLifecycle: WorkspaceLifecycleService,
-): ReturnType<typeof storedWindowsRunIsolation> {
-  const { uiStore: store } = args.bundle;
-  const { diagnostics } = args.options;
-  return storedWindowsRunIsolation({ store, workspaceLifecycle, diagnostics });
-}
-
 // The attested-portable activation path supplies Keiko's own confirmation plane; injected
 // ports never receive a fallback consumer, so external composition stays fail-closed (#2377).
 function resolveProductionRuntimePorts(
@@ -8588,7 +8578,6 @@ function resolveProductionRuntimePorts(
     activityLog: processServerLogSink(),
     nativeWorktrees: nativeWorktreeProvisioning(workspaceLifecycle, args.bundle),
     nativeWebSearch: nativeWebSearchFor(args),
-    resolveWindowsIsolation: windowsRunIsolationFor(args, workspaceLifecycle),
     resolveWorkspaceRoot: (runId) =>
       runId === undefined ? undefined : readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
   });

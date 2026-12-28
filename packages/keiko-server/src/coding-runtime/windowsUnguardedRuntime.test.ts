@@ -383,6 +383,17 @@ describe("the question before a Windows run without the sandbox", () => {
     expect(os.spawned).toEqual([]);
   });
 
+  it("starts the native Windows runtime without asking for a fallback decision", async () => {
+    const os = fakeHost([{ pid: 100, parentPid: 1, createdAt: "100" }]);
+    const setup = windowsSetup("started", os.host, false, "chosen-standalone");
+    const result = await setup.supervisor.spawnOwnedTreeAsync?.(setup.request, admission);
+    if (!result?.ok) throw new Error("launch failed");
+    expect(unguardedRunQuestion()).toBeUndefined();
+    expect(setup.spawnHelper).not.toHaveBeenCalled();
+    expect(os.spawned).toHaveLength(1);
+    expect((await setup.supervisor.reconcile(result.tree)).status).toBe("reaped");
+  });
+
   it("asks nothing when Windows starts the helper", async () => {
     const setup = windowsSetup("started", fakeHost([]).host);
     await expect(
