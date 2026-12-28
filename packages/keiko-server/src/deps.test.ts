@@ -2091,7 +2091,6 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     expect(deps.runtimeMutationLease).toBeDefined();
     expect(deps.codingRuntimeConfiguredMcpSelection).toBe("explicit");
     // Answered by the runtime itself, not merely absent: this one has no second way to run.
-    expect(deps.windowsRunChoiceOffered).toBe(false);
     void deps.dispose?.();
   });
 

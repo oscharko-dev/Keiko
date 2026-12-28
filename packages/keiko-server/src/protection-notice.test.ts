@@ -9,6 +9,14 @@ import {
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { realpathSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createNodeEditorSettingsControl } from "./editor/settings/editorSettingsControlFactory.js";
+import {
+  createEditorSettingsStore,
+  editorSettingsUserRecordPath,
+} from "./editor/settings/editorSettingsStore.js";
 import { createProtectionNoticeHandlers } from "./protection-notice.js";
 import { API_ROUTES, type RouteContext } from "./routes.js";
 
@@ -31,6 +39,83 @@ function put(body: unknown): RouteContext {
 
 describe("the notice about a run without its process guard (#4931)", () => {
   afterEach(resetServerLogger);
+
+  it("shares the Windows information across Workbenches and restarts, independently per installation", async () => {
+    const dir = mkdtempSync(join(realpathSync(tmpdir()), "workbench-notice-"));
+    const installation = (stateDir: string): UiHandlerDeps =>
+      ({
+        editorSettingsControl: createNodeEditorSettingsControl({ stateDir }),
+        codingRuntimeHostQualified: true,
+        codingRuntimePortableTarget: "windows-x64",
+        openCodeGatewayReadinessRegistry: { toolProfile: "native" },
+      }) as UiHandlerDeps;
+    try {
+      const first = createProtectionNoticeHandlers();
+      const offer = (deps: UiHandlerDeps) => first.close(put({ shown: true }), deps);
+      const sink = createBufferedServerLogSink();
+      const native = { ...installation(dir), activityLog: sink };
+      const settings = createEditorSettingsStore({ stateDir: dir });
+      settings.commitUser({ ...settings.loadUser().record, revision: 3 });
+      const result = await Promise.all([offer(native), offer(native)]);
+      expect(result.map((entry) => entry.body)).toEqual([{ show: true }, { show: false }]);
+      const logged = sink.events.filter((entry) => entry.op === "runtime.windows-commands.notice");
+      expect(logged.map((entry) => entry.extra?.notices)).toEqual([1, 0]);
+      for (const entry of logged) {
+        expect(entry.correlationId).toBe("corr-protection-notice");
+        expectActivityLogProof("runtime.windows-commands.notice.line", formatActivityLogProofLine(entry));
+      }
+      const next = createProtectionNoticeHandlers();
+      const restarted = installation(dir);
+      const saved = settings.loadUser();
+      expect(saved.state).toBe("ready");
+      expect(saved.record.revision).toBe(3);
+      expect(saved.record.values).toEqual({});
+      settings.commitUser({ ...saved.record, revision: 4 });
+      expect(await next.close(put({ shown: true }), restarted)).toMatchObject({
+        body: { show: false },
+      });
+      expect(await offer(installation(join(dir, "another")))).toMatchObject({
+        body: { show: true },
+      });
+      expect(first.read().body).toMatchObject({ closed: false });
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it("does not overwrite damaged installation preferences to record a notice", async () => {
+    const dir = mkdtempSync(join(realpathSync(tmpdir()), "workbench-unavailable-"));
+    const path = editorSettingsUserRecordPath(dir);
+    try {
+      writeFileSync(path, "damaged");
+      const deps = {
+        editorSettingsControl: createNodeEditorSettingsControl({ stateDir: dir }),
+        codingRuntimeHostQualified: true,
+        codingRuntimePortableTarget: "windows-x64",
+        openCodeGatewayReadinessRegistry: { toolProfile: "native" },
+      } as UiHandlerDeps;
+      await expect(
+        createProtectionNoticeHandlers().close(put({ shown: true }), deps),
+      ).rejects.toThrow();
+      expect(readFileSync(path, "utf8")).toBe("damaged");
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it.each([
+    { target: "macos-arm64", profile: "native" },
+    { target: "linux-x64", profile: "native" },
+    { target: "windows-x64", profile: "direct" },
+  ])("leaves other hosts and profiles alone ($target/$profile)", async ({ target, profile }) => {
+    const deps = {
+      codingRuntimeHostQualified: true,
+      codingRuntimePortableTarget: target,
+      openCodeGatewayReadinessRegistry: { toolProfile: profile },
+    } as UiHandlerDeps;
+    const pending = createProtectionNoticeHandlers().close(put({ shown: true }), deps);
+    await expect(pending).resolves.toMatchObject({ status: 200, body: { show: false } });
+  });
 
   it("stays open until a person closes it, then stays closed for every later reader", async () => {
     const start = createProtectionNoticeHandlers();

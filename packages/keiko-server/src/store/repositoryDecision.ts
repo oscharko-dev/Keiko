@@ -10,9 +10,10 @@ export interface RepositoryDecisionRecord {
 }
 
 /** The closed list of decision tables; their names are the only text that reaches the SQL. */
-export type RepositoryDecisionTable =
-  | { readonly name: "github_issue_reader_authorization"; readonly column: "authorized" }
-  | { readonly name: "windows_run_choice"; readonly column: "standalone" };
+export type RepositoryDecisionTable = {
+  readonly name: "github_issue_reader_authorization";
+  readonly column: "authorized";
+};
 
 // The repository identity the task workspace already derives (`deriveRepositoryId`): a fixed prefix
 // plus a truncated sha256 of the repository root. Bounding it here keeps an unbounded or
@@ -79,8 +80,7 @@ export function admittedDecisionRevision(
  */
 export function updateRepositoryDecision(
   db: DatabaseSync,
-  // A Windows run choice also names its project and folder, so its own module writes it.
-  table: Exclude<RepositoryDecisionTable, { readonly name: "windows_run_choice" }>,
+  table: RepositoryDecisionTable,
   next: {
     readonly repositoryId: string;
     readonly granted: boolean;

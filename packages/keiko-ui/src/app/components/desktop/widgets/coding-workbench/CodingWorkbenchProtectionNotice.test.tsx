@@ -6,7 +6,6 @@ import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import { createInitialCodingWorkbenchRuntimeState } from "@/lib/coding-workbench-live-state";
 import { CodingWorkbenchRunStatus } from "./CodingWorkbenchRunStatus";
 import { resetProtectionNoticeForTests } from "./protectionNoticeState";
-import { WorkbenchInformationContext } from "./workbenchInformation";
 
 const reportClientDiagnostic = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
@@ -21,6 +20,7 @@ const MACOS = { processGuardUnavailable: true } as const;
 
 /** One running Keiko, as every page sees it over HTTP: it remembers the close until `restart`. */
 const keiko = {
+  commandNoticeSeen: false,
   closed: false,
   start: 1,
   failing: false,
@@ -36,6 +36,12 @@ const keiko = {
 
 async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? "GET";
+  if (init?.body === JSON.stringify({ shown: true })) {
+    const show = !keiko.commandNoticeSeen;
+    keiko.commandNoticeSeen = true;
+    keiko.requests.push("commands");
+    return Response.json({ show });
+  }
   const path = input instanceof Request ? input.url : String(input);
   if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
   keiko.requests.push(method);
@@ -88,6 +94,7 @@ async function settled(): Promise<void> {
 beforeEach(() => {
   freshPage();
   Object.assign(keiko, {
+    commandNoticeSeen: false,
     closed: false,
     start: 1,
     failing: false,
@@ -423,44 +430,52 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
   });
 });
 
-describe("a run whose project works without the Windows sandbox by choice", () => {
-  const BODY =
-    "You chose this for the project. Commands have your account’s file and network access, and the mode you chose still applies.";
-
-  it("says so in its own words and leads to the control, not to the IT team", async () => {
-    const open = vi.fn();
-    const link = {
-      openForChoice: { current: open },
-      choiceWanted: { current: false },
-      focusChoice: { current: null },
-    };
-    const { container } = render(
-      <WorkbenchInformationContext.Provider value={link}>
-        {status(CHOSEN, { showReadiness: false })}
-      </WorkbenchInformationContext.Provider>,
-    );
+describe("native Windows project commands", () => {
+  it("keeps the mode and account explanation after the one-time notice closes", async () => {
+    render(status(CHOSEN));
     const notice = await screen.findByTestId(NOTICE);
-    expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
-    expect(notice).toHaveTextContent(BODY);
-    expect(notice).not.toHaveTextContent("keiko-runtime-supervisor");
-    expect(within(notice).queryByRole("link")).toBeNull();
-    fireEvent.click(within(notice).getByRole("button", { name: "Change protection" }));
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(notice).toBeVisible();
-    expect(await axe(container)).toHaveNoViolations();
+    expect(notice).toHaveAccessibleName("Commands run without a sandbox on Windows");
+    expect(notice).toHaveTextContent("your Windows account");
+    expect(notice).toHaveTextContent("mode you choose");
+    expect(within(notice).queryByRole("button", { name: "Change protection" })).toBeNull();
+    fireEvent.click(closeButton());
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
+      "your Windows account",
+    );
     await settled();
   });
 
-  it("leads to the explanation where no panel holds the control", async () => {
-    render(status(CHOSEN));
-    const notice = await screen.findByTestId(NOTICE);
-    expect(within(notice).queryByRole("button", { name: "Change protection" })).toBeNull();
-    expect(within(notice).getByRole("link")).toHaveAttribute(
-      "href",
-      expect.stringContaining("#protection-on-windows"),
-    );
-    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(BODY);
+  it("keeps the notice closed across a mode change and renewed Windows readiness", async () => {
+    const view = render(status(CHOSEN));
+    await screen.findByTestId(NOTICE);
+    fireEvent.click(closeButton());
+    view.rerender(status({}));
     await settled();
+    view.rerender(status(CHOSEN));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(keiko.requests).toEqual(["commands"]);
+  });
+
+  it("offers a one-time notice even across two windows and a server restart", async () => {
+    const first = render(
+      <>
+        {status(CHOSEN)}
+        {status({ ...CHOSEN, runId: "another" })}
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByTestId(NOTICE)).toHaveLength(1));
+    expect(keiko.requests).toEqual(["commands", "commands"]);
+    first.unmount();
+    keiko.restart();
+    freshPage();
+    render(status({ ...CHOSEN, runId: "next" }));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
+      "your Windows account",
+    );
   });
 });
 

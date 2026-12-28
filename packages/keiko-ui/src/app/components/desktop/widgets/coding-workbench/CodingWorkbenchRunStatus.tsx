@@ -45,7 +45,7 @@ import {
   type OnUnprotectedAnswered,
   CodingWorkbenchUnprotectedChoice,
 } from "./CodingWorkbenchUnprotectedChoice";
-import { useProtectionNotice } from "./protectionNoticeState";
+import { useProtectionNotice, useWindowsCommandsNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
@@ -388,7 +388,10 @@ export function runProtection(
   // While a new Start is pending the displayed run is not the one being reported, so its notice
   // waits until the Start settles and that run is shown again.
   const run = state.run.value;
-  if (starting || run?.processGuardUnavailable !== true) return undefined;
+  if (state.runtime.value?.windowsNativeCommands === true && (starting || run === null))
+    return "windows-chosen";
+  if (starting || run?.processGuardUnavailable !== true)
+    return state.runtime.value?.windowsNativeCommands === true ? "windows-chosen" : undefined;
   if (run.windowsSandboxDeclined === true) return "windows-chosen";
   if (run.windowsProcessTracking !== true) return "macos";
   return run.processGuardUnanswered === true ? "windows-unanswered" : "windows";
@@ -475,7 +478,12 @@ function ProtectionAndReadiness({
   readonly children: ReactNode;
 }): ReactNode {
   const details = useRef<HTMLElement>(null);
-  const notice = useProtectionNotice(protection === undefined ? undefined : state.run.value?.runId);
+  const nativeWindows = protection === "windows-chosen";
+  const fallback = useProtectionNotice(
+    protection === undefined || nativeWindows ? undefined : state.run.value?.runId,
+  );
+  const installation = useWindowsCommandsNotice(nativeWindows);
+  const notice = nativeWindows ? installation : fallback;
   const question = openUnprotectedQuestion(state);
   return (
     <>

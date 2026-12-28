@@ -519,31 +519,17 @@ describe("Coding Workbench translations", () => {
     }
   });
 
-  it("says plainly what a project without the Windows sandbox gives away before the person chooses", () => {
-    for (const [locale, limit, reach, keys, ask] of [
-      [
-        "en",
-        "Windows sets no limit.",
-        "read and change everything your account can",
-        "the credentials Keiko stores on this computer",
-        "With Full access, Keiko doesn’t ask first.",
-      ],
-      [
-        "de",
-        "Windows setzt keine Grenze.",
-        "alles lesen und ändern, was dein Konto kann",
-        "Keikos gespeicherte Zugangsdaten auf diesem Computer",
-        "Im Vollzugriff fragt Keiko vorher nicht.",
-      ],
+  it("names the Windows account and the mode that controls approvals in both languages", () => {
+    for (const [locale, account, mode, approval] of [
+      ["en", "Windows account", "mode", "approval"],
+      ["de", "Windows-Kontos", "Modus", "Freigabe"],
     ] as const) {
-      const body = translateCodingWorkbench(
-        locale,
-        "codingWorkbench.windowsRunChoice.standalone.body",
-      );
-      for (const part of [limit, reach, keys, ask]) expect(body).toContain(part);
-      const notice = translateCodingWorkbench(locale, "codingWorkbench.protection.chosen.body");
-      expect(notice.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
-      expect(notice.length).toBeLessThan(160);
+      const title = translateCodingWorkbench(locale, "codingWorkbench.protection.commands.title");
+      const body = translateCodingWorkbench(locale, "codingWorkbench.protection.commands.body");
+      expect(title).toMatch(/(?:without a sandbox|ohne Sandbox)/u);
+      for (const fact of [account, mode, approval]) expect(body).toContain(fact);
+      expect(body.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
+      expect(body.length).toBeLessThan(160);
     }
   });
 

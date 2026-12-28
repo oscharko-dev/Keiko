@@ -398,8 +398,6 @@ import {
   type AddLineReference,
 } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
-import { WindowsRunChoicePanel } from "./WindowsRunChoicePanel";
-import { useWorkbenchInformationLink, WorkbenchInformationContext } from "./workbenchInformation";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
 const WarningIcon = Icons.warning;
@@ -3304,10 +3302,8 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
   const frame = useWorkbenchFrameActions(scope, repositoryRoot !== null);
   const reviewChanges = (): void => frame.open("review");
   const setupStep = modelSetupStep(columns.setup);
-  const information = useWorkbenchInformationLink();
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
-      <WorkbenchInformationContext.Provider value={information}>
         {/* Shortcuts bubble from controls inside this named Workbench region. */}
         {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
         <section
@@ -3339,7 +3335,6 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
             </WorkbenchHeadNotices>
           </CodingWorkbenchPairingHold>
         </section>
-      </WorkbenchInformationContext.Provider>
     </WorkbenchModelSetupStepContext.Provider>
   );
 }
@@ -3534,20 +3529,12 @@ function menuAvailability({
 // What the information panel holds under its facts.
 function InformationDisclosures({
   state,
-  repositoryRoot,
   skills,
-}: Pick<WorkbenchColumnsInput, "state" | "repositoryRoot" | "skills">): ReactNode {
+}: Pick<WorkbenchColumnsInput, "state" | "skills">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const protection = runProtection(state, isStarting(state));
   return (
     <>
-      {repositoryRoot === null ? null : (
-        <WindowsRunChoicePanel
-          repositoryPath={repositoryRoot}
-          windowsSandboxDeclined={protection === "windows-chosen"}
-          helperBlocked={protection === "windows"}
-        />
-      )}
       <ReadinessDetails state={state} protection={protection} t={t} />
       <ApprovedSkillsDisclosure
         status={skills.status}
@@ -3580,9 +3567,7 @@ function WorkbenchHeaderMenu({
       workspace={sessionWorkspaceProjection(state, runWorkspace)}
       repositoryRoot={repositoryRoot}
       runIsActive={runIsActive}
-      disclosures={
-        <InformationDisclosures state={state} repositoryRoot={repositoryRoot} skills={skills} />
-      }
+      disclosures={<InformationDisclosures state={state} skills={skills} />}
       renderTrigger={(openInfo) => (
         <CodingTaskSessionBar
           session={history}

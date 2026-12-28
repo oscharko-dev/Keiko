@@ -779,6 +779,8 @@ export interface CodingWorkbenchRuntimeReadiness {
    * reads as not reported, never as native.
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
+  /** Native Windows Workbench runs execute as the signed-in person. */
+  readonly windowsNativeCommands?: true | undefined;
   /**
    * The full Pod set (Jira, GitHub and Knowledge) on the native sidecar. A subscription run
    * never serves Pods. The mapped sidecar reports Knowledge separately.
@@ -3106,6 +3108,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "selectableAgents",
   "promptInputs",
   "toolProfile",
+  "windowsNativeCommands",
   "podTools",
   "knowledgePodTools",
   "configuredMcpSelection",
@@ -3134,6 +3137,11 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
+  if (
+    value.windowsNativeCommands !== undefined &&
+    (value.windowsNativeCommands !== true || value.toolProfile !== "native")
+  )
+    errors.push("windowsNativeCommands is invalid");
   for (const key of ["podTools", "knowledgePodTools"]) {
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       errors.push(`${key} is invalid`);

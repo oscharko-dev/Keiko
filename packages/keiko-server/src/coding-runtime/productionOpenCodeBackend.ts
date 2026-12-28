@@ -1,8 +1,4 @@
-import {
-  searchesWithKeiko,
-  type OpenCodeRunProject,
-  type OpenCodeToolIsolation,
-} from "./opencodeToolIsolation.js";
+import { searchesWithKeiko, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import {
   unavailableHelperPreparation,
   unavailableWindowsSupervisor,
@@ -313,13 +309,6 @@ export interface ProductionOpenCodeBackendInput {
         "bindMappedMcpTools" | "mappedMcpReadinessRejected" | "bindWindowsShell"
       >
     >;
-  /**
-   * The person's stored choice for one project on Windows: Keiko's sandbox, or the same conditions as
-   * OpenCode alone. Absent, or nothing stored, means the sandbox. A managed worktree has a root of its
-   * own, so the choice is looked up by `projectId`, the repository's id, and never by the root alone.
-   */
-  readonly resolveWindowsIsolation?:
-    ((project: OpenCodeRunProject) => OpenCodeToolIsolation | undefined) | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
   /** The host environment from which the runtime inherits only allowlisted names. */
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
@@ -445,21 +434,27 @@ export function createProductionOpenCodeBackend(
   const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);
   const windowsMappedShell = windowsShellBindingAvailable(input, toolProfile);
   const backend = { ...input, configuredMcpSelection, windowsMappedShell };
+  // The host binds the isolation before it admits any task, including a scheduled one.
+  const isolation = windowsRunIsolation(input.portable.target, toolProfile);
   return Object.freeze({
     toolProfile,
     portableTarget: input.portable.target,
-    runIsolation: runIsolationReader(input, toolProfile),
+    runIsolation: () => isolation,
     windowsMappedShell,
     configuredMcpSelection,
     startupMemoryAdmission: nativeHostMemoryAdmission(input),
-    ...windowsSupervisorChecks(input),
+    ...(isolation === undefined ? windowsSupervisorChecks(input) : {}),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
-      // A run the resolver admitted carries its snapshot; any other is read once here, never again.
+      // Native Windows always uses this backend’s profile, even for an old or resumed task.
       createOpenCodeRun(
         backend,
-        { ...run, request: admittedOpenCodeMcpRequest(backend, run.request) },
+        {
+          ...run,
+          ...(isolation === undefined ? {} : { toolIsolation: isolation }),
+          request: admittedOpenCodeMcpRequest(backend, run.request),
+        },
         safeActivityProjection,
         toolProfile,
       ),
@@ -482,13 +477,6 @@ function sweepRunStateDirectories(
       isRetained,
       diagnostics: input.diagnostics,
     });
-}
-
-function runIsolationReader(
-  input: ProductionOpenCodeBackendInput,
-  toolProfile: OpenCodeToolProfile,
-): NonNullable<ProductionRuntimeBackendResolver["runIsolation"]> {
-  return (project) => windowsRunIsolation(input, project, toolProfile);
 }
 
 type HelperCheckOutcome = HelperLaunchProbeOutcome | HelperUnavailable | undefined;
@@ -917,7 +905,7 @@ function withVerifiedRipgrep(
     ripgrep,
   );
   const host = windowsShellRuns(input, toolProfile)
-    ? windowsShellEnvironment(input.processEnv ?? {})
+    ? windowsShellEnvironment(input.processEnv ?? {}, native)
     : input.processEnv;
   const processEnv = ripgrepLaunchEnvironment(host, ripgrep, native || input.windowsMappedShell);
   // When Keiko supplies search, the AppContainer can filter the original Windows directory
@@ -934,18 +922,12 @@ function withVerifiedRipgrep(
   };
 }
 
-/**
- * Where a native run on Windows was meant to work. "sandbox" does not promise that the helper starts:
- * a PC that refuses it runs the tree without it and says so (ADR-0043 D21). The value stays "sandbox"
- * there, because only the person's own choice may give a project the conditions of OpenCode alone.
- */
+/** One host decision for launch, tools and startup. Saved project preferences are never consulted. */
 export function windowsRunIsolation(
-  input: Pick<ProductionOpenCodeBackendInput, "portable" | "resolveWindowsIsolation">,
-  { runId, projectId, workspaceRoot }: OpenCodeRunProject,
+  target: ResolvedPortableOpenCodeRuntime["target"],
   toolProfile: OpenCodeToolProfile,
 ): OpenCodeToolIsolation | undefined {
-  if (toolProfile !== "native" || input.portable.target !== "windows-x64") return undefined;
-  return input.resolveWindowsIsolation?.({ runId, projectId, workspaceRoot }) ?? "sandbox";
+  return toolProfile === "native" && target === "windows-x64" ? "standalone" : undefined;
 }
 
 function compositionPortableInput(
@@ -2495,8 +2477,10 @@ function correlationBytes(callId: string, value: unknown): number {
   return Buffer.byteLength(callId, "utf8") + Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-/** Without these a Windows shell finds neither its interpreter nor `npm.cmd` on the `PATH`. */
-const WINDOWS_SYSTEM_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
+/** Both launch profiles need the Windows system tools. Only native runs set script policy. */
+const WINDOWS_LOOKUP_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
+const WINDOWS_SCRIPT_POLICY = "PSExecutionPolicyPreference";
+const WINDOWS_SYSTEM_ENV_NAMES = [...WINDOWS_LOOKUP_ENV_NAMES, WINDOWS_SCRIPT_POLICY] as const;
 
 /** A native Windows runtime and a legacy mapped shell both need Windows process lookup. */
 function windowsShellRuns(
@@ -2512,7 +2496,7 @@ function windowsShellRuns(
 // Executable lookup, locale and tool homes reach the Windows runtime and the legacy mapped shell.
 // The supervisor pins SystemRoot itself. The plain child needs it too. Both use the OS-owned command interpreter
 // and private launch profile, without the caller's shell, package, proxy or startup overrides.
-function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function windowsShellEnvironment(source: NodeJS.ProcessEnv, native: boolean): NodeJS.ProcessEnv {
   const resolved = { ...source };
   const inherited = environmentVariableValue(source, "PATH", "win32");
   const path = inherited
@@ -2528,6 +2512,9 @@ function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const command = resolveWindowsSystemBinary("cmd.exe", source);
     return {
       ...resolved,
+      // PowerShell selects npm.ps1 before npm.cmd. The child gets a process scope only.
+      // MachinePolicy and UserPolicy retain precedence over it.
+      ...(native ? { [WINDOWS_SCRIPT_POLICY]: "RemoteSigned" } : {}),
       PATH: path === undefined || path === "" ? win32.dirname(command) : path,
       SystemRoot: root,
       WINDIR: root,
@@ -2548,7 +2535,7 @@ function windowsShellInheritedEnvAllowlist(env: NodeJS.ProcessEnv): readonly str
   const homes = new Set(["JAVA_HOME", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME"]);
   return [
     "PATH",
-    ...WINDOWS_SYSTEM_ENV_NAMES,
+    ...WINDOWS_LOOKUP_ENV_NAMES,
     "LANG",
     "LC_ALL",
     "LC_CTYPE",

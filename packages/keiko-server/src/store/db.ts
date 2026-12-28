@@ -170,12 +170,6 @@ import {
   revokeGitHubIssueReaderAuthorizationInTransaction,
   updateGitHubIssueReaderAuthorization as sqlUpdateGitHubIssueReaderAuthorization,
 } from "./github-issue-reader-authorization.js";
-import {
-  readWindowsRunChoice as sqlReadWindowsRunChoice,
-  readWindowsRunChoiceForRegisteredProject as sqlReadWindowsRunChoiceForRegisteredProject,
-  updateWindowsRunChoice as sqlUpdateWindowsRunChoice,
-  endRemovedProjectChoicesInTransaction,
-} from "./windows-run-choice.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import { invalidRequest, projectInMultiRootWorkspace, UiStoreError } from "./errors.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -555,14 +549,12 @@ function deleteProjectAssociations(
   if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) {
     detachWorkspaceSelectionsForRepository(db, cleanup.ownsTaskWorkspaceRepositoryRoot);
   }
-  // The grant and the Windows run choice belong to the registration: they end in the same write, so a
-  // later folder at this path never inherits GitHub reading or less protection from the removed one.
+  // Withdraw the grant in the same write. A new folder at this path must not inherit it.
   const revokedAt = new Date(options.now()).toISOString();
   const repositoryIds = cleanup?.decisionRepositoryIds ?? [];
   for (const repositoryId of repositoryIds) {
     revokeGitHubIssueReaderAuthorizationInTransaction(db, repositoryId, revokedAt);
   }
-  endRemovedProjectChoicesInTransaction(db, projectPath, repositoryIds, revokedAt);
 }
 
 function deleteProjectRecord(
@@ -1163,11 +1155,6 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         expectedRevision,
         new Date(options.now()).toISOString(),
       ),
-    readWindowsRunChoice: (repositoryId) => sqlReadWindowsRunChoice(db, repositoryId),
-    readWindowsRunChoiceForRegisteredProject: (path, repositoryId) =>
-      sqlReadWindowsRunChoiceForRegisteredProject(db, path, repositoryId),
-    updateWindowsRunChoice: (update) =>
-      sqlUpdateWindowsRunChoice(db, update, new Date(options.now()).toISOString()),
     readWorkspaceTrustRecord: (rootRef: string): WorkspaceTrustRecordRow | undefined =>
       sqlReadWorkspaceTrustRecord(db, rootRef),
     writeWorkspaceTrustRecord: (row: WorkspaceTrustRecordRowInput): void => {

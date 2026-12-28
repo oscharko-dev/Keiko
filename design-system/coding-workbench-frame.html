@@ -871,280 +871,12 @@
           </div>
         </div>
         <div class="wf-approval" id="windows-protection">
-          <h3 data-de="Schutz unter Windows">Protection on Windows</h3>
-          <p
-            class="wf-spec-meta"
-            data-de="Entwurf für eine spätere Version. Diese Auswahl ist derzeit ausgeblendet."
-          >
-            Design for a later release. This setting is currently hidden.
+          <h3 data-de="So laufen Befehle">How commands run</h3>
+          <p data-de="Unter Windows laufen Befehle ohne Sandbox. Das Modell führt Befehle mit den Rechten deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe fragt.">Commands run without a sandbox on Windows. The model runs commands with your Windows account’s permissions. The mode you choose still decides when Keiko asks for approval.</p>
+          <p class="wf-spec-meta" data-de="Beim ersten Öffnen der Workbench pro Installation als schließbarer Hinweis. Die Erklärung bleibt unter Informationen lesbar.">
+            Use the <a href="messages.html#mock-wb-notice">Info notice</a> once per installation.
+            Keep the same explanation in Information after it closes.
           </p>
-          <p class="wf-spec-meta">
-            Windows only, and only where Keiko offers both ways. The control stands in Information,
-            under the facts, and is kept for the project: every branch and every worktree Keiko
-            manages for it follows. Marking an option changes nothing;
-            <b>Apply to this project</b> does, and the answer stands under it. Apply works for both
-            options, also for the marked one: what is stored may be newer than what the panel shows,
-            because another window chose or an answer got lost. While Keiko saves, the mark stays
-            where it is. Both options always stay in their place. If the sandbox helper wasn’t
-            available for the displayed run, its option says so and what helps. A run’s
-            <a href="messages.html#notices">notice</a> leads here and moves the focus to the marked
-            option. A run that is working keeps the protection it started with. What didn’t work is
-            said under the button with the shared message (<a href="messages.html#mapping"
-              >level by its state</a
-            >); the options stay as they were. That Keiko couldn’t confirm a choice stays there
-            until the next answer, whatever is marked. If Keiko can’t read the choice, it says so
-            only where the displayed run worked without the sandbox: only there does the person know
-            that there is one.
-          </p>
-          <div class="wf-spec-columns">
-            <div class="wf-spec-stack">
-              <h3 data-de="Noch nichts gewählt">Nothing chosen yet</h3>
-              <div class="wf-spec-card wf-spec-popup">
-                <fieldset class="wf-spec-choices">
-                  <legend data-de="Schutz unter Windows">Protection on Windows</legend>
-                  <p class="wf-spec-meta" data-de="Für dieses Projekt, ab dem nächsten Lauf.">
-                    For this project, from the next run.
-                  </p>
-                  <label class="c-radio wf-spec-choice">
-                    <input type="radio" name="wp-a" checked /><span class="rb"></span>
-                    <span>
-                      <b data-de="In Keikos Sandbox">In Keiko’s sandbox</b>
-                      <span
-                        class="wf-spec-meta"
-                        data-de="Windows begrenzt, welche Dateien und welches Netzwerk ein Lauf erreicht. Keiko kann die Shell nicht nutzen."
-                        >Windows limits which files and which network a run reaches. Keiko can’t use
-                        the shell.</span
-                      >
-                    </span>
-                  </label>
-                  <label class="c-radio wf-spec-choice">
-                    <input type="radio" name="wp-a" /><span class="rb"></span>
-                    <span>
-                      <b data-de="Wie OpenCode allein, mit Shell"
-                        >Like OpenCode alone, with the shell</b
-                      >
-                      <span
-                        class="wf-spec-meta"
-                        data-de="Windows setzt keine Grenze. Ein Befehl kann alles lesen und ändern, was dein Konto kann, auch Keikos gespeicherte Zugangsdaten auf diesem Computer. Im Vollzugriff fragt Keiko vorher nicht."
-                        >Windows sets no limit. A command can read and change everything your
-                        account can, including the credentials Keiko stores on this computer. With
-                        Full access, Keiko doesn’t ask first.</span
-                      >
-                    </span>
-                  </label>
-                </fieldset>
-                <div class="wf-spec-actions">
-                  <button
-                    type="button"
-                    class="wf-spec-btn"
-                    aria-disabled="true"
-                    data-de="Für dieses Projekt übernehmen"
-                  >
-                    Apply to this project
-                  </button>
-                  <a
-                    href="../docs/security-and-audit-boundaries.md#protection-on-windows"
-                    data-de="So schützt Keiko Läufe"
-                    >How Keiko protects runs</a
-                  >
-                </div>
-              </div>
-            </div>
-            <div class="wf-spec-stack">
-              <h3 data-de="Gewählt und übernommen">Chosen and applied</h3>
-              <div class="wf-spec-card wf-spec-popup">
-                <fieldset class="wf-spec-choices">
-                  <legend data-de="Schutz unter Windows">Protection on Windows</legend>
-                  <p class="wf-spec-meta" data-de="Für dieses Projekt, ab dem nächsten Lauf.">
-                    For this project, from the next run.
-                  </p>
-                  <label class="c-radio wf-spec-choice">
-                    <input type="radio" name="wp-b" /><span class="rb"></span>
-                    <span>
-                      <b data-de="In Keikos Sandbox">In Keiko’s sandbox</b>
-                      <span
-                        class="wf-spec-meta"
-                        data-de="Windows begrenzt, welche Dateien und welches Netzwerk ein Lauf erreicht. Keiko kann die Shell nicht nutzen."
-                        >Windows limits which files and which network a run reaches. Keiko can’t use
-                        the shell.</span
-                      >
-                    </span>
-                  </label>
-                  <label class="c-radio wf-spec-choice">
-                    <input type="radio" name="wp-b" checked /><span class="rb"></span>
-                    <span>
-                      <b data-de="Wie OpenCode allein, mit Shell"
-                        >Like OpenCode alone, with the shell</b
-                      >
-                      <span
-                        class="wf-spec-meta"
-                        data-de="Windows setzt keine Grenze. Ein Befehl kann alles lesen und ändern, was dein Konto kann, auch Keikos gespeicherte Zugangsdaten auf diesem Computer. Im Vollzugriff fragt Keiko vorher nicht."
-                        >Windows sets no limit. A command can read and change everything your
-                        account can, including the credentials Keiko stores on this computer. With
-                        Full access, Keiko doesn’t ask first.</span
-                      >
-                    </span>
-                  </label>
-                </fieldset>
-                <div class="wf-spec-actions">
-                  <button
-                    type="button"
-                    class="wf-spec-btn"
-                    aria-disabled="true"
-                    data-de="Für dieses Projekt übernehmen"
-                  >
-                    Apply to this project
-                  </button>
-                  <a
-                    href="../docs/security-and-audit-boundaries.md#protection-on-windows"
-                    data-de="So schützt Keiko Läufe"
-                    >How Keiko protects runs</a
-                  >
-                </div>
-                <div class="c-msg c-msg--ok c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="success" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output
-                      ><span class="c-msg-tt" data-de="Übernommen. Gilt ab dem nächsten Lauf."
-                        >Applied. It counts from the next run.</span
-                      ></output
-                    >
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="wf-spec-stack">
-              <h3 data-de="Das Hilfsprogramm war nicht verfügbar">The helper wasn’t available</h3>
-              <div class="wf-spec-card wf-spec-popup">
-                <fieldset class="wf-spec-choices">
-                  <legend data-de="Schutz unter Windows">Protection on Windows</legend>
-                  <p class="wf-spec-meta" data-de="Für dieses Projekt, ab dem nächsten Lauf.">
-                    For this project, from the next run.
-                  </p>
-                  <label class="c-radio wf-spec-choice">
-                    <input type="radio" name="wp-c" checked /><span class="rb"></span>
-                    <span>
-                      <b data-de="In Keikos Sandbox">In Keiko’s sandbox</b>
-                      <span
-                        class="wf-spec-meta"
-                        data-de="Keikos Hilfsprogramm für die Sandbox war bei diesem Lauf nicht verfügbar. Solange das so ist, arbeiten Läufe ohne Sandbox und ohne Shell. Falls deine Organisation das Programm blockiert, kann deine IT es erlauben."
-                        >Keiko’s sandbox helper wasn’t available for this run. While that’s so, runs
-                        work without the sandbox and without the shell. If your organization blocks
-                        the helper, your IT team can allow it.</span
-                      >
-                    </span>
-                  </label>
-                  <label class="c-radio wf-spec-choice">
-                    <input type="radio" name="wp-c" /><span class="rb"></span>
-                    <span>
-                      <b data-de="Wie OpenCode allein, mit Shell"
-                        >Like OpenCode alone, with the shell</b
-                      >
-                      <span
-                        class="wf-spec-meta"
-                        data-de="Windows setzt keine Grenze. Ein Befehl kann alles lesen und ändern, was dein Konto kann, auch Keikos gespeicherte Zugangsdaten auf diesem Computer. Im Vollzugriff fragt Keiko vorher nicht."
-                        >Windows sets no limit. A command can read and change everything your
-                        account can, including the credentials Keiko stores on this computer. With
-                        Full access, Keiko doesn’t ask first.</span
-                      >
-                    </span>
-                  </label>
-                </fieldset>
-                <div class="wf-spec-actions">
-                  <button
-                    type="button"
-                    class="wf-spec-btn"
-                    aria-disabled="true"
-                    data-de="Für dieses Projekt übernehmen"
-                  >
-                    Apply to this project
-                  </button>
-                  <a
-                    href="../docs/security-and-audit-boundaries.md#protection-on-windows"
-                    data-de="So schützt Keiko Läufe"
-                    >How Keiko protects runs</a
-                  >
-                </div>
-              </div>
-            </div>
-            <div class="wf-spec-stack">
-              <h3 data-de="Wenn etwas nicht klappt">When something doesn’t work</h3>
-              <div class="c-msg c-msg--danger c-msg--compact">
-                <span class="c-msg-ico"
-                  ><span class="ico" data-licon="error" data-size="18"></span
-                ></span>
-                <div class="c-msg-bd">
-                  <output
-                    ><span class="c-msg-tt" data-de="Deine Wahl wurde nicht gespeichert"
-                      >Your choice wasn’t saved</span
-                    >
-                    <span
-                      class="c-msg-tx"
-                      data-de="Für das Projekt gilt weiter, was vorher galt. Übernimm sie noch einmal."
-                      >The project keeps what applied before. Apply it again.</span
-                    ></output
-                  >
-                </div>
-              </div>
-              <div class="c-msg c-msg--danger c-msg--compact">
-                <span class="c-msg-ico"
-                  ><span class="ico" data-licon="error" data-size="18"></span
-                ></span>
-                <div class="c-msg-bd">
-                  <output
-                    ><span
-                      class="c-msg-tt"
-                      data-de="Keiko konnte nicht bestätigen, ob deine Wahl gespeichert ist"
-                      >Keiko couldn’t confirm that your choice was saved</span
-                    >
-                    <span
-                      class="c-msg-tx"
-                      data-de="Markiere, was gelten soll, und übernimm es noch einmal."
-                      >Mark what should apply, and apply it again.</span
-                    ></output
-                  >
-                </div>
-              </div>
-              <div class="c-msg c-msg--info c-msg--compact">
-                <span class="c-msg-ico"
-                  ><span class="ico" data-licon="info" data-size="18"></span
-                ></span>
-                <div class="c-msg-bd">
-                  <output
-                    ><span
-                      class="c-msg-tt"
-                      data-de="Die Wahl wurde in einem anderen Fenster geändert"
-                      >The choice was changed in another window</span
-                    >
-                    <span
-                      class="c-msg-tx"
-                      data-de="Markiert ist, was jetzt gilt. Willst du etwas anderes, wähle noch einmal."
-                      >What applies now is marked. If you want something else, choose again.</span
-                    ></output
-                  >
-                </div>
-              </div>
-              <div class="c-msg c-msg--hint c-msg--compact">
-                <span class="c-msg-ico"
-                  ><span class="ico" data-licon="info" data-size="18"></span
-                ></span>
-                <div class="c-msg-bd">
-                  <span
-                    class="c-msg-tt"
-                    data-de="Keiko konnte nicht lesen, wie dieses Projekt unter Windows läuft"
-                    >Keiko couldn’t read how this project runs on Windows</span
-                  >
-                  <div class="c-msg-act">
-                    <button type="button" class="c-btn c-btn--sm" data-de="Erneut versuchen">
-                      Try again
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
         <table class="wf-tbl">
           <thead>
@@ -1216,9 +948,9 @@
               <td>Overview / Übersicht; This task / Diese Aufgabe</td>
             </tr>
             <tr>
-              <td>Protection on Windows, per project</td>
-              <td>⋯ › Information, under the facts; a run's notice leads there</td>
-              <td>Protection on Windows / Schutz unter Windows</td>
+              <td>Commands on Windows</td>
+              <td>⋯ › Information, below the run facts</td>
+              <td>How commands run / So laufen Befehle</td>
             </tr>
             <tr>
               <td>Technical events (today's Run details)</td>
@@ -1264,8 +996,7 @@
               <td>
                 Result card, last and quiet, and Changes; it confirms once with Cancel focused.
                 Afterwards the same place offers to bring the changes back; an undo that is not
-                finished yet says so there. When a settled turn in Keiko’s Windows sandbox changed
-                files, that place explains the lack of Undo in one calm line (messages.html).
+                finished yet says so there. Undo and Restore use the same controls on Windows and macOS
               </td>
               <td>
                 Undo / Rückgängig machen; full name: Undo last request / Letzte Anfrage rückgängig
