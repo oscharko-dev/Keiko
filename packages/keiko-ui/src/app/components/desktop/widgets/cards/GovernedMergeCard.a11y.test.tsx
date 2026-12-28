@@ -25,6 +25,7 @@ const PREVIEW: GitDeliveryMergePreviewResponse = {
   eligibleStrategies: ["squash", "rebase"],
   selectedDefaultStrategy: "squash",
   requestedStrategyEligible: true,
+  mergeAuthority: "available",
   policyOutcome: "approval-gated",
   requiresApproval: true,
   readiness: {

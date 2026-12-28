@@ -35,7 +35,11 @@ import {
   GovernedFieldRow,
   useGovernedDeliveryPreview,
 } from "./governed-delivery-shared";
-import { MergeOutcomeFeedback, MergeReadinessFeedback } from "./GovernedMergeFeedback";
+import {
+  MergeAuthorityFeedback,
+  MergeOutcomeFeedback,
+  MergeReadinessFeedback,
+} from "./GovernedMergeFeedback";
 import { useMergeMessages } from "./governed-merge-i18n";
 import styles from "./GovernedMergeCard.module.css";
 
@@ -487,9 +491,11 @@ function StrategySelector({
 function MergeReadinessPanel({
   preview,
   pending,
+  repository,
 }: {
   readonly preview: GitDeliveryMergePreviewResponse;
   readonly pending: boolean;
+  readonly repository: string;
 }): ReactNode {
   const tUi = useOptionalWidgetTranslate();
   return (
@@ -502,6 +508,7 @@ function MergeReadinessPanel({
       <h3 className={styles.cmpHeading}>
         <InfoIcon size={12} /> {tUi("governedDelivery.ui.readiness")}
       </h3>
+      <MergeAuthorityFeedback preview={preview} repository={repository} />
       <MergeReadinessFeedback preview={preview} pending={pending} />
     </section>
   );
@@ -560,6 +567,15 @@ function mergeConfirmationMessage(
 }
 
 // ─── Card body ─────────────────────────────────────────────────────────────────────────────────────
+
+function previewPermitsMerge(preview: GitDeliveryMergePreviewResponse | null): boolean {
+  return (
+    preview?.mergeAuthority === "available" &&
+    (preview.policyOutcome === "allowed" || preview.policyOutcome === "approval-gated") &&
+    preview.requestedStrategyEligible === true &&
+    preview.readiness.mergeable
+  );
+}
 
 function GovernedMergeBody({
   client,
@@ -648,10 +664,10 @@ function GovernedMergeBody({
   const visibleError = actionKey === targetKey ? async.error : null;
   const readyToMerge =
     canPreview &&
-    preview?.requestedStrategyEligible === true &&
-    preview.readiness.mergeable &&
+    previewPermitsMerge(preview) &&
     form.mergeStrategy !== "" &&
-    confirmation === undefined;
+    confirmation === undefined &&
+    visibleError === null;
   const canExecute = readyToMerge && (!requiresApproval || confirmed);
   return (
     <div
@@ -697,7 +713,11 @@ function GovernedMergeBody({
         onChange={onChange}
       />
       {preview !== null ? (
-        <MergeReadinessPanel preview={preview} pending={confirmation !== undefined} />
+        <MergeReadinessPanel
+          preview={preview}
+          pending={confirmation !== undefined}
+          repository={form.ownerAndRepo}
+        />
       ) : null}
       {requiresApproval && readyToMerge ? (
         <MergeApprovalGate

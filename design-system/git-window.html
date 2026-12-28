@@ -3387,6 +3387,58 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           „Diese Strategie ist für den Merge nicht verfügbar. Wähle eine angebotene Strategie und
           öffne die Vorschau erneut.“
         </p>
+        <h3 id="merge-without-code-task">Merge on GitHub</h3>
+        <p>
+          Preview checks whether the existing Code task authority covers the current pull request
+          and commits. Without it, disable Merge and link to that pull request on its own GitHub
+          server.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-without-code-task">
+          <div lang="en" class="gw-ask">
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko needs an authorized Code task to merge this version of the pull request
+                  here.
+                </div>
+                <div class="c-msg-act">
+                  <a class="c-btn" href="https://git.example.com/octo/example/pull/42"
+                    >Open pull request on GitHub</a
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="gw-ask-f">
+              <button class="c-btn">Preview</button>
+              <button class="c-btn c-btn--primary" disabled>Merge Pull Request</button>
+            </div>
+          </div>
+          <div lang="de" class="gw-ask">
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko braucht eine berechtigte Code-Aufgabe, um diese Version des Pull Requests
+                  hier zu mergen.
+                </div>
+                <div class="c-msg-act">
+                  <a class="c-btn" href="https://git.example.com/octo/example/pull/42"
+                    >Pull Request auf GitHub öffnen</a
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="gw-ask-f">
+              <button class="c-btn">Vorschau</button>
+              <button class="c-btn c-btn--primary" disabled>Pull Request mergen</button>
+            </div>
+          </div>
+        </div>
         <h3 id="merge-feedback">Merge readiness and result</h3>
         <p>
           Say what GitHub confirmed and what the person can do next. Use the

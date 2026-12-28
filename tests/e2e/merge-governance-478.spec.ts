@@ -70,6 +70,7 @@ function previewBody(pr: string): unknown {
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     policyOutcome: "approval-gated",
     requiresApproval: true,
     headRefHash: HEAD_REF_HASH,

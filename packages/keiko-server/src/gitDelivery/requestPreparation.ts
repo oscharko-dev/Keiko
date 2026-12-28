@@ -91,7 +91,7 @@ const GIT_DELIVERY_PHASE_FIELD = {
   type: "string",
   dataClass: "closed-enum",
   required: true,
-  values: ["admission", "continuity"],
+  values: ["admission", "continuity", "preview"],
 } as const;
 
 const AUTHORITY_DENIED_OPERATION = defineActivityLogOperation({
@@ -465,7 +465,7 @@ export interface GitDeliveryAuthorityAuditSeams {
   readonly deliveredPullRequest?: GitDeliveryDeliveredPullRequestAdmission | undefined;
 }
 
-export type GitDeliveryAuthorityPhase = "admission" | "continuity";
+export type GitDeliveryAuthorityPhase = (typeof GIT_DELIVERY_PHASE_FIELD.values)[number];
 
 export interface GitDeliveryAuthorityIdentity {
   readonly runId: string;

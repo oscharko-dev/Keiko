@@ -170,6 +170,11 @@ The correlated readiness observation records the provider strategy count only fo
 
 `KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. The pack is built in; no setting replaces it.
 
+Preview checks the same admission using the observed pull request head and reports a read-only
+availability verdict. A missing accepted task or a delivery for a different revision leaves Merge
+disabled and links to the pull request on its repository's GitHub server. The Preview check issues
+no approval or execution claim. Its correlated admission record has phase "preview".
+
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
 before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`
 and `policy-forbidden` disposition. Confirmation and branch cleanup still check continuity after

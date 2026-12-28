@@ -61,8 +61,11 @@ import {
   gitDeliveryAuthorityGate,
   logGitDeliveryRepositoryMismatch,
   prepareGitHubDeliveryRequest,
+  type GitDeliveryAuthorityAuditSeams,
   type GitDeliveryAuthorityContinuityDenialCapture,
+  type GitDeliveryAuthorityGate,
   type GitDeliveryAuthorityIdentity,
+  type GitDeliveryAuthorityPhase,
   type GitDeliveryWorktreeErrorCode,
   type GitDeliveryValidation,
 } from "./requestPreparation.js";
@@ -201,7 +204,7 @@ export const createHandleMergePreview = (
     const prepared = await prepareMergeRequest(ctx, deps);
     if (!prepared.ok) return prepared.result;
     const { workspace, origin } = prepared;
-    const { command } = prepared.value;
+    const { command, projectId } = prepared.value;
     const repositoryDigest = githubOriginDigest(origin);
     const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_MERGE_POLICY_PACK);
     const strategyPolicy = seams.strategyPolicy ?? {
@@ -214,10 +217,21 @@ export const createHandleMergePreview = (
       correlationId,
       deps,
     );
+    const currentCommand = { ...command, expectedHeadRefHash: provider.headRefHash };
+    const authority = gitDeliveryAuthorityGate(
+      ctx,
+      deps,
+      projectId,
+      workspace,
+      "merge",
+      mergeAuthorityTarget(currentCommand, origin),
+      mergeAuthorityAudit(deps, currentCommand, origin, seams.activityLog, "preview"),
+    );
     return {
       status: 200,
       body: deps.redactor({
         ...buildGitDeliveryMergePreview(command, provider, packs, strategyPolicy),
+        mergeAuthority: previewAuthority(authority, provider.headRefHash),
         repositoryDigest,
         server: origin.webUrl,
       }),
@@ -256,6 +270,30 @@ function deliveredPullRequestAdmission(
   };
 }
 
+function mergeAuthorityAudit(
+  deps: Pick<UiHandlerDeps, "codingRuntimeSnapshotStore">,
+  command: GitMergeCommand,
+  origin: GitHubRepositoryOrigin,
+  logSink: GitDeliveryMergeSeams["activityLog"],
+  phase: GitDeliveryAuthorityPhase = "admission",
+): GitDeliveryAuthorityAuditSeams {
+  return {
+    logSink,
+    phase,
+    // Approve and execute enforce the merge's mode-independent final approval on this command.
+    deliveryApprovalDeferred: true,
+    deliveredPullRequest: deliveredPullRequestAdmission(deps, command, origin),
+  };
+}
+
+function previewAuthority(
+  authority: GitDeliveryAuthorityGate,
+  head: string | undefined,
+): "available" | "no-code-task" | "unavailable" {
+  if (authority.allowed) return head === undefined ? "unavailable" : "available";
+  return authority.reason === "accepted-run-unavailable" ? "no-code-task" : "unavailable";
+}
+
 export const createHandleMergeApprove = (
   options: GitDeliveryMergeRouteOptions = {},
 ): ((ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult>) => {
@@ -275,14 +313,7 @@ export const createHandleMergeApprove = (
       workspace,
       "merge",
       mergeAuthorityTarget(command, origin),
-      {
-        logSink: seams.activityLog,
-        // Final-audit F2/#3390 (ADR-0138 D2): merge's own execute path already enforces a
-        // mandatory, mode-independent consumed approval below, so this coarse admission layer
-        // defers to it instead of demanding a second claim.
-        deliveryApprovalDeferred: true,
-        deliveredPullRequest: deliveredPullRequestAdmission(deps, command, origin),
-      },
+      mergeAuthorityAudit(deps, command, origin, seams.activityLog),
     );
     if (!authority.allowed) return authority.result;
     const store = seams.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
@@ -419,11 +450,15 @@ async function handleMergeExecute(
   const { workspace, origin } = prepared;
   const { projectId, command, approval } = prepared.value;
   const target = mergeAuthorityTarget(command, origin);
-  const authority = gitDeliveryAuthorityGate(ctx, deps, projectId, workspace, "merge", target, {
-    logSink: seams.activityLog,
-    deliveryApprovalDeferred: true,
-    deliveredPullRequest: deliveredPullRequestAdmission(deps, command, origin),
-  });
+  const authority = gitDeliveryAuthorityGate(
+    ctx,
+    deps,
+    projectId,
+    workspace,
+    "merge",
+    target,
+    mergeAuthorityAudit(deps, command, origin, seams.activityLog),
+  );
   if (!authority.allowed) return authority.result;
   const verifiedApproval = resolveGitDeliveryApprovalRequirement(approval, {
     store: seams.approvalStore,

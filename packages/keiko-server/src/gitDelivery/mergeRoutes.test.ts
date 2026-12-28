@@ -515,6 +515,77 @@ describe("merge preview (read-only)", () => {
     expect(body.recommendation).toBe("needs-approval");
   });
 
+  it("reports missing Code task authority before any approval or merge call", async () => {
+    const adapter = recordingMergeAdapter({ ...READY_PROVIDER, headRefHash: "1".repeat(40) });
+    const activity: ServerLogEvent[] = [];
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const issue = vi.spyOn(approvalStore, "issue");
+    const handler = createHandleMergePreview({
+      execution: seams({
+        approvalStore,
+        mergeAdapterFactory: () => adapter.adapter,
+        activityLog: {
+          write: (event): void => {
+            activity.push(event);
+          },
+        },
+      }),
+    });
+
+    const res = await handler(
+      { ...ctxFor(PREVIEW, mergeBody()), correlationId: "merge-preview-no-task" },
+      deps({ gitDeliveryAuthority: undefined }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      mergeAuthority: "no-code-task",
+      server: "https://github.com",
+      readiness: { mergeable: true },
+    });
+    expect(activity).toContainEqual(
+      expect.objectContaining({
+        op: "git.delivery.authority.denied",
+        correlationId: "merge-preview-no-task",
+        extra: expect.objectContaining({ phase: "preview", reason: "accepted-run-unavailable" }),
+      }),
+    );
+    expect(issue).not.toHaveBeenCalled();
+    expect(adapter.merges()).toBe(0);
+  });
+
+  it.each([
+    ["1", "available"],
+    ["2", "no-code-task"],
+  ] as const)(
+    "checks the observed head against the delivered record (%s)",
+    async (head, expected) => {
+      const current = vi.fn(() => ({
+        runId: "run-settled",
+        envelopeDigest: "e".repeat(64),
+        headSha: "1".repeat(40),
+      }));
+      const settled = deps({
+        gitDeliveryAuthority: undefined,
+        codingRuntimeSnapshotStore: {
+          deliveredPullRequests: { current },
+        } as unknown as CodingRuntimeSnapshotStore,
+      });
+      const adapter = recordingMergeAdapter({ ...READY_PROVIDER, headRefHash: head.repeat(40) });
+
+      const result = await createHandleMergePreview({
+        execution: seams({ mergeAdapterFactory: () => adapter.adapter }),
+      })(ctxFor(PREVIEW, mergeBody({ expectedHeadRefHash: "1".repeat(40) })), settled);
+
+      expect(result.body).toMatchObject({ mergeAuthority: expected, headRefHash: head.repeat(40) });
+      expect(current).toHaveBeenCalledWith({
+        remoteDigest: githubOriginDigest(githubComOrigin("oscharko-dev/Keiko")),
+        prNumber: 42,
+      });
+      expect(adapter.merges()).toBe(0);
+    },
+  );
+
   it("reports the precise readiness blockers for a not-mergeable PR (AC3)", async () => {
     const blocked = recordingMergeAdapter({
       pullRequest: prState({
@@ -605,8 +676,9 @@ describe("merge preview (read-only)", () => {
       },
     });
     expect(res.body).not.toHaveProperty("selectedDefaultStrategy");
-    expect(activity).toHaveLength(1);
-    expect(activity[0]?.extra).not.toHaveProperty("strategyCount");
+    const readiness = activity.filter(({ op }) => op === "git.delivery.readiness.observed");
+    expect(readiness).toHaveLength(1);
+    expect(readiness[0]?.extra).not.toHaveProperty("strategyCount");
     expect(activity).toContainEqual(
       expect.objectContaining({
         op: "git.delivery.readiness.observed",

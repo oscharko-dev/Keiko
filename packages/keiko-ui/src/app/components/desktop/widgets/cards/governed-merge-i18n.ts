@@ -61,6 +61,11 @@ const EN = {
     "Keiko has no merge strategy it can use for this pull request. Check the repository’s merge settings on GitHub.",
   requestNext: "Check the pull request on GitHub, then run Preview again.",
   approveBaseChange: "This merge changes the base branch on GitHub.",
+  missingCodeTask:
+    "Keiko needs an authorized Code task to merge this version of the pull request here.",
+  mergeUnavailable:
+    "Keiko could not verify that this version of the pull request can be merged here. Check it on GitHub.",
+  openPullRequest: "Open pull request on GitHub",
 };
 
 export type MergeMessageKey = keyof typeof EN;
@@ -134,6 +139,11 @@ const DE: Readonly<Record<MergeMessageKey, string>> = {
     "Keiko kann für diesen Pull Request keine Merge-Strategie verwenden. Prüfe auf GitHub die Merge-Einstellungen des Repositorys.",
   requestNext: "Prüfe den Pull Request auf GitHub und öffne dann die Vorschau erneut.",
   approveBaseChange: "Dieser Merge ändert den Basis-Branch auf GitHub.",
+  missingCodeTask:
+    "Keiko braucht eine berechtigte Code-Aufgabe, um diese Version des Pull Requests hier zu mergen.",
+  mergeUnavailable:
+    "Keiko konnte nicht prüfen, ob diese Version des Pull Requests hier gemergt werden kann. Prüfe sie auf GitHub.",
+  openPullRequest: "Pull Request auf GitHub öffnen",
 };
 
 export function useMergeMessages(): Readonly<Record<MergeMessageKey, string>> {

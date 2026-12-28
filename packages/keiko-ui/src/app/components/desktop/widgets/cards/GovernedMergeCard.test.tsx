@@ -30,6 +30,7 @@ function makePreview(
     eligibleStrategies: ["squash", "rebase"],
     selectedDefaultStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     policyOutcome: "allowed",
     requiresApproval: false,
     readiness: { mergeable: true, blockers: [] },
@@ -418,6 +419,54 @@ describe("GovernedMergeCard", () => {
     const detail = screen.getByText(/blocker: conflicts.*resolve-conflicts/u);
     expect(detail.closest("details")).not.toHaveAttribute("open");
     expect(detail).not.toBeVisible();
+    expect(screen.getByTestId("gm-submit")).toBeDisabled();
+  });
+
+  it.each(["https://github.com", "https://git.example.test/company"])(
+    "explains why a pull request cannot merge here and links to its server at %s",
+    async (server) => {
+      const mergePreview = vi.fn(async () =>
+        makePreview({
+          server,
+          mergeAuthority: "no-code-task",
+          requiresApproval: true,
+          policyOutcome: "approval-gated",
+          recommendation: "needs-approval",
+        }),
+      );
+      const client = makeClient({ mergePreview });
+      render(<GovernedMergeCard projectId={PROJECT} client={client} />);
+      fillTarget();
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+      expect(
+        await screen.findByText(
+          "Keiko needs an authorized Code task to merge this version of the pull request here.",
+        ),
+      ).toBeVisible();
+      const link = screen.getByRole("link", { name: "Open pull request on GitHub" });
+      expect(link).toHaveAttribute("href", server + "/oscharko-dev/Keiko/pull/1500");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(screen.queryByTestId("gm-approval")).not.toBeInTheDocument();
+      expect(screen.getByTestId("gm-submit")).toBeDisabled();
+      expect(client.mergeApprove).not.toHaveBeenCalled();
+      expect(client.mergeExecute).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps Merge off when provider readiness passes but Keiko policy blocks the request", async () => {
+    const mergePreview = vi.fn(async () =>
+      makePreview({
+        mergeAuthority: "available",
+        policyOutcome: "blocked",
+        policyBlockReason: "policy-pack-blocked",
+      }),
+    );
+    render(<GovernedMergeCard projectId={PROJECT} client={makeClient({ mergePreview })} />);
+    fillTarget();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(await screen.findByText(/Keiko’s Git policy blocks this merge/u)).toBeVisible();
     expect(screen.getByTestId("gm-submit")).toBeDisabled();
   });
 

@@ -1,4 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
+import { isGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   GitDeliveryBlockReason,
   GitDeliveryExecutionErrorCode,
@@ -103,6 +105,7 @@ const OUTCOMES = {
 
 const ErrorIcon = Icons.error;
 const WarningIcon = Icons.alert;
+const InfoIcon = Icons.info;
 const GLYPHS = {
   danger: Icons.error,
   warn: Icons.alert,
@@ -139,6 +142,7 @@ function previewNotices(preview: GitDeliveryMergePreviewResponse): readonly Noti
   if (!preview.readiness.mergeable) {
     return preview.readiness.blockers.length > 0 ? blockers : [UNKNOWN_READINESS];
   }
+  if (preview.mergeAuthority !== "available") return blockers;
   return [noticeFor(RECOMMENDATIONS, preview.recommendation, UNKNOWN_READINESS), ...blockers];
 }
 
@@ -153,6 +157,7 @@ function previewCodes(preview: GitDeliveryMergePreviewResponse): readonly string
     `recommendation: ${preview.recommendation}`,
     `risk: ${preview.riskClass} (severity ${String(preview.riskSeverity)})`,
     `policy: ${preview.policyOutcome}`,
+    ...(preview.mergeAuthority === undefined ? [] : [`merge authority: ${preview.mergeAuthority}`]),
     `requires approval: ${String(preview.requiresApproval)}`,
     `requested strategy: ${preview.requestedStrategy} (eligible: ${String(preview.requestedStrategyEligible)})`,
     `eligible strategies: ${preview.eligibleStrategies.join(", ")}`,
@@ -212,6 +217,48 @@ function MergeNoticeList({ notices }: { readonly notices: readonly Notice[] }): 
       />
     );
   });
+}
+
+function pullRequestLink(
+  preview: GitDeliveryMergePreviewResponse,
+  repository: string,
+): string | undefined {
+  const endpoints = githubConnectionEndpoints(preview.server);
+  const number = Number(preview.prExternalId);
+  if (endpoints === undefined || !isGitHubOwnerAndRepo(repository)) return undefined;
+  if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+  return endpoints.webUrl + "/" + repository + "/pull/" + String(number);
+}
+
+export function MergeAuthorityFeedback({
+  preview,
+  repository,
+}: {
+  readonly preview: GitDeliveryMergePreviewResponse;
+  readonly repository: string;
+}): ReactNode {
+  const messages = useMergeMessages();
+  if (preview.mergeAuthority === "available") return null;
+  const href = pullRequestLink(preview, repository);
+  return (
+    <InlineMessage
+      compact
+      tone="info"
+      icon={<InfoIcon size={16} />}
+      title={
+        preview.mergeAuthority === "no-code-task"
+          ? messages.missingCodeTask
+          : messages.mergeUnavailable
+      }
+      actions={
+        href === undefined ? undefined : (
+          <a className="dlg-btn" href={href} target="_blank" rel="noopener noreferrer">
+            {messages.openPullRequest}
+          </a>
+        )
+      }
+    />
+  );
 }
 
 export function MergeReadinessFeedback({

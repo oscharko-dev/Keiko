@@ -34401,7 +34401,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["admission", "continuity"],
+        values: ["admission", "continuity", "preview"],
       },
       runId: {
         type: "string",
@@ -34465,7 +34465,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["admission", "continuity"],
+        values: ["admission", "continuity", "preview"],
       },
       reason: {
         type: "string",
