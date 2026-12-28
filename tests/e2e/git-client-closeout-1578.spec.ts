@@ -1,4 +1,7 @@
-import { assertBlockedPullRequestPolicy } from "./support/git-delivery-readiness.js";
+import {
+  assertBlockedPullRequestPolicy,
+  assertPendingMergeChecks,
+} from "./support/git-delivery-readiness.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { Buffer } from "node:buffer";
@@ -894,7 +897,7 @@ async function verifyPrAndMerge(
   await expect
     .poll(() => ledger.mergePreviews.length, { message: "merge preview route called" })
     .toBeGreaterThan(0);
-  await expect(mergePanel.getByText("required-checks-pending")).toBeVisible();
+  await assertPendingMergeChecks(mergePanel);
   await assertNoPrivateEvidence(page, fixture);
 }
 

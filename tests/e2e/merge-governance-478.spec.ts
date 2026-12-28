@@ -282,7 +282,10 @@ async function assertMergeableReachesGovernedExecute(
 
   // High-risk confirmation gates the Merge button until explicitly checked (AC1).
   await expect(page.getByTestId("gm-submit")).toBeDisabled();
-  await page.getByLabel("I confirm this high-risk merge").check();
+  const approval = page.getByTestId("gm-approval");
+  const confirmation = "I confirm this high-risk merge";
+  await approval.getByText(confirmation, { exact: true }).click();
+  await expect(approval.getByRole("checkbox", { name: confirmation })).toBeChecked();
   await expect(page.getByTestId("gm-submit")).toBeEnabled();
   // Confirming alone mints nothing and merges nothing: only the explicit Merge click reaches the routes.
   expect(ledger.approveBodies).toHaveLength(0);
@@ -347,7 +350,7 @@ function writeEvidenceManifest(ledger: RouteLedger): void {
     notes: [
       "The packaged Git window opens GovernedMergeCard from its Merge toolbar action.",
       "Merge routes intercepted with governed JSON for determinism; routing enforcement is proven by the integration/route/contract suites.",
-      "The UI exposes no merge-anyway escape: the Merge button is disabled when not mergeable, and gated behind the eligible-strategy + high-risk confirmation otherwise; it mints the server-issued approval claim via /merge/approve, then always routes through /merge/execute with that claim and renders its governed response verbatim.",
+      "The Merge button stays disabled while readiness blocks the action. An eligible strategy and explicit high-risk confirmation enable it. The browser sends the server-issued approval from /merge/approve to /merge/execute and shows a plain-language result with the original values in Technical details.",
     ],
     artifacts: ARTIFACT_NAMES,
   };
