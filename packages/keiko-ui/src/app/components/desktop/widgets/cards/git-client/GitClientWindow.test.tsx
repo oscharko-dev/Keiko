@@ -4973,7 +4973,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       const client = makeClient({
         getSummary: vi.fn(async () =>
           makeSummary({
-            upstream: { ...upstream, gone: remoteGone },
+            upstream: remoteGone ? { ...upstream, gone: true } : upstream,
             ahead: 0,
             behind: 0,
           }),
@@ -5247,7 +5247,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         targetBranch: "feature",
       }),
       getStatus: vi.fn(async () => makeStatus({ branch: "feature" })),
-      getRemotes: vi.fn(async () => ({
+      getRemotes: vi.fn<GitClientSeam["getRemotes"]>(async () => ({
         schemaVersion: "1",
         root: REPO_A.path,
         state: "available",

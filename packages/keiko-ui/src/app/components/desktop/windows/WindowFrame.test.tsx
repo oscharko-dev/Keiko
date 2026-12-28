@@ -2010,7 +2010,7 @@ describe("WindowFrame content zoom controls", () => {
     );
 
     const fallback = screen.getByText("Too small to show Git").closest(".win-body");
-    const fullScreen = screen.getByRole("button", { name: "Full screen", exact: true });
+    const fullScreen = screen.getByRole("button", { name: "Full screen" });
     expect(fallback).toContainElement(fullScreen);
     await user.click(fullScreen);
     expect(maximize).toHaveBeenCalledWith("git-1");
@@ -2040,7 +2040,7 @@ describe("WindowFrame content zoom controls", () => {
         />,
       );
 
-      const control = screen.getByRole("button", { name: button, exact: true });
+      const control = screen.getByRole("button", { name: button });
       await user.click(control);
       expect(unlock).toHaveBeenCalledTimes(action === "unlock" ? 1 : 0);
       if (action === "zoom") expect(zoom).toHaveBeenCalledWith(expect.any(Number));

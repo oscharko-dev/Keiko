@@ -102,7 +102,7 @@ describe("CommitComposer — commit gate", () => {
     const button = screen.getByRole("button", { name: /^Commit/ });
     expect(button).toHaveAttribute("data-variant", "primary");
     expect(button).toHaveAttribute("data-size", "md");
-    expect(button).toHaveClass(styles.cmpWide);
+    expect(Array.from(button.classList)).toContain(styles.cmpWide);
   });
 
   it("disables Commit until a summary is entered", async () => {
