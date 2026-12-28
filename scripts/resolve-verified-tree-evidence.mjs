@@ -30,6 +30,7 @@
 // A pull-request run never reuses evidence: it is the run that produces it. A title or description
 // edit starts no such run (ADR-0178 D6).
 
+import { inheritMeasurements, recordsOf } from "./lib/ci-correction.mjs";
 import { appendFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -99,7 +100,7 @@ function readByPrefix(job) {
  * The one matrix whose legs depend on the change (a pull request may run macOS alone), so its legs
  * are read from the run: it is proven when at least one ran and every one that ran succeeded.
  */
-const CROSS_PLATFORM = Object.freeze({
+export const CROSS_PLATFORM = Object.freeze({
   gate: "cross-platform-smoke",
   prefix: "Cross-platform smoke",
   legs: [
@@ -118,6 +119,13 @@ const CROSS_PLATFORM = Object.freeze({
 const COVERAGE_SUITES = Object.freeze(["coverage-packages", "coverage-scripts", "coverage-ui"]);
 
 const legsOf = (gate) => gate.legs ?? [{ name: gate.name }];
+
+export function correctionEntries() {
+  const gates = { ...REUSABLE_GATES, [CROSS_PLATFORM.gate]: CROSS_PLATFORM };
+  return Object.entries(gates).flatMap(([job, gate]) =>
+    legsOf(gate).map((row) => ({ ...row, job })),
+  );
+}
 
 /** Jobs whose verdict a whole run lends. One that skipped any of them is not green as a whole. */
 export const REUSED_JOB_NAMES = Object.freeze(
@@ -468,7 +476,7 @@ function supersedes(job, known) {
  * @param {string} token
  * @returns {Promise<Map<string, unknown>>}
  */
-export async function newestConclusions(repo, runId, token) {
+export async function newestJobs(repo, runId, token) {
   const newest = new Map();
   for (let page = 1; page <= MAX_JOB_PAGES; page += 1) {
     const { jobs } = /** @type {{ jobs?: unknown }} */ (
@@ -485,15 +493,30 @@ export async function newestConclusions(repo, runId, token) {
       if (supersedes(job, newest.get(job.name))) newest.set(job.name, job);
     }
     if (jobs.length < JOBS_PER_PAGE) {
-      return new Map(
-        [...newest].map(([name, job]) => [
-          name,
-          mayRestOnMacProof(job) ? "rests-on-mac-proof" : job.conclusion,
-        ]),
-      );
+      return newest;
     }
   }
   throw new Error(`run ${runId} has more jobs than this resolver reads`);
+}
+
+/** The latest actual measurement, excluding successes backed by a local Mac. */
+export async function newestConclusions(repo, runId, token) {
+  return conclusionsOf(await newestJobs(repo, runId, token));
+}
+
+export function conclusionsOf(jobs) {
+  return new Map([...jobs].map(([name, job]) => [name, conclusion(job)]));
+}
+
+function conclusion(job) {
+  if (mayRestOnMacProof(job)) return "rests-on-mac-proof";
+  if (
+    job.steps?.some(
+      (step) => step.name === "Proven for this exact tree" && step.conclusion === "success",
+    )
+  )
+    return "skipped";
+  return job.conclusion;
 }
 
 /**
@@ -584,9 +607,50 @@ export async function resolvePartialPullRequestRun(repo, pull, workflowFile, tok
     .filter(Number.isSafeInteger)
     .reduce((newest, id) => Math.max(newest, id), 0);
   if (runId === 0) return null;
-  const { lane, ...proof } = proofOf(await newestConclusions(repo, runId, token));
+  const jobs = await newestJobs(repo, runId, token);
+  const conclusions = conclusionsOf(jobs);
+  await restoreCorrections(repo, pull, jobs, conclusions, token);
+  const { lane, ...proof } = proofOf(conclusions);
   const something = proof.gates.length > 0 || Object.keys(proof.legs).length > 0;
   return something ? { runId, lane, proof } : null;
+}
+
+// A merged head may itself have skipped a gate. Follow only the recorded
+// producers and require the actual successful measurement again (D9).
+export async function restoreCorrections(
+  repo,
+  pull,
+  jobs,
+  conclusions,
+  token,
+  parent = process.env.KEIKO_PARENT,
+  read = api,
+  list = newestJobs,
+) {
+  const steps = recordsOf(jobs);
+  const claims = steps.find((name) => /^CI producers [0-9.,]+$/u.test(name));
+  if (!claims || pull.base !== "dev") return;
+  if (!SHA.test(parent) || !steps.includes("CI base " + parent)) return;
+  for (const claim of claims.slice("CI producers ".length).split(",")) {
+    const [id, ...indices] = claim.split(".").map(Number);
+    const run = await read(`/repos/${repo}/actions/runs/${id}`, token);
+    if (!producerOf(run, repo, pull, id)) continue;
+    const previous = await list(repo, id, token);
+    if (!recordsOf(previous).includes("CI base " + parent)) continue;
+    inheritMeasurements(correctionEntries(), conclusions, conclusionsOf(previous), indices);
+  }
+}
+
+function producerOf(run, repo, pull, id) {
+  return (
+    run.id === id &&
+    run.path === ".github/workflows/ci.yml" &&
+    run.head_sha !== pull.headSha &&
+    run.head_repository?.full_name === repo &&
+    run.repository?.full_name === repo &&
+    measured(run, { ...pull, headSha: run.head_sha }) &&
+    SHA.test(run.head_sha)
+  );
 }
 
 /**

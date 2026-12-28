@@ -1,0 +1,252 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { bindReports, outputs, samePull } from "../resolve-ci-correction.mjs";
+import { correctionEntries, conclusionsOf, proofOf } from "../resolve-verified-tree-evidence.mjs";
+import { inheritMeasurements, receipt } from "../lib/ci-correction.mjs";
+import { parse } from "yaml";
+import { affected, policy, selectCorrections } from "../lib/ci-correction.mjs";
+
+const jobs = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs;
+const [browser, helper, windows] = [
+  [
+    "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts",
+    "scripts/__tests__/compile-c.test.mjs",
+    "scripts/__tests__/coordinator-child-cleanup.test.mjs",
+    "scripts/__tests__/coordinator-owned-wait.test.mjs",
+    "scripts/__tests__/macos-native-boundary-workflow.test.mjs",
+    "scripts/__tests__/macos-runtime-monitor-event-stream.test.mjs",
+    "scripts/__tests__/macos-supervisor-cleanup.test.mjs",
+    "scripts/__tests__/macos-supervisor-owned-wait.test.mjs",
+    "scripts/__tests__/macos-system-extension-manager.test.mjs",
+    "scripts/__tests__/support/compile-c.mjs",
+    "scripts/__tests__/support/macos-owned-wait-fixture.mjs",
+    "scripts/__tests__/windows-resume-deadline.test.mjs",
+    "tests/e2e/coding-workbench-work-in-busy.spec.ts",
+  ],
+  ["scripts/__tests__/support/compile-c.mjs"],
+  [
+    "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional.test.ts",
+    "scripts/__tests__/opencode-runtime-approval.test.mjs",
+    "scripts/lib/customer-shape-evidence.mjs",
+    "scripts/testing/qualify-opencode-windows-candidate.mjs",
+  ],
+];
+const engines = ["firefox-smoke", "webkit-smoke", "ui", "ui-journeys"];
+const native = ["portable-secure-read", "cross-platform-smoke"];
+const reusable = [...engines, ...native, "coverage-ui"];
+const safe = (paths) =>
+  Object.keys(policy)
+    .filter((job) => !affected(job, paths))
+    .sort();
+
+describe("correction inputs", () => {
+  it("accounts for every workflow job, including jobs that always run", () => {
+    expect(Object.keys(policy).sort()).toEqual(Object.keys(jobs).sort());
+    expect(affected("future-job", helper)).toBe(true);
+  });
+  it.each([
+    ["55cf16d9 to 7eb00b1b", browser, [...native, "coverage-ui"]],
+    ["7eb00b1b to 43af5772", helper, [...reusable, "coverage-packages"]],
+    ["43af5772 to e82d639f", windows, [...engines, "portable-secure-read", "coverage-ui"]],
+  ])("%s", (_, paths, expected) => expect(safe(paths)).toEqual([...expected].sort()));
+  it.each([
+    "packages/keiko-server/src/server.ts",
+    "package.json",
+    "package-lock.json",
+    "packages/keiko-server/package.json",
+    ".node-version",
+    ".github/actions/local/action.yml",
+    ".github/workflows/ci.yml",
+    "scripts/lib/ci-correction.mjs",
+    "scripts/lib/ci-test-selection.mjs",
+    "scripts/__tests__/new-helper.mjs",
+    "other",
+    "",
+  ])("runs everything for %s", (path) => {
+    expect(safe([...helper, path])).toEqual([]);
+  });
+  it("catches an incorrect declaration even if all jobs have entries", () => {
+    const verifyBrowser = (table) => expect(affected("ui", browser, table)).toBe(true);
+    expect(() => verifyBrowser({ ...policy, ui: policy["portable-secure-read"] })).toThrow();
+    expect(affected("ui", browser)).toBe(true);
+  });
+});
+const entries = correctionEntries();
+const run = {
+  id: 1,
+  path: ".github/workflows/ci.yml",
+  event: "pull_request",
+  display_title: "PR 5028 into dev: correction",
+  repository: { full_name: "owner/project" },
+  head_repository: { full_name: "owner/project" },
+  head_sha: "a".repeat(40),
+};
+const pull = { repo: "owner/project", number: 5028 };
+const success = new Map(entries.map(({ name }) => [name, "success"]));
+const candidate = { run, paths: helper, results: success };
+
+describe("original measurements", () => {
+  it.each([
+    ["event", "push"],
+    ["path", "other.yml"],
+    ["display_title", "PR 3 into dev: correction"],
+    ["head_repository", { full_name: "fork/project" }],
+    ["repository", {}],
+    ["head_sha", "bad"],
+  ])("refuses different %s", (key, value) => {
+    expect(samePull(run, pull)).toBe(true);
+    expect(samePull({ ...run, [key]: value }, pull)).toBe(false);
+  });
+  it.each(["cancelled", "failure", "skipped", "in_progress", null])("rejects a %s job", (state) => {
+    const results = new Map([["ui", state]]);
+    expect(selectCorrections(entries, [{ ...candidate, results }]).has("ui")).toBe(false);
+  });
+  it("follows a skip back through all changes and never overrides a failure", () => {
+    const latest = {
+      run: { id: 2 },
+      paths: helper,
+      results: new Map([
+        ["ui", "skipped"],
+        ["ui journeys", "failure"],
+      ]),
+    };
+    const evidence = selectCorrections(entries, [
+      latest,
+      { ...candidate, paths: [...helper, ...browser] },
+    ]);
+    expect(evidence.has("ui")).toBe(false);
+    expect(evidence.get("Coverage suite (keiko-ui)")).toEqual(run);
+    const unchanged = selectCorrections(entries, [latest, candidate]);
+    expect(unchanged.get("ui")).toBe(run);
+    expect(unchanged.has("ui journeys")).toBe(false);
+  });
+  it("dev only restores skipped legs that the recorded source actually measured", () => {
+    const sources = new Map([
+      ["ui", run],
+      ["ui journeys", run],
+    ]);
+    const ids = receipt(entries, sources).split(".").slice(1).map(Number);
+    const current = new Map([
+      ["ui", "skipped"],
+      ["ui journeys", "skipped"],
+    ]);
+    inheritMeasurements(
+      entries,
+      current,
+      new Map([
+        ["ui", "success"],
+        ["ui journeys", "cancelled"],
+      ]),
+      ids,
+    );
+    expect(proofOf(current).gates).toEqual(["ui"]);
+    current.set("ui", "failure");
+    inheritMeasurements(entries, current, success, ids);
+    expect(current.get("ui")).toBe("failure");
+  });
+  it("never relends a receipt-only success", () => {
+    const steps = [{ name: "Proven for this exact tree", conclusion: "success" }];
+    expect(
+      conclusionsOf(new Map([["ui", { name: "ui", steps, conclusion: "success" }]])).get("ui"),
+    ).toBe("skipped");
+  });
+  it("retains the Mac and measures changed Windows qualification in the full leg only", () => {
+    const result = outputs(selectCorrections(entries, [{ ...candidate, paths: windows }]));
+    expect(
+      JSON.parse(result["proven-legs"])["cross-platform-smoke"].filter(
+        (row) => row.os === "windows-latest",
+      ),
+    ).toEqual([
+      { os: "windows-latest", leg: "install" },
+      { os: "windows-latest", leg: "install-optional" },
+    ]);
+    expect(result["proven-gates"]).not.toContain(",cross-platform-smoke,");
+    expect(result["proven-gates"]).not.toContain("macos-arm64");
+    expect(JSON.parse(result["secure-rows"]).map((row) => row.platform_target)).toEqual([
+      "macos-arm64",
+    ]);
+  });
+  it("reruns a missing shard and keeps available reports for a full-plan merge", async () => {
+    const sources = selectCorrections(entries, [candidate]);
+    const artifacts = ["ci-test-plan-full", "coverage-report-ui", "coverage-blob-packages-2"].map(
+      (name) => ({ name, expired: false }),
+    );
+    await bindReports(sources, async () => ({ total_count: artifacts.length, artifacts }));
+    const result = outputs(sources);
+    expect(result["package-blobs"]).toBe("coverage-blob-packages-[2]");
+    expect(result["coverage-pr-ui"]).toBe("true");
+    expect(result["proven-gates"]).not.toContain(",coverage-packages,");
+    expect(result["proven-gates"]).not.toContain(",coverage-sonar,");
+  });
+});
+describe("correction workflow", () => {
+  it("binds the base to the immutable event, checks out the selector there and aggregates the exact runs", () => {
+    const resolve = jobs["verified-tree"];
+    expect(resolve.steps[0].with.ref).toContain("github.event.pull_request.base.sha");
+    expect(resolve.steps.find((step) => step.id === "baseline").name).toBe(
+      "CI base ${{ github.event.pull_request.base.sha }}",
+    );
+    expect(resolve.steps.find((step) => step.id === "correction").if).toContain(
+      "steps.baseline.outputs.eligible",
+    );
+    expect(jobs.ci.steps[0].run).toContain("$CORRECTION_SUMMARY");
+    expect(
+      jobs["coverage-sonar"].steps.find(
+        (step) => step.name === "Download keiko-ui coverage evidence from the proving run",
+      ).with["run-id"],
+    ).toContain("evidence-run-id");
+  });
+  it("treats a refused artifact lookup as a fresh run", async () => {
+    const sources = selectCorrections(entries, [candidate]);
+    await expect(
+      bindReports(sources, async () => {
+        throw new Error("offline");
+      }),
+    ).rejects.toThrow("offline");
+  });
+  it("binds a latest resolver receipt to actual source jobs over a squash merge", async () => {
+    const names = new Map([["ui", run]]);
+    const ids = receipt(entries, names);
+    const current = new Map([["ui", "skipped"]]);
+    const records = new Map([
+      [
+        "Verified tree",
+        {
+          conclusion: "success",
+          steps: [
+            { name: "CI base " + "a".repeat(40), conclusion: "success" },
+            { name: "CI producers " + ids, conclusion: "success" },
+          ],
+        },
+      ],
+    ]);
+    const { restoreCorrections } = await import("../resolve-verified-tree-evidence.mjs");
+    const read = async () => run;
+    const producer = async () =>
+      new Map([...records, ["ui", { name: "ui", conclusion: "success" }]]);
+    const merged = { base: "dev", number: 5028, headSha: "b".repeat(40) };
+    await restoreCorrections(
+      pull.repo,
+      merged,
+      records,
+      current,
+      "token",
+      "a".repeat(40),
+      read,
+      producer,
+    );
+    expect(current.get("ui")).toBe("success");
+    current.set("ui", "skipped");
+    await restoreCorrections(
+      pull.repo,
+      merged,
+      records,
+      current,
+      "token",
+      "c".repeat(40),
+      read,
+      producer,
+    );
+    expect(current.get("ui")).toBe("skipped");
+  });
+});

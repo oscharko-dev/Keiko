@@ -261,22 +261,24 @@ jobs:
       pull-requests: read
     outputs:
       tree-verified: ${{ steps.resolve.outputs.tree-verified }}
-      evidence-run-id: ${{ steps.resolve.outputs.evidence-run-id }}
+      evidence-run-id: ${{ steps.resolve.outputs.evidence-run-id || steps.correction.outputs.evidence-run-id }}
       evidence-head-sha: ${{ steps.resolve.outputs.evidence-head-sha }}
       evidence-tree-sha: ${{ steps.resolve.outputs.evidence-tree-sha }}
       # ADR-0178 D9: the gates this run may leave out (`,ui,core-quality,`), and the single proven
       # legs of a matrix that is not proven as a whole. Empty means: run.
-      proven-gates: ${{ steps.resolve.outputs.proven-gates }}${{ steps.coverage.outputs.proven-suites }}
-      proven-legs: ${{ steps.resolve.outputs.proven-legs }}
-      proven-package-shards: ${{ steps.coverage.outputs.proven-package-shards }}
+      proven-gates: ${{ steps.resolve.outputs.proven-gates }}${{ steps.coverage.outputs.proven-suites }}${{ steps.correction.outputs.proven-gates }}
+      secure-rows: ${{ steps.correction.outputs.secure-rows }}
+      correction-summary: ${{ steps.correction.outputs.summary }}
+      proven-legs: ${{ steps.resolve.outputs.proven-legs || steps.correction.outputs.proven-legs }}
+      proven-package-shards: ${{ steps.coverage.outputs.proven-package-shards || steps.correction.outputs.proven-package-shards }}
       proven-script-shards: ${{ steps.coverage.outputs.proven-script-shards }}
       coverage-partial: ${{ steps.coverage.outputs.coverage-partial }}
-      coverage-package-blobs: ${{ steps.coverage.outputs.package-blobs }}
+      coverage-package-blobs: ${{ steps.coverage.outputs.package-blobs || steps.correction.outputs.package-blobs }}
       coverage-script-blobs: ${{ steps.coverage.outputs.script-blobs }}
       coverage-reusable: ${{ steps.coverage.outputs.coverage-reusable }}
       coverage-pr-packages: ${{ steps.coverage.outputs.coverage-pr-packages }}
-      coverage-pr-ui: ${{ steps.coverage.outputs.coverage-pr-ui }}
-      coverage-complement: ${{ steps.coverage.outputs.coverage-complement }}
+      coverage-pr-ui: ${{ steps.coverage.outputs.coverage-pr-ui || steps.correction.outputs.coverage-pr-ui }}
+      coverage-complement: ${{ steps.coverage.outputs.coverage-complement || steps.correction.outputs.coverage-complement }}
       # docs/qa/hotfix-lane.md: `true` for an admitted hotfix pull request, and for the dev push of
       # its merge, whose tree that pull request proved. Neither runs the coverage or browser suites.
       hotfix-lane: ${{ (needs.change-scope.outputs.hotfix-lane == 'true' || steps.resolve.outputs.evidence-lane == 'hotfix') && 'true' || 'false' }}
@@ -284,12 +286,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
           package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: CI base ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.test-packages == ''
+        id: baseline
+        run: echo "eligible=true" >> "$GITHUB_OUTPUT"
+      - id: correction
+        if: steps.baseline.outputs.eligible == 'true' && hashFiles('scripts/resolve-ci-correction.mjs') != ''
+        env:
+          KEIKO_TOKEN: ${{ github.token }}
+          KEIKO_WINDOWS: ${{ contains(needs.change-scope.outputs.cross-platform-os, 'windows-latest') }}
+        run: node scripts/resolve-ci-correction.mjs
+      - name: CI producers ${{ steps.correction.outputs.sources }}
+        if: steps.correction.outputs.sources != ''
+        run: echo "The aggregate names each source run and head."
       - id: resolve
         env:
           KEIKO_EVENT_NAME: ${{ github.event_name }}
@@ -297,6 +314,7 @@ jobs:
           KEIKO_REPOSITORY: ${{ github.repository }}
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_WORKFLOW_FILE: ci.yml
+          KEIKO_PARENT: ${{ github.event.before }}
         run: node scripts/resolve-verified-tree-evidence.mjs
       # ADR-0178 D1 (#4796), D9: `dev` merges the coverage files of the proving run and measures only
       # the shards without one. For scoped evidence (#4900), re-measure only the complement. An
@@ -1897,7 +1915,7 @@ jobs:
         # Build the rows before runner allocation. The nightly caller appends Intel to the three
         # integration rows. macos-26 keeps the Apple Silicon leg on the available hosted image.
         include: >-
-          ${{ fromJSON(format(
+          ${{ fromJSON(needs.verified-tree.outputs.secure-rows || format(
           '[{{"platform_target":"linux-x64","runner":"ubuntu-latest"}},
           {{"platform_target":"windows-x64","runner":"windows-latest"}},
           {{"platform_target":"macos-arm64","runner":"macos-26"}}{0}]',
@@ -2100,6 +2118,7 @@ jobs:
           UI_JOURNEYS_RESULT: ${{ needs.ui-journeys.result }}
           SBOM_PROVENANCE_RESULT: ${{ needs.sbom-provenance.result }}
           CI_EVENT_NAME: ${{ github.event_name }}
+          CORRECTION_SUMMARY: ${{ needs.verified-tree.outputs.correction-summary }}
           TREE_VERIFIED: ${{ needs.verified-tree.outputs.tree-verified }}
           PROVEN_GATES: ${{ needs.verified-tree.outputs.proven-gates }}
           TREE_EVIDENCE_RUN_ID: ${{ needs.verified-tree.outputs.evidence-run-id }}
@@ -2111,7 +2130,19 @@ jobs:
         run: |
           # Every job result below is compared against these two states only.
           readonly SUCCESS="success" SKIPPED="skipped"
-          # One sanctioned reuse: this commit's tree is byte-identical to a pull-request head, and the
+          # Only named correction gates may be skipped. All other states, including
+          # a failed resolver or an unexpected browser skip, keep their original verdict.
+          if [ "${CI_EVENT_NAME:-}" = "pull_request" ] && [ -n "${CORRECTION_SUMMARY:-}" ]; then
+            test "${VERIFIED_TREE_RESULT:-}" = "$SUCCESS" || exit 1
+            echo "$CORRECTION_SUMMARY" | tee -a "$GITHUB_STEP_SUMMARY"
+            for pair in ui:UI_RESULT ui-journeys:UI_JOURNEYS_RESULT firefox-smoke:FIREFOX_RESULT webkit-smoke:WEBKIT_RESULT; do
+              gate="${pair%%:*}" key="${pair#*:}"
+              case "${PROVEN_GATES:-}" in
+                *",$gate,"*) if [ "${!key:-}" = "$SKIPPED" ]; then printf -v "$key" '%s' "$SUCCESS"; fi ;;
+              esac
+            done
+          fi
+          # Whole-tree reuse: this commit's tree is byte-identical to a pull-request head, and the
           # resolver names every gate that head's own run proved (ADR-0178). Re-measuring it cannot
           # add evidence, only re-roll infrastructure flake against a proven tree. Every gate it does
           # not name must have run and passed here (D9).

@@ -383,6 +383,30 @@ nightly run red. Pull-request runs lend evidence only for their three native row
 The nightly check can surface an Intel-only failure after integration.
 The release builds retain their Intel Mac qualification.
 
+### D11 — Earlier measurements of a correction on the same pull request
+
+On an ordinary, same-repository pull request into `dev`, Verified tree runs the base
+selector. A successful CI base step records the event base SHA. GitHub's live pull
+association alone cannot establish that SHA. The run name, repository, workflow,
+event and recorded base must agree. Each earlier head must be an ancestor. Git lists
+all paths since the measurement, including reverted edits and both names of a rename.
+Unknown files, unreadable history and missing evidence select fresh work.
+
+`scripts/lib/ci-correction.mjs` declares each job's inputs. The always-run gates include
+branch admission, scope, secret scanning, evidence resolution, aggregation and every
+whole-range quality decision. The newest actual result per leg controls reuse. A failed
+job proves nothing. An omitted job leads back to its producer. The aggregate prints
+the producer's run and head. A merge still has to satisfy D2's identical-tree rule.
+For D9, dev reads the successful resolver's list of source runs and leg indices and
+checks the original conclusions again. A receipt alone supplies no success.
+
+Only a full test plan with available, unique, unexpired files supplies coverage.
+Omitted reports are measured on this head. Coverage and SonarCloud still merges all
+shards and evaluates the complete pull request. On dev the existing coverage resolver
+requires the actual files in the merged head's run and measures any missing parts.
+Set the correction step condition to `false` to return to a fresh measurement of
+every selected pull-request job.
+
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates
