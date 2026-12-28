@@ -580,6 +580,26 @@ function failSync(context: SyncExecutionContext, error: unknown): void {
   context.setError(formatGitError(error));
 }
 
+function fetchOrPullOutcome(
+  context: SyncExecutionContext,
+  operation: "fetch" | "pull",
+  result: GitSyncExecuteResponse,
+  t: I18nTranslate,
+): SyncOutcomeView {
+  const label = t(
+    operation === "fetch" ? "gitClientWindow.sync.fetch" : "gitClientWindow.sync.pull",
+  );
+  const presentation = syncOutcomePresentation(label, result.status, t);
+  const upstream = result.upstream;
+  if (operation === "fetch" && result.status === "succeeded" && upstream?.gone === true) {
+    return {
+      ...syncOutcomeWithMetrics(context, presentation, t),
+      deletedUpstream: { ref: upstream.ref, sourceBranch: result.branch },
+    };
+  }
+  return syncOutcomeWithMetrics(context, presentation, t, result);
+}
+
 function settleFetchOrPullSync(
   context: SyncExecutionContext,
   operation: "fetch" | "pull",
@@ -588,22 +608,7 @@ function settleFetchOrPullSync(
   optionalT: OptionalWidgetTranslate,
 ): Promise<void> | undefined {
   if (result === undefined) return undefined;
-  const label =
-    operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
-  const deletedUpstream =
-    operation === "fetch" && result.status === "succeeded" && result.upstream?.gone === true
-      ? result.upstream
-      : undefined;
-  const metrics = syncOutcomeWithMetrics(
-    context,
-    syncOutcomePresentation(label, result.status, t),
-    t,
-    deletedUpstream === undefined ? result : undefined,
-  );
-  const outcome =
-    deletedUpstream === undefined
-      ? metrics
-      : { ...metrics, deletedUpstream: { ref: deletedUpstream.ref, sourceBranch: result.branch } };
+  const outcome = fetchOrPullOutcome(context, operation, result, t);
   if (operation !== "pull" || result.status !== "succeeded") {
     completeSync(context, outcome, true);
     return undefined;
