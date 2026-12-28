@@ -1408,10 +1408,8 @@ async function bootWindowsCandidate(
     pinned: OPENCODE_PINNED_VERSION,
     origin: "npm-runtime-package",
   });
-  // What the shipping composition gives Windows, not a profile this journey picks.
-  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe(
-    productionOpenCodeToolProfile("win32"),
-  );
+  // Windows ships the native tool set; a journey on any other one qualifies nothing.
+  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("native");
   return { base: mount(deps, fixture.root), deps };
 }
 

@@ -355,8 +355,8 @@ export async function probeCandidate(
           canReclaim = shutdownWasVerified(stateDir);
         Object.assign(progress, readJourneyProgress(progressPath));
         if (journey.outcome !== "passed") {
-          progress.workerOutcome = journey.outcome;
-          progress.failedAtLine = journey.failedAtLine;
+          const { outcome: workerOutcome, failedAtLine } = journey;
+          Object.assign(progress, { workerOutcome, failedAtLine });
           throw new Error("Windows candidate test did not pass");
         }
 
