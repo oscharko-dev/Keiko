@@ -277,7 +277,7 @@ function workflowRefusal(devWorkflow, cwd) {
 function answer(check, { register, workflow, tree, base, now, cwd }) {
   try {
     if (check.hostedRelease === true && releasesVersion(base, "HEAD", cwd)) {
-      return { covered: false, reason: "a release is checked on a hosted Mac" };
+      return { covered: false, reason: "only nightly control and release qualification measure this release on a hosted Mac" };
     }
     const definition = definitionDigest(workflow, check);
     const proof = fetchProof(proofRef(tree, check.id), cwd);
@@ -372,11 +372,9 @@ export function main(argv, cwd, environment = process.env, clock = CLOCK) {
   else appendFileSync(environment.GITHUB_OUTPUT, lines);
   if (!argv.includes("--require") || covered.includes(valueOf(argv, "--require"))) return 0;
   console.log(
-    "No signed proof from the project's Mac answers this check for this tree. Prove it there " +
-      '(docs/qa/local-ci.md, "Signed proofs"), then re-run the failed jobs. If dev has moved since ' +
-      "a pull request's run started, update the branch instead. If the workflow of dev has changed " +
-      'since a push run of dev started, "Re-run all jobs" moves its leg to a hosted Mac. To use a ' +
-      'hosted Mac instead, set the repository variable KEIKO_MAC_PROOF=off and "Re-run all jobs".',
+    "The signed proof does not cover this tree. See docs/qa/local-ci.md, Signed proofs. " +
+      "Use the dev verifier and run the decision jobs again after signing the current tree. " +
+      "With KEIKO_MAC_PROOF=off or no usable measurement, nightly full control measures dev.",
   );
   return 1;
 }

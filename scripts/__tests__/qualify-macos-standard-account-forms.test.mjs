@@ -459,10 +459,8 @@ describe("the standard-account job (#4520)", () => {
     expect(run).toContain(`${DISPOSABLE_ACCOUNT_VARIABLE}=1`);
     expect(run).toContain("node scripts/testing/qualify-macos-standard-account-forms.mjs");
     expect(run).not.toContain("--account any");
-    // Only a pull request defers the npm folder form; the publication run qualifies all three.
-    expect(
-      step("Install and start the forms as the standard account").env.KEIKO_QUALIFY_DEFER,
-    ).toBe("${{ github.event_name == 'pull_request' && 'npm-folder' || '' }}");
+    // Every start now qualifies all three published forms.
+    expect(step("Install and start the forms as the standard account").env.KEIKO_QUALIFY_DEFER).toBe("");
     expect(run).toContain('${KEIKO_QUALIFY_DEFER:+--defer-form "$KEIKO_QUALIFY_DEFER"}');
     expect(run).not.toMatch(/--defer-form npm-folder/u);
     const check = step(
@@ -499,13 +497,11 @@ describe("the standard-account job (#4520)", () => {
     expect(upload.with.name.startsWith("npm-folder-")).toBe(false);
   });
 
-  it("runs on a pull request that changes the qualification", () => {
-    expect(workflow.on.pull_request.paths).toEqual(
-      expect.arrayContaining([
-        "scripts/testing/qualify-macos-standard-account-forms.mjs",
-        "scripts/testing/standard-account-footprint.mjs",
-        ".github/actions/macos-standard-account/**",
-      ]),
-    );
+  it("measures every changed form nightly on dev, on request and before publication", () => {
+    expect(Object.keys(workflow.on).sort()).toEqual(["schedule","workflow_dispatch","workflow_call"].sort());
+    expect(workflow.on.schedule).toEqual([{cron:"47 14 * * *"}]);
+    expect(workflow.jobs["standard-account-forms"]["runs-on"]).toBe("macos-26");
+    expect(workflow.jobs["standard-account-forms"].if).toBe("needs.resolve.outputs.publishable == 'true'");
+    expect(workflow.jobs.qualify.strategy.matrix.include.map(row=>row.target)).toContain("macos-arm64");
   });
 });

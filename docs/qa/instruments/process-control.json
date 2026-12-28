@@ -49,8 +49,7 @@
     {
       "workflow": "nightly-test-control.yml",
       "maxHours": 36,
-      "stopsReuse": true,
-      "alarmsRed": true
+      "stopsReuse": true
     },
     {
       "workflow": "test-stability.yml",

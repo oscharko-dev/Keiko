@@ -142,10 +142,8 @@ jobs:
 
   standard-account-forms:
     # #4520: a person without administrator rights installs and starts each macOS delivery form.
-    # The forms run as the standard account the action creates, which may not use sudo; the job
-    # passes only when every form it ran passed, the evidence certifies the account (or names the
-    # form in a published release), and nothing outside the account's home and its per-user folder
-    # was created or changed.
+    # Each delivery form must pass under the standard account. A skipped form
+    # cannot qualify the published package. Check for writes outside the account.
     name: macOS delivery forms as a standard account
     needs: resolve
     if: needs.resolve.outputs.publishable == 'true'
@@ -160,12 +158,6 @@ jobs:
           ref: ${{ github.sha }}
       - name: Verify checked-out commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Verify pull-request merge candidate consistency
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/check-ci-merge-candidate.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"

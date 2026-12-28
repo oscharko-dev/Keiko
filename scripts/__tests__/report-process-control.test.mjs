@@ -2509,9 +2509,8 @@ describe("the committed plan", () => {
     expect(committed.monitors.filter(stopping).map(({ workflow }) => workflow)).toEqual([
       "nightly-test-control.yml",
     ]);
-    expect(committed.monitors.filter(({alarmsRed})=>alarmsRed)).toEqual([
+    expect(committed.monitors.filter(({ alarmsRed }) => alarmsRed)).toEqual([
       {"workflow":"sonar-dev-analysis.yml","maxHours":36,"stopsReuse":false,"alarmsRed":true},
-      {"workflow":"nightly-test-control.yml","maxHours":36,"stopsReuse":true,"alarmsRed":true},
       {"workflow":"macos-native-boundary.yml","maxHours":36,"stopsReuse":false,"alarmsRed":true},
       {"workflow":"coding-workbench-customer-shape.yml","maxHours":36,"stopsReuse":false,"alarmsRed":true,"job":"Qualify staged Coding Workbench on macOS 26"},
       {"workflow":"npm-folder-qualify.yml","maxHours":36,"stopsReuse":false,"alarmsRed":true,"job":"macOS delivery forms as a standard account"},

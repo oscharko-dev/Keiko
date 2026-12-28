@@ -51,19 +51,19 @@ describe("Mac scheduling", () => {
     expect(runner("schedule")).toMatch(/^macos-/u);
     expect(runner("workflow_dispatch")).toMatch(/^macos-/u);
     expect(runner("merge_group")).toMatch(/^macos-/u);
-    const deferred=job.steps.find(step=>step.name==="Mac measurement deferred");
-    expect(deferred.if).toBe((decision==="mac-proof"?"env.PROVEN != 'true' && ":"")+"env.OURS == 'true' && needs." + decision + ".outputs.ours != 'true'");
+    const deferred = job.steps.find((step) => step.name === "Mac measurement deferred");
+    const secure = decision === "mac-proof" ? "env.PROVEN != 'true' && " : "";
+    const route = "env.OURS == 'true' && needs." + decision + ".outputs.ours";
+    expect(deferred.if).toBe(secure + route + " != 'true'");
     expect(deferred.run).toContain("Nightly full control");
-    const installs=job.steps.filter(step=>step.run?.includes("npm ci"));
+    const installs = job.steps.filter((step) => step.run?.includes("npm ci"));
     expect(installs.length).toBeGreaterThan(0);
-    for(const step of installs){
-      expect(step.if).toContain("env.OURS != 'true'");
-    }
-    const demand=job.steps.find(step=>step.name==="Require the signed proof of our Mac");
-    expect(demand.if).toBe("env.OURS == 'true' && needs."+decision+".outputs.ours == 'true'");
-    expect(demand.run).toContain("grep -q");
+    for(const step of installs)expect(step.if).toContain("env.OURS != 'true'");
+    const required=job.steps.find(step=>step.name==="Require the signed proof of our Mac");
+    expect(required.if).toBe(route + " == 'true'");
+    expect(required.run).toContain("grep -q");
     expect(deferred.run).not.toContain("check passed");
     expect(deferred.run).toContain("not measured on this head");
-    expect(demand.run).toContain("--require");
+    expect(required.run).toContain("--require");
   });
 });
