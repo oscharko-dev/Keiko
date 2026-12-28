@@ -136,7 +136,7 @@ it("keeps raw V8 offsets apart until the maps are merged", async () => {
   const get = vi.spyOn(v8, "getProvider").mockResolvedValue(native);
   try {
     const provider = await coverageModule.getProvider();
-    provider.initialize(context);
+    await provider.initialize(context);
     const directory = context.provide.mock.calls[0][1];
     const url = pathToFileURL(join(process.cwd(), "scripts/arch-check-negative.mjs")).href;
     writeFileSync(

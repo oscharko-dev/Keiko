@@ -110,8 +110,8 @@ export default {
   async getProvider() {
     const provider = await v8.getProvider();
     const initialize = provider.initialize.bind(provider);
-    provider.initialize = (context) => {
-      initialize(context);
+    provider.initialize = async (context) => {
+      await initialize(context);
       // Keep worker and shard profiles separate. The merge process consumes only mapped blobs.
       const directory = mkdtempSync(join(tmpdir(), "keiko-script-coverage-"));
       context.provide("scriptCoverageDirectory", directory);

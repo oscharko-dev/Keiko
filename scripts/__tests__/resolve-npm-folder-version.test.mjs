@@ -101,10 +101,16 @@ describe("npm folder qualification version (#4931)", () => {
       const { outputs } = run(answers).report();
       return { status: 0, skipped: true, outputs: outputs.trim().split("\n") };
     };
-    await rejectBlindNpmFolderPrResolver(
-      { missingNpm: refusal({ npm: npmMissing }), missingRelease: refusal({ gh: releaseMissing }) },
-      { on, step, resolve: jobs.resolve },
-    );
+    // Rejects when any of the mutations is accepted.
+    await expect(
+      rejectBlindNpmFolderPrResolver(
+        {
+          missingNpm: refusal({ npm: npmMissing }),
+          missingRelease: refusal({ gh: releaseMissing }),
+        },
+        { on, step, resolve: jobs.resolve },
+      ),
+    ).resolves.toBeUndefined();
   });
 
   // The release lab additionally executes the exact Ubuntu workflow step with
