@@ -120,8 +120,9 @@ listings, and the original ZIPs as in LAB-0129. Preserve the two independent API
 `authorize/api.json` and `publisher/api.json`. In the first two runs both macOS checks must bind,
 at authorization, to successful scheduled runs of their committed nightly workflows on the
 publication commit itself. A pull-request run does not count, even for an identical tree.
-Publication must retain both proofs for the first, and lose exactly one in the second, whose job
-record is then gone. The latter must reject a now-unsupported skip. The publication commit of the
+Publication must retain both proofs for the first, and lose exactly one in the second: its check run
+is by then no longer the same success, or its job record is gone. The latter must reject a
+now-unsupported skip. The publication commit of the
 changed case carries no successful scheduled qualification, its tree differs from every associated
 pull head, and it requires fresh macOS jobs. Every case verifies the current npm tarball and all
 native admission receipts.
