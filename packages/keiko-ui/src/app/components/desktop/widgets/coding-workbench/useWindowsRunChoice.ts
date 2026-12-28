@@ -94,7 +94,12 @@ async function lookUp(
 
 async function save(repositoryPath: string, view: OfferedView): Promise<WindowsRunChoiceView> {
   const { marked, stored } = view;
-  const update = { repositoryPath, choice: marked, expectedRevision: stored.revision };
+  const update = {
+    repositoryPath,
+    choice: marked,
+    expectedRevision: stored.revision,
+    ...(stored.folder === undefined ? {} : { folder: stored.folder }),
+  };
   try {
     return shown(await updateWindowsRunChoice(update), "applied");
   } catch (error) {

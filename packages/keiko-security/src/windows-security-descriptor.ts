@@ -405,6 +405,8 @@ export function evaluateWindowsDirectorySecurityDescriptor(
 }
 
 const ALL_APPLICATION_PACKAGES = "S-1-15-2-1";
+// An AppContainer token carries Everyone too, so a refusal for it refuses the package as well.
+const EVERYONE = "S-1-1-0";
 const DIRECTORY_READ_EXECUTE = 0x001200a9;
 const GENERIC_READ_EXECUTE = 0xa0000000;
 const INHERIT_FILE_AND_DIRECTORY = 0x03;
@@ -426,7 +428,8 @@ export function appContainerDirectoryReadGranted(descriptor: Uint8Array): boolea
 function packageAccessRefused(ace: ParsedAce): boolean {
   return (
     ace.kind === "unsupported" ||
-    (ace.kind === "deny" && (ace.sid === undefined || ace.sid === ALL_APPLICATION_PACKAGES))
+    (ace.kind === "deny" &&
+      (ace.sid === undefined || ace.sid === ALL_APPLICATION_PACKAGES || ace.sid === EVERYONE))
   );
 }
 

@@ -162,6 +162,23 @@ export async function prepareMappedMcpCatalog(
   };
 }
 
+/**
+ * A native run has no prepared snapshot: the first catalogue a server serves is its launch
+ * catalogue, and a later connection must offer the same tools.
+ */
+function launchCatalogPin(): MappedCatalogCheck {
+  const pinned = new Map<string, { source: readonly ExternalMcpTool[]; readonly digest: string }>();
+  return (server, connection): void => {
+    const source = connection.tools;
+    const known = pinned.get(server.name);
+    if (known?.source === source) return;
+    const digest = mappedOfferDigest(mappedToolOffer(server, source));
+    if (known === undefined) pinned.set(server.name, { source, digest });
+    else if (digest !== known.digest) throw new ManagedMcpError("descriptor-drift");
+    else known.source = source;
+  };
+}
+
 type BindRefusal =
   "secret-unavailable" | "secret-invalid" | "secret-too-short" | "relay-unavailable";
 
@@ -237,6 +254,7 @@ function managedTarget(
   input: BindInput,
   server: McpServerDefinition,
   onUncertainMutation: (() => Promise<void>) | undefined,
+  catalogCheck: MappedCatalogCheck,
 ): PreparedRelay | BindRefusal {
   const { activityLog: log, mappedCatalogCheck, runId } = input;
   const manager = input.relay?.managed;
@@ -264,11 +282,9 @@ function managedTarget(
           ...managedInvocationContext(runId, server, signal, onUncertainMutation, mutation),
           ...sendHooks(request),
         };
-        return mappedCatalogCheck === undefined
-          ? manager.serve(server.name, managedRequest, context)
-          : manager.serve(server.name, managedRequest, context, (connection) => {
-              mappedCatalogCheck(server, connection);
-            });
+        return manager.serve(server.name, managedRequest, context, (connection) => {
+          catalogCheck(server, connection);
+        });
       },
     };
     const bound = (): void => {
@@ -361,8 +377,9 @@ export function bindNativeMcpRelays(input: {
   const refusals: BindRefusal[] = [];
   const prepared: PreparedRelay[] = [];
   const onUncertainMutation = recoverOnce(input);
+  const catalogCheck = input.mappedCatalogCheck ?? launchCatalogPin();
   for (const server of servers) {
-    const target = preparedRelay(input, server, onUncertainMutation);
+    const target = preparedRelay(input, server, onUncertainMutation, catalogCheck);
     if (typeof target === "string") refusals.push(target);
     else prepared.push(target);
   }
@@ -385,10 +402,11 @@ function preparedRelay(
   input: BindInput,
   server: McpServerDefinition,
   onUncertainMutation: (() => Promise<void>) | undefined,
+  catalogCheck: MappedCatalogCheck,
 ): PreparedRelay | BindRefusal {
   if (input.relay === undefined) return "relay-unavailable";
   if (input.relay.managed === undefined) return remoteTarget(input.relay, input.runId, server);
-  return managedTarget(input, server, onUncertainMutation);
+  return managedTarget(input, server, onUncertainMutation, catalogCheck);
 }
 
 /**

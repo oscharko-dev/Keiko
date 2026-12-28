@@ -1424,6 +1424,8 @@ export type WindowsRunChoiceWire =
       readonly repositoryId: string;
       readonly choice: WindowsRunChoice;
       readonly revision: number;
+      /** Names the folder that is at the project's place now, when Keiko can tell. */
+      readonly folder?: string;
     };
 
 export interface UpdateWindowsRunChoiceWire {
@@ -1431,13 +1433,27 @@ export interface UpdateWindowsRunChoiceWire {
   readonly repositoryPath: string;
   readonly choice: WindowsRunChoice;
   readonly expectedRevision: number;
+  /** The `folder` the person was shown. "standalone" is refused for any other. */
+  readonly folder?: string;
 }
 
 const WINDOWS_RUN_CHOICE_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "repositoryPath",
   "choice",
   "expectedRevision",
+  "folder",
 ]);
+
+const MAX_WINDOWS_RUN_CHOICE_FOLDER_CHARS = 128;
+
+function isShownFolder(value: unknown): value is string | undefined {
+  return (
+    value === undefined ||
+    (typeof value === "string" &&
+      value.length > 0 &&
+      value.length <= MAX_WINDOWS_RUN_CHOICE_FOLDER_CHARS)
+  );
+}
 
 const AUTHORIZATION_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "repositoryPath",
@@ -1472,12 +1488,13 @@ export function parseUpdateWindowsRunChoiceWire(
   value: unknown,
 ): UpdateWindowsRunChoiceWire | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { repositoryPath, choice, expectedRevision } = value as Record<string, unknown>;
+  const { repositoryPath, choice, expectedRevision, folder } = value as Record<string, unknown>;
   if (Object.keys(value).some((key) => !WINDOWS_RUN_CHOICE_UPDATE_KEYS.has(key))) return undefined;
+  if (!isShownFolder(folder)) return undefined;
   return isBoundedRepositoryPath(repositoryPath) &&
     isWindowsRunChoice(choice) &&
     isRevision(expectedRevision)
-    ? { repositoryPath, choice, expectedRevision }
+    ? { repositoryPath, choice, expectedRevision, ...(folder === undefined ? {} : { folder }) }
     : undefined;
 }
 

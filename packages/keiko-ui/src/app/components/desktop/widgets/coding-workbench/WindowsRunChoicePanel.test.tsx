@@ -41,7 +41,7 @@ function refusal(code: string): Response {
 function current(): Response {
   if (!keiko.offered) return json(200, { offered: false });
   const { choice, revision } = keiko;
-  return json(200, { offered: true, repositoryId: "repo-1", choice, revision });
+  return json(200, { offered: true, repositoryId: "repo-1", choice, revision, folder: "folder-1" });
 }
 
 function put(body: unknown): Response {
@@ -144,7 +144,7 @@ describe("the choice of one project on Windows", () => {
     expect(await screen.findByText("Applied. It counts from the next run.")).toBeVisible();
     expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
     expect(keiko.puts).toEqual([
-      { repositoryPath: REPOSITORY, choice: "standalone", expectedRevision: 0 },
+      { repositoryPath: REPOSITORY, choice: "standalone", expectedRevision: 0, folder: "folder-1" },
     ]);
     expect(standalone()).toBeChecked();
     // The way back works from the same panel, against the new revision.

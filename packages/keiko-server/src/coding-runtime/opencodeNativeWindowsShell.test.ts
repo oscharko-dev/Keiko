@@ -21,6 +21,10 @@ beforeAll(() => {
   mkdirSync(join(workspace, ".keiko"));
   // A junction needs no privilege on Windows; elsewhere the type is ignored.
   symlinkSync(join(workspace, ".keiko"), join(workspace, "settings"), "junction");
+  // Where `cd` lands differs by shell: cmd reads `up\\sub` as up/sub, Git Bash as upsub.
+  mkdirSync(join(workspace, "up", "sub", "child"), { recursive: true });
+  mkdirSync(join(workspace, "upsub"));
+  symlinkSync(join(workspace, ".keiko"), join(workspace, "upsub", "child"), "junction");
 });
 afterAll(() => {
   rmSync(workspace, { recursive: true, force: true });
@@ -247,6 +251,13 @@ describe("a program planted in the folder a Windows command runs in", () => {
   it("asks when a later read's directory depends on the shell's list semantics", () => {
     expect(effectOn("win32", "cd src || git status", undefined, false)).toBe("ask");
   });
+
+  it.each([String.raw`cd up\sub && cd child && npm test`, String.raw`cd up\sub && npm test`])(
+    "asks for %s, where the shells would not end in the same folder",
+    (line) => {
+      expect(effectOn("win32", line)).toBe("ask");
+    },
+  );
 
   it.each(["cd src ^&& git status", "cd src &&&& git status"])(
     "asks about nonliteral success-chain syntax in %s",

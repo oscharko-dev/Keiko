@@ -223,13 +223,21 @@ function answer(body: WindowsRunChoiceWire): RouteResult {
   return { status: 200, body, headers: { "Cache-Control": "no-store" } };
 }
 
-function choiceAnswer(record: Omit<WindowsRunChoiceRecord, "folderIdentity">): RouteResult {
+function choiceAnswer(
+  record: Omit<WindowsRunChoiceRecord, "folderIdentity">,
+  folder: string | undefined,
+): RouteResult {
   const { repositoryId, choice, revision } = record;
-  return answer({ offered: true, repositoryId, choice, revision });
+  const shown = folder === undefined ? {} : { folder };
+  return answer({ offered: true, repositoryId, choice, revision, ...shown });
 }
 
 function refused(ctx: RouteContext, status: number, code: string, message: string): RouteResult {
   return { status, body: errorBody(code, message, ctx.correlationId) };
+}
+
+function changedMeanwhile(ctx: RouteContext): RouteResult {
+  return refused(ctx, 409, "CONFLICT", "The choice changed meanwhile. Reload and retry.");
 }
 
 function unknownRepository(ctx: RouteContext): RouteResult {
@@ -251,7 +259,7 @@ export function handleGetWindowsRunChoice(ctx: RouteContext, deps: ChoiceDeps): 
   if (folder === undefined) {
     // The panel can display the saved setting for withdrawal. A run still resolves a live folder.
     const saved = deps.store.readWindowsRunChoiceForRegisteredProject(opened);
-    return saved === undefined ? unknownRepository(ctx) : choiceAnswer(saved);
+    return saved === undefined ? unknownRepository(ctx) : choiceAnswer(saved, undefined);
   }
   return choiceAnswer(
     countingChoice(deps, folder, ctx.correlationId) ?? {
@@ -259,6 +267,7 @@ export function handleGetWindowsRunChoice(ctx: RouteContext, deps: ChoiceDeps): 
       choice: "sandbox",
       revision: 0,
     },
+    provableFolder(ctx, deps, folder.root, "windows-run-choice.handleGetWindowsRunChoice"),
   );
 }
 
@@ -288,15 +297,15 @@ function logChange(ctx: RouteContext, deps: ChoiceDeps, stored: WindowsRunChoice
 }
 
 /** The way back to the sandbox needs no provable folder, so a failure here never stops it. */
-function folderIdentityForUpdate(
+function provableFolder(
   ctx: RouteContext,
   deps: ChoiceDeps,
   root: string,
+  source: string,
 ): string | undefined {
   try {
     return folderIdentity(root);
   } catch (error) {
-    const source = "windows-run-choice.handlePutWindowsRunChoice";
     reportUnusedChoice(deps, ctx.correlationId, source, error);
     return undefined;
   }
@@ -325,6 +334,16 @@ function choiceTarget(
     : { repositoryId: saved.repositoryId, projectPath: opened };
 }
 
+/** The way out of the sandbox is stored only for the provable folder the person was shown. */
+function refusedStandalone(
+  ctx: RouteContext,
+  update: UpdateWindowsRunChoiceWire,
+  identity: string | undefined,
+): RouteResult | undefined {
+  if (identity === undefined) return unprovenFolder(ctx);
+  return update.folder === identity ? undefined : changedMeanwhile(ctx);
+}
+
 export async function handlePutWindowsRunChoice(
   ctx: RouteContext,
   deps: ChoiceDeps,
@@ -345,8 +364,10 @@ export async function handlePutWindowsRunChoice(
     return choice === "standalone" ? unprovenFolder(ctx) : unknownRepository(ctx);
   }
   const { repositoryId, projectPath, root } = target;
-  const identity = root === undefined ? undefined : folderIdentityForUpdate(ctx, deps, root);
-  if (identity === undefined && choice === "standalone") return unprovenFolder(ctx);
+  const source = "windows-run-choice.handlePutWindowsRunChoice";
+  const identity = root === undefined ? undefined : provableFolder(ctx, deps, root, source);
+  const unbound = choice === "standalone" ? refusedStandalone(ctx, update, identity) : undefined;
+  if (unbound !== undefined) return unbound;
   const stored = deps.store.updateWindowsRunChoice({
     repositoryId,
     projectPath,
@@ -354,9 +375,7 @@ export async function handlePutWindowsRunChoice(
     choice,
     expectedRevision,
   });
-  if (stored === undefined) {
-    return refused(ctx, 409, "CONFLICT", "The choice changed meanwhile. Reload and retry.");
-  }
+  if (stored === undefined) return changedMeanwhile(ctx);
   logChange(ctx, deps, stored);
-  return choiceAnswer(stored);
+  return choiceAnswer(stored, identity);
 }

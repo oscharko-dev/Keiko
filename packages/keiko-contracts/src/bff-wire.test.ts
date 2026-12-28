@@ -278,6 +278,8 @@ describe("parseUpdateWindowsRunChoiceWire", () => {
   it("accepts both ways and nothing beside them", () => {
     for (const choice of ["sandbox", "standalone"])
       expect(parseUpdateWindowsRunChoiceWire({ ...update, choice })).toEqual({ ...update, choice });
+    const shown = { ...update, folder: "identity" };
+    expect(parseUpdateWindowsRunChoiceWire(shown)).toEqual(shown);
     for (const invalid of [
       { ...update, choice: "none" },
       { ...update, choice: undefined },
@@ -288,6 +290,9 @@ describe("parseUpdateWindowsRunChoiceWire", () => {
       { ...update, expectedRevision: 1.5 },
       { ...update, expectedRevision: Number.MAX_SAFE_INTEGER + 1 },
       { ...update, expectedRevision: "0" },
+      { ...update, folder: "" },
+      { ...update, folder: "x".repeat(129) },
+      { ...update, folder: 1 },
       { ...update, offered: true },
       [update],
       null,

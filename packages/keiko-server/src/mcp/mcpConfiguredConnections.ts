@@ -775,10 +775,10 @@ export function createConfiguredMcpConnections(input: ConnectionOptions): Config
       const pending = manager.connect(name, context.correlationId);
       const entry = connections.get(name);
       const connection = await waitForRelayConnection(pending, context.signal);
-      const mappedOnWindows = options.windows && checkCatalog !== undefined;
-      if (mappedOnWindows) await yieldToEventLoop();
+      const checkedOnWindows = options.windows && checkCatalog !== undefined;
+      if (checkedOnWindows) await yieldToEventLoop();
       assertRelayCallerActive(context.signal);
-      if (mappedOnWindows && connection.signal.aborted) throw new ManagedMcpError("not-admitted");
+      if (checkedOnWindows && connection.signal.aborted) throw new ManagedMcpError("not-admitted");
       const server = currentServer(options, name, context.correlationId);
       return endpointFor(entry, connection, server, checkCatalog).fetch(request, context);
     },

@@ -207,6 +207,25 @@ function shadowed(program: string, root: string, base: string): boolean {
   return names.some((file) => existsSync(join(root, base, file)));
 }
 
+/**
+ * cmd reads a backslash as a separator, Git Bash drops it, PowerShell and Git Bash keep a caret. A
+ * directory change is followed only if no other of these readings names a folder: where one does,
+ * a shell would end there, and everything after it would be judged in the wrong place.
+ */
+function landsElsewhere(segment: string, target: string, root: string, base: string): boolean {
+  const written = (shellWords(segment) ?? [])[1] ?? "";
+  const readings = [
+    written,
+    written.replaceAll("\\", ""),
+    written.replaceAll("\\", "").replaceAll("^", ""),
+  ];
+  return readings.some(
+    (reading) =>
+      reading.replaceAll("\\", "/") !== target &&
+      statSync(join(root, base, reading), { throwIfNoEntry: false })?.isDirectory() === true,
+  );
+}
+
 /** A `cd` that fails leaves the shell where it was, so only a folder that is there is followed. */
 function entersFolder(args: readonly string[], root: string, base: string): boolean {
   const [target, ...more] = args;
@@ -261,6 +280,7 @@ export function isVettedWindowsCall(
       if (!segmentRunsUnasked(command, root, base, isProjectCheck)) return false;
       if (command.program === "cd") {
         if (!canFollowDirectoryChange) return false;
+        if (landsElsewhere(segment, command.args[0] ?? "", root, base)) return false;
         base = posix.join(base, command.args[0] ?? "");
       }
       return true;

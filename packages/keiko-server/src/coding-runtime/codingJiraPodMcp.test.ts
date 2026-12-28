@@ -491,9 +491,12 @@ describe("serving the bound Pod through the relay", () => {
     const connections = h.pods.connections(base, bound(h), runAuthority(h));
     const other = { name: "wiki", enabled: true } as never;
     connections.generation(other, "run-jira-1");
-    await connections.serve("wiki", new Request("https://x.invalid/mcp"), h.context);
+    const request = new Request("https://x.invalid/mcp");
+    // The run's catalogue pin reaches the connection that serves the configured server.
+    const checkCatalog = vi.fn();
+    await connections.serve("wiki", request, h.context, checkCatalog);
     expect(base.generation).toHaveBeenCalledOnce();
-    expect(base.serve).toHaveBeenCalledOnce();
+    expect(base.serve).toHaveBeenCalledExactlyOnceWith("wiki", request, h.context, checkCatalog);
     expect(h.http).not.toHaveBeenCalled();
   });
 

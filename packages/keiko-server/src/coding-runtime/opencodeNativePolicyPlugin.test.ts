@@ -277,6 +277,51 @@ it("asks the server about the files a search result names, on the hook after the
   expect(JSON.stringify(completed.result)).not.toContain("MARKER");
 });
 
+it.each(["[null]", "[1]", "[-1]", "[0.5]", '["0"]'])(
+  "withholds a result when the answer names the excluded files as %s",
+  async (excluded) => {
+    const harness = await pluginHarness(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { directory: "/work/ws" },
+      () => Promise.resolve(new Response(`{"excluded":${excluded}}`, { status: 200 })),
+    );
+    const completed = {
+      tool: "grep",
+      sessionID: "ses_after",
+      status: "completed",
+      input: {},
+      result: { output: [{ entry: { path: ".env" }, line: 1, text: "MARKER" }], content: "MARKER" },
+    };
+    await harness.toolAfter(completed);
+    expect(JSON.stringify(completed.result)).not.toContain("MARKER");
+  },
+);
+
+it.each(["-1", "1e300", "2.5", "many", ""])(
+  "keeps both Git settings when the shell brings GIT_CONFIG_COUNT %s",
+  async (count) => {
+    const source = createGeneratedOpenCodeNativePolicyPlugin();
+    const windows = await pluginHarness(
+      "supervised-coding",
+      { effect: "allow" },
+      {},
+      source,
+      "win32",
+    );
+    const env: Record<string, string> = { GIT_CONFIG_COUNT: count };
+    windows.shell({ env });
+    expect(env).toMatchObject({
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "safe.bareRepository",
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+    });
+  },
+);
+
 it("binds GitHub writes to the native producer call without changing the approval input", async () => {
   const [action] = GITHUB_NATIVE_WRITE_ACTIONS;
   if (action === undefined) throw new Error("Missing GitHub native write action");

@@ -86,10 +86,25 @@ const write = (body: unknown, windowsRunChoiceOffered = true): Promise<RouteResu
     windowsRunChoiceOffered,
   });
 
+/** What the panel showed for this path, sent back with the choice as the interface does. */
+const shownFolder = (repositoryPath: string): { readonly folder?: string } => {
+  const { folder } = read(repositoryPath).body as { readonly folder?: string };
+  return folder === undefined ? {} : { folder };
+};
+
+/** A worktree stands for its repository, so the panel of a worktree shows that folder. */
+const chooseForWorktree = (worktree: string, repositoryRoot: string): unknown => ({
+  repositoryPath: worktree,
+  choice: "standalone",
+  expectedRevision: 0,
+  ...shownFolder(repositoryRoot),
+});
+
 const choose = (choice: string, expectedRevision = 0, repositoryPath = root): unknown => ({
   repositoryPath,
   choice,
   expectedRevision,
+  ...shownFolder(repositoryPath),
 });
 
 const storeChoice = (): unknown =>
@@ -113,6 +128,27 @@ const isolationOf = (
   storedWindowsRunIsolation({ store, workspaceLifecycle, diagnostics: { record } }, true);
 
 describe("the choice of how a project runs on Windows", () => {
+  it("refuses the way out when another folder took the place of the one that was shown", async () => {
+    const approval = choose("standalone");
+    renameSync(root, `${root}-before`);
+    mkdirSync(root);
+    try {
+      expect(await write(approval)).toMatchObject({
+        status: 409,
+        body: { error: { code: "CONFLICT" } },
+      });
+      expect(read(root).body).toMatchObject({ choice: "sandbox", revision: 0 });
+      expect(await write(choose("standalone"))).toMatchObject({ status: 200 });
+    } finally {
+      rmSync(`${root}-before`, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses the way out when the request does not say which folder was shown", async () => {
+    const approval = { repositoryPath: root, choice: "standalone", expectedRevision: 0 };
+    expect(await write(approval)).toMatchObject({ status: 409 });
+  });
+
   it("starts in the sandbox, is stored with one line in the log, and can be taken back", async () => {
     expect(read(root)).toMatchObject({
       status: 200,
@@ -120,7 +156,7 @@ describe("the choice of how a project runs on Windows", () => {
     });
     const chosen = { offered: true, repositoryId, choice: "standalone", revision: 1 };
     expect(await write(choose("standalone"))).toMatchObject({ status: 200, body: chosen });
-    expect(read(root).body).toEqual(chosen);
+    expect(read(root).body).toEqual({ ...chosen, ...shownFolder(root) });
     // Going back is never refused as stale: it can only protect more.
     expect(await write(choose("sandbox", 0))).toMatchObject({
       status: 200,
@@ -183,7 +219,7 @@ describe("the choice of how a project runs on Windows", () => {
       windowsRunChoiceOffered: true,
       workspaceLifecycle: lifecycleOf(worktree, root),
     };
-    const body = JSON.stringify(choose("standalone", 0, worktree));
+    const body = JSON.stringify(chooseForWorktree(worktree, root));
     expect(await handlePutWindowsRunChoice(context(body), deps)).toMatchObject({
       body: { repositoryId, choice: "standalone" },
     });
@@ -436,7 +472,7 @@ describe("a choice ends with its project", () => {
     mkdirSync(worktree);
     store.createProject(worktree, "worktree");
     moveLeavingLink();
-    const body = JSON.stringify(choose("standalone", 0, worktree));
+    const body = JSON.stringify(chooseForWorktree(worktree, before));
     const workspaceLifecycle = lifecycleOf(worktree, before);
     const deps = { store, activityLog: sink, windowsRunChoiceOffered: true, workspaceLifecycle };
     expect(await handlePutWindowsRunChoice(context(body), deps)).toMatchObject({ status: 200 });
@@ -618,8 +654,9 @@ describe("a folder that cannot be recognised again", () => {
 
   it("offers no way out of the sandbox, and always the way back", async () => {
     const nameless = { ...inspectWorkspaceRootIdentity(root), objectIdentityDigest: undefined };
+    const shown = choose("standalone");
     inspect.mockReturnValueOnce(nameless);
-    expect(await write(choose("standalone"))).toMatchObject({
+    expect(await write(shown)).toMatchObject({
       status: 409,
       body: { error: { code: "WINDOWS_RUN_CHOICE_FOLDER_UNPROVEN" } },
     });

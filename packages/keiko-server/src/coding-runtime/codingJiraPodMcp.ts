@@ -469,10 +469,10 @@ class CodingJiraPodService implements CodingJiraPods {
         this.isJira(server)
           ? this.jiraGeneration(binding, correlationId, authority)
           : this.requireBase(base).generation(server, correlationId),
-      serve: async (name, request, context) =>
+      serve: async (name, request, context, checkCatalog) =>
         name === CODING_JIRA_SERVER_NAME
           ? this.serveJira(binding, request, context, authority)
-          : this.requireBase(base).serve(name, request, context),
+          : this.requireBase(base).serve(name, request, context, checkCatalog),
     });
   }
 

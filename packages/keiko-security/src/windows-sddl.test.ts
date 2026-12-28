@@ -21,6 +21,7 @@ describe("existing AppContainer directory access", () => {
     ["does not authorize the directory itself", "(A;OICIIO;GXGR;;;AC)", false],
     ["does not authorize files below it", "(A;;0x1200a9;;;AC)", false],
     ["denies access explicitly", "(D;;FR;;;AC)(A;OICI;0x1200a9;;;AC)", false],
+    ["denies access to everyone", "(D;;FR;;;WD)(A;OICI;0x1200a9;;;AC)", false],
   ] as const)("%s", (_description, dacl, readable) => {
     const descriptor = windowsDescriptorFromSddl(`O:SYG:SYD:${dacl}`);
     if (descriptor === undefined) throw new Error("Invalid ACL fixture");
