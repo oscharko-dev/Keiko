@@ -7,8 +7,8 @@ import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-cont
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { freshStore, sampleCapsuleInput } from "../_support.js";
-import { createCapsule } from "../capsule-lifecycle.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
+import { createCapsule, updateCapsuleEmbeddingModelIdentity } from "../capsule-lifecycle.js";
 import { DEFAULT_DISCOVERY_OPTIONS } from "../discovery/index.js";
 import { folderScope, memoryFs, type MemoryFsFile } from "../discovery/test-support.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
@@ -109,6 +109,34 @@ function storedTextCount(store: KnowledgeStore): number {
 const note = (relativePath: string, content = `Text of ${relativePath}.`): MemoryFsFile => ({
   relativePath,
   content,
+});
+
+describe("a pod that is moved while a run takes a document out", () => {
+  it("ends the run with the moved pod's reason, not as an internal error", async () => {
+    const store = openPod();
+    const relativePath = "contract.pdf";
+    await run(store, [{ relativePath, content: buildTextPdf(["Salary"]) }]);
+    const fs = memoryFs(ROOT, [
+      { relativePath, content: buildTextPdf(["Salary"], { encrypted: true }) },
+    ]);
+    const events = await run(store, [], {
+      workspaceFs: {
+        ...fs,
+        readFileBytes: (path, ...rest) => {
+          updateCapsuleEmbeddingModelIdentity(store, POD, {
+            ...DEFAULT_EMBEDDING,
+            modelId: "moved-model",
+          });
+          return (fs.readFileBytes as NonNullable<typeof fs.readFileBytes>)(path, ...rest);
+        },
+      },
+    });
+
+    expect(events.at(-1)).toMatchObject({
+      kind: "job-failed",
+      error: { code: "INCOMPATIBLE_EMBEDDING_IDENTITY" },
+    });
+  });
 });
 
 describe("a file that its owner protected with a password", () => {

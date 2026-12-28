@@ -5279,8 +5279,10 @@ function unexpectedErrorClass(error: unknown): string {
 // What a throw that ended the run is recorded as. A run stopped because its pod was moved says so;
 // everything else is unexpected and stays an internal error.
 function thrownJobFailure(error: unknown): IndexingJobError {
-  if (error instanceof PodMovedError) {
-    return withFailureCause({ code: error.code, message: error.message }, error);
+  // A withdrawal that found the pod moved carries that reason as its cause.
+  const stopped = error instanceof ExtractionWithdrawalWriteError ? error.cause : error;
+  if (stopped instanceof PodMovedError) {
+    return withFailureCause({ code: stopped.code, message: stopped.message }, error);
   }
   return withFailureCause(
     {

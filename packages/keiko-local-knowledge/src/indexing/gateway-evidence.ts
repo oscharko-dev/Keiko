@@ -30,7 +30,10 @@ export function gatewayEvidenceOf(
   vectorCount: number,
   errors: readonly IndexingJobError[],
 ): GatewayEvidence {
-  const evidential = errors.filter((error) => error.code !== "CANCELLED");
+  // A text the tokenizer could not count was never sent, so it says nothing about the gateway.
+  const evidential = errors.filter(
+    (error) => error.code !== "CANCELLED" && error.code !== "CHUNKING_FAILED",
+  );
   if (evidential.length === 0) return vectorCount > 0 ? ANSWERED : NO_GATEWAY_EVIDENCE;
   if (evidential.some((error) => error.transient !== true)) return ANSWERED;
   return vectorCount * 2 > chunkCount ? NO_GATEWAY_EVIDENCE : UNANSWERED;
