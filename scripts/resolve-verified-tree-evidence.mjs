@@ -653,7 +653,7 @@ export async function restoreCorrections(
 ) {
   const steps = recordsOf(jobs);
   const claims = recordedProducers(steps);
-  if (!claims.length || pull.base !== "dev") return;
+  if (pull.base !== "dev") return;
   const entries = correctionEntries();
   requireClaimedMeasurements(claims, entries, conclusions);
   if (!SHA.test(parent) || !steps.includes("CI base " + parent)) return;
