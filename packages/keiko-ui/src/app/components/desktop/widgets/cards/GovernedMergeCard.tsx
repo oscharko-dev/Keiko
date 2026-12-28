@@ -630,9 +630,10 @@ function GovernedMergeBody({
   const [confirmed, setConfirmed] = useState(false);
   // The merge-target key the loaded preview is valid for. Empty until a preview loads.
   const [previewedKey, setPreviewedKey] = useState("");
-  // The merge-target key of the last STARTED action: an outcome or error is rendered only while
-  // the form still names the exact target it was produced for (same rule as the preview gate).
+  // Preview and Execute can both fail, but only Execute produces a merge result.
+  // Refreshing another target must never relabel the previous execution.
   const [actionKey, setActionKey] = useState("");
+  const [executionKey, setExecutionKey] = useState("");
   const async = useGovernedMergeActions(client);
   const onChange = useCallback(<K extends keyof MergeForm>(key: K, value: MergeForm[K]): void => {
     setDraft((f) => ({ ...f, [key]: value }));
@@ -670,14 +671,15 @@ function GovernedMergeBody({
   const requiresApproval = preview?.requiresApproval ?? false;
 
   const onExecute = useCallback((): void => {
-    setActionKey(targetKeyOf(form));
+    setActionKey(targetKey);
+    setExecutionKey(targetKey);
     const digest = preview?.repositoryDigest;
     const input = formToInput(form, projectId);
     async.runExecute(
       digest === undefined ? input : { ...input, expectedRepositoryDigest: digest },
       requiresApproval,
     );
-  }, [async, form, preview?.repositoryDigest, projectId, requiresApproval]);
+  }, [async, form, preview?.repositoryDigest, projectId, requiresApproval, targetKey]);
 
   // Preview needs the full target; execute additionally requires a loaded preview, a chosen strategy, a
   // mergeable PR, and — when the policy gates approval — the explicit high-risk confirmation.
@@ -686,7 +688,7 @@ function GovernedMergeBody({
     isValidPrNumber(form.prExternalId) &&
     form.baseBranchName !== "" &&
     form.headBranchName !== "";
-  const visibleOutcome = actionKey === targetKey ? async.outcome : null;
+  const visibleOutcome = executionKey === targetKey ? async.outcome : null;
   const visibleError = actionKey === targetKey ? async.error : null;
   const readyToMerge =
     canPreview &&
