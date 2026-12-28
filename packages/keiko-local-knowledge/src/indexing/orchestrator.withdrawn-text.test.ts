@@ -127,7 +127,8 @@ describe("a pod that is moved while a run takes a document out", () => {
             ...DEFAULT_EMBEDDING,
             modelId: "moved-model",
           });
-          return fs.readFileBytes!(path, ...rest);
+          if (fs.readFileBytes === undefined) throw new Error("expected the reader");
+          return fs.readFileBytes(path, ...rest);
         },
       },
     });
