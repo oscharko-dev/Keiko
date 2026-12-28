@@ -127,6 +127,7 @@ export function scriptedModel(policy, shell) {
     }
   }
   function begin(key) {
+    // SECURITY-SHELL-OK: the shell-tool offers seen by the scripted model, not a spawn option.
     active = { ...plan(key, policy, shell), completed: 0, finished: false, shell: [] };
     return active;
   }

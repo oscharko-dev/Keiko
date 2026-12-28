@@ -251,6 +251,7 @@ export async function journey(ctx, report) {
     approvals: turns.map((run) => run.decided.size),
     grants: turns.map((run) => run.grants),
     trustPrompts: turns.map((run) => run.prompts),
+    // SECURITY-SHELL-OK: whether every turn used the shell tool, not a spawn option.
     shell: turns.every((run) => run.turn.shell.length > 0 && run.turn.shell.every(Boolean)),
     trust: [first, held, later].map(({ id, prompts, trustBefore }) => ({
       id,

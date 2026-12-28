@@ -67,6 +67,7 @@ export function inspectHost(adminOptIn, shell) {
     currentUser: read("CurrentUser"),
     localMachine: read("LocalMachine"),
     effective: read(),
+    // SECURITY-SHELL-OK: the PowerShell major version of the host, not a spawn option.
     shell: Number(inspect(exe, "$PSVersionTable.PSVersion.Major")),
   };
 }

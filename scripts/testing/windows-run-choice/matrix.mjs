@@ -59,6 +59,7 @@ async function exercise(inputContext) {
     version,
     initial: true,
     policy: scenario,
+    // SECURITY-SHELL-OK: the PowerShell version handed to the scripted model, not a spawn option.
     shell: host.shell,
     target: host.target,
   };
@@ -113,6 +114,7 @@ function compare(mode, scenario, observation, legacy, report) {
     windowsAsks,
     grants: observation.grants,
     scriptPrompts: observation.trustPrompts,
+    // SECURITY-SHELL-OK: the recorded shell-tool observation, not a spawn option.
     shell: observation.shell,
     mode: mode.id,
     legacy:
