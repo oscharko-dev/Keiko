@@ -135,6 +135,8 @@ for (const method of ["mouse", "keyboard"] as const) {
       provision.release();
       verify.release();
     }
+    // A press taken while busy must not open the menu later on its own.
+    await expect(menu).toBeHidden();
     await openWhenReady(page, location, method, "Local");
     await page.keyboard.press("Escape");
   });

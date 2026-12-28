@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runRuntimeSupervisorBuild } from "../build-runtime-supervisor.mjs";
+import { compileC, NO_WALL_CLOCK } from "./support/compile-c.mjs";
 
 const monitor = resolve("native/runtime-supervisor/macos/system-extension/keiko_runtime_monitor.m");
 const protocol = resolve("native/runtime-supervisor/macos/keiko_runtime_monitor_protocol.h");
@@ -33,13 +34,7 @@ async function compileFixture(root, fixtureName = "runtime-monitor-event-stream"
   args[args.indexOf("-o") + 1] = executable;
   args[args.length - 1] = source;
   args.push(`-DKEIKO_MONITOR_SOURCE=${JSON.stringify(monitor)}`);
-  const compiled = spawnSync(invocation.compiler, args, {
-    encoding: "utf8",
-    timeout: 30_000,
-    maxBuffer: 65_536,
-  });
-  expect(compiled.error).toBeUndefined();
-  expect(compiled.status, compiled.stderr).toBe(0);
+  compileC(args, { compiler: invocation.compiler });
   return executable;
 }
 
@@ -51,7 +46,7 @@ describe.skipIf(process.platform !== "darwin")("actual macOS monitor observation
     root = mkdtempSync(join(tmpdir(), "keiko-monitor-events-"));
     executable = await compileFixture(root);
     peerExecutable = await compileFixture(root, "runtime-monitor-peer-authentication");
-  }, 35_000);
+  }, NO_WALL_CLOCK);
   afterAll(() => {
     if (root !== undefined) rmSync(root, { recursive: true, force: true });
   });

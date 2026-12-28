@@ -22,9 +22,10 @@ describe("compiling a native fixture", () => {
 
   // A private time limit on a compiler made a loaded runner fail a test it had nothing to do with.
   it("is the only place where a script test starts a C compiler with a child process", () => {
-    const direct = /spawnSync\(\s*(?:"\/usr\/bin\/(?:cc|clang)"|process\.platform[^,]*"cc")/u;
+    const direct =
+      /spawnSync\(\s*(?:"\/usr\/bin\/(?:cc|clang)"|process\.platform[^,]*"cc"|[\w.]*compiler\b)/u;
     const offenders = readdirSync(testRoot, { recursive: true })
-      .filter((name) => name.endsWith(".mjs"))
+      .filter((name) => name.endsWith(".mjs") && !name.endsWith("compile-c.mjs"))
       .filter((name) => direct.test(readFileSync(join(testRoot, name), "utf8")));
 
     expect(offenders).toEqual([]);

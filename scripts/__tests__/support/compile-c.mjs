@@ -1,4 +1,4 @@
-// The one way a script test builds a native fixture. The C compiler is not the behaviour under
+// How a script test builds a native fixture. The C compiler is not the behaviour under
 // test, so no wall clock judges it: how long it takes depends on the load of the machine. A compiler
 // that hangs is ended by the time limit of the CI job.
 import { spawnSync } from "node:child_process";
