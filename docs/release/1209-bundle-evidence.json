@@ -11,17 +11,17 @@
   },
   "b2": {
     "budgetBytes": 2621440,
-    "shipsTotalBytes": 1064922,
-    "loadedTotalBytes": 1064922,
+    "shipsTotalBytes": 1067930,
+    "loadedTotalBytes": 1067930,
     "ok": true,
     "shipsOk": true,
     "loadedOk": true
   },
   "b3": {
     "budgetBytes": 768000,
-    "largestWorkerBytes": 118301,
+    "largestWorkerBytes": 118985,
     "largestWorkerLabel": "editor",
-    "largestLoadedWorkerBytes": 118301,
+    "largestLoadedWorkerBytes": 118985,
     "largestLoadedWorkerLabel": "editor",
     "ok": true,
     "shipsOk": true,
@@ -30,12 +30,12 @@
   "workers": [
     {
       "label": "editor",
-      "gzipBytes": 118301,
+      "gzipBytes": 118985,
       "path": "dist/ui/static/_next/static/chunks/1nbqtqnpyiorh.js"
     },
     {
       "label": "editor",
-      "gzipBytes": 152,
+      "gzipBytes": 151,
       "path": "dist/ui/static/_next/static/media/editor.worker.1duyl2hr9iop5.js"
     },
     {
@@ -49,25 +49,25 @@
   "editorRuntimeChunks": [
     {
       "path": "dist/ui/static/_next/static/chunks/3vb3039rl-brq.js",
-      "gzipBytes": 655226,
+      "gzipBytes": 656718,
       "rawBytes": 2639662,
       "workerLabel": null
     },
     {
       "path": "dist/ui/static/_next/static/chunks/1b1m_j7naa9ab.js",
-      "gzipBytes": 291120,
+      "gzipBytes": 291953,
       "rawBytes": 1230496,
       "workerLabel": null
     },
     {
       "path": "dist/ui/static/_next/static/chunks/1nbqtqnpyiorh.js",
-      "gzipBytes": 118301,
+      "gzipBytes": 118985,
       "rawBytes": 405448,
       "workerLabel": "editor"
     },
     {
       "path": "dist/ui/static/_next/static/media/editor.worker.1duyl2hr9iop5.js",
-      "gzipBytes": 152,
+      "gzipBytes": 151,
       "rawBytes": 240,
       "workerLabel": "editor"
     },
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "ac0fcbebfbc083165c1f856c1452774696b14c73b7be98728dbdf410b59c55e8"
+  "measurementSha256": "908d152b865295a5f89e9a36beb3da56558817cfe3968684e30812ed9c527614"
 }
