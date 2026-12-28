@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "@/lib/i18n";
+import { I18nProvider, I18N_STORAGE_KEY } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { bffFetchJson, isDeniedError } from "@/lib/http";
 import type {
@@ -399,4 +399,57 @@ it("does not keep a green connection badge after the connection can no longer be
   await screen.findByRole("alert");
   expect(screen.queryByText("Connected · Tools: 3")).not.toBeInTheDocument();
   expect(screen.getByText("Status unavailable")).toBeInTheDocument();
+});
+
+// ADR-0043 D21: only a Windows server reports `outsideSandbox`; the list says it once, calmly.
+function localSnapshot(outside: boolean): McpSettingsSnapshot {
+  const names = ["docs", "files"];
+  return {
+    ...saved,
+    servers: names.map((name) => ({
+      name,
+      enabled: true,
+      description: undefined,
+      transport: { kind: "local", command: ["/synthetic/runtime"], environment: {} },
+      tools: {},
+    })),
+    connections: names.map((name) => ({
+      name,
+      state: "idle",
+      toolCount: null,
+      ...(outside ? { outsideSandbox: true as const } : {}),
+    })),
+  };
+}
+
+it.each([
+  ["en", "Local servers run outside the sandbox.", /with your user rights/u],
+  ["de", "Lokale Server laufen außerhalb der Sandbox.", /mit deinen Benutzerrechten/u],
+] as const)(
+  "says once, in %s, that local servers run outside the sandbox, with details on click",
+  async (locale, line, details) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      api.mockResolvedValueOnce(localSnapshot(true));
+      const { container } = panel();
+      const summary = await screen.findByText(line);
+      expect(screen.getAllByText(line)).toHaveLength(1);
+      const disclosure = summary.closest("details");
+      expect(disclosure).not.toHaveAttribute("open");
+      fireEvent.click(summary);
+      expect(disclosure).toHaveAttribute("open");
+      expect(screen.getByText(details)).toBeVisible();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(await axe(container)).toHaveNoViolations();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
+
+it("says nothing about the sandbox where no server reports it", async () => {
+  api.mockResolvedValueOnce(localSnapshot(false));
+  panel();
+  expect(await screen.findByRole("heading", { name: "docs" })).toBeInTheDocument();
+  expect(screen.queryByText(/outside the sandbox/u)).not.toBeInTheDocument();
 });

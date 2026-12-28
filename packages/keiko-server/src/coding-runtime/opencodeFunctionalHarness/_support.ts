@@ -60,6 +60,8 @@ const PROTOCOL_SCHEMA_SHA256 =
 const MAX_FAKE_BODY_BYTES = 1024 * 1024;
 const MAX_FAKE_AGENT_STEPS = 12;
 const FAKE_SESSION_ID = "ses_functional0000000001";
+const READINESS_SESSION_ID = "ses_functional_readiness";
+const READINESS_SESSION_PATH = `/api/session/${READINESS_SESSION_ID}`;
 
 /** Captured pinned OpenCode protocol projection served by the scripted V2 child. */
 const protocolFixtureName = `opencodeProtocolSurface.opencode-${OPENCODE_PINNED_VERSION}.fixture.json`;
@@ -106,6 +108,9 @@ export function functionalArtifactAvailable(): boolean {
   return BINARY !== undefined && RESOURCE_ROOT !== undefined;
 }
 
+const STAGED_EXECUTABLE =
+  process.platform === "win32" ? "payload/bin/opencode.exe" : "payload/bin/opencode";
+
 /** Copies the operator-staged real OpenCode artifact into the test root (env-gated, macOS/Windows). */
 export function stagedFunctionalPortable(
   testRoot: string,
@@ -113,7 +118,7 @@ export function stagedFunctionalPortable(
 ): FunctionalPortableOpenCodeRuntime {
   const stagedBinary = required("KEIKO_OPENCODE_REAL_BINARY", BINARY);
   const target = platformTarget();
-  const executablePath = "payload/bin/opencode";
+  const executablePath = STAGED_EXECUTABLE;
   const resources = [executablePath, "payload/evidence/LICENSE", "payload/evidence/sbom.cdx.json"];
   if (resolve(stagedBinary) !== join(resolve(stagedRoot), executablePath)) {
     throw new Error("functional-opencode-binary-not-staged");
@@ -395,7 +400,7 @@ function verification(
   target: UpdatePortableTarget,
 ): PortableSidecarRuntimeVerification {
   const payloadRootPath = "payload";
-  const executablePath = "payload/bin/opencode";
+  const executablePath = STAGED_EXECUTABLE;
   const executable = join(installRoot, executablePath);
   const executableDigest = digest(executable);
   const payloadRoot = join(installRoot, payloadRootPath);
@@ -613,6 +618,11 @@ function createSchedulerDatabase(path: string): void {
   }
 }
 
+interface ScriptedReadinessSession {
+  readonly directory: string;
+  probe?: AbortController | undefined;
+}
+
 class FakeOpenCodeChild {
   private readonly governedTools: ScriptedGovernedTools | undefined;
   private readonly scriptedModelTurn: ScriptedModelTurnInput["modelTurn"] | undefined;
@@ -639,6 +649,7 @@ class FakeOpenCodeChild {
   private fixtureTimeMs = 1_700_000_000_000;
   private sessionCreated = false;
   private sessionDirectory: string | undefined;
+  private readinessSession: ScriptedReadinessSession | undefined;
   private busy = false;
   private finished = 0;
   private turnTail: Promise<void> = Promise.resolve();
@@ -725,6 +736,7 @@ class FakeOpenCodeChild {
   private async shutdown(): Promise<void> {
     this.closed = true;
     this.turnController?.abort();
+    this.readinessSession?.probe?.abort();
     this.governedTools?.close();
     for (const pending of this.questions.values()) pending.settle({ kind: "rejected" });
     this.questions.clear();
@@ -772,9 +784,22 @@ class FakeOpenCodeChild {
     } else if (method === "POST" && path === "/api/session") {
       this.createSession(body, response);
     } else if (method === "GET" && path === "/api/session") {
-      json(response, { data: [this.sessionInfo()] });
+      const readiness = this.readinessSession;
+      json(response, {
+        data: [
+          this.sessionInfo(),
+          ...(readiness === undefined ? [] : [this.readinessSessionInfo(readiness)]),
+        ],
+      });
     } else if (method === "GET" && path === "/api/session/active") {
-      json(response, { data: this.busy ? { [FAKE_SESSION_ID]: { type: "busy" } } : {} });
+      json(response, {
+        data: {
+          ...(this.busy ? { [FAKE_SESSION_ID]: { type: "busy" } } : {}),
+          ...(this.readinessSession?.probe === undefined
+            ? {}
+            : { [READINESS_SESSION_ID]: { type: "busy" } }),
+        },
+      });
     } else if (method === "GET" && path === "/api/permission/request") {
       json(response, { data: this.governedTools?.rows() ?? [] });
     } else if (method === "GET" && path === "/api/form") {
@@ -828,6 +853,10 @@ class FakeOpenCodeChild {
   }
 
   private routeDynamic(method: string, path: string, body: string, response: ServerResponse): void {
+    if (path === READINESS_SESSION_PATH || path.startsWith(`${READINESS_SESSION_PATH}/`)) {
+      this.routeReadiness(method, path, body, response);
+      return;
+    }
     const prompt = /^\/api\/session\/([^/]+)\/prompt$/u.exec(path);
     if (method === "POST" && prompt !== null) {
       this.acceptPrompt(prompt[1] ?? "", body, response);
@@ -841,6 +870,64 @@ class FakeOpenCodeChild {
     }
     if (this.routeForm(method, path, body, response)) return;
     response.writeHead(404).end();
+  }
+
+  private routeReadiness(
+    method: string,
+    path: string,
+    body: string,
+    response: ServerResponse,
+  ): void {
+    const session = this.readinessSession;
+    if (session === undefined) {
+      response.writeHead(404).end();
+      return;
+    }
+    if (method === "DELETE" && path === READINESS_SESSION_PATH) {
+      if (session.probe !== undefined) {
+        response.writeHead(409).end();
+        return;
+      }
+      this.readinessSession = undefined;
+      json(response, { data: {} });
+      return;
+    }
+    if (method === "POST" && path === `${READINESS_SESSION_PATH}/interrupt`) {
+      session.probe?.abort();
+      json(response, { data: {} });
+      return;
+    }
+    if (method === "POST" && path === `${READINESS_SESSION_PATH}/prompt`) {
+      this.beginReadinessProbe(session, body, response);
+      return;
+    }
+    response.writeHead(404).end();
+  }
+
+  private beginReadinessProbe(
+    session: ScriptedReadinessSession,
+    body: string,
+    response: ServerResponse,
+  ): void {
+    if (session.probe !== undefined) {
+      response.writeHead(409).end();
+      return;
+    }
+    const controller = new AbortController();
+    session.probe = controller;
+    const message = { role: "user", content: functionalPromptText(body) };
+    json(response, { data: {} });
+    this.turnTail = this.turnTail.then(async () => {
+      const [answer] = await Promise.allSettled([
+        this.callGateway(controller.signal, [message]),
+      ] as const);
+      session.probe = undefined;
+      if (answer.status === "fulfilled") {
+        if (answer.value.toolCalls.length > 0) this.historyFixtureFailures.push("readiness-tools");
+      } else if (!controller.signal.aborted) {
+        this.historyFixtureFailures.push("readiness-gateway");
+      }
+    });
   }
 
   private routeForm(method: string, path: string, body: string, response: ServerResponse): boolean {
@@ -884,6 +971,10 @@ class FakeOpenCodeChild {
     return { id: FAKE_SESSION_ID, location: { directory: this.sessionDirectory } };
   }
 
+  private readinessSessionInfo(session: ScriptedReadinessSession): Record<string, unknown> {
+    return { id: READINESS_SESSION_ID, location: { directory: session.directory } };
+  }
+
   private createSession(body: string, response: ServerResponse): void {
     const request: unknown = JSON.parse(body);
     if (
@@ -892,6 +983,15 @@ class FakeOpenCodeChild {
       typeof request.location.directory !== "string"
     ) {
       response.writeHead(400).end();
+      return;
+    }
+    if (request.title === "Keiko runtime readiness") {
+      if (this.readinessSession !== undefined) {
+        response.writeHead(409).end();
+        return;
+      }
+      this.readinessSession = { directory: request.location.directory };
+      json(response, { data: this.readinessSessionInfo(this.readinessSession) });
       return;
     }
     this.sessionDirectory = request.location.directory;
@@ -1110,10 +1210,13 @@ class FakeOpenCodeChild {
     return this.historyRows.slice(before).flatMap((row) => completedToolResult(row));
   }
 
-  private async callGateway(signal: AbortSignal): Promise<FakeGatewayTurn> {
+  private async callGateway(
+    signal: AbortSignal,
+    transcript: readonly Record<string, unknown>[] = this.transcript,
+  ): Promise<FakeGatewayTurn> {
     if (this.scriptedModelTurn !== undefined) {
       if (signal.aborted) throw new Error("functional-gateway-denied");
-      return this.scriptedModelTurn([...this.transcript]);
+      return this.scriptedModelTurn([...transcript]);
     }
     const response = await fetch(`${this.gatewayUrl}/chat/completions`, {
       method: "POST",
@@ -1124,7 +1227,7 @@ class FakeOpenCodeChild {
       },
       body: JSON.stringify({
         model: "coding",
-        messages: this.transcript,
+        messages: transcript,
         tools: this.gatewayToolsOverride ?? functionalGatewayTools(),
       }),
     });

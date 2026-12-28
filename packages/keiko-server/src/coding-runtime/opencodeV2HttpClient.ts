@@ -312,6 +312,7 @@ export interface OpenCodeV2HttpClient {
   createSession(
     directory: string,
     signal?: AbortSignal,
+    kind?: "readiness",
   ): Promise<Readonly<Record<string, unknown>>>;
   sessions(signal?: AbortSignal): Promise<readonly Readonly<Record<string, unknown>>[]>;
   messages(
@@ -1557,14 +1558,14 @@ export function createOpenCodeV2HttpClient(
         signal,
         options.eventIdleTimeoutMs ?? DEFAULT_EVENT_IDLE_TIMEOUT_MS,
       ),
-    createSession: async (directory, signal): Promise<Readonly<Record<string, unknown>>> => {
+    createSession: async (directory, signal, kind): Promise<Readonly<Record<string, unknown>>> => {
       if (!isLocalAbsolutePath(directory)) throw new Error("opencode-v2-directory-invalid");
       return objectEnvelope(
         await request(
           "POST",
           "/api/session",
           {
-            title: "Keiko governed runtime",
+            title: kind === "readiness" ? "Keiko runtime readiness" : "Keiko governed runtime",
             location: { directory },
           },
           signal,

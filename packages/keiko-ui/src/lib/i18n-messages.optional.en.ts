@@ -3512,12 +3512,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Connect this browser to save private drafts and use protected features.",
   "browserApproval.launchNotice": "Keiko opens a connected window in this browser.",
   "browserApproval.restarted":
-    "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.",
+    "Keiko was restarted, so this browser has to be connected again. Select Connect browser. After an interrupted run, you may need to wait up to a minute and try again. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.",
   "browserApproval.restartedCompact": "Keiko was restarted. Connect again; your chats are kept.",
   "browserApproval.launchFailed":
     "Keiko could not connect this browser. Try again or reopen Keiko from its launcher.",
   "browserApproval.launchOpenedElsewhere":
     "Keiko opened the connection in a new browser window or tab. If it opened in another browser or profile, continue there.",
+  "browserApproval.heldByRun":
+    "Keiko connects no new browser while a run with a shell or a project check without a sandbox is going on. Continue in the browser that is already connected or try again once it has finished. A run with a shell also counts for a while after it ends. If no browser is connected any more or Keiko keeps refusing, restart Keiko. Your files stay. After restarting, wait up to a minute and try again. Programs the run started may still be working. Check Task Manager or restart Windows.",
+  "browserApproval.heldByRunCompact": "New browsers can't connect yet.",
   "browserApproval.open": "Connect browser",
   "browserApproval.description":
     "Approve this browser from a browser already connected to this Keiko installation.",

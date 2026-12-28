@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { checkProperty, type Random } from "../../../../tests/support/property-testing.js";
-import { workspaceRelative } from "./opencodeNativePaths.js";
+import { windowsAliasingSpelling, workspaceRelative } from "./opencodeNativePaths.js";
 
 const WORKSPACE = resolve("/work/repo");
 const CHARACTERS = ["a", "b", ".", " ", "-", "é"] as const;
@@ -37,4 +37,34 @@ describe("the lexical path rules", () => {
       },
     });
   });
+
+  it.each(["/", "\\"])(
+    "keeps ordinary Windows names and refuses constructed aliases with %j",
+    async (separator) => {
+      await checkProperty({
+        name: "windowsAliasingSpelling finds a trailing dot or space in any segment",
+        generate: (random) => {
+          const segments = Array.from(
+            { length: random.integer(2, 4) },
+            () => `a${plainSegment(random)}z`,
+          );
+          return { segments, index: random.integer(0, segments.length - 1) };
+        },
+        property: ({ segments, index }) => {
+          const path = segments.join(separator);
+          const root = `C:${separator}repo${separator}`;
+          expect(windowsAliasingSpelling(path)).toBe(false);
+          expect(windowsAliasingSpelling(root + path)).toBe(false);
+          for (const suffix of [".", " "]) {
+            const aliased = segments
+              .map((segment, at) => (at === index ? segment + suffix : segment))
+              .join(separator);
+            expect(windowsAliasingSpelling(aliased)).toBe(true);
+            expect(windowsAliasingSpelling(root + aliased)).toBe(true);
+          }
+          expect(windowsAliasingSpelling(`${path}:stream`)).toBe(true);
+        },
+      });
+    },
+  );
 });

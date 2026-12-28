@@ -940,6 +940,9 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     status: "failed",
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
     ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
+    ...(Number.isSafeInteger(progress.failedAtLine) && progress.failedAtLine > 0
+      ? { failedAtLine: progress.failedAtLine }
+      : {}),
     ...request?.fields,
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),

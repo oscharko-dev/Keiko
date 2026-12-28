@@ -38,6 +38,8 @@ function subject(
     readonly changed?: number | "fails";
     readonly indexPaths?: number;
     readonly flags?: { readonly indexIncomplete?: true; readonly unsettled?: true };
+    readonly unavailable?: "windows";
+    readonly noted?: (runId: string, reason: "windows") => void;
     readonly hold?: "held" | "stopped" | "fails";
   } = {},
 ): Subject {
@@ -55,6 +57,7 @@ function subject(
   });
   const window = new CodingRuntimeUndoWindow({
     canHold: (): boolean => input.canHold ?? true,
+    ...(input.noted === undefined ? {} : { noteUndoUnavailable: input.noted }),
     revertState: (_runId): Promise<CodingRuntimeRevertState | undefined> =>
       input.changed === "fails"
         ? Promise.reject(new Error(`diff failed ${SECRET}`))
@@ -65,6 +68,7 @@ function subject(
             deletions: 0,
             ...(input.indexPaths === undefined ? {} : { indexPathCount: input.indexPaths }),
             ...input.flags,
+            ...(input.unavailable === undefined ? {} : { unavailable: input.unavailable }),
           }),
     hold: (_runId): Promise<CodingRuntimeHoldResult> => {
       order.push("hold");
@@ -102,6 +106,15 @@ describe("the post-completion undo window", () => {
         extra: { runId: RUN_ID, event: "opened", windowMs: 60_000 },
       },
     ]);
+  });
+
+  it("does not hold a run whose Undo is withheld, and passes the reason on", async () => {
+    const noted = vi.fn();
+    const { window, order } = subject({ changed: 0, unavailable: "windows", noted });
+
+    await expect(window.hold(RUN_ID)).resolves.toBeUndefined();
+    expect(order).toEqual([]);
+    expect(noted).toHaveBeenCalledExactlyOnceWith(RUN_ID, "windows");
   });
 
   it("is bounded by thirty minutes unless the caller names another bound", () => {

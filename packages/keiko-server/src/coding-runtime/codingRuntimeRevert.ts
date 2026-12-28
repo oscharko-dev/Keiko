@@ -9,6 +9,7 @@ import {
   type CodingWorkbenchRuntimeRevertUnavailable,
   type CodingWorkbenchRuntimeTurnFile,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 
 /**
  * The turn-revert vocabulary every layer of the Workbench shares (B3, S04): the runtime port that
@@ -34,6 +35,7 @@ export const CODING_RUNTIME_REVERT_REFUSALS = [
   "run-unavailable",
   "turn-blocked",
   "turn-boundary-missing",
+  "turn-not-recorded",
   "unsupported",
   "workspace-changed",
   "write-gate-busy",
@@ -76,6 +78,8 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly indexIncomplete?: boolean | undefined;
   /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
   readonly unsettled?: boolean | undefined;
+  /** The newest turn changed files and the run offers no Undo for them; absent otherwise. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 /** The files of a turn as the browser lists them: bounded, and none whose path hides something. */
@@ -121,6 +125,7 @@ const REVERT_REFUSAL_FAILURE_CODES = {
   unsupported: "invalid-intent",
   "workspace-changed": "invalid-intent",
   "index-changed": "invalid-intent",
+  "turn-not-recorded": "runtime-failed",
   "write-gate-busy": "runtime-failed",
   "write-gate-timeout": "runtime-failed",
 } as const satisfies Record<CodingRuntimeRevertRefusal, RevertFailureCode>;
@@ -144,6 +149,7 @@ const REVERT_REFUSAL_REASONS = {
   unsupported: "not-possible",
   "workspace-changed": "files-changed",
   "index-changed": "index-changed",
+  "turn-not-recorded": null,
   "write-gate-busy": null,
   "write-gate-timeout": null,
 } as const satisfies Record<CodingRuntimeRevertRefusal, CodingWorkbenchRevertRefusalReason | null>;
@@ -154,13 +160,11 @@ export function revertRefusalReason(
   return REVERT_REFUSAL_REASONS[reason] ?? undefined;
 }
 
-/**
- * Why no run on this delivered system offers Undo. Windows runs have the direct tool set, which
- * records no snapshots (#74); a test pins this to `productionOpenCodeToolProfile`. Linux, the
- * community tier, has the same tool set and is left out: nothing is delivered for it (ADR-0183).
- */
+// LEGACY-WINDOWS-TOOLS: the Windows direct profile records no snapshots (#74). Native runs report
+// the reason in the run's revert state. Linux has no platform-wide notice (ADR-0183).
 export function codingUndoUnavailable(
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
+  profile: OpenCodeToolProfile,
 ): CodingWorkbenchRuntimeRevertUnavailable | undefined {
-  return platform === "win32" ? "windows" : undefined;
+  return platform === "win32" && profile === "direct" ? "windows" : undefined;
 }

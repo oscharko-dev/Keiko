@@ -75,10 +75,29 @@ function childExecutablePolicy(
   return git === undefined ? "namespace-inherited" : "runtime-and-attested-git-only";
 }
 
+interface WindowsConfinementGrants {
+  readonly grants: readonly {
+    readonly path: string;
+    readonly principal: "tree" | "capability";
+  }[];
+  /** The run's workspace as the grants name it. */
+  readonly workspaceRoot: string;
+}
+
+function windowsWorktreeAccess(
+  grants: WindowsConfinementGrants["grants"],
+  workspaceRoot: string,
+): "tree-modify" | "capability-read" | "none" {
+  const principal = grants.find((grant) => grant.path === workspaceRoot)?.principal;
+  if (principal === undefined) return "none";
+  return principal === "tree" ? "tree-modify" : "capability-read";
+}
+
 /**
  * A confined Windows tree handed to the broker (ADR-0043 D18, #4068). Every descendant inherits the
  * per-tree AppContainer token. The grants are counted, never named: the tree's own SID receives its
- * private state, while the runtime and a worktree are readable through kept capabilities.
+ * private state and the workspace of a native run, while the runtime and any other workspace are
+ * readable through kept capabilities.
  */
 export function recordWindowsGatewayConfinementSpawned(
   sink: ServerLogSink,
@@ -86,6 +105,7 @@ export function recordWindowsGatewayConfinementSpawned(
   policy: RuntimeGatewayConfinement,
   grants: readonly { readonly principal: "tree" | "capability"; readonly path: string }[],
   workspaceRoot: string,
+  pathsOmitted = 0,
 ): void {
   sink.write(
     activityLogEvent(
@@ -101,11 +121,8 @@ export function recordWindowsGatewayConfinementSpawned(
         profile: policy.profile,
         childExecutablePolicy: "appcontainer-inherited",
         windowsTreeGrantCount: grants.filter((grant) => grant.principal === "tree").length,
-        windowsWorktreeAccess: grants.some(
-          (grant) => grant.principal === "capability" && grant.path === workspaceRoot,
-        )
-          ? "capability-read"
-          : "none",
+        windowsWorktreeAccess: windowsWorktreeAccess(grants, workspaceRoot),
+        windowsPathOmittedCount: pathsOmitted,
       },
     ),
   );

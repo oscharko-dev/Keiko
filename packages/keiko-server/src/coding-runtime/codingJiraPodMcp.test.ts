@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -62,7 +63,9 @@ const BASE_URL = "https://jira.example.invalid/context";
 const TOKEN = "synthetic-pod-token-never-in-a-line";
 
 function ownerOf(principal: string): string {
-  return createHash("sha256").update(principal).digest("hex");
+  const digest = jiraChatActorDigest({ serverPrincipal: () => principal });
+  if (digest === undefined) throw new Error("The fixture principal has no digest.");
+  return digest;
 }
 
 interface PodState {
@@ -488,9 +491,12 @@ describe("serving the bound Pod through the relay", () => {
     const connections = h.pods.connections(base, bound(h), runAuthority(h));
     const other = { name: "wiki", enabled: true } as never;
     connections.generation(other, "run-jira-1");
-    await connections.serve("wiki", new Request("https://x.invalid/mcp"), h.context);
+    const request = new Request("https://x.invalid/mcp");
+    // The run's catalogue pin reaches the connection that serves the configured server.
+    const checkCatalog = vi.fn();
+    await connections.serve("wiki", request, h.context, checkCatalog);
     expect(base.generation).toHaveBeenCalledOnce();
-    expect(base.serve).toHaveBeenCalledOnce();
+    expect(base.serve).toHaveBeenCalledExactlyOnceWith("wiki", request, h.context, checkCatalog);
     expect(h.http).not.toHaveBeenCalled();
   });
 

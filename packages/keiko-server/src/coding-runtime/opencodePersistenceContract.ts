@@ -315,6 +315,45 @@ const OPENCODE_2_5_1_PERSISTENCE_SCHEMA: OpenCodePersistenceSchema = Object.free
   space: ["key", "revision", "space", "value"],
 });
 
+const sharedColumns = (table: string, added: string): readonly string[] =>
+  [...(OPENCODE_2_5_1_PERSISTENCE_SCHEMA[table] ?? []), added].sort((left, right) =>
+    left.localeCompare(right),
+  );
+
+/**
+ * The 2.6.7 schema (#4940): 2.5.1 plus the second blob catalog's references, the session asset
+ * index, an automation's time limit and the session's wake flag (2.6.0 to 2.6.7).
+ */
+const OPENCODE_2_6_7_PERSISTENCE_SCHEMA: OpenCodePersistenceSchema = Object.freeze({
+  ...OPENCODE_2_5_1_PERSISTENCE_SCHEMA,
+  automation: sharedColumns("automation", "timeout"),
+  blob_ref_v2: ["blob_id", "message_id", "seq", "session_id"],
+  session_asset: [
+    "blob_id",
+    "bytes",
+    "call_id",
+    "duration_ms",
+    "environment_id",
+    "height",
+    "id",
+    "key",
+    "message_id",
+    "mime",
+    "name",
+    "path",
+    "position",
+    "seq",
+    "session_id",
+    "source",
+    "text",
+    "time_created",
+    "time_updated",
+    "type",
+    "width",
+  ],
+  session_v2: sharedColumns("session_v2", "doorbell"),
+});
+
 const OPENCODE_BASE_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.freeze({
   permission: "grant",
   credential: "credential",
@@ -368,6 +407,13 @@ const OPENCODE_2_5_1_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.fre
   space: "unknown-state",
 });
 
+/** As 2.5.1; the asset index is off and the blob references belong to the unused second catalog. */
+const OPENCODE_2_6_7_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.freeze({
+  ...OPENCODE_2_5_1_TABLE_CLASSES,
+  blob_ref_v2: "unknown-state",
+  session_asset: "unknown-state",
+});
+
 /**
  * Rows a runtime keeps for its own process, or re-derives at its next start, that a retained copy
  * drops before its audit; every other row of an `unknown-state` table still refuses the copy, so a
@@ -377,7 +423,8 @@ const OPENCODE_2_5_1_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.fre
  *   lease left by an ended process; every checkout writes Keiko's hold afresh;
  * - `mcp/tools/<sha256>` (2.5.1): a lower-case hexadecimal digest names an MCP server's cached tool
  *   list, which the runtime lists again at its next connection;
- * - space `""`, key `epoch` (2.5.1): the database's sync identity, created again at start.
+ * - space `""`, key `epoch` (2.5.1): the database's sync identity, created again at start;
+ * - `project.icon.discovery_version` (2.6.7): marks which icon search ran, so it runs again.
  */
 export interface OpenCodeProcessLifetimeRows {
   readonly kvKeys: readonly string[];
@@ -387,8 +434,8 @@ export interface OpenCodeProcessLifetimeRows {
 
 export const OPENCODE_PROCESS_LIFETIME_ROWS: Readonly<Record<string, OpenCodeProcessLifetimeRows>> =
   Object.freeze({
-    "2.5.1": Object.freeze({
-      kvKeys: Object.freeze([SCHEDULER_LEASE_KEY]),
+    "2.6.7": Object.freeze({
+      kvKeys: Object.freeze([SCHEDULER_LEASE_KEY, "project.icon.discovery_version"]),
       kvSha256KeyPrefixes: Object.freeze(["mcp/tools/"]),
       spaceKeys: Object.freeze([Object.freeze({ space: "", key: "epoch" })]),
     }),
@@ -397,10 +444,10 @@ export const OPENCODE_PROCESS_LIFETIME_ROWS: Readonly<Record<string, OpenCodePro
 export const OPENCODE_PERSISTENCE_TABLE_CLASSES: Readonly<
   Record<string, OpenCodePersistenceTableClasses>
 > = Object.freeze({
-  "2.5.1": OPENCODE_2_5_1_TABLE_CLASSES,
+  "2.6.7": OPENCODE_2_6_7_TABLE_CLASSES,
 });
 
 export const OPENCODE_PERSISTENCE_SCHEMAS: Readonly<Record<string, OpenCodePersistenceSchema>> =
   Object.freeze({
-    "2.5.1": OPENCODE_2_5_1_PERSISTENCE_SCHEMA,
+    "2.6.7": OPENCODE_2_6_7_PERSISTENCE_SCHEMA,
   });

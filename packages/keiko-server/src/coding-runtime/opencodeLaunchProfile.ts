@@ -9,6 +9,13 @@ import {
   EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 
+import { OPENCODE_NATIVE_SEARCH_TOOL_NAMES } from "./opencodeNativeDeliveryTools.js";
+import { OPENCODE_REPOSITORY_INSTRUCTIONS_COPY_NAME } from "./opencodeNativeRepositoryInstructions.js";
+import {
+  isolationWithholdsShell,
+  searchesWithKeiko,
+  type OpenCodeToolIsolation,
+} from "./opencodeToolIsolation.js";
 import { outlastingPauseHold } from "./codingRunPauseHold.js";
 import {
   openCodeNativeFormatterDisposition,
@@ -68,24 +75,54 @@ export function openCodePlanDirectory(stateRoot: string): string {
   return join(stateRoot, "home", ".opencode", "plan");
 }
 
-/**
- * Where a native run's copy of the task workspace's `AGENTS.md` lives (#3900 AC3): the producer's
- * own global instruction file in the private configuration directory the agent cannot write. Its
- * instruction plugin watches that path from launch, so a copy Keiko writes, changes or removes
- * later (after `/init`, say) reaches the next model call; a configured `instructions` source is
- * watched only when it exists at launch, which would miss a file created during the run.
- */
+/** The verified copy that the native prompt hook attaches for the current session. */
 export function openCodeRepositoryInstructionsPath(stateRoot: string): string {
-  return join(openCodeConfigDirectory(stateRoot), "AGENTS.md");
+  return join(openCodeConfigDirectory(stateRoot), OPENCODE_REPOSITORY_INSTRUCTIONS_COPY_NAME);
 }
 
 /**
- * Where the pinned runtime saves the full output of a result it shortened: `<data home>/opencode/
- * tool-output` under the run's private home (HOME is private and XDG_DATA_HOME is never set). A
- * native run admits exactly this directory for reads, so the model can open what was cut.
+ * The pinned runtime's own data: `<data home>/opencode`. The home is the run's private one. A run
+ * with an isolation is a Windows run and keeps the data in `d` below its state directory: the
+ * runtime's Undo record is a Git directory below it, and Git for Windows cannot create one whose
+ * path passes 260 characters. `core.longpaths` does not help there, `git init` is not bound by it.
  */
-export function openCodeToolOutputDirectory(stateRoot: string): string {
-  return join(stateRoot, "home", ".local", "share", "opencode", "tool-output");
+export function openCodeDataDirectory(
+  stateRoot: string,
+  isolation: OpenCodeToolIsolation | undefined,
+): string {
+  return join(openCodeDataHome(stateRoot, isolation), "opencode");
+}
+
+function openCodeDataHome(stateRoot: string, isolation: OpenCodeToolIsolation | undefined): string {
+  return isolation === undefined
+    ? join(stateRoot, "home", ".local", "share")
+    : join(stateRoot, "d");
+}
+
+// Git for Windows creates no file of 260 characters or more and no directory of 248, whatever
+// `core.longpaths` says. The pinned runtime makes its Undo record with `git init` in
+// `snapshot/<project: 40>/<worktree: 40>.init-<process id>-<up to 12 characters>`.
+const UNDO_RECORD = `snapshot/${"p".repeat(40)}/${"w".repeat(40)}.init-1234567-${"r".repeat(12)}`;
+const UNDO_RECORD_FILE_LENGTH = `/${UNDO_RECORD}/hooks/fsmonitor-watchman.sample`.length;
+const UNDO_RECORD_DIRECTORY_LENGTH = `/${UNDO_RECORD}/objects/info`.length;
+
+/** Whether the runtime can create its Undo record below this data directory on Windows. */
+export function openCodeUndoRecordFits(dataDirectory: string): boolean {
+  return (
+    dataDirectory.length + UNDO_RECORD_FILE_LENGTH < 260 &&
+    dataDirectory.length + UNDO_RECORD_DIRECTORY_LENGTH < 248
+  );
+}
+
+/**
+ * Where the pinned runtime saves the full output of a result it shortened. A native run admits
+ * exactly this directory for reads, so the model can open what was cut.
+ */
+export function openCodeToolOutputDirectory(
+  stateRoot: string,
+  isolation?: OpenCodeToolIsolation,
+): string {
+  return join(openCodeDataDirectory(stateRoot, isolation), "tool-output");
 }
 
 /** The further gateway models and per-agent overrides of a native launch (#3903 AC1). */
@@ -156,8 +193,12 @@ export interface OpenCodeLaunchProfileInput {
    * configuration layer can add a server.
    */
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
+  /** LEGACY-WINDOWS-TOOLS: the mapped profile's explicitly selected MCP actions. */
   readonly mappedMcpActions?: readonly string[] | undefined;
+  /** LEGACY-WINDOWS-TOOLS: whether the mapped profile binds the Windows shell. */
   readonly windowsShell?: boolean | undefined;
+  /** A native run's isolation on Windows (`opencodeToolIsolation.ts`). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /**
    * The native run's accepted external references (#3900 AC5, `opencodeNativeExternalRoots.ts`):
    * each gets an `external_directory` rule that hands the decision to the policy hook. Absent or
@@ -231,12 +272,16 @@ export const OPENCODE_WITHHELD_BUILT_IN_PLUGINS = Object.freeze([
   "opencode.tool.video-generate",
   "opencode.tools.mcp-events",
   // 2.4.3 to 2.5.1 (#4679): a tool that cancels background work, a classifier that makes model calls
-  // of its own, child agents started from a Code Mode program and a tool that asks for a secret into
-  // the producer's own secret store.
+  // of its own and child agents started from a Code Mode program.
   "opencode.tool.cancel",
   "opencode.tool.classify",
   "opencode.tool.codemode-agents",
-  "opencode.tool.env-secret",
+  // 2.6.7 (#4940): a tool that creates sessions and messages other sessions, model discovery that
+  // sends a provider's credential to its model list, and a mode that tells the model to keep working
+  // against a 24-hour deadline.
+  "opencode.tool.cross-session",
+  "opencode.provider.discovery",
+  "opencode.provider.openai.persistent-reminders",
 ]);
 
 /**
@@ -275,33 +320,40 @@ const OPENCODE_NATIVE_PLUGIN_REMOVALS = Object.freeze(
 const OPENCODE_CLOSED_EXPERIMENTS = Object.freeze({
   all_flags: false,
   artifacts: false,
+  bifrost: false,
   browser_stream_tunnel: false,
   codemode_agents: false,
   codemode_repl: false,
+  codemode_shell_timeout: false,
   codemode_vm: false,
   compaction_jobs: false,
   console_watches: false,
-  env_secrets: false,
   full_codemode: false,
   home_memory: false,
-  identities: false,
   image_generate: false,
-  litellm: false,
+  litellm_gateways: false,
   // A session idle for an hour would otherwise unload the directory's plugins and tools under a
   // run Keiko still holds; Keiko alone bounds the runtime's lifetime.
   location_idle_timeout: false,
   machine_relays: false,
   machines: false,
   mcp_apps: false,
-  mcp_skills: false,
   media_blob: false,
   model_promotions: false,
   model_speeds: false,
+  no_project: false,
   opencode_api: false,
+  portkey: false,
   project_overlay: false,
   rich_media: false,
+  session_asset: false,
+  session_tools: false,
+  sidebar_multi_select: false,
   sqlite_fts: false,
+  subagent_join: false,
   video_generate: false,
+  // 2.6 raised the default to 2; a child of Keiko's run starts no further child (#4940).
+  subagent_depth: 1,
 });
 
 /**
@@ -320,6 +372,8 @@ const OPENCODE_AUTOMATIONS_OFF = false;
 const OPENCODE_COMPACTION_BACKGROUND = false;
 
 export const OPENCODE_RUNTIME_READINESS_PROMPT = "Keiko runtime readiness handshake.";
+// A complete local reply lets the producer finish without correcting an empty answer.
+export const OPENCODE_RUNTIME_READINESS_REPLY = "Ready.";
 // The pinned runtime (2.4.1, as 2.2.5 before it) defaults a provider's `headerTimeout` to 300 s and its
 // `chunkTimeout` to 900 s (`packages/core/src/provider.ts`) and sets no total `timeout`. Keiko raises both to this bound (owner decision 2026-11-24, so
 // a slow prefill of a self-hosted model is not aborted by the runtime at five minutes before
@@ -390,7 +444,7 @@ export function buildOpenCodeLaunchProfile(
   }
   const secret = (input.randomBytes ?? nodeRandomBytes)(32);
   if (secret.length < 32) return { ok: false, reason: "secret-generation-failed" };
-  const formatter = openCodeNativeFormatterDisposition(input.mode);
+  const formatter = openCodeNativeFormatterDisposition(input.mode, input.toolIsolation);
   const configValue = createFixedOpenCodeV2Config(
     input.contextGeometry,
     input.unavailableOptionalTools,
@@ -401,6 +455,7 @@ export function buildOpenCodeLaunchProfile(
       mcp: input.mcp,
       mappedMcpActions: input.mappedMcpActions,
       windowsShell: input.windowsShell,
+      toolIsolation: input.toolIsolation,
       externalReadRoots: input.externalReadRoots,
       formatterDocuments: input.formatterDocuments,
       agentModels: input.agentModels,
@@ -414,6 +469,19 @@ export function buildOpenCodeLaunchProfile(
     config: JSON.stringify(materializedConfiguration(input, configValue)),
     configValue,
     ...nativeFormatterFacts(input, formatter),
+  };
+}
+
+/** Windows retains its launch configuration and uses the short data home of
+ * `openCodeDataDirectory`. The native prompt hook reads the verified instructions independently.
+ */
+function windowsRunEnvironment(
+  stateRoot: string,
+  isolation: OpenCodeToolIsolation,
+): Readonly<Record<string, string>> {
+  return {
+    OPENCODE_DISABLE_FILEWATCHER: "true",
+    XDG_DATA_HOME: openCodeDataHome(stateRoot, isolation),
   };
 }
 
@@ -459,6 +527,9 @@ function launchEnvironment(
       ? { OPENCODE_CONFIG_CONTENT: JSON.stringify(nativeServerOwnedBinding(configValue)) }
       : {}),
     ...packageManagerEnvironment(input, formatter),
+    ...(input.toolIsolation === undefined
+      ? {}
+      : windowsRunEnvironment(input.stateRoot, input.toolIsolation)),
     // Keeps OpenCode's hosted free models out of the catalog (proven on the original executable);
     // the provider policy above refuses them too. The model catalog is never fetched from
     // models.dev: the one model is the gateway's, and a firewalled customer has no route there.
@@ -732,8 +803,11 @@ export interface OpenCodeNativeConfigOptions {
   readonly stateRoot?: string | undefined;
   readonly formatter?: OpenCodeNativeFormatterDisposition | undefined;
   readonly mcp?: { readonly servers: Readonly<Record<string, unknown>> } | undefined;
+  /** LEGACY-WINDOWS-TOOLS: the mapped profile's explicitly selected MCP actions. */
   readonly mappedMcpActions?: readonly string[] | undefined;
+  /** LEGACY-WINDOWS-TOOLS: whether the mapped profile binds the Windows shell. */
   readonly windowsShell?: boolean | undefined;
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   readonly externalReadRoots?: readonly string[] | undefined;
   readonly formatterDocuments?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly agentModels?: OpenCodeAgentModelsInput | undefined;
@@ -763,6 +837,7 @@ export function createFixedOpenCodeV2Config(
       externalReadRoots,
       { disposition: formatter, documents: formatterDocuments },
       agentModels,
+      native.toolIsolation,
     );
   return createGovernedOpenCodeV2Config(
     contextGeometry,
@@ -869,6 +944,7 @@ function createNativeOpenCodeV2Config(
     readonly documents: readonly Readonly<Record<string, unknown>>[];
   },
   agentModels: OpenCodeAgentModelsInput | undefined,
+  isolation: OpenCodeToolIsolation | undefined,
 ): Readonly<Record<string, unknown>> {
   return {
     update: "disable",
@@ -887,10 +963,7 @@ function createNativeOpenCodeV2Config(
       },
       agentModels?.models,
     ),
-    // #3903 AC1: per-agent models, each one the gateway serves (`opencodeNativeAgentModels.ts`).
-    ...(agentModels === undefined || Object.keys(agentModels.agents).length === 0
-      ? {}
-      : { agents: agentModels.agents }),
+    ...nativeAgentSettings(agentModels, searchesWithKeiko(isolation)),
     policies: OPENCODE_GATEWAY_PROVIDER_POLICIES,
     plugins: OPENCODE_NATIVE_PLUGIN_REMOVALS,
     compaction: openCodeCompaction(contextGeometry),
@@ -911,8 +984,49 @@ function createNativeOpenCodeV2Config(
     // No configured source: the one instruction file is Keiko's bounded copy of the workspace's
     // AGENTS.md in the producer's own global slot (`openCodeRepositoryInstructionsPath`, #3900 AC3).
     instructions: [],
-    permissions: nativePermissionRules(stateRoot, externalReadRoots),
+    permissions: [
+      ...nativePermissionRules(stateRoot, externalReadRoots, isolation),
+      ...withheldToolRules(isolation),
+    ],
   };
+}
+
+/** What a Windows run changes about the tools OpenCode offers; both are false elsewhere. */
+// Last match wins: a denied tool is not offered to any agent of the run.
+function withheldToolRules(
+  isolation: OpenCodeToolIsolation | undefined,
+): readonly Readonly<Record<string, string>>[] {
+  const withheld = [
+    ...(isolationWithholdsShell(isolation) ? ["shell"] : []),
+    ...(searchesWithKeiko(isolation) ? ["grep", "glob"] : []),
+  ];
+  return withheld.map((action) => ({ action, resource: "*", effect: "deny" }));
+}
+
+/**
+ * The per-agent settings: the models the gateway serves (#3903 AC1,
+ * `opencodeNativeAgentModels.ts`), and where Keiko searches the two search tools for the built-in
+ * explore agent, whose own `*` denial would otherwise leave it without any search.
+ */
+function nativeAgentSettings(
+  agentModels: OpenCodeAgentModelsInput | undefined,
+  keikoSearch: boolean,
+): Readonly<Record<string, unknown>> {
+  const models: Readonly<Record<string, object>> = agentModels?.agents ?? {};
+  const agents = keikoSearch
+    ? {
+        ...models,
+        explore: {
+          ...models.explore,
+          permissions: OPENCODE_NATIVE_SEARCH_TOOL_NAMES.map((action) => ({
+            action,
+            resource: "*",
+            effect: "allow",
+          })),
+        },
+      }
+    : models;
+  return Object.keys(agents).length === 0 ? {} : { agents };
 }
 
 /**
@@ -923,6 +1037,7 @@ function createNativeOpenCodeV2Config(
 function nativePermissionRules(
   stateRoot: string | undefined,
   externalReadRoots: readonly string[],
+  isolation: OpenCodeToolIsolation | undefined,
 ): readonly Readonly<Record<string, string>>[] {
   return [
     { action: "external_directory", resource: "*", effect: "deny" },
@@ -942,7 +1057,7 @@ function nativePermissionRules(
       : [
           {
             action: "external_directory",
-            resource: `${openCodeToolOutputDirectory(stateRoot)}/*`,
+            resource: `${openCodeToolOutputDirectory(stateRoot, isolation)}/*`,
             effect: "allow",
           },
         ]),

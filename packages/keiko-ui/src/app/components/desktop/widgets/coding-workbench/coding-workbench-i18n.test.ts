@@ -518,6 +518,34 @@ describe("Coding Workbench translations", () => {
     }
   });
 
+  it("says plainly what a project without the Windows sandbox gives away before the person chooses", () => {
+    for (const [locale, limit, reach, keys, ask] of [
+      [
+        "en",
+        "Windows sets no limit.",
+        "read and change everything your account can",
+        "the credentials Keiko stores on this computer",
+        "With Full access, Keiko doesn’t ask first.",
+      ],
+      [
+        "de",
+        "Windows setzt keine Grenze.",
+        "alles lesen und ändern, was dein Konto kann",
+        "Keikos gespeicherte Zugangsdaten auf diesem Computer",
+        "Im Vollzugriff fragt Keiko vorher nicht.",
+      ],
+    ] as const) {
+      const body = translateCodingWorkbench(
+        locale,
+        "codingWorkbench.windowsRunChoice.standalone.body",
+      );
+      for (const part of [limit, reach, keys, ask]) expect(body).toContain(part);
+      const notice = translateCodingWorkbench(locale, "codingWorkbench.protection.chosen.body");
+      expect(notice.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
+      expect(notice.length).toBeLessThan(160);
+    }
+  });
+
   it("says what a run without the Windows sandbox lacks, what holds and who can change it", () => {
     // The closable notice stays at two short sentences; the run's details give the full explanation.
     // Both name the exact file, so the person can hand it on (follow-up of 2026-12-21, #4931).

@@ -11,6 +11,7 @@
 // is synthesized and needs no script grant under enforced isolation. A Windows Workbench target
 // on the host needs a human grant even in Full access, including after a supervisor non-start.
 
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   CodingWorkbenchMode,
@@ -676,6 +677,8 @@ export interface VerificationRunnerManagerOptions {
   /** How a Python check reaches its packages, decided for each run (#4931). */
   readonly pythonSource?: (() => ExecuteVerificationArgs["pythonSource"]) | undefined;
   readonly fs?: WorkspaceFs | undefined;
+  /** Held while a check runs on the host, unconfined, so that no new browser is paired then. */
+  readonly pairingHold?: Pick<PairingHold, "hold" | "release"> | undefined;
   readonly isWorkspaceTrustedForPackageScripts?:
     VerificationRunnerWorkspaceTrustDecider | undefined;
   // ADR-0147 D3 — the managed worktree root's OWN explicit human grant, asked only once the
@@ -891,6 +894,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly store: UiStore;
   private readonly fs: WorkspaceFs;
   private readonly isTrusted: VerificationRunnerWorkspaceTrustDecider;
+  private readonly pairingHold: VerificationRunnerManagerOptions["pairingHold"];
   private readonly worktreeHumanGrant: (canonicalRoot: string) => boolean;
   private readonly runAdmittedManifest: (canonicalRoot: string) => boolean;
   private readonly now: () => number;
@@ -913,6 +917,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     this.dependencyRegistry = opts.dependencyRegistry;
     this.pythonSource = opts.pythonSource;
     this.fs = opts.fs ?? nodeWorkspaceFs;
+    this.pairingHold = opts.pairingHold;
     this.isTrusted = opts.isWorkspaceTrustedForPackageScripts ?? ((): boolean => false);
     this.worktreeHumanGrant = opts.isWorktreeTrustedByHumanGrant ?? ((): boolean => false);
     this.runAdmittedManifest = opts.isWorktreeManifestRunAdmitted ?? ((): boolean => false);
@@ -1188,20 +1193,40 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     const failureOutput: VerificationStepOutput[] = [];
     const { input, isolation } = host;
     const { sharedHostPlatform } = input;
-    const execution = await this.executePort({
-      ...this.buildExecuteArgs(plan, resolved, entry),
-      windowsWorkbenchHost: host.windowsWorkbenchHost,
-      windowsWorkbenchNarrow: workbenchAdmission(input),
-      onWindowsWorkbenchHost: input.onWindowsWorkbenchHost,
-      codingRunId: input.codingRunId,
-      onPlanStart: input.onPlanStart,
-      ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
-      ...(isolation === undefined ? {} : { isolation }),
-      onStepOutput: (output): void => {
-        if (failureOutput.length < MAX_FAILURE_OUTPUTS) failureOutput.push(output);
-      },
-    });
+    const execution = await this.holdingPairingOnHost((chosen) =>
+      this.executePort({
+        ...this.buildExecuteArgs(plan, resolved, entry),
+        windowsWorkbenchHost: host.windowsWorkbenchHost,
+        windowsWorkbenchNarrow: workbenchAdmission(input),
+        onWindowsWorkbenchHost: (): void => {
+          chosen();
+          input.onWindowsWorkbenchHost?.();
+        },
+        codingRunId: input.codingRunId,
+        onPlanStart: input.onPlanStart,
+        ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
+        ...(isolation === undefined ? {} : { isolation }),
+        onStepOutput: (output): void => {
+          if (failureOutput.length < MAX_FAILURE_OUTPUTS) failureOutput.push(output);
+        },
+      }),
+    );
     return { execution, failureOutput };
+  }
+
+  // ADR-0141 D2: a check on the Windows host runs the project's scripts unconfined, under the
+  // person's account. No new browser is paired from the moment that host is chosen until it ended.
+  private async holdingPairingOnHost<Result>(
+    run: (chosen: () => void) => Promise<Result>,
+  ): Promise<Result> {
+    const key = `host-check:${randomUUID()}`;
+    try {
+      return await run((): void => {
+        this.pairingHold?.hold(key);
+      });
+    } finally {
+      this.pairingHold?.release(key);
+    }
   }
 
   // The agent path probes the host's isolation before it asks for package-script trust, when the

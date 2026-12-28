@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { compileC, NO_WALL_CLOCK } from "./support/compile-c.mjs";
+
 const source = readFileSync(
   new URL(
     "../../native/runtime-supervisor/macos/system-extension/keiko_system_extension_manager.m",
@@ -327,23 +329,17 @@ describe("macOS system-extension activation manager", () => {
             join(root, "test.c"),
             `#include "protocol.h"\n#include <stdio.h>\n${enumeration};\n${owner}\nint main(void) {\n  printf("%u %u %u %u\\n",\n    (unsigned)reconcile_refusal_reply(RECONCILE_UNKNOWN_HANDLE),\n    (unsigned)reconcile_refusal_reply(RECONCILE_ALREADY_LIVE),\n    (unsigned)reconcile_refusal_reply(RECONCILE_ADOPTED),\n    (unsigned)reconcile_refusal_reply((enum reconcile_outcome)99));\n  return 0;\n}\n`,
           );
-          const compiled = spawnSync(
-            "/usr/bin/cc",
-            [
-              "-std=c11",
-              "-Wall",
-              "-Wextra",
-              "-Werror",
-              "-I",
-              fileURLToPath(new URL("../../native/runtime-supervisor/macos/", import.meta.url)),
-              join(root, "test.c"),
-              "-o",
-              join(root, "test"),
-            ],
-            { encoding: "utf8", timeout: 10_000, maxBuffer: 16_384 },
-          );
-          expect(compiled.error).toBeUndefined();
-          expect(compiled.status, compiled.stderr).toBe(0);
+          compileC([
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            fileURLToPath(new URL("../../native/runtime-supervisor/macos/", import.meta.url)),
+            join(root, "test.c"),
+            "-o",
+            join(root, "test"),
+          ]);
           const result = spawnSync(join(root, "test"), [], {
             encoding: "utf8",
             timeout: 5_000,
@@ -356,6 +352,7 @@ describe("macOS system-extension activation manager", () => {
           rmSync(root, { recursive: true, force: true });
         }
       },
+      NO_WALL_CLOCK,
     );
 
     it("gives the supervisor its own branch instead of the generic observe error", () => {

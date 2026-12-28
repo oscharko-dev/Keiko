@@ -30,9 +30,9 @@
         "owner": "anomalyco",
         "repository": "opencode",
         "name": "opencode",
-        "version": "2.5.1",
-        "tag": "v2.5.1",
-        "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2"
+        "version": "2.6.7",
+        "tag": "v2.6.7",
+        "commit": "e78283a2217c8c7501c5b45a4687ab1781f8e8c2"
       },
       "adapterCompatibility": {
         "adapterName": "keiko-coding-sidecar",
@@ -41,8 +41,8 @@
       },
       "protocolSchema": {
         "path": "packages/protocol/openapi.json",
-        "url": "https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/protocol/openapi.json",
-        "sha256": "c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24",
+        "url": "https://raw.githubusercontent.com/anomalyco/opencode/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/packages/protocol/openapi.json",
+        "sha256": "f0d02ab75d577579af5a3311ca7770df27b24939174509d291845501af306856",
         "hashAlgorithm": "sha256",
         "hashEncoding": "lowercase-hex",
         "digestInput": "upstream-raw-bytes",
@@ -60,42 +60,42 @@
       },
       "license": {
         "spdxId": "MIT",
-        "url": "https://raw.githubusercontent.com/anomalyco/opencode/d98c6c183c72d0f9aa66108721b2a27c04936df2/LICENSE",
+        "url": "https://raw.githubusercontent.com/anomalyco/opencode/e78283a2217c8c7501c5b45a4687ab1781f8e8c2/LICENSE",
         "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b"
       },
       "executableTreeAlgorithm": "keiko-directory-tree-sha256-v1",
       "archives": {
         "linux-x64": {
-          "url": "https://opencode.ai/files/bin/2.5.1/opencode-linux-x64.tar.gz",
-          "sha256": "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
-          "sizeBytes": 134247627,
+          "url": "https://opencode.ai/files/bin/2.6.7/opencode-linux-x64.tar.gz",
+          "sha256": "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217",
+          "sizeBytes": 129773307,
           "executableName": "opencode",
-          "executableTreeSha256": "3e68b700f4e6e5d97b5bdb57fbc5aa8431495e69e4edc245501433d475b2bf02",
-          "sbomSha256": "3df63a34eef99e592d2a213f34da2bd8c5d3d6b4d659a739462bf3f4f110a519"
+          "executableTreeSha256": "4f0516b037abd372857d8f86566d741d74677c6c458a871c437c0d0aefde9ad8",
+          "sbomSha256": "73273df5e8c9ee91db45658f9aa1f229f56d59266c48ad402c22b311d95a64cd"
         },
         "windows-x64": {
-          "url": "https://opencode.ai/files/bin/2.5.1/opencode-windows-x64.zip",
-          "sha256": "0072544b2a8bc9c8abbd866c7989bf41e70e8ff003b077acec8edbe63e7fe430",
-          "sizeBytes": 135743746,
+          "url": "https://opencode.ai/files/bin/2.6.7/opencode-windows-x64.zip",
+          "sha256": "f0714eb89b2dc8390b75f1a739f7ac6bd1a873b046db6673672dd9d8d939f1c2",
+          "sizeBytes": 131273528,
           "executableName": "opencode.exe",
-          "executableTreeSha256": "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
-          "sbomSha256": "228cfd49631dcc99d270ca27a809ceb767f12d71ec4ae34ff40546ed6e539a28"
+          "executableTreeSha256": "9dd6b3c827dc8685597678b3809e45bdee9e3efa1c98bd159f8637a744ef1387",
+          "sbomSha256": "48804115106d9e70440127dcea5c5222b92f311897e4adb577e8f61a8025bf69"
         },
         "macos-arm64": {
-          "url": "https://opencode.ai/files/bin/2.5.1/opencode-darwin-arm64.zip",
-          "sha256": "f24bb17c7176a9064827b5098d953583aed4df89b01432ae99abfe3e6068e5ca",
-          "sizeBytes": 118286994,
+          "url": "https://opencode.ai/files/bin/2.6.7/opencode-darwin-arm64.zip",
+          "sha256": "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51",
+          "sizeBytes": 113797936,
           "executableName": "opencode",
-          "executableTreeSha256": "8673736514bc856e25325ab6119c99a39985a8596dd5e4b6a994ed355f5c5995",
-          "sbomSha256": "db314d45772a8112bd5cc2c8e586aff41bcea24dc5b1f1a689dafdca66bbe5bf"
+          "executableTreeSha256": "0106a9e8b34e676cc416d9102dfff51d8a3b404dc2ae8416f9cfce357d4a0575",
+          "sbomSha256": "5de24b19ad9ba96ebeaaab06130d06034578d46fe3d9f2f6ecb65e47470048cf"
         },
         "macos-x64": {
-          "url": "https://opencode.ai/files/bin/2.5.1/opencode-darwin-x64.zip",
-          "sha256": "efc0f085c91830c1de26c9022b1e0f4e620695a66f0ff4dc6070afa0236d14a2",
-          "sizeBytes": 118561340,
+          "url": "https://opencode.ai/files/bin/2.6.7/opencode-darwin-x64.zip",
+          "sha256": "b13e35a091aa5660a878ec47f572665c954259de610bdcbbe8377f2a6ee9350c",
+          "sizeBytes": 114055924,
           "executableName": "opencode",
-          "executableTreeSha256": "e27395aaa485a8d89dcdb94436a99e1adc0bc6212b85b3a7e9d6ccd77cec92e4",
-          "sbomSha256": "1ca952702ae90df0a58915a829e0ede962a3e2427df4f544ba627933214a5785"
+          "executableTreeSha256": "754652b49181436fbd3ea3f5e42046200f717cd4d636b80de91ac4c9c5bf46ba",
+          "sbomSha256": "2bc61e15a09b439aeb47c13886dc7c2c349036eaf8be3d05ea783e5e04af93dd"
         }
       }
     }

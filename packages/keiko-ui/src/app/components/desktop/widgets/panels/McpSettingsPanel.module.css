@@ -484,3 +484,45 @@
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
+
+/* One info line: only the glyph has the tone; the details open on click. */
+.cmpSandboxNote {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.cmpSandboxNote summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 24px;
+  cursor: pointer;
+}
+.cmpSandboxNote summary::-webkit-details-marker {
+  display: none;
+}
+.cmpSandboxNote summary::after {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-start: 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.cmpSandboxNote[open] summary::after {
+  transform: rotate(45deg);
+}
+.cmpSandboxNote summary:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.cmpSandboxGlyph {
+  display: grid;
+  flex: none;
+  color: var(--feedback-info);
+}
+.cmpSandboxNote p {
+  margin: 4px 0 0;
+  padding-inline-start: 24px;
+  line-height: 1.5;
+}

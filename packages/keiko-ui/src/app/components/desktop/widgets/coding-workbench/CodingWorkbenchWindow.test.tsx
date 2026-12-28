@@ -142,6 +142,8 @@ const revertHookMock = vi.hoisted(() => vi.fn());
 // S07: so does the list of messages waiting for the running turn.
 const inboxHookMock = vi.hoisted(() => vi.fn());
 const autonomyHookMock = vi.hoisted(() => vi.fn());
+// #4931: how the project runs on Windows is read when the information panel opens.
+const windowsRunChoiceMock = vi.hoisted(() => vi.fn());
 const editorBridgeHookMock = vi.hoisted(() => vi.fn());
 const repositoryBranchHookMock = vi.hoisted(() =>
   vi.fn<(root: string | null) => RepositoryBranchState>(),
@@ -170,6 +172,10 @@ vi.mock("../../windows/interfaceOffer", async (original) => ({
   isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
 }));
 
+vi.mock("@/lib/windows-run-choice-api", () => ({
+  fetchWindowsRunChoice: windowsRunChoiceMock,
+  updateWindowsRunChoice: vi.fn(),
+}));
 vi.mock("@/lib/chat-draft-api", () => ({
   readChatDraft: vi.fn(),
   writeChatDraft: vi.fn(),
@@ -753,6 +759,7 @@ beforeEach(async () => {
   });
   await serverChoice(null);
   taskSessionHookMock.mockReturnValue(defaultTaskSession());
+  windowsRunChoiceMock.mockResolvedValue({ offered: false });
   chatCatalogMock.activeProject = undefined;
   chatCatalogMock.projects = [];
   chatCatalogMock.models = [];
@@ -3325,6 +3332,123 @@ describe("CodingWorkbenchWindow", () => {
     );
     const fact = within(openWorkbenchInformation()).getByTestId("coding-runtime-protection");
     expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
+  });
+
+  // #4931: the notice stands in the dock, the control in the header's panel.
+  it("leads from the notice of a chosen run to the marked option and back", async (): Promise<void> => {
+    windowsRunChoiceMock.mockResolvedValue({
+      offered: true,
+      repositoryId: "repo-1",
+      choice: "standalone",
+      revision: 1,
+    });
+    const state = liveState();
+    renderWorkbench(
+      liveState({
+        run: {
+          ...state.run,
+          status: "ready",
+          value: {
+            schemaVersion: "1",
+            state: "running",
+            revision: 2,
+            updatedAt: "2026-12-22T10:00:00.000Z",
+            runId: "run-chosen",
+            processGuardUnavailable: true,
+            windowsProcessTracking: true,
+            windowsSandboxDeclined: true,
+          },
+        },
+      }),
+    );
+    const change = await screen.findByRole("button", { name: "Change protection" });
+    change.focus();
+    fireEvent.click(change);
+    const panel = screen.getByRole("dialog", { name: "Coding Workbench information" });
+    const marked = await within(panel).findByRole("radio", {
+      name: "Like OpenCode alone, with the shell",
+    });
+    expect(marked).toBeChecked();
+    await waitFor(() => expect(marked).toHaveFocus());
+    expect(windowsRunChoiceMock).toHaveBeenCalledWith("/repo");
+    // The person chose it, so nobody's helper was missing.
+    expect(
+      within(panel).getByRole("radio", { name: "In Keiko’s sandbox" }),
+    ).toHaveAccessibleDescription(/^Windows limits/u);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(change).toHaveFocus();
+    // Opened from the menu, the panel itself takes the focus as before.
+    const again = openWorkbenchInformation();
+    await within(again).findByTestId("windows-run-choice");
+    expect(again).toHaveFocus();
+  });
+
+  it.each([
+    ["ordinary Windows fallback", false, false],
+    ["previous sandbox decline", true, false],
+    ["new run starting", true, true],
+  ] as const)(
+    "shows read-again feedback only after a recorded Windows sandbox decline (%s)",
+    async (_scenario, declined, starting): Promise<void> => {
+      windowsRunChoiceMock.mockRejectedValue(new TypeError("offline"));
+      const state = liveState();
+      const value = {
+        schemaVersion: "1" as const,
+        state: "running" as const,
+        revision: 2,
+        updatedAt: "2026-12-22T10:00:00.000Z",
+        runId: "run-chosen",
+        processGuardUnavailable: true as const,
+        windowsProcessTracking: true as const,
+        ...(declined ? { windowsSandboxDeclined: true as const } : {}),
+      };
+      renderWorkbench(
+        liveState({
+          run: { ...state.run, status: "ready", value },
+          ...(starting
+            ? { mutation: { status: "pending", kind: "start", requestId: "start-1", error: null } }
+            : {}),
+        }),
+      );
+      const panel = openWorkbenchInformation();
+      await act(async () => Promise.resolve());
+      expect(windowsRunChoiceMock).toHaveBeenCalledWith("/repo");
+      expect(within(panel).queryByTestId("windows-run-choice")).toBeNull();
+      if (!declined || starting) {
+        expect(within(panel).queryByRole("button", { name: "Try again" })).toBeNull();
+        return;
+      }
+
+      expect(within(panel).getByRole("button", { name: "Try again" })).toBeVisible();
+      const change = screen.getByRole("button", { name: "Change protection" });
+      change.focus();
+      fireEvent.click(change);
+      expect(panel).toHaveFocus();
+    },
+  );
+
+  it("names the missing helper in the choice of a run that had to work without it", async (): Promise<void> => {
+    windowsRunChoiceMock.mockResolvedValue({
+      offered: true,
+      repositoryId: "repo-1",
+      choice: "sandbox",
+      revision: 0,
+    });
+    const state = liveState();
+    const value = {
+      schemaVersion: "1" as const,
+      state: "running" as const,
+      revision: 2,
+      updatedAt: "2026-12-22T10:00:00.000Z",
+      runId: "run-unprotected",
+      processGuardUnavailable: true as const,
+      windowsProcessTracking: true as const,
+    };
+    renderWorkbench(liveState({ run: { ...state.run, status: "ready", value } }));
+    const panel = openWorkbenchInformation();
+    expect(
+      await within(panel).findByRole("radio", { name: "In Keiko’s sandbox" }),
+    ).toHaveAccessibleDescription(/wasn’t available for this run/u);
   });
 
   // Review of 005a6d5c5: the details named the previous run's missing protection during a new Start.
@@ -12301,6 +12425,22 @@ describe("turn revert (B3, S04)", () => {
       });
     },
   );
+
+  it("shows one Windows Undo notice for a completed run whose turn changed files", () => {
+    revertHookMock.mockReturnValue({
+      revert: {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "windows",
+      },
+    });
+    renderWorkbench(runningState("succeeded"));
+
+    expect(screen.getAllByText("Undo isn't available on Windows.")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Undo last turn" })).not.toBeInTheDocument();
+  });
 
   it("offers Restore while an undo is staged and restores through the same action", async () => {
     const user = userEvent.setup();

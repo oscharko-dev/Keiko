@@ -1550,15 +1550,18 @@ describe("OpenCode V2 actual compaction history", () => {
       undefined,
     );
     const activity = events.flatMap((event) => event.compaction ?? []);
-    expect(activity).toEqual([expect.objectContaining({ retainedTail: retained })]);
+    expect(activity).toEqual([
+      expect.objectContaining({ event: "started", retainedTail: false }),
+      expect.objectContaining({ event: "completed", retainedTail: retained }),
+    ]);
     expect(JSON.stringify(activity)).not.toMatch(/PRIVATE_/u);
   });
 
-  it("records failed compaction without exposing error text or turning it into task settlement", () => {
+  it("records the start and failure when history first sees a settled compaction", () => {
     const sink = createBufferedServerLogSink();
     const projection = createOpenCodeV2HistoryProjection();
     const events = projection.project("ses_compaction", [nativeCompaction("failed")], undefined);
-    const compaction = events.find((event) => event.compaction !== undefined);
+    const compaction = events.find((event) => event.compaction?.event === "failed");
     expect(compaction).toMatchObject({
       kind: "observation",
       compaction: { event: "failed", finishReason: "error" },
@@ -1570,11 +1573,23 @@ describe("OpenCode V2 actual compaction history", () => {
       { activityLog: sink, correlationId: "run-v2-compaction" },
       applied.projections,
     );
-    const failure = sink.events.find((line) => line.op === "coding-runtime.compaction");
+    const lines = sink.events.filter((line) => line.op === "coding-runtime.compaction");
+    expect(lines).toHaveLength(2);
+    const [started, failure] = lines;
+    const compactionId = started?.extra?.compactionIdSha256;
+    expect(compactionId).toMatch(/^[a-f0-9]{64}$/u);
+    expect(started).toMatchObject({
+      extra: {
+        event: "started",
+        auto: true,
+        retainedTail: false,
+      },
+    });
     expect(failure).toMatchObject({
       errorKind: "internal",
       extra: {
         event: "failed",
+        compactionIdSha256: compactionId,
         compactionErrorKind: "OpenCodeCompactionFailure",
         finishReason: "error",
       },
@@ -1945,7 +1960,10 @@ describe("OpenCode 2.1.4 compaction history (#3897)", () => {
       summary: "",
     };
     const events = projection.project("ses_bare", [bare], undefined);
-    expect(events.flatMap((event) => event.compaction?.event ?? [])).toEqual(["completed"]);
+    expect(events.flatMap((event) => event.compaction ?? [])).toEqual([
+      expect.objectContaining({ event: "started", auto: false, retainedTail: false }),
+      expect.objectContaining({ event: "completed", retainedTail: false }),
+    ]);
     const running = createOpenCodeV2HistoryProjection().project(
       "ses_manual",
       [compaction214("running", { reason: "manual" })],
@@ -1960,7 +1978,7 @@ describe("OpenCode 2.1.4 compaction history (#3897)", () => {
     const sink = createBufferedServerLogSink();
     const projection = createOpenCodeV2HistoryProjection();
     const events = projection.project("ses_compaction", [compaction214("failed")], undefined);
-    expect(events.find((event) => event.compaction !== undefined)).toMatchObject({
+    expect(events.find((event) => event.compaction?.event === "failed")).toMatchObject({
       kind: "observation",
       compaction: { event: "failed", finishReason: "error" },
     });

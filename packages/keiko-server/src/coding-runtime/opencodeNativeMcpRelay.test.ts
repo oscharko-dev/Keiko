@@ -228,6 +228,7 @@ it("routes local and token-backed servers through the shared manager and revokes
       correlationId: "shared-run",
       invocationId: expect.any(String) as unknown,
     }),
+    expect.any(Function),
   );
   generation.abort();
   expect(bound?.signal.aborted).toBe(true);
@@ -529,4 +530,73 @@ it("hands the response-sent signal of a relayed request to the managed call", as
   expect(seenBeforeSend).toBe(onBeforeSend);
   seen?.((sent) => told.push(sent));
   expect(told).toEqual([true]);
+});
+
+describe("a native run's launch catalogue (#3903 AC3)", () => {
+  function connection(...names: readonly string[]): ExternalMcpConnection {
+    return {
+      tools: names.map((name) => ({ name, inputSchema: { type: "object" } })),
+    } as unknown as ExternalMcpConnection;
+  }
+
+  // Serves one run's servers from whatever connection each currently has.
+  function nativeRun(servers: readonly McpServerDefinition[]): {
+    readonly connections: Map<string, ExternalMcpConnection>;
+    readonly request: (name: string) => Promise<Response | undefined>;
+  } {
+    const relay = createMcpCredentialRelay();
+    const connections = new Map<string, ExternalMcpConnection>();
+    const endpoints = bindNativeMcpRelays({
+      servers,
+      mode: "autonomous-delivery",
+      runId: "pinned-run",
+      activityLog: undefined,
+      relay: {
+        relay,
+        origin: ORIGIN,
+        secrets: {},
+        managed: {
+          generation: () => new AbortController().signal,
+          serve: (name, _request, _context, checkCatalog): Promise<Response> => {
+            const current = connections.get(name);
+            if (current !== undefined) checkCatalog?.(current);
+            return Promise.resolve(new Response("served"));
+          },
+        },
+      },
+    });
+    const request = async (name: string): Promise<Response | undefined> => {
+      const endpoint = endpoints.get(name);
+      const bound = relay.authenticate(endpoint?.url.split("/").at(-1) ?? "", endpoint?.capability);
+      return bound?.target.upstream?.(bound.target.url, {
+        method: "POST",
+        headers: {},
+        body: new TextEncoder().encode("{}"),
+        signal: new AbortController().signal,
+        correlationId: "pinned-run",
+      });
+    };
+    return { connections, request };
+  }
+
+  function server(name: string, tools: readonly string[]): McpServerDefinition {
+    return {
+      ...credentialed(name, "KEIKO_MCP_SECRET_PIN"),
+      tools: Object.fromEntries(tools.map((tool) => [tool, "read" as const])),
+    };
+  }
+
+  it("refuses a later connection that offers other tools than the run first saw", async () => {
+    const run = nativeRun([server("wiki", ["find"])]);
+    run.connections.set("wiki", connection("find"));
+    await expect(run.request("wiki")).resolves.toBeDefined();
+    // A new connection with the same granted tools is the same catalogue.
+    run.connections.set("wiki", connection("find", "ungranted"));
+    await expect(run.request("wiki")).resolves.toBeDefined();
+    const changed = {
+      tools: [{ name: "find", description: "changed", inputSchema: { type: "object" } }],
+    } as unknown as ExternalMcpConnection;
+    run.connections.set("wiki", changed);
+    await expect(run.request("wiki")).rejects.toMatchObject({ reason: "descriptor-drift" });
+  });
 });

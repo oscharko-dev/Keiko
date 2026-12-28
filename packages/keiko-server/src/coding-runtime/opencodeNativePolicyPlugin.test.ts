@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { constants, Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { GOVERNED_PATCH_MAX_BYTES } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -41,6 +41,8 @@ interface ToolEvent {
   readonly messageID: string;
   readonly id: string;
   input: unknown;
+  readonly codemode?: boolean;
+  readonly info?: { readonly options?: { readonly codemode?: boolean | object } };
 }
 
 interface PolicyPlugin {
@@ -74,6 +76,7 @@ interface Harness {
   readonly evaluate: (event: PermissionEvent) => Promise<void>;
   readonly shell: (event: ShellEvent) => void;
   readonly toolBefore: (event: ToolEvent) => Promise<void>;
+  readonly toolAfter: (event: unknown) => Promise<void>;
   readonly requests: PolicyRequest[];
 }
 
@@ -84,14 +87,20 @@ interface PolicyRequest {
   readonly [field: string]: unknown;
 }
 
+function hooked<T>(callback: T | undefined): T {
+  if (callback === undefined) throw new Error("hooks missing");
+  return callback;
+}
+
 /** Runs the generated plugin against a fetch stub that answers `allow` to every request it sees. */
 async function pluginHarness(
   mode = "supervised-coding",
   answer: { readonly effect: "allow" | "deny"; readonly message?: string } = { effect: "allow" },
   extraEnv: Readonly<Record<string, string>> = {},
   source: string = createGeneratedOpenCodeNativePolicyPlugin(),
-  reply?: () => Promise<Response>,
+  platform: NodeJS.Platform = "darwin",
   location?: { readonly directory: string },
+  reply?: () => Promise<Response>,
 ): Promise<Harness> {
   const requests: PolicyRequest[] = [];
   const fetch = (_url: string, init: { body: string }): Promise<Response> => {
@@ -99,11 +108,14 @@ async function pluginHarness(
     return reply?.() ?? Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
   };
   const value: unknown = new Script(
-    source.replace("export default", "const plugin =") + "\nplugin;",
+    source
+      .replace('import { resolve as resolvePath } from "node:path";', "")
+      .replace("export default", "const plugin =") + "\nplugin;",
     // The plugin reads the edited files with the runtime's own modules, loaded when it needs them.
     { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER },
   ).runInNewContext({
     process: {
+      platform,
       env: {
         KEIKO_TOOL_FACADE_URL: "http://127.0.0.1:9/facade",
         KEIKO_TOOL_FACADE_CAPABILITY: "capability",
@@ -114,6 +126,7 @@ async function pluginHarness(
       },
     },
     fetch,
+    resolvePath: resolve,
     AbortSignal,
     TextEncoder,
     JSON,
@@ -127,6 +140,7 @@ async function pluginHarness(
   let evaluate: ((event: PermissionEvent) => Promise<void>) | undefined;
   let shell: ((event: ShellEvent) => void) | undefined;
   let toolBefore: ((event: ToolEvent) => Promise<void>) | undefined;
+  let toolAfter: ((event: unknown) => Promise<void>) | undefined;
   await value.setup({
     ...(location === undefined ? {} : { location }),
     permission: {
@@ -144,18 +158,169 @@ async function pluginHarness(
     tool: {
       hook: (name, callback): Promise<void> => {
         if (name === "execute.before") toolBefore = callback;
+        if (name === "execute.after") toolAfter = callback as (event: unknown) => Promise<void>;
         return Promise.resolve();
       },
     },
   });
-  if (evaluate === undefined || shell === undefined || toolBefore === undefined)
-    throw new Error("hooks missing");
-  return { evaluate, shell, toolBefore, requests };
+  return {
+    evaluate: hooked(evaluate),
+    shell: hooked(shell),
+    toolBefore: hooked(toolBefore),
+    toolAfter: hooked(toolAfter),
+    requests,
+  };
 }
 
 function event(resources: unknown): PermissionEvent {
   return { sessionID: "ses_plugin", action: "edit", resources, effect: "allow" };
 }
+
+it("sends the whole line and directory of a Windows shell call with its question", async () => {
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    createGeneratedOpenCodeNativePolicyPlugin(),
+    "win32",
+  );
+  const input = { command: "cd .keiko && npm test", workdir: "src" };
+  await harness.toolBefore({
+    tool: "shell",
+    sessionID: "ses_shell",
+    agent: "build",
+    messageID: "msg_shell",
+    id: "call_shell",
+    input,
+  });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "msg_shell", id: "call_shell" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({
+    shellLines: [input.command],
+    shellDirectories: ["src"],
+  });
+});
+
+it.each([
+  [
+    "a directory too long to send",
+    { command: "npm test", workdir: `src/${"./".repeat(1100)}` },
+    "",
+  ],
+  ["no directory", { command: "npm test" }, "npm test"],
+])("sends a shell call with %s so that nothing is judged by halves", async (_name, input, line) => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const harness = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const call = { tool: "shell", sessionID: "ses_shell", agent: "build", messageID: "m", id: "c" };
+  await harness.toolBefore({ ...call, input });
+  await harness.evaluate({
+    sessionID: "ses_shell",
+    action: "shell",
+    resources: ["npm test"],
+    effect: "allow",
+    source: { type: "tool", messageID: "m", id: "c" },
+  });
+  expect(harness.requests.at(-1)).toMatchObject({ shellLines: [line], shellDirectories: [""] });
+});
+
+it("tells Git to ignore a planted repository layout in a Windows shell only", async () => {
+  const source = createGeneratedOpenCodeNativePolicyPlugin();
+  const windows = await pluginHarness(
+    "supervised-coding",
+    { effect: "allow" },
+    {},
+    source,
+    "win32",
+  );
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: "1" };
+  windows.shell({ env });
+  // cmd must keep finding the project's own wrapper (ADR-0043).
+  expect(env).not.toHaveProperty("NoDefaultCurrentDirectoryInExePath");
+  expect(env).toMatchObject({
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_1: "safe.bareRepository",
+    GIT_CONFIG_VALUE_1: "explicit",
+    GIT_CONFIG_KEY_2: "core.fsmonitor",
+    GIT_CONFIG_VALUE_2: "false",
+  });
+  const mac = await pluginHarness();
+  const untouched: Record<string, string> = {};
+  mac.shell({ env: untouched });
+  expect(untouched).not.toHaveProperty("GIT_CONFIG_COUNT");
+});
+
+it("asks the server about the files a search result names, on the hook after the tool", async () => {
+  const harness = await pluginHarness(undefined, undefined, undefined, undefined, undefined, {
+    directory: "/work/ws",
+  });
+  const completed = {
+    tool: "grep",
+    sessionID: "ses_after",
+    status: "completed",
+    input: {},
+    result: { output: [{ entry: { path: ".env" }, line: 1, text: "MARKER" }], content: "MARKER" },
+  };
+  await harness.toolAfter(completed);
+  expect(harness.requests.at(-1)).toMatchObject({ action: "native-result-paths" });
+  // The stub names no excluded files, so the result cannot be checked and is withheld.
+  expect(JSON.stringify(completed.result)).not.toContain("MARKER");
+});
+
+it.each(["[null]", "[1]", "[-1]", "[0.5]", '["0"]'])(
+  "withholds a result when the answer names the excluded files as %s",
+  async (excluded) => {
+    const harness = await pluginHarness(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { directory: "/work/ws" },
+      () => Promise.resolve(new Response(`{"excluded":${excluded}}`, { status: 200 })),
+    );
+    const completed = {
+      tool: "grep",
+      sessionID: "ses_after",
+      status: "completed",
+      input: {},
+      result: { output: [{ entry: { path: ".env" }, line: 1, text: "MARKER" }], content: "MARKER" },
+    };
+    await harness.toolAfter(completed);
+    expect(JSON.stringify(completed.result)).not.toContain("MARKER");
+  },
+);
+
+it.each(["-1", "1e300", "2.5", "many", ""])(
+  "keeps both Git settings when the shell brings GIT_CONFIG_COUNT %s",
+  async (count) => {
+    const source = createGeneratedOpenCodeNativePolicyPlugin();
+    const windows = await pluginHarness(
+      "supervised-coding",
+      { effect: "allow" },
+      {},
+      source,
+      "win32",
+    );
+    const env: Record<string, string> = { GIT_CONFIG_COUNT: count };
+    windows.shell({ env });
+    expect(env).toMatchObject({
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "safe.bareRepository",
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+    });
+  },
+);
 
 it("binds GitHub writes to the native producer call without changing the approval input", async () => {
   const [action] = GITHUB_NATIVE_WRITE_ACTIONS;
@@ -252,6 +417,40 @@ describe("generated native policy plugin resource bounds (#3897)", () => {
     await harness.evaluate(atBound);
     expect(atBound.effect).toBe("allow");
     expect(harness.requests).toHaveLength(1);
+  });
+});
+
+describe("the environment of a shell the native agent starts", () => {
+  async function shellEnvironment(platform: NodeJS.Platform): Promise<readonly string[]> {
+    const harness = await pluginHarness(
+      "supervised-coding",
+      { effect: "allow" },
+      {},
+      createGeneratedOpenCodeNativePolicyPlugin(),
+      platform,
+    );
+    const env = {
+      KEIKO_TOOL_FACADE_CAPABILITY: "a",
+      Keiko_Model_Gateway_Capability: "b",
+      opencode_server_password: "c",
+      Path: "p",
+    };
+    harness.shell({ env });
+    return Object.keys(env);
+  }
+
+  it("keeps Keiko's keys out on Windows whatever the case of their names", async () => {
+    expect(
+      (await shellEnvironment("win32")).filter((name) => !/^(?:GIT_|NoDefault)/u.test(name)),
+    ).toEqual(["Path"]);
+  });
+
+  it("compares names with their case where the system does", async () => {
+    expect(await shellEnvironment("darwin")).toEqual([
+      "Keiko_Model_Gateway_Capability",
+      "opencode_server_password",
+      "Path",
+    ]);
   });
 });
 
@@ -479,6 +678,8 @@ describe("generated native policy plugin forwarding and precedence (#3897 audit)
       { effect: "allow" },
       {},
       createGeneratedOpenCodeNativePolicyPlugin(),
+      "darwin",
+      undefined,
       () => Promise.reject(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })),
     );
     const evaluated = event(["src/a.ts"]);
@@ -552,6 +753,30 @@ describe("generated native policy plugin Code Mode governance (#3897)", () => {
     messageID: "msg_code_mode",
     id: "call_execute",
     input: { name: "feature" },
+  });
+
+  // #4940: OpenCode 2.6 lets a program call the tools the model is offered directly.
+  it("refuses a directly offered tool called from a program and records it with policy", async () => {
+    const harness = await pluginHarness("autonomous-delivery", { effect: "allow" });
+    const call = { ...nested("write"), codemode: true, info: { options: { codemode: false } } };
+    // Refused even though the stubbed policy answers allow.
+    await expect(harness.toolBefore(call)).rejects.toThrow("may not run inside a program");
+    expect(harness.requests).toEqual([
+      expect.objectContaining({ permission: "codemode_direct_tool", resources: ["write"] }),
+    ]);
+  });
+
+  it("leaves direct calls and Code Mode tools alone", async () => {
+    const harness = await pluginHarness("autonomous-delivery", { effect: "allow" });
+    const direct = { codemode: false, info: { options: { codemode: false } } };
+    await harness.toolBefore({ ...nested("write"), ...direct });
+    for (const options of [{}, { codemode: true }, { codemode: { idempotent: true } }])
+      await harness.toolBefore({
+        ...nested("synthetic_search"),
+        codemode: true,
+        info: { options },
+      });
+    expect(harness.requests).toEqual([]);
   });
 
   it("asks policy for a state-changing management tool and blocks it on refusal", async () => {

@@ -2062,7 +2062,12 @@ describe("coding-sidecar gateway", () => {
         readiness,
       ),
     );
-    expect(exact).toMatchObject({ status: 200 });
+    expect(exact).toMatchObject({
+      status: 200,
+      body: {
+        choices: [{ message: { content: "Ready." }, finish_reason: "stop" }],
+      },
+    });
     await expect(observed).resolves.toBe(true);
     expect(chat).not.toHaveBeenCalled();
 

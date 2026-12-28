@@ -122,7 +122,7 @@ function writeDatabase(
       database.exec(`CREATE TABLE "${table}" (${columns.map((name) => `"${name}"`).join(", ")})`);
     }
     database
-      .prepare("INSERT INTO session_v2 (id, directory, version) VALUES (?, ?, ?)")
+      .prepare("INSERT INTO session_v2 (id, directory, version, doorbell) VALUES (?, ?, ?, 0)")
       .run(SESSION_ID, WORKSPACE, VERSION);
     database
       .prepare("INSERT INTO session_message (id, session_id, data) VALUES (?, ?, ?)")

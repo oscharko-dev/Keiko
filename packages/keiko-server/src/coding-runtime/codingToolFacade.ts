@@ -1,3 +1,4 @@
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { toolOutputPreview } from "./codingSafeActivityToolDetail.js";
 import {
   CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS,
@@ -223,7 +224,10 @@ import {
 export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
   /** Server-selected catalog and shell capability used for verification and delivery guidance. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** LEGACY-WINDOWS-TOOLS: the mapped command runner may bind the Windows shell. */
   readonly windowsMappedShell?: boolean | undefined;
+  /** The run's isolation on Windows; a sandboxed native run has no shell (step 1). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /** Resolves a catalog binding per covered tool call and settles it around the existing handler
    * execution (descriptor, disposition, budget, tool-catalog.* lifecycle log lines). Actions the
    * catalog does not cover dispatch exactly as before -- no behaviour change, no log line. */
@@ -234,10 +238,13 @@ export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
 
 /** The facade's guidance, verification evidence and host dependency checks share this decision. */
 export function runHasShell(
-  input: Pick<CodingToolFacadeCreateOptions, "toolProfile" | "windowsMappedShell">,
+  input: Pick<
+    CodingToolFacadeCreateOptions,
+    "toolProfile" | "windowsMappedShell" | "toolIsolation"
+  >,
 ): boolean {
   return (
-    input.toolProfile === "native" ||
+    (input.toolProfile === "native" && !isolationWithholdsShell(input.toolIsolation)) ||
     (input.toolProfile === "direct" &&
       input.windowsMappedShell === true &&
       windowsWorkbenchShellEnabled())

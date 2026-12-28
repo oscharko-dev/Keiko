@@ -1,3 +1,4 @@
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
 import { withTurnGitOutcome, type TurnGitOutcomeLedger } from "./codingRuntimeTurnGitOutcome.js";
 import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
@@ -128,6 +129,7 @@ export interface CodingRuntimeHost {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   /** Whether the composed tool profile hands the model a shell tool (only `native` does). */
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly runtimeCapabilityAuthenticator?:
     | {
         readonly authenticate: (
@@ -257,6 +259,8 @@ export interface CodingRuntimeControlPlaneInput {
   /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
   readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
   readonly startupReconciled?: boolean | undefined;
+  /** The process's one pairing hold, kept while startup looks after an interrupted run. */
+  readonly pairingHold?: PairingHold | undefined;
   readonly externalWakes?: boolean | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
@@ -458,11 +462,16 @@ function hostRunFacts(
   runtimeHost: CodingRuntimeHost | undefined,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted" | "confirmRunProtection"
+  | "runEffort"
+  | "taskHasShellTool"
+  | "runShellWithheld"
+  | "toolBudgetExhausted"
+  | "confirmRunProtection"
 > {
   return {
     runEffort: runtimeHost?.runEffort?.read,
     taskHasShellTool: runtimeHost?.taskHasShellTool,
+    runShellWithheld: runtimeHost?.runShellWithheld,
     toolBudgetExhausted: runtimeHost?.toolBudgetExhausted,
     confirmRunProtection: runtimeHost?.confirmRunProtection,
   };
@@ -484,6 +493,7 @@ function createControlPlaneOrchestrator(
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
+    pairingHold: input.pairingHold,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
     launchResolver,

@@ -2719,7 +2719,9 @@ jobs:
         if: runner.os == 'Windows' && matrix.leg == 'full'
         shell: pwsh
         timeout-minutes: 8
-        # The installed, lockfile-pinned package is checked against its compiled approval.
+        # The installed, lockfile-pinned package is checked against its compiled approval. While it
+        # still carries the previous OpenCode, the reviewed successor from the transport prerelease
+        # is checked instead, held to the register's size and digests (release-publish-workflow.md).
         # This smoke has no signing credentials or release attestation permissions.
         run: node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"
 

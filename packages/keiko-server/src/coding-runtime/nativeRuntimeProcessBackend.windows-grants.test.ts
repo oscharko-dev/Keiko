@@ -3,7 +3,16 @@
 // the supervisor created the tree's AppContainer SID; these cases pin the host side of that contract.
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -24,6 +33,7 @@ import {
   readPersistedActivityLog,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { deferred } from "../_support.js";
 import { closeFileServerLogSinks, createFileServerLogSink } from "../observability/index.js";
 import {
   createNativeRuntimeProcessBackend,
@@ -42,11 +52,18 @@ import {
   createRuntimeProcessSupervisor,
   type PreparedRuntimeSandboxLaunch,
   type RuntimeSupervisorLaunchRequest,
+  type RuntimeSupervisorSpawnResult,
 } from "./runtimeProcessSupervisor.js";
+import type { WindowsDirectoryAccessProbe } from "./windowsRuntimeSearchPath.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return { ...actual, mkdtempSync: vi.fn(actual.mkdtempSync) };
+});
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, lstat: vi.fn(actual.lstat) };
 });
 
 const CAPABILITY = `keiko.workspace.${"0123456789abcdef".repeat(2)}`;
@@ -157,7 +174,310 @@ function launch(runtime: string, workspace: string): RuntimeSupervisorLaunchRequ
   };
 }
 
+function searchProgram(root: string, directory: string, program: string): string {
+  const path = join(root, directory);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, program), "Program fixture");
+  return path;
+}
+
+function searchPathEvents(
+  log: ReturnType<typeof createBufferedServerLogSink>,
+): ReturnType<typeof createBufferedServerLogSink>["events"] {
+  return log.events.filter(
+    (record) =>
+      record.op === "coding-runtime.launch.phase-settled" &&
+      record.extra?.phase === "windows-search-path",
+  );
+}
+
 describe("a confined Windows launch", () => {
+  function searchPathLaunch(
+    paths: ReturnType<typeof fixture>,
+    env: RuntimeSupervisorLaunchRequest["env"],
+    probeWindowsSearchPathAccess?: WindowsDirectoryAccessProbe,
+  ): {
+    readonly spawn: () => void;
+    readonly spawnAsync: (
+      signal?: AbortSignal,
+    ) => Promise<RuntimeSupervisorSpawnResult | undefined>;
+    readonly dispatched: () => boolean;
+    readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
+    readonly expectPath: (path: string, omitted: number) => void;
+  } {
+    const request = {
+      ...launch(paths.runtime, paths.workspace),
+      env,
+    };
+    const policy = createRuntimeGatewayConfinement({
+      gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+      runId: request.runId,
+      treeBindingId: request.treeBindingId,
+      envelopeDigest: "b".repeat(64),
+      runtimeArtifactDigest: "c".repeat(64),
+      modelProfileDigest: "d".repeat(64),
+    });
+    const supervisorChild = new FakeHelper();
+    const packets: Buffer[] = [];
+    supervisorChild.controlInput.on("data", (packet: Buffer) => void packets.push(packet));
+    const grant: WindowsFilesystemGrant = {
+      path: paths.state,
+      access: "modify",
+      principal: "tree",
+    };
+    const activityLog = createBufferedServerLogSink();
+    let copyDirectory: string | undefined;
+    const supervisor = createRuntimeProcessSupervisor({
+      backend: createNativeRuntimeProcessBackend({
+        helperPath: paths.helper,
+        useWindowsRelayConfinement: true,
+        expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+        runtimeRoots: [dirname(paths.runtime)],
+        workspaceRoot: paths.workspace,
+        gatewayConfinement: policy,
+        windowsFilesystemGrants: [grant],
+        probeWindowsSearchPathAccess,
+        activityLog,
+        spawnHelper: (path): FakeHelper => {
+          copyDirectory = realpathSync(dirname(path));
+          return supervisorChild;
+        },
+      }),
+      qualifications: [request.qualification],
+      planSandbox: planWindowsGatewayRuntimeSandbox,
+    });
+
+    return {
+      activityLog,
+      spawn: (): void => {
+        expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: true });
+      },
+      spawnAsync: (signal = new AbortController().signal) =>
+        Promise.resolve(
+          supervisor.spawnOwnedTreeAsync?.(request, { signal, beforeSpawn: () => undefined }),
+        ),
+      dispatched: () => copyDirectory !== undefined,
+      expectPath: (path, omitted): void => {
+        if (copyDirectory === undefined) throw new Error("Expected a verified launch");
+        const expected = Buffer.concat([
+          encodeLaunchPacket(
+            { ...request, env: { PATH: path, PATHEXT: ".EXE" } },
+            { cwd: paths.workspace, executable: paths.runtime },
+          ),
+          encodeWindowsGatewayGrants([
+            grant,
+            { path: copyDirectory, principal: "tree", access: "read" },
+          ]),
+          encodeWindowsGatewayOpen(policy, request.recoveryHandle),
+        ]);
+        expect(Buffer.concat(packets)).toEqual(expected);
+        const event = activityLog.events.find(
+          (record) => record.op === "runtime.confinement.spawned",
+        );
+        expect(event).toMatchObject({ extra: { windowsPathOmittedCount: omitted } });
+        expect(JSON.stringify(event)).not.toContain(paths.root);
+        supervisorChild.emit("exit", 0);
+      },
+    };
+  }
+
+  it("leaves per-user Git off the AppContainer search path and keeps granted Node", () => {
+    const paths = fixture();
+    const git = searchProgram(paths.root, "per-user/Git/cmd", "git.exe");
+    const node = searchProgram(paths.state, "tools", "node.exe");
+    const attempt = searchPathLaunch(paths, { Path: `${git};${node}`, PATHEXT: ".EXE" });
+    attempt.spawn();
+    attempt.expectPath(realpathSync.native(node), 1);
+  });
+
+  it("keeps machine-wide Git with a proven package ACL and omits another unreadable program", async () => {
+    const paths = fixture();
+    const git = searchProgram(paths.root, "machine-wide/Git/cmd", "git.exe");
+    const other = searchProgram(paths.root, "machine-wide/other", "other.exe");
+    const node = searchProgram(paths.state, "tools", "node.exe");
+    const probe = vi.fn<WindowsDirectoryAccessProbe>(() =>
+      Promise.resolve({ readable: new Set([realpathSync.native(git)]), unavailableCount: 0 }),
+    );
+    const attempt = searchPathLaunch(
+      paths,
+      { PATH: `${git};${other};${node}`, PATHEXT: ".EXE" },
+      probe,
+    );
+    await expect(attempt.spawnAsync()).resolves.toMatchObject({ ok: true });
+    attempt.expectPath([git, node].map((path) => realpathSync.native(path)).join(";"), 1);
+    expect(probe).toHaveBeenCalledExactlyOnceWith(
+      [realpathSync.native(git), realpathSync.native(other)],
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("records one body-free launch phase for missing and unreadable search entries", async () => {
+    const paths = fixture();
+    const node = searchProgram(paths.state, "tools", "node.exe");
+    const unreadable = searchProgram(paths.root, "private-program", "other.exe");
+    const missing = join(paths.root, "uninstalled-program");
+    const denied = new Error(`private-program: cannot read ${unreadable}`);
+    const mock = vi.mocked(lstat);
+    const actual = mock.getMockImplementation();
+    if (actual === undefined) throw new Error("Expected the filesystem mock to wrap lstat");
+    mock.mockImplementation((path, options) =>
+      path === unreadable ? Promise.reject(denied) : actual(path, options),
+    );
+    try {
+      const attempt = searchPathLaunch(paths, {
+        Path: `${missing};${unreadable};${node}`,
+        PATHEXT: ".EXE",
+      });
+      await expect(attempt.spawnAsync()).resolves.toMatchObject({ ok: true });
+      attempt.expectPath(realpathSync.native(node), 2);
+      const events = searchPathEvents(attempt.activityLog);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        correlationId: "run-4068",
+        level: "info",
+        extra: {
+          windowsPathOmittedCount: 2,
+          windowsPathMissingCount: 1,
+          windowsPathFilesystemFailureCount: 1,
+          windowsPathAclFailureCount: 0,
+          windowsPathDeadlineExceeded: false,
+        },
+      });
+      expect(JSON.stringify(events)).not.toMatch(
+        /uninstalled-program|private-program|cannot read/u,
+      );
+      expect(JSON.stringify(events)).not.toContain(paths.root);
+    } finally {
+      mock.mockImplementation(actual);
+    }
+  });
+
+  it("keeps granted programs and accounts for a refused ACL batch before launching", async () => {
+    const paths = fixture();
+    const node = searchProgram(paths.state, "tools", "node.exe");
+    const other = searchProgram(paths.root, "private-acl-probe", "other.exe");
+    const probe = vi.fn<WindowsDirectoryAccessProbe>().mockRejectedValue(new Error(other));
+    const attempt = searchPathLaunch(
+      paths,
+      { Path: `${other};${other};${node}`, PATHEXT: ".EXE" },
+      probe,
+    );
+    await expect(attempt.spawnAsync()).resolves.toMatchObject({ ok: true });
+    attempt.expectPath(realpathSync.native(node), 2);
+    expect(probe).toHaveBeenCalledExactlyOnceWith(
+      [realpathSync.native(other)],
+      expect.any(AbortSignal),
+    );
+    const events = searchPathEvents(attempt.activityLog);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.extra).toMatchObject({
+      windowsPathOmittedCount: 2,
+      windowsPathMissingCount: 0,
+      windowsPathFilesystemFailureCount: 0,
+      windowsPathAclFailureCount: 1,
+      windowsPathDeadlineExceeded: false,
+    });
+    expect(JSON.stringify(events)).not.toContain("private-acl-probe");
+  });
+
+  it("counts missing granted entries on the synchronous launch without an error line", () => {
+    const paths = fixture();
+    const node = searchProgram(paths.state, "tools", "node.exe");
+    const missing = join(paths.state, "uninstalled-program");
+    const attempt = searchPathLaunch(paths, {
+      PATH: `${missing};${node};${missing}`,
+      PATHEXT: ".EXE",
+    });
+    attempt.spawn();
+    attempt.expectPath(realpathSync.native(node), 2);
+    expect(searchPathEvents(attempt.activityLog)).toMatchObject([
+      {
+        level: "info",
+        extra: { windowsPathOmittedCount: 2, windowsPathMissingCount: 2 },
+      },
+    ]);
+    expect(attempt.activityLog.events).not.toContainEqual(
+      expect.objectContaining({ op: "runtime.confinement.failed" }),
+    );
+  });
+
+  it("discards a late ACL answer and records the inspection deadline once", async () => {
+    const paths = fixture();
+    const node = searchProgram(paths.state, "tools", "node.exe");
+    const other = searchProgram(paths.root, "other", "other.exe");
+    const started = deferred<undefined>();
+    const answer = deferred<Awaited<ReturnType<WindowsDirectoryAccessProbe>>>();
+    const attempt = searchPathLaunch(paths, { Path: `${other};${node}`, PATHEXT: ".EXE" }, () => {
+      started.resolve(undefined);
+      return answer.promise;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const spawning = attempt.spawnAsync();
+      await expect(Promise.race([started.promise, spawning])).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(45_000);
+      await expect(spawning).resolves.toMatchObject({ ok: true });
+      attempt.expectPath(realpathSync.native(node), 1);
+      const events = searchPathEvents(attempt.activityLog);
+      expect(events).toMatchObject([
+        { extra: { windowsPathOmittedCount: 1, windowsPathDeadlineExceeded: true } },
+      ]);
+      answer.resolve({ readable: new Set([realpathSync.native(other)]), unavailableCount: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(searchPathEvents(attempt.activityLog)).toEqual(events);
+    } finally {
+      answer.resolve({ readable: new Set(), unavailableCount: 1 });
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a quoted granted directory with a trailing separator and removes empty entries without Git", () => {
+    const paths = fixture();
+    const node = searchProgram(paths.state, "Node Tools", "node.exe");
+    const spelling = process.platform === "win32" ? `${node.toUpperCase()}\\` : `${node}/`;
+    const attempt = searchPathLaunch(paths, { PATH: `;"${spelling}";`, PATHEXT: ".EXE" });
+    attempt.spawn();
+    attempt.expectPath(realpathSync.native(node), 2);
+  });
+
+  it("keeps an explicit empty PATH when no entry can be proven", () => {
+    const paths = fixture();
+    const sibling = searchProgram(paths.root, "state-outside/tools", "other.exe");
+    const redirect = join(paths.state, "redirect");
+    symlinkSync(sibling, redirect, "junction");
+    const attempt = searchPathLaunch(paths, {
+      Path: `${sibling};;relative;${redirect}`,
+      PATHEXT: ".EXE",
+    });
+    attempt.spawn();
+    attempt.expectPath("", 4);
+  });
+
+  it("discards the verified copy if admission is cancelled during the optional ACL probe", async () => {
+    const paths = fixture();
+    const other = searchProgram(paths.root, "other", "other.exe");
+    const controller = new AbortController();
+    const probe = vi.fn<WindowsDirectoryAccessProbe>(() => {
+      controller.abort();
+      return Promise.resolve({ readable: new Set([other]), unavailableCount: 0 });
+    });
+    const attempt = searchPathLaunch(paths, { Path: other, PATHEXT: ".EXE" }, probe);
+    const allocated = vi.mocked(mkdtempSync).mockClear();
+    await expect(attempt.spawnAsync(controller.signal)).resolves.toMatchObject({ ok: false });
+    expect(probe).toHaveBeenCalledOnce();
+    expect(attempt.dispatched()).toBe(false);
+    expect(searchPathEvents(attempt.activityLog)).toHaveLength(0);
+    expect(attempt.activityLog.events).not.toContainEqual(
+      expect.objectContaining({ op: "runtime.confinement.failed" }),
+    );
+    const directory: unknown = allocated.mock.results[0]?.value;
+    if (typeof directory !== "string") throw new Error("Expected a verified copy to dispose");
+    roots.push(directory);
+    await vi.waitFor(() => {
+      expect(existsSync(directory)).toBe(false);
+    });
+  });
+
   it("releases the prepared execution copy when admission closes before spawn", async () => {
     const paths = fixture();
     const request = launch(paths.runtime, paths.workspace);
@@ -334,6 +654,69 @@ describe("a confined Windows launch", () => {
     const serialized = JSON.stringify(activityLog.events);
     expect(serialized).not.toContain("keiko-windows-grants-");
     expect(serialized).not.toContain(CAPABILITY);
+  });
+
+  // #3897: OpenCode's own file tools write the workspace inside the same confinement.
+  function spawnNative(egress: "inherited" | "loopback-only"): {
+    readonly started: () => unknown;
+    readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
+  } {
+    const paths = fixture();
+    const activityLog = createBufferedServerLogSink();
+    const request = launch(paths.runtime, paths.workspace);
+    const supervisor = createRuntimeProcessSupervisor({
+      backend: createNativeRuntimeProcessBackend({
+        helperPath: paths.helper,
+        useWindowsRelayConfinement: true,
+        expectedHelperSha256: createHash("sha256").update("helper").digest("hex"),
+        runtimeRoots: [join(paths.runtime, "..")],
+        workspaceRoot: paths.workspace,
+        gatewayConfinement: createRuntimeGatewayConfinement({
+          gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
+          runId: "run-4068",
+          treeBindingId: "a".repeat(64),
+          envelopeDigest: "b".repeat(64),
+          runtimeArtifactDigest: "c".repeat(64),
+          modelProfileDigest: "d".repeat(64),
+          profile: "keiko-native",
+          egress,
+        }),
+        windowsFilesystemGrants: [
+          { path: paths.state, access: "modify", principal: "tree" },
+          { path: paths.workspace, access: "modify", principal: "tree" },
+        ],
+        activityLog,
+        spawnHelper: (): FakeHelper => new FakeHelper(),
+      }),
+      qualifications: [request.qualification],
+      planSandbox: planWindowsGatewayRuntimeSandbox,
+    });
+    return { started: () => supervisor.spawnOwnedTree(request), activityLog };
+  }
+
+  it("starts a native run confined, and records that its tree writes the workspace", () => {
+    const { started, activityLog } = spawnNative("loopback-only");
+    expect(started()).toMatchObject({ ok: true });
+    expect(
+      activityLog.events.find((record) => record.op === "runtime.confinement.spawned"),
+    ).toMatchObject({
+      correlationId: "run-4068",
+      extra: {
+        profile: "keiko-native",
+        // The private state, the workspace and the supervisor's own copy.
+        windowsTreeGrantCount: 3,
+        windowsWorktreeAccess: "tree-modify",
+      },
+    });
+  });
+
+  // The confinement reaches the gateway only, so a policy that promises more never starts.
+  it("refuses a native run whose policy promises internet access", () => {
+    const { started, activityLog } = spawnNative("inherited");
+    expect(started()).toMatchObject({ ok: false });
+    expect(activityLog.events.map((record) => record.op)).not.toContain(
+      "runtime.confinement.spawned",
+    );
   });
 
   // #4068 B1 crash rule: the supervisor's launch response states what its stale-grant sweep

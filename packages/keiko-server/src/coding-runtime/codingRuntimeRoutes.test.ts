@@ -1393,36 +1393,38 @@ describe("coding runtime routes", () => {
       expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
     });
 
-    it("names Windows exactly while its tool set records no snapshots", () => {
-      expect(productionOpenCodeToolProfile("win32")).not.toBe("native");
-      expect(codingUndoUnavailable("win32")).toBe("windows");
-      expect(productionOpenCodeToolProfile("darwin")).toBe("native");
-      expect(codingUndoUnavailable("darwin")).toBeUndefined();
+    it("keeps the Windows fallback for the legacy direct profile", () => {
+      expect(codingUndoUnavailable("win32", "direct")).toBe("windows");
+      expect(codingUndoUnavailable("darwin", "native")).toBeUndefined();
     });
 
-    // Windows runs have the direct tool set, which records no snapshots (#74).
-    it.each([
-      ["win32", "windows"],
-      ["darwin", undefined],
-      ["linux", undefined],
-    ] as const)("says on %s why a paired operator gets no Undo: %s", async (platform, reason) => {
-      const session = pairedAppSession();
-      const deps = runtime({ codingAppSessionChannel: session.channel });
-      (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
-        Promise.resolve(undefined);
-      const actual = process.platform;
-      Object.defineProperty(process, "platform", { value: platform });
-      try {
-        const answer = await handleCodingRuntimeRevertState(
-          context("", { runId: "run-1" }, runPath, session.cookie),
-          deps,
-        );
-
-        expect((answer.body as { unavailable?: unknown }).unavailable).toBe(reason);
-      } finally {
-        Object.defineProperty(process, "platform", { value: actual });
-      }
+    it("lets Windows native runs report the Undo reason for their own settled turn", () => {
+      expect(
+        codingUndoUnavailable("win32", productionOpenCodeToolProfile("win32")),
+      ).toBeUndefined();
     });
+
+    it.each(["win32", "darwin", "linux"] as const)(
+      "uses run state to report Undo on %s",
+      async (platform) => {
+        const session = pairedAppSession();
+        const deps = runtime({ codingAppSessionChannel: session.channel });
+        (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+          Promise.resolve(undefined);
+        const actual = process.platform;
+        Object.defineProperty(process, "platform", { value: platform });
+        try {
+          const answer = await handleCodingRuntimeRevertState(
+            context("", { runId: "run-1" }, runPath, session.cookie),
+            deps,
+          );
+
+          expect(answer).toEqual({ status: 200, body: { session: "active" } });
+        } finally {
+          Object.defineProperty(process, "platform", { value: actual });
+        }
+      },
+    );
 
     it("reports no undo for a run the runtime cannot revert", async () => {
       const session = pairedAppSession();

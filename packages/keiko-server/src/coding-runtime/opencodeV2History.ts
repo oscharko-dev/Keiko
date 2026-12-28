@@ -211,7 +211,9 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** LEGACY-WINDOWS-TOOLS: admitted MCP names from the mapped profile's relay. */
   readonly mappedMcpToolNames?: Iterable<string> | undefined;
+  /** LEGACY-WINDOWS-TOOLS: whether to project the mapped profile's Windows shell calls. */
   readonly windowsShell?: boolean | undefined;
   /**
    * Whether a `keiko-memory_` tool row is Keiko's own recall (#4698 review): its row then shows the
@@ -1125,46 +1127,36 @@ function compactionKeptMessages(message: Readonly<Record<string, unknown>>): boo
   );
 }
 
-function nativeCompactionActivity(
+function nativeCompactionCandidates(
   message: Readonly<Record<string, unknown>>,
   id: string,
-): OpenCodeCompactionActivity {
+): readonly Candidate[] {
   if (!compactionFits(message)) throw new OpenCodeV2HistoryError("reason=compaction-shape-invalid");
   const compactionIdSha256 = createHash("sha256").update(id, "utf8").digest("hex");
+  // A settled snapshot proves the attempt began. The same candidate key and digest deduplicate
+  // a start already observed while the compaction was running.
+  const activities: OpenCodeCompactionActivity[] = [
+    { event: "started", compactionIdSha256, auto: message.reason === "auto", retainedTail: false },
+  ];
   if (message.status === "failed") {
-    return {
+    activities.push({
       event: "failed",
       compactionIdSha256,
       errorKind: "OpenCodeCompactionFailure",
       finishReason: "error",
-    };
-  }
-  if (message.status === "completed") {
-    return {
+    });
+  } else if (message.status === "completed") {
+    activities.push({
       event: "completed",
       compactionIdSha256,
       retainedTail: compactionKeptMessages(message),
-    };
+    });
   }
-  // A running compaction has kept nothing yet: the completed one says what it kept.
-  return {
-    event: "started",
-    compactionIdSha256,
-    auto: message.reason === "auto",
-    retainedTail: false,
-  };
-}
-
-function nativeCompactionCandidate(
-  message: Readonly<Record<string, unknown>>,
-  id: string,
-): Candidate {
-  const compaction = nativeCompactionActivity(message, id);
   // Compaction failure is an observation; only native execution settlement ends the task.
-  return {
+  return activities.map((compaction) => ({
     ...candidate(`${id}:compaction:${compaction.event}`, "observation", compaction),
     compaction,
-  };
+  }));
 }
 
 function messageCandidates(
@@ -1199,7 +1191,7 @@ function messageCandidates(
       textCandidate(id, 0, userDisplay ?? visibleUserText(message), occurredAt),
     ];
   }
-  if (message.type === "compaction") return [nativeCompactionCandidate(message, id)];
+  if (message.type === "compaction") return nativeCompactionCandidates(message, id);
   if (message.type === "idle") return idleCandidates(id, message.outcome, children);
   const reports = subagentReportCandidates(message, id, children);
   if (reports.length > 0) return reports;

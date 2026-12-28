@@ -14,7 +14,7 @@ import type { UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
 import type { CodingToolActionRequest } from "./codingToolIpc.js";
 import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 
-/** A server-verified target and the mapped direct profile. No helper state changes this selection. */
+/** LEGACY-WINDOWS-TOOLS: identifies the mapped Windows profile from the verified target. */
 export function isWindowsMappedWorkbench(
   profile: OpenCodeToolProfile,
   target: UpdatePortableTarget | undefined,
@@ -24,6 +24,7 @@ export function isWindowsMappedWorkbench(
 
 // On Windows, 1.8.0 limits project commands to governed checks. The mode and supervisor
 // cannot enable general commands. Keep the binding code for separate qualification.
+// LEGACY-WINDOWS-TOOLS: the mapped profile's Windows shell binding.
 export function windowsWorkbenchShellEnabled(): boolean {
   return false;
 }
@@ -73,7 +74,7 @@ export function isAgentAdmitted(
   return customAgents && isCodingWorkbenchAgent(agent) && selectable?.includes("plan") === true;
 }
 
-/** The Windows mapped sidecar can relay a selected Knowledge Pod with its read-only tools. */
+/** LEGACY-WINDOWS-TOOLS: the mapped sidecar can relay a selected Knowledge Pod's read-only tools. */
 export function runtimeServesMappedKnowledge(
   runtimeSource: CodingWorkbenchRuntimeSource,
   profile: OpenCodeToolProfile,

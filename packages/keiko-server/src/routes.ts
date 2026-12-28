@@ -148,6 +148,7 @@ import {
   handleGetGitHubIssueReaderAuthorization,
   handlePutGitHubIssueReaderAuthorization,
 } from "./coding-context/githubAuthorizationRoutes.js";
+import { handleGetWindowsRunChoice, handlePutWindowsRunChoice } from "./windows-run-choice.js";
 import { handleCodingWorkbenchIssuePreview } from "./coding-context/issuePreviewRoutes.js";
 import {
   handleGetMemoryAutonomyPolicy,
@@ -1980,6 +1981,17 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "PUT",
     pattern: "/api/coding-workbench/protection-notice",
     handler: protectionNotice.close,
+  },
+  // #4931: how the runs of one project work on Windows; stored under the repository's id.
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/windows-run-choice",
+    handler: handleGetWindowsRunChoice,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/coding-workbench/windows-run-choice",
+    handler: handlePutWindowsRunChoice,
   },
   // The person allows or declines working without the Windows sandbox. A yes to runs holds until Keiko exits.
   {

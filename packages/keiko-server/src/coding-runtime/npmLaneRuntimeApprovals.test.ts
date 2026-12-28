@@ -55,13 +55,13 @@ describe("npm-lane runtime approvals", () => {
       helperSizeBytes: 128_512,
       helperSourceCommit: "d88ac1cb81652776af37590014afb8482d3cb764",
       helperSourceTreeSha256: "88fb376091f406c3fa63c05d0f963d7ba038f650c0824f893ac77089bb30b28b",
-      upstreamVersion: "2.5.1",
+      upstreamVersion: "2.6.7",
       adapterName: "keiko-coding-sidecar",
       adapterVersion: "2",
-      executableTreeSha256: "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
+      executableTreeSha256: "9dd6b3c827dc8685597678b3809e45bdee9e3efa1c98bd159f8637a744ef1387",
       licenseSha256: "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b",
       protocolSchemaSha256: approvedRuntime().protocolSchema.sha256,
-      sbomSha256: "228cfd49631dcc99d270ca27a809ceb767f12d71ec4ae34ff40546ed6e539a28",
+      sbomSha256: "48804115106d9e70440127dcea5c5222b92f311897e4adb577e8f61a8025bf69",
       runtimeSupervisor: {
         // #4698: the release relay built on windows-latest with host admission for steps.
         sha256: "aea858539988850aef965a7af2ad8a042afaeada5e2da2d5d4138a0a6d73708f",
@@ -171,19 +171,22 @@ describe("npm-lane runtime approvals", () => {
 
   // #4546: an installation still holding a 2.2.5 runtime package is told to update, never that its
   // payload was tampered with.
-  it("names the retired 2.1.4, 2.2.5, 2.4.1 and 2.4.2 executable trees and nothing else", () => {
+  it("names the retired 2.1.4, 2.2.5, 2.4.1, 2.4.2 and 2.5.1 executable trees and nothing else", () => {
     expect([...NPM_LANE_RETIRED_EXECUTABLE_TREES].sort()).toEqual([
       "034b678cefefdf60a007550915d7521a5d0ed0848c613562140a08d3837c62c4",
       "2849500e72a3a421e86fa2b07a0e72c98dd3358e05ae5c8522e1772083dc31c1",
       "2ebf820d99c5df9d9097268f763ae406aceff555322dbd1fcb66f1ff2b85cff8",
       "4c93d7ebdb8deee2805770c2682eb938fb1ab91c710d77c5b2bf703ebe1ad836",
+      "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
       "803605436afeb74d8d42109b1471922077d1b150c687865347c73e19005c7330",
+      "8673736514bc856e25325ab6119c99a39985a8596dd5e4b6a994ed355f5c5995",
       "90c59877d8fd7b0d25279bb926194f6cc1a356421d380d54eeb29646ef32046e",
       "aefa2a550f7468a18e5abad1b90a2b5aba33703e126870272425dfcf808626df",
       "c29fb7e5a9593e8072f0694ca1156e761386901fb4f53ac527ca863d2d40eba0",
       "d340f0ec1e6a40325355aede405fd77577f2589d82d06dd40dadd4bd54e1c4b5",
       "d4792443ecee7527ba15c6a09a0799e68f9d6904bfe5022bdd1b15ac5eee7a87",
       "dd29f79df0af9b1ce293465f2ff1e2dfb4e740872509d75b23c4948dd4d72131",
+      "e27395aaa485a8d89dcdb94436a99e1adc0bc6212b85b3a7e9d6ccd77cec92e4",
     ]);
     for (const approval of Object.values(NPM_LANE_RUNTIME_APPROVALS))
       expect(NPM_LANE_RETIRED_EXECUTABLE_TREES.has(approval.executableTreeSha256)).toBe(false);

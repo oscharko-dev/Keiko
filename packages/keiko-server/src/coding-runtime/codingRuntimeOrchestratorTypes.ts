@@ -1,6 +1,10 @@
+import type {
+  CodingWorkbenchRuntimeRevertUnavailable,
+  CodingWorkbenchSlotHold,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
-import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
@@ -217,6 +221,8 @@ export interface CodingRuntimeSettledFacts {
   readonly acceptedMode: CodingWorkbenchMode | undefined;
   readonly identity: Pick<CodingWorkbenchRuntimeSnapshot, "modelId" | "agent"> | undefined;
   readonly latestChecks?: CodingWorkbenchRuntimeSnapshot["latestChecks"];
+  /** The run's last turn changed files and the run offers no Undo for them. */
+  readonly undoUnavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
 }
 
 export interface CodingRuntimeOrchestratorDeps {
@@ -240,6 +246,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly eventHub: CodingRuntimeEventHub;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly reconcileWindowsRoot?: typeof reconcileInterruptedWindowsRoot | undefined;
+  /** Pairing stays held here while startup looks for the programs of an interrupted run. */
+  readonly pairingHold?: Pick<PairingHold, "hold" | "release"> | undefined;
   readonly claimContinuingTask?:
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
   readonly claimRecoveryRetry?:
@@ -267,6 +275,8 @@ export interface CodingRuntimeOrchestratorDeps {
    * the continuation keeps its shell form, as before.
    */
   readonly taskHasShellTool?: boolean | undefined;
+  /** A sandboxed native run has no shell although its profile offers one. */
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   /** Whether the run's tool-call or patch budget is used up (#4491); absent reads as not. */
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   /** Refuses a start that would work without the Windows sandbox before the person allowed it. */

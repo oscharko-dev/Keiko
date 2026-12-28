@@ -157,18 +157,22 @@ existing `workspace-read-too-large` refusal (with model-facing guidance to searc
 body-free failed-read event. Files above 1 MiB remain refused; neither a tool argument nor this loader can
 override the pinned helper ceiling.
 
-On the native profile the same read reaches the model through the producer's own
-instruction plugin instead of the first message (#3900 AC3, 2026-10-25). Keiko writes it, under a
-header that labels it repository-authored and untrusted and grants no authority, to `AGENTS.md` in
-the run's private configuration directory: the pinned runtime's global instruction file,
-which the agent cannot write. The producer watches that one slot from launch (a configured
-`instructions` source is watched only when it exists at launch, so it would miss a file created
-during the run), so Keiko refreshes the copy before the launch and before every turn, through the
-same exact-workspace read, renaming a complete file into place or removing it when nothing is
-admitted. After a change the turn waits out the producer's watcher before its prompt, so an edit, a
-file the guided `init` command creates and a removal reach the next model call as the producer's
-own instruction update. The initial turn then attaches no block, so the text reaches the model
-once; the mapped profiles keep the first-message block. The copy carries the whole
+On the native profile the same read reaches the model through OpenCode's session instructions
+(#3900 AC3). Keiko writes the verified text under a header that labels it repository-authored and
+untrusted and grants no authority. The private configuration directory protects the copy from the
+agent. Keiko refreshes it before launch and before every Workbench turn by using the exact-workspace
+read, renaming a complete file into place or removing it when nothing is admitted. On native prompt
+admission, OpenCode's hook reads that copy and awaits updates to the current session's own
+instruction entries. The entry keys are reserved for this copy. Values are split in order when
+needed to fit OpenCode's per-entry JSON limit without changing Keiko's copy budget. Unchanged
+entries stay in place and obsolete entries are removed. The entries live in OpenCode's private
+session database under the existing session custody rules. A missing copy clears the entries. An
+unexpected error reading the private copy or updating the entries fails prompt admission, since
+the new prompt's instructions cannot be established. OpenCode carries the verified changes into the
+next model step, including when a subagent receives a prompt. This is the path for both an edit by
+the person and a file created by the guided `init` command, even when file watching is disabled.
+The initial turn carries the text once in the native instructions. The mapped profiles keep the
+first-message block. The copy carries the whole
 credential-masked file, as a standalone run loads its AGENTS.md (2026-10-29): the 64 KiB/3,200-line cut
 belongs to the first-message block alone. It is bounded by the helper's 1 MiB ceiling and by a
 per-request copy budget, half the model's input window at three bytes per token
@@ -993,11 +997,15 @@ The existing rejection operation records the closed `native-read-refused` reason
 A separately pinned `KSR3/KSS3` facet supplies bytes, ranges, descriptor metadata and immediate
 directory entries to original native file consumers. A verified helper declares it only when its
 verified source is the helper source of a current runtime approval
-(`secureWorkspaceReadNativeProtocol`, never on Windows); the published 1.1.3 helper keeps text IO
-only, so the repository-item loader reports `listing-unavailable` there until the replacement
-runtime packages are published (#3897 review, #3898). Its collected output limit is
-64 MiB, matching the pinned original process-backed Files contract; directory overflow is refused
-without partial entries. Existing public text/snapshot limits and consumers retain their contracts.
+(`secureWorkspaceReadNativeProtocol`). The Windows helper retains text IO. Its Workbench
+repository-item scanner uses the bounded candidate listing for the fixed Markdown source folders
+and only admits a definition after its own verified secure read (ADR-0163 D5). It reads the fixed
+project config files only to retain agent restrictions on this path. A folder exchanged and restored
+during enumeration may supply foreign candidate names. The file reader must independently prove
+every definition's location before admission. This restores Markdown discovery with the shipped
+Windows text reader. The native facet's collected output limit is 64 MiB, matching the pinned
+original process-backed Files contract; directory overflow is refused without partial entries.
+Existing public text/snapshot limits and consumers retain their contracts.
 The existing read/edit port owns its private primitive forwarding, with the same current producer,
 authority guard and accepted-root pre/postflight. It records closed outcomes on the existing
 `coding-runtime.workspace-read` line; response bytes and rejected content never enter evidence.
@@ -1582,8 +1590,11 @@ the reasoning that providers return beside the answer (LiteLLM's `reasoning_cont
   (state `learned-until-restart`).
   Full-history providers still use the existing fresh Coding session/history replay path for native
   resume and fork requests.
-  A full-history provider's startup handshake also uses a scratch session on a fresh run, so a
-  synthetic readiness reply never becomes an uncached historical assistant message.
+  Every OpenCode V2 startup handshake uses a scratch session. The gateway answers its exact
+  probe locally with a short terminal reply, so OpenCode completes the step without sending an
+  empty-answer continuation. The handshake verifies that the scratch ID differs from the bound
+  working session ID and removes the scratch session before the first task prompt. Model admission
+  and the running-only CI-repair recheck retain their usual authority checks.
   The Activity Log records `gateway.reasoning-history` states and byte/message counts only.
   The text beside a tool call remains ordinary assistant content and is preserved (#3907 AC3).
 - **Runtime part types require version qualification.** OpenCode's admitted source
@@ -1830,7 +1841,15 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   The native profile offers the producer's `execute` tool with the ordinary tools, and its catalog
   lists exactly the eight `tools.opencode.*` management tools (session rename and move, worktree
   create, list and remove, model search, MCP resource listing and reading); `read`, `edit`,
-  `shell` and `write` are not callable inside it. Facts of the pinned producer that the policy
+  `shell` and `write` are not callable inside it. **OpenCode 2.6 (#4940):** the producer now runs
+  a direct tool from a program when the program names it, although the catalog does not list it.
+  The generated policy plugin refuses that: its `execute.before` hook blocks every call made inside
+  a program whose tool is registered with `codemode: false` (the producer's own test for what
+  belongs to Code Mode), and first asks the policy under the unclassified action
+  `codemode_direct_tool`, so the refusal is recorded as `coding-runtime.native-policy.decided`
+  (`permission` `other`, `unsupported-action`). The same hook covers Keiko's own tools. 2.6 also
+  raised the subagent nesting default to 2 and no longer denies `general` the `subagent` tool;
+  Keiko sets `experimental.subagent_depth` to 1, and a child is offered no `subagent` tool. Facts of the pinned producer that the policy
   plugin's governance of Code Mode relies on, each pinned by the same real-binary suite through a
   test-only probe plugin: `tool.hook("execute.before")` fires for the `execute` call (input
   `{ code }`) and for every nested call, under the effective tool name (`opencode_worktree_create`)
@@ -2018,7 +2037,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   coalition reaps it with the tree. Only a darwin or linux host has that env-scrubbing launcher; on any
   other platform (Windows today, #4068 W10) `openCodeNativeMcpAdmission` omits every local server not
   reached through the relay, with its tools and grants, rather than start it with the inherited
-  environment, and `coding-runtime.native-mcp-local.refused` records the refused count only. This is a
+  environment, and `coding-runtime.native-mcp-local.refused` records the refused count only. A sandboxed
+  Windows run keeps the relayed ones (ADR-0043 D21, "Local MCP servers"). This is a
   static refusal, not a Windows launcher and not a Windows qualification pass. A remote server is
   written only for Full access; without an
   operator-named issuer its OAuth stays off.
@@ -2157,10 +2177,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   per-item admission and its plugin API has no late `config` hook, so the native launch profile
   sets `OPENCODE_DISABLE_PROJECT_CONFIG=true` for every tool profile: nothing under the workspace
   is a configuration layer, runs as a plugin, or selects a provider, model, credential or
-  permission. The workspace-root `AGENTS.md` still reaches the model as Keiko's own bounded,
-  untrusted copy in the producer's global instruction slot (ADR-0137 D1), and the producer's
-  `read` loads the nested `AGENTS.md` files between its target and the workspace root. Keiko's
-  generated plugins load from the private discovery directory, which the switch does not touch.
+  permission. Keiko's generated prompt hook reads the bounded, untrusted copy of the workspace-root
+  `AGENTS.md` from private configuration and installs it as native session instructions (D1).
+  The producer's `read` loads the nested `AGENTS.md` files between its target and the workspace
+  root. Keiko's generated plugins load from the private discovery directory, which the switch does
+  not touch.
   The restriction stands for what is executable or authoritative: the project `opencode.json`,
   every plugin, the project's own instruction discovery and `instructions` sources, `.claude/`
   and MCP configuration do not load as a layer. Keiko itself admits what is data in them: the
@@ -2299,10 +2320,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     admitted: an override alone would define a bare agent, and would bring a refused one back without
     its restrictions. The person is told once per run which agents it does not offer, by name and one
     of six closed causes (`native-project-agents-refused`); the Activity Log keeps counts. The
-    mapped profiles (Windows and Linux) take no agent, command or skill of the project: there Keiko
-    only reads which ones it defines, copies nothing, and the same notice names up to 32 of each kind
-    as `unsupported`. The Windows reader lists no folder, and it may be absent or refused, so there
-    the server lists the few item folders itself, for these names alone (ADR-0163 D5). The run's
+    mapped profiles (Linux and the legacy Windows profile) take no agent, command or skill of the
+    project. Keiko reads the configured names, and the notice names up to 32 of each kind as
+    `unsupported`. On the legacy Windows profile, the server lists the item folders for these names
+    when the secure reader does not supply a directory listing (ADR-0163 D5). The run's
     snapshot repeats both once-per-run facts about agents, so that a reload during or after the run
     still finds them until Keiko itself is restarted. A
     Markdown item wins over a configuration entry of the same name; the configuration entry is
@@ -2809,7 +2830,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   existing delivery policy decides, ADR-0138 D3 item 5); `keiko_git_execute` redeems only an
   approved proposal, and merge has no tool. The tools register as the mapped profiles register them
   (`codemode: false`, the `permission` option set to their own name): a Code Mode program cannot
-  call them (`Unknown tool`), and the producer hides them from an agent whose rules deny them, so
+  call them (refused by the policy plugin since OpenCode 2.6, see above), and the producer hides them from an agent whose rules deny them, so
   Explore (`*` denied) is never offered them while Build, General and Plan (`*` allowed) are, as
   they have the shell. The producer evaluates **no permission** for a plugin tool, measured on the pinned
   executable with a probe plugin beside the real policy (`opencodeNativeDelivery.real.test.ts`):
@@ -3191,8 +3212,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   volume alias are refused for a shell child, an interpreter and a descendant; loopback works in
   every mode; a non-loopback destination is refused before traffic below Full access; Git, node
   and npm still run from the workspace; the nested workspace inside the denied state root still
-  works). The native profile is selected on macOS only (`productionOpenCodeToolProfile`); Linux
-  and Windows keep the governed mapped profile until their boundary is qualified, and both Linux
+  works). `productionOpenCodeToolProfile` selects the native profile on macOS and Windows. Windows
+  limits runs through the AppContainer supervisor (ADR-0043 D21). Linux uses the governed mapped
+  profile, and both Linux
   wrappers refuse a native plan (`native-linux-backend-unqualified`). The PR audit executed the
   earlier bubblewrap mount plan in a Linux container: a shell child still read a workspace `.env`
   (credential-named files cannot be named in a mount namespace without enumerating the tree), and
@@ -3988,7 +4010,7 @@ relay entry and reader identity; nothing is shared between runs or Workbench slo
 run-memory ledger, which is shared on purpose so start context and recalls of one run land in one
 "Memories used" list whichever Workbench serves it.
 
-- On Windows, the qualified direct profile with explicit MCP selection also offers
+- The legacy Windows direct profile with explicit MCP selection offers
   `keiko-knowledge` for read-only context. The same binding, confirmation, local scope and model-use
   policy apply with a verified supervisor or a verified unavailable supervisor. The mapped relay
   checks the admitted run host's tool catalog alongside any explicitly chosen Settings servers.

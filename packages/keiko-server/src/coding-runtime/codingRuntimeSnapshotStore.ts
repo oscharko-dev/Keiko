@@ -131,6 +131,7 @@ export interface CodingRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   readonly processGuardUnavailable?: true | undefined;
   readonly windowsProcessTracking?: true | undefined;
+  readonly windowsSandboxDeclined?: true | undefined;
   readonly processGuardUnanswered?: true | undefined;
   readonly processEnd?: ProcessEnd | undefined;
   /** The person closed the note this ended run left. */
@@ -348,9 +349,17 @@ export interface CodingRuntimeSnapshotStore {
   readonly workbenchSlotOf?: (runId: string) => number | undefined;
   /** True only for the first incomplete rollback on this run. */
   readonly recordRollbackIncomplete?: (runId: string) => boolean;
-  readonly recordProcessGuardUnavailable?: (runId: string, windowsProcessTracking?: true) => void;
+  readonly recordProcessGuardUnavailable?: (
+    runId: string,
+    windowsProcessTracking?: true,
+    windowsSandboxDeclined?: true,
+  ) => void;
   /** Internal bootstrap identity. Only the cleanup status belongs in a snapshot. */
-  readonly recordWindowsRoot?: (runId: string, root: InterruptedWindowsRoot) => void;
+  readonly recordWindowsRoot?: (
+    runId: string,
+    root: InterruptedWindowsRoot,
+    windowsSandboxDeclined?: true,
+  ) => void;
   readonly readWindowsRoot?: (runId: string) => InterruptedWindowsRoot | undefined;
   /** Whether the programs of an ended run are proven gone. It never changes the run's result. */
   readonly recordProcessEnd?: (runId: string, result: ProcessEnd) => void;
@@ -441,6 +450,7 @@ interface Row {
   readonly rollback_incomplete: number;
   readonly process_guard_unavailable: number;
   readonly windows_process_tracking: number;
+  readonly windows_sandbox_declined: number;
   readonly windows_cleanup: ProcessEnd | null;
   readonly recovery_acknowledged_at: string | null;
   readonly stop_cause: CodingWorkbenchStopCause | null;
@@ -591,7 +601,8 @@ function windowsRootStore(
   slot: number | null,
 ): Pick<WindowsRecoveryStore, "recordWindowsRoot" | "readWindowsRoot"> {
   const marker = db.prepare(`
-    UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1
+    UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1,
+      windows_sandbox_declined = MAX(windows_sandbox_declined, ?)
     WHERE run_id = ? AND (? IS NULL OR workbench_slot = ?) AND terminal_at IS NULL
       AND state IN ('starting', 'ready', 'running', 'paused', 'awaiting-approval', 'stopping')
       AND (process_guard_unavailable = 0 OR windows_process_tracking = 1)
@@ -609,7 +620,7 @@ function windowsRootStore(
     WHERE r.run_id = ? AND r.pid IS NOT NULL AND (? IS NULL OR s.workbench_slot = ?)
   `);
   return {
-    recordWindowsRoot(runId, root): void {
+    recordWindowsRoot(runId, root, windowsSandboxDeclined): void {
       assertId(runId, "runId");
       const { pid, createdAt, bootTime } = checkedWindowsRoot(
         root.pid,
@@ -617,7 +628,8 @@ function windowsRootStore(
         root.bootTime,
       );
       withImmediateTransaction(db, () => {
-        if (marker.run(runId, slot, slot).changes !== 1)
+        const declined = windowsSandboxDeclined === true ? 1 : 0;
+        if (marker.run(declined, runId, slot, slot).changes !== 1)
           throw new Error("active Windows runtime was not found");
         if (write.run(runId, pid, createdAt ?? null, bootTime ?? null).changes !== 1)
           throw new Error("Windows runtime identity already recorded");
@@ -669,6 +681,7 @@ export function createCodingRuntimeRunStore(
 ): CodingRuntimeRunStore {
   const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode,
     admitted_identities, rollback_incomplete, process_guard_unavailable, windows_process_tracking,
+    windows_sandbox_declined,
     (SELECT cleanup FROM coding_windows_runtime_recovery
       WHERE run_id = coding_runtime_snapshots.run_id) AS windows_cleanup`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
@@ -724,7 +737,7 @@ export function createCodingRuntimeRunStore(
   const recordRollback = (runId: string, slot: number | null): boolean =>
     markIncomplete.run(runId, slot, slot).changes === 1;
   const recordProcessGuardUnavailable = db.prepare(
-    "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = MAX(windows_process_tracking, ?) WHERE run_id = ?",
+    "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = MAX(windows_process_tracking, ?), windows_sandbox_declined = MAX(windows_sandbox_declined, ?) WHERE run_id = ?",
   );
   const freshReasonOf = db.prepare(
     "SELECT fresh_session_reason FROM coding_runtime_snapshots WHERE run_id = ?",
@@ -884,12 +897,13 @@ export function createCodingRuntimeRunStore(
     get: one,
     workbenchSlotOf: (runId): number | undefined =>
       (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
-    recordProcessGuardUnavailable(runId, windowsProcessTracking): void {
-      if (
-        recordProcessGuardUnavailable.run(windowsProcessTracking === true ? 1 : 0, runId)
-          .changes !== 1
-      )
-        throw new Error("runtime snapshot was not found");
+    recordProcessGuardUnavailable(runId, windowsProcessTracking, windowsSandboxDeclined): void {
+      const { changes } = recordProcessGuardUnavailable.run(
+        windowsProcessTracking === true ? 1 : 0,
+        windowsSandboxDeclined === true ? 1 : 0,
+        runId,
+      );
+      if (changes !== 1) throw new Error("runtime snapshot was not found");
     },
     recordFreshSessionReason(runId, reason): void {
       assertId(runId, "runId");
@@ -1102,6 +1116,7 @@ function guardStatus(
   CodingRuntimeSnapshot,
   | "processGuardUnavailable"
   | "windowsProcessTracking"
+  | "windowsSandboxDeclined"
   | "processGuardUnanswered"
   | "processEnd"
   | "noteClosed"
@@ -1109,6 +1124,7 @@ function guardStatus(
   return {
     ...(row.process_guard_unavailable === 1 ? { processGuardUnavailable: true } : {}),
     ...(row.windows_process_tracking === 1 ? { windowsProcessTracking: true } : {}),
+    ...(row.windows_sandbox_declined === 1 ? { windowsSandboxDeclined: true } : {}),
     ...(row.process_guard_unavailable === 1 && windowsStartCheckUnanswered(row.run_id)
       ? { processGuardUnanswered: true }
       : {}),

@@ -1409,6 +1409,52 @@ export interface UpdateGitHubIssueReaderAuthorizationWire {
   readonly expectedRevision: number;
 }
 
+/**
+ * How the runs of one project work on Windows: inside Keiko's sandbox without a shell, or under the
+ * same conditions as OpenCode alone, with a shell.
+ */
+export const WINDOWS_RUN_CHOICES = ["sandbox", "standalone"] as const;
+export type WindowsRunChoice = (typeof WINDOWS_RUN_CHOICES)[number];
+
+/** `offered: false` means this installation has one way only, so there is nothing to choose or show. */
+export type WindowsRunChoiceWire =
+  | { readonly offered: false }
+  | {
+      readonly offered: true;
+      readonly repositoryId: string;
+      readonly choice: WindowsRunChoice;
+      readonly revision: number;
+      /** Names the folder that is at the project's place now, when Keiko can tell. */
+      readonly folder?: string;
+    };
+
+export interface UpdateWindowsRunChoiceWire {
+  /** The registered project path; intent only, exactly as for the GitHub grant above. */
+  readonly repositoryPath: string;
+  readonly choice: WindowsRunChoice;
+  readonly expectedRevision: number;
+  /** The `folder` the person was shown. "standalone" is refused for any other. */
+  readonly folder?: string;
+}
+
+const WINDOWS_RUN_CHOICE_UPDATE_KEYS: ReadonlySet<string> = new Set([
+  "repositoryPath",
+  "choice",
+  "expectedRevision",
+  "folder",
+]);
+
+const MAX_WINDOWS_RUN_CHOICE_FOLDER_CHARS = 128;
+
+function isShownFolder(value: unknown): value is string | undefined {
+  return (
+    value === undefined ||
+    (typeof value === "string" &&
+      value.length > 0 &&
+      value.length <= MAX_WINDOWS_RUN_CHOICE_FOLDER_CHARS)
+  );
+}
+
 const AUTHORIZATION_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "repositoryPath",
   "authorized",
@@ -1427,6 +1473,29 @@ function isBoundedRepositoryPath(value: unknown): value is string {
     value.length <= MAX_GITHUB_ISSUE_READER_REPOSITORY_PATH_CHARS &&
     !value.includes("\0")
   );
+}
+
+function isRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isWindowsRunChoice(value: unknown): value is WindowsRunChoice {
+  const choices: readonly unknown[] = WINDOWS_RUN_CHOICES;
+  return choices.includes(value);
+}
+
+export function parseUpdateWindowsRunChoiceWire(
+  value: unknown,
+): UpdateWindowsRunChoiceWire | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { repositoryPath, choice, expectedRevision, folder } = value as Record<string, unknown>;
+  if (Object.keys(value).some((key) => !WINDOWS_RUN_CHOICE_UPDATE_KEYS.has(key))) return undefined;
+  if (!isShownFolder(folder)) return undefined;
+  return isBoundedRepositoryPath(repositoryPath) &&
+    isWindowsRunChoice(choice) &&
+    isRevision(expectedRevision)
+    ? { repositoryPath, choice, expectedRevision, ...(folder === undefined ? {} : { folder }) }
+    : undefined;
 }
 
 export function parseUpdateGitHubIssueReaderAuthorizationWire(

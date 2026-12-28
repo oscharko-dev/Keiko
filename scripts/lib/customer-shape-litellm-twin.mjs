@@ -243,6 +243,9 @@ async function handleTwinChat(request, response, requests, behavior) {
       truncated: false,
       deliveredToolCall: false,
       completedDiscoveryResult: hasCompletedWorkspaceDiscoveryResult(body),
+      // A yes or no about a synthetic marker a proof looks for, never the request body itself.
+      carriesMarker:
+        behavior.marker !== undefined && JSON.stringify(body).includes(behavior.marker),
     };
     requests.push(observed);
     if (rejectsStreaming(body, behavior)) {
@@ -495,6 +498,7 @@ function twinBehavior(options) {
     acceptedStreamDelayMs: 0,
     workspaceDiscoveryPending: false,
     truncateNextAcceptedStream: false,
+    marker: options.marker,
     ...(options.transportOnly
       ? {
           transport: {

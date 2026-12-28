@@ -1139,6 +1139,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.loading": "Neueste begrenzte Änderungen werden geladen…",
   "codingWorkbench.changes.bindingLost":
     "Die Aufgaben-Workspace-Bindung des Laufs ist nicht mehr verfügbar. Es wird kein Diff angezeigt.",
+  "codingWorkbench.changes.noRepositoryTitle": "Keine Liste der geänderten Dateien",
+  "codingWorkbench.changes.noRepositoryBody": "Dieser Ordner ist kein Git-Repository.",
   "codingWorkbench.changes.unavailable": "Änderungen sind nicht verfügbar",
   "codingWorkbench.changes.unavailableLine":
     "Dieser Browser ist möglicherweise nicht verbunden; es wird kein veralteter Diff angezeigt.",
@@ -1891,7 +1893,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.windows.title": "Dieser Lauf arbeitet ohne Windows-Sandbox",
   "codingWorkbench.protection.windows.body":
     "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
-  "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, ist auf diesem Computer nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
+  "codingWorkbench.protection.windows.detail": String.raw`Keikos Hilfsprogramm für die Sandbox, keiko-runtime-supervisor.exe, war bei diesem Lauf nicht verfügbar. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun. Falls deine Organisation das Programm blockiert, kann deine IT es über den Hash der Datei freigeben, der sich mit einem Update ändern kann. Die Datei liegt im Ordner runtime\native der Keiko-Installation. Keiko startet eine geprüfte Kopie davon aus einem temporären Ordner, deshalb reicht eine Regel für den Pfad nicht.`,
+  "codingWorkbench.protection.chosen.body":
+    "Das hast du für das Projekt gewählt. Befehle haben die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter.",
+  "codingWorkbench.protection.chosen.change": "Schutz ändern",
   "codingWorkbench.protection.unanswered.body":
     "Die Prüfung vor dem Start des Sandbox-Hilfsprogramms bekam innerhalb einer Minute keine Antwort. Der Lauf hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter.",
   "codingWorkbench.protection.unanswered.detail": String.raw`Keikos Prüfung vor dem Start des Sandbox-Hilfsprogramms hat innerhalb einer Minute keine Antwort bekommen. Der Lauf hat deshalb die Datei- und Netzwerkrechte deines Kontos. Modus, Freigaben und Prüfprotokoll gelten weiter. Du musst nichts tun: Sobald das Hilfsprogramm die Prüfung richtig beantwortet, nutzt der nächste Lauf wieder die Sandbox. Bleibt es dabei, frag deine IT, ob die Anwendungskontrolle keiko-runtime-supervisor.exe im Ordner runtime\native der Keiko-Installation oder Windows PowerShell aufhält.`,
@@ -1901,6 +1906,35 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.protection.link": "So schützt Keiko Läufe",
   "codingWorkbench.protection.newTab": "(öffnet einen neuen Tab)",
   "codingWorkbench.protection.close": "Hinweis schließen",
+  "codingWorkbench.windowsRunChoice.title": "Schutz unter Windows",
+  "codingWorkbench.windowsRunChoice.scope": "Für dieses Projekt, ab dem nächsten Lauf.",
+  "codingWorkbench.windowsRunChoice.sandbox.title": "In Keikos Sandbox",
+  "codingWorkbench.windowsRunChoice.sandbox.body":
+    "Windows begrenzt, welche Dateien und welches Netzwerk ein Lauf erreicht. Keiko kann die Shell nicht nutzen.",
+  "codingWorkbench.windowsRunChoice.sandbox.blocked":
+    "Keikos Hilfsprogramm für die Sandbox war bei diesem Lauf nicht verfügbar. Solange das so ist, arbeiten Läufe ohne Sandbox und ohne Shell. Falls deine Organisation das Programm blockiert, kann deine IT es erlauben.",
+  "codingWorkbench.windowsRunChoice.standalone.title": "Wie OpenCode allein, mit Shell",
+  "codingWorkbench.windowsRunChoice.standalone.body":
+    "Windows setzt keine Grenze. Ein Befehl kann alles lesen und ändern, was dein Konto kann, auch Keikos gespeicherte Zugangsdaten auf diesem Computer. Im Vollzugriff fragt Keiko vorher nicht.",
+  "codingWorkbench.windowsRunChoice.apply": "Für dieses Projekt übernehmen",
+  "codingWorkbench.windowsRunChoice.applied": "Übernommen. Gilt ab dem nächsten Lauf.",
+  "codingWorkbench.windowsRunChoice.notSaved.title": "Deine Wahl wurde nicht gespeichert",
+  "codingWorkbench.windowsRunChoice.notSaved.body":
+    "Für das Projekt gilt weiter, was vorher galt. Übernimm sie noch einmal.",
+  "codingWorkbench.windowsRunChoice.unconfirmed.title":
+    "Keiko konnte nicht bestätigen, ob deine Wahl gespeichert ist",
+  "codingWorkbench.windowsRunChoice.unconfirmed.body":
+    "Markiere, was gelten soll, und übernimm es noch einmal.",
+  "codingWorkbench.windowsRunChoice.changed.title":
+    "Die Wahl wurde in einem anderen Fenster geändert",
+  "codingWorkbench.windowsRunChoice.changed.body":
+    "Markiert ist, was jetzt gilt. Willst du etwas anderes, wähle noch einmal.",
+  "codingWorkbench.windowsRunChoice.unproven.title":
+    "Keiko konnte den Projektordner nicht verifizieren",
+  "codingWorkbench.windowsRunChoice.unproven.body": "Die Auswahl wurde nicht übernommen.",
+  "codingWorkbench.windowsRunChoice.unread.title":
+    "Keiko konnte nicht lesen, wie dieses Projekt unter Windows läuft",
+  "codingWorkbench.windowsRunChoice.unread.retry": "Erneut versuchen",
   "codingWorkbench.runStatus.answeredWithoutTools":
     "Das Modell hat geantwortet, ohne Werkzeuge zu nutzen. Es wurden keine Dateien geändert und keine Befehle ausgeführt.",
   "codingWorkbench.runStatus.stopCause.server-shutdown-waiting":
@@ -1969,7 +2003,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Agenten-Modelleinstellungen nicht verwendet",
   "codingWorkbench.event.native-project-agents-refused": "Nicht alles aus dem Projekt angeboten",
   "codingWorkbench.projectItems.unsupported":
-    "In diesem Lauf nicht angeboten. {items} Eigene Agenten, Befehle und Skills eines Projekts nutzt Keiko bisher nur auf macOS. Der Lauf erledigt die Arbeit ohne sie. Braucht er ihre Anweisungen, schreibe sie in deine Aufgabe.",
+    "In diesem Lauf nicht angeboten. {items} Du kannst benötigte Anweisungen direkt in die Aufgabe schreiben.",
   "codingWorkbench.projectItems.agent": "Agenten: {names}.",
   "codingWorkbench.projectItems.command": "Befehle: {names}.",
   "codingWorkbench.projectItems.skill": "Skills: {names}.",
