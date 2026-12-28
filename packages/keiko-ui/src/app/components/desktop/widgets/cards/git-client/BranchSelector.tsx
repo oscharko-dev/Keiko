@@ -4,7 +4,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { GitBranchListEntry } from "@/lib/api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
-import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { Icons } from "../../../Icons";
 import { Button } from "../../shared/Button";
 import styles from "./GitClient.module.css";
@@ -74,7 +73,6 @@ function observeBranchMenu(anchor: HTMLElement, menu: HTMLElement): (() => void)
   if (body === null) return undefined;
   const fit = (): void => fitBranchMenu(anchor, menu, body);
   fit();
-  reportClientDiagnostic("Git branch menu positioned.", { kind: "other" });
   if (typeof ResizeObserver === "undefined") return undefined;
   const observer = new ResizeObserver(fit);
   observer.observe(body);
