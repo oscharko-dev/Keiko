@@ -38,6 +38,17 @@ describe("each check runs once per tree on a pull request", () => {
     },
   );
 
+  it.each([
+    ["Full", "ui"],
+    [MEASUREMENT_PLAN, "measurement-records"],
+    ["Version cut", "plan-checks"],
+  ])("keeps exactly one release evidence reader for %s", (plan, owner) => {
+    const readers = pullRequestExecutions(".", plan).filter(
+      ({ check }) => check === "scripts/check-release-pr-evidence.mjs",
+    );
+    expect(readers.map(({ place }) => place.split(" › ")[1])).toEqual([owner]);
+  });
+
   it("reinstates an overlap when either side loses the trusted condition", () => {
     const check = { if: "needs.change-scope.outputs.ci-plan == 'Version cut'" };
     const owner = { if: "${{ !cancelled() && needs.change-scope.outputs.ci-plan != '' }}" };
