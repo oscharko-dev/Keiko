@@ -5,7 +5,7 @@
   "appPath": "packaged-cli-ui",
   "route": "/",
   "evidencePath": "docs/git-delivery/evidence/478",
-  "generatedAt": "2026-12-28T05:03:09.309Z",
+  "generatedAt": "2026-12-28T06:01:22.274Z",
   "governedRoutes": [
     "/api/git-delivery/merge/preview",
     "/api/git-delivery/merge/approve",
