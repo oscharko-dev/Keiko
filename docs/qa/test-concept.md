@@ -178,7 +178,7 @@ Read the following as a job-level trace of the final head and [the dev integrati
 | Secure read, Linux and Windows | Fresh, green | Receipt for both. The two dev jobs explicitly report the proven tree. |
 | Secure read, Mac ARM | Read the local receipt | Revalidate its issuer, scope and freshness. A second equivalent native measurement is a **Repeat**. |
 | Firefox 1 | Cancelled | Fresh |
-| Firefox 2, WebKit 1 and 2 | Fresh, green | Receipt per shard. A repeated browser run on any of the three is a **Repeat**. |
+| Firefox 2, WebKit 1 and 2 | Fresh, green | **Repeat** for WebKit 2. Firefox 2 and WebKit 1 have no second payload in the observed run. Each needs its original receipt for reuse. |
 | UI journeys | Fresh | Receipt or **Repeat** on identical inputs |
 | CI aggregate | Failed | Fresh, judge this event's results and evidence |
 | Workflow hygiene, CodeQL Actions, CodeQL JS/TS | Fresh | **Repeat** for identical static inputs in all three. New branch contexts still report. |
@@ -423,6 +423,10 @@ Use [#5029](https://github.com/oscharko-dev/Keiko/pull/5029/files) at `9843cc782
 ## Applying the decisions
 
 The source of the decision table is `scripts/lib/ci-test-concept.mjs`. Its group keys join the workflow job and, where needed, the runner or matrix leg. The job and ledger tests reject a missing declaration, a stale arm and a table that has drifted. The workflow retains its own triggers and runner names. The activity at a decision is the first changed path that ruled it out or the positive result that admitted it. A new combination, selector change, fork, unknown event, special file, mode change, failed lookup or incomplete plan takes the full applicable run. Set `KEIKO_CI_FULL_TESTS=true` to opt out of PR routing, hotfix reductions and PR evidence borrowing. It restores the product matrix. It has no power to turn a hosted Mac into a required PR runner.
+
+### Integration points
+
+The only move to the two final Codex 39 proposals used signed `0522cab27`, whose direct parent is `500c094f1`. Its nightly and correction receipts remain with their producer. The four additional topics belong to Codex 39. The change-scope job, proof resolver, script shards and required verdict consume the common plan. A serviced PR reads its own immutable candidate, and the proof starts at its trusted base. An integration push checks the actual dev tree. The first runner cannot grant authority to a later tag.
 
 ### What changes the result
 

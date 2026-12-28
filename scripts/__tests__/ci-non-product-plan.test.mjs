@@ -189,6 +189,13 @@ describe("real changed test runners", () => {
     expect(() => checksFor([path], "Tests only")).toThrow("plan");
   });
 
+  it("keeps the built CLI and static UI owner when the lifecycle changes", () => {
+    const cli = "tests/scripts/keiko-script.test.ts";
+    expect(readFileSync(cli, "utf8")).toContain("DIST_READY");
+    expect(changeKind([cli])).not.toBe("Tests only");
+    expect(() => checksFor([cli], "Tests only")).toThrow("plan");
+  });
+
   it("uses the UI configuration even beside a server test", () => {
     const ui = examples[0][2];
     const server = "packages/keiko-server/src/server.test.ts";
@@ -229,6 +236,19 @@ describe("real changed test runners", () => {
     expect(() => runScope(event, ".")).toThrow("invalid candidate");
   });
 
+  it("fails closed for missing YAML jobs including deleted workflows", () => {
+    expect(
+      checksFor(["README.md"], "Documents only", "base", new Set(["README.md"])).flat(2),
+    ).toContain("verify:generated");
+    const checks = checksFor(
+      [".github/workflows/codeql.yml"],
+      "Workflow files",
+      "base",
+      new Set([".github/workflows/codeql.yml"]),
+    );
+    expect(checks.flat(2)).toContain("check:release-required-workflows");
+    expect(checks.flat(2)).toContain("test:coverage:scripts:merge");
+  });
   it("measures an added file and a deletion on a real candidate", () => {
     const cwd = mkdtempSync(join(tmpdir(), "plan-test-"));
     const git = (...args) =>

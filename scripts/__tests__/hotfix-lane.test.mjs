@@ -471,18 +471,18 @@ describe("the ci aggregate under the hotfix lane", () => {
 
   function aggregate(overrides) {
     const script = CI.jobs.ci.steps[0].run;
-    const directory=mkdtempSync(join(tmpdir(),"lane-verdict-"));
-    const summary=join(directory,"summary.md");
+    const directory = mkdtempSync(join(tmpdir(), "lane-verdict-"));
+    const summary = join(directory, "summary.md");
     try {
       execFileSync("bash", ["-e", "-c", script], {
-        env: {PATH: process.env.PATH,GITHUB_STEP_SUMMARY:summary, ...green,...overrides},
+        env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary, ...green, ...overrides },
         stdio: "pipe",
       });
       return 0;
     } catch (error) {
       return typeof error.status === "number" ? error.status : 1;
     } finally {
-      rmSync(directory,{force:true,recursive:true});
+      rmSync(directory, { force: true, recursive: true });
     }
   }
 

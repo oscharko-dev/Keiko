@@ -31,8 +31,12 @@ export function uiTest(path) {
   return UI_SPEC.test(path);
 }
 
+const CLI_LIFECYCLE = "tests/scripts/keiko-script.test.ts";
+
 function ownedTest(path) {
-  return !INTEGRATION_FIXTURE.test(path) && (SPEC.test(path) || uiTest(path));
+  return (
+    path !== CLI_LIFECYCLE && !INTEGRATION_FIXTURE.test(path) && (SPEC.test(path) || uiTest(path))
+  );
 }
 
 const CHECK =

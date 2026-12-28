@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -156,5 +157,54 @@ describe("independent PR entry points", () => {
     const plan = JSON.stringify(jobs["plan-checks"]);
     expect(plan).toContain("KEIKO_CANDIDATE_BASE_SHA");
     expect(plan).toContain("KEIKO_CANDIDATE_HEAD_SHA");
+  });
+});
+
+function evaluateSelected(row, changes = {}) {
+  const raw = jobs.ci.steps.at(-1).run;
+  const out = omissions(row);
+  const needs = Object.fromEntries(
+    jobs.ci.needs.map((job) => [
+      job,
+      {
+        result:
+          out.includes("," + job + ",") || ["hotfix-lane", "sbom-provenance"].includes(job)
+            ? "skipped"
+            : "success",
+      },
+    ]),
+  );
+  for (const [job, result] of Object.entries(changes)) needs[job] = { result };
+  const env = {
+    PATH: process.env.PATH,
+    CI_EVENT_NAME: "pull_request",
+    CI_PLAN: row,
+    CI_OUT: out,
+    CI_STATES: JSON.stringify(needs),
+    PLAN_CHECKS_RESULT: needs["plan-checks"].result,
+    SCRIPTS_RESULT: needs["coverage-scripts"].result,
+    VERIFIED_TREE_RESULT: needs["verified-tree"].result,
+    CHANGE_SCOPE_RESULT: needs["change-scope"].result,
+  };
+  const result = spawnSync("bash", ["-ec", raw], { env, encoding: "utf8" });
+  expect(result.error).toBeUndefined();
+  return result.status;
+}
+
+describe("the actual required shell decision", () => {
+  it.each(["Tests only", "Documents only", "Check scripts", "Workflow files", "Version cut"])(
+    "fails closed in %s",
+    (kind) => {
+      expect(evaluateSelected(kind)).toBe(0);
+      expect(evaluateSelected(kind, { "secret-scan": "skipped" })).toBe(1);
+      expect(evaluateSelected(kind, { "plan-checks": "cancelled" })).toBe(1);
+      expect(evaluateSelected(kind, { "verified-tree": "failure" })).toBe(1);
+      expect(evaluateSelected(kind, { "coverage-packages": "failure" })).toBe(1);
+    },
+  );
+  it("rejects a missing Windows job and a product run in a documents-only plan", () => {
+    expect(evaluateSelected("Version cut", { "cross-platform-smoke": "skipped" })).toBe(1);
+    expect(evaluateSelected("Documents only", { ui: "success" })).toBe(1);
+    expect(evaluateSelected("Check scripts", { "coverage-scripts": "skipped" })).toBe(1);
   });
 });
