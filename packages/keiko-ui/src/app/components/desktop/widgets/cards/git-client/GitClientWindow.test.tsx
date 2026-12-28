@@ -4964,6 +4964,61 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(JSON.stringify(stages)).not.toContain(REPO_A.path);
   });
 
+  it("explains a deleted upstream after Fetch and offers the same branch for Push", async () => {
+    const user = userEvent.setup();
+    const upstream = { ref: "origin/main", remote: "origin", branch: "main" };
+    let fetched = false;
+    const client = makeClient({
+      getSummary: vi.fn(async () =>
+        makeSummary({
+          upstream: { ...upstream, gone: fetched },
+          ahead: 0,
+          behind: 0,
+        }),
+      ),
+      syncExecute: vi.fn<GitClientSeam["syncExecute"]>(async () => {
+        fetched = true;
+        return {
+          schemaVersion: "1",
+          operation: "fetch",
+          status: "succeeded",
+          available: true,
+          truncated: false,
+          upstream: { ...upstream, gone: true },
+          ahead: 0,
+          behind: 0,
+        };
+      }),
+      pushPreview: vi.fn(async () =>
+        makePushPreview({
+          wouldCreateRemoteBranch: true,
+          review: makePushReview({ targetState: "new" }),
+        }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    await user.click(await screen.findByRole("button", { name: "Run sync: Fetch" }));
+    const settled = await screen.findByRole("status", { name: /Fetch: succeeded/ });
+    expect(settled).toHaveTextContent(
+      "origin/main is no longer on the server. You can push this branch again.",
+    );
+    expect(settled).not.toHaveTextContent(/ahead|behind/);
+    await user.click(await screen.findByRole("button", { name: "Run sync: Push" }));
+    expect(await screen.findByRole("alertdialog", { name: "Push 2 commits?" })).toHaveTextContent(
+      "main (new on the server)",
+    );
+    expect(client.pushPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceBranchName: "main",
+        remoteBranchName: "main",
+        remoteAlias: "origin",
+        forcePush: false,
+        setUpstreamTracking: false,
+      }),
+    );
+  });
+
   it("does not present pre-push counts as post-push state", async () => {
     const user = userEvent.setup();
     const client = makeClient({ getSummary: vi.fn(async () => makeSummary({ ahead: 2 })) });

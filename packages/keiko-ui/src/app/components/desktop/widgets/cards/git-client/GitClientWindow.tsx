@@ -590,12 +590,21 @@ function settleFetchOrPullSync(
   if (result === undefined) return undefined;
   const label =
     operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
+  const deletedUpstream =
+    operation === "fetch" && result.status === "succeeded" && result.upstream?.gone === true
+      ? result.upstream
+      : undefined;
   const outcome = syncOutcomeWithMetrics(
     context,
     syncOutcomePresentation(label, result.status, t),
     t,
-    result,
+    deletedUpstream === undefined ? result : undefined,
   );
+  if (deletedUpstream !== undefined) {
+    const next = optionalT("gitClientWindow.sync.upstreamGone", { ref: deletedUpstream.ref });
+    completeSync(context, { ...outcome, message: `${outcome.message}. ${next}` }, true);
+    return undefined;
+  }
   if (operation !== "pull" || result.status !== "succeeded") {
     completeSync(context, outcome, true);
     return undefined;
