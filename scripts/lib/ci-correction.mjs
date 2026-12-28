@@ -80,7 +80,7 @@ export function affected(job, paths, table = policy) {
 function freshMac(leg) {
   return leg?.os === "macos-latest" || leg?.platform_target === "macos-arm64";
 }
-export function eligible(job, leg, paths) {
+function eligible(job, leg, paths) {
   if (freshMac(leg)) return false;
   if (job === "cross-platform-smoke" && leg?.leg !== "full")
     return affected("portable-secure-read", paths) === false;
