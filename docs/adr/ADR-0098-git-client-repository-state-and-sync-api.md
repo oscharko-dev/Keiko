@@ -342,6 +342,13 @@ metrics. Existing repository invalidation, scope sequencing and Pull's editor-bu
 remain unchanged. The existing client stage lifecycle records `git-sync-outcome` when the current
 scope accepts a result presentation, with no repository or text content; this immediate presentation
 decision has duration zero, independently of the operation duration shown in the window.
+A successful Fetch that observes a deleted upstream omits the incomparable counts. The
+window offers a normal Push to that tracking branch and names the deletion while the selected
+branch and its tracking state match the observation.
+
+The toolbar can identify local branch divergence before a push review. While a confirmation is
+open, the toolbar and the question use the same server-reviewed delivery count when their
+repository, remote, source branch and target branch agree.
 
 ### D4 — Fetch/pull deliberately do NOT enter `GitDeliveryActionKind` / `runGitMutation`
 

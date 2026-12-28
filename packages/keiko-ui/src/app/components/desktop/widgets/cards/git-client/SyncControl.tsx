@@ -28,6 +28,7 @@ export interface GitSyncView {
   readonly remoteAlias?: string | undefined;
   readonly remoteBranchName?: string | undefined;
   readonly sourceBranchName?: string | undefined;
+  readonly deletedUpstreamRef?: string | undefined;
   readonly setUpstreamTracking?: boolean | undefined;
 }
 
@@ -154,6 +155,7 @@ function missingTrackingView(
     action: "push",
     label: t("gitClientWindow.sync.push"),
     description: t("gitClientWindow.sync.upstreamGone", { ref }),
+    deletedUpstreamRef: ref,
     disabled: false,
     remoteAlias,
     remoteBranchName,
@@ -207,6 +209,24 @@ function trackedSyncView(
   };
 }
 
+function syncMessage(
+  view: GitSyncView,
+  outcome: SyncOutcomeView | null,
+  error: string | null,
+): string {
+  if (error !== null) return error;
+  if (outcome === null) return view.description;
+  const { deletedUpstream, message } = outcome;
+  if (
+    deletedUpstream !== undefined &&
+    deletedUpstream.ref === view.deletedUpstreamRef &&
+    deletedUpstream.sourceBranch === view.sourceBranchName
+  ) {
+    return `${message}. ${view.description}`;
+  }
+  return message;
+}
+
 export function SyncControl({
   view,
   busy,
@@ -238,7 +258,7 @@ export function SyncControl({
   // A settled-but-failed outcome is a failure, not a status: it must not be announced with role=status
   // and must not be painted in the neutral colour just because the request itself did not throw.
   const failed = error !== null || outcome?.failed === true;
-  const message = error ?? outcome?.message ?? view.description;
+  const message = syncMessage(view, outcome, error);
   return (
     <div className={styles.cmpSync}>
       <Button

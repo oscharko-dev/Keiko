@@ -27,6 +27,7 @@ export interface SyncOutcomeView {
   readonly message: string;
   // Drives BOTH the colour and the live-region role, so a failure can never be announced as a status.
   readonly failed: boolean;
+  readonly deletedUpstream?: { readonly ref: string; readonly sourceBranch?: string | undefined };
 }
 
 interface OutcomePresentation {
