@@ -338,8 +338,9 @@ The Git window's settled Fetch/Pull result uses only the execute response's post
 (#4414, 2026-11-16). It shows each known ahead/behind count and omits unknown counts; the cached
 summary from before the operation never supplies these values. Push has no post-operation counts
 in its response, so its result carries status and duration alone. No extra read is added for these
-metrics. Existing repository invalidation, scope sequencing and Pull's editor-buffer reconciliation
-remain unchanged. The existing client stage lifecycle records `git-sync-outcome` when the current
+metrics. Settling Fetch or Pull clears the shared server summary cache before the caller can ask
+for a refresh. This covers a Pull that changes tracking refs before its join fails. The client
+stage lifecycle records `git-sync-outcome` when the current
 scope accepts a result presentation, with no repository or text content; this immediate presentation
 decision has duration zero, independently of the operation duration shown in the window.
 A successful Fetch that observes a deleted upstream omits the incomparable counts. The
