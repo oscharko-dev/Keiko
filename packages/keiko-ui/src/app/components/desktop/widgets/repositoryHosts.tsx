@@ -12,6 +12,7 @@ import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import type { WindowCfgValue } from "../windows/types";
 import type { WindowCfgRecord, WindowRenderContext } from "../windows/WindowsRegistry";
 import { workspaceRootTargets } from "../workspaceRootTargets";
+import { isRepositoryClosed } from "./cards/git-client/closed-repository";
 import { BoundRootTarget, type BoundRootSurfaceType } from "./BoundRootTarget";
 import { gitObjectId } from "./gitObjectId";
 import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
@@ -95,6 +96,16 @@ function shouldUseConfiguredRepositoryRoot(
   // untouched.
   if (activeRoot !== null) return false;
   return hasManagedTaskWorkspaceDrift(cfg, configuredRoot);
+}
+
+// A closed repository leaves the window on its start page: the fallback would only reopen it.
+function gitRootContext(
+  cfg: WindowCfgRecord,
+  ctx: WindowRenderContext,
+  configuredRoot: string | undefined,
+): WindowRenderContext {
+  if (!isRepositoryClosed(cfg, configuredRoot)) return ctx;
+  return { ...ctx, selectedRoot: null, linkedRoot: null };
 }
 
 function gitRepositoryRoot(
@@ -303,7 +314,8 @@ function governedGitWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
   // Product rule (2026-09-15): Git is the repository's central control surface. A concrete
   // repository root is authoritative per window, and the global selected repository is the fallback.
   // The active task worktree is an internal run detail; it must not replace repository truth.
-  const repositoryRoot = gitRepositoryRoot(cfg, ctx, configuredRoot);
+  const rootCtx = gitRootContext(cfg, ctx, configuredRoot);
+  const repositoryRoot = gitRepositoryRoot(cfg, rootCtx, configuredRoot);
   const honorConfiguredRoot = isNonEmptyRoot(repositoryRoot);
   const initialCommit = gitObjectId(str(cfg, "commit"));
   const initialPath = str(cfg, "path");
@@ -312,7 +324,7 @@ function governedGitWindow({ cfg, ctx }: RepositoryWindowProps): ReactNode {
   const lockedRepositoryLabel = displayNameFromRoot(repositoryRoot ?? ctx.selectedRoot);
   return (
     <BoundRootSurface
-      ctx={ctx}
+      ctx={rootCtx}
       configuredRoot={repositoryRoot ?? configuredRoot}
       surface="governedGit"
       onSelect={(root) => ctx.updateCfg({ projectPath: root })}

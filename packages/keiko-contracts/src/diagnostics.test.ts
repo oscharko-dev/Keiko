@@ -1933,6 +1933,8 @@ describe("closed diagnostic navigation and render context", () => {
     ["git sync outcome", "settled"],
     ["git conflict controls blocked", "started"],
     ["git conflict controls blocked", "settled"],
+    ["git repository closed", "started"],
+    ["git repository closed", "settled"],
   ])("accepts %s %s without repository content", (stage, phase) => {
     const report = {
       kind: "stage",

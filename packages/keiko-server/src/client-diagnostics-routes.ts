@@ -675,6 +675,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "editor-replace-buffer-check",
   "git-sync-outcome",
   "git-conflict-controls-blocked",
+  "git-repository-closed",
   "gateway-catalog-adoption",
   "gateway-profile-refresh",
   "model-selection-availability",

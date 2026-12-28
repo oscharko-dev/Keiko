@@ -343,6 +343,10 @@ for a refresh. This covers a Pull that changes tracking refs before its join fai
 stage lifecycle records `git-sync-outcome` when the current
 scope accepts a result presentation, with no repository or text content; this immediate presentation
 decision has duration zero, independently of the operation duration shown in the window.
+It records `git-repository-closed` the same way when a person closes the shown repository. Closing
+only changes the window's own saved configuration: the window stays on its start page, also after a
+reload, until a repository is chosen or opened there again. Removing a repository from Keiko's list
+in this window uses the Coding Workbench's confirmation and removal unchanged (#4666, #4667).
 A successful Fetch that observes a deleted upstream omits the incomparable counts. The
 window offers a normal Push to that tracking branch and names the deletion while the selected
 branch and its tracking state match the observation.

@@ -4345,6 +4345,8 @@ it.each([
   ["git sync outcome", "settled", "git-sync-outcome"],
   ["git conflict controls blocked", "started", "git-conflict-controls-blocked"],
   ["git conflict controls blocked", "settled", "git-conflict-controls-blocked"],
+  ["git repository closed", "started", "git-repository-closed"],
+  ["git repository closed", "settled", "git-repository-closed"],
   ["copy feedback", "started", "copy-feedback"],
   ["copy feedback", "settled", "copy-feedback"],
   ["transcript navigation", "started", "transcript-navigation"],

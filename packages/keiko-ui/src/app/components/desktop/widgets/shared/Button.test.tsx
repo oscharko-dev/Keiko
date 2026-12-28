@@ -146,4 +146,25 @@ describe("Button", () => {
     expect(onClick).not.toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
   });
+
+  it("gives way under the press like the design system's button, unless it is switched off", () => {
+    const pressed = (css: string, selector: string): string[] => {
+      const moves: string[] = [];
+      parse(css).walkRules((rule) => {
+        if (rule.selector === selector)
+          rule.walkDecls("transform", (declaration) => void moves.push(declaration.value));
+      });
+      return moves;
+    };
+    const reference = readFileSync(
+      join(import.meta.dirname, "../../../../../../../../design-system/components.css"),
+      "utf8",
+    );
+    const button = readFileSync(join(import.meta.dirname, "Button.module.css"), "utf8");
+    const expected = pressed(reference, ".c-btn:active");
+    expect(expected).toHaveLength(1);
+    expect(pressed(button, '.cmpButton:active:not(:disabled, [aria-disabled="true"])')).toEqual(
+      expected,
+    );
+  });
 });

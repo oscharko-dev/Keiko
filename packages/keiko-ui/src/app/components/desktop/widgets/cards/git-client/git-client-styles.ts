@@ -57,8 +57,6 @@ export const SIDEBAR_RESIZER_STYLE: CSSProperties = {
   appearance: "none",
   cursor: "col-resize",
   touchAction: "none",
-  background: "var(--surface)",
-  boxShadow: "inset 1px 0 0 var(--line-soft), inset -1px 0 0 var(--line-soft)",
 };
 
 // Below the stacking width the two columns become two rows the body scrolls through, so each keeps
