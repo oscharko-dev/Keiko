@@ -18,7 +18,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 // file states against a REAL local git fixture. The spec proves (#2485 realigned the assertions
 // with the shipped UI copy and the structured diff contract):
 //   • Changed-file list (nav[aria-label="Changed files"]) shows one row per change; each row
-//     button's accessible name carries "path, status" (status word also present sr-only), and the
+//     button's accessible name carries "name folder, status" in the order the row shows them, and the
 //     stage/unstage checkboxes carry their aria-labels.
 //   • The summary strip shows both counts and keeps bulk controls visible at minimum sidebar width.
 //   • An unresolved conflict blocks staging and commit actions.
@@ -603,8 +603,8 @@ async function assertChangedFileList(gitWindow: Locator): Promise<Locator> {
 
   // Word indicators (never colour alone) for the staged / untracked / conflicted states.
   // #2485: the shipped rows carry the status word in the row button's accessible name
-  // ("path, status") plus an sr-only word next to the visible glyph — assert the accessible
-  // name instead of the pre-ship visible badge copy.
+  // ("name folder, status") next to the visible glyph — assert the accessible name instead of
+  // the pre-ship visible badge copy.
   await expect(
     nav.getByRole("button", { name: "new-feature.ts src/, staged added" }),
   ).toBeVisible();
@@ -623,8 +623,8 @@ async function assertDiffAndCommitComposer(
   await expect(gitWindow.getByRole("group", { name: "Diff scope" })).toHaveCount(0);
 
   // Select the MODIFIED file → scope toggle + a rendered hunk ("+export const version = 2;").
-  // #2485: the row's visible text is "status name dir" — the full path lives in the accessible
-  // name ("path, status"), so target that instead of a hasText innerText filter.
+  // #2485: the row shows the name above its folder; the accessible name ("name folder, status")
+  // carries both and the status, so target that instead of a hasText innerText filter.
   await nav.getByRole("button", { name: "app.ts src/, modified" }).click();
   const scopeGroup = gitWindow.getByRole("group", { name: "Diff scope" });
   await expect(scopeGroup).toBeVisible();
