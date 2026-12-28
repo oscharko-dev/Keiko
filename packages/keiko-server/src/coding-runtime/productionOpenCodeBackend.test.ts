@@ -4084,6 +4084,7 @@ describe("ripgrep on the OpenCode launch", () => {
 
         expect(result.processEnv?.PATH).toBe(`${directory}${delimiter}${HOST_PATH}`);
         expect(result.allowlist).toContain("PATH");
+        expect(result.allowlist).not.toContain("PSExecutionPolicyPreference");
         // What the manager really hands the child: the allowlisted names of this very environment.
         const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
         expect(child.PATH?.split(delimiter)[0]).toBe(directory);
@@ -4363,8 +4364,36 @@ describe("ripgrep on the OpenCode launch", () => {
           PATHEXT: ".COM;.EXE;.BAT;.CMD",
           JAVA_HOME: join(root, "jdk"),
         });
+        expect(child.PSExecutionPolicyPreference).toBe("RemoteSigned");
         expect(child.PATH?.split(delimiter)).toContain(tools);
         expect(Object.values(child)).not.toContain("untrusted");
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each([undefined, "Restricted", "Bypass"] as const)(
+    "sets RemoteSigned only in the native Windows child, ignoring an inherited %s",
+    (ambient) => {
+      const root = tmpRoot();
+      try {
+        const processEnv = {
+          ...CONTENT_ENV,
+          ...(ambient === undefined ? {} : { psexecutionpolicypreference: ambient }),
+        };
+        const before = { ...processEnv };
+        const host = process.env.PSExecutionPolicyPreference;
+        const runtime = windowsDevLaneRuntime(root);
+        const result = launch(root, runtime, { native: true, processEnv, key: "win32-x64" });
+        const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
+        expect(child.PSExecutionPolicyPreference).toBe("RemoteSigned");
+        expect(Object.keys(child).filter((key) => /^PSExecutionPolicyPreference$/iu.test(key))).toEqual([
+          "PSExecutionPolicyPreference",
+        ]);
+        expect(processEnv).toEqual(before);
+        expect(process.env.PSExecutionPolicyPreference).toBe(host);
+        expect(JSON.stringify(result.events)).not.toContain("PSExecutionPolicyPreference");
       } finally {
         rmSync(root, { force: true, recursive: true });
       }

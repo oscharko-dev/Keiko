@@ -908,7 +908,7 @@ function withVerifiedRipgrep(
     ripgrep,
   );
   const host = windowsShellRuns(input, toolProfile)
-    ? windowsShellEnvironment(input.processEnv ?? {})
+    ? windowsShellEnvironment(input.processEnv ?? {}, native)
     : input.processEnv;
   const processEnv = ripgrepLaunchEnvironment(host, ripgrep, native || input.windowsMappedShell);
   // When Keiko supplies search, the AppContainer can filter the original Windows directory
@@ -2482,6 +2482,7 @@ function correlationBytes(callId: string, value: unknown): number {
 
 /** Without these a Windows shell finds neither its interpreter nor `npm.cmd` on the `PATH`. */
 const WINDOWS_SYSTEM_ENV_NAMES = ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT"] as const;
+const WINDOWS_SCRIPT_POLICY = "PSExecutionPolicyPreference";
 
 /** A native Windows runtime and a legacy mapped shell both need Windows process lookup. */
 function windowsShellRuns(
@@ -2497,14 +2498,14 @@ function windowsShellRuns(
 // Executable lookup, locale and tool homes reach the Windows runtime and the legacy mapped shell.
 // The supervisor pins SystemRoot itself. The plain child needs it too. Both use the OS-owned command interpreter
 // and private launch profile, without the caller's shell, package, proxy or startup overrides.
-function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function windowsShellEnvironment(source: NodeJS.ProcessEnv, native: boolean): NodeJS.ProcessEnv {
   const resolved = { ...source };
   const inherited = environmentVariableValue(source, "PATH", "win32");
   const path = inherited
     ?.split(delimiter)
     .filter((entry) => isAbsolute(entry))
     .join(delimiter);
-  for (const name of ["PATH", ...WINDOWS_SYSTEM_ENV_NAMES]) {
+  for (const name of ["PATH", ...WINDOWS_SYSTEM_ENV_NAMES, WINDOWS_SCRIPT_POLICY]) {
     for (const alias of environmentVariableNames(source, name, "win32"))
       Reflect.deleteProperty(resolved, alias);
   }
@@ -2513,6 +2514,9 @@ function windowsShellEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const command = resolveWindowsSystemBinary("cmd.exe", source);
     return {
       ...resolved,
+      // PowerShell selects npm.ps1 before npm.cmd. The child gets a process scope only.
+      // MachinePolicy and UserPolicy retain precedence over it.
+      ...(native ? { [WINDOWS_SCRIPT_POLICY]: "RemoteSigned" } : {}),
       PATH: path === undefined || path === "" ? win32.dirname(command) : path,
       SystemRoot: root,
       WINDIR: root,
@@ -2577,7 +2581,9 @@ function launchEnvAllowlist(
 ): readonly string[] {
   if (toolProfile === "native") {
     const names = nativeInheritedEnvAllowlist(input.processEnv ?? process.env);
-    return windowsShellRuns(input, toolProfile) ? [...names, ...WINDOWS_SYSTEM_ENV_NAMES] : names;
+    return windowsShellRuns(input, toolProfile)
+      ? [...names, ...WINDOWS_SYSTEM_ENV_NAMES, WINDOWS_SCRIPT_POLICY]
+      : names;
   }
   if (input.windowsMappedShell) return windowsShellInheritedEnvAllowlist(input.processEnv ?? {});
   return ripgrepMappedInheritedEnvNames(input.ripgrep);
