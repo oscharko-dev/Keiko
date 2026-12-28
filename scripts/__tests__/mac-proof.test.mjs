@@ -704,6 +704,15 @@ posix("the wait for a proof", () => {
     });
   });
 
+  it("reopens the full question when dev changes while the proof is absent", () => {
+    const pr = pullRequest();
+    const revoke = (pause) => {
+      if (pause === 2)
+        moveDev(WORKFLOW_PATH, WORKFLOW.replace("timeout-minutes: 10", "timeout-minutes: 11"));
+    };
+    expect(waiting(pr, WAIT, revoke)).toMatchObject({ pauses: 2, output: "covered=[]\nopen=[]\n" });
+  });
+
   it("waits one hour at most, whatever minutes it was given", () => {
     const args = ["--await", CHECK, "--wait-minutes", "Infinity"];
     expect(waiting(pullRequest(), args).pauses).toBe(120);

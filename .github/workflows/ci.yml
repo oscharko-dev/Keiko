@@ -1936,8 +1936,9 @@ jobs:
           inputs.run-intel-secure-read && ',{"platform_target":"macos-x64","runner":"macos-15-intel"}'
           || '')) }}
     # A PR into dev and its integration push allocate Linux for the Mac decision.
+    # Local CI uses run id zero and executes the native steps on its own Mac.
     # Scheduled full control still runs the native steps on a hosted Mac.
-    runs-on: ${{ (contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) || matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && 'ubuntu-latest' || matrix.runner }}
+    runs-on: ${{ (contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) || matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.run_id != '0' && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')))) && 'ubuntu-latest' || matrix.runner }}
     # A cold install of the pinned Windows toolchain gets its own 30 minutes. The proofs that moved
     # here bring their own time: native quality took 9 minutes at most, the macOS typecheck 6.
     timeout-minutes: ${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}
@@ -1945,7 +1946,7 @@ jobs:
       contents: read
     env:
       PROVEN: ${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) }}
-      OURS: ${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+      OURS: ${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.run_id != '0' && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) }}
     steps:
       - name: Proven for this exact tree
         if: env.PROVEN == 'true'
@@ -2319,7 +2320,7 @@ jobs:
             exit 1
           fi
           echo "All required CI dependencies succeeded."
-          if [ "${CI_EVENT_NAME:-}" = "pull_request" ]; then
+          if [ "${CI_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             echo "See the Mac leg summaries for signed measurements and deferrals to nightly full control." >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -2542,15 +2543,16 @@ jobs:
         # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
         exclude: ${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
     # A PR into dev and its integration push allocate Linux for the Mac decision.
+    # Local CI uses run id zero and executes the native steps on its own Mac.
     # Scheduled full control still runs the native steps on a hosted Mac.
-    runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 'ubuntu-latest' || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.run_id != '0' && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && 'ubuntu-latest' || matrix.os }}
     # Healthy Windows legs took 27-43 min (2026-12-03/04) and a slow hosted runner runs every step
     # about 1.7x longer, so 45 min ended healthy work. Only Windows adds time for a cold toolchain install.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows') && 105 || 75 }}
     permissions:
       contents: read
     env:
-      OURS: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+      OURS: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.run_id != '0' && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

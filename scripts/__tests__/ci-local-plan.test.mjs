@@ -207,6 +207,18 @@ describe("the plan for ci.yml", () => {
     expect(named("Portable secure-read smoke (macos-arm64)")).toMatchObject({ lane: "macos" });
   });
 
+  it("uses the Linux summary on a hosted dev PR and an actual Mac on a local run", () => {
+    const contexts = { ...ENVIRONMENT.contexts, github: { ...GITHUB, run_id: "5028" } };
+    const hosted = planAll(workflow("ci.yml"), { ...ENVIRONMENT, contexts });
+    for (const job of [
+      "Cross-platform smoke (macos-latest)",
+      "Portable secure-read smoke (macos-arm64)",
+    ]) {
+      expect(hosted.find((leg) => leg.name === job)).toMatchObject({ lane: "linux" });
+      expect(named(job)).toMatchObject({ lane: "macos" });
+    }
+  });
+
   it("names what it cannot answer, the final gate included", () => {
     expect(named("Cross-platform smoke (windows-latest)").reason).toBe("needs Windows");
     expect(named("Portable secure-read smoke (macos-x64)")).toBeUndefined();
@@ -260,7 +272,10 @@ describe("the register of local answers", () => {
 
   it.each(X64_ONLY_LEGS)("$workflow $job still has the leg $value", (entry) => {
     const { strategy } = workflow(entry.workflow).definition.jobs[entry.job];
-    const scope = expressionScope(ENVIRONMENT.contexts);
+    const scope = expressionScope({
+      ...ENVIRONMENT.contexts,
+      needs: { "verified-tree": { outputs: {} } },
+    });
     expect(expandMatrix(strategy, scope).map((leg) => leg[entry.key])).toContain(entry.value);
   });
 
@@ -299,6 +314,7 @@ describe("the register of local answers", () => {
     }
     expect([...onlyOnGitHub].toSorted()).toEqual([
       "actions/dependency-review-action",
+      "actions/setup-dotnet",
       "github/codeql-action/analyze",
       "github/codeql-action/init",
       "google/osv-scanner-action/osv-scanner-action",

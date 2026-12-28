@@ -178,7 +178,7 @@ export const NO_GRAFT_ADVICE = ["-c", "advice.graftFileDeprecated=false"];
 const FETCH_TIMEOUT_MS = 60_000;
 
 export function git(args, cwd, env = process.env) {
-  const timeout = args[0] === "fetch" ? FETCH_TIMEOUT_MS : undefined;
+  const timeout = ["fetch", "ls-remote"].includes(args[0]) ? FETCH_TIMEOUT_MS : undefined;
   const read = { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout };
   return execFileSync(GIT, args, read);
 }
@@ -337,6 +337,24 @@ function sleep(ms) {
 
 const CLOCK = { now: Date.now, pause: sleep };
 
+// A negative advertisement can save a repeated checkout walk during the wait.
+// A proof, a changed dev tip or an unreadable advertisement needs a fresh read.
+// The caller always measures the final verdict from scratch, including signatures.
+function absentProofOnDev(cwd, check) {
+  try {
+    const tree = git(["rev-parse", "HEAD^{tree}"], cwd).trim();
+    const dev = "refs/heads/dev";
+    const refs = git(["ls-remote", "--refs", "origin", dev, proofRef(tree, check)], cwd)
+      .trim()
+      .split("\n");
+    if (refs.length === 1 && refs[0].endsWith("\t" + dev)) return refs[0];
+  } catch {
+    // Let the normal verifier decide whether a transient failure is pending.
+    return undefined;
+  }
+  return undefined;
+}
+
 /**
  * Asks until a proof for `check` is there, can no longer come, or `minutes` are over: the Mac signs
  * after the push, while the run that asks has already started.
@@ -345,7 +363,16 @@ function awaitProof(check, minutes, question, clock) {
   const until = clock.now() + Math.min(minutes, LONGEST_WAIT_MINUTES) * 60_000;
   const quiet = () => inspect({ ...question, now: clock.now(), log: () => undefined });
   const open = ({ pending, unread }) => unread === true || pending.includes(check);
-  while (clock.now() < until && open(quiet())) clock.pause(POLL_MS);
+  let absentOn;
+  while (clock.now() < until) {
+    const current = absentProofOnDev(question.cwd, check);
+    if (current === undefined || current !== absentOn) {
+      const result = quiet();
+      if (!open(result)) break;
+      absentOn = result.unread ? undefined : current;
+    }
+    clock.pause(POLL_MS);
+  }
 }
 
 const valueOf = (argv, name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
