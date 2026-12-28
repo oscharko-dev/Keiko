@@ -119,6 +119,14 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(created).toBeLessThan(steps.indexOf(proofStep()));
   });
 
+  // A test the job's Mac can never run is a skip in its report. Such a case is declared only where it
+  // can run (`if (WINDOWS)`, an operator's input), as the Windows candidate assertion is.
+  it("declares no case in a boundary suite that the job can only skip", () => {
+    const unmeetable = /skipIf\([^\n]*(?:!WINDOWS\b|!== "win32"|LAB_REPORT)/u;
+    const offenders = BOUNDARY_SUITES.filter((suite) => unmeetable.test(read(suite)));
+    expect(offenders).toEqual([]);
+  });
+
   it("keeps the Windows candidate out of the selected report without its input", () => {
     const ordinary = "leaves no available feed when backend construction fails";
     const selected = new RegExp(

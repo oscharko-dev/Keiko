@@ -4068,22 +4068,24 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     120_000,
   );
 
-  // Every Windows case here runs in one shell, which the runtime chooses from the `PATH` it is given:
-  // this names it, so a pass under another shell is not counted as proof.
-  it.skipIf(skip || !WINDOWS)(
-    "runs a command in PowerShell, the shell Keiko's rules read",
-    async () => {
-      await withProcessMarker(async (marker) => {
-        await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
-          await scriptedTurn(run, shell(idleCommand(60, marker), { background: true }));
-          const listed = object(await run.raw("/api/shell"))?.data;
-          const used = (Array.isArray(listed) ? listed : []).map((e) => String(object(e)?.shell));
-          expect(used).toEqual([expect.stringMatching(/(?:pwsh|powershell)(?:\.exe)?$/iu)]);
+  if (WINDOWS) {
+    // Every Windows case here runs in one shell, which the runtime chooses from the `PATH` it is given:
+    // this names it, so a pass under another shell is not counted as proof.
+    it.skipIf(skip)(
+      "runs a command in PowerShell, the shell Keiko's rules read",
+      async () => {
+        await withProcessMarker(async (marker) => {
+          await withRun({ powerShell: true, mode: "autonomous-delivery" }, async (run) => {
+            await scriptedTurn(run, shell(idleCommand(60, marker), { background: true }));
+            const listed = object(await run.raw("/api/shell"))?.data;
+            const used = (Array.isArray(listed) ? listed : []).map((e) => String(object(e)?.shell));
+            expect(used).toEqual([expect.stringMatching(/(?:pwsh|powershell)(?:\.exe)?$/iu)]);
+          });
         });
-      });
-    },
-    120_000,
-  );
+      },
+      120_000,
+    );
+  }
 
   // The host control proves the probe can read the planted command line. On macOS, the sandbox
   // keeps that external process out of the shell's view, including when process listing is denied.
@@ -4141,80 +4143,84 @@ describe("pinned native OpenCode shell processes (T13)", () => {
     120_000,
   );
 
-  // A program that started another and ended is what a person's machine meets. Without the
-  // supervisor, a stop that follows live parents does not reach what it left behind (ADR-0043 D21).
-  // This pins the unsupervised tree only; under the supervisor nothing may survive.
-  it.skipIf(skip || !WINDOWS)(
-    "an unsupervised stop does not reach a process whose parent ended before it",
-    async () => {
-      await withProcessMarker(async (marker) => {
-        const files = { ...PRODUCTION_LAUNCH.files, "leave-behind.cjs": LEAVE_BEHIND_SCRIPT };
-        await withRun({ powerShell: true, mode: "autonomous-delivery", files }, async (run) => {
-          await scriptedTurn(run, shell(windowsNode(`leave-behind.cjs ${marker}`)));
-          await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(1);
-          await stopRuntimeTree(run.child);
-          expect(liveCount(marker)).toBe(1);
-          await endMarked(marker);
+  if (WINDOWS) {
+    // A program that started another and ended is what a person's machine meets. Without the
+    // supervisor, a stop that follows live parents does not reach what it left behind (ADR-0043 D21).
+    // This pins the unsupervised tree only; under the supervisor nothing may survive.
+    it.skipIf(skip)(
+      "an unsupervised stop does not reach a process whose parent ended before it",
+      async () => {
+        await withProcessMarker(async (marker) => {
+          const files = { ...PRODUCTION_LAUNCH.files, "leave-behind.cjs": LEAVE_BEHIND_SCRIPT };
+          await withRun({ powerShell: true, mode: "autonomous-delivery", files }, async (run) => {
+            await scriptedTurn(run, shell(windowsNode(`leave-behind.cjs ${marker}`)));
+            await expect.poll(() => liveCount(marker), { timeout: 20_000 }).toBe(1);
+            await stopRuntimeTree(run.child);
+            expect(liveCount(marker)).toBe(1);
+            await endMarked(marker);
+          });
         });
-      });
-    },
-    120_000,
-  );
+      },
+      120_000,
+    );
+  }
 
-  // The product's own reap of such a tree: what it reports must agree with what is left.
-  it.skipIf(skip || !WINDOWS)(
-    "an unsupervised reap does not report a complete end while such a process is alive",
-    async () => {
-      await withProcessMarker(async (marker) => {
-        const folder = realpathSync(mkdtempSync(join(tmpdir(), "keiko-qual-reap-")));
-        try {
-          writeFileSync(join(folder, "leave-behind.cjs"), LEAVE_BEHIND_SCRIPT);
-          writeFileSync(join(folder, "root.cjs"), REAP_ROOT_SCRIPT);
-          const log = createBufferedServerLogSink();
-          const identified = vi.fn();
-          const tree = WindowsUnguardedRuntimeTree.start(
-            {
-              runId: RUN_ID,
-              executable: process.execPath,
-              args: ["root.cjs"],
-              cwd: folder,
-              env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" },
-              onRootIdentity: (root) => {
-                if (root.createdAt !== undefined) identified();
-              },
-            },
-            windowsUnguardedProcessHost(),
-            log,
-          );
+  if (WINDOWS) {
+    // The product's own reap of such a tree: what it reports must agree with what is left.
+    it.skipIf(skip)(
+      "an unsupervised reap does not report a complete end while such a process is alive",
+      async () => {
+        await withProcessMarker(async (marker) => {
+          const folder = realpathSync(mkdtempSync(join(tmpdir(), "keiko-qual-reap-")));
           try {
-            // The root must be identified before the test starts its short-lived child.
-            await vi.waitFor(
-              () => {
-                expect(identified).toHaveBeenCalled();
+            writeFileSync(join(folder, "leave-behind.cjs"), LEAVE_BEHIND_SCRIPT);
+            writeFileSync(join(folder, "root.cjs"), REAP_ROOT_SCRIPT);
+            const log = createBufferedServerLogSink();
+            const identified = vi.fn();
+            const tree = WindowsUnguardedRuntimeTree.start(
+              {
+                runId: RUN_ID,
+                executable: process.execPath,
+                args: ["root.cjs"],
+                cwd: folder,
+                env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" },
+                onRootIdentity: (root) => {
+                  if (root.createdAt !== undefined) identified();
+                },
               },
-              { timeout: 40_000 },
+              windowsUnguardedProcessHost(),
+              log,
             );
-            tree.stdin.write(`${marker}\n`);
-            await expect.poll(() => liveCount(marker), { timeout: 8_000 }).toBe(1);
+            try {
+              // The root must be identified before the test starts its short-lived child.
+              await vi.waitFor(
+                () => {
+                  expect(identified).toHaveBeenCalled();
+                },
+                { timeout: 40_000 },
+              );
+              tree.stdin.write(`${marker}\n`);
+              await expect.poll(() => liveCount(marker), { timeout: 8_000 }).toBe(1);
+            } finally {
+              await tree.reconcile();
+            }
+            const reaped = log.events.filter(
+              (event) => event.op === "runtime.process-guard.unguarded-reap",
+            );
+            // Both sampling schedules have deterministic controls in windowsUnguardedRuntime.test.
+            const left = liveCount(marker);
+            expect([0, 1]).toContain(left);
+            const outcome = reaped.at(-1)?.extra?.outcome;
+            expect(left === 0 ? ["proven", "root-only"] : ["root-only"]).toContain(outcome);
           } finally {
-            await tree.reconcile();
+            await endMarked(marker);
+            rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
           }
-          const reaped = log.events.filter(
-            (event) => event.op === "runtime.process-guard.unguarded-reap",
-          );
-          // Both sampling schedules have deterministic controls in windowsUnguardedRuntime.test.
-          const left = liveCount(marker);
-          expect([0, 1]).toContain(left);
-          const outcome = reaped.at(-1)?.extra?.outcome;
-          expect(left === 0 ? ["proven", "root-only"] : ["root-only"]).toContain(outcome);
-        } finally {
-          await endMarked(marker);
-          rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-        }
-      });
-    },
-    120_000,
-  );
+        });
+      },
+      120_000,
+    );
+  }
 
   // #3901 AC3: Keiko reads the run's background jobs through the producer's own `shell.list`, so the
   // run is held while one runs and a turn interrupt stops it with `shell.remove`.
@@ -8399,29 +8405,31 @@ async function labUndo(report: LabReport): Promise<void> {
     );
 }
 
-describe("Windows lab: the native file tools", () => {
-  it.skipIf(LAB_REPORT === undefined || BINARY === undefined)(
-    "records every case",
-    async () => {
-      const part = process.env.KEIKO_NATIVE_LAB_PART ?? "mistakes";
-      if (LAB_REPORT === undefined) throw new Error("The lab report path is required.");
-      const report = new LabReport(LAB_REPORT);
-      try {
-        if (part === "mistakes") await labMistakes(report);
-        else if (part === "undo") await labUndo(report);
-        else {
-          const mode = part as LabMode;
-          const paths = LAB_CASES.filter(
-            ({ id }) => !labAsks(mode) || LAB_ASK_CASES.some((name) => id.endsWith(` ${name}`)),
-          );
-          await labCases(mode, undefined, [...LAB_COMMAND_CASES, ...paths], report);
-          await labCases(part as LabMode, "gpt-5-fixture", LAB_PATCH_CASES, report);
+// The lab exists only where an operator names a report file. It records, it proves nothing.
+if (LAB_REPORT !== undefined) {
+  describe("Windows lab: the native file tools", () => {
+    it.skipIf(BINARY === undefined)(
+      "records every case",
+      async () => {
+        const part = process.env.KEIKO_NATIVE_LAB_PART ?? "mistakes";
+        const report = new LabReport(LAB_REPORT);
+        try {
+          if (part === "mistakes") await labMistakes(report);
+          else if (part === "undo") await labUndo(report);
+          else {
+            const mode = part as LabMode;
+            const paths = LAB_CASES.filter(
+              ({ id }) => !labAsks(mode) || LAB_ASK_CASES.some((name) => id.endsWith(` ${name}`)),
+            );
+            await labCases(mode, undefined, [...LAB_COMMAND_CASES, ...paths], report);
+            await labCases(part as LabMode, "gpt-5-fixture", LAB_PATCH_CASES, report);
+          }
+        } catch (error) {
+          report.push({ mode: part, id: "stopped", failed: labFailure(error) });
         }
-      } catch (error) {
-        report.push({ mode: part, id: "stopped", failed: labFailure(error) });
-      }
-      expect(report.stopped).toBe(false);
-    },
-    1_500_000,
-  );
-});
+        expect(report.stopped).toBe(false);
+      },
+      1_500_000,
+    );
+  });
+}
