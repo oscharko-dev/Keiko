@@ -112,7 +112,9 @@ describe("macOS native boundary lane (#4521)", () => {
   });
 
   // Read from the source: collecting this suite in a child process needed a time limit, and a loaded
-  // runner broke it. The guard decides both cases, and a skipped declaration would fail the report.
+  // runner broke it. What running it also showed is checked where the suite really runs: that it
+  // loads and that an ordinary case is selected and passes, by the boundary lane's report check; that
+  // the candidate runs exactly once, by qualify-opencode-windows-candidate.mjs, which refuses a skip.
   it("declares the Windows candidate only for a runner that supplies its input", () => {
     const source = read(FUNCTIONAL_SUITE);
     expect(source).toContain(
