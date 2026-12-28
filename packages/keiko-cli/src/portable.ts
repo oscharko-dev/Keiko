@@ -1159,7 +1159,8 @@ function reportInstalledLauncherFailure(
   if (requested) {
     relayInstalledLauncherNote(env, result.launcherPid, result.expectsRelay, reportFailure);
   }
-  const note = state.failed ? "failed" : requested ? "written" : "not-requested";
+  let note: "failed" | "written" | "not-requested" = requested ? "written" : "not-requested";
+  if (state.failed) note = "failed";
   emitPortableLaunchFailed(
     options.securityLogSink,
     "launch-error",
