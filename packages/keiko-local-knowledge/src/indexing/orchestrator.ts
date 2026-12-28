@@ -568,6 +568,7 @@ function markDocumentFailed(state: RunState, documentId: DocumentId): void {
 // A complete index stays live while a replacement is extracted, chunked and embedded in a
 // staging store. A document with partial vectors can still use the in-place retry path. A
 // snapshot lets an in-place failure restore what was already usable.
+// Asked only for a document without a complete index: a complete one stays live beside the new one.
 function eligibleForRestoreSnapshot(
   db: DatabaseSync,
   capsuleId: KnowledgeCapsuleId,
@@ -575,14 +576,7 @@ function eligibleForRestoreSnapshot(
 ): boolean {
   const checkpoint = selectExtractionCheckpoint(db, capsuleId, documentId);
   if (checkpoint?.strategy === "progressive-pdf") return false;
-  const vectors = countVectorsForDocument(db, capsuleId, documentId);
-  if (vectors === 0) return false;
-  const parserId = selectDocumentParserId(db, capsuleId, documentId);
-  const stagesTable =
-    parserId !== undefined &&
-    isTabularParser(parserId) &&
-    vectors === countChunksForDocument(db, capsuleId, documentId);
-  return !stagesTable;
+  return countVectorsForDocument(db, capsuleId, documentId) > 0;
 }
 
 function captureRestoreSnapshotIfEligible(state: RunState, documentId: DocumentId): void {
