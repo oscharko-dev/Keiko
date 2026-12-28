@@ -249,7 +249,7 @@ style; their configs are the reference. Beyond them:
 - **No silent failures:** no empty `catch`; server errors carry a correlation id
   (`check:error-observability`).
 - **Fail closed on trust boundaries:** workspace input, model output and connector data are hostile;
-  model-produced code runs behind the sandbox egress boundary, never around it.
+  model-produced code runs behind the sandbox egress boundary, never around it. One exception: Workbench tasks on Windows run without the sandbox and the person is informed once (owner decision 2026-12-28, [`docs/owner-decisions.md`](docs/owner-decisions.md)).
 - **Tests are hermetic:** no network, shared state, sleeps, wall-clock races or fixed ports; no test
   reaches the real keychain (`realKeychainWithheld`, `KEIKO_OS_KEYCHAIN=off`).
 - **A regression pin may move or tighten, never relax** (#2627).
