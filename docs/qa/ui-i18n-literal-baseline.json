@@ -58,9 +58,6 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": [
       "Git"
     ],
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/RepositoryToolbar.tsx": [
-      "Repository"
-    ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/pdf-citation-preview-session.ts": [
       "Preview changed",
       "Preview not ready",
