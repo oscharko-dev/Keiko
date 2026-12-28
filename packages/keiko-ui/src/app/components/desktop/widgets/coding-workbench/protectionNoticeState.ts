@@ -161,7 +161,7 @@ export function useWindowsCommandsNotice(active: boolean): {
       pending.current = Promise.resolve(false);
       setOpen(true);
     });
-    return () => {
+    return (): void => {
       present = false;
     };
   }, [active]);

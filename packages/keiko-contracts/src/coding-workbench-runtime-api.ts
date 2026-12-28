@@ -3137,11 +3137,7 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
-  if (
-    value.windowsNativeCommands !== undefined &&
-    (value.windowsNativeCommands !== true || value.toolProfile !== "native")
-  )
-    errors.push("windowsNativeCommands is invalid");
+  validateWindowsCommands(value, errors);
   for (const key of ["podTools", "knowledgePodTools"]) {
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       errors.push(`${key} is invalid`);
@@ -3213,6 +3209,14 @@ function validateRuntimeUnavailableReason(value: Record<string, unknown>, errors
   if (value.runtimeAvailable === false && reason === undefined) {
     errors.push("runtimeUnavailableReason is required when the runtime is unavailable");
   }
+}
+
+function validateWindowsCommands(value: Record<string, unknown>, errors: string[]): void {
+  if (
+    value.windowsNativeCommands !== undefined &&
+    (value.windowsNativeCommands !== true || value.toolProfile !== "native")
+  )
+    errors.push("windowsNativeCommands is invalid");
 }
 
 /**

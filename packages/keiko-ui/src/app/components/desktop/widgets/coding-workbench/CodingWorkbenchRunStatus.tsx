@@ -388,8 +388,6 @@ export function runProtection(
   // While a new Start is pending the displayed run is not the one being reported, so its notice
   // waits until the Start settles and that run is shown again.
   const run = state.run.value;
-  if (state.runtime.value?.windowsNativeCommands === true && (starting || run === null))
-    return "windows-chosen";
   if (starting || run?.processGuardUnavailable !== true)
     return state.runtime.value?.windowsNativeCommands === true ? "windows-chosen" : undefined;
   if (run.windowsSandboxDeclined === true) return "windows-chosen";

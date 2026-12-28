@@ -408,6 +408,20 @@ function windowsShellBindingAvailable(
   );
 }
 
+function defaultActivityDirectory(
+  input: ProductionOpenCodeBackendInput,
+): ReturnType<typeof createCodingSafeActivityRunDirectory> | undefined {
+  if (input.safeActivityProjection !== undefined) return undefined;
+  return createCodingSafeActivityRunDirectory({
+    diagnostics: input.diagnostics,
+    activityLog: input.activityLog ?? processServerLogSink(),
+    ttlMs:
+      input.runtimeMaxDurationMs === undefined
+        ? undefined
+        : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
+  });
+}
+
 /**
  * Concrete OpenCode process backend for the production coding-runtime resolver. It turns one
  * minted run into a supervised managed OpenCode composition: verified portable artifact, owned
@@ -418,17 +432,7 @@ export function createProductionOpenCodeBackend(
 ): ProductionRuntimeBackendResolver {
   const toolProfile = input.gatewayReadiness.toolProfile ?? "direct";
   openCodeVisibleToolNames(toolProfile);
-  const directory =
-    input.safeActivityProjection === undefined
-      ? createCodingSafeActivityRunDirectory({
-          diagnostics: input.diagnostics,
-          activityLog: input.activityLog ?? processServerLogSink(),
-          ttlMs:
-            input.runtimeMaxDurationMs === undefined
-              ? undefined
-              : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
-        })
-      : undefined;
+  const directory = defaultActivityDirectory(input);
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   const configuredMcpSelection = configuredMcpSelectionFor(input, toolProfile);

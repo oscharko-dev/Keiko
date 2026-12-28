@@ -1676,20 +1676,23 @@ function invalidateRootBinding(
   );
 }
 
+function claimWindowsCommandsNotice(options: EditorSettingsControlOptions): Promise<boolean> {
+  return options.mutex.runExclusive(["editor-settings:user:global"], () => {
+    const user = options.store.loadUser();
+    if (user.state === "unavailable") throw new Error("Installation preferences unavailable");
+    if (user.record.windowsCommandsNoticeSeen === true) return false;
+    options.store.commitUser({ ...user.record, windowsCommandsNoticeSeen: true });
+    return true;
+  });
+}
+
 export function createEditorSettingsControlService(
   options: EditorSettingsControlOptions,
 ): EditorSettingsControlService {
   const profileImportSigningKey = randomBytes(32);
   return {
     stateDir: options.store.stateDir,
-    claimWindowsCommandsNotice: () =>
-      options.mutex.runExclusive(["editor-settings:user:global"], () => {
-        const user = options.store.loadUser();
-        if (user.state === "unavailable") throw new Error("Installation preferences unavailable");
-        if (user.record.windowsCommandsNoticeSeen === true) return false;
-        options.store.commitUser({ ...user.record, windowsCommandsNoticeSeen: true });
-        return true;
-      }),
+    claimWindowsCommandsNotice: () => claimWindowsCommandsNotice(options),
     // KEIKO-0596: wrap the read path in the same per-scope mutex mutate() uses. loadSnapshot
     // reaches reconcileRootBinding, which performs a disk write when a record's
     // rootObjectIdentityDigest has never been adopted. Without the mutex, that adoption write
