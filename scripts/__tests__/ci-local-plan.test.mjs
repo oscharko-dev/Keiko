@@ -53,7 +53,7 @@ const SCOPE_OUTPUTS = {
 };
 
 /** Plans a whole workflow, answering every runnable job with success. */
-function planAll(workflow, environment = ENVIRONMENT) {
+function planAll(workflow, environment = ENVIRONMENT, outputs = SCOPE_OUTPUTS) {
   const finished = new Map();
   const planned = new Set();
   const legs = [];
@@ -64,8 +64,7 @@ function planAll(workflow, environment = ENVIRONMENT) {
       planned.add(id);
       const own = planJob(workflow, id, finished, environment);
       for (const leg of own) {
-        if (leg.reason === undefined)
-          Object.assign(leg, { result: "success", outputs: SCOPE_OUTPUTS });
+        if (leg.reason === undefined) Object.assign(leg, { result: "success", outputs });
       }
       finished.set(id, combineLegs(own));
       legs.push(...own);
@@ -230,7 +229,30 @@ describe("the plan for ci.yml", () => {
     const planned = new Set(legs.map(({ key }) => key.split("/")[1]));
     const absent = Object.keys(workflow("ci.yml").definition.jobs).filter((id) => !planned.has(id));
     // Their own `if` excludes these on a pull request that is measured in full.
-    expect(absent).toEqual(["mac-coverage", "hotfix-lane", "sbom-provenance"]);
+    expect(absent).toEqual([
+      "measurement-records",
+      "mac-coverage",
+      "hotfix-lane",
+      "sbom-provenance",
+    ]);
+  });
+
+  it("plans the reader and mandatory controls alone for measurement records", () => {
+    const records = planAll(workflow("ci.yml"), ENVIRONMENT, {
+      ...SCOPE_OUTPUTS,
+      "measurements-only": "true",
+    });
+    expect(records.map((leg) => leg.id).sort()).toEqual([
+      "change-scope",
+      "ci",
+      "measurement-records",
+      "protected-branch-gate",
+      "secret-scan",
+      "verified-tree",
+    ]);
+    expect(records.find((leg) => leg.id === "measurement-records")).toMatchObject({
+      lane: "linux",
+    });
   });
 
   it("lifts Docker's restrictions only for the jobs that prepare the sandbox", () => {

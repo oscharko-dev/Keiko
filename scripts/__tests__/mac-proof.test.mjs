@@ -1834,7 +1834,7 @@ describe("this repository", () => {
         "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
         "github.event.pull_request.state == 'open' && " +
         "github.event.pull_request.head.repo.full_name == github.repository && " +
-        "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
+        "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) && needs.verified-tree.outputs.measurements-only != 'true' }}",
     );
     expect(job.outputs).toEqual({
       ours: "${{ " + "contains(steps.decide.outputs.covered, '\"mac-arm64-secure-read\"') }}",
@@ -2007,7 +2007,7 @@ describe("this repository", () => {
           "github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && " +
           "github.event.pull_request.state == 'open' && " +
           "github.event.pull_request.head.repo.full_name == github.repository && " +
-          "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) }}",
+          "github.base_ref == 'dev' && !startsWith(github.head_ref, 'dependabot/'))) && needs.verified-tree.outputs.measurements-only != 'true' }}",
       );
       // The verifier reads the parents of the checked-out commit: a shallow checkout would hide them.
       expect(job.steps[0].with["fetch-depth"]).toBe(0);
