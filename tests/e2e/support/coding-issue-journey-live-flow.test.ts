@@ -73,7 +73,13 @@ it("waits for the readiness panel after the Preview response", async () => {
     getByText: (): { or: () => typeof notice } => ({ or: (): typeof notice => notice }),
   } as unknown as Locator;
 
-  await expect(renderedMergeIsReady(readiness)).resolves.toBe(true);
+  const strategy = {
+    locator: (): { count: () => Promise<number> } => ({
+      count: (): Promise<number> => Promise.resolve(1),
+    }),
+    inputValue: (): Promise<string> => Promise.resolve("squash"),
+  } as unknown as Locator;
+  await expect(renderedMergeIsReady(readiness, strategy)).resolves.toBe(true);
 });
 
 function gitCommit(value: string): CodeTaskGitCommitSha {
