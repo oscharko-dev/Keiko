@@ -5,7 +5,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 import { jobGroups, planFor } from "./lib/ci-test-concept.mjs";
 import { releasePlan } from "./resolve-ci-version-cut.mjs";
 
-export function excluded(kind) {
+export function omissions(kind) {
   const values = [];
   for (const [key, group] of Object.entries(jobGroups)) {
     if (!key.startsWith("ci/")) continue;
@@ -18,12 +18,12 @@ export function excluded(kind) {
 export async function planOutputs(env, cwd, classify = releasePlan) {
   const result = await classify(env, cwd);
   const scope = result.cut ? "Version cut" : "";
-  const omissions = scope ? excluded(scope) : "";
+  const omitted = scope ? omissions(scope) : "";
   return {
     message: JSON.stringify(result.reason),
     fields: {
       "ci-plan": scope,
-      "ci-out": omissions,
+      "ci-out": omitted,
       "runtime-changed": String(result.runtimeChanged === true),
     },
   };

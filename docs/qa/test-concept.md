@@ -147,6 +147,7 @@ The timings refer to the original definitions. The ledger below tracks the integ
 | Workflow | Entrypoints | Distinguishing check and input | Job / leg | Group | Median | Sample | Red | Real defects |
 |---|---|---|---|---|---|---|---|---|
 | ci-health | N manual | Measure the pull-request gates | report | N | 40 s | 2 | 1 | not known |
+| ci | PR D call manual queue | Required selected checks on the measured diff | plan-checks | A | not known | 0 | 0 | not known |
 | ci | PR D call manual queue | Protected branch gate | protected-branch-gate | A | 3 s | 87 | 0 | not known |
 | ci | PR D call manual queue | Change scope | change-scope | A | 46 s | 87 | 0 | not known |
 | ci | PR D call manual queue | Verified tree | verified-tree | A | 16 s | 86 | 0 | not known |
@@ -158,7 +159,7 @@ The timings refer to the original definitions. The ledger below tracks the integ
 | ci | PR D call manual queue | Sonar early signal | sonar-early | Q | 233 s | 61 | 4 | not known |
 | ci | PR D call manual queue | SonarJS rules after a rule engine change | sonar-rules-engine | Q | 77 s | 69 | 0 | not known |
 | ci | PR D call manual queue | Mac coverage proof | mac-coverage | M | not known | 0 | 0 | not known |
-| ci | PR D call manual queue | Coverage queued first | coverage-first | A | 3 s | 67 | 0 | not known |
+| ci | PR D call manual queue | Coverage queued first | coverage-first | P | 3 s | 67 | 0 | not known |
 | ci | PR D call manual queue | Coverage shard | coverage-packages / 1 | P | 1348 s | 65 | 1 | not known |
 | ci | PR D call manual queue | Coverage shard | coverage-packages / 2 | P | 1464 s | 65 | 0 | not known |
 | ci | PR D call manual queue | Coverage shard | coverage-packages / 3 | P | 1471 s | 66 | 2 | not known |

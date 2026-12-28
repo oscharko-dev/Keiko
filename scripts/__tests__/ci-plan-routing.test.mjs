@@ -7,6 +7,13 @@ const source = readFileSync(".github/workflows/ci.yml", "utf8");
 const { jobs } = parse(source);
 
 describe("pull request #5029", () => {
+  it("prevents #5028 borrowing during both a full run and an admitted cut", () => {
+    const resolver = jobs["verified-tree"].steps.find(({ id }) => id === "correction");
+    expect(resolver.if).toContain("needs.change-scope.outputs.ci-plan == ''");
+    expect(resolver.if).toContain("vars.KEIKO_CI_FULL_TESTS == 'false'");
+    expect(resolver.env.KEIKO_CI_FULL_TESTS).toContain("vars.KEIKO_CI_FULL_TESTS");
+  });
+
   it("uses only the trusted selector and keeps the release gates", () => {
     const owner = jobs["change-scope"];
     const step = owner.steps.find(({ id }) => id === "plan");
@@ -33,5 +40,22 @@ describe("pull request #5029", () => {
     expect(fields["ci-out"]).toBe("");
     expect(fields["ci-plan"]).toBe("");
     expect(omissions("unknown")).toBe(",,");
+  });
+});
+
+describe("exact planned verdict", () => {
+  it("reports all outcomes, including the binding package and the branch checks", () => {
+    const gate = jobs.ci.steps.at(-1);
+    expect(gate.env.CI_STATES).toContain("toJSON(needs)");
+    expect(gate.run).toContain('.value.result == "success"');
+    expect(gate.run).toContain('.value.result == "skipped"');
+    expect(jobs.ci.needs).toContain("verified-tree");
+    expect(jobs.ci.needs).toContain("secret-scan");
+  });
+
+  it("requires the full matrix for a misdirected proof or a repository override", async () => {
+    const forced = await planOutputs({KEIKO_CI_FULL_TESTS:"true"}, ".");
+    expect(forced.fields["ci-plan"]).toBe("");
+    expect(jobs["verified-tree"].steps.find(({id})=>id==="correction").if).toContain("vars.KEIKO_CI_FULL_TESTS");
   });
 });

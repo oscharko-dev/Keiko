@@ -187,6 +187,8 @@ export async function resolveCorrection(pull) {
 }
 
 async function main() {
+  const full = process.env.KEIKO_CI_FULL_TESTS;
+  if (full && full !== "false") return;
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
   const { number, base, head } = event.pull_request;
   const repo = process.env.GITHUB_REPOSITORY;
