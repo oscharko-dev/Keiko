@@ -42,7 +42,7 @@
   }
 }
 
-:global(.too-small).cmpTooSmall {
+.cmpViewportWindow .cmpTooSmall {
   block-size: auto;
   min-block-size: 100%;
   overflow-wrap: anywhere;
