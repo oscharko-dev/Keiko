@@ -1042,6 +1042,9 @@ describe("measurement record admission", () => {
     expect(
       lane.steps.find((step) => step.run === "node scripts/check-release-pr-evidence.mjs").if,
     ).toBe("github.event_name == 'pull_request'");
+    expect(
+      lane.steps.find((step) => step.name === "Check committed measurement readers").run,
+    ).toMatch(/^node node_modules\/vitest\/vitest[.]mjs run /u);
     const commands = lane.steps.map((step) => step.run).join("\n");
     for (const check of [
       "check:tool-catalog-performance",

@@ -376,7 +376,7 @@ jobs:
         run: npm run check:tool-catalog-performance
       - name: Check committed measurement readers
         run: >-
-          npx --no-install vitest run
+          node node_modules/vitest/vitest.mjs run
           scripts/__tests__/coding-issue-journey-functional-evidence.test.mjs
           scripts/__tests__/coding-runtime-performance-reference.test.mjs
           scripts/__tests__/instrument-msa.test.mjs
