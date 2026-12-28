@@ -606,6 +606,63 @@ describe("GovernedMergeCard", () => {
     expect(screen.getByTestId("gm-submit")).toBeDisabled();
   });
 
+  it.each([
+    [
+      "en",
+      "Pull Request number",
+      "Preview",
+      "Run Preview again to see which merge strategies are still available.",
+    ],
+    [
+      "de",
+      "Pull-Request-Nummer",
+      "Vorschau",
+      "Öffne die Vorschau erneut, um die noch verfügbaren Merge-Strategien zu sehen.",
+    ],
+  ])(
+    "offers Preview before strategy selection after a late refusal in %s",
+    async (locale, field, action, step) => {
+      await loadLocaleMessages(locale);
+      localStorage.setItem(I18N_STORAGE_KEY, locale);
+      try {
+        const mergeExecute = vi.fn(async () =>
+          makeExecute({
+            status: "failed",
+            executionErrorCode: "provider-rejected",
+            mergeRejectionReason: "strategy-unavailable",
+          }),
+        );
+        render(
+          <I18nProvider>
+            <GovernedMergeCard
+              projectId={PROJECT}
+              ownerAndRepo="acme/app"
+              headBranchName="topic"
+              baseBranchName="main"
+              client={makeClient({ mergeExecute })}
+            />
+          </I18nProvider>,
+        );
+        fireEvent.change(await screen.findByLabelText(field), { target: { value: "1500" } });
+        const preview = screen.getByRole("button", { name: action });
+        fireEvent.click(preview);
+        await screen.findByTestId("gm-readiness");
+        fireEvent.click(screen.getByTestId("gm-submit"));
+        const outcome = await screen.findByTestId("gm-outcome");
+        expect(screen.getByTestId("gm-strategy")).toBeDisabled();
+        expect(screen.getByTestId("gm-submit")).toBeDisabled();
+        expect(preview).toBeEnabled();
+        expect(within(outcome).getByText(step)).toBeVisible();
+        fireEvent.click(preview);
+        await screen.findByTestId("gm-readiness");
+        expect(screen.getByTestId("gm-strategy")).toBeEnabled();
+        expect(mergeExecute).toHaveBeenCalledTimes(1);
+      } finally {
+        localStorage.removeItem(I18N_STORAGE_KEY);
+      }
+    },
+  );
+
   it("surfaces a policy-blocked outcome with its reason", async () => {
     const mergeExecute = vi.fn(async () =>
       makeExecute({

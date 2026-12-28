@@ -31,6 +31,35 @@ import {
 } from "./coding-issue-journey-live-flow.js";
 import { isScenarioSelected } from "./coding-issue-journey-scenarios.js";
 
+it("chooses an offered squash before the next linear-history preview", async () => {
+  let choice = "rebase";
+  let offered = false;
+  const panel = {
+    waitFor: (): Promise<void> => Promise.resolve(),
+    getByText: (): { or: () => { isVisible: () => Promise<boolean> } } => ({
+      or: (): { isVisible: () => Promise<boolean> } => ({
+        isVisible: (): Promise<boolean> => Promise.resolve(false),
+      }),
+    }),
+  } as unknown as Locator;
+  const select = {
+    locator: (selector: string): { count: () => Promise<number> } => ({
+      count: (): Promise<number> =>
+        Promise.resolve(offered && selector === 'option[value="squash"]' ? 1 : 0),
+    }),
+    inputValue: (): Promise<string> => Promise.resolve(choice),
+    selectOption: (value: string): Promise<string[]> => {
+      choice = value;
+      return Promise.resolve([value]);
+    },
+  } as unknown as Locator;
+  await expect(renderedMergeIsReady(panel, select)).resolves.toBe(false);
+  expect(choice).toBe("rebase");
+  offered = true;
+  await expect(renderedMergeIsReady(panel, select)).resolves.toBe(false);
+  expect(choice).toBe("squash");
+});
+
 it("waits for the readiness panel after the Preview response", async () => {
   let mounted = false;
   const notice = {
