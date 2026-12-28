@@ -986,7 +986,7 @@ function removedRepositoryScope(
   };
 }
 
-// One write ends the registration, the selections, GitHub reading and the Windows run choice together.
+// One write ends the registration, the selections and GitHub reading together.
 // The removed chats' answers still being generated end only once the rows are committed away, so a
 // write that fails leaves both the chats and their answers; their images go right after.
 function commitProjectRemoval(
