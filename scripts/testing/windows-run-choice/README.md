@@ -35,16 +35,14 @@ The terminal reports the shell major version, MachinePolicy, the Process scope a
 
 ### AppLocker
 
-Use separate enforced executable-rule snapshots. For each probe supply the reviewed executable from that runtime or its approved ripgrep package. The kit requires an effective deny for that account, an actual launch refusal and the running Application Identity service. It compares the supplied probe with the reviewed installed helper or the pinned ripgrep executable before the denial measurement. It records the program and SHA-256. AppLocker needs to cover that file independent of the temporary extraction path. Other tools and the product must still be usable. The test does not write any rules.
+Use separate enforced executable-rule snapshots, one that blocks the runtime helper and one that blocks rg.exe. The rule has to cover the file the candidate installs, wherever the kit extracts it, so a publisher or hash rule serves. The kit installs the candidate, compares the installed helper and the installed rg.exe with their reviewed digests, requires an effective deny for the account, starts the blocked installed file once and then requires AppLocker event 8004 for exactly that path. It records the program and both SHA-256 values. A missing event, or a log the account cannot read, leaves the case failed. Other tools and the product must still be usable. The test does not write any rules.
 
 ```bat
-set "KEIKO_TEST_HELPER=C:\lab\probes\keiko-runtime-supervisor.exe"
 scripts\testing\windows-run-choice\run.cmd Undefined helper "%TEMP%\cw38-helper.json" --allow-unelevated-admin
-set "KEIKO_TEST_RG=C:\lab\probes\rg.exe"
 scripts\testing\windows-run-choice\run.cmd Undefined ripgrep "%TEMP%\cw38-rg.json" --allow-unelevated-admin
 ```
 
-Use the corresponding line on each VM. An unavailable or unreadable rule set, an executable that starts, or a missing probe cannot prove a blocked case. The denied launch here is an independent lab control. A Workbench run must use the direct launch and Keiko’s own text search even when the program is unavailable.
+Use the corresponding line on each VM. An unavailable or unreadable rule set, an executable that starts, or a missing block event cannot prove a blocked case. The denied launch here is an independent lab control. A Workbench run must use the direct launch and Keiko’s own text search even when the program is unavailable.
 
 ### PowerShell 7
 

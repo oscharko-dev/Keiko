@@ -24,17 +24,19 @@ setTimeout(()=>process.exit(1),120000);
 writeFileSync(leaf?"child.pid":"parent.pid",String(process.pid));
 `;
 
+export const fixtureManifest = JSON.stringify({
+  name: "ledger-lab",
+  private: true,
+  scripts: { test: "node check.cjs", hold: "node hold.cjs" },
+});
+
 export function seed(folder) {
   createRepository(folder, "https://code.example.invalid/team/choice.git");
   const files = {
     "sum.cjs": original,
     "check.cjs": verify,
     "hold.cjs": wait,
-    "package.json": JSON.stringify({
-      name: "ledger-lab",
-      private: true,
-      scripts: { test: "node check.cjs", hold: "node hold.cjs" },
-    }),
+    "package.json": fixtureManifest,
     ".gitattributes": "* -text\n",
   };
   for (const [key, body] of Object.entries(files))

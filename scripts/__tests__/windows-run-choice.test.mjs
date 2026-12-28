@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { fixtureManifest } from "../testing/windows-run-choice/fixture.mjs";
 import { expect, it } from "vitest";
 import { plan, reply } from "../testing/windows-run-choice/model.mjs";
 import { classifyRules } from "../testing/windows-run-choice/conditions.mjs";
@@ -153,7 +155,10 @@ it("requires a single supervised project trust prompt with a matching first chec
       decision: "workspace-script-trust",
       state: "waiting",
     },
-    { op: "workspace-script-trust.granted" },
+    {
+      op: "workspace-script-trust.granted",
+      manifestDigest: createHash("sha256").update(fixtureManifest).digest("hex"),
+    },
   ];
   verifyPrompts(turns, signals, report.check, mode);
   expect(report.results.trust.actual).toBe("passed");

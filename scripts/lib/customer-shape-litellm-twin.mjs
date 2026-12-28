@@ -273,7 +273,10 @@ async function handleTwinChat(request, response, requests, behavior) {
       const plannedTool = scripted ?? plannedWorkspaceDiscovery(body, behavior);
       observed.deliveredToolCall = plannedTool !== undefined;
       answerStream(response, body, plannedTool);
-    } else answerBuffered(response, body, scripted);
+    } else {
+      observed.deliveredToolCall = scripted !== undefined;
+      answerBuffered(response, body, scripted);
+    }
   } catch {
     sendJson(response, { error: { type: "invalid_request_error" } }, 400);
   }

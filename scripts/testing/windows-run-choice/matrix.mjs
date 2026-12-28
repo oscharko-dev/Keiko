@@ -12,6 +12,7 @@ import { inspectHost, validateHost } from "./host.mjs";
 import { task } from "./journey.mjs";
 import { URL } from "node:url";
 import { isMainModule } from "../../lib/is-main-module.mjs";
+import { platformRuntimePackageName } from "../../release-workspace-policy.mjs";
 
 const windows = process.platform === "win32";
 function oldInstallation(project) {
@@ -190,6 +191,13 @@ async function runCase({
   }
   save();
 }
+function expectedInstall(scratch, runtime) {
+  const name = platformRuntimePackageName("windows-x64");
+  return {
+    installed: join(scratch, "candidate", "node_modules", name),
+    helperDigest: runtime.helperDigest,
+  };
+}
 export async function matrix({ scratch, scenario, host, report, save }) {
   const candidate = join(scratch, "candidate");
   const baseline = join(scratch, "previous");
@@ -199,7 +207,7 @@ export async function matrix({ scratch, scenario, host, report, save }) {
   report.identity = build;
   if (windows) {
     const { observeRules } = await import("./conditions.mjs");
-    report.rules = observeRules(report.lane, build.runtime.helperDigest);
+    report.rules = observeRules(report.lane, expectedInstall(scratch, build.runtime));
   }
   const lanes = report.lanes;
   if (lanes.includes("upgrade0")) oldInstallation(baseline);
@@ -257,16 +265,17 @@ function fail(report, error) {
       "shell",
       "pwsh installed, select --pwsh7",
       "baseline rules",
-      "missing probe",
-      "reviewed executable mismatch",
+      "execution refusal missing",
+      "installed executable mismatch",
+      "block event missing",
     ].includes(error.message)
   )
     report.cause = error.message;
   process.exitCode = 1;
 }
-function verifyAfter(sdk, lane, host, report, admin, shell) {
+function verifyAfter(sdk, scratch, lane, host, report, admin, shell) {
   if (windows) {
-    report.rulesAfter = sdk.observeRules(lane, report.identity.runtime.helperDigest);
+    report.rulesAfter = sdk.observeRules(lane, expectedInstall(scratch, report.identity.runtime));
     if (JSON.stringify(report.rules) !== JSON.stringify(report.rulesAfter))
       throw new Error("application policy changed");
   }
@@ -291,7 +300,7 @@ async function qualify({ scratch, scenario, report, save, lane, flags }) {
   const sdk = await import("./conditions.mjs");
   report.lane = lane;
   await matrix({ scratch, scenario, host, report, save });
-  verifyAfter(sdk, lane, host, report, admin, shell);
+  verifyAfter(sdk, scratch, lane, host, report, admin, shell);
   report.complete = Object.values(report.rows).every(
     (item) => item.complete() && item.stage === "complete",
   );

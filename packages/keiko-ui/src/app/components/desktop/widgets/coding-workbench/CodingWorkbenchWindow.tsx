@@ -3304,37 +3304,33 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
   const setupStep = modelSetupStep(columns.setup);
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
-        {/* Shortcuts bubble from controls inside this named Workbench region. */}
-        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-        <section
-          ref={shell}
-          tabIndex={-1}
-          className={styles.shell}
-          aria-label={workbenchLabel}
-          data-state={state.run.value?.state ?? "idle"}
-          onKeyDown={frame.onKeyDown}
-        >
-          <h2 className="sr-only">{workbenchLabel}</h2>
-          <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-            <WorkbenchHeadNotices>
-              <WorkbenchFrameHeader
-                columns={columns}
-                frame={frame}
-                onReviewChanges={reviewChanges}
-              />
-              <WorkbenchFrameBody
-                frame={frame}
-                columns={columns}
-                alert={alert}
-                earlierDraftRecovery={
-                  history.preview === undefined ? earlierDraftRecovery : undefined
-                }
-                notices={<WorkbenchNotices columns={columns} />}
-                onReviewChanges={reviewChanges}
-              />
-            </WorkbenchHeadNotices>
-          </CodingWorkbenchPairingHold>
-        </section>
+      {/* Shortcuts bubble from controls inside this named Workbench region. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+      <section
+        ref={shell}
+        tabIndex={-1}
+        className={styles.shell}
+        aria-label={workbenchLabel}
+        data-state={state.run.value?.state ?? "idle"}
+        onKeyDown={frame.onKeyDown}
+      >
+        <h2 className="sr-only">{workbenchLabel}</h2>
+        <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
+          <WorkbenchHeadNotices>
+            <WorkbenchFrameHeader columns={columns} frame={frame} onReviewChanges={reviewChanges} />
+            <WorkbenchFrameBody
+              frame={frame}
+              columns={columns}
+              alert={alert}
+              earlierDraftRecovery={
+                history.preview === undefined ? earlierDraftRecovery : undefined
+              }
+              notices={<WorkbenchNotices columns={columns} />}
+              onReviewChanges={reviewChanges}
+            />
+          </WorkbenchHeadNotices>
+        </CodingWorkbenchPairingHold>
+      </section>
     </WorkbenchModelSetupStepContext.Provider>
   );
 }

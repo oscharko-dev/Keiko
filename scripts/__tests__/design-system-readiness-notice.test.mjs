@@ -20,7 +20,10 @@ it("uses a native status element for the diagnostic readiness example", () => {
 
 it("keeps the retired folder choice out of readiness and explains Windows commands in both languages", () => {
   const html = readFileSync(new URL("../../design-system/messages.html", import.meta.url), "utf8");
-  const { window } = new JSDOM(html, { runScripts: "dangerously", url: "https://example.invalid/" });
+  const { window } = new JSDOM(html, {
+    runScripts: "dangerously",
+    url: "https://example.invalid/",
+  });
   try {
     const { document } = window;
     const examples = Array.from(document.querySelectorAll("td.ex"))
@@ -29,7 +32,9 @@ it("keeps the retired folder choice out of readiness and explains Windows comman
       .replaceAll(/\s+/gu, " ");
     expect(examples).not.toContain("This folder can’t use this option on this drive");
     expect(examples).not.toContain("The protection setting stays unchanged.");
-    expect(examples).not.toContain("Dieser Ordner kann diese Option auf diesem Laufwerk nicht nutzen");
+    expect(examples).not.toContain(
+      "Dieser Ordner kann diese Option auf diesem Laufwerk nicht nutzen",
+    );
     expect(examples).not.toContain("Die Schutzeinstellung bleibt unverändert.");
     expect(document.querySelector('td.ex a[href="#notices"]')?.textContent).toBe(
       "Show once per installation",

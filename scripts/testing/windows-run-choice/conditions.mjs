@@ -1,6 +1,6 @@
 import { spawnSync, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { ripgrepRuntimeApproval } from "../../../packages/keiko-server/dist/coding-runtime/ripgrepRuntime.js";
 import { createHash } from "node:crypto";
 
@@ -22,54 +22,96 @@ function ps(command, variables = {}) {
   ).trim();
 }
 
-function policyState() {
-  const rules = ps("Get-AppLockerPolicy -Effective -Xml");
+function policyState(io) {
+  const rules = io.ps("Get-AppLockerPolicy -Effective -Xml");
   if (!rules.includes("<AppLockerPolicy")) throw new Error("policy unavailable");
   if (!/<[^>]+Rule\s/iu.test(rules)) return "no-rules";
   if (
     /<RuleCollection[^>]*Type="Exe"[^>]*EnforcementMode="Enabled"|<RuleCollection[^>]*EnforcementMode="Enabled"[^>]*Type="Exe"/u.test(
       rules,
     ) &&
-    ps("(Get-Service AppIDSvc).Status") === "Running"
+    io.ps("(Get-Service AppIDSvc).Status") === "Running"
   )
     return "enforced";
   return "unverified";
 }
 
-export function observeRules(lane, helperDigest) {
-  const conditions = policyState();
+// The lab's rule has to block the file the candidate installed. A copy somewhere else proves
+// nothing: a path rule can refuse the copy and let the installed file run.
+export function observeRules(lane, expected, machine = {}) {
+  const io = { ps, spawn: spawnSync, env: process.env, ...machine };
+  const conditions = policyState(io);
   classifyRules(lane, conditions);
   if (conditions === "no-rules") return { conditions };
-  return verifyDenial(lane === "helper", helperDigest, conditions);
+  return verifyDenial(lane === "helper", expected, conditions, io);
 }
 
-function proveBlock(file) {
-  const decision = ps(
+function installedDigests({
+  installed,
+  helperDigest,
+  ripgrepDigest = ripgrepRuntimeApproval("win32-x64").binarySha256,
+}) {
+  const files = {
+    helper: join(installed, "runtime", "native", "keiko-runtime-supervisor.exe"),
+    ripgrep: join(installed, "runtime", "native", "rg.exe"),
+  };
+  const approved = { helper: helperDigest, ripgrep: ripgrepDigest };
+  const digests = {};
+  for (const [name, file] of Object.entries(files)) {
+    digests[name] = existsSync(file)
+      ? createHash("sha256").update(readFileSync(file)).digest("hex")
+      : undefined;
+    if (digests[name] !== approved[name]) throw new Error("installed executable mismatch");
+  }
+  return { files, digests };
+}
+
+// Event paths carry AppLocker's own variables, in upper case.
+function eventPath(value, env) {
+  const roots = {
+    "%OSDRIVE%": env.SystemDrive,
+    "%WINDIR%": env.SystemRoot,
+    "%PROGRAMFILES%": env.ProgramFiles,
+  };
+  return String(value)
+    .replace(/^%[A-Z0-9]+%/iu, (name) => roots[name.toUpperCase()] ?? name)
+    .toUpperCase();
+}
+
+const BLOCK_EVENTS = [
+  "$since=[datetime]::Parse($env:CW38_SINCE,$null,'RoundtripKind').ToLocalTime()",
+  "Start-Sleep -Seconds 2",
+  "$paths=@()",
+  "try { $paths=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-AppLocker/EXE and DLL';Id=8004;StartTime=$since} | ForEach-Object { $data=([xml]$_.ToXml()).Event.UserData.RuleAndFileData; if ($data.FullFilePath) { $data.FullFilePath } else { $data.FilePath } }) } catch {}",
+  "ConvertTo-Json -Compress -InputObject $paths",
+].join("; ");
+
+function proveBlock(file, io) {
+  const decision = io.ps(
     "$p=Get-AppLockerPolicy -Effective; ($p | Test-AppLockerPolicy -Path $env:CW38_FILE -User (whoami.exe)).PolicyDecision",
     { CW38_FILE: file },
   );
   if (!["Denied", "DeniedByDefault"].includes(decision)) throw new Error("rule did not deny");
-  const probe = spawnSync(file, ["--version"], { stdio: "ignore" });
+  const since = new Date().toISOString();
+  const probe = io.spawn(file, ["--version"], { stdio: "ignore", timeout: 30_000 });
   if (!["EACCES", "EPERM", "UNKNOWN"].includes(probe.error?.code))
     throw new Error("execution refusal missing");
-  return { decision, probe };
+  const blocked = [JSON.parse(io.ps(BLOCK_EVENTS, { CW38_SINCE: since }) || "[]")].flat();
+  if (!blocked.some((path) => eventPath(path, io.env) === file.toUpperCase()))
+    throw new Error("block event missing");
+  return { decision, refusal: probe.error.code };
 }
 
-function verifyDenial(helper, helperDigest, conditions) {
-  const supplied = helper ? process.env.KEIKO_TEST_HELPER : process.env.KEIKO_TEST_RG;
-  if (!supplied || !existsSync(supplied)) throw new Error("missing probe");
-  const file = realpathSync(supplied);
-  const expected = helper ? "keiko-runtime-supervisor.exe" : "rg.exe";
-  if (basename(file).toLowerCase() !== expected) throw new Error("unexpected executable");
-  const sha256 = createHash("sha256").update(readFileSync(file)).digest("hex");
-  const digest = helper ? helperDigest : ripgrepRuntimeApproval("win32-x64").binarySha256;
-  if (sha256 !== digest) throw new Error("reviewed executable mismatch");
-  const { decision, probe } = proveBlock(file);
+function verifyDenial(helper, expected, conditions, io) {
+  const { files, digests } = installedDigests(expected);
+  const file = realpathSync.native(helper ? files.helper : files.ripgrep);
+  const { decision, refusal } = proveBlock(file, io);
   return {
     conditions,
     decision,
-    program: expected,
-    sha256,
-    refusal: probe.error.code,
+    program: basename(file),
+    installed: digests,
+    event: 8004,
+    refusal,
   };
 }

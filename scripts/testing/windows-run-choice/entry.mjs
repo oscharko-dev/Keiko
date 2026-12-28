@@ -43,6 +43,26 @@ function build(folder, env) {
   }
 }
 
+// The receipt keeps why a run ended, from a closed set: a foreign message can carry paths.
+const CAUSES = new Set([
+  "account",
+  "shell",
+  "default-policy",
+  "company-policy",
+  "missing Users token",
+  "pwsh installed, select --pwsh7",
+  "source identity",
+  "incomplete",
+  "matrix did not finish",
+  "missing results",
+]);
+export function failureCause(error) {
+  if (CAUSES.has(error?.message)) return error.message;
+  if (/^E[A-Z0-9_]+$/u.test(error?.code ?? "")) return error.code;
+  if (Number.isInteger(error?.status)) return `exit-${error.status}`;
+  return "unclassified";
+}
+
 function requireOptions(profile, lane, destination, flags) {
   if (
     !destination ||
@@ -126,7 +146,8 @@ export function start([profile, lane, destination, ...flags]) {
     );
     validateHost(meta.host, profile);
     runCases(prepare(work, meta), meta, receipt, flags);
-  } catch (_error) {
+  } catch (error) {
+    meta.cause = failureCause(error);
     if (!meta.written) writeFileSync(receipt, JSON.stringify(meta, null, 2));
     console.error("Qualification incomplete at " + meta.stage);
     process.exitCode = 1;

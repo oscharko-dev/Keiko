@@ -4303,9 +4303,7 @@ describe("private OpenCode run control", () => {
       expect(trust).toContain(
         "the Workbench runs commands without a sandbox and with your Windows account’s permissions",
       );
-      expect(trust).toContain(
-        "The mode you select controls when Keiko asks for approval.",
-      );
+      expect(trust).toContain("The mode you select controls when Keiko asks for approval.");
       expect(trust).toContain(
         "If their supervisor cannot start, Keiko asks you before the checks run under your account.",
       );

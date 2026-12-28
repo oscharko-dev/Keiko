@@ -1,3 +1,5 @@
+import { fixtureManifest } from "./fixture.mjs";
+import { createHash } from "node:crypto";
 import { assertNpmRuntimeAdmission } from "../../lib/customer-shape-evidence.mjs";
 import { product, notice } from "./browser.mjs";
 import { journey, task } from "./journey.mjs";
@@ -27,6 +29,16 @@ export function verifyBrowser(observed, lines, check) {
   check("browser", [during, verdict === "declined" && refused ? "unconfined-run" : verdict, live]);
 }
 
+// One wait of the first run, and one grant for exactly the manifest the fixture wrote.
+function trustedFixtureOnce(waits, grants, runId) {
+  const basis = createHash("sha256").update(fixtureManifest).digest("hex");
+  return (
+    waits.length === 1 &&
+    waits[0].runId === runId &&
+    grants.length === 1 &&
+    grants[0].manifestDigest === basis
+  );
+}
 export function verifyPrompts(turns, lines, check, mode) {
   const [first, held, later, probe] = turns;
   const assigned = new Set(turns.map((turn) => turn.id));
@@ -47,7 +59,7 @@ export function verifyPrompts(turns, lines, check, mode) {
     ]);
     return;
   }
-  const expected = waits.length === 1 && waits[0].runId === first.id && grants.length === 1;
+  const expected = trustedFixtureOnce(waits, grants, first.id);
   check("trust", [
     first.prompts,
     held.prompts + later.prompts + (probe?.prompts ?? 0),
