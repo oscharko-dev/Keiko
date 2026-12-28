@@ -7,7 +7,10 @@ import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { resolveNpmFolderVersion } from "../resolve-npm-folder-version.mjs";
-import { npmFolderPrVersionResolver } from "../testing/release-lab/publication/release-tree.mjs";
+import {
+  npmFolderPrVersionResolver,
+  rejectBlindNpmFolderPrResolver,
+} from "../testing/release-lab/publication/release-tree.mjs";
 
 const rootPackage = { name: "@oscharko-dev/keiko", version: "1.7.2" };
 const npmFound = { status: 0, stdout: '"1.7.2"\n', stderr: "" };
@@ -32,6 +35,15 @@ function run({ env = {}, gh = releaseFound, npm = npmFound } = {}) {
       runNpm,
     });
   return { report, runGh, runNpm };
+}
+
+function qualificationWorkflow() {
+  return parse(
+    readFileSync(
+      new URL("../../.github/workflows/npm-folder-qualify.yml", import.meta.url),
+      "utf8",
+    ),
+  );
 }
 
 describe("npm folder qualification version (#4931)", () => {
@@ -60,11 +72,14 @@ describe("npm folder qualification version (#4931)", () => {
     expect(run(answers).report).toThrow(/could not/u);
   });
 
-  it.each(["workflow_dispatch", "release"])("requires a published version for %s", (event) => {
-    const env = { GITHUB_EVENT_NAME: event };
-    expect(run({ env, npm: npmMissing }).report).toThrow("published version");
-    expect(run({ env, gh: releaseMissing }).report).toThrow("published version");
-  });
+  it.each(["schedule", "workflow_dispatch", "release"])(
+    "requires a published version for %s",
+    (event) => {
+      const env = { GITHUB_EVENT_NAME: event };
+      expect(run({ env, npm: npmMissing }).report).toThrow("published version");
+      expect(run({ env, gh: releaseMissing }).report).toThrow("published version");
+    },
+  );
 
   it("prefers the requested version and refuses anything but x.y.z", () => {
     const requested = run({
@@ -79,27 +94,40 @@ describe("npm folder qualification version (#4931)", () => {
     }
   });
 
-  it("runs the nightly resolver and rejects PR and schedule mutations in the release lab", async () => {
-    const root = mkdtempSync(join(tmpdir(), "nightly-folder-"));
-    try {
-      const probe = await npmFolderPrVersionResolver({ root });
-      expect(probe).toMatchObject({
-        status: "passed",
-        negativeControl: "passed",
-        resolver: { boundary: "npm-and-gh-command-stand-ins" },
-      });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it("checks nightly and manual trigger mutations using the actual workflow", async () => {
+    const { on, jobs } = qualificationWorkflow();
+    const step = jobs.resolve.steps.find(({ id }) => id === "resolve");
+    const refusal = (answers) => {
+      const { outputs } = run(answers).report();
+      return { status: 0, skipped: true, outputs: outputs.trim().split("\n") };
+    };
+    await rejectBlindNpmFolderPrResolver(
+      { missingNpm: refusal({ npm: npmMissing }), missingRelease: refusal({ gh: releaseMissing }) },
+      { on, step, resolve: jobs.resolve },
+    );
   });
 
+  // The release lab additionally executes the exact Ubuntu workflow step with
+  // /bin/bash and POSIX command links. The policy controls above run on every OS.
+  it.runIf(process.platform !== "win32")(
+    "executes the resolver through the POSIX lab",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "nightly-folder-"));
+      try {
+        const probe = await npmFolderPrVersionResolver({ root });
+        expect(probe).toMatchObject({
+          status: "passed",
+          negativeControl: "passed",
+          resolver: { boundary: "npm-and-gh-command-stand-ins" },
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("is the workflow's only decision about whether the native legs run", () => {
-    const workflow = parse(
-      readFileSync(
-        new URL("../../.github/workflows/npm-folder-qualify.yml", import.meta.url),
-        "utf8",
-      ),
-    );
+    const workflow = qualificationWorkflow();
     const step = workflow.jobs.resolve.steps.find(({ id }) => id === "resolve");
     expect(step.run).toBe("node scripts/resolve-npm-folder-version.mjs");
     expect(step.env.GITHUB_TOKEN).toBe("${{ github.token }}");
