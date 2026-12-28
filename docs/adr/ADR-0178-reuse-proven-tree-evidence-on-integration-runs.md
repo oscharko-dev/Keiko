@@ -422,6 +422,18 @@ builds still use their original runners. The Linux PR summary explains the regis
 hosted measurement. Native boundary and npm folder keep their manual and reusable
 entry points. A schedule or manual full control still allocates the real Mac runners.
 
+### Owner change, 2026-12-28 — one plan on the integration base
+
+[The check contract](../qa/test-concept.md) assigns a check to each measured input.
+Use the base checkout and the verified merge parents. A correction belongs to its
+measured PR and current base. A positive omission is event-specific. It never
+becomes reusable evidence on its own. A version cut carries the independently
+reproduced mechanical difference on a measured dev base. No product test is
+admitted by a branch name or by changing only the version of the root manifest.
+Every omitted job needs a positive decision and the current required verdict
+checks all running jobs. The owner switch `KEIKO_CI_FULL_TESTS` restores full
+admission, including hotfixes and correction heads.
+
 ## Consequences
 
 - An integration run of an already-proven tree completes in about two minutes for the reused gates

@@ -5,6 +5,7 @@ import { basename, join, relative } from "node:path";
 import { collectWorkspacePackages } from "./workspace-graph.mjs";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { forcedMatrix } from "./lib/ci-test-concept.mjs";
 import { isReleasePullRequest } from "./check-release-pr-evidence.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
@@ -85,7 +86,7 @@ async function resolvePullPlan(env, cwd) {
   ) {
     return { selected: null, reason: "release cut" };
   }
-  if (env.KEIKO_CI_FULL_TESTS && env.KEIKO_CI_FULL_TESTS !== "false") {
+  if (forcedMatrix(env.KEIKO_CI_FULL_TESTS)) {
     return { selected: null, reason: "repository override" };
   }
   if (env.GITHUB_BASE_REF !== "dev" || (env.GITHUB_HEAD_REF ?? "").startsWith("release/")) {

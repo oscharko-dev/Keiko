@@ -32,6 +32,7 @@ const browser = ["browser"];
 const native = ["windows-qualification", "server-test"];
 export const policy = Object.freeze({
   // Branch, admission, scan and aggregation bind the current event or complete history.
+  "plan-checks": null,
   "protected-branch-gate": null,
   "change-scope": null,
   "verified-tree": null,

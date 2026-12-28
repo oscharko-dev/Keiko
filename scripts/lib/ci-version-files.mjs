@@ -6,7 +6,9 @@ const RUNTIME = /^@oscharko-dev\/keiko-coding-runtime-(?:darwin-(?:arm64|x64)|wi
 const FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 
 export function selectedRuntime(before, candidate, catalog) {
-  const pins = Object.entries(before.optionalDependencies ?? {}).filter(([name]) => RUNTIME.test(name));
+  const pins = Object.entries(before.optionalDependencies ?? {}).filter(([name]) =>
+    RUNTIME.test(name),
+  );
   const changed = pins.filter(([name, value]) => candidate.optionalDependencies?.[name] !== value);
   if (!changed.length) return [];
   const version = candidate.optionalDependencies?.[changed[0][0]];
@@ -67,8 +69,17 @@ export function releaseCatalog(before, after, version) {
   const next = JSON.parse(after);
   const added = next.entries?.pop();
   const prior = previous.entries.at(-1);
-  const controlled = ["packageName", "distTag", "registry", "publishGates", "portableRuntimeArtifactContract"];
+  const controlled = [
+    "packageName",
+    "distTag",
+    "registry",
+    "publishGates",
+    "portableRuntimeArtifactContract",
+  ];
   if (!controlled.every((key) => isDeepStrictEqual(added?.[key], prior[key]))) return false;
-  return added?.packageVersion === version && added.releaseTag === `v${version}` &&
-    isDeepStrictEqual(previous, next);
+  return (
+    added?.packageVersion === version &&
+    added.releaseTag === `v${version}` &&
+    isDeepStrictEqual(previous, next)
+  );
 }

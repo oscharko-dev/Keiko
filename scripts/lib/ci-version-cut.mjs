@@ -10,7 +10,8 @@ const MANIFEST = "package.json";
 const CATALOG = "release-impact.catalog.json";
 const PUBLISH_GUIDE = "docs/release/release-publish-workflow.md";
 const TEXT = new Set(["CHANGELOG.md", PUBLISH_GUIDE, CATALOG]);
-const MECHANICAL = /^(?:package(?:-lock)?\.json|packages\/keiko-[a-z0-9-]+\/(?:package\.json|src\/version\.ts))$/u;
+const MECHANICAL =
+  /^(?:package(?:-lock)?\.json|packages\/keiko-[a-z0-9-]+\/(?:package\.json|src\/version\.ts))$/u;
 
 export function releaseText(path, before, after, version) {
   if (path === CATALOG) return releaseCatalog(before, after, version);
@@ -18,12 +19,18 @@ export function releaseText(path, before, after, version) {
   if (path !== "CHANGELOG.md") return false;
   const start = before.indexOf("\n## ") + 1;
   const tail = before.slice(start);
-  return start > 0 && after.startsWith(before.slice(0, start) + `## ${version}\n`) &&
-    after.endsWith(tail) && !after.slice(start, -tail.length).includes("\n## ");
+  return (
+    start > 0 &&
+    after.startsWith(before.slice(0, start) + `## ${version}\n`) &&
+    after.endsWith(tail) &&
+    !after.slice(start, -tail.length).includes("\n## ")
+  );
 }
 
 function admittedPath({ path, status }) {
-  return status === "M" && (TEXT.has(path) || MECHANICAL.test(path) || generatedCutFiles.includes(path));
+  return (
+    status === "M" && (TEXT.has(path) || MECHANICAL.test(path) || generatedCutFiles.includes(path))
+  );
 }
 
 function mismatch({ entries, before, after }, files, version) {
@@ -55,6 +62,7 @@ export async function versionCut(change) {
   const files = await regenerate(next);
   const reason = mismatch(change, files, next.version);
   if (reason) return { cut: false, reason };
-  const runtimeChanged = JSON.stringify(root.optionalDependencies) !== JSON.stringify(next.optionalDependencies);
+  const runtimeChanged =
+    JSON.stringify(root.optionalDependencies) !== JSON.stringify(next.optionalDependencies);
   return { cut: true, runtimeChanged, reason: "reproduced version cut" };
 }

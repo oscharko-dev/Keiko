@@ -6,6 +6,15 @@ import { omissions, planOutputs } from "../resolve-ci-plan.mjs";
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
 const { jobs } = parse(source);
 
+function ownerStatus() {
+  const update = jobs["cross-platform-smoke"].steps.find(({ name }) =>
+    name?.startsWith("Check Windows upgrade"),
+  );
+  expect(update.if).toContain("runner.os == 'Windows'");
+  expect(update.if).toContain("matrix.leg == 'install'");
+  return update.run;
+}
+
 describe("pull request #5029", () => {
   it("prevents #5028 borrowing during both a full run and an admitted cut", () => {
     const resolver = jobs["verified-tree"].steps.find(({ id }) => id === "correction");
@@ -25,9 +34,21 @@ describe("pull request #5029", () => {
   });
 
   it("schedules only the measured Windows install and update", async () => {
-    const select = async () => ({ cut:true, reason:"reproduced", runtimeChanged:true });
-    const {fields}=await planOutputs({}, ".", select);
+    const select = async () => ({ cut: true, reason: "reproduced", runtimeChanged: true });
+    const { fields } = await planOutputs({}, ".", select);
     expect(fields["runtime-changed"]).toBe("true");
+    const matrix = jobs["cross-platform-smoke"].strategy.matrix;
+    expect(matrix.os).toContain("needs.verified-tree.outputs.plan-os");
+    expect(matrix.exclude).toContain("plan-exclude");
+    expect(JSON.parse(fields["plan-os"])).toEqual(["windows-latest"]);
+    const excluded = JSON.parse(fields["plan-exclude"])["cross-platform-smoke"];
+    const admitted = matrix.leg.filter(
+      (leg) => !excluded.some((row) => row.leg === leg && row.os === "windows-latest"),
+    );
+    expect(admitted).toEqual(["install"]);
+    expect(ownerStatus()).toContain("npm run lab:upgrade");
+    expect(ownerStatus()).toContain("--from");
+    expect(ownerStatus()).toContain("--to checkout");
     expect(fields["ci-out"]).toContain(",coverage-packages,");
     expect(fields["ci-out"]).not.toContain(",cross-platform-smoke,");
     expect(fields["ci-out"]).not.toContain(",build-scan-sbom-smoke,");
@@ -35,8 +56,8 @@ describe("pull request #5029", () => {
   });
 
   it("keeps a full run for any failed lookup", async () => {
-    const select = async () => ({ cut:false, reason:"unproven base" });
-    const {fields}=await planOutputs({}, ".", select);
+    const select = async () => ({ cut: false, reason: "unproven base" });
+    const { fields } = await planOutputs({}, ".", select);
     expect(fields["ci-out"]).toBe("");
     expect(fields["ci-plan"]).toBe("");
     expect(omissions("unknown")).toBe(",,");
@@ -54,8 +75,69 @@ describe("exact planned verdict", () => {
   });
 
   it("requires the full matrix for a misdirected proof or a repository override", async () => {
-    const forced = await planOutputs({KEIKO_CI_FULL_TESTS:"true"}, ".");
+    const forced = await planOutputs({ KEIKO_CI_FULL_TESTS: "true" }, ".");
     expect(forced.fields["ci-plan"]).toBe("");
-    expect(jobs["verified-tree"].steps.find(({id})=>id==="correction").if).toContain("vars.KEIKO_CI_FULL_TESTS");
+    expect(jobs["verified-tree"].steps.find(({ id }) => id === "correction").if).toContain(
+      "vars.KEIKO_CI_FULL_TESTS",
+    );
+  });
+});
+
+describe("runtime release qualification", () => {
+  it("reevaluates the repository switch before a hotfix can narrow the required CI matrix", () => {
+    const hotfix = jobs["change-scope"].steps.find(({ id }) => id === "hotfix");
+    expect(hotfix.if).toContain("vars.KEIKO_CI_FULL_TESTS");
+  });
+
+  it("requires a real customer-shape check or a proof for the published tree", () => {
+    const readJobs = (name) => parse(readFileSync(`.github/workflows/${name}.yml`, "utf8")).jobs;
+    const release = readJobs("release");
+    const tag = readJobs("portable-assets");
+    const measured = release["qualify-customer-shape"];
+    expect(measured.if).toContain("startsWith(github.ref, 'refs/tags/v')");
+    expect(
+      measured.steps.some(({ run }) => run === 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'),
+    ).toBe(true);
+    expect(release.publish.needs).toContain("qualify-customer-shape");
+    expect(release.publish.if).toContain("needs.qualify-customer-shape.result == 'success'");
+    expect(release.publish.if).toContain("needs.authorize.outputs.customer-shape == 'proven'");
+    const admission = tag["qualify-npm-runtime"];
+    expect(admission.needs).toContain("stage-npm-root");
+    expect(admission.uses).toContain("coding-workbench-customer-shape.yml");
+    expect(admission.if).toContain("refs/tags/v");
+    const customer = readJobs("coding-workbench-customer-shape");
+    expect(customer["pr-status"].name).not.toEqual(customer.qualify.name);
+    expect(customer.qualify.if).toContain("github.event_name != 'pull_request'");
+    expect(JSON.stringify(customer["qualify-npm-runtime"])).toContain("windows-x64");
+  });
+});
+
+describe("independent PR entry points", () => {
+  it.each([
+    ["workbench-journeys", "publish"],
+    ["workbench-journeys", "review"],
+    ["workbench-journeys", "code-task"],
+    ["windows-native-toolchain", "verify"],
+    ["windows-governed-checks", "governed-checks"],
+    ["portable-assets", "release-files"],
+  ])("applies the trusted admission before %s/%s", (flow, name) => {
+    const { jobs: external } = parse(readFileSync(`.github/workflows/${flow}.yml`, "utf8"));
+    const scope = external["input-plan"];
+    expect(scope.steps[0].with.ref).toContain("github.event.pull_request.base.sha");
+    expect(scope.steps.at(-1).run).toContain("node scripts/resolve-ci-plan.mjs");
+    expect(scope.steps.at(-1).env.KEIKO_CI_FULL_TESTS).toContain("vars.KEIKO_CI_FULL_TESTS");
+    expect(scope.steps.at(-1).env.KEIKO_PLAN_WORKFLOW).toBe(flow);
+    expect(external[name].needs).toContain("input-plan");
+    expect(external[name].if).toContain("needs.input-plan.outputs.omitted");
+    expect(external[name].if).toContain(`,${name},`);
+  });
+  it("keeps the Windows installation but defers the other setup jobs for #5029", () => {
+    const build = jobs["build-scan-sbom-smoke"];
+    const smoke = build.steps.filter(({ run }) => run?.includes("npm run smoke:install"));
+    expect(smoke.length).toBeGreaterThan(0);
+    for (const step of smoke) expect(step.if).toContain("ci-plan != 'Version cut'");
+    const plan = JSON.stringify(jobs["plan-checks"]);
+    expect(plan).toContain("KEIKO_CANDIDATE_BASE_SHA");
+    expect(plan).toContain("KEIKO_CANDIDATE_HEAD_SHA");
   });
 });

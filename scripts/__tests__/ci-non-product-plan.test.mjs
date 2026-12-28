@@ -1,0 +1,240 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { measuredPaths } from "../resolve-ci-version-cut.mjs";
+import { describe, expect, it } from "vitest";
+import { changeKind, forcedMatrix, eventPlan } from "../lib/ci-test-concept.mjs";
+import { checksFor } from "../run-ci-scope.mjs";
+import { sourcePlan, measuredPlan, omissions } from "../resolve-ci-plan.mjs";
+
+const examples = [
+  [
+    4582,
+    "Tests only",
+    "packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsImport.test.tsx",
+  ],
+  [4776, "Documents only", "docs/planning/project-pod-north-star.md"],
+  [4599, "Check scripts", "scripts/lib/release-candidate.mjs"],
+  [3291, "Workflow files", ".github/workflows/codeql.yml"],
+  [
+    4678,
+    "One product package",
+    "packages/keiko-server/src/coding-runtime/opencodeNativeContext.ts",
+  ],
+  [5028, "Shared package", "packages/keiko-contracts/src/activity-log-failure-class-contracts.ts"],
+  [
+    5028,
+    "User interface",
+    "packages/keiko-ui/src/app/components/desktop/browser/BrowserApprovalNotice.tsx",
+  ],
+  [4923, "Dependency", "package-lock.json"],
+  [5028, "Coding runtime", "docs/release/coding-runtime-npm-packages.json"],
+];
+// Codex 39 owns the measurement-only selector. Pin the current conservative
+// outcome separately from a future, explicitly admitted measurement receipt.
+describe("measurement replay #5030", () => {
+  const base = "2480bb598ae55dd0923eba1d3e4a5531aa443495";
+  const merged = "967be1bd48c6a330b1bde91956c36aee78cca438";
+  const files = [
+    "docs/qa/perf-evidence.md",
+    "docs/release/2952-coding-runtime-calibration.json",
+    "docs/release/2952-coding-runtime-perf-evidence.json",
+    "docs/release/3415-tool-catalog-calibration.json",
+    "docs/release/3415-tool-catalog-perf-evidence.json",
+    "scripts/coding-runtime-performance-budget.json",
+    "scripts/tool-catalog-performance-budget.json",
+  ];
+  it("binds seven real measurement inputs to the full plan pending Codex 39", () => {
+    expect(files).toHaveLength(7);
+    expect(files.every((path) => path.startsWith("docs/") || path.endsWith("-budget.json"))).toBe(
+      true,
+    );
+    expect(changeKind(files)).toBe("Full");
+    expect(omissions("Full")).toBe(",,");
+    expect(sourcePlan([...files, "packages/keiko-server/src/server.ts"]).product).toBe(true);
+    expect(readFileSync("docs/qa/test-concept.md", "utf8")).toContain(base);
+    expect(readFileSync("docs/qa/test-concept.md", "utf8")).toContain(merged);
+  });
+});
+
+describe("real changed-path witnesses", () => {
+  it.each(examples)("routes #%i by %s", (_number, row, path) => {
+    expect(changeKind([path])).toBe(row);
+  });
+
+  it.each(examples)("keeps a second product edit visible in #%i", (_number, _row, path) => {
+    const changed = [path, "packages/keiko-server/src/index.ts"];
+    expect(sourcePlan(changed).product).toBe(true);
+  });
+
+  it.each([
+    "scripts/select-ci-tests.mjs",
+    "scripts/lib/ci-test-concept.mjs",
+    ".github/workflows/ci.yml",
+    "scripts/resolve-ci-plan.mjs",
+    "scripts/lib/ci-version-files.mjs",
+    "unknown/input.data",
+    "scripts/__tests__/helper.mjs",
+    "package.json",
+    "packages/keiko-server/src/version.ts",
+  ])("will not hide %s behind a doc", (path) => {
+    expect(sourcePlan(["README.md", path]).product).toBe(true);
+  });
+
+  it.each([
+    ["pull_request", "PR correction"],
+    ["push", "Merge to dev"],
+    ["schedule", "Night"],
+    ["release", "Release"],
+    ["tag", "Tag"],
+  ])("assigns %s its own event contract", (event, row) => {
+    expect(eventPlan(event)).toBe(row);
+  });
+
+  it.each(["1", "true", "TRUE", "unclear"])(
+    "honours the same override across selectors (%s)",
+    (value) => {
+      expect(forcedMatrix(value)).toBe(true);
+    },
+  );
+});
+
+describe("top-level non-product admission", () => {
+  const sameRepo = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_BASE_REF: "dev",
+    GITHUB_REPOSITORY: "oscharko-dev/Keiko",
+    KEIKO_HEAD_REPOSITORY: "oscharko-dev/Keiko",
+  };
+  it.each([
+    { GITHUB_BASE_REF: "release/1" },
+    { GITHUB_EVENT_NAME: "push" },
+    { KEIKO_CI_FULL_TESTS: "true" },
+    { KEIKO_HEAD_REPOSITORY: "other/Keiko" },
+    { GITHUB_REPOSITORY: undefined, KEIKO_HEAD_REPOSITORY: undefined },
+  ])("rejects a changed context %j", async (extra) => {
+    const result = await measuredPlan({ ...sameRepo, ...extra }, ".", () => ["README.md"]);
+    expect(result.row).toBe("");
+  });
+  it("falls back on a failed lookup and empty or unknown change", async () => {
+    for (const read of [
+      () => {
+        throw new Error("no lookup");
+      },
+      () => [],
+      () => ["new.path"],
+    ]) {
+      expect((await measuredPlan(sameRepo, ".", read)).row).toBe("");
+    }
+  });
+  it("conserves a product measurement and keeps the changed test", async () => {
+    const [number, kind, file] = examples[0];
+    const result = await measuredPlan(sameRepo, ".", () => [file]);
+    expect(result.row, String(number)).toBe(kind);
+    expect(omissions(kind)).toContain(",coverage-packages,");
+    const steps = checksFor([file], kind);
+    expect(
+      steps.some(([, params]) => params.includes(file.slice("packages/keiko-ui/".length))),
+    ).toBe(true);
+    expect(() => checksFor([file, "src/start.ts"], kind)).toThrow("plan");
+  });
+
+  it("instruments a changed check once and enforces the changed line gates", () => {
+    const steps = checksFor([examples[2][2]], "Check scripts", "base").flat(2);
+    expect(steps).toContain("test:coverage:scripts");
+    expect(steps).toContain("--base=base");
+    expect(steps).toContain("check:sonar-rules");
+    expect(steps).not.toContain("scripts/__tests__/");
+    expect(omissions("Check scripts")).toContain(",coverage-scripts,");
+    expect(omissions("Tests only", "workbench-journeys")).toContain(",publish,");
+    expect(omissions("Version cut", "portable-assets")).toContain(",release-files,");
+  });
+  it("validates the workflow and check-script contracts without running package tests", () => {
+    const path = examples[3][2];
+    const checks = checksFor([path], "Workflow files").flat(2);
+    expect(checks).toContain("check:release-required-workflows");
+    expect(checks).toContain("scripts/__tests__/");
+    expect(checks).not.toContain("test:coverage:packages");
+    expect(checksFor(["README.md"], "Documents only").flat(2)).not.toContain("build:packages");
+  });
+});
+
+describe("real changed test runners", () => {
+  it("uses the UI configuration even beside a server test", () => {
+    const ui = examples[0][2];
+    const server = "packages/keiko-server/src/server.test.ts";
+    for (const paths of [[ui], [server, ui]]) {
+      const calls = checksFor(paths, "Tests only");
+      const runs = calls.filter(
+        ([, args]) => args.includes("run") && args.some((arg) => arg.includes("vitest.mjs")),
+      );
+      expect(runs).toHaveLength(paths.length);
+      expect(JSON.stringify(runs)).toContain("packages/keiko-ui");
+      expect(
+        runs.find(([, args]) => args.some((arg) => arg.endsWith("Import.test.tsx")))[1],
+      ).not.toContain(server);
+    }
+  });
+  it.each([
+    "packages/keiko-ui/src/services/data.test.ts",
+    "tests/fixtures/example.test.ts",
+    "packages/keiko-server/src/unknown.test.tsx",
+    "packages/keiko-server/__tests__/login.test.ts",
+    ".github/workflows/unknown.yml",
+  ])("does not claim an unowned file %s", (path) => {
+    expect(sourcePlan([path]).product).toBe(true);
+  });
+  it("has a text and generated-file contract for documentation", () => {
+    const tasks = checksFor(["README.md"], "Documents only").flat(2);
+    expect(tasks).toContain("verify:generated");
+    expect(tasks).toContain("--check");
+    expect(tasks).toContain("check:adr-index");
+    expect(tasks).toContain("scripts/__tests__/stage-publish-package.test.mjs");
+    expect(checksFor(["docs/qa/knowledge-m2-wave.md"], "Documents only").flat(2)).toContain(
+      "check:knowledge-m2-closeout",
+    );
+    expect(tasks).toContain("README.md");
+  });
+  it("measures an added file and a deletion on a real candidate", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "plan-test-"));
+    const git = (...args) =>
+      execFileSync(
+        "git",
+        [
+          "-c",
+          "user.name=CI fixture",
+          "-c",
+          "user.email=ci@example.test",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd, encoding: "utf8" },
+      ).trim();
+    try {
+      git("init", "-q");
+      writeFileSync(join(cwd, "README.md"), "a");
+      git("add", ".");
+      git("commit", "-qm", "initial");
+      const base = git("rev-parse", "HEAD");
+      git("rm", "-q", "README.md");
+      writeFileSync(join(cwd, "CONTRIBUTING.md"), "b");
+      git("add", ".");
+      git("commit", "-qm", "correction");
+      const head = git("rev-parse", "HEAD");
+      const tree = git("rev-parse", "HEAD^{tree}");
+      const candidate = git("commit-tree", tree, "-p", base, "-p", head, "-m", "merge");
+      git("checkout", "-q", "--detach", base);
+      const event = {
+        KEIKO_CHANGE_BASE_SHA: base,
+        KEIKO_CHANGE_HEAD_SHA: head,
+        KEIKO_CANDIDATE_SHA: candidate,
+      };
+      expect(measuredPaths(event, cwd)).toEqual(["CONTRIBUTING.md", "README.md"]);
+      expect(() => measuredPaths({ ...event, KEIKO_CANDIDATE_SHA: head }, cwd)).toThrow();
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});

@@ -93,8 +93,11 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      plan-os: ${{ steps.plan.outputs.plan-os }}
+      plan-exclude: ${{ steps.plan.outputs.plan-exclude }}
       ci-plan: ${{ steps.plan.outputs.ci-plan }}
       ci-out: ${{ steps.plan.outputs.ci-out }}
+      allow-correction: ${{ steps.plan.outputs.allow-correction }}
       runtime-changed: ${{ steps.plan.outputs.runtime-changed }}
       documentation-only: ${{ steps.select.outputs.documentation-only || steps.classify.outputs.documentation-only }}
       windows-relevant: ${{ steps.select.outputs.windows-relevant || steps.classify.outputs.windows-relevant }}
@@ -209,7 +212,7 @@ jobs:
       # only the fix and the version cut. A refused hotfix fails here with every refused path.
       - name: Admit the hotfix lane
         id: hotfix
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && (vars.KEIKO_CI_FULL_TESTS == '' || vars.KEIKO_CI_FULL_TESTS == 'false') }}
         env:
           KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           KEIKO_CANDIDATE_SHA: ${{ github.sha }}
@@ -277,6 +280,8 @@ jobs:
       pull-requests: read
     outputs:
       ci-out: ${{ needs.change-scope.outputs.ci-out }}
+      plan-os: ${{ needs.change-scope.outputs.plan-os }}
+      plan-exclude: ${{ needs.change-scope.outputs.plan-exclude }}
       ci-plan: ${{ needs.change-scope.outputs.ci-plan }}
       tree-verified: ${{ steps.resolve.outputs.tree-verified }}
       evidence-run-id: ${{ steps.resolve.outputs.evidence-run-id || steps.correction.outputs.evidence-run-id }}
@@ -318,7 +323,7 @@ jobs:
         id: baseline
         run: echo "eligible=true" >> "$GITHUB_OUTPUT"
       - id: correction
-        if: needs.change-scope.outputs.ci-plan == '' && (vars.KEIKO_CI_FULL_TESTS == '' || vars.KEIKO_CI_FULL_TESTS == 'false') && steps.baseline.outputs.eligible == 'true' && hashFiles('scripts/resolve-ci-correction.mjs') != ''
+        if: needs.change-scope.outputs.allow-correction == 'true' && needs.change-scope.outputs.ci-plan == '' && (vars.KEIKO_CI_FULL_TESTS == '' || vars.KEIKO_CI_FULL_TESTS == 'false') && steps.baseline.outputs.eligible == 'true' && hashFiles('scripts/resolve-ci-correction.mjs') != ''
         env:
           KEIKO_TOKEN: ${{ github.token }}
           KEIKO_CI_FULL_TESTS: ${{ vars.KEIKO_CI_FULL_TESTS }}
@@ -328,6 +333,7 @@ jobs:
         if: steps.correction.outputs.sources != ''
         run: echo "The aggregate names each source run and head."
       - id: resolve
+        if: vars.KEIKO_CI_FULL_TESTS == '' || vars.KEIKO_CI_FULL_TESTS == 'false'
         env:
           KEIKO_EVENT_NAME: ${{ github.event_name }}
           KEIKO_HEAD_SHA: ${{ github.sha }}
@@ -2129,11 +2135,19 @@ jobs:
         run: node scripts/check-ci-merge-candidate.mjs
       - run: node scripts/check-runtime-toolchain.mjs --exact
       - run: npm ci --ignore-scripts
+      - name: Validate the isolated documentation and process inputs
+        if: needs.change-scope.outputs.ci-plan != 'Version cut'
+        env:
+          PLAN: ${{ needs.change-scope.outputs.ci-plan }}
+          KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+          BASE_REV: ${{ github.event.pull_request.base.sha }}
+          MERGE_REV: ${{ github.sha }}
+        run: node scripts/run-ci-scope.mjs
       - name: Validate release files and reviewed publication text
         if: needs.change-scope.outputs.ci-plan == 'Version cut'
         env:
           KEIKO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: |
           npm run build:packages
           npm run verify:generated
@@ -2610,7 +2624,7 @@ jobs:
         # Windows is part of the same full release proof as Linux and macOS. The matrix omits only
         # the Windows leg for PRs that the trusted base-revision classifier has positively identified
         # as non-Windows-relevant. Every non-PR event receives the full fail-open matrix.
-        os: ${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}
+        os: ${{ fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os) }}
         # Windows runs its two installable-package smokes (about 14 min each) as their own legs
         # beside the full proof, so the slowest leg no longer runs them back to back (#4855). Every
         # step runs exactly once per OS: on Windows the install legs own the smokes and the `full`
@@ -2619,7 +2633,7 @@ jobs:
         # macOS keeps one leg. A hotfix (docs/qa/hotfix-lane.md) runs the macOS proof and the
         # Windows install smoke only; change scope names the excluded legs.
         # On `dev` a leg the pull-request run proved is left out as well (ADR-0178 D9).
-        exclude: ${{ needs.verified-tree.outputs.ci-plan == 'Version cut' && fromJSON('[{"os":"windows-latest","leg":"full"},{"os":"windows-latest","leg":"install-optional"},{"os":"macos-latest","leg":"full"},{"os":"macos-latest","leg":"install"},{"os":"macos-latest","leg":"install-optional"}]') || fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
+        exclude: ${{ fromJSON(needs.verified-tree.outputs.plan-exclude || '{}')['cross-platform-smoke'] || fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}
     # A PR into dev and its integration push allocate Linux for the Mac decision.
     # Local CI uses run id zero and executes the native steps on its own Mac.
     # Scheduled full control still runs the native steps on a hosted Mac.
@@ -2636,7 +2650,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: ${{ env.OURS == 'true' && '0' || '1' }}
+          fetch-depth: ${{ (env.OURS == 'true' || needs.verified-tree.outputs.ci-plan == 'Version cut') && '0' || '1' }}
       - name: Mac measurement deferred
         if: env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours != 'true'
         run: |
@@ -2738,9 +2752,20 @@ jobs:
           # The gating `build-scan-sbom-smoke` job keeps the full prepack pack on Linux.
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
-      - name: Check Windows upgrade handoff on a proven version cut
+      - name: Check Windows upgrade with the previous release and this checkout
         if: needs.verified-tree.outputs.ci-plan == 'Version cut' && matrix.leg == 'install' && runner.os == 'Windows'
-        run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/update-portable-handoff-plan.test.ts packages/keiko-server/src/update-portable-handoff-receipts.test.ts
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CUT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CUT_SHA"
+          from=$(git show "$BASE_SHA:package.json" | node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')
+          to=$(node -p 'require("./package.json").version')
+          test -n "$from" && test "$from" != "$to"
+          node node_modules/@playwright/test/cli.js install chromium
+          npm run lab:upgrade -- --from "$from" --to checkout --out "$RUNNER_TEMP/keiko-cut-update"
       - name: Installable-package smoke with native optional dependencies
         if: env.OURS != 'true' && ((matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))
         env:

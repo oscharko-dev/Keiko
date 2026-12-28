@@ -50,6 +50,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
 
 jobs:
+  input-plan:
+    name: Classify the exact candidate from the base
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      omitted: ${{ steps.plan.outputs.ci-out }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Read the merge revision as data
+        env:
+          CANDIDATE: ${{ github.sha }}
+        run: |
+          git cat-file -e "$CANDIDATE^{commit}" || git fetch --no-tags --no-recurse-submodules origin "$CANDIDATE" || echo "Use full checks"
+      - name: Reproduce the test plan from the trusted base
+        id: plan
+        if: github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('scripts/resolve-ci-plan.mjs') != ''
+        env:
+          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CHANGE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          KEIKO_CANDIDATE_SHA: ${{ github.sha }}
+          KEIKO_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          KEIKO_CI_FULL_TESTS: ${{ vars.KEIKO_CI_FULL_TESTS }}
+          GITHUB_TOKEN: ${{ github.token }}
+          KEIKO_PLAN_WORKFLOW: portable-assets
+        run: node scripts/resolve-ci-plan.mjs
+
   rehearsal-readiness:
     name: Select the portable build owner
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
@@ -95,7 +135,8 @@ jobs:
   # download or verification included, leaves the outputs empty, and the tag build builds.
   release-files:
     name: Decide who builds the release files
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}
+    needs: input-plan
+    if: ${{ !cancelled() && !contains(needs.input-plan.outputs.omitted, ',release-files,') && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))) }}
     runs-on: ubuntu-latest
     permissions:
       actions: read

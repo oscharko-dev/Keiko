@@ -243,7 +243,9 @@ function runResolver(env) {
 
 describe("every expensive job is gated on proven-tree evidence", () => {
   it.each(GATED_JOBS)("%s carries EXACTLY the approved condition", (name) => {
-    expect(String(jobs[name].if)).toBe(EXPECTED_CONDITIONS[name]);
+    const plan = `!contains(needs.verified-tree.outputs.ci-out, ',${name},')`;
+    const expected = EXPECTED_CONDITIONS[name].replace("!cancelled()", `${plan} && !cancelled()`);
+    expect(String(jobs[name].if)).toBe(expected);
   });
 
   it("names an expected condition for every gated job, so none is added unchecked", () => {

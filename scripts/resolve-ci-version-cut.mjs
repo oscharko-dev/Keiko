@@ -25,19 +25,24 @@ function readBlob(cwd, ref, path) {
   // Registry snapshots are larger than the child's stdout buffer. Let Git
   // write the blob directly, preserving every byte without changing a limit.
   const temp = mkdtempSync(join(tmpdir(), "keiko-admission-"));
-  const file = join(temp,"object");
+  const file = join(temp, "object");
   try {
     const fd = openSync(file, "wx");
     try {
       execFileSync(resolveHostExecutable("git"), ["cat-file", "blob", `${ref}:${path}`], {
-        cwd, stdio: ["ignore", fd, "pipe"],
+        cwd,
+        stdio: ["ignore", fd, "pipe"],
       });
-    } finally { closeSync(fd); }
-    return decode(readFileSync(file, "utf8"),path);
-  } finally { rmSync(temp,{recursive:true,force:true}); }
+    } finally {
+      closeSync(fd);
+    }
+    return decode(readFileSync(file, "utf8"), path);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
 
-function decode(blob,path) {
+function decode(blob, path) {
   if (blob.includes("\uFFFD") || blob.includes("\0")) throw new Error(path);
   return blob;
 }
@@ -61,14 +66,37 @@ export async function inspectCut({ base, candidate, cwd, prove, reproduce = repr
   });
 }
 
+export function measuredPaths(env, cwd) {
+  const base = env.KEIKO_CHANGE_BASE_SHA;
+  const target = env.KEIKO_CANDIDATE_SHA;
+  const head = env.KEIKO_CHANGE_HEAD_SHA;
+  if (![base, target, head].every((sha) => SHA.test(sha ?? ""))) throw new Error("event SHAs");
+  if (
+    git(cwd, "rev-parse", "HEAD").trim() !== base ||
+    git(cwd, "show", "-s", "--format=%P", target).trim() !== `${base} ${head}`
+  )
+    throw new Error("unverified merge");
+  return changedEntries(cwd, base, target).map(({ path }) => path);
+}
+
 async function actions(path, token) {
-  const response = await fetch(`https://api.github.com${path}`, {
+  const response = await globalThis.fetch(`https://api.github.com${path}`, {
     headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: globalThis.AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`actions lookup returned ${response.status}`);
   return response.json();
+}
+
+function rejectsEvent(env, repo) {
+  return (
+    env.GITHUB_EVENT_NAME !== "pull_request" ||
+    env.GITHUB_BASE_REF !== "dev" ||
+    env.KEIKO_HEAD_REPOSITORY !== repo ||
+    !repo ||
+    Boolean(env.KEIKO_CI_FULL_TESTS && env.KEIKO_CI_FULL_TESTS !== "false")
+  );
 }
 
 export async function releasePlan(env, cwd, request = actions) {
@@ -76,9 +104,7 @@ export async function releasePlan(env, cwd, request = actions) {
   const candidate = env.KEIKO_CANDIDATE_SHA;
   const head = env.KEIKO_CHANGE_HEAD_SHA;
   const repo = env.GITHUB_REPOSITORY;
-  if (env.GITHUB_EVENT_NAME !== "pull_request" || env.GITHUB_BASE_REF !== "dev" ||
-      env.KEIKO_HEAD_REPOSITORY !== repo || !repo || !SHA.test(candidate) ||
-      !SHA.test(base) || !SHA.test(head) || env.KEIKO_CI_FULL_TESTS && env.KEIKO_CI_FULL_TESTS !== "false") {
+  if (rejectsEvent(env, repo) || !SHA.test(candidate) || !SHA.test(base) || !SHA.test(head)) {
     return { cut: false, reason: "event or override" };
   }
   try {
@@ -91,4 +117,3 @@ export async function releasePlan(env, cwd, request = actions) {
     return { cut: false, reason: error.message };
   }
 }
-

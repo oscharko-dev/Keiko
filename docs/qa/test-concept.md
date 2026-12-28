@@ -46,6 +46,39 @@ Replay holds all remaining starts and durations fixed. Remove intervals with nam
 | [#4998](https://github.com/oscharko-dev/Keiko/actions/runs/51757991997) | 21 | 108 | 1127.9 | 101.9 | 94 | 922.6 | 74.1 |
 | Total | 510 | 3070 | 28725.4 | 2507.8 | 2533 | 22649.0 | 1999.7 |
 
+## How long the author waits
+
+The median wait for the **last revision** in the 17 observable green cases moves from **48.5 to 43.8 minutes**. The first run of the PR to the last required green takes a median of **128.2 minutes** in both scenarios. Three long native checks matter more to the author than hundreds of short parallel jobs. The model saves 40.3 elapsed minutes over the 17 PRs with green evidence. In 13 of them the longest remaining dependency still determines the same finish.
+
+Minutes below include queue time. Start at the earliest public PR workflow creation, or at the first workflow creation for the final head in the last two columns. Resolve the last completed attempt on that head by job name before merge. Take the latest completion of the seven visible required Actions contexts listed in CONTRIBUTING, including dependency review, both CodeQL jobs, hygiene, build, UI and the CI aggregate. All seven have to succeed. The public sample lacks independent Socket timestamps, approval times and branch-rule histories. A red aggregate supplies a time to red and no time to green. Earlier edits, review pauses and queueing stay at their recorded times.
+
+| PR | First run to green | Model | Final revision to green | Model |
+|---|---:|---:|---:|---:|
+| #5028 | red at 380.4 | unknown | red at 46.0 | unknown |
+| #5025 | 128.2 | 128.2 | 37.5 | 37.5 |
+| #5023 | 155.0 | 155.0 | 43.4 | 43.4 |
+| #5021 | 129.6 | 129.6 | 44.6 | 44.6 |
+| #5018 | red at 211.6 | unknown | red at 37.4 | unknown |
+| #5017 | 53.8 | 62.8 | 53.8 | 62.8 |
+| #5016 | 92.1 | 92.1 | 59.3 | 59.3 |
+| #5015 | 71.6 | 71.6 | 36.4 | 36.4 |
+| #5014 | 114.3 | 98.0 | 50.7 | 34.4 |
+| #5013 | 34.1 | 34.1 | 34.1 | 34.1 |
+| #5006 | 968.9 | 953.1 | 53.4 | 37.7 |
+| #5010 | 149.6 | 149.6 | 88.0 | 88.0 |
+| #5009 | 149.6 | 149.6 | 52.3 | 52.3 |
+| #5008 | 72.4 | 72.4 | 34.4 | 34.4 |
+| #5007 | 140.1 | 140.1 | 48.5 | 48.5 |
+| #4990 | 174.3 | 174.3 | 36.0 | 36.0 |
+| #5003 | 44.4 | 44.4 | 44.4 | 44.4 |
+| #5000 | 660.4 | 643.1 | 61.0 | 43.8 |
+| #4999 | 97.6 | 97.6 | 57.1 | 57.1 |
+| #4998 | red at 116.0 | unknown | red at 36.9 | unknown |
+
+Keep each retained job at its observed start and duration. After removing the legs specified above, move only the final CI join. Preserve the observed gap and the aggregate duration. Take the maximum with the remaining required contexts. Decision overhead is unmeasured. The estimate assumes timely local Mac evidence and no extra runner contention. A completed hosted workflow with a failing aggregate cannot predict a successful rerun.
+
+For #5017, Git data reproduce the mechanical outputs with assumed base admission. The Windows installation ended at minute 31.0. Add 31.6 minutes for its sequential upgrade, using the single observed merged-tree upgrade lab as a proxy, and the 10-second verdict tail. This conservative scenario adds nine minutes to the observed wait. The original interval-removal table measures displacement alone. Budget 31.6 additional Windows runner minutes for the upgrade in that scenario. The absolute waiting times and the incremental runner cost of the new controls need hosted measurement.
+
 ## Decision table
 
 Every cell names the action and why. Run includes the existing event, path and platform predicates. Reuse requires an applicable positive measurement. A hole runs the check. “Out” means not needed. An unknown input, unreadable comparison, changed selector or forced run takes the full applicable plan. A mixed change takes the union. An isolated test means a reviewed test path with no executable product consumer. An unclassified tool or fixture is an unknown input.
@@ -54,10 +87,10 @@ Every cell names the action and why. Run includes the existing event, path and p
 
 | Change | Admission | Quality | Scripts | Packages | UI | Coverage | Build | Windows | Mac | Release | Control |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Tests only | Run diff | Run lint | Run affected | Run changed only | Run changed only | Run test gate | Out same build | Run native tests | Run locally | Out no tag | Out daytime |
-| Documents only | Run diff | Run text | Run links | Out prose | Out prose | Out prose | Out prose | Out prose | Out prose | Out prose | Out daytime |
-| Check scripts | Run diff | Run lint | Run contracts | Out tooling | Out tooling | Run script gate | Out same build | Run governed tools | Run local tools | Out no tag | Out daytime |
-| Workflow files | Run diff | Run wiring | Run contracts | Out plumbing | Out plumbing | Run script gate | Out plumbing | Run native wiring | Run local wiring | Out no tag | Out daytime |
+| Tests only | Run diff | Run scoped gates | Run owning checks | Out no product | Out no product | Out no instrument | Out no binary | Out no setup | Out no native | Out no tag | Out daytime |
+| Documents only | Run diff | Run scoped gates | Run owning checks | Out no product | Out no product | Out no instrument | Out no binary | Out no setup | Out no native | Out prose | Out daytime |
+| Check scripts | Run diff | Run scoped gates | Run owning checks | Out no product | Out no product | Out no instrument | Out no binary | Out no setup | Out no native | Out no tag | Out daytime |
+| Workflow files | Run diff | Run scoped gates | Run owning checks | Out no product | Out no product | Out no instrument | Out no binary | Out no setup | Out no native | Out no tag | Out daytime |
 | One product package | Run diff | Run source | Run contracts | Run consumers | Run if reached | Run changed lines | Run smoke | Run native | Run local | Out no tag | Out daytime |
 | Shared package | Run diff | Run source | Run contracts | Run closure | Run consumers | Run changed lines | Run smoke | Run native | Run local | Out no tag | Out daytime |
 | User interface | Run diff | Run source | Run contracts | Run consumers | Run engines | Run changed lines | Run bundle | Run native | Run local | Out no tag | Out daytime |
@@ -75,6 +108,17 @@ Every cell names the action and why. Run includes the existing event, path and p
 Admission groups A and H. It includes the required verdict and scanning. Independent required contexts for dependency review, CodeQL, workflow hygiene and external checks retain their own triggers. They validate the diff or report their existing verdict. Inside CI the version cut keeps only secret scan, workflow hygiene, regenerated files, release checks, build and Windows installation/update plus the control jobs that make that decision binding. A runtime change adds customer-shape admission before shipping. Required names still report and judge this plan. A version embedded in executable logic outside the prescribed exports is product code. A release branch name proves nothing.
 
 For tests, execute the changed checks themselves, including the owning product test when it is the changed file. For checks and workflows, verify their contract and consumers. Editing the decision code, a setup action, toolchain or an input to product execution means full control. All new code, including scripts, needs at least 85% coverage and zero new Sonar findings. Measure the same inputs once per distinct platform. Windows and macOS have equal standing. Linux provides cross-checks and its own failures still count.
+
+### Deferred decisions owned by Codex 39
+
+These entries remain visible in the decision table as the existing dependency, publication, check-script and script-coverage cells. Codex 39 owns their implementation on `codex/ci-release-lessons`. Until its rules are qualified, an unclassified input runs.
+
+| Change or measurement | First job / later control | Owner |
+|---|---|---|
+| Measurement records and budgets only, #5030 | Evidence and budget validation on the PR / verify the integration tree | Codex 39 |
+| Intel Mac blocks npm publication | Native npm qualification / nightly Intel Mac control | Codex 39 |
+| Measurement scripts with old performance records | Validate the producer and invalidate stale evidence / release freshness check | Codex 39 |
+| Script runs as a subprocess | Count executed child lines / changed-code coverage on the merged report | Codex 39 |
 
 ## First detection and one backstop
 
@@ -99,6 +143,53 @@ Two controls with different inputs can still be necessary. Local pre-push review
 A missing dependency edge can hide a regression until the next successful full control. A Mac image difference can wait until the next native schedule. A runtime-only incompatibility can arrive at staged admission. A new combination of previously tested changes can still fail after merge. The probability of each escape is **not known**. The public records do not label false negatives or say what a job would have found on a different input. Keep the nightly control independent and the release bound to native receipts. Compare its failures with the recorded plan. A miss restores the full plan while the offending classification is repaired.
 
 
+
+## Fixed measurement replay, #5030
+
+Compare `2480bb598ae55dd0923eba1d3e4a5531aa443495` to `967be1bd48c6a330b1bde91956c36aee78cca438` on dev. The seven paths in [#5030](https://github.com/oscharko-dev/Keiko/pull/5030/files) are listed here.
+
+- `docs/qa/perf-evidence.md`
+- `docs/release/2952-coding-runtime-calibration.json`
+- `docs/release/2952-coding-runtime-perf-evidence.json`
+- `docs/release/3415-tool-catalog-calibration.json`
+- `docs/release/3415-tool-catalog-perf-evidence.json`
+- `scripts/coding-runtime-performance-budget.json`
+- `scripts/tool-catalog-performance-budget.json`
+
+They change no executable product code. The PR head `29b1f923b4f0a203b7221b832d62a8690d7d3767` and the squash both resolve to tree `92da530a5426c3ff35201f849c6ccde720672662`. The current declaration reaches the conservative fallback on `docs/release/2952-coding-runtime-calibration.json`. Codex 39 owns the measurement-only admission. This replay freezes the fallback and distinguishes producer work from a repeated execution. It does not award a successful PR certificate to [the cancelled CI attempt](https://github.com/oscharko-dev/Keiko/actions/runs/52277602086).
+
+Read the following as a job-level trace of the final head and [the dev integration](https://github.com/oscharko-dev/Keiko/actions/runs/52281408924). Each matrix index named in a cell carries its own mark. **Repeat** means a green measurement on the same input was repeated. **Receipt** means the reporting job starts and cites proof. **Fresh** means a different input, a failed or missing producer, or event-specific work. A hosted Mac deferral records no native success. A changed workflow or an unavailable receipt restores the applicable measurement. A green step inside a failed or cancelled job proves nothing.
+
+| Context and jobs | PR | Integration on dev |
+|---|---|---|
+| Protected branch gate, change scope, verified tree, secret scan | Fresh, first admission | Fresh, push, merged SHA and parent range |
+| Mac proof, Mac smoke proof | Fresh receipt decisions | Fresh receipt decisions on the integration event |
+| Coverage queued first | Fresh | Out, PR scheduling only |
+| Packages 1, 2, 5 of 6 | Fresh, green | **Repeat** on each of 1, 2, 5. The failed aggregate cannot lend the PR's combined report. |
+| Packages 3 of 6 | Fresh, green | Receipt if available, otherwise **Repeat**. No second runner observed in the initial dev snapshot. |
+| Packages 4, 6 of 6 | Fresh, cancelled | Fresh on both |
+| Script shards 1, 2, 3 and UI coverage | Fresh, green | Use individual files where admitted. A second execution of any of these four is a **Repeat**. |
+| Coverage and SonarCloud | Cancelled | Fresh merge and branch analysis, requires the full set of reports |
+| Semantic duplication, core quality, repository lint 1 and 2, SonarJS rule engine, build/scan/SBOM, UI | Fresh, green | Receipt for matching gates. Each fallback execution is a **Repeat**. |
+| Sonar early signal | Fresh | Out, PR context |
+| Windows smoke full, install-optional | Fresh, green | **Repeat** for install-optional. Reuse full only with matching Windows scope. |
+| Windows install | Cancelled | Fresh |
+| Native macOS cross-platform smoke | Cancelled | Local receipt or next nightly under Codex 39. Fresh if due. |
+| Secure read, Linux and Windows | Fresh, green | Receipt for both. The two dev jobs explicitly report the proven tree. |
+| Secure read, Mac ARM | Read the local receipt | Revalidate its issuer, scope and freshness. A second equivalent native measurement is a **Repeat**. |
+| Firefox 1 | Cancelled | Fresh |
+| Firefox 2, WebKit 1 and 2 | Fresh, green | Receipt per shard. A repeated browser run on any of the three is a **Repeat**. |
+| UI journeys | Fresh | Receipt or **Repeat** on identical inputs |
+| CI aggregate | Failed | Fresh, judge this event's results and evidence |
+| Workflow hygiene, CodeQL Actions, CodeQL JS/TS | Fresh | **Repeat** for identical static inputs in all three. New branch contexts still report. |
+| Dependency diff | Fresh | Out, PR event |
+| Workbench publish, review, code task | Fresh | Out, PR event |
+| Portable build decision | Fresh, no release | Fresh, select the rehearsal owner |
+| Customer-shape PR status | Report the PR disposition | Out. The observed legacy native PR qualification moves to the local Mac or nightly control. |
+| Release candidate decision and tag pointer | Out | Fresh, check whether this branch can publish and move the tag only when applicable |
+| Release-input validation, release files, root tarball, stage Windows x64, stage Mac ARM64 and x64, Windows secure-read harness, npm runtime on Windows and both Macs, assembly and attestation | Out | Separate publication inputs when the owner selects the build. Fresh for each unproven platform, package hash and publication identity. |
+
+The initial public snapshot contained 39 CI jobs with start times on the PR. Its `ci` verdict failed. On dev, some jobs were still in progress at collection. A repeated job name alone never establishes a second payload run. The rows above label conditional re-execution explicitly. Hosted Actions, human approval and queue times for a new plan remain unobserved.
 
 ## Inventory at 62aa7cc74
 
@@ -273,16 +364,17 @@ The timings refer to the original definitions. The ledger below tracks the integ
 | opencode-runtime-qualification | R | attest | attest | T | not known | 0 | 0 | not known |
 | osv-scanner | N manual | Scan dependency lockfiles | scan | N | 25 s | 5 | 1 | not known |
 | osv-scanner | N manual | Compare pinned actions with published advisories | action-advisories | N | 38 s | 2 | 0 | not known |
+| portable-assets | PR | Classify the exact candidate from the base | input-plan | A | not known | 0 | 0 | not known |
 | portable-assets | PR D T manual | Select the portable build owner | rehearsal-readiness | T | 27 s | 6 | 0 | not known |
-| portable-assets | PR D T manual | Decide who builds the release files | release-files | B | 46 s | 55 | 0 | not known |
+| portable-assets | PR D T manual | Decide who builds the release files | release-files | T | 46 s | 55 | 0 | not known |
 | portable-assets | PR D T manual | Attest the release files | attest-release-files | T | 87 s | 10 | 1 | not known |
-| portable-assets | PR D T manual | Stage and smoke portable asset | stage / windows-x64 | B | 945 s | 23 | 3 | not known |
+| portable-assets | PR D T manual | Stage and smoke portable asset | stage / windows-x64 | T | 945 s | 23 | 3 | not known |
 | portable-assets | PR D T manual | Stage and smoke portable asset | stage / macos-arm64 | M | 538 s | 18 | 2 | not known |
 | portable-assets | PR D T manual | Stage and smoke portable asset | stage / macos-x64 | M | 984 s | 22 | 2 | not known |
 | portable-assets | PR D T manual | Secure-read adversarial harness | secure-read-harness / windows-x64 | W | 494 s | 4 | 0 | not known |
 | portable-assets | PR D T manual | Validate the release inputs once | release-inputs | T | 45 s | 1 | 0 | not known |
 | portable-assets | PR D T manual | Assemble portable release-trust bundle | assemble | T | 265 s | 3 | 0 | not known |
-| portable-assets | PR D T manual | Stage the single root npm tarball | stage-npm-root | B | 172 s | 17 | 0 | not known |
+| portable-assets | PR D T manual | Stage the single root npm tarball | stage-npm-root | T | 172 s | 17 | 0 | not known |
 | portable-assets | PR D T manual | Invoke coding-workbench-customer-shape.yml | qualify-npm-runtime | T | called rows | 0 | 0 | not known |
 | process-control | N F manual | Measure the delivery process | measure | N | 49 s | 4 | 2 | not known |
 | process-control | N F manual | Local proofs may count | permit | N | 2 s | 2 | 0 | not known |
@@ -309,11 +401,14 @@ The timings refer to the original definitions. The ledger below tracks the integ
 | test-stability | N manual | Smoke-journey stability | smoke | N | 1801 s | 3 | 1 | not known |
 | windows-gateway-confinement | B manual | filter-lifecycle | filter-lifecycle | W | 162 s | 11 | 4 | not known |
 | windows-gateway-confinement | B manual | relay-confinement | relay-confinement | W | 79 s | 5 | 2 | not known |
+| windows-governed-checks | PR | Classify the exact candidate from the base | input-plan | A | not known | 0 | 0 | not known |
 | windows-governed-checks | PR N manual | Is there anything new to measure | nightly-need | N | 22 s | 1 | 0 | not known |
 | windows-governed-checks | PR N manual | Governed checks on Windows without Docker | governed-checks | W | 145 s | 32 | 1 | not known |
+| windows-native-toolchain | PR | Classify the exact candidate from the base | input-plan | A | not known | 0 | 0 | not known |
 | windows-native-toolchain | PR N | Verify Windows native helper bytes | verify | W | 183 s | 34 | 1 | not known |
 | windows-step-node | B manual | build | build | W | 2775 s | 3 | 0 | not known |
 | windows-step-node | B manual | verify | verify | W | 120 s | 3 | 1 | not known |
+| workbench-journeys | PR | Classify the exact candidate from the base | input-plan | A | not known | 0 | 0 | not known |
 | workbench-journeys | PR manual | Workbench journeys | publish | U | 620 s | 50 | 3 | not known |
 | workbench-journeys | PR manual | Workbench journeys | review | U | 717 s | 50 | 0 | not known |
 | workbench-journeys | PR manual | Workbench journeys | code-task | U | 842 s | 50 | 2 | not known |
@@ -324,3 +419,17 @@ The timings refer to the original definitions. The ledger below tracks the integ
 The declared job is the unit of ownership. Resolve the matrix from the trusted base and admit only base-controlled verdicts. A missing job declaration is a test failure. A new job still executes. Refuse missing, cancelled, failed, fork and skipped evidence. Check the latest attempt, repository, event, exact base, candidate, workflow and target. A skipped consumer points back to its producer. It cannot itself prove the result. A required named context still checks the current plan. Admission fails if the plan expects a measurement and it is absent. Whole-repository tests that inspect the tree still need the inputs they read.
 
 Use [#5029](https://github.com/oscharko-dev/Keiko/pull/5029/files) at `9843cc782403afd8f73cb9eadee3dbb8ab11ef9c` on [the proven dev base](https://github.com/oscharko-dev/Keiko/actions/runs/52250761696). The title and branch are irrelevant. A path-only exception would accept arbitrary code in version modules. Regenerating from a trusted checkout costs more and compares the resulting bytes. Reading a CI run by branch alone costs less and can select a different tree. Bind a successful push and measured jobs to the exact base. The release-specific checks in the build still judge the candidate. Keep one artifact owner per target and digest, reporter jobs for required names, one coverage join and one nightly Sonar analysis. Corrections and the hosted Mac transition belong to the correction-heads branch. The current dev proof, hotfix admission and release ownership rules remain the starting contracts of ADR-0178, ADR-0139 and ADR-0177.
+
+## Applying the decisions
+
+The source of the decision table is `scripts/lib/ci-test-concept.mjs`. Its group keys join the workflow job and, where needed, the runner or matrix leg. The job and ledger tests reject a missing declaration, a stale arm and a table that has drifted. The workflow retains its own triggers and runner names. The activity at a decision is the first changed path that ruled it out or the positive result that admitted it. A new combination, selector change, fork, unknown event, special file, mode change, failed lookup or incomplete plan takes the full applicable run. Set `KEIKO_CI_FULL_TESTS=true` to opt out of PR routing, hotfix reductions and PR evidence borrowing. It restores the product matrix. It has no power to turn a hosted Mac into a required PR runner.
+
+### What changes the result
+
+- A prose-only diff runs the documentation and generated-file checks. The change scope, secret scan, workflow review, dependency controls, aggregate, and release protections keep their own event conditions.
+- A changed unit test runs as a literal file through its registered suite. A check script runs the script contracts. Workflow changes keep the wiring checks. The scoped job verifies the candidate independently. A selection input triggers the whole applicable plan. Directly changed source and its tests keep the ordinary graph and every unproven consumer.
+- A first-party version cut needs the exact base SHA and a completed green dev run. Measure the direct gates of the newest attempt. A missing measurement must exist as a successful producer leg on the identical tree of the merged PR, including Windows and every shard. #5028's last attempt was cancelled. No cancelled measurement is used. Dev ran the missing platform work itself. The deferred hosted Mac reports never count as a measurement.
+- Starting with the trusted base, the selector writes the next product version into the manifests, workspace pins and version exports. It selects the complete reviewed runtime entries at their recorded integrities. It compares all other lock bytes and rebuilds the history files from reachable release tags with the pinned Node distribution. The generator processes no candidate scripts. A version bump plus a source fix, policy edit or stale generated file is an ordinary product change.
+- The release plan verifies the release text, build and Windows install. It also starts the published previous version and measures the migration to the actual checkout. The release guard still checks the customer-shape receipt for the tree to publish. A changed runtime needs staged customer-shape qualification before publication. Either the referenced measurement applies or qualification runs. A status that reports a measurement is unavailable cannot supply that result.
+- A corrected head uses the base-controlled receipts of the same PR. Work on one workspace follows the consumer graph. Work on a framework, coding runtime, lock or helper with unknown readers takes the whole applicable matrix. Keep merge receipts, release digests and nightly freshness distinct. The Sunday or nightly control is independent of the PR narrowing. Every newly assigned or absent result is measured.
+- During the rollout, introduce the plan consumer first. A checkout without the trusted decision script takes the ordinary plan. Hosted reruns have not been used to calibrate the selection. The published figures are a historical replay.

@@ -2,7 +2,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-import { decisions, groupFor, jobGroups, planFor, renderDecisions } from "../lib/ci-test-concept.mjs";
+import {
+  decisions,
+  groupFor,
+  jobGroups,
+  planFor,
+  renderDecisions,
+} from "../lib/ci-test-concept.mjs";
 
 describe("the test contract (#5026)", () => {
   it("owns every job, including jobs outside CI and reusable callers", () => {
@@ -16,7 +22,10 @@ describe("the test contract (#5026)", () => {
 
   it("keeps every measured matrix leg in its declared group", () => {
     const inventory = readFileSync("docs/qa/test-concept.md", "utf8");
-    const rows = inventory.split("### Job ledger")[1].split("\n").filter((line) => line.startsWith("| "));
+    const rows = inventory
+      .split("### Job ledger")[1]
+      .split("\n")
+      .filter((line) => line.startsWith("| "));
     const covered = new Set();
     for (const line of rows.slice(1)) {
       const [, flow, , , leg, group] = line.split("|").map((cell) => cell.trim());
