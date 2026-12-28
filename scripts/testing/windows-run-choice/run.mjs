@@ -1,3 +1,4 @@
+import { OPENCODE_PINNED_VERSION } from "../../../packages/keiko-contracts/dist/opencode-runtime-pins.js";
 import { assertNpmRuntimeAdmission } from "../../lib/customer-shape-evidence.mjs";
 import { product, notice } from "./browser.mjs";
 import { journey, task } from "./journey.mjs";
@@ -13,7 +14,7 @@ export function assertIdentity(identity) {
   if (
     identity.pin !== "1.1.12" ||
     identity.runtime.version !== identity.pin ||
-    identity.runtime.opencodeVersion !== "2.6.7"
+    identity.runtime.opencodeVersion !== OPENCODE_PINNED_VERSION
   )
     throw new Error("runtime");
 }

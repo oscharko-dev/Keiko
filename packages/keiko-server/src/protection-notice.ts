@@ -79,12 +79,17 @@ type NoticeDeps = Pick<
 >;
 
 /** Claim one Windows notice in the installation store, across windows, ports and program starts. */
-async function windowsWorkbenchNotice(deps: NoticeDeps, ctx: RouteContext, start: string): Promise<RouteResult> {
+async function windowsWorkbenchNotice(
+  deps: NoticeDeps,
+  ctx: RouteContext,
+  start: string,
+): Promise<RouteResult> {
   const applies =
     deps.codingRuntimeHostQualified === true &&
     deps.codingRuntimePortableTarget === "windows-x64" &&
     deps.openCodeGatewayReadinessRegistry?.toolProfile === "native";
-  const show = applies && (await deps.editorSettingsControl?.claimWindowsCommandsNotice?.()) === true;
+  const show =
+    applies && (await deps.editorSettingsControl?.claimWindowsCommandsNotice?.()) === true;
   if (applies) {
     (deps.activityLog ?? processServerLogSink()).write(
       activityLogEvent(

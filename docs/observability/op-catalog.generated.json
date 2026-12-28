@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "222cd075d49c9b3110c6d2e22886d481d79cd2a9be9ef01c206c2bdd146df49a",
+    "catalogDigest": "ee04f99fdc95638bf41a4901650079e7b8260866626d55ff379046e91b6902b7",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -57173,7 +57173,7 @@
         "proofIds": ["runtime.process-guard.notice-closed.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/protection-notice.ts:26",
-        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:149"]
+        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:154"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -57343,7 +57343,7 @@
         "proofIds": ["runtime.windows-commands.notice.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/protection-notice.ts:51",
-        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:90"]
+        "emitterSites": ["packages/keiko-server/src/protection-notice.ts:95"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -63995,7 +63995,7 @@
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/db.ts:174",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1232"]
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1231"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -156692,7 +156692,7 @@
     {
       "op": "coding-runtime.windows-program-probe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:571",
+      "site": "packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.ts:575",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

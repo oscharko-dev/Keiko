@@ -1,3 +1,4 @@
+import { OPENCODE_PINNED_VERSION } from "../../../packages/keiko-contracts/dist/opencode-runtime-pins.js";
 import { URL } from "node:url";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -23,7 +24,7 @@ const target = "windows-x64";
 export function reviewedRuntime(document, version) {
   if (version !== pin) throw new Error("unexpected runtime selection");
   const entry = reviewedRelease(document, pin).find((item) => item.target === target);
-  if (entry?.opencodeVersion !== "2.6.7" || entry.provenance !== "compiled")
+  if (entry?.opencodeVersion !== OPENCODE_PINNED_VERSION || entry.provenance !== "compiled")
     throw new Error("unexpected reviewed runtime");
   return entry;
 }

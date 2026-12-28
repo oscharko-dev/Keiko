@@ -63,7 +63,10 @@ describe("the notice about a run without its process guard (#4931)", () => {
       expect(logged.map((entry) => entry.extra?.notices)).toEqual([1, 0]);
       for (const entry of logged) {
         expect(entry.correlationId).toBe("corr-protection-notice");
-        expectActivityLogProof("runtime.windows-commands.notice.line", formatActivityLogProofLine(entry));
+        expectActivityLogProof(
+          "runtime.windows-commands.notice.line",
+          formatActivityLogProofLine(entry),
+        );
       }
       const next = createProtectionNoticeHandlers();
       const restarted = installation(dir);
