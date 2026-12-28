@@ -69,6 +69,20 @@ describe("startPodSync", () => {
     resetPodSyncs();
   });
 
+  it("keeps a newer refused start when an older confirmation answers late", async () => {
+    const { result } = renderHook(() => usePodSyncs(vi.fn()));
+    const api = client({ status: "running" });
+    const late = pendingJobReply();
+    api.getSyncJob.mockReturnValueOnce(late.promise);
+    api.startSync.mockRejectedValue(new ApiError("CREDENTIAL_NOT_FOUND", "gone", 404));
+
+    act(() => void observePodSync("cap-1", "job-1", api));
+    await act(() => startPodSync("cap-1", AUTH_REF, api));
+    await act(async () => late.resolve(job({ status: "succeeded" })));
+
+    expect(result.current.problems.get("cap-1")).toEqual({ kind: "no-connection" });
+  });
+
   it("reports each outage of a followed job once", async () => {
     const api = client({ status: "running" });
     api.getSyncJob

@@ -198,6 +198,8 @@ export async function startPodSync(
   client: SyncClient = defaultAtlassianConnectorsClient,
 ): Promise<void> {
   if (syncs.running.has(capsuleId)) return;
+  // A read still confirming an older job must not replace what this start reports.
+  observations.delete(capsuleId);
   const generation = gatewayConfigGeneration;
   publish({
     ...syncs,
