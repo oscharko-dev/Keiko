@@ -1893,6 +1893,11 @@ held and no identity, key or cookie. A refused renewal is the `prove` action of
 `client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
 closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.
 
+`client.stage.settled` also records a person's recovery click on a window that is too small to show
+its content, at info on the routine budget. The closed stage names the action:
+`window-recovery-fit`, `window-recovery-unlock`, `window-recovery-full-screen` or
+`window-recovery-workspace-zoom`. The event carries no window title or content.
+
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
 Monaco model adopted the line ending of text Keiko wrote into it (#4123): `lineEnding` (`lf`,
 `crlf`) and `source` (`buffer-sync` for a controlled sync such as a reload from disk, `host-edit`).
