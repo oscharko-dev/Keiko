@@ -59,7 +59,7 @@ afterEach(() => {
 });
 
 const RESTARTED_MESSAGE =
-  "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.";
+  "Keiko was restarted, so this browser has to be connected again. Select Connect browser. After an interrupted run, you may need to wait up to a minute and try again. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.";
 
 describe("after Keiko restarted (#4370)", () => {
   it("says in plain words that Keiko was restarted, without error styling", async () => {

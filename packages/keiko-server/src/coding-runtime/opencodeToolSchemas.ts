@@ -30,7 +30,10 @@ import {
   CODING_TOOL_READ_MAX_WINDOW_LINES,
 } from "./codingToolIpc.js";
 import { proposalIdPattern } from "../gitDelivery/proposalId.js";
-import { isOpenCodeNativeDeliveryToolName } from "./opencodeNativeDeliveryTools.js";
+import {
+  isOpenCodeNativeDeliveryToolName,
+  OPENCODE_NATIVE_SEARCH_TOOL_NAMES,
+} from "./opencodeNativeDeliveryTools.js";
 import {
   isAdmittedOpenCodeNativeToolContract,
   openCodeNativeToolSetDigest,
@@ -673,6 +676,12 @@ export const OPENCODE_TOOL_SOURCE_DEFINITIONS = [
  */
 export const OPENCODE_NATIVE_DELIVERY_TOOL_SOURCE_DEFINITIONS =
   OPENCODE_TOOL_SOURCE_DEFINITIONS.filter(({ name }) => isOpenCodeNativeDeliveryToolName(name));
+
+/** The same source, schema and wire shape as the mapped profiles' search tools. */
+export const OPENCODE_NATIVE_SEARCH_TOOL_SOURCE_DEFINITIONS =
+  OPENCODE_TOOL_SOURCE_DEFINITIONS.filter(({ name }) =>
+    OPENCODE_NATIVE_SEARCH_TOOL_NAMES.includes(name),
+  );
 
 // OpenCode V2 no longer advertises `todowrite`; keep it blocked if it reappears.
 export const OPENCODE_PINNED_BUILT_IN_TOOLS = [

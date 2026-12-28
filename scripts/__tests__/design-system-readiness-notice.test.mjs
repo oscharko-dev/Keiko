@@ -17,3 +17,21 @@ it("uses a native status element for the diagnostic readiness example", () => {
     window.close();
   }
 });
+
+it("describes an unchanged Windows protection setting in both languages", () => {
+  const html = readFileSync(new URL("../../design-system/messages.html", import.meta.url), "utf8");
+  const { window } = new JSDOM(html);
+  try {
+    const example = Array.from(window.document.querySelectorAll("td.ex")).find((cell) =>
+      cell.textContent.includes("This folder can’t use this option on this drive"),
+    );
+    expect(example?.textContent.replaceAll(/\s+/gu, " ")).toContain(
+      "The protection setting stays unchanged.",
+    );
+    expect(example?.querySelector('[lang="de"]')?.textContent.replaceAll(/\s+/gu, " ")).toContain(
+      "Die Schutzeinstellung bleibt unverändert.",
+    );
+  } finally {
+    window.close();
+  }
+});

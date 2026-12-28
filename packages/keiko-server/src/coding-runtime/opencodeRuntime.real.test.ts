@@ -52,7 +52,10 @@ import { createCodingToolFacade } from "./codingToolFacade.js";
 import type { CodingToolFacade } from "./codingToolFacadePorts.js";
 import { OPENCODE_NATIVE_CONTEXT_ADDENDUM } from "./opencodeNativeContext.js";
 import type { OpenCodeTurnOutcome } from "./opencodeRuntimeAdapter.js";
-import { buildOpenCodeLaunchProfile } from "./opencodeLaunchProfile.js";
+import {
+  buildOpenCodeLaunchProfile,
+  OPENCODE_RUNTIME_READINESS_PROMPT,
+} from "./opencodeLaunchProfile.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
@@ -364,6 +367,10 @@ const CURRENT_RUNTIME_SOURCE: StagedRuntimeSource = {
   rootVariable: "KEIKO_OPENCODE_REAL_RESOURCE_ROOT",
 };
 
+function stagedBinaryName(): string {
+  return process.platform === "win32" ? "opencode.exe" : "opencode";
+}
+
 function realPortableRuntime(
   testRoot: string,
   source: StagedRuntimeSource = CURRENT_RUNTIME_SOURCE,
@@ -376,7 +383,7 @@ function realPortableRuntime(
   const stagedExecutable = resolve(requiredEnvironment(source.binaryVariable, source.binary));
   const platform = functionalPlatform();
   const payloadRootPath = "payload";
-  const executablePath = `${payloadRootPath}/bin/opencode`;
+  const executablePath = `${payloadRootPath}/bin/${stagedBinaryName()}`;
   const licenseEvidencePath = `${payloadRootPath}/evidence/LICENSE`;
   const sbomEvidencePath = `${payloadRootPath}/evidence/sbom.cdx.json`;
   const expectedExecutable = join(stagedRoot, executablePath);
@@ -529,13 +536,18 @@ function toolResponse(
   };
 }
 
-function scriptedProductiveResponse(): ProductiveResponseControl {
+function scriptedProductiveResponse(
+  firstPrompt: string,
+  followupPrompt: string,
+): ProductiveResponseControl {
   const changeset = {
-    edits: [{ file: "src/example.ts", oldString: "old", newString: "new", replaceAll: false }],
+    edits: [
+      { file: "src/example.ts", oldString: FIXTURE_READ.text, newString: "new", replaceAll: false },
+    ],
     deletions: [],
     renames: [],
     selectedFiles: ["src/example.ts"],
-    files: [{ file: "src/example.ts", expectedContentHash: "a".repeat(64) }],
+    files: [{ file: "src/example.ts", expectedContentHash: FIXTURE_READ.digest }],
   };
   let held = false;
   let releaseResponse: (() => void) | undefined;
@@ -546,7 +558,7 @@ function scriptedProductiveResponse(): ProductiveResponseControl {
       releaseResponse = undefined;
     },
     script: (request): Promise<NormalizedResponse> => {
-      if (requestContainsText(request, "Continue after the prepared change.")) {
+      if (requestContainsText(request, followupPrompt)) {
         return new Promise<NormalizedResponse>((resolve) => {
           held = true;
           const settle = (): void => {
@@ -556,6 +568,9 @@ function scriptedProductiveResponse(): ProductiveResponseControl {
           request.cancellationSignal?.addEventListener("abort", settle, { once: true });
           releaseResponse = settle;
         });
+      }
+      if (!requestContainsText(request, firstPrompt) || requestContainsTitleGeneration(request)) {
+        return Promise.resolve({ ...normalResponse(), content: "Prepared change" });
       }
       if (requestContainsToolCall(request, "keiko_changeset_edit")) {
         return Promise.resolve({ ...normalResponse(), content: "Completed." });
@@ -576,12 +591,13 @@ function scriptedProductiveResponse(): ProductiveResponseControl {
           }),
         );
       }
-      if (!requestContainsTitleGeneration(request)) {
-        return Promise.resolve(
-          toolResponse("call-read", "keiko_workspace_read", { relativePath: "src/example.ts" }),
-        );
-      }
-      return Promise.resolve({ ...normalResponse(), content: "Prepared change" });
+      return Promise.resolve(
+        toolResponse("call-read", "keiko_workspace_read", {
+          relativePath: "src/example.ts",
+          startLine: 1,
+          maxLines: 100,
+        }),
+      );
     },
   };
 }
@@ -910,6 +926,14 @@ function streamOptionsIncludeUsage(value: unknown): boolean {
   return isRecord(value) && value.include_usage === true;
 }
 
+/** A complete read result: the runtime's tool refuses one without its digest or line count. */
+const FIXTURE_READ = {
+  text: "fixture",
+  byteCount: 7,
+  digest: createHash("sha256").update("fixture").digest("hex"),
+  totalLines: 1,
+};
+
 function functionalToolFacade(ledger: string[], statuses: string[]): CodingToolFacade {
   const facade = createCodingToolFacade({
     authority: {
@@ -923,7 +947,7 @@ function functionalToolFacade(ledger: string[], statuses: string[]): CodingToolF
         ledger.push(request.action);
         return Promise.resolve(
           request.action === "read"
-            ? { outcome: "completed", read: { text: "fixture", byteCount: 7 } }
+            ? { outcome: "completed", read: FIXTURE_READ }
             : { outcome: "completed" },
         );
       },
@@ -1108,16 +1132,21 @@ function batchedReadResponse(round: number, state: NativeCompactionState): Norma
     toolCalls: Array.from({ length: state.callsPerRound }, (_, call) => ({
       id: `call-${String(round)}-${String(call)}`,
       name: "keiko_workspace_read",
-      arguments: { relativePath: `src/fixture-${String(round)}-${String(call)}.ts` },
+      // Complete arguments: the gateway ends a turn whose every call is one its tool does not take.
+      arguments: {
+        relativePath: `src/fixture-${String(round)}-${String(call)}.ts`,
+        startLine: 1,
+        maxLines: 100,
+      },
     })),
   };
 }
 
-function nativeCompactionResponseScript(state: NativeCompactionState): GatewayResponseScript {
+function nativeCompactionResponseScript(
+  state: NativeCompactionState,
+  taskPrefix: string,
+): GatewayResponseScript {
   return (request): Promise<NormalizedResponse> => {
-    if (requestContainsTitleGeneration(request)) {
-      return Promise.resolve({ ...normalResponse(), content: "Compaction proof" });
-    }
     // The bridge may advertise tools even when the native V2 compactor asks for a summary.
     if (
       requestContainsText(
@@ -1127,6 +1156,13 @@ function nativeCompactionResponseScript(state: NativeCompactionState): GatewayRe
     ) {
       state.compactionMessageCounts.push(request.messages.length);
       return Promise.resolve({ ...normalResponse(), content: state.summary });
+    }
+    if (
+      requestContainsTitleGeneration(request) ||
+      (requestContainsText(request, OPENCODE_RUNTIME_READINESS_PROMPT) &&
+        !requestContainsText(request, taskPrefix))
+    ) {
+      return Promise.resolve({ ...normalResponse(), content: "Compaction proof" });
     }
     if (state.compactionMessageCounts.length > 0) {
       state.recoveryMessageCounts.push(request.messages.length);
@@ -1165,6 +1201,23 @@ const DEFAULT_NATIVE_CONTEXT_GEOMETRY: NativeContextGeometry = {
   maxOutputTokens: 4_096,
 };
 
+/**
+ * These cases are about compaction, not confinement, and the fake backend starts the child itself.
+ * Without an installed gateway service a Windows host plans no sandbox, so it is given the plan the
+ * functional start case uses.
+ */
+function windowsSandboxStandIn(): Partial<Parameters<typeof createRuntimeProcessSupervisor>[0]> {
+  if (process.platform !== "win32") return {};
+  return {
+    planSandbox: (request) =>
+      planLongLivedRuntimeSandbox(
+        request,
+        { bubblewrap: false, unshare: false, seatbelt: true, docker: false, podman: false },
+        "darwin",
+      ),
+  };
+}
+
 async function createNativeCompactionHarness(
   script: GatewayResponseScript,
   contextGeometry: NativeContextGeometry = DEFAULT_NATIVE_CONTEXT_GEOMETRY,
@@ -1199,6 +1252,7 @@ async function createNativeCompactionHarness(
     supervisor: createRuntimeProcessSupervisor({
       backend,
       qualifications: [functionalPlatform().qualification],
+      ...windowsSandboxStandIn(),
     }),
     authorityLifecycle: {
       revokeRuntime: () => true,
@@ -1504,8 +1558,9 @@ describe("[functional-only] real staged OpenCode runtime", () => {
   it.skipIf(!FUNCTIONAL_ENABLED)(
     "decodes a message-count overflow, compacts natively, and completes the retry",
     async () => {
+      const taskPrefix = "Exercise bounded native compaction turn";
       const maxInputMessages = profileMaxInputMessages();
-      const turnSize = 100;
+      const turnSize = 20;
       // Two turns stay inside the bound and the third crosses it, so compaction and its one
       // recovery happen in the last turn whatever the profile's bound is.
       const callsPerRound = Math.ceil(maxInputMessages / (2.5 * turnSize)) - 1;
@@ -1520,20 +1575,20 @@ describe("[functional-only] real staged OpenCode runtime", () => {
         recoveryMessageCounts: [],
       };
       // A window far above the record bound, so the message count and not the token count overflows.
-      const harness = await createNativeCompactionHarness(nativeCompactionResponseScript(state), {
-        contextWindowTokens: 1_000_000,
-        maxInputTokens: 995_904,
-        maxOutputTokens: 4_096,
-      });
+      const harness = await createNativeCompactionHarness(
+        nativeCompactionResponseScript(state, taskPrefix),
+        {
+          contextWindowTokens: 1_000_000,
+          maxInputTokens: 995_904,
+          maxOutputTokens: 4_096,
+        },
+      );
       try {
         await startNativeCompactionHarness(harness);
         const terminals: OpenCodeTurnOutcome[] = [];
         for (let turn = 1; turn <= 3; turn += 1) {
           await expect(
-            harness.runtime.runPort.submitTask(
-              RUN_ID,
-              `Exercise bounded native compaction turn ${String(turn)}.`,
-            ),
+            harness.runtime.runPort.submitTask(RUN_ID, `${taskPrefix} ${String(turn)}.`),
           ).resolves.toBe(true);
           terminals.push(
             await harness.runtime.runPort.waitForTerminal(RUN_ID, AbortSignal.timeout(60_000)),
@@ -1574,6 +1629,7 @@ describe("[functional-only] real staged OpenCode runtime", () => {
   it.skipIf(!FUNCTIONAL_ENABLED)(
     "stops when one native compaction cannot reduce an uncompactable long turn",
     async () => {
+      const taskPrefix = "Exercise bounded uncompactable history.";
       const state: NativeCompactionState = {
         rounds: 0,
         roundsInTurn: 0,
@@ -1585,18 +1641,18 @@ describe("[functional-only] real staged OpenCode runtime", () => {
         compactionMessageCounts: [],
         recoveryMessageCounts: [],
       };
-      const harness = await createNativeCompactionHarness(nativeCompactionResponseScript(state), {
-        contextWindowTokens: 16_000,
-        maxInputTokens: 12_000,
-        maxOutputTokens: 4_000,
-      });
+      const harness = await createNativeCompactionHarness(
+        nativeCompactionResponseScript(state, taskPrefix),
+        {
+          contextWindowTokens: 16_000,
+          maxInputTokens: 12_000,
+          maxOutputTokens: 4_000,
+        },
+      );
       try {
         await startNativeCompactionHarness(harness);
         await expect(
-          harness.runtime.runPort.submitTask(
-            RUN_ID,
-            `Exercise bounded uncompactable history.${"x".repeat(60_000)}`,
-          ),
+          harness.runtime.runPort.submitTask(RUN_ID, `${taskPrefix}${"x".repeat(60_000)}`),
         ).resolves.toBe(true);
         const terminal = await harness.runtime.runPort.waitForTerminal(
           RUN_ID,
@@ -1641,7 +1697,9 @@ describe("[functional-only] real staged OpenCode runtime", () => {
       writeFileSync(join(workspaceRoot, "opencode.json"), '{"tools":{"bash":true}}\n');
       writeFileSync(join(workspaceRoot, ".opencode", "hostile.ts"), "export default {};\n");
       const portable = realPortableRuntime(root);
-      const responseControl = scriptedProductiveResponse();
+      const firstPrompt = "Apply the prepared change.";
+      const secondPrompt = "Continue after the prepared change.";
+      const responseControl = scriptedProductiveResponse(firstPrompt, secondPrompt);
       const gateway = await createGatewayHarness(responseControl.script);
       const toolFacade = await createToolFacadeHarness();
       const productiveActions: string[] = [];
@@ -1740,7 +1798,6 @@ describe("[functional-only] real staged OpenCode runtime", () => {
         expect(gateway.calls()).toBeGreaterThan(0);
         expect(productiveActions).toEqual([]);
         expect(runtime.manager.health()).toEqual({ status: "ready", activeRunId: RUN_ID });
-        const firstPrompt = "Apply the prepared change.";
         await expect(runtime.runPort.submitTask(RUN_ID, firstPrompt)).resolves.toBe(true);
         const questionPort = runtime.runPort as unknown as TestQuestionRunPort;
         const pendingQuestions = await waitForQuestions(questionPort, AbortSignal.timeout(5_000));
@@ -1767,7 +1824,14 @@ describe("[functional-only] real staged OpenCode runtime", () => {
           );
         }
         expect(productiveActions, gateway.summaries().join("|")).toEqual(["read", "edit"]);
-        expect(gateway.requests).toHaveLength(4);
+        expect(
+          gateway.requests.filter((request) => requestContainsText(request, firstPrompt)),
+        ).toHaveLength(4);
+        expect(
+          gateway.requests
+            .filter((request) => !requestContainsText(request, firstPrompt))
+            .every((request) => requestContainsText(request, OPENCODE_RUNTIME_READINESS_PROMPT)),
+        ).toBe(true);
         const expectedProjection = createOpenCodeGatewayToolCatalogAdvertisement(
           Date.parse("2026-09-05T00:00:00.000Z"),
           undefined,
@@ -1784,7 +1848,6 @@ describe("[functional-only] real staged OpenCode runtime", () => {
         expect(gateway.calls() - gateway.requests.length).toBe(1);
         expect(duplicateGovernedEffects).toBe(0);
 
-        const secondPrompt = "Continue after the prepared change.";
         const databasePath = join(runRoot, "state", "opencode.db");
         const statusBeforeSecondSubmit = sessionStatuses.at(-1) ?? "status=unobserved";
         const statusSampleOffset = sessionStatuses.length;
@@ -1804,7 +1867,9 @@ describe("[functional-only] real staged OpenCode runtime", () => {
         expect(["status=", "status=busy"]).toContain(statusBeforeSecondSubmit);
         expect(sessionStatuses.slice(statusSampleOffset)).toEqual([]);
         expect(gateway.responseCloses()).toBeLessThan(gateway.calls());
-        expect(gateway.requests).toHaveLength(5);
+        expect(
+          gateway.requests.filter((request) => requestContainsText(request, secondPrompt)),
+        ).toHaveLength(1);
         expect(
           boundGatewayToolCatalog(gateway.requests.at(-1)?.toolCatalog)?.projection
             .projectionDigest,

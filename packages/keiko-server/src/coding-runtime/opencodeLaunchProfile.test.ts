@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  openCodeUndoRecordFits,
   buildOpenCodeLaunchProfile,
   createFixedOpenCodeConfig,
   createFixedOpenCodeV2Config,
@@ -382,6 +383,14 @@ describe("OpenCode launch profile", () => {
         expect(record(JSON.parse(launched.config)).policies, toolProfile).toEqual(expected);
         expect(launched.env.OPENCODE_DISABLE_FREE_MODELS, toolProfile).toBe("1");
         expect(launched.env.OPENCODE_DISABLE_MODELS_FETCH, toolProfile).toBe("1");
+        // Only a Windows run has an isolation; macOS keeps following an AGENTS.md of the run.
+        expect(launched.env.XDG_DATA_HOME, toolProfile).toBeUndefined();
+        expect(launched.env.OPENCODE_DISABLE_FILEWATCHER, toolProfile).toBeUndefined();
+        // A command line is readable by any program of the account, so the password is never on it.
+        expect(launched.env.OPENCODE_SERVER_PASSWORD, toolProfile).toHaveLength(43);
+        expect(launched.args.join(" "), toolProfile).not.toContain(
+          launched.env.OPENCODE_SERVER_PASSWORD,
+        );
         expect(launched.env.OPENCODE_DISABLE_CLAUDE_CODE, toolProfile).toBe("1");
         expect(launched.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT, toolProfile).toBe("1");
         // zsh here-documents go to TMPPREFIX, never the shared /tmp (#4546).
@@ -426,7 +435,7 @@ describe("OpenCode launch profile", () => {
         .instructions;
       expect(instructions).toEqual([]);
       expect(openCodeRepositoryInstructionsPath("/private/run")).toBe(
-        join(openCodeConfigDirectory("/private/run"), "AGENTS.md"),
+        join(openCodeConfigDirectory("/private/run"), "keiko-repository-instructions.md"),
       );
     });
 
@@ -1094,6 +1103,16 @@ describe("plan agent directory (#3897)", () => {
       join("/state/run-1", "home", ".local", "share", "opencode", "tool-output"),
     );
     expect(fixed(CONTEXT_GEOMETRY, undefined, "native").permissions).toHaveLength(1);
+    // A Windows run has a short data home, and the model may still open what was cut.
+    const windows = fixed(CONTEXT_GEOMETRY, undefined, "native", {
+      stateRoot: "/state/run-1",
+      toolIsolation: "standalone",
+    });
+    expect(windows.permissions).toContainEqual({
+      action: "external_directory",
+      resource: `${join("/state/run-1", "d", "opencode", "tool-output")}/*`,
+      effect: "allow",
+    });
   });
 });
 
@@ -1119,26 +1138,31 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
     "codemode_agents",
     "codemode_repl",
     "codemode_vm",
+    "bifrost",
+    "codemode_shell_timeout",
     "compaction_jobs",
     "console_watches",
-    "env_secrets",
     "full_codemode",
     "home_memory",
-    "identities",
     "image_generate",
-    "litellm",
+    "litellm_gateways",
     "location_idle_timeout",
     "machine_relays",
     "machines",
     "mcp_apps",
-    "mcp_skills",
     "media_blob",
     "model_promotions",
     "model_speeds",
+    "no_project",
     "opencode_api",
+    "portkey",
     "project_overlay",
     "rich_media",
+    "session_asset",
+    "session_tools",
+    "sidebar_multi_select",
     "sqlite_fts",
+    "subagent_join",
     "video_generate",
   ] as const;
 
@@ -1182,7 +1206,17 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
       "opencode.tool.cancel",
       "opencode.tool.classify",
       "opencode.tool.codemode-agents",
-      "opencode.tool.env-secret",
+    ]) {
+      for (const profile of PROFILES) expect(composed(profile).plugins).toContain(`-${plugin}`);
+    }
+  });
+
+  it("withholds the plugins 2.6 added that no owner admits (#4940)", () => {
+    for (const plugin of [
+      "opencode.tool.cross-session",
+      "opencode.provider.discovery",
+      "opencode.provider.openai.persistent-reminders",
+      "opencode.mcp.skill",
     ]) {
       for (const profile of PROFILES) expect(composed(profile).plugins).toContain(`-${plugin}`);
     }
@@ -1198,6 +1232,11 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
       expect(experimental).not.toHaveProperty("part_rows");
       // 2.5.1 (#4679) removed the switch; a stale key is no statement about the producer.
       expect(experimental).not.toHaveProperty("recommended_api");
+      // 2.6.x removed these switches; MCP server skills are kept out by withholding their plugin.
+      for (const key of ["env_secrets", "identities", "litellm", "mcp_skills"])
+        expect(experimental).not.toHaveProperty(key);
+      // 2.6 raised the default nesting depth to 2 (#4940).
+      expect(experimental.subagent_depth).toBe(1);
       expect(experimental.todo).toBe(profile === "native" ? true : undefined);
     },
   );
@@ -1233,3 +1272,12 @@ it.each([true, false])(
     ).toBe("deny");
   },
 );
+
+// Git for Windows refuses a file of 260 characters. The longest one of the Undo record lies 149
+// characters below the data directory, so 110 is the longest directory that works.
+it.each([
+  { length: 110, fits: true },
+  { length: 111, fits: false },
+])("says whether the Undo record fits below a data directory of $length", ({ length, fits }) => {
+  expect(openCodeUndoRecordFits("d".repeat(length))).toBe(fits);
+});

@@ -1014,7 +1014,7 @@ function startsNothing({ steps }: VerificationPlan): boolean {
 function recordWorkbenchHost(
   args: ExecuteVerificationArgs,
   log: ServerLogSink,
-  reason: Parameters<typeof recordProcessGuardUnavailable>[2],
+  reason: UnguardedOutcome,
 ): void {
   if (startsNothing(args.plan)) return;
   if (!unguardedCheckAllowed(args)) throw new UnguardedCheckChoiceError(reason);

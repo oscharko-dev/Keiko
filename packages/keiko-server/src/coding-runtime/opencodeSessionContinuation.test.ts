@@ -812,7 +812,7 @@ it.each(["workspace-changed", "version-changed"] as const)(
 
 /**
  * A database with the runtime's persistence contract (`opencodePersistenceContract.ts`), holding
- * the one session `SESSION` in `WORKSPACE`.
+ * the one idle session `SESSION` in `WORKSPACE`.
  */
 function realisticDatabase(path: string): void {
   const database = new DatabaseSync(path);
@@ -827,7 +827,7 @@ function realisticDatabase(path: string): void {
       'DROP TABLE kv; CREATE TABLE kv ("key" TEXT PRIMARY KEY, "value", "time_created", "time_updated")',
     );
     database
-      .prepare("INSERT INTO session_v2 (id, directory, version) VALUES (?, ?, ?)")
+      .prepare("INSERT INTO session_v2 (id, directory, version, doorbell) VALUES (?, ?, ?, 0)")
       .run(SESSION, WORKSPACE, OPENCODE_PINNED_VERSION);
     database
       .prepare("INSERT INTO session_message (id, session_id, data) VALUES ('msg_1', ?, 'x')")

@@ -281,6 +281,8 @@ export interface ProductionOpenCodeActivationInput {
   readonly codingGitHubPods?: ProductionOpenCodeBackendInput["codingGitHubPods"];
   readonly codingKnowledgePods?: ProductionOpenCodeBackendInput["codingKnowledgePods"];
   readonly codingMemoryRecall?: ProductionOpenCodeBackendInput["codingMemoryRecall"];
+  /** The person's stored choice per project on Windows; absent keeps every run in the sandbox. */
+  readonly resolveWindowsIsolation?: ProductionOpenCodeBackendInput["resolveWindowsIsolation"];
   readonly env: NodeJS.ProcessEnv;
   /** Host identity injection for deterministic tests; production omits both. */
   readonly platform?: NodeJS.Platform | undefined;
@@ -452,6 +454,9 @@ function optionalBackendInputs(
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     ...(input.nativeWorktrees ? { nativeWorktrees: input.nativeWorktrees } : {}),
     ...(input.nativeWebSearch ? { nativeWebSearch: input.nativeWebSearch } : {}),
+    ...(input.resolveWindowsIsolation
+      ? { resolveWindowsIsolation: input.resolveWindowsIsolation }
+      : {}),
     ...(input.fetch ? { fetch: input.fetch } : {}),
     ...(input.runtimeMaxDurationMs === undefined
       ? {}

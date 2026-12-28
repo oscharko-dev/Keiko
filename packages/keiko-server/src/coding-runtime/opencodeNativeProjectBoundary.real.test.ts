@@ -12,13 +12,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import {
   buildOpenCodeLaunchProfile,
   OPENCODE_RUNTIME_MODEL_ALIAS,
@@ -41,6 +38,14 @@ import {
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  producerPath,
+  FIXTURE_HOST_HAS_BOUNDARY,
+  expectNativeFixtureHost,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+  fixtureSearchPath,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime negative controls for the native profile (#3897 review): a repository must
@@ -288,7 +293,7 @@ function externalDirectory(fixture: Fixture): string {
 }
 
 function createFixture(): Fixture {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-native-boundary-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-native-boundary-")));
   const workspace = join(root, "workspace");
   const state = join(root, "state");
   mkdirSync(workspace, { recursive: true });
@@ -296,7 +301,7 @@ function createFixture(): Fixture {
   writeFileSync(join(workspace, FIXTURE_FILE), "native boundary fixture\n");
   mkdirSync(join(root, "external"), { recursive: true });
   writeFileSync(join(root, "external", "note.txt"), "external reference fixture\n");
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -388,7 +393,7 @@ function childEnvironment(
   );
   return {
     ...env,
-    PATH: `${path}:/usr/bin:/bin`,
+    PATH: fixtureSearchPath([path]),
     KEIKO_MODEL_GATEWAY_URL: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
     KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
     KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(stubs.facade.port)}/native-policy`,
@@ -452,30 +457,34 @@ function launch(
   const config =
     options.providerPolicy === "on" ? profile.config : withoutProviderPolicy(profile.config);
   materializePrivateConfiguration(fixture.state, config, options);
-  const git = resolveDarwinGitExecutable();
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: "run-native-boundary",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      ...(options.externalReference === "on"
-        ? { externalReadRoots: [externalDirectory(fixture)] }
-        : {}),
-      // The production shape: the shell cannot replace the governing plugin or the configuration.
-      ...(options.protectedConfig === "on"
-        ? { protectedWriteRoots: [openCodeConfigDirectory(fixture.state)] }
-        : {}),
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const git = fixtureHostGit();
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: "run-native-boundary",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          ...(options.externalReference === "on"
+            ? { externalReadRoots: [externalDirectory(fixture)] }
+            : {}),
+          // The production shape: the shell cannot replace the governing plugin or the configuration.
+          ...(options.protectedConfig === "on"
+            ? { protectedWriteRoots: [openCodeConfigDirectory(fixture.state)] }
+            : {}),
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -711,7 +720,7 @@ function probePluginSource(state: string): string {
     '      event.effect = mode().permission ?? "allow";',
     "    });",
     '    await ctx.tool.hook("execute.before", (event) => {',
-    '      record({ hook: "tool.execute.before", tool: event.tool, keys: Object.keys(event).sort(), id: event.id, input: event.input });',
+    '      record({ hook: "tool.execute.before", tool: event.tool, keys: Object.keys(event).sort(), id: event.id, input: event.input, codemode: event.codemode, offeredInCodeMode: event.info?.options?.codemode });',
     "      const m = mode();",
     '      if (m.throwOn === event.tool) throw new Error("PROBE-THROW " + event.tool);',
     "      if (m.mutateOn === event.tool) event.input = m.mutateInput;",
@@ -761,7 +770,7 @@ async function scriptedTurn(run: Run, call: ScriptedCall, prompt: string): Promi
 
 /** Runs Git in the fixture workspace with the same hermetic identity the fixture was created with. */
 function workspaceGit(fixture: Fixture, ...args: string[]): string {
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const result = spawnSync(
     git.path,
     [
@@ -889,6 +898,9 @@ const REQUIRE_PROBE = [
 
 const LOCAL_MODULE_CANARY = "local-module-canary.js";
 const LOCAL_MODULE_TEXT = "LOCAL-MODULE-CANARY";
+const LOCAL_REFUSAL = "local files can't be imported.";
+const PACKAGE_REFUSAL = "packages can't be installed here.";
+
 /** A program that loads one module and returns its value, or the interpreter's refusal message. */
 function requireMessage(specifier: string): string {
   return `try { return String(require(${JSON.stringify(specifier)})); } catch (e) { return String(e && e.message); }`;
@@ -901,7 +913,7 @@ async function withRun(
   const options = { ...PRODUCTION_LAUNCH, ...overrides };
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const [gateway, evil, facade] = [
     await startGateway(),
@@ -959,6 +971,16 @@ const ALL_CANARIES = {
   auditPlugin: true,
   configPlugin: true,
 } as const;
+
+function producerPaths(resources: unknown): readonly string[] {
+  return Array.isArray(resources) ? resources.map((entry) => producerPath(String(entry))) : [];
+}
+
+/** A file every host has outside any project. */
+const EXTERNAL_HOST_FILE =
+  process.platform === "win32"
+    ? "C:\\Windows\\System32\\drivers\\etc\\hosts"
+    : "/private/etc/hosts";
 
 describe("pinned native OpenCode repository-configuration boundary", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
@@ -1078,7 +1100,7 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
 
   // #3897 review (P1): the policy plugin and the private configuration are read-only to the shell
   // the agent starts, while the workspace stays writable through the same shell.
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "keeps the policy plugin and configuration unwritable for the agent's own shell",
     async () => {
       await withRun({}, async (run) => {
@@ -1102,7 +1124,7 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
   // The control proves the fixture can fail: with the protected root left out, which production
   // never does, the same shell command rewrites the plugin, removes the configuration and moves
   // the directory the policy plugin loads from.
-  it.skipIf(skip)(
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
     "control: without the protected root the agent's shell rewrites the policy plugin",
     async () => {
       await withRun({ protectedConfig: "off" }, async (run) => {
@@ -1137,8 +1159,10 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
         const directory = asked.find((body) => body.permission === "external_directory");
         const read = asked.find((body) => body.permission === "read");
         expect(directory?.externalTarget).toBe(target);
-        expect(directory?.resources).toEqual([`${externalDirectory(run.fixture)}/*`]);
-        expect(read?.resources).toEqual([target]);
+        expect(producerPaths(directory?.resources)).toEqual([
+          producerPath(`${externalDirectory(run.fixture)}/*`),
+        ]);
+        expect(producerPaths(read?.resources)).toEqual([producerPath(target)]);
         expect(read).not.toHaveProperty("externalTarget");
         // Both asks come from the same call, which is how the approval of the first covers the read.
         expect(object(directory?.source)?.id).toBe(object(read?.source)?.id);
@@ -1156,7 +1180,7 @@ describe("pinned native OpenCode repository-configuration boundary", () => {
       await withRun({}, async (run) => {
         const result = await scriptedTurn(
           run,
-          { name: "read", arguments: { path: "/private/etc/hosts" } },
+          { name: "read", arguments: { path: EXTERNAL_HOST_FILE } },
           "Read an external file.",
         );
         expect(JSON.parse(result)).toEqual({
@@ -1297,7 +1321,8 @@ describe("pinned native OpenCode built-in agent restrictions", () => {
         expect(ordinaryEffect(explore, "edit")).toBe("deny");
         expect(ordinaryEffect(explore, "execute")).toBe("deny");
         const general = await agentRules(run, "general");
-        expect(ordinaryEffect(general, "subagent")).toBe("deny");
+        // 2.6 (#4940) leaves nesting to `experimental.subagent_depth`, which Keiko sets to 1.
+        expect(ordinaryEffect(general, "subagent")).toBe("allow");
         // The listing carries each agent's own rules; Keiko's global rules (only external
         // directories) join at evaluation, as the configured-deny control above proves.
         for (const rules of [build, plan, explore, general])
@@ -1366,13 +1391,13 @@ describe("pinned native OpenCode built-in agent restrictions", () => {
           run.facade.requests
             .map((recorded) => object(recorded.body))
             .filter((body) => body?.permission === "edit")
-            .map((body) => body?.resources);
+            .map((body) => producerPaths(body?.resources));
         // The producer's denial is final: Keiko's hook was never asked about that edit.
         expect(askedEdits()).toEqual([]);
         const planFile = join(openCodePlanDirectory(run.fixture.state), "keiko-plan.md");
         await scriptedTurn(run, writeCall(planFile, "PLAN-WROTE-PLAN"), "Write the plan.");
         expect(readFileSync(planFile, "utf8")).toBe("PLAN-WROTE-PLAN");
-        expect(askedEdits()).toEqual([[planFile]]);
+        expect(askedEdits()).toEqual([[producerPath(planFile)]]);
         await run.service.client.switchAgent(run.sessionId, "build");
         await scriptedTurn(run, writeCall(readme, "BUILD-WROTE-PROJECT"), "Write the readme.");
         expect(readFileSync(readme, "utf8")).toBe("BUILD-WROTE-PROJECT");
@@ -1570,7 +1595,9 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         await probedTurn(run, move, { throwOn: "opencode_session_move" });
         expect(await directory()).toBe(run.fixture.workspace);
         const moved = await probedTurn(run, move);
-        expect(moved.result).toContain(join(run.fixture.workspace, "sub"));
+        // The result is JSON, so a Windows path is in it with its separators escaped.
+        const sub = JSON.stringify(join(run.fixture.workspace, "sub")).slice(1, -1);
+        expect(moved.result).toContain(sub);
         expect(await directory()).toBe(join(run.fixture.workspace, "sub"));
       });
     },
@@ -1611,9 +1638,10 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         const removal = await evaluated(
           `return await tools.opencode.worktree_remove({ directory: ${JSON.stringify(directory)} });`,
         );
-        expect(removal).toEqual([
-          expect.objectContaining({ action: "edit", resources: [directory], configured: "allow" }),
-        ]);
+        expect(removal).toHaveLength(1);
+        const removed = object(removal[0]);
+        expect(removed).toMatchObject({ action: "edit", configured: "allow" });
+        expect(producerPaths(removed?.resources)).toEqual([producerPath(directory)]);
         const resource = await evaluated(
           'return await tools.opencode.read_mcp_resource({ server: "none", uri: "none://x" });',
         );
@@ -1626,11 +1654,14 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         ]);
         for (const ordinary of ORDINARY_TOOLS_ABSENT_FROM_CODE_MODE) {
           const attempt = await probedTurn(run, executeCall(`return await tools.${ordinary}({});`));
-          expect(attempt.result).toContain(`Unknown tool '${ordinary}'`);
-          expect(hookTrail(attempt.events)).toEqual([
-            "tool.execute.before:execute",
-            "tool.execute.after:execute",
-          ]);
+          // 2.6 (#4940) runs a directly offered tool from a program. The nested hook says so,
+          // which is what Keiko's policy plugin refuses such a call by.
+          expect(attempt.result).toContain(`Invalid arguments for tool "${ordinary}"`);
+          expect(attempt.events[1]).toMatchObject({
+            tool: ordinary,
+            codemode: true,
+            offeredInCodeMode: false,
+          });
         }
       });
     },
@@ -1658,12 +1689,28 @@ describe("pinned native OpenCode Code Mode semantics", () => {
     120_000,
   );
 
+  // The kernel's egress rule stays underneath the interpreter: loopback only below Full access.
+  it.skipIf(skip || !FIXTURE_HOST_HAS_BOUNDARY)(
+    "keeps the kernel boundary for a Code Mode fetch to a public address",
+    async () => {
+      await withRun({ policyPlugin: "absent", probe: "on" }, async (run) => {
+        const external = await probedTurn(
+          run,
+          executeCall(
+            'try { return String((await fetch("http://192.0.2.1/")).status); } catch (e) { return e.message; }',
+          ),
+        );
+        expect(external.result).toMatch(/EPERM/u);
+      });
+    },
+    120_000,
+  );
+
   // With a probe plugin and no policy plugin, a Code Mode `fetch` evaluates the `webfetch`
-  // permission; the kernel's egress rule stays underneath (loopback only below Full access). NOT
-  // established for Keiko's own composition: a live run (#4359, 2026-11-14) logged no policy
-  // decision for a program's `fetch`, so it must not be read as "decided" (ADR-0137).
+  // permission. NOT established for Keiko's own composition: a live run (#4359, 2026-11-14) logged
+  // no policy decision for a program's `fetch`, so it must not be read as "decided" (ADR-0137).
   it.skipIf(skip)(
-    "evaluates the webfetch permission for a Code Mode fetch and keeps the kernel boundary",
+    "evaluates the webfetch permission for a Code Mode fetch and keeps its interpreter closed",
     async () => {
       await withRun({ policyPlugin: "absent", probe: "on" }, async (run) => {
         const loopback = await probedTurn(
@@ -1679,13 +1726,6 @@ describe("pinned native OpenCode Code Mode semantics", () => {
           "permission.evaluate:webfetch",
           "tool.execute.after:execute",
         ]);
-        const external = await probedTurn(
-          run,
-          executeCall(
-            'try { return String((await fetch("http://192.0.2.1/")).status); } catch (e) { return e.message; }',
-          ),
-        );
-        expect(external.result).toMatch(/EPERM/u);
         // The confined interpreter exposes no process or environment access.
         const identifiers = await probedTurn(
           run,
@@ -1706,11 +1746,19 @@ describe("pinned native OpenCode Code Mode semantics", () => {
         const canary = join(run.fixture.workspace, LOCAL_MODULE_CANARY);
         writeFileSync(canary, `module.exports = ${JSON.stringify(LOCAL_MODULE_TEXT)};\n`);
         expect(createRequire(canary)(canary)).toBe(LOCAL_MODULE_TEXT);
-        for (const specifier of [`./${LOCAL_MODULE_CANARY}`, canary]) {
+        // It takes a path with a drive letter for a package name, and refuses that as well.
+        const absolute = [
+          canary,
+          canary.startsWith("/") ? LOCAL_REFUSAL : PACKAGE_REFUSAL,
+        ] as const;
+        for (const [specifier, refusal] of [
+          [`./${LOCAL_MODULE_CANARY}`, LOCAL_REFUSAL],
+          [pathToFileURL(canary).href, LOCAL_REFUSAL],
+          absolute,
+          [`C:\\workspace\\${LOCAL_MODULE_CANARY}`, PACKAGE_REFUSAL],
+        ] as const) {
           const local = await probedTurn(run, executeCall(requireMessage(specifier)));
-          expect(local.result, specifier).toBe(
-            `Cannot import "${specifier}": local files can't be imported.`,
-          );
+          expect(local.result, specifier).toBe(`Cannot import "${specifier}": ${refusal}`);
         }
       });
     },

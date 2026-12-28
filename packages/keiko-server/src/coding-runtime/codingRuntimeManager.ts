@@ -243,6 +243,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly signal?: AbortSignal | undefined;
   readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
   readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
+  /** The person chose for this project that its runs work like OpenCode alone on Windows. */
+  readonly windowsSandboxDeclined?: true | undefined;
   /** Record actual protection on the owned tree before startup can be interrupted. */
   readonly onProcessGuardUnavailable?: ((windowsProcessTracking?: true) => void) | undefined;
   /**
@@ -789,7 +791,7 @@ interface ActiveRuntime {
   actionsHeld?: boolean;
   /**
    * The run's process has provably ended and its result stands, but a clean-up step is still owed
-   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `FOLDER_HOLD_MS`.
+   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `RUN_END_WAIT_MS`.
    */
   cleanup?: PendingCleanup | undefined;
   readonly holdFinishingWorkspace?: (() => () => void) | undefined;
@@ -828,8 +830,11 @@ interface PendingCleanup {
   readonly releases: CleanupRelease[];
 }
 
-/** An ended run keeps its folder at most this long for an action of Keiko that still ends there. */
-const FOLDER_HOLD_MS = 60_000;
+/**
+ * What waits for proof of a run's end waits at most this long: its folder, for an action of Keiko that
+ * still ends there, and new pairings, for the look after an interrupted run (ADR-0141 D2).
+ */
+export const RUN_END_WAIT_MS = 60_000;
 /** The pauses between repeated clean-ups; the last one repeats until the clean-up succeeds. */
 const CLEANUP_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 /** The pauses between new proofs of an unproven end. Each one can start a slow process query. */
@@ -2143,7 +2148,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   /**
    * The clean-up after a proven process end. A step that fails (an action of Keiko still
    * ending) says nothing about the run: its result stands, its folder stays taken for at most
-   * `FOLDER_HOLD_MS` and the clean-up is repeated in the background and before the next start (#4944).
+   * `RUN_END_WAIT_MS` and the clean-up is repeated in the background and before the next start (#4944).
    */
   private async cleanUpAfterExit(
     active: ActiveRuntime,
@@ -2218,7 +2223,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const expiry = setTimeout(() => {
       recordReapOf(this.deps, active, "folder-hold-expired", "unproven", since);
       release();
-    }, FOLDER_HOLD_MS).unref();
+    }, RUN_END_WAIT_MS).unref();
     return (): void => {
       clearTimeout(expiry);
       release();

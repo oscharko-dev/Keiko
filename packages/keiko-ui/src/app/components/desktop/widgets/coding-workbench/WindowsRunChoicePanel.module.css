@@ -1,0 +1,47 @@
+/* The control "Protection on Windows": design-system/coding-workbench-frame.html#windows-protection */
+.cmpChoice {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border-subtle);
+  padding-block-start: var(--space-4);
+}
+
+.cmpChoices {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  font-size: var(--text-body-sm);
+}
+
+.cmpChoices legend {
+  padding: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.cmpMeta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+
+.cmpOption {
+  position: relative;
+  align-items: flex-start;
+}
+
+.cmpOptionText {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.cmpActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

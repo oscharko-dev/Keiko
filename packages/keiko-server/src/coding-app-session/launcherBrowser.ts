@@ -1,5 +1,4 @@
 import { execFile, spawn, type ExecException } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { join } from "node:path";
@@ -21,12 +20,13 @@ import {
   mintLauncherPairingAttestation,
   SESSION_PAIRING_LAUNCHER_SECRET_ENV,
 } from "./launcherSessionPairingPort.js";
+import type { PairingHold } from "./pairingHold.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink, processServerLogSinkFor } from "../process-log-sink.js";
 
 const BROWSERS = new Set(["default", "chrome", "firefox", "edge", "safari"] as const);
 export type LauncherBrowserTarget = "default" | "chrome" | "firefox" | "edge" | "safari";
-export type LauncherBrowserOutcome = "opened" | "busy" | "unavailable" | "failed";
+export type LauncherBrowserOutcome = "opened" | "busy" | "unavailable" | "failed" | "held";
 export interface LauncherBrowser {
   readonly open: (
     target: LauncherBrowserTarget,
@@ -55,6 +55,7 @@ function ownsOrigin(origin: string, port: number): boolean {
 export function createLauncherBrowser(input: {
   readonly secret: string;
   readonly port: number;
+  readonly pairingHold: Pick<PairingHold, "issueBrowserRequestId">;
   readonly open: (
     target: LauncherBrowserTarget,
     url: string,
@@ -70,12 +71,14 @@ export function createLauncherBrowser(input: {
       if (!isLauncherBrowserTarget(target) || !ownsOrigin(origin, input.port)) return "unavailable";
       const time = now();
       if (opening || time < nextOpen) return "busy";
+      const requestId = input.pairingHold.issueBrowserRequestId();
+      if (requestId === undefined) return "held";
       nextOpen = time + 10_000;
       opening = true;
       try {
         const proof = mintLauncherPairingAttestation({
           secret: input.secret,
-          requestId: `req_open-${randomUUID()}`,
+          requestId,
           issuedAtMs: Date.now(),
         });
         await input.open(
@@ -259,6 +262,7 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
 export function resolveLauncherBrowser(
   env: EnvSource,
   stateRoot: string,
+  pairingHold: PairingHold,
 ): LauncherBrowser | undefined {
   const secret = env[SESSION_PAIRING_LAUNCHER_SECRET_ENV];
   const port = Number(env.KEIKO_UI_PORT);
@@ -283,6 +287,7 @@ export function resolveLauncherBrowser(
   const browser = createLauncherBrowser({
     secret,
     port,
+    pairingHold,
     open: (target, url, correlationId) =>
       deliverBrowserHandoff(handoffDirectory, url, (opened) => openNativeBrowser(target, opened), {
         securityLogSink: processServerLogSinkFor(correlationId ?? UNKNOWN_CORRELATION_ID),

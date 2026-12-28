@@ -37,7 +37,7 @@ function originalSession(root: string, directory: string): void {
       if (table === "kv") fields.push('PRIMARY KEY ("key")');
       db.exec(`CREATE TABLE "${table}" (${fields.join(", ")})`);
     }
-    db.prepare("INSERT INTO session_v2 (id, directory, version) VALUES (?, ?, ?)").run(
+    db.prepare("INSERT INTO session_v2 (id, directory, version, doorbell) VALUES (?, ?, ?, 0)").run(
       sessionId,
       directory,
       OPENCODE_PINNED_VERSION,

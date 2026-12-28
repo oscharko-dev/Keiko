@@ -358,14 +358,15 @@ export const RUNTIME_CONFINEMENT_SPAWNED_OPERATION = defineActivityLogOperation(
       values: ["read-write"],
     },
     // #4068: the directories granted to a confined Windows tree's own SID (private state, the
-    // supervisor copy and, for the one launch that rewrites their entries, the runtime and
-    // ripgrep), and whether the workspace was readable through its capability. Counts only.
+    // supervisor copy, a native run's workspace and, for the one launch that rewrites their entries,
+    // the runtime and ripgrep), and how the tree reaches its workspace. Counts only.
     windowsTreeGrantCount: { type: "integer", dataClass: "count", required: false },
+    windowsPathOmittedCount: { type: "integer", dataClass: "count", required: false },
     windowsWorktreeAccess: {
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["capability-read", "none"],
+      values: ["tree-modify", "capability-read", "none"],
     },
   },
   causal: "correlation",
@@ -389,9 +390,19 @@ export const RUNTIME_LAUNCH_PHASE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["payload-attestation", "supervisor-preparation", "tree-spawn"],
+      values: [
+        "payload-attestation",
+        "supervisor-preparation",
+        "windows-search-path",
+        "tree-spawn",
+      ],
     },
     durationMs: { type: "integer", dataClass: "duration", required: true },
+    windowsPathOmittedCount: { type: "integer", dataClass: "count", required: false },
+    windowsPathMissingCount: { type: "integer", dataClass: "count", required: false },
+    windowsPathFilesystemFailureCount: { type: "integer", dataClass: "count", required: false },
+    windowsPathAclFailureCount: { type: "integer", dataClass: "count", required: false },
+    windowsPathDeadlineExceeded: { type: "boolean", dataClass: "closed-enum", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -401,17 +412,30 @@ export const RUNTIME_LAUNCH_PHASE_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+export interface WindowsSearchPathLaunchPhase {
+  readonly phase: "windows-search-path";
+  readonly windowsPathOmittedCount: number;
+  readonly windowsPathMissingCount: number;
+  readonly windowsPathFilesystemFailureCount: number;
+  readonly windowsPathAclFailureCount: number;
+  readonly windowsPathDeadlineExceeded: boolean;
+}
+
 export function recordLaunchPhase(
   sink: ServerLogSink,
   runId: string,
-  phase: "payload-attestation" | "supervisor-preparation" | "tree-spawn",
+  phase:
+    "payload-attestation" | "supervisor-preparation" | "tree-spawn" | WindowsSearchPathLaunchPhase,
   startedAtMs: number,
 ): void {
   sink.write(
     activityLogEvent(
       RUNTIME_LAUNCH_PHASE_OPERATION,
-      { correlationId: runId },
-      { phase, durationMs: Math.max(0, Date.now() - startedAtMs) },
+      { correlationId: runId, level: "info" },
+      {
+        ...(typeof phase === "string" ? { phase } : phase),
+        durationMs: Math.max(0, Date.now() - startedAtMs),
+      },
     ),
   );
 }
@@ -668,7 +692,8 @@ export const RUNTIME_WINDOWS_START_CHECK_OPERATION = defineActivityLogOperation(
 });
 
 // Windows Coding runs whose pinned process supervisor cannot start (application control such as
-// AppLocker or WDAC blocks it, or it is missing) run as plain child processes guarded only by
+// AppLocker or WDAC blocks it, or it is missing), or whose project the person set to the conditions
+// of OpenCode alone (`chosen-standalone`), run as plain child processes guarded only by
 // Keiko's own controls (ADR-0043 D21, #4931). One line says the guard is unavailable and why.
 export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -685,6 +710,7 @@ export const RUNTIME_PROCESS_GUARD_UNAVAILABLE_OPERATION = defineActivityLogOper
       values: [
         "missing",
         "policy-refused",
+        "chosen-standalone",
         "spawn-refused",
         "stopped-before-start",
         "probe-failed",
@@ -722,7 +748,7 @@ export const RUNTIME_UNGUARDED_TREE_REAPED_OPERATION = defineActivityLogOperatio
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["early-exit", "table-denied"],
+      values: ["early-exit", "table-denied", "unlinked-process"],
     },
     trackedDescendantCount: { type: "integer", dataClass: "count", required: true },
     killedDescendantCount: { type: "integer", dataClass: "count", required: true },

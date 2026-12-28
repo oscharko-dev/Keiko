@@ -77,7 +77,7 @@ const RIPGREP_RESOLVED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["verified", "unverified"],
+      values: ["verified", "unverified", "skipped"],
     },
     layout: {
       type: "string",
@@ -95,7 +95,7 @@ const RIPGREP_RESOLVED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: OPENCODE_RIPGREP_UNVERIFIED_REASONS,
+      values: [...OPENCODE_RIPGREP_UNVERIFIED_REASONS, "keiko-search"],
     },
     overrideReason: {
       type: "string",
@@ -140,6 +140,14 @@ export type OpenCodeRipgrepResolution =
       readonly layout: OpenCodeRipgrepLayout | "none";
       readonly reason: OpenCodeRipgrepUnverifiedReason;
       readonly overrideReason?: OpenCodeRipgrepUnverifiedReason | undefined;
+    }
+  // The run searches with Keiko's own tools (Windows): no ripgrep is looked for or offered.
+  | {
+      readonly outcome: "skipped";
+      readonly targetKey: RipgrepRuntimeTargetKey;
+      readonly layout: "none";
+      readonly reason: "keiko-search";
+      readonly overrideReason?: undefined;
     };
 
 /** Where this launch may look for the pinned executable. */
@@ -304,6 +312,18 @@ export function resolveOpenCodeRipgrep(request: OpenCodeRipgrepRequest): OpenCod
   };
 }
 
+/** The resolution of a run that searches with Keiko: nothing is read, verified or started. */
+export function keikoSearchRipgrepResolution(
+  target: OpenCodeRipgrepRequest["target"],
+): OpenCodeRipgrepResolution {
+  return {
+    outcome: "skipped",
+    targetKey: ripgrepTargetKeyForPortableTarget(target),
+    layout: "none",
+    reason: "keiko-search",
+  };
+}
+
 /** `directory` first, then every inherited entry except a repeat of it. */
 function prependDirectory(directory: string, path: string | undefined): string {
   const inherited =
@@ -342,12 +362,31 @@ function mayProvideRipgrep(entry: string): boolean {
 }
 
 /** The inherited PATH without any entry that provides an `rg`; every other entry keeps its order. */
-function withoutRipgrepProviders(path: string | undefined): string | undefined {
-  if (path === undefined) return undefined;
+function withoutRipgrepProviders(path: string): string {
   return path
     .split(delimiter)
     .filter((entry) => !mayProvideRipgrep(entry))
     .join(delimiter);
+}
+
+/**
+ * The inherited PATH of a run that offers no grep and no glob: every real directory stays, so the
+ * person's shell finds what it finds standalone. An empty or relative entry is removed, because it
+ * resolves against the workspace.
+ */
+function absoluteEntries(path: string): string {
+  return path
+    .split(delimiter)
+    .filter((entry) => isAbsolute(entry))
+    .join(delimiter);
+}
+
+function unverifiedPath(
+  path: string | undefined,
+  resolution: OpenCodeRipgrepResolution,
+): string | undefined {
+  if (path === undefined) return undefined;
+  return resolution.outcome === "skipped" ? absoluteEntries(path) : withoutRipgrepProviders(path);
 }
 
 /**
@@ -362,7 +401,7 @@ export function ripgrepNativePath(
 ): string | undefined {
   return resolution.outcome === "verified"
     ? prependDirectory(resolution.directory, launcherPath)
-    : withoutRipgrepProviders(launcherPath);
+    : unverifiedPath(launcherPath, resolution);
 }
 
 /**
@@ -380,7 +419,7 @@ export function ripgrepLaunchEnvironment(
   const inheritedPath = environmentVariableValue(processEnv ?? {}, "PATH");
   if (resolution.outcome !== "verified") {
     if (!native || inheritedPath === undefined) return processEnv;
-    return withLaunchPath(processEnv, withoutRipgrepProviders(inheritedPath));
+    return withLaunchPath(processEnv, unverifiedPath(inheritedPath, resolution));
   }
   const path = native
     ? prependDirectory(resolution.directory, inheritedPath)
@@ -411,17 +450,16 @@ export function recordOpenCodeRipgrepResolution(
   native: boolean,
   resolution: OpenCodeRipgrepResolution,
 ): void {
-  const verified = resolution.outcome === "verified";
   sink.write(
     activityLogEvent(
       RIPGREP_RESOLVED_OPERATION,
-      { level: verified ? "info" : "warn", correlationId: runId },
+      { level: resolution.outcome === "unverified" ? "warn" : "info", correlationId: runId },
       {
         targetKey: resolution.targetKey,
         outcome: resolution.outcome,
         layout: resolution.layout,
         toolProfile: native ? "native" : "mapped",
-        ...(resolution.outcome === "unverified" ? { reason: resolution.reason } : {}),
+        ...(resolution.outcome === "verified" ? {} : { reason: resolution.reason }),
         ...(resolution.overrideReason === undefined
           ? {}
           : { overrideReason: resolution.overrideReason }),

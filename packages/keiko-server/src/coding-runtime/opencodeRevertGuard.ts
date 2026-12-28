@@ -132,6 +132,23 @@ function provableRefusal(error: unknown): boolean {
   );
 }
 
+/** A direct existing file's canonical name, as observed on the workspace's actual filesystem. */
+export function undoDiagnosticFileName(root: string, relative: string): string | undefined {
+  if (!isPortableWorkspaceRelativePath(relative)) return undefined;
+  try {
+    if (!spelledAncestorsAreDirectories(root, relative)) return undefined;
+    const path = join(root, ...relative.split("/"));
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
+    const resolved = containedRealPathInfo(nodeWorkspaceFs, root, path);
+    return resolved.unresolved === undefined
+      ? resolved.realRelative.replaceAll("\\", "/")
+      : undefined;
+  } catch (error) {
+    if (provableRefusal(error)) return undefined;
+    throw error;
+  }
+}
+
 function spelledAncestorsAreDirectories(root: string, relative: string): boolean {
   const segments = relative.split("/").slice(0, -1);
   for (let depth = 1; depth <= segments.length; depth += 1) {

@@ -599,6 +599,19 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("says the same for a run whose own state withholds Undo", () => {
+    renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "windows",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Undo isn't available on Windows.");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("says it in German", () => {
     expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.windows"]).toBe(
       "Unter Windows gibt es kein Rückgängig.",

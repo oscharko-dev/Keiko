@@ -29,6 +29,7 @@ import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
 import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { GitReadNotice } from "../cards/git-client/git-client-ui";
 import {
   CodingWorkbenchLineCommentProvider,
@@ -153,6 +154,8 @@ export function CodingWorkbenchChangesView({
   const [expanded, setExpanded] = useState(false);
   const gaveWay = useGivesWay(listedElsewhere, hidden, disclosure);
   if (hidden || gaveWay || !hasChangesToShow(changes)) return null;
+  // Said openly: a card to open would hide the one thing there is to know.
+  if (changes.status === "no-repository") return <NoRepositoryNotice t={t} />;
   const returnFocus = (): HTMLElement | null =>
     disclosure.current?.querySelector("summary") ?? focusFallback?.() ?? null;
   return (
@@ -369,6 +372,7 @@ function ChangesContent({
   if (pairing === "unpaired" && UNPAIRED_CAUSES.has(changes.status)) {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.unpaired")} />;
   }
+  if (changes.status === "no-repository") return <NoRepositoryNotice t={t} />;
   if (changes.status === "binding-lost") {
     return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
   }
@@ -377,6 +381,21 @@ function ChangesContent({
     return <ChangesReadNotice changes={changes} t={t} />;
   }
   return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} inReview={inReview} />;
+}
+
+/** A folder without Git is a normal place to work, so this is a calm hint and offers no retry. */
+function NoRepositoryNotice({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+  return (
+    <InlineMessage
+      tone="hint"
+      compact
+      announce
+      data-own-card
+      icon={<InfoIcon size={18} />}
+      title={t("codingWorkbench.changes.noRepositoryTitle")}
+      body={t("codingWorkbench.changes.noRepositoryBody")}
+    />
+  );
 }
 
 function ChangesMessage({

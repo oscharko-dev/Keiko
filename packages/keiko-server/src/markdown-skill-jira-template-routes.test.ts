@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +11,7 @@ import {
   type AtlassianHttpBodyPort,
 } from "@oscharko-dev/keiko-connectors";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
+import { jiraChatActorDigest } from "./atlassian/jiraPodAccess.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import {
   createFakeSessionPairingPort,
@@ -40,6 +40,7 @@ import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 const POD = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";
 const PRINCIPAL = "operator-principal";
+const serverPrincipal = (): string => PRINCIPAL;
 type RouteDeps = Parameters<typeof handleListJiraTemplates>[1];
 const stores: UiStore[] = [];
 const TEMPLATE = [
@@ -165,6 +166,8 @@ function fixture(
   const store = createInMemoryUiStore();
   stores.push(store);
   const http = vi.fn<AtlassianHttpBodyPort>((request) => jiraGet(request, options.projectTypes));
+  const ownerDigest = jiraChatActorDigest({ serverPrincipal });
+  if (ownerDigest === undefined) throw new Error("The fixture principal has no digest.");
   const metadata = {
     schemaVersion: "1",
     authRef: "synthetic-credential",
@@ -177,7 +180,7 @@ function fixture(
     authScheme: "bearer-pat",
     livePod: {
       podId: POD,
-      ownerDigest: createHash("sha256").update(PRINCIPAL).digest("hex"),
+      ownerDigest,
       creationRequestId: "d5f5681e-ce98-4c3c-b27e-51d707c9d019",
       verificationRevision: 1,
       verificationInProgress: false,
@@ -189,7 +192,7 @@ function fixture(
     deps: {
       store,
       codingAppSessionChannel: channel,
-      serverPrincipal: () => PRINCIPAL,
+      serverPrincipal,
       atlassianConnectorCredentials:
         options.pod === false
           ? undefined

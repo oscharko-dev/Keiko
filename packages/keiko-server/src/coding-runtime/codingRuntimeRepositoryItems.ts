@@ -14,6 +14,7 @@ import {
   type RepositoryAgentModel,
   repositoryItemNameRefusal,
   sanitizeRepositoryItem,
+  SOURCE_DIRECTORIES,
   type RepositoryItemKind,
   type RepositoryItemRefusalReason,
 } from "./codingRuntimeRepositoryItemSanitizer.js";
@@ -25,7 +26,7 @@ import {
 } from "./codingRuntimeRepositoryConfig.js";
 import {
   exactWorkspaceRead,
-  type SecureWorkspaceNativeFileIO,
+  type SecureWorkspaceDirectoryEntriesRead,
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import {
@@ -53,14 +54,6 @@ import { CODING_RUNTIME_FAILURE_TRACE_FIELDS } from "./codingRuntimeActivityOper
  */
 export const KEIKO_CODING_REPOSITORY_ITEMS_ENABLED_ENV = "KEIKO_CODING_REPOSITORY_ITEMS_ENABLED";
 
-/** The repository directories each kind is admitted from, in precedence order (first name wins). */
-export const SOURCE_DIRECTORIES: Readonly<Record<RepositoryItemKind, readonly string[]>> =
-  Object.freeze({
-    agent: [".opencode/agents", ".opencode/agent"],
-    command: [".opencode/commands", ".opencode/command"],
-    // `.claude/skills` is the owner-approved deny-list exception (#3903): SKILL.md files only.
-    skill: [".opencode/skills", ".opencode/skill", ".agents/skills", ".claude/skills"],
-  });
 /** Where each kind's copy lives inside the discovery directory. */
 const DESTINATION_DIRECTORY: Readonly<Record<RepositoryItemKind, string>> = Object.freeze({
   agent: "agents",
@@ -268,10 +261,12 @@ export interface TextScan {
 }
 
 export interface WorkspaceScan extends TextScan {
-  readonly io: Pick<SecureWorkspaceNativeFileIO, "list">;
+  readonly io: { readonly list: SecureWorkspaceDirectoryEntriesRead };
 }
 
 interface Scan extends WorkspaceScan {
+  /** The Windows text-only path uses project config to enforce restrictions only. */
+  readonly configRestrictionsOnly?: true;
   readonly files: AdmittedRepositoryFile[];
   /** Agents admitted as subagents so far: the only agents a command may name. */
   readonly subagents: Set<string>;
@@ -343,6 +338,8 @@ async function admitForRun(
       return NOTHING_ADMITTED;
     }
     const scan = await scanWorkspace(input, request, tally);
+    throwIfStopped(scan.signal);
+    if (!input.isRunWorkspace()) throw new RepositoryItemsStop("workspace-unavailable");
     const { files } = scan;
     if (files.length > 0) writeAdmittedRepositoryItems(request.discoveryRoot, files);
     recordRepositoryItemsAdmission(
@@ -420,8 +417,17 @@ export function openTextScan(
   return { source, signal, tally };
 }
 
-/** A reader that can only read files by name lists no directory. */
-function listableScan(scan: TextScan): WorkspaceScan {
+async function listableScan(
+  scan: TextScan,
+): Promise<WorkspaceScan & Pick<Scan, "configRestrictionsOnly">> {
+  const candidates = await scan.source.repositoryItemCandidates?.(scan.signal);
+  if (candidates !== undefined)
+    return {
+      ...scan,
+      source: { readText: candidates.readText },
+      io: candidates,
+      configRestrictionsOnly: true,
+    };
   const io = scan.source.nativeFileIO;
   if (io === undefined) throw new RepositoryItemsStop("listing-unavailable");
   return { ...scan, io };
@@ -435,7 +441,7 @@ async function scanWorkspace(
   // A first Windows start check has its own limit; this scan's time begins after it.
   await input.source?.warmStartCheck?.(request.runId, request.signal);
   const scan: Scan = {
-    ...listableScan(openTextScan(input, request, tally, ADMISSION_TIMEOUT_MS)),
+    ...(await listableScan(openTextScan(input, request, tally, ADMISSION_TIMEOUT_MS))),
     files: [],
     subagents: new Set(),
     barred: new Set(),
@@ -537,6 +543,7 @@ function admitConfigFile(
   scan.tally.strippedAuthority += parsed.strippedAuthorityKeyCount;
   scan.tally.strippedOther += parsed.strippedOtherKeyCount;
   noteConfigRefusals(scan, parsed.refused);
+  if (scan.configRestrictionsOnly === true) return;
   for (const item of parsed.items) admitConfigName(scan, path, item, found);
 }
 

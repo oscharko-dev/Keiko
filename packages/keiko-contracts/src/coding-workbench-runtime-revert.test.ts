@@ -34,6 +34,7 @@ describe("turn revert contract (B3, S04)", () => {
       { session: "active", revert: { ...STATE, fileCount: 0, unsettled: true } },
       { session: "active", revert: { ...STATE, fileCount: 0, indexIncomplete: true } },
       { session: "active", revert: { ...STATE, index: "index-flags-changed" } },
+      { session: "active", revert: { ...STATE, fileCount: 0, unavailable: "windows" } },
       { session: "active", revert: { ...STATE, files: [] } },
       { session: "active", revert: { ...STATE, files: [FILE, { ...FILE, path: "Über uns.md" }] } },
       {
@@ -77,6 +78,10 @@ describe("turn revert contract (B3, S04)", () => {
     [
       "a non-boolean incomplete-index flag",
       { session: "active", revert: { ...STATE, indexIncomplete: 1 } },
+    ],
+    [
+      "an unknown unavailable reason",
+      { session: "active", revert: { ...STATE, unavailable: "mac" } },
     ],
     ["files that are no list", { session: "active", revert: { ...STATE, files: FILE } }],
     [

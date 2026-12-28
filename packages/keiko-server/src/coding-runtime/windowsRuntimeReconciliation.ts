@@ -16,7 +16,7 @@ import {
   type UnguardedProcessEntry,
   type UnguardedProcessHost,
 } from "./windowsUnguardedRuntime.js";
-import { decimalFileTime } from "./windowsProcessTable.js";
+import { childrenByParent, decimalFileTime } from "./windowsProcessTable.js";
 import {
   reportRuntimeCleanupFailure,
   type RuntimeCleanupContext,
@@ -206,18 +206,6 @@ export function confirmWindowsJobExit(
     });
     if (signal.aborted) failed();
   });
-}
-
-function childrenByParent(
-  rows: readonly UnguardedProcessEntry[],
-): ReadonlyMap<number, readonly UnguardedProcessEntry[]> {
-  const children = new Map<number, UnguardedProcessEntry[]>();
-  for (const row of rows) {
-    const siblings = children.get(row.parentPid);
-    if (siblings) siblings.push(row);
-    else children.set(row.parentPid, [row]);
-  }
-  return children;
 }
 
 // Observe the exact helper handle from creation. Only a launch, its live process family

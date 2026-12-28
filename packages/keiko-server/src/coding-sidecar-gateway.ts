@@ -124,6 +124,7 @@ import {
 import {
   OPENCODE_RUNTIME_MODEL_ALIAS,
   OPENCODE_RUNTIME_READINESS_PROMPT,
+  OPENCODE_RUNTIME_READINESS_REPLY,
 } from "./coding-runtime/opencodeLaunchProfile.js";
 import {
   createOpenCodeGatewayToolCatalogAdvertisement,
@@ -1401,6 +1402,7 @@ interface MappedMcpToolBinding {
   readonly serverAliases: readonly (readonly string[])[];
 }
 
+// LEGACY-WINDOWS-TOOLS: the mapped profile admits only the selected relay tool names.
 function mappedMcpOffersAllServers(
   binding: MappedMcpToolBinding | undefined,
   tools: readonly ToolDefinition[] | undefined,
@@ -1410,6 +1412,7 @@ function mappedMcpOffersAllServers(
   return binding.serverAliases.every((aliases) => aliases.some((alias) => offered.has(alias)));
 }
 
+// LEGACY-WINDOWS-TOOLS: the mapped MCP readiness binding.
 function mappedMcpBinding(
   profile: OpenCodeToolProfile,
   isChallengeArmed: (runId: string) => boolean,
@@ -1472,6 +1475,7 @@ function gatewayRunBindings(
 } {
   const routes = continuationRouteBinding(holder);
   const mcp = mappedMcpBinding(profile, isChallengeArmed);
+  // LEGACY-WINDOWS-TOOLS: Windows shell bindings belong to the mapped profile.
   const shell = new Set<string>();
   const bindWindowsShell = (runId: string): void => {
     if (profile !== "direct" || runId.trim().length === 0 || shell.has(runId))
@@ -7565,7 +7569,7 @@ function fixedReadinessResponse(
 ): RouteResult | typeof STREAMING {
   const response: NormalizedResponse = {
     modelId,
-    content: "",
+    content: OPENCODE_RUNTIME_READINESS_REPLY,
     finishReason: "stop",
     toolCalls: [],
     structuredOutput: null,

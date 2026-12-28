@@ -28,6 +28,15 @@ import {
 export const REPOSITORY_ITEM_KINDS = ["agent", "command", "skill"] as const;
 export type RepositoryItemKind = (typeof REPOSITORY_ITEM_KINDS)[number];
 
+/** The repository directories each kind is admitted from, in precedence order (first name wins). */
+export const SOURCE_DIRECTORIES: Readonly<Record<RepositoryItemKind, readonly string[]>> =
+  Object.freeze({
+    agent: [".opencode/agents", ".opencode/agent"],
+    command: [".opencode/commands", ".opencode/command"],
+    // `.claude/skills` is the owner-approved deny-list exception (#3903): SKILL.md files only.
+    skill: [".opencode/skills", ".opencode/skill", ".agents/skills", ".claude/skills"],
+  });
+
 export const REPOSITORY_ITEM_REFUSAL_REASONS = [
   "directory-unreadable",
   "not-regular-file",

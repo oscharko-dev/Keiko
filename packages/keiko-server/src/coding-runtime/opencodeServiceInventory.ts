@@ -708,13 +708,19 @@ export const OPENCODE_SERVICE_DISPOSITIONS = flatten<
     ],
   ),
   refused("host-surface", 4679, ["T21"], ["experimental.browser.tunnel"]),
-  // #4679: the producer's own secret store; Keiko alone owns credentials.
+  // #4940: 2.6 operations. Speech and transcription are model calls of their own.
   refused(
-    "keiko-owns-credentials",
-    4679,
-    ["S11"],
-    ["experimental.secret.list", "experimental.secret.remove", "experimental.secret.set"],
+    "experimental-unadmitted",
+    4940,
+    ["S14"],
+    [
+      "experimental.generate.speech",
+      "experimental.generate.transcription",
+      "experimental.session.asset",
+    ],
   ),
+  refused("experimental-unadmitted", 4940, ["C09"], ["experimental.automation.update"]),
+  refused("keiko-owns-workspace-binding", 4940, ["S18"], ["experimental.location.scratch"]),
   refused(
     "experimental-unadmitted",
     3900,
@@ -949,9 +955,8 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
   // #4546: stated closed, so a changed producer default cannot open one; the plugins are withheld.
   keikoSet(["C05"], ["experimental.all_flags"]),
   // #4546: a background compaction summary nothing uses (stated off in every profile), and the
-  // skills of an MCP server, which Keiko does not admit (the plugin is withheld).
+  // skills of an MCP server, which Keiko does not admit (the plugin is withheld; 2.6 has no switch).
   keikoSet(["S08"], ["experimental.compaction_jobs"]),
-  keikoSet(["C04"], ["experimental.mcp_skills"]),
   keikoSet(
     ["T21"],
     ["experimental.codemode_vm", "experimental.full_codemode", "experimental.opencode_api"],
@@ -968,7 +973,23 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
   keikoSet(["T16", "T21"], ["experimental.codemode_agents", "experimental.codemode_repl"]),
   keikoSet(
     ["S11"],
-    ["experimental.env_secrets", "experimental.identities", "experimental.litellm"],
+    [
+      "experimental.bifrost",
+      "experimental.litellm_gateways",
+      "experimental.portkey",
+      "experimental.session_tools",
+    ],
+  ),
+  // #4940: the switches 2.6 added, stated closed.
+  keikoSet(
+    ["C05"],
+    [
+      "experimental.codemode_shell_timeout",
+      "experimental.no_project",
+      "experimental.session_asset",
+      "experimental.sidebar_multi_select",
+      "experimental.subagent_join",
+    ],
   ),
   keikoSet(["S11"], ["experimental.model_promotions"]),
   keikoSet(["S18"], ["experimental.machine_relays"]),
@@ -1287,7 +1308,23 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
     ],
   ),
   refused("experimental-unadmitted", 3901, ["S16"], ["experimental.portable_shell_scanner"]),
-  refused("experimental-unadmitted", 3903, ["T16"], ["experimental.subagent_depth"]),
+  keikoSet(["T16"], ["experimental.subagent_depth"]),
+  refused("experimental-unadmitted", 4940, ["S14"], ["experimental.video_generate.duration"]),
+  // #4940: model discovery is withheld with its plugin, and Keiko serves no realtime model.
+  refused(
+    "keiko-owns-configuration",
+    4940,
+    ["S11"],
+    [
+      "providers.*.discovery",
+      "providers.*.discovery.format",
+      "providers.*.discovery.path",
+      "providers.*.models.*.realtime",
+      "providers.*.models.*.realtime.auth",
+      "providers.*.models.*.realtime.protocol",
+      "providers.*.models.*.realtime.transports",
+    ],
+  ),
   refused(
     "keiko-owns-credentials",
     3905,
@@ -1423,6 +1460,7 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
       "opencode.prompt.anthropic",
       "opencode.prompt.arcee",
       "opencode.prompt.identity",
+      "opencode.prompt.kimi",
       "opencode.prompt.meta",
       "opencode.prompt.openai",
       "opencode.prompt.verbosity",
@@ -1495,13 +1533,16 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
   refused("keiko-owns-configuration", 4271, ["S11"], ["opencode.provider.claude-agent"]),
   // #4679: withheld at the source (`OPENCODE_WITHHELD_BUILT_IN_PLUGINS`). `cancel` ends background
   // work, which Keiko stops through the job operations; `classify` makes model calls of its own;
-  // Code Mode agents start child agents from a program; `request_secret` writes the producer's own
-  // secret store, and Keiko alone owns credentials.
+  // Code Mode agents start child agents from a program.
   refused("not-yet-implemented", 4679, ["T13", "T16"], ["opencode.tool.cancel"]),
   refused("experimental-unadmitted", 4679, ["S11"], ["opencode.tool.classify"]),
   refused("experimental-unadmitted", 4679, ["T16", "T21"], ["opencode.tool.codemode-agents"]),
-  refused("keiko-owns-credentials", 4679, ["S11"], ["opencode.tool.env-secret"]),
   configurationPlugin("identities", ["S11"], ["opencode.config.identity"]),
+  // #4940: withheld at the source (`OPENCODE_WITHHELD_BUILT_IN_PLUGINS`): a session that creates and
+  // messages sessions, model discovery and a mode that works against a 24-hour deadline.
+  refused("experimental-unadmitted", 4940, ["S03", "T16"], ["opencode.tool.cross-session"]),
+  refused("keiko-owns-configuration", 4940, ["S11"], ["opencode.provider.discovery"]),
+  refused("keiko-owns-authority", 4940, ["S11"], ["opencode.provider.openai.persistent-reminders"]),
   refused(
     "leaves-machine",
     3905,
@@ -1516,6 +1557,7 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
       "opencode.websearch.exa",
       "opencode.websearch.firecrawl",
       "opencode.websearch.parallel",
+      "opencode.websearch.perplexity",
       "opencode.websearch.tavily",
       "opencode.websearch.tinyfish",
     ],
@@ -1527,8 +1569,10 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
     [
       "opencode.provider.amazon.bedrock",
       "opencode.provider.azure",
+      "opencode.provider.bifrost",
       "opencode.provider.cerebras",
       "opencode.provider.chatgpt",
+      "opencode.provider.claude-context-caps",
       "opencode.provider.cloudflare.ai.gateway",
       "opencode.provider.cloudflare.workers.ai",
       "opencode.provider.databricks",
@@ -1538,6 +1582,7 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
       "opencode.provider.gitlab",
       "opencode.provider.google.vertex",
       "opencode.provider.kilo",
+      "opencode.provider.kong",
       "opencode.provider.litellm",
       "opencode.provider.llmgateway",
       "opencode.provider.lmstudio",
@@ -1549,6 +1594,7 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
       "opencode.provider.openai-context-caps",
       "opencode.provider.openrouter",
       "opencode.provider.poe",
+      "opencode.provider.portkey",
       "opencode.provider.sap.ai.core",
       "opencode.provider.snowflake.cortex",
       "opencode.provider.vllm",

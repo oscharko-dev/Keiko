@@ -610,6 +610,27 @@ describe("native policy evidence", () => {
     expect(JSON.stringify(captured.records)).not.toMatch(/echo push|g=git/u);
   });
 
+  // #4940: the policy plugin asks under this name before it refuses a nested direct call.
+  it("refuses and records a direct tool called from a Code Mode program", () => {
+    const captured = captureActivityLog();
+    const decision = decide("autonomous-delivery", "codemode_direct_tool", ["write"]);
+    expect(decision).toMatchObject({ effect: "deny", reason: "unsupported-action" });
+    recordOpenCodeNativePolicyDecision(captured.activityLog, "run-native-1", {
+      mode: "autonomous-delivery",
+      request: request("codemode_direct_tool", ["write"]),
+      decision,
+      outcome: "unsupported-action",
+    });
+    const [record] = captured.records;
+    if (record === undefined) throw new Error("log");
+    expect(
+      expectActivityLogProof(
+        "coding-runtime.native-policy.decided.emitted-line",
+        formatActivityLogProofLine(record),
+      ),
+    ).toMatchObject({ permission: "other", effect: "deny", outcome: "unsupported-action" });
+  });
+
   it("records every decision body-free with the closed action and outcome vocabulary", () => {
     const captured = captureActivityLog();
     const denied = decide("supervised-coding", "shell", ["git push origin HEAD"]);

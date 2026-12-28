@@ -239,10 +239,10 @@ is the only promotion path and preserves the current complete install on failure
 Sidecar execution authority is owned by the Coding Workbench runtime manager under ADR-0124: the
 manager launches only manifest-verified sidecar payloads from the attested managed install root.
 
-The schema-v2 OpenCode approval binds version `2.5.1` to commit
-`d98c6c183c72d0f9aa66108721b2a27c04936df2` and HTTP/SSE compatibility to the raw bytes of
+The schema-v2 OpenCode approval binds version `2.6.7` to commit
+`e78283a2217c8c7501c5b45a4687ab1781f8e8c2` and HTTP/SSE compatibility to the raw bytes of
 `packages/protocol/openapi.json` at that commit (SHA-256
-`c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24`). Reformatted JSON does not
+`f0d02ab75d577579af5a3311ca7770df27b24939174509d291845501af306856`). Reformatted JSON does not
 satisfy this provenance. Codex is not an approved payload or support claim: pending redistribution
 or subscription-auth approval yields `redistribution-unapproved`, with no global-install fallback.
 
@@ -486,8 +486,8 @@ gh workflow run coding-runtime-publish.yml --repo oscharko-dev/Keiko --ref dev -
 ```
 
 The command superseded the 1.1.10 publication handoff in #4698. The npm `dist.integrity` values for
-all three targets match the release register. Run the native qualification with the candidate's
-exact Git ref in `CANDIDATE_REF` before the product release.
+all three targets match the release register. The 1.1.11 qualification invocation for the
+OpenCode 2.5.1 candidate used its exact Git ref in `CANDIDATE_REF`.
 
 ```sh
 gh workflow run coding-workbench-customer-shape.yml --repo oscharko-dev/Keiko \
@@ -509,6 +509,10 @@ manifest and lockfile digests, the packed root digest, the target, and that targ
 package identity, registry integrity, and successful admission. The tagged product publish workflow
 independently requires the same native matrix on the exact release checkout before the publish job
 can access release credentials.
+
+For OpenCode 2.6.7, runtime package 1.1.12 is the pending candidate for all three targets. Repeat
+native qualification with `npm_runtime_candidate=1.1.12` on the exact candidate ref after the
+three approved runtime tarballs have been published and their registry integrity is recorded.
 
 ### Reproducing the Windows runtime helpers
 

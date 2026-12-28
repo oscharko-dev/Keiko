@@ -542,6 +542,27 @@ describe("owner-signed OpenCode runtime admission", () => {
     ).toEqual(fileDigests);
   });
 
+  it("requires a fresh signed qualification after the Undo shutdown contract changes", () => {
+    const signer = owner();
+    const target = install();
+    const body = approvalBody();
+    placeApproval(
+      target,
+      signed(signer.privateKeyPem, {
+        ...body,
+        qualifiedAgainst: {
+          ...body.qualifiedAgainst,
+          keikoContractSha256: "8de020121576dbf6f49285afbef5fb2af6cc1d092d992d58e85a136ade80a024",
+        },
+      }),
+    );
+    const log = createBufferedServerLogSink();
+    expect(discover(target, [signer.key], log).outcome).toBe("refused");
+    expect(admissionLines(log)).toMatchObject([
+      { outcome: "refused", reason: "qualification-mismatch" },
+    ]);
+  });
+
   it("keeps a signed version approved only while the latest discovery verifies its package", () => {
     const signer = owner();
     const target = install();
@@ -607,7 +628,7 @@ describe("owner-signed OpenCode runtime admission", () => {
     [
       // #4698 review: a release qualified under an earlier Keiko runtime contract (another launch,
       // hook or retention behaviour) is not admitted by a build whose contract changed.
-      "a release qualified under another Keiko runtime contract",
+      "a release qualified before the prompt hook and scratch readiness contract",
       (key): unknown =>
         signed(
           key,
@@ -615,7 +636,8 @@ describe("owner-signed OpenCode runtime admission", () => {
             qualifiedAgainst: {
               version: OPENCODE_PINNED_VERSION,
               protocolSurfaceSha256: OPEN_CODE_V2_PINNED_PROTOCOL_SURFACE_SHA256,
-              keikoContractSha256: "0".repeat(64),
+              keikoContractSha256:
+                "baab0cc1e175a0d368240fd4012eab753900ff5a9e8b978ebf1b2361afc6fe0c",
             },
           }),
         ),

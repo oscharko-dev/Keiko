@@ -538,6 +538,18 @@ describe("production OpenCode activation", () => {
     expect(create.mock.calls.at(-1)?.[0].repositoryRelay).toBeUndefined();
   });
 
+  // #4931: the stored choice of a project reaches the backend that starts its runs.
+  it("hands the backend the choice of how a project runs on Windows", () => {
+    const staged = devLaneFixture();
+    const create = vi.spyOn(backendModule, "createProductionOpenCodeBackend");
+    const resolveWindowsIsolation = (): undefined => undefined;
+    resolveProductionOpenCodeActivation({
+      ...activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
+      resolveWindowsIsolation,
+    });
+    expect(create.mock.calls.at(-1)?.[0].resolveWindowsIsolation).toBe(resolveWindowsIsolation);
+  });
+
   // #3903 AC2: the operator's plugin registry is read from Keiko's own state directory, at each
   // native run's prepare, never from the workspace.
   it("hands the backend the operator plugin registry of the runtime state directory", () => {

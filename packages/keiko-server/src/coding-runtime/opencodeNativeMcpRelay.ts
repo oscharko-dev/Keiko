@@ -120,7 +120,7 @@ async function mappedCatalogOffer(
   }
 }
 
-/** The combined selected tool contract must fit before the mapped sidecar can ask for readiness. */
+/** LEGACY-WINDOWS-TOOLS: the selected mapped tool contract must fit before readiness. */
 export async function prepareMappedMcpCatalog(
   relay: OpenCodeMcpRelayInput | undefined,
   servers: readonly McpServerDefinition[],

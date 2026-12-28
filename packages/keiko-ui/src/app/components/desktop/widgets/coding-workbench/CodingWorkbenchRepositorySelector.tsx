@@ -8,7 +8,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { Icons } from "../../Icons";
-import KeikoSelect from "../../KeikoSelect";
+import KeikoSelect, { type KeikoSelectProps } from "../../KeikoSelect";
 import {
   useRepositoryBranchState,
   type RepositoryBranchState,
@@ -177,14 +177,16 @@ function repositoryOptions(
   return [{ ...own, ...unavailable }, ...registered];
 }
 
-// What the open repository list is waiting for: its own first read, or a passing wait.
-function repositoryMenuStatus(
-  catalog: CatalogState,
-  busy: boolean,
-  t: CodingWorkbenchTranslate,
-): string | undefined {
-  if (catalog.loading && !catalog.read) return t("codingWorkbench.repository.loading");
-  return busy ? t("codingWorkbench.repository.wait") : undefined;
+/** Workspace lists hold their choices through binding and refresh. */
+function WorkspaceContextSelect({ menuStatus, ...props }: KeikoSelectProps): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  return (
+    <KeikoSelect
+      {...props}
+      stayOpenWhileBusy
+      menuStatus={menuStatus ?? (props.busy ? t("codingWorkbench.repository.wait") : undefined)}
+    />
+  );
 }
 
 // The trigger of a chip: the setup form's field, or the composer's compact chip that hugs its
@@ -231,7 +233,7 @@ function RepositoryMenu({
     selected?.label ??
     t(catalog.loading ? "codingWorkbench.repository.loading" : "codingWorkbench.repository.none");
   return (
-    <KeikoSelect
+    <WorkspaceContextSelect
       value={root ?? ""}
       sections={[
         { options },
@@ -242,8 +244,9 @@ function RepositoryMenu({
       onValueChange={onSelect}
       onOpen={catalog.reload}
       busy={busy}
-      stayOpenWhileBusy
-      menuStatus={repositoryMenuStatus(catalog, busy, t)}
+      menuStatus={
+        catalog.loading && !catalog.read ? t("codingWorkbench.repository.loading") : undefined
+      }
       disabled={locked}
       placeholder={label}
       ariaLabel={t("codingWorkbench.repository.choose")}
@@ -423,7 +426,7 @@ function BranchChip({
   );
   const label = current || t("codingWorkbench.repository.noBranch");
   return (
-    <KeikoSelect
+    <WorkspaceContextSelect
       value={current}
       sections={[{ options }]}
       onValueChange={onSelect}
@@ -479,7 +482,7 @@ function LocationChip({
       : LOCATION_LABEL_KEYS[location],
   );
   return (
-    <KeikoSelect
+    <WorkspaceContextSelect
       value={location ?? ""}
       sections={[{ options }]}
       onValueChange={(value): void => onSelect(value === "worktree" ? "worktree" : "local")}

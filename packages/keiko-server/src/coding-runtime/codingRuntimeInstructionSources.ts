@@ -22,9 +22,9 @@ import type {
  * keeps it inside the workspace, and its project layer stays off. Keiko reads each one here --
  * outside the workspace as an owner-private regular file opened without following a link, inside
  * it through the same secure workspace read the root `AGENTS.md` takes -- and the repository
- * instructions owner masks credentials, bounds and labels every text in the one copy the producer's
- * own instruction plugin loads and watches. A repository-named source never reaches outside the
- * workspace; a remote one (`https://`) is pulled only in Full access, through Keiko's egress.
+ * instructions owner masks credentials, bounds and labels every text in the private copy read by
+ * OpenCode's prompt hook. A repository-named source stays inside the workspace. A remote source
+ * (`https://`) is pulled only in Full access through Keiko's egress.
  */
 export type InstructionSourceKind = "global" | "ancestor" | "configured" | "remote";
 

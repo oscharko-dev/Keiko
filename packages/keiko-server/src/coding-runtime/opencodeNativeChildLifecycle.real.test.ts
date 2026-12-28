@@ -5,11 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   buildOpenCodeLaunchProfile,
@@ -45,6 +41,12 @@ import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof of the native session tree (#3897 review, PR #4064): the pinned OpenCode
@@ -261,7 +263,7 @@ function createFixture(): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, "README.md"), "child lifecycle fixture\n");
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -330,25 +332,29 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture, profile.config);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const gatewayUrl = `http://127.0.0.1:${String(ports.gateway)}/v1`;
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl,
-    runId: RUN_ID,
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl,
+        runId: RUN_ID,
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -357,7 +363,7 @@ function launch(
       cwd: privateServiceCwd ? fixture.state : fixture.workspace,
       env: {
         ...profile.env,
-        PATH: `${dirname(git.path)}:/usr/bin:/bin`,
+        ...fixtureHostEnvironment(git.path),
         KEIKO_MODEL_GATEWAY_URL: gatewayUrl,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(ports.facade)}/native-policy`,
@@ -421,7 +427,7 @@ async function withRun(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const gateway = await startGateway();
   const facade = await startFacade();
@@ -470,7 +476,7 @@ interface Owners {
   readonly stop: () => Promise<void>;
 }
 
-async function startOwners(run: Run): Promise<Owners> {
+async function startOwners(run: Run, maxTurnWaitMs = 90_000): Promise<Owners> {
   const { client, sessionId } = run;
   const activityLog = createBufferedServerLogSink();
   const tree: NativeSessionTreeRun = {
@@ -486,7 +492,7 @@ async function startOwners(run: Run): Promise<Owners> {
   const adapter = createOpenCodeRuntimeAdapter({
     correlationId: RUN_ID,
     activityLog,
-    maxTurnWaitMs: 90_000,
+    maxTurnWaitMs,
     readiness: {
       verifiedTarget: {
         executable: "/verified/opencode",
@@ -575,15 +581,51 @@ interface Turn {
 }
 
 /** Arms the turn, sends the prompt and returns the wait for the turn's end. */
-function startTurn(run: Run, owners: Owners, prompt: string): Turn {
+function startTurn(
+  run: Run,
+  owners: Owners,
+  prompt: string,
+  signal = AbortSignal.timeout(80_000),
+): Turn {
   expect(owners.adapter.armTurn()).toBe(true);
   let settledAt: number | undefined;
-  const settled = owners.adapter.waitForTerminal(AbortSignal.timeout(80_000)).then((outcome) => {
+  const settled = owners.adapter.waitForTerminal(signal).then((outcome) => {
     settledAt = Date.now();
     return outcome;
   });
   void run.client.prompt(run.sessionId, prompt);
   return { settled, at: () => settledAt };
+}
+
+/**
+ * Ends a wait once nothing has moved for `quietMs`. A long turn is judged by its progress, not by how
+ * fast the machine is: a slow one may finish, a stuck one still fails soon.
+ */
+function progressWatch(quietMs: number): {
+  readonly signal: AbortSignal;
+  readonly moved: () => void;
+  readonly longestQuietMs: () => number;
+  readonly stop: () => void;
+} {
+  const controller = new AbortController();
+  let last = Date.now();
+  let longest = 0;
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, quietMs);
+  return {
+    signal: controller.signal,
+    moved: (): void => {
+      const now = Date.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      timer.refresh();
+    },
+    longestQuietMs: () => Math.max(longest, Date.now() - last),
+    stop: (): void => {
+      clearTimeout(timer);
+    },
+  };
 }
 
 async function until<Value>(
@@ -845,6 +887,41 @@ describe("pinned native OpenCode session tree: background subagents", () => {
         expect(object(parts[0]?.error)?.message).toMatch(refusal);
         expect(run.gateway.requests.filter((request) => request.role === "child")).toEqual([]);
         expect((await run.client.sessions()).map((entry) => entry.id)).toEqual([run.sessionId]);
+      });
+    },
+    120_000,
+  );
+
+  // #4940: 2.6 raised the nesting default to 2 and lets `general` delegate; Keiko keeps it at 1.
+  it.skipIf(skip)(
+    "refuses a subagent call from a child, so no grandchild runs",
+    async () => {
+      await withRun(async (run) => {
+        let parentCalls = 0;
+        let childCalls = 0;
+        const delegate = (prompt: string): ModelPlan => ({
+          kind: "tool",
+          name: "subagent",
+          arguments: { agent: "general", description: "Synthetic child", prompt },
+        });
+        run.gateway.script = (context): ModelPlan => {
+          if (context.role === "parent") {
+            parentCalls += 1;
+            return parentCalls === 1
+              ? delegate("CHILD_TASK delegate again.")
+              : { kind: "text", text: "The parent continued." };
+          }
+          childCalls += 1;
+          return childCalls === 1
+            ? delegate("CHILD_TASK do the synthetic work.")
+            : { kind: "text", text: "CHILD_DONE" };
+        };
+        await run.client.prompt(run.sessionId, "PARENT_TASK delegate to general");
+        await expect.poll(() => childCalls, { timeout: 60_000 }).toBeGreaterThan(1);
+        const child = run.gateway.requests.filter((request) => request.role === "child").at(-1);
+        // The child is not offered the tool, and the producer refuses a call of it all the same.
+        expect(JSON.stringify(child)).toContain("No tool named");
+        expect(await run.client.sessions()).toHaveLength(2);
       });
     },
     120_000,
@@ -1217,16 +1294,28 @@ describe("pinned native OpenCode session tree: questions", () => {
     "completes 300 native tool rounds through bounded acknowledged reconciliation",
     async () => {
       await withRun(async (run) => {
-        const owners = await startOwners(run);
+        const owners = await startOwners(run, 280_000);
+        const watch = progressWatch(20_000);
         let rounds = 0;
+        const begun = Date.now();
         try {
-          run.gateway.script = (): ModelPlan =>
-            rounds++ < 300
+          run.gateway.script = (): ModelPlan => {
+            watch.moved();
+            return rounds++ < 300
               ? { kind: "tool", name: "read", arguments: { path: "README.md" } }
               : { kind: "text", text: "Completed sustained native reads." };
-          const turn = startTurn(run, owners, "PARENT_TASK perform sustained native reads");
-          await expect(turn.settled).resolves.toBe(true);
-          expect(rounds).toBe(301);
+          };
+          const turn = startTurn(
+            run,
+            owners,
+            "PARENT_TASK perform sustained native reads",
+            watch.signal,
+          );
+          const settled = await turn.settled;
+          expect(
+            { settled, rounds, stalled: watch.signal.aborted },
+            `longest wait for a round: ${String(watch.longestQuietMs())} ms`,
+          ).toEqual({ settled: true, rounds: 301, stalled: false });
           expect(await activeIds(run)).toEqual([]);
           expect(
             owners.activityLog.events
@@ -1234,11 +1323,21 @@ describe("pinned native OpenCode session tree: questions", () => {
               .map((event) => event.extra),
           ).toContainEqual(expect.objectContaining({ completeness: "complete", loss: "none" }));
         } finally {
+          // Every run states its pace, so a slow machine and a slow change can be told apart.
+          const totalMs = Date.now() - begun;
+          const meanMs = Math.round(totalMs / Math.max(rounds, 1));
+          process.stdout.write(
+            `native tool rounds: ${String(rounds)}, total ${String(totalMs)} ms, ` +
+              `mean ${String(meanMs)} ms per round, longest gap ${String(watch.longestQuietMs())} ms\n`,
+          );
+          watch.stop();
           await owners.stop();
         }
       });
     },
-    60_000,
+    // 59 s on Linux, more on Windows, where each round starts slower. The rounds' own pace decides
+    // the length; `progressWatch` ends a turn that stopped moving.
+    300_000,
   );
 
   it.skipIf(skip)(

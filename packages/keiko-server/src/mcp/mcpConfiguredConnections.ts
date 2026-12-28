@@ -509,7 +509,19 @@ function unsupportedLocalServer(options: Options, server: McpServerDefinition): 
 }
 /** The card names at most this many set-aside tools; the count in the log is complete. */
 const MAX_REFUSED_TOOLS_SHOWN = 32;
+/** On Windows an enabled, supported local server says that its program runs outside the sandbox. */
 function connectionView(
+  options: Options,
+  connections: ReadonlyMap<string, ConnectionEntry>,
+  server: McpServerDefinition,
+): McpServerConnectionView {
+  const view = connectionStateView(options, connections, server);
+  const usable = view.state !== "disabled" && view.state !== "unsupported";
+  return options.windows && server.transport.kind === "local" && usable
+    ? { ...view, outsideSandbox: true }
+    : view;
+}
+function connectionStateView(
   options: Options,
   connections: ReadonlyMap<string, ConnectionEntry>,
   server: McpServerDefinition,

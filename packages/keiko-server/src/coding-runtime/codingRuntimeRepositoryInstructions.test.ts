@@ -618,10 +618,8 @@ describe("coding runtime repository instructions loader", () => {
   });
 });
 
-// #3900 AC3: a native run's own instruction plugin loads Keiko's bounded copy of AGENTS.md from its
-// global instruction slot, so the initial turn carries no block and the copy is refreshed before
-// each turn from the same secure read.
-describe("native delivery through the runtime's own instruction plugin", () => {
+// #3900 AC3: the same secure read refreshes the bounded copy for OpenCode's prompt hook.
+describe("native delivery through the runtime's prompt hook", () => {
   function nativePort(source: SecureWorkspaceTextReadPort): {
     readonly port: ReturnType<typeof createCodingRuntimeRepositoryInstructionsPort>;
     readonly records: ServerLogEvent[];
