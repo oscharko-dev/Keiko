@@ -50,10 +50,6 @@ export const cases = {
   macApprovalParity: yes,
 };
 
-export function proof(key, value) {
-  return Object.hasOwn(cases, key) && cases[key].accept(value);
-}
-
 function checksFor(mode, windows, upgrade) {
   const expected = { ...cases };
   if (!upgrade) delete expected.legacy;

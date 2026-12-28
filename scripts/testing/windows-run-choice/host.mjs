@@ -40,7 +40,8 @@ export function accountType(groups) {
 // The account SID and user name never enter the receipt. A filtered administrator has
 // the group SID marked deny-only and a medium integrity token. Elevated tokens fail.
 export function inspectHost(adminOptIn, shell) {
-  const groups = execFileSync("whoami.exe", ["/groups", "/fo", "csv", "/nh"], { encoding: "utf8" });
+  const whoami = join(process.env.SystemRoot, "System32", "whoami.exe");
+  const groups = execFileSync(whoami, ["/groups", "/fo", "csv", "/nh"], { encoding: "utf8" });
   const exe = shell === 7 ? "pwsh.exe" : "powershell.exe";
   if (
     shell === 5 &&

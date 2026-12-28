@@ -1,5 +1,6 @@
 import { fixtureManifest } from "./fixture.mjs";
 import { createHash } from "node:crypto";
+import { OPENCODE_PINNED_VERSION } from "../../../packages/keiko-contracts/dist/opencode-runtime-pins.js";
 import { assertNpmRuntimeAdmission } from "../../lib/customer-shape-evidence.mjs";
 import { product, notice } from "./browser.mjs";
 import { journey, task } from "./journey.mjs";
@@ -15,13 +16,13 @@ export function assertIdentity(identity) {
   if (
     identity.pin !== "1.1.12" ||
     identity.runtime.version !== identity.pin ||
-    identity.runtime.opencodeVersion !== "2.6.7"
+    identity.runtime.opencodeVersion !== OPENCODE_PINNED_VERSION
   )
     throw new Error("runtime");
 }
 
 // Pairing denial counters are coalesced. Read the closed window after clean shutdown.
-export function verifyBrowser(observed, lines, check) {
+function verifyBrowser(observed, lines, check) {
   const refused = lines.some(
     (entry) => entry.op === "coding-app-session.pairing.denied" && entry.unconfinedRunCount > 0,
   );
@@ -67,7 +68,7 @@ export function verifyPrompts(turns, lines, check, mode) {
   ]);
 }
 
-export function verifyRuntime(id, lines, check, target = "windows-x64") {
+function verifyRuntime(id, lines, check, target = "windows-x64") {
   let admitted = false;
   try {
     assertNpmRuntimeAdmission(lines, target, id);

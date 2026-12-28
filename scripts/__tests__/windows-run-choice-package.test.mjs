@@ -105,6 +105,8 @@ it("rejects an incorrect installed pin and a malformed product digest", () => {
     backend: "b".repeat(64),
     runtime: { sha256: "c".repeat(64), version: "1.1.12", opencodeVersion: "2.6.7" },
   };
+  const wrongEngine = { ...record.runtime, opencodeVersion: "unexpected" };
+  expect(() => assertIdentity({ ...record, runtime: wrongEngine })).toThrow("runtime");
   expect(() => assertIdentity(record)).not.toThrow();
   expect(() => assertIdentity({ ...record, pin: "1.1.11" })).toThrow("runtime");
   expect(() => assertIdentity({ ...record, digest: "fake" })).toThrow("packed");
