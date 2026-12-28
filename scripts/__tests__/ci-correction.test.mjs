@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolveHostExecutable } from "../lib/host-executable.mjs";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import {
@@ -443,7 +444,7 @@ describe("correction history", () => {
   });
   function repository(paths) {
     vi.mocked(execFileSync).mockImplementation((cmd, args) => {
-      expect(cmd).toBe("git");
+      expect(cmd).toBe(resolveHostExecutable("git"));
       if (args[0] === "diff") expect(args).toContain(".github/workflows/ci.yml");
       if (args[0] === "log") {
         expect(args).toContain(source.head_sha + ".." + pr.headSha);

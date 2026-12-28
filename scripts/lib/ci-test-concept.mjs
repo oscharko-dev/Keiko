@@ -23,10 +23,14 @@ const BOOK =
   /^(?:README|CONTRIBUTING|CHANGELOG)\.md$|^docs\/(?!release\/|qa\/test-concept\.md$)[A-Za-z0-9._/-]+\.md$/u;
 const INTEGRATION_FIXTURE =
   /(?:\.real\.test\.|\.native\.test\.|\.e2e\.test\.|\.windows-lab\.test\.|\.sandbox\.test\.|\/fixtures\/|\/opencodeNative|\/coding-runtime\/.*Qualification)/u;
-const SPEC =
-  /^(?:packages\/keiko-(?!ui\/)[a-z0-9-]+\/src\/[A-Za-z0-9_./-]+\.test\.ts|packages\/keiko-editor\/src\/[A-Za-z0-9_./-]+\.test\.tsx|scripts\/__tests__\/[A-Za-z0-9_./-]+\.test\.mjs|tests\/(?!fixtures\/|e2e\/|support\/)[A-Za-z0-9_./-]+\.test\.ts)$/u;
+const PACKAGE_SPEC = /^packages\/keiko-(?!ui\/)[a-z0-9-]+\/src\/[A-Za-z0-9_./-]+\.test\.ts$/u;
+const EDITOR_SPEC = /^packages\/keiko-editor\/src\/[A-Za-z0-9_./-]+\.test\.tsx$/u;
+const SCRIPT_SPEC = /^scripts\/__tests__\/[A-Za-z0-9_./-]+\.test\.mjs$/u;
+const ROOT_SPEC = /^tests\/(?!fixtures\/|e2e\/|support\/)[A-Za-z0-9_./-]+\.test\.ts$/u;
 const UI_SPEC =
   /^packages\/keiko-ui\/(?:src\/(?:app|lib)\/[A-Za-z0-9_./-]+\.test\.tsx?|src\/components\/[A-Za-z0-9_./-]+\.test\.tsx|__tests__\/[A-Za-z0-9_./-]+\.test\.ts)$/u;
+
+const TEST_OWNERS = [PACKAGE_SPEC, EDITOR_SPEC, SCRIPT_SPEC, ROOT_SPEC, UI_SPEC];
 
 export function uiTest(path) {
   return UI_SPEC.test(path);
@@ -36,7 +40,9 @@ const CLI_LIFECYCLE = "tests/scripts/keiko-script.test.ts";
 
 function ownedTest(path) {
   return (
-    path !== CLI_LIFECYCLE && !INTEGRATION_FIXTURE.test(path) && (SPEC.test(path) || uiTest(path))
+    path !== CLI_LIFECYCLE &&
+    !INTEGRATION_FIXTURE.test(path) &&
+    TEST_OWNERS.some((owner) => owner.test(path))
   );
 }
 

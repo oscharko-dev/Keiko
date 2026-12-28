@@ -70,7 +70,7 @@ export const policy = Object.freeze({
 });
 
 export function knownCorrectionInputs(paths) {
-  return paths.length > 0 && paths.every(path=>inputs.has(path));
+  return paths.length > 0 && paths.every((path) => inputs.has(path));
 }
 
 export function affected(job, paths, table = policy) {

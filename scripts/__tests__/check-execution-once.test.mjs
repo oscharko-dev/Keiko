@@ -50,6 +50,8 @@ describe("each check runs once per tree on a pull request", () => {
     const job = { if: "${{ " + guard + " && " + live + " }}" };
     expect(applicableInPlan("ui", job, {}, "Version cut")).toBe(false);
     expect(applicableInPlan("ui", job, {}, "Full")).toBe(true);
+    const unknown = { if: job.if.replace(live, "(github.event_name == 'push' || true)") };
+    expect(applicableInPlan("ui", unknown, {}, "Version cut")).toBe(true);
     expect(
       applicableInPlan("ui", { if: job.if.replace(" }}", " || true }}") }, {}, "Version cut"),
     ).toBe(true);

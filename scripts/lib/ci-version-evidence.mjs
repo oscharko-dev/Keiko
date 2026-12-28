@@ -50,14 +50,12 @@ function fromDev(run, repo, base) {
 async function exactTree(root, base, pull, read) {
   const first = await read(`${root}/git/commits/${base}`);
   const second = await read(`${root}/git/commits/${pull.headSha}`);
-  if (
-    first.sha !== base ||
-    second.sha !== pull.headSha ||
-    !first.tree?.sha ||
-    first.tree.sha !== second.tree?.sha
-  )
-    return false;
-  return true;
+  return (
+    first.sha === base &&
+    second.sha === pull.headSha &&
+    Boolean(first.tree?.sha) &&
+    first.tree.sha === second.tree?.sha
+  );
 }
 
 async function originOf(root, repo, base, read) {

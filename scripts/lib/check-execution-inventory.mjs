@@ -133,10 +133,14 @@ function hasTrustedOmission(jobId, job) {
   const exact = `!contains(needs.verified-tree.outputs.ci-out, ',${jobId},') && !cancelled() && `;
   // GitHub && binds more tightly than ||. Never claim an exclusion when
   // a trailing alternative outside the parenthesized event test can run.
-  const path = job.if?.slice(("${{ " + exact).length);
-  if (!job.if?.startsWith("${{ " + exact) || !path?.startsWith("(github.event_name")) return false;
-  if (path.includes(" || ") && !/^[^)]*\|\|[^)]*\)(?: && [^|]+)? \}\}$/u.test(path)) return false;
-  return true;
+  const live = "(github.event_name != 'pull_request' || github.event.pull_request.state == 'open')";
+  const prefix = "${{ " + exact + live;
+  if (!job.if?.startsWith(prefix)) return false;
+  const suffix = job.if.slice(prefix.length);
+  return (
+    suffix === " }}" ||
+    (suffix.startsWith(" && ") && suffix.endsWith(" }}") && !suffix.includes("|"))
+  );
 }
 
 // Only exact conditions on the trusted result can partition a job. Unknown
