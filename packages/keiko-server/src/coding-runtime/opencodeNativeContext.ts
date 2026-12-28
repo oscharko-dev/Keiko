@@ -43,6 +43,8 @@ const NATIVE_WITHOUT_SHELL = {
 /** A Windows run searches with Keiko's own tools (`searchesWithKeiko`). */
 const NATIVE_WINDOWS_SEARCH = `Searching on this computer: this session has no grep and no glob tool. keiko_repository_search searches the contents of the workspace's text files, subfolders included (mode literal for an exact phrase, symbol for an identifier, lexical for a natural-language concept, regex for a pattern). keiko_workspace_discover returns the workspace-relative paths that match a short query; use * only for an overview. Both are bounded and say when a result is truncated: then narrow the query, directory or includeGlobs and search again, and never report an empty truncated result as proof that something does not exist. Read a hit with the read tool.`;
 
+const WINDOWS_COMMAND_STARTERS = `If company policy blocks a PowerShell script launcher, use the matching command file for the same approved operation, such as npm.cmd or npx.cmd. Keep the arguments and approval rules and leave policy settings alone.`;
+
 function nativeGuidance(shell: typeof NATIVE_WITH_SHELL, ...facts: readonly string[]): string {
   return [
     NATIVE_INTRO,
@@ -80,7 +82,7 @@ export function openCodeNativeContextGuidance(profile: OpenCodeNativeContextProf
   if (profile === "mapped") return OPENCODE_NATIVE_CONTEXT_ADDENDUM;
   if (profile === "native") return OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM;
   return profile === "native-windows"
-    ? nativeGuidance(NATIVE_WITH_SHELL, NATIVE_WINDOWS_SEARCH)
+    ? nativeGuidance(NATIVE_WITH_SHELL, NATIVE_WINDOWS_SEARCH, WINDOWS_COMMAND_STARTERS)
     : nativeGuidance(NATIVE_WITHOUT_SHELL, NATIVE_WINDOWS_SEARCH);
 }
 

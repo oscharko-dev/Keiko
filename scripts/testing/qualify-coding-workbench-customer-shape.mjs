@@ -91,7 +91,7 @@ function run(command, args, options) {
   });
 }
 
-async function reservePort() {
+export async function reservePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -103,7 +103,7 @@ async function reservePort() {
   return address.port;
 }
 
-function createRepository(root, remote) {
+export function createRepository(root, remote) {
   mkdirSync(root, { recursive: true });
   run("git", ["init", "-b", "main", root]);
   writeFileSync(join(root, "README.md"), "Synthetic release qualification repository.\n");
@@ -124,7 +124,7 @@ function createRepository(root, remote) {
   run("git", ["remote", "add", "origin", remote], { cwd: root });
 }
 
-function lifecycle(
+export function lifecycle(
   project,
   stateDir,
   port,
@@ -323,7 +323,7 @@ async function pairWorkbench(page, repository, pairingSecret) {
 // Workbench run under proof, and the activation's own requests never count as that run's evidence.
 const ACTIVATION_TIMEOUT_MS = 120_000;
 
-async function activateModel(page) {
+export async function activateModel(page) {
   const activated = await page.request.post("/api/gateway/readiness", {
     headers: CSRF,
     data: { modelId: CUSTOMER_SHAPE_MODEL },
@@ -802,7 +802,7 @@ async function main() {
   }
 }
 
-function installCandidateWithNpm(project, artifact, runtime) {
+export function installCandidateWithNpm(project, artifact, runtime) {
   const archive = readFileSync(artifact.tarballPath);
   const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
   const npm = hostNpmInvocation(resolveHostExecutable("npm"));
@@ -837,7 +837,7 @@ function installCandidateWithNpm(project, artifact, runtime) {
   return sha256(archive);
 }
 
-function assertUniqueRuntimeLookup(project, productName, runtimeName, manifestPath) {
+export function assertUniqueRuntimeLookup(project, productName, runtimeName, manifestPath) {
   const require = createRequire(join(project, "node_modules", productName, "package.json"));
   const matches = new Set(
     (require.resolve.paths(runtimeName) ?? [])

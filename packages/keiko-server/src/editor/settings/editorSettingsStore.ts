@@ -67,6 +67,8 @@ interface EditorSettingsRecordBase {
 
 export interface EditorSettingsUserRecord extends EditorSettingsRecordBase {
   readonly kind: "user";
+  /** Installation metadata, outside editor values and profile exports. */
+  readonly windowsCommandsNoticeSeen?: true;
 }
 
 export interface EditorSettingsWorkspaceRecord extends EditorSettingsRecordBase {
@@ -392,7 +394,10 @@ function parseUserRecord(value: unknown): EditorSettingsUserRecord | undefined {
     return undefined;
   }
   const base = parseBase(value, "user");
-  return base === undefined ? undefined : { kind: "user", ...base };
+  if (base === undefined) return undefined;
+  if (value.windowsCommandsNoticeSeen === undefined) return { kind: "user", ...base };
+  if (value.windowsCommandsNoticeSeen !== true) return undefined;
+  return { kind: "user", ...base, windowsCommandsNoticeSeen: true };
 }
 
 function parseWorkspaceRecord(
@@ -457,7 +462,7 @@ function recordKeys(kind: "user" | "workspace" | "root"): readonly string[] {
   }
   return kind === "root"
     ? [...keys, "rootFingerprint", "rootIdentityDigest", "rootObjectIdentityDigest"]
-    : keys;
+    : [...keys, "windowsCommandsNoticeSeen"];
 }
 
 function safeUserRecordPath(path: string): boolean {
@@ -578,6 +583,9 @@ function recordForWrite(
 ): Record<string, unknown> {
   return {
     kind: record.kind,
+    ...(record.kind === "user" && record.windowsCommandsNoticeSeen === true
+      ? { windowsCommandsNoticeSeen: true }
+      : {}),
     schemaVersion: record.schemaVersion,
     revision: record.revision,
     values: record.values,

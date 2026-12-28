@@ -100,7 +100,7 @@ function answerStream(response, body, plannedTool) {
       tool_calls: [
         {
           index: 0,
-          id: "call-twin",
+          id: plannedTool?.id ?? "call-twin",
           type: "function",
           function: { name: toolName, arguments: "" },
         },
@@ -183,8 +183,8 @@ function hasCompletedWorkspaceDiscoveryResult(body) {
   );
 }
 
-function answerBuffered(response, body) {
-  const toolName = forcedToolName(body);
+function answerBuffered(response, body, plannedTool) {
+  const toolName = plannedTool?.name ?? forcedToolName(body);
   sendJson(response, {
     id: "chatcmpl-customer-shape",
     object: "chat.completion",
@@ -200,9 +200,12 @@ function answerBuffered(response, body) {
             : {
                 tool_calls: [
                   {
-                    id: "call-twin",
+                    id: plannedTool?.id ?? "call-twin",
                     type: "function",
-                    function: { name: toolName, arguments: '{"status":"ok"}' },
+                    function: {
+                      name: toolName,
+                      arguments: plannedTool?.arguments ?? '{"status":"ok"}',
+                    },
                   },
                 ],
               }),
@@ -233,25 +236,29 @@ function streamRejection(behavior) {
     : { code: "unsupported_parameter" };
 }
 
+function recordTwinFacts(body, behavior) {
+  return {
+    stream: body.stream === true,
+    hasStreamOptions: "stream_options" in body,
+    delayed: false,
+    truncated: false,
+    deliveredToolCall: false,
+    completedDiscoveryResult: hasCompletedWorkspaceDiscoveryResult(body),
+    // A yes or no about a synthetic marker a proof looks for, never the request body itself.
+    carriesMarker: behavior.marker !== undefined && JSON.stringify(body).includes(behavior.marker),
+  };
+}
+
 async function handleTwinChat(request, response, requests, behavior) {
   try {
     const body = await requestBody(request);
-    const observed = {
-      stream: body.stream === true,
-      hasStreamOptions: "stream_options" in body,
-      delayed: false,
-      truncated: false,
-      deliveredToolCall: false,
-      completedDiscoveryResult: hasCompletedWorkspaceDiscoveryResult(body),
-      // A yes or no about a synthetic marker a proof looks for, never the request body itself.
-      carriesMarker:
-        behavior.marker !== undefined && JSON.stringify(body).includes(behavior.marker),
-    };
+    const observed = recordTwinFacts(body, behavior);
     requests.push(observed);
     if (rejectsStreaming(body, behavior)) {
       sendJson(response, { error: streamRejection(behavior) }, 400);
       return;
     }
+    const scripted = forcedToolName(body) === undefined ? behavior.nextTool?.(body) : undefined;
     if (body.stream === true) {
       if (behavior.truncateNextAcceptedStream) {
         behavior.truncateNextAcceptedStream = false;
@@ -263,10 +270,13 @@ async function handleTwinChat(request, response, requests, behavior) {
         observed.delayed = true;
         await delay(behavior.acceptedStreamDelayMs);
       }
-      const plannedTool = plannedWorkspaceDiscovery(body, behavior);
+      const plannedTool = scripted ?? plannedWorkspaceDiscovery(body, behavior);
       observed.deliveredToolCall = plannedTool !== undefined;
       answerStream(response, body, plannedTool);
-    } else answerBuffered(response, body);
+    } else {
+      observed.deliveredToolCall = scripted !== undefined;
+      answerBuffered(response, body, scripted);
+    }
   } catch {
     sendJson(response, { error: { type: "invalid_request_error" } }, 400);
   }
@@ -499,6 +509,7 @@ function twinBehavior(options) {
     workspaceDiscoveryPending: false,
     truncateNextAcceptedStream: false,
     marker: options.marker,
+    nextTool: options.nextTool,
     ...(options.transportOnly
       ? {
           transport: {

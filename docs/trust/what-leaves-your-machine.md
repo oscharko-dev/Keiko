@@ -42,9 +42,10 @@ The three modes decide whether an agent may use the internet
 - **Full access** allows internet use inside the validated Authority Envelope without asking.
   Keiko's server performs web fetches, web searches and remote MCP calls for the run. On macOS the
   run's shell can also reach the internet directly.
-- On Windows, the Workbench uses Keiko's local routes in the AppContainer. If the supervisor
-  cannot start, Keiko asks you before a run or its project checks work under your account. After
-  your yes they follow the host's network policy. This applies in every mode.
+- On Windows, the Workbench runs commands without a sandbox and with your Windows account’s
+  permissions. Windows network rules apply. The mode you select controls when Keiko asks for approval.
+  Separate project checks use their own protection. If their supervisor cannot start, Keiko asks you
+  before the checks run under your account.
 
 Keiko checks tool permissions in every mode. For the operating-system controls in each path, see
 [Security boundaries](../security-and-audit-boundaries.md#coding-run-confinement) for each platform.

@@ -23,3 +23,13 @@ export async function closeProtectionNotice(): Promise<void> {
     signal: AbortSignal.timeout(15_000),
   });
 }
+
+/** The host atomically assigns the one informational card to the first open Workbench. */
+export async function claimWindowsCommandsNotice(): Promise<boolean> {
+  const result = await bffFetchJson<{ readonly show: unknown }>(PROTECTION_NOTICE_PATH, {
+    method: "PUT",
+    body: JSON.stringify({ shown: true }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  return result.show === true;
+}

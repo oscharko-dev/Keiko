@@ -875,6 +875,13 @@ async function readCodingRuntimeStatus(
     : { ...snapshot, startupMemoryWait: undefined };
 }
 
+function windowsCommandsReadiness(
+  target: UiHandlerDeps["codingRuntimePortableTarget"],
+  profile: CodingWorkbenchRuntimeReadiness["toolProfile"],
+): Pick<CodingWorkbenchRuntimeReadiness, "windowsNativeCommands"> {
+  return target === "windows-x64" && profile === "native" ? { windowsNativeCommands: true } : {};
+}
+
 /**
  * What the composed OpenCode tool profile can honour, from the same registry the backend takes its
  * profile from. An unthreaded registry fails closed to the baseline: `plan` is never advertised for
@@ -888,12 +895,15 @@ function composedProfileReadiness(
   | "selectableAgents"
   | "promptInputs"
   | "toolProfile"
+  | "windowsNativeCommands"
   | "podTools"
   | "knowledgePodTools"
   | "configuredMcpSelection"
 > {
   const configured = deps.openCodeGatewayReadinessRegistry?.toolProfile;
   const profile = configured ?? "direct";
+  // A mapped profile is never labeled native (#4068 W12).
+  const toolProfile = profile === "native" ? "native" : "mapped";
   const target =
     deps.codingRuntimeHostQualified === true && configured !== undefined
       ? deps.codingRuntimePortableTarget
@@ -901,8 +911,8 @@ function composedProfileReadiness(
   return {
     selectableAgents: openCodeSelectableAgents(profile, target),
     promptInputs: openCodePromptInputs(profile),
-    // A mapped profile is never labeled native (#4068 W12).
-    toolProfile: profile === "native" ? "native" : "mapped",
+    toolProfile,
+    ...windowsCommandsReadiness(target, toolProfile),
     // The same rule the resolver binds Pods by (`runtimeServesPods`), for Keiko's sidecar, the
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).

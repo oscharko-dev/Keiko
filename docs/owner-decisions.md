@@ -592,3 +592,11 @@ Every refusal says in plain words what to do next. It is the same on github.com 
 own GitHub server; any other Git server can receive a push, a pull request needs GitHub.
 `KEIKO_GIT_PUSH=off` lets an administrator forbid sending for the Git window, Chat and the Workbench
 alike. ADR-0085 D7 and ADR-0086 D14 are the architectural record.
+
+## Native Windows Workbench tasks run as on macOS, without the sandbox (2026-12-28)
+
+A native Windows Workbench task always starts as a plain process with the signed-in user's Windows
+rights. Modes, tools and approval rules are the same as on macOS. The person is informed once per
+installation and is not asked to choose. The hard denials of Keiko's own file tools stay in force;
+the model's shell commands have no path boundary of their own. ADR-0043 D21 (1.26) is the
+architectural record.

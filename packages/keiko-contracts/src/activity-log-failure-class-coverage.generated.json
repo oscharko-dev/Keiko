@@ -57945,7 +57945,7 @@
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap",
-          "runtime.windows-run-choice.changed",
+          "runtime.windows-commands.notice",
           "runtime.windows-start-check.completed"
         ],
         "end": [],
@@ -58002,7 +58002,7 @@
           "mode": "correlation"
         },
         {
-          "op": "runtime.windows-run-choice.changed",
+          "op": "runtime.windows-commands.notice",
           "mode": "correlation"
         },
         {
@@ -58024,7 +58024,7 @@
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
-        "runtime.windows-run-choice.changed",
+        "runtime.windows-commands.notice",
         "runtime.windows-start-check.completed"
       ],
       "replayReferences": [],
@@ -58521,44 +58521,32 @@
           "missingObligations": []
         },
         {
-          "op": "runtime.windows-run-choice.changed",
+          "op": "runtime.windows-commands.notice",
           "owner": "keiko-server",
-          "category": "security",
+          "category": "process",
           "lifecycle": "state",
           "causal": "correlation",
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
-              "name": "choice",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            },
-            {
-              "name": "repositoryId",
-              "type": "string",
-              "dataClass": "opaque-id",
-              "required": true
-            },
-            {
-              "name": "revision",
+              "name": "notices",
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "programStart",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
             }
           ],
-          "evidenceClasses": [
-            "closed-enum",
-            "completeness-state",
-            "count",
-            "loss-state",
-            "opaque-id"
-          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["runtime.windows-run-choice.changed.line"],
+          "proofIds": ["runtime.windows-commands.notice.line"],
           "replayReferences": [],
           "missingObligations": []
         },

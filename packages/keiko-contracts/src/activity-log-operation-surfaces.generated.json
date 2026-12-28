@@ -755,7 +755,7 @@
   "runtime.process-guard.seatbelt-fallback": "tools-workflows",
   "runtime.process-guard.unavailable": "tools-workflows",
   "runtime.process-guard.unguarded-reap": "tools-workflows",
-  "runtime.windows-run-choice.changed": "tools-workflows",
+  "runtime.windows-commands.notice": "tools-workflows",
   "runtime.windows-start-check.completed": "tools-workflows",
   "search.answer.assessed": "memory-knowledge",
   "search.central-embedding-refused": "memory-knowledge",
