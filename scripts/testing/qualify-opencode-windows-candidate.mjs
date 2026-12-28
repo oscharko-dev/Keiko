@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Runs one production-native Workbench journey, with the deterministic provider on host loopback.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { clearTimeout, setTimeout } from "node:timers";
 
@@ -14,6 +15,9 @@ import {
   startCustomerShapeLiteLlmTwin,
   writeCustomerShapeGatewayConfig,
 } from "../lib/customer-shape-litellm-twin.mjs";
+import { CODING_RUNTIME_RELEASES_FILE, reviewedRelease } from "../lib/coding-runtime-releases.mjs";
+import { resolveHostExecutable } from "../lib/host-executable.mjs";
+import { obtainPackageTarball, selectStepNodePackage } from "../lib/portable-step-node.mjs";
 import { openJourneyWorkerCustody } from "./journey-worker-custody.mjs";
 import {
   activityLogLines,
@@ -23,6 +27,7 @@ import {
   ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
   isActivityLogCorrelationId,
 } from "../../packages/keiko-contracts/dist/observability.js";
+import { OPENCODE_PINNED_VERSION } from "../../packages/keiko-contracts/dist/opencode-runtime-pins.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = join(ROOT, "packages", "keiko-server");
@@ -33,21 +38,35 @@ const PROBE_TIMEOUT_MS = 210_000;
 const MAX_PROGRESS_BYTES = 1_024;
 const MAX_REPORT_BYTES = 256 * 1_024;
 const WINDOWS_RUNTIME_PACKAGE = "@oscharko-dev/keiko-coding-runtime-win32-x64";
+const TAR_TIMEOUT_MS = 300_000;
+
+function compiledPackageArgument([option, packageDir, ...rest]) {
+  if (option !== "--compiled-package" || rest.length > 0 || !isAbsolute(packageDir ?? "")) {
+    throw new Error("Windows candidate journey expects --compiled-package <absolute package path>");
+  }
+  return packageDir;
+}
 
 export function readWindowsCandidateSource(
   args,
-  { checkout = ROOT, readStdin = () => readFileSync(0, "utf8") } = {},
+  {
+    checkout = ROOT,
+    readStdin = () => readFileSync(0, "utf8"),
+    workDir = tmpdir(),
+    download = spawnSync,
+    report = (message) => process.stderr.write(`${message}\n`),
+  } = {},
 ) {
   if (args.length === 0) {
     const { packageDir, body, supervisorSha256 } = JSON.parse(readStdin());
     return { kind: "signed-candidate", packageDir, body, supervisorSha256 };
   }
-  const [option, packageDir] = args;
-  if (args.length !== 2 || option !== "--compiled-package" || !isAbsolute(packageDir)) {
-    throw new Error("Windows candidate journey expects --compiled-package <absolute package path>");
-  }
-  verifyInstalledCompiledPackage(checkout, packageDir);
-  return { kind: "compiled-pin", packageDir };
+  const packageDir = compiledPackageArgument(args);
+  const installed = verifyInstalledCompiledPackage(checkout, packageDir);
+  return {
+    kind: "compiled-pin",
+    packageDir: approvedPackageDir({ checkout, packageDir, installed, workDir, download, report }),
+  };
 }
 
 function verifyInstalledCompiledPackage(checkout, packageDir) {
@@ -63,6 +82,62 @@ function verifyInstalledCompiledPackage(checkout, packageDir) {
       "Windows candidate journey requires the Windows runtime selected by this checkout",
     );
   }
+  return version;
+}
+
+/**
+ * The package the journey runs. Until a new runtime version is published, the manifest still
+ * selects the previous one (release-publish-workflow.md), whose OpenCode this build refuses. The
+ * journey then runs the reviewed package that carries the approved OpenCode, taken from its
+ * transport prerelease and held to the register's size and digests. It never runs nothing.
+ */
+function approvedPackageDir({ checkout, packageDir, installed, workDir, download, report }) {
+  const register = JSON.parse(readFileSync(join(checkout, CODING_RUNTIME_RELEASES_FILE), "utf8"));
+  const carried = reviewedRelease(register, installed).find(
+    (entry) => entry.target === "windows-x64",
+  )?.opencodeVersion;
+  if (carried === OPENCODE_PINNED_VERSION) return packageDir;
+  let selected;
+  try {
+    selected = selectStepNodePackage(register, OPENCODE_PINNED_VERSION);
+  } catch (error) {
+    throw new Error(
+      `Windows candidate journey found no reviewed package with OpenCode ${OPENCODE_PINNED_VERSION}`,
+      { cause: error },
+    );
+  }
+  report(
+    `Windows candidate journey checks the reviewed package ${selected.version}: ` +
+      `the selected ${installed} carries another OpenCode than this build approves`,
+  );
+  return extractReviewedPackage(selected, workDir, download);
+}
+
+function extractReviewedPackage(selected, workDir, download) {
+  const refusal = `Windows candidate journey could not take the reviewed package ${selected.version}`;
+  const folder = mkdtempSync(join(workDir, "keiko-reviewed-package-"));
+  let tarball;
+  try {
+    tarball = obtainPackageTarball(selected, { cacheDir: folder, run: download });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "download failed";
+    throw new Error(
+      `${refusal} from the prerelease coding-runtime-${selected.version}: ${reason}`,
+      {
+        cause: error,
+      },
+    );
+  }
+  const integrity = `sha512-${createHash("sha512").update(readFileSync(tarball)).digest("base64")}`;
+  if (integrity !== selected.integrity) throw new Error(`${refusal}: its integrity differs`);
+  // GNU tar reads `C:\...` as a remote host, so the archive is named relative to its folder (#4068).
+  const extracted = spawnSync(
+    resolveHostExecutable("tar"),
+    ["-xzf", `./${basename(tarball)}`, "-C", relative(dirname(tarball), folder) || "."],
+    { cwd: dirname(tarball), timeout: TAR_TIMEOUT_MS },
+  );
+  if (extracted.status !== 0) throw new Error(`${refusal}: it could not be unpacked`);
+  return join(folder, "package");
 }
 
 async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadlineMs }) {
@@ -288,14 +363,19 @@ export async function probeCandidate(
 async function qualify() {
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("Windows candidate journey requires the Windows x64 host");
-  const candidate = readWindowsCandidateSource(process.argv.slice(2));
-  const twin = await startCustomerShapeLiteLlmTwin();
+  const workDir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-package-")));
   try {
-    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-candidate-")));
-    const evidence = await probeCandidate(scratch, twin, candidate, { reclaimScratch: true });
-    process.stdout.write(JSON.stringify(evidence) + "\n");
+    const candidate = readWindowsCandidateSource(process.argv.slice(2), { workDir });
+    const twin = await startCustomerShapeLiteLlmTwin();
+    try {
+      const scratch = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-candidate-")));
+      const evidence = await probeCandidate(scratch, twin, candidate, { reclaimScratch: true });
+      process.stdout.write(JSON.stringify(evidence) + "\n");
+    } finally {
+      await twin.close();
+    }
   } finally {
-    await twin.close();
+    rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

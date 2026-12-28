@@ -47,6 +47,7 @@ const FAILED = {
 
 const ErrorIcon = Icons.error;
 const InfoIcon = Icons.info;
+const SuccessIcon = Icons.success;
 const FolderIcon = Icons.folder;
 
 /** The focus follows a person who came from a run's notice, and nobody else. */
@@ -67,6 +68,18 @@ function useChoiceFocus(offered: boolean, marked: RefObject<HTMLInputElement | n
   }, [link, marked, offered]);
 }
 
+function Applied({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+  return (
+    <InlineMessage
+      tone="ok"
+      compact
+      announce
+      icon={<SuccessIcon size={18} />}
+      title={t("codingWorkbench.windowsRunChoice.applied")}
+    />
+  );
+}
+
 function Outcome({
   outcome,
   t,
@@ -81,9 +94,7 @@ function Outcome({
   }, [outcome]);
   return (
     <div ref={answer}>
-      <output className={styles.cmpMeta}>
-        {outcome === "applied" ? t("codingWorkbench.windowsRunChoice.applied") : null}
-      </output>
+      {outcome === "applied" ? <Applied t={t} /> : null}
       {outcome === "not-saved" || outcome === "unconfirmed" ? (
         <InlineMessage
           tone="danger"

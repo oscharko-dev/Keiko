@@ -344,6 +344,15 @@ does not publish them either. They have their own publisher, `coding-runtime-pub
 Keep the root manifest and lockfile on the existing public runtime versions until the replacement
 packages of every target have been published and verified.
 
+The required Windows job runs one Workbench journey with the runtime package the manifest selects.
+While that package still carries the previous OpenCode, which this build refuses, the job takes the
+reviewed `win32-x64` package of the approved OpenCode from its transport prerelease
+`coding-runtime-<version>` instead and verifies its size, SHA-256 and integrity against
+`docs/release/coding-runtime-npm-packages.json`
+(`scripts/testing/qualify-opencode-windows-candidate.mjs`). A change that moves the approved
+OpenCode can therefore merge only once that prerelease holds the reviewed tarball. A missing or
+differing tarball fails the job; nothing is published to npm by this step.
+
 Use `scripts/build-coding-runtime-npm-package.mjs` to build the approved payload, native helper and
 the pinned ripgrep (#3897, #4064) into an empty absolute package directory. The build provisions the
 TARGET's ripgrep release through `provision-ripgrep` if `.ripgrep/` lacks it (a build-time download of
