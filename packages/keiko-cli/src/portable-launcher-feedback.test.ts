@@ -171,6 +171,10 @@ describe("the Windows launcher's failure box", () => {
       "Keiko is just being started, stopped or updated.\r\n\r\nWait a moment and open Keiko again.",
       "Keiko wird gerade gestartet, beendet oder aktualisiert.\r\n\r\nWarte einen Moment und öffne Keiko erneut.",
     ],
+    KEIKO_FAILURE_INSTALLED_LAUNCHER: [
+      "The installed Keiko launcher is unavailable or the installation is damaged.\r\n\r\nReinstall Keiko from the current package.",
+      "Der installierte Keiko-Starter ist nicht verfügbar oder die Installation ist beschädigt.\r\n\r\nInstalliere Keiko mit dem aktuellen Paket neu.",
+    ],
   } as const;
 
   it.each(Object.entries(EXPECTED))(
@@ -184,7 +188,13 @@ describe("the Windows launcher's failure box", () => {
   it("names only reasons the CLI can write, and reads only a closed token from the note", () => {
     const table = /KEIKO_FAILURE_TEXTS\[\] = \{([\s\S]*?)\n\};/u.exec(launcherSource)?.[1] ?? "";
     const tokens = [...table.matchAll(/\{"([a-z-]+)",/gu)].map((match) => match[1]);
-    expect(tokens).toEqual(["health-timeout", "port-in-use", "setup-busy", "lifecycle-busy"]);
+    expect(tokens).toEqual([
+      "health-timeout",
+      "port-in-use",
+      "setup-busy",
+      "lifecycle-busy",
+      "installed-launcher-unavailable",
+    ]);
     for (const token of tokens) {
       expect(LAUNCH_FAILURE_REASONS).toContain(token);
     }
@@ -310,13 +320,17 @@ describe("the Windows launcher's boxes need a visible desktop", () => {
   it("clears an externally set note variable before the launcher names its own", () => {
     const prepare =
       /static void prepare_failure_note\([^)]*\) \{[\s\S]*?\n\}\n/u.exec(launcherSource)?.[0] ?? "";
+    const notePath =
+      /static int launcher_note_path\([^)]*\) \{[\s\S]*?\n\}\n/u.exec(launcherSource)?.[0] ?? "";
     expect(
       prepare.indexOf('SetEnvironmentVariableW(L"KEIKO_PORTABLE_FAILURE_NOTE", NULL)'),
     ).toBeGreaterThan(-1);
     expect(
       prepare.indexOf('SetEnvironmentVariableW(L"KEIKO_PORTABLE_FAILURE_NOTE", NULL)'),
-    ).toBeLessThan(prepare.indexOf("GetTempPathW"));
-    expect(prepare).toMatch(/length >= \(DWORD\)KEIKO_NOTE_CAP/u);
+    ).toBeLessThan(prepare.indexOf("launcher_note_path(buffers->failure_note)"));
+    expect(notePath).toMatch(/GetTempPathW\(\(DWORD\)KEIKO_NOTE_CAP, directory\)/u);
+    expect(notePath).toMatch(/length > 0 && length < \(DWORD\)KEIKO_NOTE_CAP/u);
+    expect(notePath).toMatch(/GetCurrentProcessId\(\)/u);
   });
 
   // #4358 head D: a start WITH a console names no note, but an inherited value must not reach the
@@ -331,7 +345,9 @@ describe("the Windows launcher's boxes need a visible desktop", () => {
     const consoleReturn = prepare.indexOf("if (has_console) return;");
     expect(clear).toBeGreaterThan(-1);
     expect(consoleReturn).toBeGreaterThan(clear);
-    expect(consoleReturn).toBeLessThan(prepare.indexOf("GetTempPathW"));
+    expect(consoleReturn).toBeLessThan(
+      prepare.indexOf("launcher_note_path(buffers->failure_note)"),
+    );
   });
 });
 
@@ -345,5 +361,37 @@ describe("the CLI starts no notifier process of its own on Windows", () => {
     expect(notifierSource).not.toMatch(/setup-notice|SETUP_NOTICE|notifyPortableSetupStarted/u);
     expect(notifierSource).not.toMatch(/PresentationFramework|MessageBox|Start-Process|-Command/u);
     expect(notifierSource).not.toMatch(/windows-helper-start/u);
+  });
+});
+
+describe("Windows foreground handoff feedback", () => {
+  it("leaves a relayed failure with the clicked launcher even if the note write fails", () => {
+    const failure =
+      /static void show_failure_box\([^)]*\) \{[\s\S]*?\n\}/u.exec(launcherSource)?.[0] ?? "";
+    expect(failure).toMatch(
+      /if \(clicked_launcher_owns_feedback\(\)\) \{\s*leave_foreground_failure_note\([\s\S]*?\);\s*return;/u,
+    );
+  });
+
+  it("treats a redirected terminal handoff as terminal and passes only its standard handles", () => {
+    const consoleDetection =
+      /static int launcher_has_console\([^)]*\) \{[\s\S]*?\n\}/u.exec(launcherSource)?.[0] ?? "";
+    expect(consoleDetection).toContain("return has_console || foreground_terminal_requested();");
+    expect(launcherSource).toMatch(
+      /foreground_terminal_requested\(\)\s*\? launch_with_standard_streams\(buffers, &process\)/u,
+    );
+    const streams =
+      /static int launch_with_standard_streams\([^)]*\) \{[\s\S]*?\n\}/u.exec(
+        launcherSource,
+      )?.[0] ?? "";
+    expect(
+      [...streams.matchAll(/inherit_standard_stream\((STD_[A-Z]+_HANDLE),/gu)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(["STD_INPUT_HANDLE", "STD_OUTPUT_HANDLE", "STD_ERROR_HANDLE"]);
+    expect(streams).toMatch(/PROC_THREAD_ATTRIBUTE_HANDLE_LIST,\s*handles, sizeof\(handles\)/u);
+    expect(streams).toContain(
+      "EXTENDED_STARTUPINFO_PRESENT | creation_flags_for_console_state(GetConsoleCP() != 0)",
+    );
   });
 });

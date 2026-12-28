@@ -1006,6 +1006,98 @@ describe("portable normal startup recovery", () => {
     });
   });
 
+  it("continues an attested foreground recovery once on its original endpoint", async () => {
+    const fixture = await prepareWindows("candidate");
+    const runNative = vi.fn((input: PortableNativeRecoveryInput) => {
+      expect(input.onSpawn(404)).toBe(true);
+      return Promise.resolve({ status: "succeeded" as const });
+    });
+    const options = {
+      stateDir: fixture.stateDir,
+      target: "windows-x64" as const,
+      expectedManagedRoot: fixture.managedRoot,
+      runNative,
+    };
+    const recovered = await reconcilePortableNormalStartup({
+      ...options,
+      currentPid: 303,
+      pidAlive: () => false,
+      foregroundHandoff: true,
+    });
+    expect(recovered.status).toBe("recovered");
+    if (recovered.status !== "recovered") throw new Error("expected recovered launch");
+    const receiving = {
+      ...options,
+      currentPid: 505,
+      pidAlive: (pid: number): boolean => pid === 303,
+    };
+    const continuedLaunch = encodePortableRecoveredLaunchDescriptor(recovered.descriptor);
+    await expect(
+      reconcilePortableNormalStartup({ ...receiving, continuedLaunch }),
+    ).resolves.toEqual(recovered);
+    expect(recovered.descriptor.port).toBe(fixture.plan.oldProcess.port);
+    expect(recovered.descriptor.host).toBe(fixture.plan.oldProcess.host);
+    let ownerChecks = 0;
+    await expect(
+      reconcilePortableNormalStartup({
+        ...receiving,
+        continuedLaunch,
+        pidAlive: (pid) => pid === 303 && ++ownerChecks === 1,
+      }),
+    ).resolves.toEqual({ status: "recovery-required" });
+    expect(ownerChecks).toBe(2);
+    await expect(
+      reconcilePortableNormalStartup({
+        ...receiving,
+        continuedLaunch: encodePortableRecoveredLaunchDescriptor({
+          ...recovered.descriptor,
+          port: recovered.descriptor.port + 1,
+        }),
+      }),
+    ).resolves.toEqual({ status: "recovery-required" });
+    expect(inspectStateDirUpdateSessionLockForRecovery(fixture.stateDir)?.ownerPid).toBe(303);
+    expect(runNative).toHaveBeenCalledOnce();
+    await expect(
+      reconcilePortableNormalStartup({
+        ...options,
+        currentPid: 606,
+        pidAlive: () => false,
+      }),
+    ).resolves.toMatchObject({ status: "recovered" });
+    expect(inspectStateDirUpdateSessionLockForRecovery(fixture.stateDir)?.ownerPid).toBe(606);
+    expect(runNative).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an exact descriptor from a live owner without a foreground start grant", async () => {
+    const fixture = await prepareWindows("candidate");
+    const runNative = vi.fn((input: PortableNativeRecoveryInput) => {
+      expect(input.onSpawn(404)).toBe(true);
+      return Promise.resolve({ status: "succeeded" as const });
+    });
+    const options = {
+      stateDir: fixture.stateDir,
+      target: "windows-x64" as const,
+      expectedManagedRoot: fixture.managedRoot,
+      runNative,
+    };
+    const ordinary = await reconcilePortableNormalStartup({
+      ...options,
+      currentPid: 303,
+      pidAlive: () => false,
+    });
+    expect(ordinary.status).toBe("recovered");
+    if (ordinary.status !== "recovered") throw new Error("expected recovered launch");
+    await expect(
+      reconcilePortableNormalStartup({
+        ...options,
+        currentPid: 505,
+        pidAlive: (pid) => pid === 303,
+        continuedLaunch: encodePortableRecoveredLaunchDescriptor(ordinary.descriptor),
+      }),
+    ).resolves.toEqual({ status: "recovery-required" });
+    expect(runNative).toHaveBeenCalledOnce();
+  });
+
   it("anchors failed Windows native launch ownership before any child PID is published", async () => {
     const fixture = await prepareWindows("candidate");
     const runNative = vi.fn((input: PortableNativeRecoveryInput) => {

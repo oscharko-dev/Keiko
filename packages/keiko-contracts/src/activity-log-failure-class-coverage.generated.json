@@ -53402,10 +53402,10 @@
       "failureClass": "portable-launch-failure",
       "requirementContract": "portable-launch-failure",
       "productSurfaces": ["keiko-cli"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["portable.launch.handoff"],
         "end": [],
         "failure": ["portable.launch.failed"],
         "loss": []
@@ -53414,10 +53414,14 @@
         {
           "op": "portable.launch.failed",
           "mode": "none"
+        },
+        {
+          "op": "portable.launch.handoff",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": ["portable.launch.handoff"],
       "replayReferences": [],
       "operations": [
         {
@@ -53453,6 +53457,30 @@
             "causeChain": false
           },
           "proofIds": ["portable.launch.failed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "portable.launch.handoff",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["portable.launch.handoff.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }

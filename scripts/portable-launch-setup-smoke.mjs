@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -156,6 +157,21 @@ function managedAppRoot(target, root) {
   return join(root, "Contents", "Resources", "app");
 }
 
+function managedLauncher(target, root) {
+  return target.nodePlatform === "darwin"
+    ? join(root, "Contents", "MacOS", "Keiko")
+    : join(root, target.primaryLauncher);
+}
+
+function managedProgram(target, root) {
+  const app = managedAppRoot(target, root);
+  const node = join(dirname(app), "runtime", "node");
+  return {
+    nodePath: target.nodePlatform === "win32" ? join(node, "node.exe") : join(node, "bin", "node"),
+    entryPath: join(app, "dist", "cli", "index.js"),
+  };
+}
+
 function managedPackageJson(target, root) {
   return join(managedAppRoot(target, root), "package.json");
 }
@@ -193,8 +209,13 @@ function readRegistration(stateDir) {
   return JSON.parse(readFileSync(join(stateDir, "portable-install-state.json"), "utf8"));
 }
 
-function fakeChild() {
-  return { unref: () => undefined };
+function fakeChild(result = Promise.resolve(0)) {
+  const child = new EventEmitter();
+  void result.then(
+    (code) => child.emit("exit", code, null),
+    (error) => child.emit("error", error),
+  );
+  return child;
 }
 
 function smokeTempRoot() {
@@ -221,8 +242,8 @@ async function runFixtureTarget(target, root, runPortableCli, now) {
       homedir: () => home,
       now: () => now,
       platform: () => target.nodePlatform,
-      spawnFn: (command) => {
-        spawns.push(command);
+      spawnFn: (command, args) => {
+        if (args.length === 0) spawns.push(command);
         return fakeChild();
       },
     },
@@ -303,14 +324,24 @@ async function runFixtureManualUpgradeClick(
 ) {
   const second = capture();
   const lifecycleCommands = [];
+  let relaunchedAfterSwap = false;
   const code = await runPortableCli(
     portableLaunchArgs(target, newRoot, rootAfterSetup, stateDir),
     second.io,
     env,
     {
-      activateMacosRuntimeFn: () => Promise.resolve("active"),
       arch: () => target.nodeArchitecture,
       homedir: () => home,
+      spawnFn: (command, args, options) => {
+        if (args.length === 0) {
+          relaunchedAfterSwap =
+            command === managedLauncher(target, rootAfterSetup) &&
+            options.cwd === rootAfterSetup &&
+            lifecycleCommands.join(",") === "stop" &&
+            readManagedPackageVersion(target, rootAfterSetup) === SMOKE_FIXTURE_VERSION;
+        }
+        return fakeChild();
+      },
       lifecycleFn: (command) => {
         lifecycleCommands.push(command);
         return Promise.resolve(0);
@@ -322,11 +353,25 @@ async function runFixtureManualUpgradeClick(
   const registration = readRegistration(stateDir);
   return {
     clickedNewerPackageStoppedServer: lifecycleCommands[0] === "stop",
-    relaunchedAfterSwap: lifecycleCommands[1] === "start",
+    relaunchedAfterSwap,
     upgradedPackageVersion:
       registration.packageVersion === SMOKE_FIXTURE_VERSION &&
       readManagedPackageVersion(target, rootAfterSetup) === SMOKE_FIXTURE_VERSION,
     noRollbackPathUsed: !lifecycleCommands.includes("restart"),
+  };
+}
+
+function fixtureInstalledDeps(target, home, rootAfterSetup, lifecycleStarts) {
+  return {
+    activateMacosRuntimeFn: () => Promise.resolve("active"),
+    arch: () => target.nodeArchitecture,
+    homedir: () => home,
+    lifecycleFn: (_command, _args, _io, _env, deps) => {
+      lifecycleStarts.push(deps.cwd);
+      return Promise.resolve(0);
+    },
+    platform: () => target.nodePlatform,
+    runningProgram: managedProgram(target, rootAfterSetup),
   };
 }
 
@@ -342,19 +387,27 @@ async function runFixtureRelaunch({
 }) {
   const second = capture();
   const lifecycleStarts = [];
+  const installed = fixtureInstalledDeps(target, home, rootAfterSetup, lifecycleStarts);
   const code = await runPortableCli(
     portableLaunchArgs(target, portableRoot, rootAfterSetup, stateDir),
     second.io,
     env,
     {
-      activateMacosRuntimeFn: () => Promise.resolve("active"),
-      arch: () => target.nodeArchitecture,
-      homedir: () => home,
-      lifecycleFn: (_command, _args, _io, _env, deps) => {
-        lifecycleStarts.push(deps.cwd);
-        return Promise.resolve(0);
+      ...installed,
+      spawnFn: (command, args, options) => {
+        if (args.length > 0) return fakeChild();
+        if (command !== managedLauncher(target, rootAfterSetup) || options.cwd !== rootAfterSetup) {
+          fail("relaunch did not select the installed native launcher");
+        }
+        return fakeChild(
+          runPortableCli(
+            portableLaunchArgs(target, rootAfterSetup, rootAfterSetup, stateDir),
+            second.io,
+            options.env,
+            installed,
+          ),
+        );
       },
-      platform: () => target.nodePlatform,
     },
   );
   if (code !== 0) fail(`${target.platformTarget} relaunch failed: ${second.err()}`);
@@ -375,7 +428,8 @@ function fixtureEvidence(target, registration, spawns, lifecycleStarts, rootAfte
     setupStatus: registration.status,
     updateEligible: registration.updateEligible,
     pathWithoutNodeOrNpm: true,
-    spawnedManagedLauncher: spawns.length === 1,
+    spawnedManagedLauncher:
+      spawns.length === 1 && spawns[0] === managedLauncher(target, rootAfterSetup),
     relaunchedFromManagedAppRoot: lifecycleStarts.length === 1 && lifecycleStarts[0] === appRoot,
   };
 }
@@ -493,10 +547,13 @@ function resolvedNow(deps) {
 }
 
 async function fixtureTargetEvidence(tempRoot, runPortableCli, now) {
-  const fixtureTargets = [];
-  for (const target of PORTABLE_TARGETS)
-    fixtureTargets.push(await runFixtureTarget(target, tempRoot, runPortableCli, now));
-  return fixtureTargets;
+  const results = await Promise.allSettled(
+    PORTABLE_TARGETS.map((target) => runFixtureTarget(target, tempRoot, runPortableCli, now)),
+  );
+  return results.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
 }
 
 function stagedArtifactEvidence(options) {

@@ -159,9 +159,10 @@ If a user manually downloads a newer portable ZIP and opens that newer `Keiko.ex
 while an older managed Keiko install is already present, the launcher treats it as a safe manual
 update fallback. Keiko validates that the clicked package is a stable newer version, stops the
 current local Keiko server, keeps an internal previous-install snapshot while swapping the managed
-install, relaunches the managed app, and opens Keiko again in the browser. Older, equal, beta, or
-malformed packages do not replace the managed install. The browser window itself is not forcibly
-closed; it may reconnect or be reopened after relaunch.
+install, relaunches the managed app, and opens Keiko again in the browser. A valid older or equal
+package with this launch behavior opens the installed Keiko. If that Keiko is already running,
+the click opens it in the browser. Older published downloads keep the behavior they shipped with.
+The browser window can reconnect or be reopened after the update.
 
 ## Browser Install Prompt
 
