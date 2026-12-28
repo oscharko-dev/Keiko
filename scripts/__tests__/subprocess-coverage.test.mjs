@@ -112,8 +112,17 @@ it("keeps raw V8 offsets apart until the maps are merged", async () => {
         coverage.result,
       ),
     ).not.toThrow();
-    expect(() => readdirSync(directory)).toThrow();
+    expect(readdirSync(directory)).toEqual([]);
+    await provider.generateCoverage({});
+    expect(received).toHaveBeenCalledOnce();
+    writeFileSync(
+      join(directory, "coverage-8-7-7.json"),
+      JSON.stringify({ result: [{ url, functions: [] }] }),
+    );
+    await provider.generateCoverage({});
+    expect(received).toHaveBeenCalledTimes(2);
     context.onClose.mock.calls[0][0]();
+    expect(() => readdirSync(directory)).toThrow();
   } finally {
     get.mockRestore();
   }

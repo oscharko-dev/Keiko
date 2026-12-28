@@ -23,6 +23,9 @@ export function childProfiles(directory, root, receive) {
       );
     });
     if (result.length) receive(name, { result });
+    // The Vitest process may outlive this run in watch mode. Retire a complete
+    // profile as soon as the provider owns it, keeping the worker directory live.
+    rmSync(join(directory, name));
   }
 }
 
@@ -49,14 +52,10 @@ function collectChildren(provider, context, directory) {
   };
   const generate = provider.generateCoverage.bind(provider);
   provider.generateCoverage = async (options) => {
-    try {
-      childProfiles(directory, context.config.root, (name, coverage) => {
-        provider.onAfterSuiteRun({ coverage, environment: childEnvironment, testFiles: [name] });
-      });
-      return await generate(options);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    childProfiles(directory, context.config.root, (name, coverage) => {
+      provider.onAfterSuiteRun({ coverage, environment: childEnvironment, testFiles: [name] });
+    });
+    return generate(options);
   };
 }
 
