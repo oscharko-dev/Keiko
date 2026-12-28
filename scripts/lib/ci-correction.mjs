@@ -27,13 +27,10 @@ const inputs = new Map([
   ["scripts/testing/qualify-opencode-windows-candidate.mjs", "windows-qualification"],
 ]);
 
-function input(path) {
-  return inputs.get(path);
-}
 
 // Keys are workflow ids. A missing declaration, or a path absent from the table, means run.
 const browser = ["browser"];
-const native = ["windows-qualification"];
+const native = ["windows-qualification", "server-test"];
 export const policy = Object.freeze({
   // Branch, admission, scan and aggregation bind the current event or complete history.
   "protected-branch-gate": null,
@@ -75,7 +72,10 @@ export const policy = Object.freeze({
 export function affected(job, paths, table = policy) {
   const reads = table[job];
   if (!Array.isArray(reads) || !Array.isArray(paths) || paths.length === 0) return true;
-  return paths.some((path) => !input(path) || reads.includes(input(path)));
+  return paths.some((path) => {
+    const kind = inputs.get(path);
+    return kind === undefined || reads.includes(kind);
+  });
 }
 
 function freshMac(leg) {

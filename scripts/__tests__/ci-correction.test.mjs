@@ -45,7 +45,7 @@ describe("correction inputs", () => {
     expect(affected("future-job", helper)).toBe(true);
   });
   it.each([
-    ["55cf16d9 to 7eb00b1b", browser, [...native, "coverage-ui"]],
+    ["55cf16d9 to 7eb00b1b", browser, ["portable-secure-read", "coverage-ui"]],
     ["7eb00b1b to 43af5772", helper, [...reusable, "coverage-packages"]],
     ["43af5772 to e82d639f", windows, [...engines, "portable-secure-read", "coverage-ui"]],
   ])("%s", (_, paths, expected) => expect(safe(paths)).toEqual([...expected].sort()));
@@ -66,9 +66,13 @@ describe("correction inputs", () => {
     expect(safe([...helper, path])).toEqual([]);
   });
   it("catches an incorrect declaration even if all jobs have entries", () => {
-    const verifyBrowser = (table) => expect(affected("ui", browser, table)).toBe(true);
+    const verifyBrowser = (table) => expect(affected("ui",browser,table)).toBe(true);
     expect(() => verifyBrowser({ ...policy, ui: policy["portable-secure-read"] })).toThrow();
     expect(affected("ui", browser)).toBe(true);
+    const correction=outputs(selectCorrections(entries,[{...candidate,paths:browser}]));
+    const omitted = JSON.parse(correction["proven-legs"])["cross-platform-smoke"];
+    expect(omitted.filter(row=>row.os==="windows-latest").map(row=>row.leg)).toEqual(["install","install-optional"]);
+    expect(correction["proven-gates"]).not.toContain(",cross-platform-smoke,");
   });
 });
 const entries = correctionEntries();

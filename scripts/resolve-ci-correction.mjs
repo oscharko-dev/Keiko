@@ -112,7 +112,9 @@ export async function bindReports(sources, read) {
   const shards = entries.filter(
     (entry) => entry.job.startsWith("coverage-") && sources.has(entry.name),
   );
-  const run = sources.get(shards[0]?.name);
+  const first = shards[0];
+  if (!first) return;
+  const run = sources.get(first.name);
   if (!run) return;
   const payload = await read("/actions/runs/" + String(run.id) + "/artifacts?per_page=100");
   if (payload.total_count !== payload.artifacts.length)
@@ -149,7 +151,7 @@ export function outputs(sources) {
   ].filter((row) => !gates.includes(",portable-secure-read/" + row.platform_target + ","));
 
   return {
-    "secure-rows": JSON.stringify(secure),
+    "secure-rows": gates ? JSON.stringify(secure) : "",
     "proven-gates": gates,
     "proven-legs": JSON.stringify(provenLegs(proof)),
     "proven-package-shards": JSON.stringify(proof.legs["coverage-packages"] ?? []),
