@@ -131,7 +131,8 @@ such a gap closes in the list as soon as a source is found.
 Sources are addresses that do not change: files in public repositories at a full commit SHA,
 year-pinned public-domain government documents and archive items. A changed source is a clear
 error for that entry (`checksum-mismatch`, or `size-exceeded`/`size-mismatch` when the size changed
-too), never a new baseline. An address that is gone is reported as `not-available`.
+too), never a new baseline. An address that is gone is reported as `not-available`. A document whose
+terms allow non-commercial use only does not belong in the list.
 
 ### Expected outcomes
 

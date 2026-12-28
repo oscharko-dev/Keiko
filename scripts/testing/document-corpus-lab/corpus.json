@@ -2,18 +2,18 @@
   "schemaVersion": 1,
   "documents": [
     {
-      "id": "pdfjs-freeculture",
-      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/freeculture.pdf",
-      "sha256": "753441c619c529c8d0fc3e7e470f07c9547838fc7229bea8c1dcf854acee03b4",
-      "sizeBytes": 2598727,
-      "licence": "CC BY-NC 1.0, the licence of the book (Lawrence Lessig, Free Culture, 2004)",
-      "termsUrl": "https://creativecommons.org/licenses/by-nc/1.0/",
+      "id": "irs-p17-2005",
+      "url": "https://www.irs.gov/pub/irs-prior/p17--2005.pdf",
+      "sha256": "f15d227d97cc428e5f12cb54e4208303342a537274b2459da9e88215b9c162e2",
+      "sizeBytes": 1970709,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105)",
+      "termsUrl": "https://www.usa.gov/government-copyright",
       "properties": ["linearized", "plain-text-pdf"],
       "expected": {
         "outcome": "indexed"
       },
-      "rationale": "a linearized 352-page book with a text layer; linearization only reorders objects, so it indexes",
-      "verifiedBy": "pypdf 6.21.4 scan: 352 pages; 103160 text characters in the first 60 pages; 2 image XObjects; linearization dictionary; startxref table-ok"
+      "rationale": "a linearized 296-page book with a text layer; linearization only reorders objects, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 296 pages; 418090 text characters in the first 60 pages; 1 image XObject; linearization dictionary; no object streams; startxref table-ok"
     },
     {
       "id": "pdfjs-prefilled-f1040",
@@ -30,18 +30,18 @@
       "verifiedBy": "pypdf 6.21.4 scan: 2 pages; 9160 text characters in the first 60 pages; AcroForm with 1 top-level fields; linearization dictionary; object streams; startxref stream-ok"
     },
     {
-      "id": "pdfjs-xfa-imm1344e",
-      "url": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/test/pdfs/xfa_filled_imm1344e.pdf",
-      "sha256": "8313c52ea97b49908137fd744e85fc37584b502210fcc0a73d6c272cca9d7889",
-      "sizeBytes": 3023968,
-      "licence": "Government of Canada form IMM 1344, reproducible for non-commercial purposes under the Government of Canada terms and conditions; the sample entries were filled in by the pdf.js project",
-      "termsUrl": "https://www.canada.ca/en/transparency/terms.html",
+      "id": "epa-xfa-pathway-tool",
+      "url": "https://nepis.epa.gov/Exe/ZyPDF.cgi/P100KUFI.PDF?Dockey=P100KUFI.PDF",
+      "sha256": "87c882290189d9514101443c9df8cb218bdc48f183a5c603cc1a830b7e970762",
+      "sizeBytes": 2691752,
+      "licence": "Public domain, a work of the US federal government (17 U.S.C. 105): EPA publication EPA-420-B-14-063 (September 2014), written by the EPA Office of Transportation and Air Quality",
+      "termsUrl": "https://www.usa.gov/government-copyright",
       "properties": ["xfa", "object-streams"],
       "expected": {
         "outcome": "indexed"
       },
-      "rationale": "an XFA form that also carries a static page with a text layer, which the PDF parser reads, so it indexes",
-      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 698 text characters in the first 60 pages; AcroForm with 1 top-level fields; XFA in the AcroForm; object streams; startxref stream-ok"
+      "rationale": "a dynamic XFA form: the fields live only in the XFA data, and the one static page carries a placeholder text (\"Please wait...\") in a text layer, which the PDF parser reads, so it indexes",
+      "verifiedBy": "pypdf 6.21.4 scan: 1 page; 698 text characters in the first 60 pages; no top-level AcroForm fields; XFA in the AcroForm; NeedsRendering true; object streams; startxref stream-ok"
     },
     {
       "id": "qpdf-user-password-r6-linearized",
@@ -247,7 +247,7 @@
       "url": "https://ntrs.nasa.gov/api/citations/20205004300/downloads/WFIRST_Report_Acceptance_Test_H4RG_21319_v2.docx",
       "sha256": "01be277aab9f57304cfa0da94d153a0292069c9e49d55bbc2bb983faf62d054c",
       "sizeBytes": 9393748,
-      "licence": "Public domain, a NASA work of the US federal government; NTRS record marked Public Use Permitted",
+      "licence": "Public domain, a NASA work of the US federal government; NTRS copyright determination GOV_PUBLIC_USE_PERMITTED, no third-party material declared",
       "termsUrl": "https://ntrs.nasa.gov/citations/20205004300",
       "properties": ["large-docx"],
       "expected": {
@@ -261,7 +261,7 @@
       "url": "https://ntrs.nasa.gov/api/citations/20205004278/downloads/WFIRST_Report_Acceptance_Test_H4RG_20828_v2.docx",
       "sha256": "5f8d4d0deaccb5ccd110b33d8f2a1ada987de1b4342912ad2d95f380e8089ec0",
       "sizeBytes": 8872591,
-      "licence": "Public domain, a NASA work of the US federal government; NTRS record marked Public Use Permitted",
+      "licence": "Public domain, a NASA work of the US federal government; NTRS copyright determination GOV_PUBLIC_USE_PERMITTED, no third-party material declared",
       "termsUrl": "https://ntrs.nasa.gov/citations/20205004278",
       "properties": ["large-docx"],
       "expected": {
@@ -303,7 +303,7 @@
       "url": "https://ntrs.nasa.gov/api/citations/20250002235/downloads/GMAT_Training_Slides_2023.pptx",
       "sha256": "f5c11ef2580868111118d32facd6564721dff6dc0eced57363ef630825fc640e",
       "sizeBytes": 23757882,
-      "licence": "Public domain, a NASA work of the US federal government; NTRS record marked Public Use Permitted",
+      "licence": "Public use permitted: NTRS copyright determination PUBLIC_USE_PERMITTED, distribution PUBLIC, no third-party material declared; written by NASA contractors, so not by itself a work of the US federal government",
       "termsUrl": "https://ntrs.nasa.gov/citations/20250002235",
       "properties": ["large-pptx"],
       "expected": {
@@ -317,7 +317,7 @@
       "url": "https://ntrs.nasa.gov/api/citations/20230015920/downloads/SWIFT_Study_Products_no_copyrights.pptx",
       "sha256": "cb802ade5344277ea1f1ff8bbb5357c10c7b200a7381fb5b52eb621a52dcce3f",
       "sizeBytes": 30435407,
-      "licence": "Public domain, a NASA work of the US federal government; NTRS record marked Public Use Permitted",
+      "licence": "Public use permitted: NTRS copyright determination PUBLIC_USE_PERMITTED, distribution PUBLIC, no third-party material declared; written by NASA and contractor staff together",
       "termsUrl": "https://ntrs.nasa.gov/citations/20230015920",
       "properties": ["large-pptx"],
       "expected": {
@@ -429,8 +429,8 @@
       "url": "https://www.archives.gov/files/research/jfk/releases/2025/0318/124-10200-10218.pdf",
       "sha256": "85772cb1aec4959092e99d2e56f73829744edc1c3c0604d8ff9adca262cf9d46",
       "sizeBytes": 1321777,
-      "licence": "Public domain, a US federal record released by the National Archives",
-      "termsUrl": "https://www.archives.gov/research/jfk",
+      "licence": "Public domain, a US federal record released by the National Archives, whose reproduction guidance says that government records are in general in the public domain and may be freely used",
+      "termsUrl": "https://www.archives.gov/faqs",
       "properties": ["image-only-pages"],
       "expected": {
         "outcome": "skipped-unsupported"
@@ -443,8 +443,8 @@
       "url": "https://www.archives.gov/files/research/jfk/releases/2025/0318/104-10004-10143.pdf",
       "sha256": "6998a39c4cc2f537750edbbc49cd0dee1457ba0f3695c9c7a61985d441499b39",
       "sizeBytes": 415346,
-      "licence": "Public domain, a US federal record released by the National Archives",
-      "termsUrl": "https://www.archives.gov/research/jfk",
+      "licence": "Public domain, a US federal record released by the National Archives, whose reproduction guidance says that government records are in general in the public domain and may be freely used",
+      "termsUrl": "https://www.archives.gov/faqs",
       "properties": ["image-only-pages"],
       "expected": {
         "outcome": "skipped-unsupported"
@@ -613,8 +613,8 @@
       "url": "https://www.archives.gov/files/research/jfk/releases/2025/0318/104-10414-10124.pdf",
       "sha256": "cc4ffdbefc529de4f0066cf87e5f928f3b39800af9f584a3298e41d3ee9ca26d",
       "sizeBytes": 7575602,
-      "licence": "Public domain, a US federal record released by the National Archives",
-      "termsUrl": "https://www.archives.gov/research/jfk",
+      "licence": "Public domain, a US federal record released by the National Archives, whose reproduction guidance says that government records are in general in the public domain and may be freely used",
+      "termsUrl": "https://www.archives.gov/faqs",
       "properties": ["image-only-pages"],
       "expected": {
         "outcome": "skipped-unsupported"
