@@ -5,6 +5,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { GitBranchListEntry } from "@/lib/api";
+import * as diagnostics from "@/lib/client-diagnostics";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 
@@ -49,6 +50,32 @@ describe("BranchSelector", () => {
     expect(sharedButtonCss).toMatch(/\.cmpButton \{[^}]*height: var\(--control-height\);/u);
     expect(branchButton.className).toMatch(/cmpBranchTrigger/u);
     expect(newButton.className).toMatch(/cmpBranchNew/u);
+  });
+
+  // An ordinary opening is no failure: an unclassified client report spends the failure budget.
+  it("opens the menu inside a window without filing a diagnostic", async () => {
+    const user = userEvent.setup();
+    const report = vi.spyOn(diagnostics, "reportClientDiagnostic");
+    render(
+      <div data-window-body="">
+        <BranchSelector
+          branches={BRANCHES}
+          currentBranch="codex/fix-model-readiness-startup"
+          loading={false}
+          disabled={false}
+          busy={false}
+          branchesError={null}
+          onSwitchBranch={vi.fn()}
+          onCreateBranch={vi.fn()}
+          onRetryBranches={vi.fn()}
+        />
+      </div>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Branch:/u }));
+
+    expect(report).not.toHaveBeenCalled();
+    report.mockRestore();
   });
 
   // #3651: a failed branch-list read must not disable switching/creation as though the
