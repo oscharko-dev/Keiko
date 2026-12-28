@@ -828,6 +828,8 @@ export interface RuntimeGatewayConfig {
     (() => GatewayStorageRevision | null | undefined) | undefined;
   readonly recordStoredConfiguration?: ((revision: GatewayStorageRevision) => void) | undefined;
   current(): GatewayConfig | undefined;
+  /** True once Settings replaced the loaded configuration. A catalog refinement does not count. */
+  readonly replacedBySettings?: (() => boolean) | undefined;
   /** Accepted connection/source snapshot, retained when its active catalog becomes empty. */
   readonly configured?: (() => GatewayConfig | undefined) | undefined;
   /** Apply a persisted metadata-only source update while retaining the current active inventory. */
@@ -2088,6 +2090,7 @@ interface RuntimeGatewayState {
   present: boolean;
   verification: GatewayVerificationState;
   generation: number;
+  replacedBySettings?: true;
   readonly observations: Map<string, VerifiedModelCapabilityObservation>;
   readonly listeners: ReturnType<typeof gatewayConfigListeners>;
   /** Present once the installation identity is known; keeps activations across restarts. */
@@ -2305,6 +2308,7 @@ function setRuntimeGateway(
   state.config = next;
   state.configured = configured;
   state.present = present;
+  state.replacedBySettings = true;
   state.verification = UNVERIFIED_GATEWAY;
   state.observations.clear();
   state.generation++;
@@ -2456,6 +2460,7 @@ function createRuntimeGatewayConfig(
     releaseSpendBudget: spend.release,
     ...contextWindowReporterSlot(),
     current: (): GatewayConfig | undefined => state.config,
+    replacedBySettings: (): boolean => state.replacedBySettings === true,
     ...runtimeCatalogFacets(state),
     present: (): boolean => state.present,
     set(next, present, correlationId): void {
@@ -3264,7 +3269,8 @@ function buildKeikoRestarter(options: {
 }
 
 /** Keiko's current proxy and certificate authority, read at every use: Settings can change them. */
-function liveEgressReader(
+/** @internal Exported only for owning-layer regression coverage. */
+export function liveEgressReader(
   runtimeConfig: RuntimeGatewayConfig,
   env: EnvSource,
   initialEgress?: GatewayEgressConfig,
@@ -3273,7 +3279,9 @@ function liveEgressReader(
     // An egress-only file can coexist with a model catalog built entirely from the environment.
     // Once Settings takes ownership, removing the CA or proxy must also retire the initial values.
     const current = runtimeConfig.current();
-    if (initialEgress !== undefined && runtimeConfig.generation() === 0) return initialEgress;
+    // Catalog discovery moves the generation too, so only a Settings change retires the file values.
+    const replaced = runtimeConfig.replacedBySettings?.() ?? runtimeConfig.generation() > 0;
+    if (initialEgress !== undefined && !replaced) return initialEgress;
     return current?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
   };
 }

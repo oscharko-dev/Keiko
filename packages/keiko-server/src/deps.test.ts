@@ -79,6 +79,7 @@ import type {
 import {
   buildRedactor,
   buildUiHandlerDeps,
+  liveEgressReader,
   currentContextProfileForModel,
   currentConversationReady,
   currentConversationReadinessObservation,
@@ -3656,6 +3657,34 @@ describe("buildUiHandlerDeps — Gateway env fallback", () => {
     });
     expect(currentRedactionSecrets(deps)).toContain("http://proxy.example.invalid:8080/");
     expect(currentRedactionSecrets(deps)).toContain("/tmp/corp-root-ca.pem");
+    store.close();
+  });
+
+  it("keeps the file's egress after catalog discovery and drops it once Settings takes over", () => {
+    const store = createInMemoryUiStore();
+    const evidenceDir = tmp("ev-file-egress-catalog-");
+    const configPath = join(evidenceDir, "keiko.config.json");
+    const egress = { caBundlePath: "/etc/keiko/corp-root-ca.pem" };
+    writeFileSync(configPath, JSON.stringify({ egress }), "utf8");
+    const deps = buildUiHandlerDeps({ configPath, evidenceDir, env: {}, store });
+    const holder = deps.gatewayConfig;
+    if (holder?.replaceCatalog === undefined) throw new Error("expected the runtime holder");
+    const read = liveEgressReader(holder, {}, deps.egress);
+    const catalog = parseGatewayConfig({
+      providers: [
+        {
+          modelId: "example-chat",
+          baseUrl: "https://gateway.example.test/v1",
+          apiKey: "x".repeat(8),
+        },
+      ],
+    });
+
+    expect(holder.replaceCatalog(catalog, holder.generation())).toBe(true);
+    expect(read()?.caBundlePath).toBe(egress.caBundlePath);
+
+    holder.set(catalog, true);
+    expect(read()?.caBundlePath).toBeUndefined();
     store.close();
   });
 

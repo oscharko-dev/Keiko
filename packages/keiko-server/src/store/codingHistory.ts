@@ -174,7 +174,7 @@ export interface CodingHistoryStore {
     | { readonly chatId: string; readonly userMessageId: string; readonly turnRef: string }
     | undefined;
   readonly currentNativeUserText: (runId: string) => string | undefined;
-  /** Jira issue keys the person named in this run's task that the run also read from Jira. */
+  /** Jira issue keys the person named in this task that the task also read from Jira. */
   readonly jiraIssuesNamedAndRead: (runId: string) => readonly string[];
   /** Private run/turn-bound access; generic Chat methods remain unable to reach Coding rows. */
   readonly nativeToolTranscript: (
