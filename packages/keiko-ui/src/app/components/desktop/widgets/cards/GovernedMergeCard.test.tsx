@@ -810,7 +810,13 @@ describe("GovernedMergeCard", () => {
   );
 
   it("hides a finished outcome and stale readiness once a target field changes", async () => {
-    render(<GovernedMergeCard projectId={PROJECT} client={makeClient()} />);
+    const mergePreview = vi
+      .fn<GovernedMergeClient["mergePreview"]>()
+      .mockResolvedValueOnce(makePreview())
+      .mockRejectedValueOnce(new Error("network unavailable"))
+      .mockResolvedValueOnce(makePreview({ prExternalId: "1501" }));
+    const client = makeClient({ mergePreview });
+    render(<GovernedMergeCard projectId={PROJECT} client={client} />);
     fillTarget();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
@@ -825,6 +831,19 @@ describe("GovernedMergeCard", () => {
     // Restoring the executed target brings the still-valid outcome back.
     fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "1500" } });
     expect(screen.getByTestId("gm-outcome")).toBeInTheDocument();
+
+    // A Preview owns its own errors, but cannot take ownership of an earlier execution.
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "1501" } });
+    const preview = screen.getByRole("button", { name: "Preview" });
+    fireEvent.click(preview);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByTestId("gm-outcome")).not.toBeInTheDocument();
+    fireEvent.click(preview);
+    expect(screen.queryByTestId("gm-outcome")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
+    expect(screen.queryByTestId("gm-outcome")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gm-live")).toHaveTextContent("Merge preview is ready.");
+    expect(client.mergeExecute).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a non-numeric PR number before any request and explains the format", () => {
