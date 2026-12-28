@@ -180,7 +180,7 @@ async function runJourney({ inputPath, reportPath, stateDir, vitestEntry, deadli
   const report = readPrivateJson(reportPath, MAX_REPORT_BYTES);
   if (outcome === "exited") {
     return completedJourney(report, "failed")
-      ? { outcome: "journey-failed", failedAtLine: failedSuiteLine(report) }
+      ? { outcome: "journey-failed", evidence: { failedAtLine: failedSuiteLine(report) } }
       : { outcome: "worker-failed" };
   }
   return { outcome, report };
@@ -353,10 +353,9 @@ export async function probeCandidate(
         });
         if (owner?.isDirectory() && ["passed", "journey-failed"].includes(journey.outcome))
           canReclaim = shutdownWasVerified(stateDir);
-        Object.assign(progress, readJourneyProgress(progressPath));
+        Object.assign(progress, readJourneyProgress(progressPath), journey.evidence);
         if (journey.outcome !== "passed") {
-          const { outcome: workerOutcome, failedAtLine } = journey;
-          Object.assign(progress, { workerOutcome, failedAtLine });
+          progress.workerOutcome = journey.outcome;
           throw new Error("Windows candidate test did not pass");
         }
 
