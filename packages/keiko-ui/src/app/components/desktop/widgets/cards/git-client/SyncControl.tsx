@@ -258,8 +258,6 @@ export function SyncControl({
         style={{
           ...PRIMARY_BTN,
           minWidth: 88,
-          height: 34,
-          padding: "0 12px",
           ...disabledStyle(disabled),
         }}
         aria-label={t("gitClientWindow.sync.run", {

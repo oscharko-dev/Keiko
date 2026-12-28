@@ -213,6 +213,13 @@ describe("RepositoryToolbar — an unfinished Git operation", () => {
 });
 
 describe("RepositoryToolbar — narrow window layout (U-35)", () => {
+  it("uses the density-aware button size for sync", () => {
+    render(<RepositoryToolbar {...baseProps()} />);
+    const sync = screen.getByRole("button", { name: /^Run sync:/u });
+    expect(sync.style.height).toBe("var(--control-height)");
+    expect(sync.style.padding).toBe("0 var(--control-pad-x)");
+  });
+
   it("bounds every toolbar cell by the toolbar and lets its text shrink", () => {
     render(<RepositoryToolbar {...baseProps()} />);
     const toolbar = screen.getByRole("banner");

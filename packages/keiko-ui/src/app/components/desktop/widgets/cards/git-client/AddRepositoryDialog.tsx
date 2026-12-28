@@ -99,7 +99,7 @@ const MODE_TAB_STYLE: CSSProperties = {
 };
 
 const MODE_TAB_ACTIVE_STYLE: CSSProperties = {
-  border: "1px solid var(--accent-line)",
+  borderColor: "var(--accent-line)",
   background: "var(--accent-dim)",
   color: "var(--accent-text)",
 };

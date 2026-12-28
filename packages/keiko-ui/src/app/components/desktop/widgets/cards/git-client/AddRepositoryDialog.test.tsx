@@ -82,6 +82,26 @@ describe("AddRepositoryDialog example paths", () => {
   });
 });
 
+it("keeps both repository mode buttons framed after switching modes", async () => {
+  const user = userEvent.setup();
+  render(
+    <AddRepositoryDialog
+      client={makeClient()}
+      onAdded={vi.fn()}
+      onClose={vi.fn()}
+      initialMode="clone"
+    />,
+  );
+  const clone = screen.getByRole("button", { name: "Clone repository", pressed: true });
+  const open = screen.getByRole("button", { name: "Open local repository", pressed: false });
+
+  await user.click(open);
+  expect(clone.style.borderStyle).toBe("solid");
+  expect(open.style.borderStyle).toBe("solid");
+  await user.click(clone);
+  expect(open.style.borderStyle).toBe("solid");
+});
+
 describe("AddRepositoryDialog — settlement after the dialog has closed", () => {
   it("reports a discarded-succeeded clone settlement, with the response's correlation id and no path/URL", async () => {
     const user = userEvent.setup();
