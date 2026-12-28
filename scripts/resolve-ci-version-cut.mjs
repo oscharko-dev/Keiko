@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Run from the base checkout in Change scope. Read the proposed merge as Git
+// objects only. A missing proof or failed reproduction always costs the full plan.
+import { execFileSync } from "node:child_process";
+import { resolveHostExecutable } from "./lib/host-executable.mjs";
+import { greenBase, versionCut } from "./lib/ci-version-cut.mjs";
+import { reproduceCut } from "./lib/ci-version-replay.mjs";
+import { changedEntries } from "./select-ci-tests.mjs";
+
+const SHA = /^[a-f0-9]{40}$/u;
+
+function git(cwd, ...args) {
+  return execFileSync(resolveHostExecutable("git"), args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function readBlob(cwd, ref, path) {
+  const blob = git(cwd, "show", `${ref}:${path}`);
+  if (blob.includes("\uFFFD") || blob.includes("\0")) throw new Error(path);
+  return blob;
+}
+
+function changes(cwd, base, candidate) {
+  const modeChange = git(cwd, "diff", "--summary", "--no-renames", base, candidate, "--");
+  if (modeChange) throw new Error(modeChange.trim().split("\n")[0]);
+  return changedEntries(cwd, base, candidate);
+}
+
+export async function inspectCut({ base, candidate, cwd, prove, reproduce = reproduceCut }) {
+  if (!SHA.test(base) || !SHA.test(candidate) || git(cwd, "rev-parse", "HEAD").trim() !== base) {
+    throw new Error("unverified checkout");
+  }
+  return versionCut({
+    entries: changes(cwd, base, candidate),
+    before: (path) => readBlob(cwd, base, path),
+    after: (path) => readBlob(cwd, candidate, path),
+    prove,
+    regenerate: (next) => reproduce(base, next, cwd),
+  });
+}
+
+async function actions(path, token) {
+  const response = await fetch(`https://api.github.com${path}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`actions lookup returned ${response.status}`);
+  return response.json();
+}
+
+export async function releasePlan(env, cwd, request = actions) {
+  const base = env.KEIKO_CHANGE_BASE_SHA;
+  const candidate = env.KEIKO_CANDIDATE_SHA;
+  const head = env.KEIKO_CHANGE_HEAD_SHA;
+  const repo = env.GITHUB_REPOSITORY;
+  if (env.GITHUB_EVENT_NAME !== "pull_request" || env.GITHUB_BASE_REF !== "dev" ||
+      env.KEIKO_HEAD_REPOSITORY !== repo || !repo || !SHA.test(candidate) ||
+      !SHA.test(base) || !SHA.test(head) || env.KEIKO_CI_FULL_TESTS && env.KEIKO_CI_FULL_TESTS !== "false") {
+    return { cut: false, reason: "event or override" };
+  }
+  try {
+    if (git(cwd, "show", "-s", "--format=%P", candidate).trim() !== `${base} ${head}`) {
+      return { cut: false, reason: "candidate parents" };
+    }
+    const prove = () => greenBase(repo, base, (path) => request(path, env.GITHUB_TOKEN));
+    return await inspectCut({ base, candidate, cwd, prove });
+  } catch (error) {
+    return { cut: false, reason: error.message };
+  }
+}
+
