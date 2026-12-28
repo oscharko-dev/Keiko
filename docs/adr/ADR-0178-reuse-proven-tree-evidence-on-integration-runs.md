@@ -87,6 +87,11 @@ The package matrix grew from four to six shards on 2026-12-05: at four, the slow
 37-44 minutes on `dev` and crossed the job's 45-minute limit on a slower runner. When a shard
 nears that limit, add shards rather than raise the limit.
 
+A pull-request run that had a base plan (its `Checks selected by the base plan` job was not
+skipped) lends nothing: the plan leaves steps and matrix legs out of jobs that still report
+success. `dev` then measures the merged tree again, and a correction run inherits no result from
+such a run.
+
 Firefox and the other UI browser journeys execute in parallel. The required `ci` aggregate
 joins both job results and rejects a failed, cancelled, missing or unexpected skipped Firefox
 result, including when tree reuse is claimed. Only the existing Editor fast-path exception

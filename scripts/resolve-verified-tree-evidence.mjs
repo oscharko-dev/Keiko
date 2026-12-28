@@ -359,6 +359,18 @@ export async function resolveGreenPullRequestRun(
   return null;
 }
 
+// A base plan (docs/qa/test-concept.md) leaves steps and matrix legs out of jobs that still conclude
+// `success`, so no job of such a run proves what a later tree would skip.
+export const PLAN_CHECKS_JOB_NAME = "Checks selected by the base plan";
+
+function ranBasePlan(conclusion) {
+  return conclusion !== undefined && conclusion !== "skipped";
+}
+
+function isBasePlanRun(job) {
+  return job.name === PLAN_CHECKS_JOB_NAME && ranBasePlan(job.conclusion);
+}
+
 /**
  * A run only counts as evidence when every job this integration run is about to skip actually
  * EXECUTED there and concluded `success`. A skipped job in the candidate would otherwise let an
@@ -380,6 +392,7 @@ export async function candidateProvedEveryReusedJob(
   if (!Array.isArray(jobs)) {
     return false;
   }
+  if (jobs.some(isBasePlanRun)) return false;
   const passed = jobs.filter(
     (job) => /** @type {{ conclusion?: unknown }} */ (job).conclusion === "success",
   );
@@ -558,9 +571,10 @@ function crossPlatformAgain(conclusions, proven) {
  * @returns {Proof & { lane: "full" | "hotfix" }}
  */
 export function proofOf(conclusions) {
-  const hotfix = conclusions.get(HOTFIX_LANE_JOB_NAME) === "success";
+  const lent = ranBasePlan(conclusions.get(PLAN_CHECKS_JOB_NAME)) ? new Map() : conclusions;
+  const hotfix = lent.get(HOTFIX_LANE_JOB_NAME) === "success";
   const proven = ({ name }) =>
-    conclusions.get(name) === "success" || (hotfix && HOTFIX_SKIPPED_JOB_NAMES.includes(name));
+    lent.get(name) === "success" || (hotfix && HOTFIX_SKIPPED_JOB_NAMES.includes(name));
   /** @type {Proof} */
   const proof = { gates: [], legs: {}, unproven: [] };
   const sort = (key, legs, again) => {
@@ -579,7 +593,7 @@ export function proofOf(conclusions) {
     const failed = legs.filter((leg) => !proven(leg));
     sort(key, legs, failed);
   }
-  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformAgain(conclusions, proven));
+  sort(CROSS_PLATFORM.gate, CROSS_PLATFORM.legs, crossPlatformAgain(lent, proven));
   return { ...proof, lane: hotfix ? "hotfix" : "full" };
 }
 
@@ -661,7 +675,9 @@ export async function restoreCorrections(
     if (!producerOf(run, repo, pull, id)) return;
     const previous = await list(repo, id, token);
     if (!recordsOf(previous).includes("CI base " + parent)) return;
-    inheritMeasurements(entries, conclusions, conclusionsOf(previous), indices);
+    const measuredThere = conclusionsOf(previous);
+    if (ranBasePlan(measuredThere.get(PLAN_CHECKS_JOB_NAME))) return;
+    inheritMeasurements(entries, conclusions, measuredThere, indices);
   }
   return claims.reduce((previous, claim) => previous.then(() => restore(claim)), Promise.resolve());
 }

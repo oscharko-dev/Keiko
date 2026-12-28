@@ -9,6 +9,7 @@ import {
   candidateProvedEveryReusedJob,
   MAC_PROOF_JOB,
   MAC_SMOKE_JOB,
+  PLAN_CHECKS_JOB_NAME,
   MAC_PROOF_STEP,
   provenGates,
   provenLegs,
@@ -222,6 +223,24 @@ describe("candidateProvedEveryReusedJob", () => {
     "Coverage shard (scripts 2/3)",
     "Coverage shard (scripts 3/3)",
   ].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
+
+  // A planned run reduces steps and matrix legs inside jobs that still conclude `success`.
+  it("lends nothing from a run that had a base plan", async () => {
+    const planned = [...everyJob, { name: PLAN_CHECKS_JOB_NAME, conclusion: "success" }];
+    stubFetch({ "/jobs": { body: { jobs: planned } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+    const proof = proofOf(new Map(planned.map(({ name, conclusion }) => [name, conclusion])));
+    expect(proof.gates).toEqual([]);
+    expect(proof.legs).toEqual({});
+    const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+    expect(workflow.jobs["plan-checks"].name).toBe(PLAN_CHECKS_JOB_NAME);
+  });
+
+  it("still lends from a run whose plan job was skipped", async () => {
+    const unplanned = [...everyJob, { name: PLAN_CHECKS_JOB_NAME, conclusion: "skipped" }];
+    stubFetch({ "/jobs": { body: { jobs: unplanned } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(true);
+  });
 
   it("accepts a regular PR with three hosted portable proofs and no Intel leg", async () => {
     stubFetch({ "/jobs": { body: { jobs: everyJob } } });

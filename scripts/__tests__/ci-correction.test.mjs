@@ -15,6 +15,7 @@ import {
   proofOf,
   CROSS_PLATFORM,
   restoreCorrections,
+  PLAN_CHECKS_JOB_NAME,
 } from "../resolve-verified-tree-evidence.mjs";
 import { inheritMeasurements, receipt } from "../lib/ci-correction.mjs";
 import { parse } from "yaml";
@@ -394,6 +395,21 @@ describe("omitted Windows legs on dev", () => {
       expect(proof.legs[CROSS_PLATFORM.gate]).toEqual([install.leg, optional.leg]);
     },
   );
+  it("inherits nothing from a producer that ran a base plan", async () => {
+    const states = new Map();
+    const list = async () =>
+      new Map([
+        resolver(""),
+        [PLAN_CHECKS_JOB_NAME, { conclusion: "success" }],
+        ...[full, install, optional].map(({ name }) => [name, { conclusion: "success" }]),
+      ]);
+    await restoreCorrections(pull.repo, merged, new Map([resolver(claim)]), states, "test", {
+      parent: base,
+      read: async () => run,
+      list,
+    });
+    expect([...states.values()]).not.toContain("success");
+  });
   it("runs every claimed leg again on a different parent", async () => {
     const states = new Map([[mac.name, "rests-on-mac-proof"]]);
     await restoreCorrections(pull.repo, merged, new Map([resolver(claim)]), states, "test", {
