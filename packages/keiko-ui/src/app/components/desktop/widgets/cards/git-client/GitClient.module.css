@@ -323,7 +323,7 @@
   padding: var(--space-1) var(--space-4);
   --pill-tone: var(--text-secondary);
 
-  border: 1px solid color-mix(in oklch, var(--pill-tone) 42%, transparent);
+  border: 1px solid color-mix(in oklch, var(--pill-tone, var(--text-secondary)) 42%, transparent);
   border-radius: var(--radius-pill);
   background: var(--surface-inset);
   color: var(--text-secondary);
@@ -367,7 +367,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--pill-tone);
+  background: var(--pill-tone, var(--text-secondary));
 }
 .cmpCodes {
   margin: 0;
