@@ -24,7 +24,7 @@ describe("subprocess coverage", () => {
   });
   it("deduplicates child script URLs and preserves cold edges", () => {
     const source =
-      'import { requireNormalPriority } from "./scripts/lib/measurement-host.mjs"; requireNormalPriority(()=>0);';
+      'import { coverageSelection } from "./scripts/lib/ci-test-selection.mjs"; coverageSelection("");';
     for (let i = 0; i < 2; i += 1)
       expect(
         execFileSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8" }),
@@ -70,6 +70,53 @@ it("retains V8 functions and zero counts from children and skips runtime interna
     writeFileSync(join(directory, "coverage-1-2-5.json"), "truncated");
     expect(() => childProfiles(directory, root, () => undefined)).toThrow(SyntaxError);
   } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("reports an interrupted Node write and credits only complete scripts before it", () => {
+  const directory = mkdtempSync(join(tmpdir(), "interrupted-node-"));
+  const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+  try {
+    const url = pathToFileURL(join(directory, "scripts", "complete.mjs")).href;
+    const complete = { scriptId: "9", url, functions: [] };
+    const interrupted = JSON.stringify({ result: [complete, { scriptId: "10", url }] }).slice(
+      0,
+      -6,
+    );
+    writeFileSync(join(directory, "coverage-2-3-4.json"), interrupted);
+    writeFileSync(
+      join(directory, "coverage-2-3-5.json"),
+      '{"result":[{"scriptId":"1","url":"node:fs',
+    );
+    const reports = [];
+    childProfiles(directory, directory, (_, profile) => reports.push(profile.result));
+    expect(reports).toEqual([[complete]]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("incomplete V8 profile"));
+    writeFileSync(join(directory, "coverage-2-3-6.json"), '{"result":[{"scriptId":1,FALSE}]}');
+    expect(() => childProfiles(directory, directory, () => undefined)).toThrow(SyntaxError);
+  } finally {
+    warn.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("keeps the last complete V8 script even when the stream ends before a separator", () => {
+  const directory = mkdtempSync(join(tmpdir(), "last-script-"));
+  const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+  try {
+    const url = pathToFileURL(join(directory, "scripts", "last.mjs")).href;
+    const complete = { scriptId: "7", url, functions: [{ functionName: '}"[{', ranges: [] }] };
+    const prefix = JSON.stringify({ result: [complete] }).slice(0, -2);
+    for (const tail of ["", ",", "]," + '"source-map-cache":{"incomplete":"']) {
+      writeFileSync(join(directory, "coverage-2-3-7.json"), prefix + tail);
+      const receive = vi.fn();
+      childProfiles(directory, directory, receive);
+      expect(receive).toHaveBeenCalledWith("coverage-2-3-7.json", { result: [complete] });
+    }
+  } finally {
+    warn.mockRestore();
     rmSync(directory, { recursive: true, force: true });
   }
 });

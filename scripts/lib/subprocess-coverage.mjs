@@ -8,10 +8,56 @@ import { fileURLToPath } from "node:url";
 
 const childEnvironment = "raw-node-subprocess";
 
+// On a terminal interrupt Node can die writing its exit profile. Locate the
+// last closed script in the native result array, including nested ranges and
+// escaped names. JSON.parse still validates the entire retained prefix.
+function depthChange(character) {
+  if (character === "{" || character === "[") return 1;
+  if (character === "}" || character === "]") return -1;
+  return 0;
+}
+
+function completeScripts(raw) {
+  let quoted = false;
+  let depth = 0;
+  let end = 0;
+  for (const token of raw.matchAll(/\\.|["{}[\]]/gu)) {
+    const character = token[0];
+    if (character === '"') quoted = !quoted;
+    if (quoted) continue;
+    depth += depthChange(character);
+    if (depth === 2 && character === "}") end = token.index + 1;
+    if (depth === 1 && character === "]") break;
+  }
+  return end === 0 ? { result: [] } : JSON.parse(raw.slice(0, end) + "]}");
+}
+
+function atEndOfProfile(raw, error) {
+  return (
+    raw.startsWith('{"result":[{"scriptId":"') &&
+    (error.message.startsWith("Unexpected end of JSON input") ||
+      error.message.includes("at position " + raw.length + " (line "))
+  );
+}
+
+function readProfile(path) {
+  const raw = readFileSync(path, "utf8");
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    if (!atEndOfProfile(raw, error)) throw error;
+    const profile = completeScripts(raw);
+    process.emitWarning(
+      "interrupted Node write: incomplete V8 profile, counting complete scripts only",
+    );
+    return profile;
+  }
+}
+
 export function childProfiles(directory, root, receive) {
   for (const name of readdirSync(directory)) {
     if (!/^coverage-\d+-\d+-\d+\.json$/u.test(name)) continue;
-    const profile = JSON.parse(readFileSync(join(directory, name), "utf8"));
+    const profile = readProfile(join(directory, name));
     const result = profile.result.filter(({ url }) => {
       if (!url.startsWith("file://")) return false;
       const path = relative(root, fileURLToPath(url)).split(sep).join("/");
