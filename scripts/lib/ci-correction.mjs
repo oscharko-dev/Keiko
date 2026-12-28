@@ -34,6 +34,7 @@ export const policy = Object.freeze({
   // Branch, admission, scan and aggregation bind the current event or complete history.
   "protected-branch-gate": null,
   "change-scope": null,
+  "measurement-records": null,
   "verified-tree": null,
   "hotfix-lane": null,
   "secret-scan": null,

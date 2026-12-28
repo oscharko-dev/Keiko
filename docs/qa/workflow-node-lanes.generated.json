@@ -12,6 +12,7 @@
     ".github/workflows/ci.yml:cross-platform-smoke",
     ".github/workflows/ci.yml:firefox-smoke",
     ".github/workflows/ci.yml:hotfix-lane",
+    ".github/workflows/ci.yml:measurement-records",
     ".github/workflows/ci.yml:portable-secure-read",
     ".github/workflows/ci.yml:repository-lint",
     ".github/workflows/ci.yml:secret-scan",
@@ -79,7 +80,7 @@
     ".github/workflows/workbench-journeys.yml:review"
   ],
   "governedRuntimePins": {
-    ".github/workflows/ci.yml": 20,
+    ".github/workflows/ci.yml": 21,
     ".github/workflows/e2e-extended.yml": 2,
     ".github/workflows/release.yml": 4,
     ".github/workflows/portable-assets.yml": 8,

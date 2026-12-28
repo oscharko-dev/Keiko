@@ -451,3 +451,22 @@ entry points. A schedule or manual full control still allocates the real Mac run
   signal that gates no release (ADR-0131 amendment 2026-12-19, #4812).
 - `scripts/__tests__/verified-tree-evidence-reuse.test.mjs` pins both halves: that every job in D1
   carries the guard and can resolve it, and that the aggregate's fail-closed verdicts in D4 hold.
+
+### D13. Committed measurements have their own CI plan
+
+A dev pull request uses the trusted base and the two parents of the merge candidate.
+A dev push compares the event's previous commit with the checked-out descendant. The
+full-test override wins. A nonempty diff consisting only of ordinary added or updated
+release calibration and performance evidence JSON, performance budget JSON in scripts,
+and the performance evidence guide takes the measurement plan. A deletion, another
+path, a missing parent or an invalid comparison keeps the regular selector.
+
+A path filter on the workflow would also discard the readers and the required result.
+Reusing a green workspace receipt would depend on its retention and could misstate
+what the merge measured. Instead, the separate job builds the readers and tests their
+committed inputs on each event. Pull requests also run the release evidence decision.
+Pushes judge the stored documents directly. Branch admission, scope, tree resolution,
+the secret scan and the aggregate still run. The aggregate requires every reader and
+control to pass and the product gates to be skipped. The plan publishes no full-suite
+receipt. Publication still needs its own successful product evidence. A manual full
+run can provide it on a records-only release commit.

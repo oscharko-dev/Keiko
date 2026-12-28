@@ -243,7 +243,12 @@ function runResolver(env) {
 
 describe("every expensive job is gated on proven-tree evidence", () => {
   it.each(GATED_JOBS)("%s carries EXACTLY the approved condition", (name) => {
-    expect(String(jobs[name].if)).toBe(EXPECTED_CONDITIONS[name]);
+    expect(String(jobs[name].if)).toBe(
+      EXPECTED_CONDITIONS[name].replace(
+        " }}",
+        " && needs.verified-tree.outputs.measurements-only != 'true' }}",
+      ),
+    );
   });
 
   it("names an expected condition for every gated job, so none is added unchecked", () => {
@@ -985,5 +990,71 @@ describe("Coverage and SonarCloud reuses the proving run's coverage only when it
     for (const result of ["skipped", "failure", "cancelled"]) {
       expect(run({ ...executed, SCRIPTS_RESULT: result }), result).toBe(1);
     }
+  });
+});
+
+describe("measurement record admission", () => {
+  it("requires the readers, scope, branch, resolver and scan on both events", () => {
+    const results = {
+      ...REUSING,
+      TREE_VERIFIED: "false",
+      PROVEN_GATES: "",
+      MEASUREMENTS_ONLY: "true",
+      MEASUREMENTS_RESULT: "success",
+    };
+    for (const CI_EVENT_NAME of ["push", "pull_request"]) {
+      const lane = { ...results, CI_EVENT_NAME };
+      expect(runAggregator(lane)).toBe(0);
+      for (const key of [
+        "MEASUREMENTS_RESULT",
+        "CHANGE_SCOPE_RESULT",
+        "VERIFIED_TREE_RESULT",
+        "SECRET_SCAN_RESULT",
+        "PROTECTED_BRANCH_RESULT",
+        "UI_RESULT",
+      ])
+        expect(runAggregator({ ...lane, [key]: "failure" })).not.toBe(0);
+      expect(runAggregator({ ...lane, MEASUREMENTS_ONLY: "false" })).not.toBe(0);
+    }
+  });
+  it("routes the product jobs through the selector and verifies records on both events", () => {
+    for (const [id, job] of Object.entries(jobs)) {
+      if (
+        [
+          "protected-branch-gate",
+          "change-scope",
+          "verified-tree",
+          "secret-scan",
+          "ci",
+          "measurement-records",
+          "hotfix-lane",
+          "sbom-provenance",
+        ].includes(id)
+      )
+        continue;
+      expect(job.if, id).toContain("needs.verified-tree.outputs.measurements-only != 'true'");
+    }
+    const lane = jobs["measurement-records"];
+    expect(lane.if).toContain("needs.change-scope.outputs.measurements-only == 'true'");
+    expect(
+      lane.steps.filter((step) => step.run?.startsWith("npm run check:")).map((step) => step.if),
+    ).toEqual(Array(3).fill("github.event_name == 'push'"));
+    expect(
+      lane.steps.find((step) => step.run === "node scripts/check-release-pr-evidence.mjs").if,
+    ).toBe("github.event_name == 'pull_request'");
+    const commands = lane.steps.map((step) => step.run).join("\n");
+    for (const check of [
+      "check:tool-catalog-performance",
+      "check:perf-evidence:coding-runtime",
+      "check-release-pr-evidence.mjs",
+      ...[
+        "scripts/__tests__/coding-issue-journey-functional-evidence.test.mjs",
+        "scripts/__tests__/coding-runtime-performance-reference.test.mjs",
+        "scripts/__tests__/instrument-msa.test.mjs",
+        "scripts/__tests__/tool-catalog-conformance.test.mjs",
+        "scripts/__tests__/tool-catalog-portable-evidence.test.mjs",
+      ],
+    ])
+      expect(commands).toContain(check);
   });
 });
