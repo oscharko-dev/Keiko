@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "edc17c29523bbabb008562d8a0a0483618a2dcf5103b17d122bcd789af95e961",
+    "catalogDigest": "819ec4f2fcd4a777d2c39c7325215414376a3688cd1df85fbe397351f616a5f6",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -37286,8 +37286,8 @@
         "failureClasses": ["git-delivery-readiness-provider"],
         "proofIds": ["git.delivery.readiness.observed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:56",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:258"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:55",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/mergeExecution.ts:257"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -157431,7 +157431,7 @@
     {
       "op": "git.delivery.readiness.observed",
       "category": "process",
-      "site": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:59",
+      "site": "packages/keiko-server/src/gitDelivery/mergeExecution.ts:58",
       "package": "keiko-server"
     },
     {
@@ -157715,7 +157715,7 @@
     {
       "op": "gitDelivery.syncEvidence.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/syncEvidence.ts:108",
+      "site": "packages/keiko-server/src/gitDelivery/syncEvidence.ts:109",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
