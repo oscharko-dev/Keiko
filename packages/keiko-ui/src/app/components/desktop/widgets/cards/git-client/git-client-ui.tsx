@@ -290,8 +290,8 @@ export function MutationOutcome({
     // The banner is block-level structure (a pill, a headline, a code list), which <output> —
     // phrasing content — may not contain, so the container stays a plain <div>; a bare <div>
     // carries no role, so S6819 has nothing to rewrite. The live region is the concise headline
-    // instead of the whole subtree: that <output> owns role="status" natively, and a danger
-    // outcome still overrides the role to "alert" so it keeps its assertive announcement.
+    // instead of the whole subtree. A failed or blocked action keeps its assertive announcement
+    // through role="alert". The visual warning for a blocked action is independent of the role.
     // cmpCard declares display:flex, so the headline stays a blockified flex item.
     <div data-testid={testid} className={styles.cmpCard} data-outcome={tone}>
       <StatusPill tone={tone}>
@@ -299,7 +299,7 @@ export function MutationOutcome({
       </StatusPill>
       <output
         data-testid={`${testid}-headline`}
-        role={tone === "danger" ? "alert" : undefined}
+        role={outcome.status === "blocked" || outcome.status === "failed" ? "alert" : undefined}
         className={styles.cmpOutcomeHeadline}
       >
         {action === undefined

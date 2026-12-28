@@ -41,8 +41,14 @@ describe("Git mutation outcome", () => {
     expect(await screen.findByText(`Commit: ${german}`)).toBeInTheDocument();
   });
 
-  it("announces a blocked operation politely", () => {
+  it("warns visually and announces a blocked action immediately", () => {
     show(outcome({ status: "blocked", blockReason: "checkout-busy" }));
+    expect(screen.getByTestId("git-outcome")).toHaveAttribute("data-outcome", "warning");
+    expect(screen.getByTestId("git-outcome-headline")).toHaveRole("alert");
+  });
+
+  it("announces an approval requirement politely", () => {
+    show(outcome({ status: "approval-required" }));
     expect(screen.getByTestId("git-outcome-headline")).toHaveRole("status");
   });
 
