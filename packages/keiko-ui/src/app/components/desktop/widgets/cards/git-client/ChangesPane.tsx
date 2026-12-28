@@ -499,6 +499,8 @@ function ChangeRow({
     { path: change.path },
   );
   const { dir, name } = splitPath(change.path);
+  // The name starts with what the row shows, in that order (WCAG 2.5.3): file name, then folder.
+  const shownPath = dir === "" ? name : `${name} ${dir}`;
   // The native checkbox is a transparent overlay over an aria-hidden visual box, so the browser's
   // focus ring lands on the invisible input. The box mirrors the input's focus instead, so keyboard
   // users can see which stage toggle is focused (#GEN-UI-FOCUS-007).
@@ -528,14 +530,15 @@ function ChangeRow({
         <button
           type="button"
           title={change.path}
-          aria-label={`${change.path}, ${statusLabel}`}
+          aria-label={`${shownPath}, ${statusLabel}`}
           aria-current={selected ? "true" : undefined}
           onClick={onSelect}
           className={styles.cmpFileButton}
         >
           <span className={styles.cmpFileName}>
-            <span className="rv-sr-only">{statusLabel} </span>
             {name}
+            {/* Text nodes are read joined: without this space the two lines become one word. */}
+            {dir !== "" ? " " : null}
           </span>
           {dir !== "" ? <span className={styles.cmpFileFolder}>{dir}</span> : null}
         </button>

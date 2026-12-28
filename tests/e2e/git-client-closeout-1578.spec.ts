@@ -752,7 +752,7 @@ async function verifyChangesAndCommit(
   await expect
     .poll(() => ledger.stageCalls.length, { message: "stage route called" })
     .toBeGreaterThan(0);
-  const changedFile = changedFiles.getByRole("button", { name: /^src\/app\.ts,/u });
+  const changedFile = changedFiles.getByRole("button", { name: /^app\.ts src\/,/u });
   await expect(changedFile).toBeVisible();
   await changedFile.click();
   await expect(gitWindow.getByRole("group", { name: "Diff scope" })).toBeVisible();

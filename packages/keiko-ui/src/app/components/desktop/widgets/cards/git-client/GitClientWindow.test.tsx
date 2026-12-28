@@ -1116,7 +1116,18 @@ describe("GitClientWindow — repository list", () => {
     act((): void => {
       window.dispatchEvent(new Event("focus"));
     });
-    expect(await screen.findByRole("button", { name: /^src\/index\.ts, / })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^index\.ts src\/, / })).toBeInTheDocument();
+  });
+
+  // WCAG 2.5.3: a person who speaks what the row shows, name first and folder after, must reach it.
+  it("names a changed file by the text its row shows, in that order", async (): Promise<void> => {
+    const getStatus = vi.fn(async () => makeStatusWithChanges());
+    render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
+    const row = await screen.findByRole("button", { name: /index\.ts.*, / });
+    // axe and speech input read the button's text nodes as its label, joined as they stand: what
+    // they read has to open the accessible name word for word, a screen-reader-only span included.
+    expect(row.textContent).toBe("index.ts src/");
+    expect(row.getAttribute("aria-label")).toMatch(/^index\.ts src\/, /u);
   });
 
   // U-35 (#4491): a change made by an IDE or a terminal converges when the document becomes
@@ -1126,7 +1137,7 @@ describe("GitClientWindow — repository list", () => {
     let current = makeStatusWithChanges();
     const getStatus = vi.fn(async (): Promise<GitRepositoryStatusResponse> => current);
     render(<GitClientWindow projectId={REPO_A.path} client={makeClient({ getStatus })} />);
-    await user.click(await screen.findByRole("button", { name: /^src\/index\.ts, / }));
+    await user.click(await screen.findByRole("button", { name: /^index\.ts src\/, / }));
     const summary = await screen.findByLabelText("Summary");
     fireEvent.change(summary, { target: { value: "feat: keep me" } });
     const initialReads = getStatus.mock.calls.length;
@@ -1142,9 +1153,9 @@ describe("GitClientWindow — repository list", () => {
     act((): void => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await screen.findByRole("button", { name: /^scripts\/gen\.js, / });
+    await screen.findByRole("button", { name: /^gen\.js scripts\/, / });
     expect(getStatus.mock.calls.length).toBeGreaterThan(initialReads);
-    expect(screen.getByRole("button", { name: /^src\/index\.ts, / })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^index\.ts src\/, / })).toHaveAttribute(
       "aria-current",
       "true",
     );
@@ -1165,7 +1176,7 @@ describe("GitClientWindow — repository list", () => {
         client={makeClient({ getStatus, getSummary, listBranches })}
       />,
     );
-    await screen.findByRole("button", { name: /^src\/index\.ts, / });
+    await screen.findByRole("button", { name: /^index\.ts src\/, / });
     const before = {
       status: getStatus.mock.calls.length,
       summary: getSummary.mock.calls.length,
@@ -1183,7 +1194,7 @@ describe("GitClientWindow — repository list", () => {
     act((): void => {
       window.dispatchEvent(new Event("focus"));
     });
-    await screen.findByRole("button", { name: /^scripts\/gen\.js, / });
+    await screen.findByRole("button", { name: /^gen\.js scripts\/, / });
     await waitFor((): void => expect(getSummary).toHaveBeenCalledTimes(before.summary + 1));
 
     expect(getStatus).toHaveBeenCalledTimes(before.status + 1);
@@ -1201,7 +1212,7 @@ describe("GitClientWindow — repository list", () => {
     current = makeStatusWithChanges();
     act((): void => notifyWorkspaceFileMutated(REPO_A.path));
     await waitFor((): void => expect(getStatus.mock.calls.length).toBeGreaterThan(reads));
-    await screen.findByRole("button", { name: /^src\/index\.ts, / });
+    await screen.findByRole("button", { name: /^index\.ts src\/, / });
     expect(screen.getByRole("menuitemradio", { name: /feat\/x/ })).toBeInTheDocument();
   });
 

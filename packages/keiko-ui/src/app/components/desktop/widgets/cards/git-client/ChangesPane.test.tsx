@@ -92,11 +92,11 @@ describe("Changed files in German", () => {
       screen.getByRole("checkbox", { name: "Vormerkung von src/b.ts zurücknehmen" }),
     ).toBeChecked();
     for (const name of [
-      "src/a.ts, geändert",
-      "src/b.ts, vorgemerkt: umbenannt",
-      "src/c.ts, vorgemerkt: hinzugefügt; Arbeitsverzeichnis: geändert",
-      "src/d.ts, nicht verfolgt",
-      "src/e.ts, mit Konflikt",
+      "a.ts src/, geändert",
+      "b.ts src/, vorgemerkt: umbenannt",
+      "c.ts src/, vorgemerkt: hinzugefügt; Arbeitsverzeichnis: geändert",
+      "d.ts src/, nicht verfolgt",
+      "e.ts src/, mit Konflikt",
     ]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
