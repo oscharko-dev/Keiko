@@ -1,3 +1,4 @@
+import { GITHUB_COM_WEB_URL } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { realpathSync } from "node:fs";
 import { resolvedLinkedIssueNumbers } from "../coding-context/codingRuntimeIssueIntake.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
@@ -13,23 +14,31 @@ import {
   createGitHubJourneyReader,
   type GitHubObservationReaderDependencies,
   createNodeGitPublishAdapter,
+  GitWorktreeReadError,
   createGitPullRequestAdapter,
   readGitPushRemoteUrls,
+  readGitRemoteUrl,
   readGitRemoteAliases,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import {
-  codingWorkbenchRemoteDigest,
   resolveGitHubIssue,
   type GitHubIssueResolution,
 } from "../coding-context/githubIssueResolution.js";
 import {
   githubIssueReaderRepositoryId,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
+  unrecognisedOriginRecorder,
   isGitHubIssueReaderAuthorized,
 } from "../coding-context/githubIssueReaderAuthorization.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { redactEvidenceString } from "../deps.js";
-import { githubOwnerAndRepoFromRemoteUrl } from "../gitDelivery/branchProtectionPreflight.js";
+import {
+  githubComRepositoryOrigin,
+  githubOriginDigest,
+  githubRepositoryOrigin,
+  remoteNamesGitHubDigest,
+  type GitHubRepositoryOrigin,
+} from "../github/repositoryOrigin.js";
 import {
   DraftDeliveryFailure,
   isIssueBoundContext,
@@ -40,7 +49,7 @@ import {
   type IssueBoundDraftDeliveryRunContext,
 } from "../gitDelivery/draftDeliveryTypes.js";
 import {
-  readVerifiedGitHubOwnerAndRepo,
+  readVerifiedGitHubOrigin,
   readVerifiedRepositoryIdentity,
 } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { logDraftRelatedIssues } from "../gitDelivery/draftRelatedIssuesActivity.js";
@@ -178,6 +187,7 @@ const GIT_DRAFT_TARGET_RESOLVED_OPERATION = defineActivityLogOperation({
         "provider-failed",
         "authority-denied",
         "github-access-required",
+        "github-connection-required",
       ],
     },
     // Absent on the line of an issue-free run, whose target is its `origin` and has no issue.
@@ -211,7 +221,11 @@ const GIT_DRAFT_TARGET_RESOLVED_OPERATION = defineActivityLogOperation({
 });
 
 function targetResolutionErrorKind(reason: TargetFailure["reason"]): ActivityLogErrorKind {
-  if (reason === "authority-denied" || reason === "github-access-required")
+  if (
+    reason === "authority-denied" ||
+    reason === "github-access-required" ||
+    reason === "github-connection-required"
+  )
     return "authority-denied";
   if (reason === "provider-failed") return "unavailable";
   return "conflict";
@@ -293,6 +307,8 @@ export type JourneyReadCompositionDeps = Pick<
 
 export interface ProductionJourneyReadRequest {
   readonly repositoryId: string;
+  /** The delivered repository on its server; the checkout may have been pointed elsewhere since. */
+  readonly repositoryDigest: string;
   readonly correlationId: string;
   readonly signal?: AbortSignal;
 }
@@ -316,6 +332,7 @@ function productionObservationReaderDeps(
       workspace,
       correlationId,
       current: stillAuthorized,
+      repositoryDigest: request.repositoryDigest,
       onTerminated: gitDeliveryTerminationHandler(deps, correlationId),
     }),
   };
@@ -573,6 +590,7 @@ class DraftDeliveryFactory {
       workspace: context.workspace,
       correlationId: context.correlationId,
       current: () => this.live(context),
+      repositoryDigest: this.boundDigest(context),
       onTerminated: gitDeliveryTerminationHandler({ activityLog: this.log }, context.correlationId),
     });
   }
@@ -716,6 +734,7 @@ class DraftDeliveryFactory {
         workspace: context.workspace,
         correlationId: context.correlationId,
         current: () => this.live(context),
+        repositoryDigest: this.boundDigest(context),
         onTerminated,
       }),
     });
@@ -765,8 +784,9 @@ class DraftDeliveryFactory {
   // An issue-free run's `origin`, verified the way an issue-bound run's repository is: still the
   // remote the run was admitted with (its identity digest unchanged) and still configured with a
   // readable push destination. A canonical GitHub push URL naming that same repository is the one
-  // verified remote the publish adapter may dispatch to; anything else (a local path, ssh, a
-  // customer's Git server) is pushed through the pinned `origin` alias (ADR-0085 D1b).
+  // verified remote the publish adapter may dispatch to; on a connected server every push address has
+  // to name it. Anything else of a github.com or foreign origin (a local path, ssh, a customer's Git
+  // server) is pushed through the pinned `origin` alias (ADR-0085 D1b).
   public async resolveBranchTarget(
     context: DraftDeliveryRunContext,
   ): Promise<DraftBranchTargetResolution> {
@@ -792,38 +812,77 @@ class DraftDeliveryFactory {
     const deps = this.adapterDeps(context);
     const aliases = await readGitRemoteAliases(deps);
     if (!aliases.includes("origin")) return { ok: false, reason: "remote-drift" };
-    const identity = await readVerifiedRepositoryIdentity(deps, context.repositoryDigest, aliases);
+    const identity = await readVerifiedRepositoryIdentity(deps, context.repositoryDigest, {
+      aliases,
+      admittedDigest: context.repositoryDigest,
+      resolveOrigin: (remoteUrl) => this.observedOrigin(remoteUrl, context),
+    });
     if (identity.kind === "local" || identity.digest !== context.repositoryDigest)
       return { ok: false, reason: "remote-drift" };
     const pushUrls = await readGitPushRemoteUrls(deps, "origin");
     if (!this.live(context)) return { ok: false, reason: "authority-denied" };
     if (pushUrls.length === 0) return { ok: false, reason: "remote-drift" };
-    const url = pushUrls.length === 1 ? canonicalGitHubPushUrl(pushUrls[0]) : undefined;
-    if (url !== undefined && !this.remoteMatchesDigest(url, context.repositoryDigest))
+    const target = await this.verifiedOrigin(deps, identity.kind, context);
+    if (!target.ok) return target;
+    if (!this.pushesStay(pushUrls, target.origin, context))
       return { ok: false, reason: "remote-drift" };
-    const target = await this.verifiedOrigin(deps, identity.kind, context.repositoryDigest);
-    if (target.ok) this.destinations.set(context, url);
+    this.destinations.set(context, this.pushDestination(pushUrls, identity.kind)?.url);
     return target;
   }
 
-  // A verified github.com origin also answers its live `owner/repository`, which the run's
-  // repository-bound record names (ADR-0086 D13); any other remote answers none. A github.com origin
-  // that no longer resolves to the identity the run was admitted with is drift.
+  // A push address recognised as another repository would carry the commit to a server the record
+  // never names. On a connected server an unrecognised one would too. github.com keeps its rule: an
+  // address Keiko cannot classify, such as an SSH host alias, is the person's own Git configuration.
+  // A run on a foreign origin names no repository; only a github.com address is foreign to it.
+  private pushesStay(
+    pushUrls: readonly string[],
+    server: GitHubRepositoryOrigin | undefined,
+    context: DraftDeliveryRunContext,
+  ): boolean {
+    if (server === undefined)
+      return pushUrls.every((url) => githubComRepositoryOrigin(url) === undefined);
+    const hosted = server.webUrl === GITHUB_COM_WEB_URL;
+    const origins = pushUrls.map((url) => githubRepositoryOrigin(this.deps, url));
+    return origins.every((origin) =>
+      origin === undefined ? hosted : this.remoteMatches(origin, context),
+    );
+  }
+
+  // The one address a verified push may contact: the canonical github.com spelling, or the address
+  // the GitHub Pod binds on a connected server. A run on a foreign origin names no address here and
+  // stays a branch push, also when its server is connected while the run is under way; that push
+  // then uses the connection, as every push to a connected server does.
+  private pushDestination(
+    pushUrls: readonly string[],
+    kind: "github-origin" | "foreign-origin",
+  ): { readonly url: string; readonly origin: GitHubRepositoryOrigin } | undefined {
+    const [pushUrl] = pushUrls;
+    if (pushUrl === undefined || pushUrls.length > 1) return undefined;
+    const hosted = canonicalGitHubPushUrl(pushUrl);
+    if (hosted === undefined && kind === "foreign-origin") return undefined;
+    const origin = githubRepositoryOrigin(this.deps, hosted ?? pushUrl);
+    if (origin === undefined) return undefined;
+    // A github.com address that is not canonical is no push destination, as before.
+    if (hosted === undefined && origin.webUrl === GITHUB_COM_WEB_URL) return undefined;
+    return { url: hosted ?? `${origin.webUrl}/${origin.ownerAndRepo}.git`, origin };
+  }
+
+  // A verified GitHub origin also answers its live server and repository, which the run's
+  // repository-bound record names (ADR-0086 D13); any other remote answers none. One whose server is
+  // no longer connected says so; one that names another repository is drift.
   private async verifiedOrigin(
     deps: ReturnType<DraftDeliveryFactory["adapterDeps"]>,
     kind: "github-origin" | "foreign-origin",
-    repositoryDigest: string,
+    context: DraftDeliveryRunContext,
   ): Promise<DraftBranchTargetResolution> {
     if (kind !== "github-origin") return { ok: true };
-    const repository = await readVerifiedGitHubOwnerAndRepo(deps);
-    return repository !== undefined && codingWorkbenchRemoteDigest(repository) === repositoryDigest
-      ? { ok: true, repository: repository.toLowerCase() }
+    const origin = await readVerifiedGitHubOrigin(deps, (remoteUrl) =>
+      this.observedOrigin(remoteUrl, context),
+    );
+    if (origin === undefined) return { ok: false, reason: "github-connection-required" };
+    return this.remoteMatches(origin, context)
+      ? { ok: true, origin }
       : { ok: false, reason: "remote-drift" };
-  }
-
-  private remoteMatchesDigest(url: string, repositoryDigest: string): boolean {
-    const remote = githubOwnerAndRepoFromRemoteUrl(url);
-    return remote !== undefined && codingWorkbenchRemoteDigest(remote) === repositoryDigest;
   }
 
   public async resolveTarget(
@@ -846,7 +905,7 @@ class DraftDeliveryFactory {
     return result;
   }
 
-  // An issue-free run on a github.com origin has no issue to read; it is held to the repository it
+  // An issue-free run on a GitHub origin has no issue to read; it is held to the repository it
   // was admitted with and to the checkout's GitHub grant, which its pull request needs as an
   // issue-bound run's does (ADR-0086 D13). Its push needs neither and never comes through here.
   // Such a run was admitted without that grant, so a missing one is named for what the person can
@@ -854,15 +913,12 @@ class DraftDeliveryFactory {
   private issueFreeTarget(
     context: DraftDeliveryRunContext,
     root: string,
-    url: string,
+    origin: GitHubRepositoryOrigin,
   ): DraftDeliveryTargetResolution {
     const grant = { correlationId: context.correlationId, activityLog: this.log };
     if (!isGitHubIssueReaderAuthorized(this.deps, root, grant))
       return { ok: false, reason: "github-access-required" };
-    const repository = githubOwnerAndRepoFromRemoteUrl(url);
-    return repository === undefined
-      ? { ok: false, reason: "remote-drift" }
-      : { ok: true, repository };
+    return { ok: true, origin };
   }
 
   private async resolveFresh(
@@ -872,8 +928,8 @@ class DraftDeliveryFactory {
     const before = await this.readDestination(context, root);
     if (!before.ok) return before;
     const issue = isIssueBoundContext(context)
-      ? await this.resolveAcceptedIssue(context, root)
-      : this.issueFreeTarget(context, root, before.url);
+      ? await this.resolveAcceptedIssue(context, root, before.origin)
+      : this.issueFreeTarget(context, root, before.origin);
     if (!issue.ok) return issue;
     const after = await this.readDestination(context, root);
     if (!after.ok) return after;
@@ -885,7 +941,7 @@ class DraftDeliveryFactory {
   private async readDestination(
     context: DraftDeliveryRunContext,
     root: string,
-  ): Promise<{ ok: true; url: string } | TargetFailure> {
+  ): Promise<{ ok: true; url: string; origin: GitHubRepositoryOrigin } | TargetFailure> {
     // The REPOSITORY root the issue was read from, never the managed worktree: the worktree lives
     // under the state directory, which the workspace deny list (`.keiko/**`) keeps outside the
     // governed content surface, so evaluating its remote answered `remote-unreadable` and refused
@@ -893,33 +949,68 @@ class DraftDeliveryFactory {
     // Workbench run 17, 2026-09-10). A worktree shares its repository's remotes; `originalRoot`
     // already resolved and authorized exactly that root, and `resolveAcceptedIssue` reads the issue
     // through it. The push URL below is still read from the worktree's own Git configuration.
-    const fetchRemote = await githubRemoteOwnerAndRepoFor(
+    const fetchRemote = await githubRemoteOriginFor(
       root,
-      this.deps.env,
+      this.deps,
       this.deps.codingContextGitHubRemoteResolver,
       { activityLog: this.log, correlationId: context.correlationId, signal: context.signal },
     );
     if (!this.live(context, root)) return { ok: false, reason: "authority-denied" };
+    if (fetchRemote === undefined) return this.unresolvedOrigin(context);
     if (!this.remoteMatches(fetchRemote, context)) return { ok: false, reason: "remote-drift" };
     const pushUrls = await readGitPushRemoteUrls(this.adapterDeps(context), "origin");
     if (!this.live(context, root)) return { ok: false, reason: "authority-denied" };
-    const url = pushUrls.length === 1 ? canonicalGitHubPushUrl(pushUrls[0]) : undefined;
-    if (url === undefined || !this.remoteMatches(githubOwnerAndRepoFromRemoteUrl(url), context))
+    const push = this.pushDestination(pushUrls, "github-origin");
+    if (push === undefined || !this.remoteMatches(push.origin, context))
       return { ok: false, reason: "remote-drift" };
-    return { ok: true, url };
+    return { ok: true, ...push };
   }
 
-  private remoteMatches(remote: string | undefined, context: DraftDeliveryRunContext): boolean {
-    return (
-      remote !== undefined &&
-      codingWorkbenchRemoteDigest(remote) ===
-        (context.issueBinding?.remoteDigest ?? context.repositoryDigest)
+  // `origin` is no GitHub repository now. While it still names the repository the run was admitted
+  // with, what is missing is the connection to its server, which the person can restore.
+  private async unresolvedOrigin(context: DraftDeliveryRunContext): Promise<TargetFailure> {
+    const remoteUrl = await this.readableOrigin(context);
+    if (!this.live(context)) return { ok: false, reason: "authority-denied" };
+    const kept =
+      remoteUrl !== undefined &&
+      githubComRepositoryOrigin(remoteUrl) === undefined &&
+      remoteNamesGitHubDigest(remoteUrl, context.repositoryDigest);
+    return { ok: false, reason: kept ? "github-connection-required" : "remote-drift" };
+  }
+
+  // The failed read itself is already on the log (`github-remote.evaluated`, remote-unreadable).
+  private async readableOrigin(context: DraftDeliveryRunContext): Promise<string | undefined> {
+    return readGitRemoteUrl(this.adapterDeps(context), "origin").catch((error: unknown) => {
+      if (error instanceof GitWorktreeReadError) return undefined;
+      throw error;
+    });
+  }
+
+  // Says on the log why the run's `origin` is not recognised.
+  private observedOrigin(
+    remoteUrl: string,
+    { correlationId, signal }: DraftDeliveryRunContext,
+  ): GitHubRepositoryOrigin | undefined {
+    const observation = { activityLog: this.log, correlationId, signal };
+    return githubRepositoryOrigin(
+      this.deps,
+      remoteUrl,
+      unrecognisedOriginRecorder(remoteUrl, observation),
     );
+  }
+
+  private remoteMatches(remote: GitHubRepositoryOrigin, context: DraftDeliveryRunContext): boolean {
+    return githubOriginDigest(remote) === this.boundDigest(context);
+  }
+
+  private boundDigest(context: DraftDeliveryRunContext): string {
+    return context.issueBinding?.remoteDigest ?? context.repositoryDigest;
   }
 
   private async resolveAcceptedIssue(
     context: IssueBoundDraftDeliveryRunContext,
     root: string,
+    origin: GitHubRepositoryOrigin,
   ): Promise<DraftDeliveryTargetResolution> {
     const result = await resolveGitHubIssue(this.deps, {
       repositoryRoot: root,
@@ -933,7 +1024,7 @@ class DraftDeliveryFactory {
       return { ok: false, reason: "remote-drift" };
     if (canonicalise(result.binding) !== canonicalise(context.issueBinding))
       return { ok: false, reason: "issue-drift" };
-    return { ok: true, repository: result.preview.provenance.ownerAndRepo };
+    return { ok: true, origin };
   }
 
   public record(

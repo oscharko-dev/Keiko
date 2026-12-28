@@ -113,6 +113,22 @@ describe("observed issue journey handoff", () => {
     expect(screen.getByText("Human review required")).toBeInTheDocument();
     expect(screen.queryByText("Issue journey completed")).not.toBeInTheDocument();
   });
+  it("links the issue and pull request on the server that holds the delivered pull request", () => {
+    const { snapshot, outcome } = journeyFixture();
+    const delivery = snapshot.draftDelivery;
+    if (delivery?.pullRequest === undefined) throw new Error("fixture must carry a pull request");
+    const url = "https://git.example.test/github/owner/repository/pull/7";
+    const elsewhere = {
+      ...snapshot,
+      draftDelivery: { ...delivery, pullRequest: { ...delivery.pullRequest, url } },
+    };
+    render(<CodingWorkbenchJourneyOutcome snapshot={elsewhere} outcome={outcome} />);
+    expect(screen.getByRole("link", { name: "Issue #42" })).toHaveAttribute(
+      "href",
+      "https://git.example.test/github/owner/repository/issues/42",
+    );
+    expect(screen.getByRole("link", { name: "Pull request #7" })).toHaveAttribute("href", url);
+  });
   // #3390: once the run has settled, this group is the operator's only CURRENT reading of CI
   // readiness (the CI readiness card reports a settled run's own observations as stale by design),
   // so it must expose the same machine-readable contract that card does -- the qualification lane
@@ -160,7 +176,13 @@ describe("observed issue journey handoff", () => {
         reason: "pull-request-closed" as const,
       },
     };
-    render(<JourneyDetails outcome={outcome} now={NOW.getTime()} />);
+    render(
+      <JourneyDetails
+        outcome={outcome}
+        pullRequestUrl="https://github.com/owner/repository/pull/7"
+        now={NOW.getTime()}
+      />,
+    );
 
     const state = screen.getByTestId("cwb-journey-ci");
     expect(state).toHaveAttribute("data-state", "blocked");

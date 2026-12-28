@@ -25,6 +25,7 @@ import type {
   GitDeliveryEvidenceLifecyclePhase,
   GitDeliveryEvidenceOutcomeClass,
   GitDeliveryEvidencePreviewSummary,
+  GitDeliveryAuthoritySource,
   GitDeliveryEvidenceRecord,
   GitDeliveryEvidenceRef,
   GitDeliveryEvidenceRepoContext,
@@ -66,6 +67,7 @@ export interface GitDeliveryEvidenceBuildInput {
   // The repository path/identity (raw; hashed into repoContext.repoIdHash). Optional.
   readonly repoId?: string | undefined;
   readonly attemptSequence?: number | undefined;
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
   readonly evidenceRef?: GitDeliveryEvidenceRef | undefined;
 }
 
@@ -419,6 +421,7 @@ export function buildGitDeliveryEvidenceRecord(
     repoContext: repoContextFor(inputs, input.snapshot, input.repoId, hash),
     recovery: recoveryFor(outcome, inputs),
     recordedAtMs: deps.now(),
+    ...(input.authoritySource === undefined ? {} : { authoritySource: input.authoritySource }),
     ...(input.evidenceRef !== undefined ? { evidenceRef: input.evidenceRef } : {}),
   };
 }

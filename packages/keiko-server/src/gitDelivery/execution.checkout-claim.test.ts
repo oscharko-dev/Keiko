@@ -56,11 +56,12 @@ function workspace(): WorkspaceInfo {
 }
 
 function deps(): {
+  readonly env: Readonly<Record<string, string>>;
   readonly evidenceStore: EvidenceStore;
   readonly redactor: ReturnType<typeof buildRedactor>;
 } {
   const evidenceStore = { append: vi.fn(), list: vi.fn(() => []) } as unknown as EvidenceStore;
-  return { evidenceStore, redactor: buildRedactor({}) };
+  return { env: {}, evidenceStore, redactor: buildRedactor({}) };
 }
 
 function run(

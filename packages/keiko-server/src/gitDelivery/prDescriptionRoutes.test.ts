@@ -51,7 +51,6 @@ import {
   createCodingRuntimeControlPlane,
   type CodingRuntimeHost,
 } from "../coding-runtime/codingRuntimeControlPlane.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import {
   clearPrDescriptionServiceCache,
   createGitDeliveryPrDescriptionRouteGroup,
@@ -75,10 +74,13 @@ import type {
   PrDescriptionPreview,
 } from "./prDescriptionTypes.js";
 import type { ActiveWorkspaceView } from "../task-workspace/types.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+
+const OWNER_REPO_DIGEST = githubOriginDigest(githubComOrigin("owner/repo"));
 
 const PREVIEW = "/api/git-delivery/pr-description/preview";
 const REVIEW = "/api/git-delivery/pr-description/review";
@@ -249,7 +251,7 @@ async function holdSecondaryDescription(
   const { snapshotDigest } = artifact.binding;
   const runId = "run-1002";
   const scope: GitDeliveryDescriptionAuthorityScope = {
-    remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+    remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
     pr: { ownerAndRepo: "owner/repo", prNumber: 123 },
     snapshotDigest,
     originatingRunId: runId,
@@ -275,7 +277,7 @@ async function holdSecondaryDescription(
   };
   const resolved = resolvePrDescriptionApplicationServiceForContext(
     deps,
-    request,
+    { ...request, remoteDigest: OWNER_REPO_DIGEST },
     () => (stillAuthorized() ? context : undefined),
     options,
     scope,
@@ -363,7 +365,7 @@ async function retainDescriptionForOrigin(
   };
   const resolution = resolvePrDescriptionApplicationServiceForContext(
     deps,
-    target,
+    { ...target, remoteDigest: OWNER_REPO_DIGEST },
     () => (context.stillAuthorized() ? context : undefined),
     {
       serviceFactory: (current) =>
@@ -502,7 +504,7 @@ describe("pr-description routes — mount (#3399)", () => {
   it("requires each background proposal's originating grant for the same PR snapshot", async () => {
     const artifact = await fixture.generateArtifact();
     const scope: GitDeliveryDescriptionAuthorityScope = {
-      remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+      remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
       pr: { ownerAndRepo: "owner/repo", prNumber: 123 },
       snapshotDigest: artifact.binding.snapshotDigest,
     };
@@ -573,14 +575,14 @@ describe("pr-description routes — mount (#3399)", () => {
     const first = resolvePrDescriptionApplicationServiceForRequest(
       firstDeps,
       ctxFor(PREVIEW, firstRequest),
-      firstRequest,
+      { ...firstRequest, remoteDigest: OWNER_REPO_DIGEST },
       "cache-1",
       { serviceFactory: factory },
     );
     const repeated = resolvePrDescriptionApplicationServiceForRequest(
       firstDeps,
       ctxFor(PREVIEW, firstRequest),
-      firstRequest,
+      { ...firstRequest, remoteDigest: OWNER_REPO_DIGEST },
       "cache-2",
       { serviceFactory: factory },
     );
@@ -588,19 +590,28 @@ describe("pr-description routes — mount (#3399)", () => {
     resolvePrDescriptionApplicationServiceForRequest(
       firstDeps,
       ctxFor(PREVIEW, refreshedRequest),
-      refreshedRequest,
+      { ...refreshedRequest, remoteDigest: OWNER_REPO_DIGEST },
       "cache-3",
       { serviceFactory: factory },
     );
     resolvePrDescriptionApplicationServiceForRequest(
       deps(),
       ctxFor(PREVIEW, firstRequest),
-      firstRequest,
+      { ...firstRequest, remoteDigest: OWNER_REPO_DIGEST },
       "cache-4",
       { serviceFactory: factory },
     );
     expect(first.ok && repeated.ok && first.service).toBe(repeated.ok && repeated.service);
     expect(factory).toHaveBeenCalledTimes(3);
+    // The same owner/repo on another server holds its own proposals.
+    resolvePrDescriptionApplicationServiceForRequest(
+      firstDeps,
+      ctxFor(PREVIEW, firstRequest),
+      { ...firstRequest, remoteDigest: "e".repeat(64) },
+      "cache-5",
+      { serviceFactory: factory },
+    );
+    expect(factory).toHaveBeenCalledTimes(4);
   });
 
   // A Chat turn runs on a request-scoped copy of the dependencies (withMarkdownSkillRequestAuthority)
@@ -624,7 +635,7 @@ describe("pr-description routes — mount (#3399)", () => {
       resolvePrDescriptionApplicationServiceForRequest(
         candidate,
         context,
-        request,
+        { ...request, remoteDigest: OWNER_REPO_DIGEST },
         `request-copy-${String(index)}`,
         { serviceFactory: factory },
       ),
@@ -638,7 +649,7 @@ describe("pr-description routes — mount (#3399)", () => {
     const other = resolvePrDescriptionApplicationServiceForRequest(
       withMarkdownSkillRequestAuthority(deps(), context.req),
       context,
-      request,
+      { ...request, remoteDigest: OWNER_REPO_DIGEST },
       "request-copy-other",
       { serviceFactory: factory },
     );
@@ -769,7 +780,7 @@ describe("pr-description routes — admission (#3399)", () => {
     const authority = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
     const snapshotDigest = "e".repeat(64);
     const scope: GitDeliveryDescriptionAuthorityScope = {
-      remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+      remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
       pr: { ownerAndRepo: "owner/repo", prNumber: 123 },
       snapshotDigest,
     };
@@ -1043,6 +1054,22 @@ describe("pr-description routes — preview/approve/apply round trip (#3399)", (
 
     expect(result.status).toBe(200);
     expect(lookupRunIds).toContain("run-a");
+  });
+
+  it("refuses a run admitted for the same repository on another server", async () => {
+    const port = deps().gitDeliveryAuthority;
+    const active = port?.current(new Date().toISOString());
+    if (active === undefined) throw new Error("expected a live run authority fixture");
+    const preview = createHandlePrDescriptionPreview(optionsWithFixtureService());
+    const request = (webUrl: string): ReturnType<typeof preview> => {
+      const repositoryDigest = githubOriginDigest({ webUrl, ownerAndRepo: "owner/repo" });
+      return preview(
+        ctxFor(PREVIEW, body({ language: "en" })),
+        deps({ gitDeliveryAuthority: { current: () => ({ ...active, repositoryDigest }) } }),
+      );
+    };
+    expect((await request("https://github.com")).status).toBe(200);
+    expect((await request("https://git.example.test")).status).toBe(403);
   });
 
   it.each(["governed-assist", "supervised-coding"] as const)(
@@ -1482,7 +1509,11 @@ describe("pr-description reader reconciliation for the journey refresh (#3390)",
     if (repositoryId === undefined) throw new Error("fixture project must resolve a repository id");
     store.updateGitHubIssueReaderAuthorization(repositoryId, true, 0);
   }
-  const target = { ownerAndRepo: "owner/repo", prNumber: 123 };
+  const target = {
+    ownerAndRepo: "owner/repo",
+    remoteDigest: OWNER_REPO_DIGEST,
+    prNumber: 123,
+  };
 
   it("re-observes the applied description under the reader grant, with no run and no authority", async () => {
     await appliedThroughFixture();

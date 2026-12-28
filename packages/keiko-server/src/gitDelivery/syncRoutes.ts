@@ -51,6 +51,7 @@ import {
   isNonEmptyString,
   isPlainObject,
   isSafeGitRef,
+  isValidUserInitiatedMarker,
 } from "./requestGuards.js";
 import {
   createGitDeliveryWorktreeRequestErrors,
@@ -105,10 +106,6 @@ interface ValidatedRequest {
 type Validation =
   | { readonly kind: "ok"; readonly value: ValidatedRequest }
   | { readonly kind: "err"; readonly result: RouteResult };
-
-function isValidUserInitiatedMarker(value: unknown): boolean {
-  return value === undefined || value === true;
-}
 
 function validate(parsed: unknown, executing?: GitSyncOperation): Validation {
   const bad: Validation = { kind: "err", result: SYNC_REQUEST_ERRORS.badRequest };

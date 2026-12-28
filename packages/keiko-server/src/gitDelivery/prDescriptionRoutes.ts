@@ -52,7 +52,6 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitChangeSnapshotService } from "../gitChangeSnapshotService.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import { gitDeliveryActivityErrorKind, resolveProjectWorkspace } from "./execution.js";
 import {
@@ -64,21 +63,21 @@ import {
   scanForbiddenStrings,
   scanUnsafeFormatChars,
 } from "./requestGuards.js";
-import {
-  gitDeliveryAuthorityGate,
-  gitDeliveryRepositoryBindingMismatch,
-} from "./requestPreparation.js";
+import { gitDeliveryAuthorityGate, requestedGitHubOrigin } from "./requestPreparation.js";
 import {
   authorizeGitDeliveryModelEgress,
   DESCRIPTION_AUTHORITY_RUN_ID,
   descriptionAuthorityEnvelopeDigest,
+  namesAdmittedRepository,
 } from "./runBoundAuthority.js";
 import type {
   ActiveGitDeliveryRunAuthority,
   GitDeliveryDescriptionAuthorityScope,
 } from "./runBoundAuthority.js";
 import { depsRoot } from "../request-deps-root.js";
+import { GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS } from "./activityLogDefaults.js";
 import { createPrDescriptionApplicationService } from "./prDescriptionService.js";
+import { githubOriginDigest } from "../github/repositoryOrigin.js";
 import type {
   PrDescriptionApplicationService,
   PrDescriptionContext,
@@ -147,6 +146,8 @@ export interface BaseFields {
   readonly prNumber: number;
   readonly snapshotDigest?: string;
 }
+/** The same fields once the server has verified which repository, on which server, they name. */
+export type BoundBaseFields = BaseFields & { readonly remoteDigest: string };
 type Validation<V> =
   | { readonly kind: "ok"; readonly value: V }
   | { readonly kind: "err"; readonly result: RouteResult };
@@ -277,13 +278,12 @@ interface AdmittedScope {
 }
 
 function descriptionScopeFor(
-  ownerAndRepo: string,
-  prNumber: number,
+  request: BoundBaseFields,
   snapshotDigest: string,
 ): GitDeliveryDescriptionAuthorityScope {
   return {
-    remoteDigest: codingWorkbenchRemoteDigest(ownerAndRepo),
-    pr: { ownerAndRepo, prNumber },
+    remoteDigest: request.remoteDigest,
+    pr: { ownerAndRepo: request.ownerAndRepo, prNumber: request.prNumber },
     snapshotDigest,
   };
 }
@@ -294,7 +294,7 @@ function descriptionScopeFor(
 function admitDescription(
   ctx: RouteContext,
   deps: Pick<UiHandlerDeps, "gitDeliveryAuthority" | "gitDeliveryDescriptionAuthority">,
-  request: BaseFields,
+  request: BoundBaseFields,
   workspace: WorkspaceInfo,
   logSink: ServerLogSink,
   authorityScope?: GitDeliveryDescriptionAuthorityScope,
@@ -306,9 +306,7 @@ function admitDescription(
       ? undefined
       : {
           port: deps.gitDeliveryDescriptionAuthority,
-          scope:
-            authorityScope ??
-            descriptionScopeFor(request.ownerAndRepo, request.prNumber, request.snapshotDigest),
+          scope: authorityScope ?? descriptionScopeFor(request, request.snapshotDigest),
         };
   const gate = gitDeliveryAuthorityGate(
     ctx,
@@ -316,7 +314,7 @@ function admitDescription(
     request.projectId,
     workspace,
     "pull-request",
-    { descriptionApply: true },
+    { descriptionApply: true, repositoryDigest: request.remoteDigest },
     {
       logSink,
       descriptionAuthority,
@@ -346,7 +344,7 @@ function admitDescription(
 // widened to cover it.
 function admittedForRunBoundPullRequest(
   active: Pick<ActiveGitDeliveryRunAuthority, "pullRequest">,
-  request: BaseFields,
+  request: BoundBaseFields,
 ): boolean {
   if (active.pullRequest === undefined) return true;
   return (
@@ -357,14 +355,18 @@ function admittedForRunBoundPullRequest(
 
 export function admitDescriptionModelEgress(
   deps: DescriptionAuthorityDependencies,
-  request: BaseFields,
+  request: BoundBaseFields,
   nowIso: string,
   scope: AdmittedScope,
 ): boolean {
   const authority = bindDescriptionAuthority(deps, scope);
   if (scope.runId !== undefined) {
     const active = authority.gitDeliveryAuthority?.current(nowIso);
-    return active !== undefined && admittedForRunBoundPullRequest(active, request);
+    return (
+      active !== undefined &&
+      namesAdmittedRepository(active, request.remoteDigest) &&
+      admittedForRunBoundPullRequest(active, request)
+    );
   }
   if (
     authority.gitDeliveryDescriptionAuthority === undefined ||
@@ -374,7 +376,7 @@ export function admitDescriptionModelEgress(
   }
   return authorizeGitDeliveryModelEgress(
     authority.gitDeliveryDescriptionAuthority,
-    descriptionScopeFor(request.ownerAndRepo, request.prNumber, request.snapshotDigest),
+    descriptionScopeFor(request, request.snapshotDigest),
     nowIso,
   ).allowed;
 }
@@ -426,10 +428,11 @@ const MAX_CACHED_SERVICES = 512;
 // the canonicalised binding is printable and unambiguous. Snapshot and authority identity are
 // part of that binding so a refreshed Chat scope cannot inherit the first request's context
 // provider or held proposal.
-function cacheKey(request: BaseFields, authorityIdentity: string): string {
+function cacheKey(request: BoundBaseFields, authorityIdentity: string): string {
   return sha256Hex(
     canonicalise([
       request.projectId,
+      request.remoteDigest,
       request.ownerAndRepo.toLowerCase(),
       request.prNumber,
       request.snapshotDigest ?? "run-bound",
@@ -438,7 +441,7 @@ function cacheKey(request: BaseFields, authorityIdentity: string): string {
   );
 }
 
-function backgroundProposalPrefix(request: BaseFields): string {
+function backgroundProposalPrefix(request: BoundBaseFields): string {
   return `${cacheKey(request, DESCRIPTION_AUTHORITY_RUN_ID)}:`;
 }
 
@@ -458,7 +461,7 @@ function serviceCacheFor(deps: UiHandlerDeps): Map<string, CachedDescriptionServ
 // original context, including the originating Workbench run's workspace proof and live grant.
 function heldDescriptionService(
   deps: UiHandlerDeps,
-  request: BaseFields,
+  request: BoundBaseFields,
 ): CachedDescriptionService | undefined {
   const { snapshotDigest } = request;
   if (
@@ -468,7 +471,7 @@ function heldDescriptionService(
   ) {
     return undefined;
   }
-  const scope = descriptionScopeFor(request.ownerAndRepo, request.prNumber, snapshotDigest);
+  const scope = descriptionScopeFor(request, snapshotDigest);
   const key = cacheKey(
     request,
     `${DESCRIPTION_AUTHORITY_RUN_ID}:${descriptionAuthorityEnvelopeDigest(scope)}`,
@@ -526,6 +529,7 @@ function defaultAdapterFactory(
         workspace,
         correlationId: context?.correlationId,
         current: () => context?.stillAuthorized() === true,
+        repositoryDigest: context?.remoteDigest,
       }),
     });
   };
@@ -561,7 +565,7 @@ function buildServiceOptions(
 }
 
 interface PreparedPrDescriptionRequest<V extends BaseFields> {
-  readonly value: V;
+  readonly value: V & BoundBaseFields;
   readonly service: PrDescriptionApplicationService;
   readonly scope: AdmittedScope;
 }
@@ -574,7 +578,7 @@ interface PreparedPrDescriptionRequest<V extends BaseFields> {
 interface DescriptionContextProviderOptions {
   readonly ctx: RouteContext;
   readonly deps: UiHandlerDeps;
-  readonly request: BaseFields;
+  readonly request: BoundBaseFields;
   readonly workspace: WorkspaceInfo;
   readonly correlationId: string;
   readonly logSink: ServerLogSink;
@@ -630,6 +634,7 @@ function readerContextProvider({
     return {
       workspace,
       repository: request.ownerAndRepo,
+      remoteDigest: request.remoteDigest,
       prNumber: request.prNumber,
       accessScope,
       authorityDigest: readerAuthorityDigest(workspace),
@@ -720,6 +725,7 @@ function descriptionContextProvider(
     return {
       workspace,
       repository: request.ownerAndRepo,
+      remoteDigest: request.remoteDigest,
       prNumber: request.prNumber,
       accessScope,
       authorityDigest: reAdmitted.authorityDigest,
@@ -797,8 +803,16 @@ export function resolveWorkbenchDraftDescriptionService(
     : { ok: true, service };
 }
 
+function namesSamePullRequest(context: PrDescriptionContext, request: BoundBaseFields): boolean {
+  return (
+    context.repository.toLowerCase() === request.ownerAndRepo.toLowerCase() &&
+    context.remoteDigest === request.remoteDigest &&
+    context.prNumber === request.prNumber
+  );
+}
+
 function matchingDescriptionContext(
-  request: BaseFields,
+  request: BoundBaseFields,
   workspace: WorkspaceInfo,
   provider: () => PrDescriptionContext | undefined,
   authorityScope: GitDeliveryDescriptionAuthorityScope | undefined,
@@ -807,8 +821,7 @@ function matchingDescriptionContext(
     const context = provider();
     if (
       context?.workspace.root !== workspace.root ||
-      context.repository.toLowerCase() !== request.ownerAndRepo.toLowerCase() ||
-      context.prNumber !== request.prNumber ||
+      !namesSamePullRequest(context, request) ||
       context.originatingRunId !== authorityScope?.originatingRunId
     ) {
       return undefined;
@@ -827,7 +840,7 @@ function matchingDescriptionContext(
  */
 export function resolvePrDescriptionApplicationServiceForContext(
   deps: UiHandlerDeps,
-  request: BaseFields,
+  request: BoundBaseFields,
   contextProvider: () => PrDescriptionContext | undefined,
   options: PrDescriptionRouteOptions = {},
   authorityScope?: GitDeliveryDescriptionAuthorityScope,
@@ -865,7 +878,7 @@ export function resolvePrDescriptionApplicationServiceForContext(
 export function resolvePrDescriptionApplicationServiceForRequest(
   deps: UiHandlerDeps,
   ctx: RouteContext,
-  request: BaseFields,
+  request: BoundBaseFields,
   correlationId: string,
   options: PrDescriptionRouteOptions = {},
   authorityScope?: GitDeliveryDescriptionAuthorityScope,
@@ -910,13 +923,13 @@ export function resolvePrDescriptionApplicationServiceForRequest(
 export async function reconcileDescriptionStatusAsReader(
   deps: UiHandlerDeps,
   workspace: WorkspaceInfo,
-  target: Pick<BaseFields, "ownerAndRepo" | "prNumber">,
+  target: Pick<BoundBaseFields, "ownerAndRepo" | "prNumber" | "remoteDigest">,
   correlationId: string,
   options: PrDescriptionRouteOptions = {},
 ): Promise<PrDescriptionApplicationStatus | null> {
   const seams = options.execution ?? {};
   const logSink = seams.activityLog ?? processServerLogSink();
-  const request: BaseFields = { projectId: workspace.root, ...target };
+  const request: BoundBaseFields = { projectId: workspace.root, ...target };
   const admitted = admitDescriptionReader(deps, workspace, correlationId, logSink);
   if (!admitted.allowed) return null;
   const key = cacheKey(request, `reader:${admitted.scope.authorityDigest}`);
@@ -963,17 +976,22 @@ async function prepare<V extends BaseFields>(
   if (!read.ok) return { ok: false, result: read.result };
   const validation = validate(read.value);
   if (validation.kind === "err") return { ok: false, result: validation.result };
-  const request = validation.value;
-  const workspace = resolveProjectWorkspace(deps, request.projectId);
+  const { value } = validation;
+  const workspace = resolveProjectWorkspace(deps, value.projectId);
   if (workspace === undefined) {
     return { ok: false, result: errResult(404, "GIT_DELIVERY_PR_DESCRIPTION_UNKNOWN_PROJECT") };
   }
   const seams = options.execution ?? {};
   const logSink = seams.activityLog ?? processServerLogSink();
-  if (await gitDeliveryRepositoryBindingMismatch(workspace, request.ownerAndRepo)) {
+  const origin = await requestedGitHubOrigin(deps, workspace, value.ownerAndRepo, {
+    activityLog: logSink,
+    correlationId,
+  });
+  if (origin === undefined) {
     logRepositoryMismatch(logSink, correlationId);
     return { ok: false, result: errResult(403, "GIT_DELIVERY_PR_DESCRIPTION_REPOSITORY_MISMATCH") };
   }
+  const request = { ...value, remoteDigest: githubOriginDigest(origin) };
   const resolved = resolveServiceForRoute(
     admission,
     { ctx, deps, request, workspace, correlationId, logSink },
@@ -1025,97 +1043,68 @@ const APPLY_FIELDS = {
   },
 } as const;
 
-const APPLY_STARTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "pr-description.apply.started",
+const APPLY_REGISTRATION = {
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   category: "process",
-  owner: "keiko-server",
   emitter: "gitDelivery/prDescriptionRoutes.logApplyLifecycle",
   fields: APPLY_FIELDS,
-  causal: "correlation",
+} as const;
+
+const APPLY_STARTED_OPERATION = defineActivityLogOperation({
+  ...APPLY_REGISTRATION,
+  op: "pr-description.apply.started",
   lifecycle: "start",
   analyzerProjection: "timeline",
   failureClasses: ["pr-description-apply"],
   proofIds: ["pr-description.apply.started.emitted-line"],
-  releaseImpact: "patch",
 });
 const APPLY_SUCCEEDED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPLY_REGISTRATION,
   op: "pr-description.apply.succeeded",
-  category: "process",
-  owner: "keiko-server",
-  emitter: "gitDelivery/prDescriptionRoutes.logApplyLifecycle",
-  fields: APPLY_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
   analyzerProjection: "timeline",
   failureClasses: ["pr-description-apply"],
   proofIds: ["pr-description.apply.succeeded.emitted-line"],
-  releaseImpact: "patch",
 });
 const APPLY_BLOCKED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPLY_REGISTRATION,
   op: "pr-description.apply.blocked",
-  category: "process",
-  owner: "keiko-server",
-  emitter: "gitDelivery/prDescriptionRoutes.logApplyLifecycle",
-  fields: APPLY_FIELDS,
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["pr-description-apply-blocked"],
   proofIds: ["pr-description.apply.blocked.emitted-line"],
-  releaseImpact: "patch",
 });
 const APPLY_FAILED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPLY_REGISTRATION,
   op: "pr-description.apply.failed",
-  category: "process",
-  owner: "keiko-server",
-  emitter: "gitDelivery/prDescriptionRoutes.logApplyLifecycle",
-  fields: APPLY_FIELDS,
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["pr-description-apply-failed"],
   proofIds: ["pr-description.apply.failed.emitted-line"],
-  releaseImpact: "patch",
 });
 
 const MODEL_EGRESS_DENIED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   op: "pr-description.model-egress.denied",
   category: "security",
-  owner: "keiko-server",
   emitter: "gitDelivery/prDescriptionRoutes.logModelEgressDenied",
   fields: {},
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["pr-description-model-egress"],
   proofIds: ["pr-description.model-egress.denied.emitted-line"],
-  releaseImpact: "patch",
 });
 
 const PR_DESCRIPTION_REPOSITORY_MISMATCH_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   op: "pr-description.repository.mismatch",
   category: "security",
-  owner: "keiko-server",
   emitter: "gitDelivery/prDescriptionRoutes.logRepositoryMismatch",
   fields: {},
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["pr-description-repository-binding"],
   proofIds: ["pr-description.repository.mismatch.emitted-line"],
-  releaseImpact: "patch",
 });
 
 // Owner audit finding b2-12 (PR #3394): a template-literal `op` is invisible to
@@ -1179,7 +1168,7 @@ function logModelEgressDenied(activityLog: ServerLogSink, correlationId: string)
 
 // #3384 B5-8: the client-supplied `ownerAndRepo` is not the mutation target on its own say-so —
 // it must bind to the resolved project workspace's own `origin` remote, the SAME check every other
-// PR-lifecycle route (`prepareGitDeliveryRequest`'s `ownerAndRepoOf` seam) applies. Body-free,
+// PR-lifecycle route (`prepareGitHubDeliveryRequest`'s `ownerAndRepoOf` seam) applies. Body-free,
 // security-categorized, correlated — matches every other Git delivery authority denial in this file.
 function logRepositoryMismatch(activityLog: ServerLogSink, correlationId: string): void {
   activityLog.write(

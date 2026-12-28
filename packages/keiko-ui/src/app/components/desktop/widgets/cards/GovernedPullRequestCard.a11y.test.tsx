@@ -3,7 +3,7 @@
 // banner; asserts the polite live region exists for async outcome announcements; and asserts readiness /
 // outcome are conveyed by TEXT, not colour alone.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { GovernedPullRequestCard, type GovernedPullRequestClient } from "./GovernedPullRequestCard";
@@ -32,6 +32,13 @@ const PREVIEW: GitDeliveryPrPreviewResponse = {
   suggestedIssueRefs: ["#477"],
   titleByteLength: 10,
   bodyByteLength: 20,
+  headCommitSha: "a".repeat(40),
+  review: {
+    digest: "d".repeat(64),
+    title: "feat: x",
+    headBranch: "claude/issue-477-x",
+    baseBranch: "dev",
+  },
 };
 
 const OUTCOME: GitDeliveryPrExecuteResponse = {
@@ -138,8 +145,8 @@ function fillForm(): void {
   fireEvent.change(screen.getByLabelText("Repository (owner/repo)"), {
     target: { value: "oscharko-dev/Keiko" },
   });
-  fireEvent.change(screen.getByLabelText("Base branch"), { target: { value: "dev" } });
-  fireEvent.change(screen.getByLabelText("Head branch"), {
+  fireEvent.change(screen.getByLabelText("Into"), { target: { value: "dev" } });
+  fireEvent.change(screen.getByLabelText("From"), {
     target: { value: "claude/issue-477-x" },
   });
   fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "feat: x" } });
@@ -174,15 +181,19 @@ describe("GovernedPullRequestCard — a11y (WCAG 2.2 AA)", () => {
     );
     fillForm();
     fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
+    const question = await screen.findByRole("alertdialog");
+    expect(await axe(question)).toHaveNoViolations();
+    fireEvent.click(within(question).getByRole("button", { name: "Create pull request" }));
+    expect(await screen.findByTestId("git-send-notice")).toBeInTheDocument();
     expect(await axe(container)).toHaveNoViolations();
   });
 
   it("exposes a polite live region for async outcome announcements", () => {
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient()} />);
-    const live = screen.getByTestId("gpr-live");
+    const live = screen.getByRole("status");
+    expect(live).toBe(screen.getByTestId("gpr-live"));
+    expect(live.tagName).toBe("OUTPUT");
     expect(live).toHaveAttribute("aria-live", "polite");
-    expect(live).toHaveAttribute("role", "status");
   });
 
   it("conveys readiness and outcome with text labels, not colour alone", async () => {
@@ -192,8 +203,12 @@ describe("GovernedPullRequestCard — a11y (WCAG 2.2 AA)", () => {
     expect(await screen.findByTestId("gpr-readiness")).toBeInTheDocument();
     expect(screen.getByTestId("gpr-readiness")).toHaveTextContent("Ready for review: no");
     fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("pr-create: blocked");
+    const question = await screen.findByRole("alertdialog");
+    expect(await axe(question)).toHaveNoViolations();
+    fireEvent.click(within(question).getByRole("button", { name: "Create pull request" }));
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent(
+      "The rules here don't allow this pull request",
+    );
   });
 
   // #3399: the PR-description panel adds new interactive controls (fields, Preview/Approve/Apply

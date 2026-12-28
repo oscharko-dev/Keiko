@@ -7,6 +7,11 @@
 import { trackSourceWrite } from "./pending-source-writes";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import type { GitEditorParseResult } from "@oscharko-dev/keiko-contracts/git-editor";
+import type {
+  GitPersonPullRequestReview,
+  GitPersonPushReview,
+  GitPersonSendRefused,
+} from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -239,6 +244,7 @@ import {
 } from "./api-shared-primitives";
 import { withWorkbenchSlot } from "./workbench-slot";
 import { secureRandomId } from "./secure-random";
+import { sendOnce } from "./unanswered-send";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -3270,6 +3276,10 @@ export interface GitDeliveryPushInput {
   // `runPushSync`) — never re-derived at click time.
   readonly verifiedCommitSha?: string;
   readonly approval?: GitDeliveryApprovalClaim;
+  /** The person's own confirmed send from the Git window, not an accepted run's request. */
+  readonly userInitiated?: true | undefined;
+  /** The digest of the review the person confirmed. */
+  readonly reviewDigest?: string | undefined;
 }
 
 export interface GitDeliveryPushPreviewResponse {
@@ -3289,6 +3299,8 @@ export interface GitDeliveryPushPreviewResponse {
   readonly preflightAdvisoryCodes: readonly string[];
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
+  /** Only for the person's own push: what they confirm, and why it can't go out. */
+  readonly review?: GitPersonPushReview;
 }
 
 export interface GitDeliveryPushExecuteResponse extends GitDeliveryMutationResponse {
@@ -3445,6 +3457,10 @@ export interface GitDeliveryPrInput {
   // `headCommitSha` (see GovernedPullRequestCard.tsx) — never re-derived at click time.
   readonly verifiedCommitSha?: string;
   readonly approval?: GitDeliveryApprovalClaim;
+  /** The person's own confirmed send from the Git window, not an accepted run's request. */
+  readonly userInitiated?: true | undefined;
+  /** The digest of the review the person confirmed. */
+  readonly reviewDigest?: string | undefined;
 }
 
 export interface GitDeliveryPrReadiness {
@@ -3475,6 +3491,8 @@ export interface GitDeliveryPrPreviewResponse {
   readonly suggestedIssueRefs: readonly string[];
   readonly titleByteLength: number;
   readonly bodyByteLength: number;
+  /** Only for the person's own new pull request: what they confirm. */
+  readonly review?: GitPersonPullRequestReview;
 }
 
 export interface GitDeliveryPrExecuteResponse extends GitDeliveryMutationResponse {
@@ -3503,6 +3521,7 @@ export interface GitDeliveryMergeInput {
   readonly mergeStrategy: GitDeliveryMergeStrategy;
   readonly deleteBranchAfterMerge: boolean;
   readonly expectedHeadRefHash?: string;
+  readonly expectedRepositoryDigest?: string;
   readonly approval?: GitDeliveryApprovalClaim;
 }
 
@@ -3524,6 +3543,8 @@ export interface GitDeliveryMergeReadiness {
 export interface GitDeliveryMergePreviewResponse {
   readonly schemaVersion: "1";
   readonly actionKind: "merge";
+  readonly repositoryDigest?: string;
+  readonly server?: string;
   readonly baseBranchName: string;
   readonly headBranchName: string;
   readonly prExternalId: string;
@@ -3857,19 +3878,29 @@ export async function proposeCommit(
   return fetchGitDeliveryCommitExecute({ ...localUserInput, approval: minted.approval }, signal);
 }
 
+/** The server refused the person's own send; nothing left the computer. */
+export function isGitPersonSendRefused(answer: object): answer is GitPersonSendRefused {
+  return "refusal" in answer;
+}
+
 /**
- * Mints then immediately redeems the one-use push approval — the mint/execute pair a single
- * "Push" action performs as one governed action (epic #3384 correction 5: an unconditional
- * approval requirement, never mode-denied). Mirrors `proposePrMarkReady`, with the same mint-
- * hard-denial behavior as `proposeCommit`: a refused mint propagates to the caller, while the
- * execute route remains the sole owner of an explicit `approval-required` outcome.
+ * Sends the push the person confirmed: mints the one-use approval for exactly the reviewed facts
+ * (`reviewDigest`) and redeems it. The server derives the facts again both times, and a refusal
+ * comes back as a value the window has words for. Never repeated automatically: a send without an
+ * answer is an `UnansweredSendError`.
  */
 export async function proposePush(
-  input: Omit<GitDeliveryPushInput, "approval">,
+  input: Omit<GitDeliveryPushInput, "approval" | "userInitiated">,
   signal?: AbortSignal,
-): Promise<GitDeliveryPushExecuteResponse> {
-  const minted = await fetchGitDeliveryPushApprove(input, signal);
-  return fetchGitDeliveryPushExecute({ ...input, approval: minted.approval }, signal);
+): Promise<GitDeliveryPushExecuteResponse | GitPersonSendRefused> {
+  const own = { ...input, userInitiated: true as const };
+  const minted = await fetchGitDeliveryPushApprove(own, signal);
+  if (isGitPersonSendRefused(minted)) return minted;
+  const api = await loadGitWorkbenchApi();
+  signal?.throwIfAborted();
+  return sendOnce(() =>
+    api.fetchGitDeliveryPushExecute(fetchJson, { ...own, approval: minted.approval }, signal),
+  );
 }
 
 // ─── Governed PR-description application (#3399, epic #3384 correction 4, ADR-0086) ───────────────

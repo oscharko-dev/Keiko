@@ -372,7 +372,8 @@ const pullRequestByHeadSlot = vi.hoisted<PullRequestByHeadSlot>(() => ({
 vi.mock("./coding-context/githubIssueReaderAuthorization.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./coding-context/githubIssueReaderAuthorization.js")>()),
   isGitHubIssueReaderAuthorized: (): boolean => pullRequestByHeadSlot.authorized,
-  githubRemoteOwnerAndRepoFor: (): Promise<string> => Promise.resolve("acme/widgets"),
+  githubRemoteOriginFor: (): Promise<object> =>
+    Promise.resolve({ webUrl: "https://github.com", ownerAndRepo: "acme/widgets" }),
 }));
 
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async () => {

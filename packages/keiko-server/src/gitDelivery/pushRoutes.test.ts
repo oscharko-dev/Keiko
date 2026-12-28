@@ -1092,6 +1092,7 @@ describe("executeGovernedPublish — default publish-adapter termination wiring 
       { required: false },
       testWorkspace("/nonexistent/keiko-gd-push-wiring"),
       {
+        env: {},
         evidenceStore: {
           put: () => "",
           list: () => [],
@@ -1182,6 +1183,7 @@ describe("executeGovernedPublish — no-spawn refusal is marked, never reaches t
       { required: false },
       testWorkspace("/nonexistent/keiko-gd-push-no-spawn"),
       {
+        env: {},
         evidenceStore: {
           put: () => "",
           list: () => [],

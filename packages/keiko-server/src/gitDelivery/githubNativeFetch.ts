@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -25,6 +25,7 @@ import {
 import { thrownActivityFields } from "../activity-line-fields.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
+import { fetchSourceDirectory } from "./fetchedBranchHeads.js";
 import { makeGitHubFetchScratch } from "../github/nativeFetchScratch.js";
 import type { GitHubPushCredentialChannel } from "../github/pushCredentialChannel.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -286,6 +287,7 @@ function importRuns(
   ];
   const tail = [
     ...plan.tags,
+    ...(plan.pruneTrackingRefs === true ? ["--prune", "--no-prune-tags"] : []),
     "--",
     privateRemote,
     ...(plan.explicit === undefined ? [] : [plan.explicit]),
@@ -564,8 +566,18 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
     if (directory === undefined) return NOT_STARTED;
     const privateRemote = `keiko-fetch-${randomBytes(12).toString("hex")}`;
     try {
-      const fetched = await fetchPrivately(
+      const source = join(
         directory,
+        fetchSourceDirectory(options.remoteUrl, plan.pruneTrackingRefs === true),
+      );
+      try {
+        await mkdir(source, { mode: 0o700 });
+      } catch (error) {
+        recordFetchFailure(options, "scratch-unavailable", error);
+        return NOT_STARTED;
+      }
+      const fetched = await fetchPrivately(
+        source,
         { ...invocation, timeoutMs: fetchTimeout },
         options,
         read,
@@ -581,7 +593,7 @@ export function createGitHubNativeFetch(options: GitHubNativeFetchOptions): GitP
         options,
         read,
         importFetched,
-        { privateRemote, directory, plan, started },
+        { privateRemote, directory: source, plan, started },
         invocation,
       );
     } finally {

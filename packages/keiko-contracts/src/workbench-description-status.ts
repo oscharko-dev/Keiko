@@ -57,6 +57,8 @@ export const WORKBENCH_DESCRIPTION_REASON_STATES = {
   "model-egress-denied": "blocked",
   "budget-exhausted": "blocked",
   "generation-unavailable": "blocked",
+  // The run's own repository, on a GitHub server that is no longer connected: the person can act.
+  "github-connection-required": "blocked",
   interrupted: "blocked",
   "provider-failed": "failed",
 } as const satisfies Record<string, PrDescriptionApplicationState>;

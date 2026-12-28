@@ -7,15 +7,43 @@ import {
   type ActivityLogFields,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
+  EMBEDDING_LOG_REGISTRATION_DEFAULTS,
   emitKnowledgeLogEvent,
   knowledgeLogCorrelationId,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
 import type { IndexingLogContext } from "./types.js";
 
-const BATCH_RETRY_FIELD_CONTRACTS = {
+const EMBEDDING_ACTIVITY_LOG_DEFAULTS = {
+  ...EMBEDDING_LOG_REGISTRATION_DEFAULTS,
+  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
+  causal: "none",
+} as const;
+
+const EMBEDDING_STATE_ACTIVITY_LOG_DEFAULTS = {
+  ...EMBEDDING_ACTIVITY_LOG_DEFAULTS,
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+} as const;
+
+const EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS = {
+  ...EMBEDDING_ACTIVITY_LOG_DEFAULTS,
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+} as const;
+
+const EMBEDDING_ITEM_FIELD_CONTRACTS = {
   capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
   documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+} as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
+
+const TRANSPORT_FAILURE_FIELD_CONTRACTS = {
+  endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
+  failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+} as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
+
+const BATCH_RETRY_FIELD_CONTRACTS = {
+  ...EMBEDDING_ITEM_FIELD_CONTRACTS,
   attempt: { type: "integer", dataClass: "count", required: true },
   zeroProgressRetries: { type: "integer", dataClass: "count", required: true },
   maxRetries: { type: "integer", dataClass: "count", required: true },
@@ -28,13 +56,11 @@ const BATCH_RETRY_FIELD_CONTRACTS = {
     required: true,
     values: ["array-batch"],
   },
-  endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
-  failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+  ...TRANSPORT_FAILURE_FIELD_CONTRACTS,
 } as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
 
 const CLOSING_FAILURE_FIELD_CONTRACTS = {
-  capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-  documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+  ...EMBEDDING_ITEM_FIELD_CONTRACTS,
   chunkCount: { type: "integer", dataClass: "count", required: true },
   vectorCount: { type: "integer", dataClass: "count", required: true },
   errorCount: { type: "integer", dataClass: "count", required: true },
@@ -42,104 +68,62 @@ const CLOSING_FAILURE_FIELD_CONTRACTS = {
 } as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
 
 const CLOSING_COMPLETED_FIELD_CONTRACTS = {
-  capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-  documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+  ...EMBEDDING_ITEM_FIELD_CONTRACTS,
   chunkCount: { type: "integer", dataClass: "count", required: true },
   vectorCount: { type: "integer", dataClass: "count", required: true },
   errorCount: { type: "integer", dataClass: "count", required: true },
 } as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
 
 const CHUNK_RETRY_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_STATE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.chunk.retry",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     attempt: { type: "integer", dataClass: "count", required: true },
     maxRetries: { type: "integer", dataClass: "count", required: true },
     delayMs: { type: "number", dataClass: "duration", required: true },
     transport: { type: "string", dataClass: "closed-enum", required: true, values: ["scalar"] },
-    endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
-    failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...TRANSPORT_FAILURE_FIELD_CONTRACTS,
   },
-  causal: "none",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
   failureClasses: ["embedding-retry"],
   proofIds: ["embedding.chunk.retry.attempt"],
-  releaseImpact: "patch",
 });
 
 const CHUNK_RETRY_EXHAUSTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.chunk.retry-exhausted",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     attempt: { type: "integer", dataClass: "count", required: true },
     maxRetries: { type: "integer", dataClass: "count", required: true },
     transport: { type: "string", dataClass: "closed-enum", required: true, values: ["scalar"] },
-    endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
-    failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...TRANSPORT_FAILURE_FIELD_CONTRACTS,
   },
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-retry-exhausted"],
   proofIds: ["embedding.chunk.retry-exhausted.attempt"],
-  releaseImpact: "patch",
 });
 
 const BATCH_PARTIAL_PROGRESS_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_STATE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.partial-progress",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: BATCH_RETRY_FIELD_CONTRACTS,
-  causal: "none",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
   failureClasses: ["embedding-partial-progress"],
   proofIds: ["embedding.batch.partial-progress.counts"],
-  releaseImpact: "patch",
 });
 
 const BATCH_RETRY_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_STATE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.retry",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: BATCH_RETRY_FIELD_CONTRACTS,
-  causal: "none",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
   failureClasses: ["embedding-retry"],
   proofIds: ["embedding.batch.retry.counts"],
-  releaseImpact: "patch",
 });
 
 const TRANSPORT_UNAVAILABLE_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.transport-unavailable",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     itemCount: { type: "integer", dataClass: "count", required: true },
     transport: {
       type: "string",
@@ -148,24 +132,17 @@ const TRANSPORT_UNAVAILABLE_OPERATION = defineActivityLogOperation({
       values: ["array-batch"],
     },
   },
-  causal: "none",
   lifecycle: "failure",
   analyzerProjection: "capability",
   failureClasses: ["embedding-transport-unavailable"],
   proofIds: ["embedding.batch.transport-unavailable.count"],
-  releaseImpact: "patch",
 });
 
 const IDENTITY_REJECTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.identity.rejected",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     pinnedDimensions: { type: "integer", dataClass: "count", required: true },
     observedDimensions: { type: "integer", dataClass: "count", required: true },
     pinnedNormalization: {
@@ -176,24 +153,15 @@ const IDENTITY_REJECTED_OPERATION = defineActivityLogOperation({
     },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
   },
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-identity-mismatch"],
   proofIds: ["embedding.identity.rejected.dimensions"],
-  releaseImpact: "patch",
 });
 
 const BATCH_FAILED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.failed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     itemCount: { type: "integer", dataClass: "count", required: true },
     failureClass: {
       type: "string",
@@ -207,71 +175,43 @@ const BATCH_FAILED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["array-batch"],
     },
-    endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
-    failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...TRANSPORT_FAILURE_FIELD_CONTRACTS,
   },
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-batch"],
   proofIds: ["embedding.batch.failed.class"],
-  releaseImpact: "patch",
 });
 
 const BUDGETING_FAILED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.budgeting-failed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     uniqueChunkCount: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
   },
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-budgeting"],
   proofIds: ["embedding.batch.budgeting-failed.count"],
-  releaseImpact: "patch",
 });
 
 const BATCH_GROUPED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_STATE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.grouped",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     uniqueChunkCount: { type: "integer", dataClass: "count", required: true },
     batchCount: { type: "integer", dataClass: "count", required: true },
     concurrency: { type: "integer", dataClass: "count", required: true },
     endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
   },
-  causal: "none",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
   failureClasses: ["embedding-batch-grouping"],
   proofIds: ["embedding.batch.grouped.counts"],
-  releaseImpact: "patch",
 });
 
 const TRANSPORT_SELECTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_STATE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.transport-selected",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: {
-    capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
-    documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
+    ...EMBEDDING_ITEM_FIELD_CONTRACTS,
     transport: {
       type: "string",
       dataClass: "closed-enum",
@@ -284,77 +224,43 @@ const TRANSPORT_SELECTED_OPERATION = defineActivityLogOperation({
     concurrency: { type: "integer", dataClass: "count", required: true },
     endpointDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
   },
-  causal: "none",
-  lifecycle: "state",
-  analyzerProjection: "timeline",
   failureClasses: ["embedding-transport-selection"],
   proofIds: ["embedding.batch.transport-selected.profile"],
-  releaseImpact: "patch",
 });
 
 const PERSIST_FAILED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.persist-failed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: CLOSING_FAILURE_FIELD_CONTRACTS,
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-persistence"],
   proofIds: ["embedding.batch.persist-failed.counts"],
-  releaseImpact: "patch",
 });
 
 const BATCH_COMPLETED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.completed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: CLOSING_COMPLETED_FIELD_CONTRACTS,
   diagnosticWhen: [{ field: "errorCount", positive: true }],
-  causal: "none",
   lifecycle: "end",
   analyzerProjection: "timeline",
   failureClasses: ["embedding-partial-failure"],
   proofIds: ["embedding.batch.completed.counts"],
-  releaseImpact: "patch",
 });
 
 const BATCH_REJECTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.rejected",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: CLOSING_FAILURE_FIELD_CONTRACTS,
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-identity-rejection"],
   proofIds: ["embedding.batch.rejected.counts"],
-  releaseImpact: "patch",
 });
 
 const BATCH_CANCELLED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.batch.cancelled",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/embedding-activity-log.emitEmbeddingActivity",
   fields: CLOSING_FAILURE_FIELD_CONTRACTS,
-  causal: "none",
-  lifecycle: "failure",
-  analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-cancelled"],
   proofIds: ["embedding.batch.cancelled.counts"],
-  releaseImpact: "patch",
 });
 
 interface RetryFields {

@@ -72,6 +72,17 @@ const AUTHORITY_DENIAL_CASES: readonly AuthorityDenialCase[] = [
     REQUEST,
     "workspace-out-of-envelope",
   ],
+  // The checkout's origin was pointed at another server after the run was admitted.
+  [
+    authorityPort((active) => ({ ...active, repositoryDigest: "1".repeat(64) })),
+    { ...REQUEST, repositoryDigest: "2".repeat(64) },
+    "repository-out-of-envelope",
+  ],
+  [
+    authorityPort((active) => ({ ...active, repositoryKind: "foreign-origin" })),
+    { ...REQUEST, operation: "pull-request", repositoryDigest: "2".repeat(64) },
+    "repository-out-of-envelope",
+  ],
   // ADR-0138 D2 (epic #3384 correction 5 / #3386 contract correction 1): a delivery effect is
   // approval-required in every mode, never mode-denied merely because the mode is governed-assist.
   // Relocated from "mode-denied" — this pin still enforces that governed-assist cannot commit,
@@ -1018,4 +1029,15 @@ describe("post-delivery handoff admission (#3390)", () => {
     expect(withRecord).toEqual(authorizeGitDelivery(active, request, NOW));
     expect(port.current).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ["the run's own repository", "1".repeat(64), "1".repeat(64)],
+  ["a run on another kind of origin", undefined, "2".repeat(64)],
+  ["an operation that names no repository", "1".repeat(64), undefined],
+])("admits %s", (_case, admitted, requested) => {
+  const port = authorityPort((active) => ({ ...active, repositoryDigest: admitted }));
+  expect(
+    authorizeGitDelivery(port, { ...REQUEST, repositoryDigest: requested }, NOW),
+  ).toMatchObject({ allowed: true });
 });

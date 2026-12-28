@@ -8,7 +8,11 @@ import {
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { SpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
-import { createGitHubPushPreparation } from "./githubPushPreparation.js";
+import {
+  connectionIdentity,
+  createGitHubPushPreparation,
+  reviewGitHubPushDestination,
+} from "./githubPushPreparation.js";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import {
   expectActivityLogProof,
@@ -19,6 +23,17 @@ vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", () => ({
   readGitPushRemoteUrls: vi.fn(),
   readGitRemoteUrl: vi.fn(),
 }));
+
+// Node loads NODE_EXTRA_CA_CERTS before the test starts. Use only a CA explicitly configured by
+// these fixtures so the governed proxy assertion stays independent of machine TLS settings.
+vi.mock("@oscharko-dev/keiko-model-gateway/internal/http", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@oscharko-dev/keiko-model-gateway/internal/http")>();
+  return {
+    ...actual,
+    gatewayTrustsAddedCaCertificates: (path?: string): boolean => path !== undefined,
+  };
+});
 
 const REPO = { id: 21, owner: "Team", name: "Project" };
 const WORKSPACE = contentFreeWorkspaceFor("/workspace");
@@ -343,6 +358,27 @@ describe("push destination classification and evidence", () => {
       });
     },
   );
+
+  it.each([
+    ["the confirmed connection", undefined, "connected"],
+    ["another connection than the confirmed one", '["other",1,1]', "refused"],
+    ["no connection where one was confirmed as absent", "none", "refused"],
+  ] as const)("sends over %s only", async (_case, reviewed, kind) => {
+    const { deps, preparePushCredential } = fixture("https://github.com");
+    vi.mocked(readGitPushRemoteUrls).mockResolvedValue([projectUrl]);
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(projectUrl);
+    const target = reviewGitHubPushDestination(deps, projectUrl, "fixture-reviewed");
+    const own = connectionIdentity(target.kind === "bound" ? target.binding : undefined);
+    expect(own).not.toBe("none");
+    const prepared = await createGitHubPushPreparation(deps, {
+      workspace: WORKSPACE,
+      reviewedPushUrls: [projectUrl],
+      reviewedConnection: reviewed ?? own,
+    })("origin", new AbortController().signal);
+    expect(prepared.kind).toBe(kind);
+    if (prepared.kind === "refused") expect(prepared.rejection).toBe("destination-changed");
+    expect(preparePushCredential).toHaveBeenCalledTimes(kind === "connected" ? 1 : 0);
+  });
 
   it("refuses a re-pointed generic remote before its addresses reach the push", async () => {
     const { deps } = fixture("https://github.com");

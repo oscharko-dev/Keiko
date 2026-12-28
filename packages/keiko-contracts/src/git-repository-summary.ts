@@ -8,6 +8,8 @@ import type {
   GitReadUnavailableReason,
   GitRepositoryValidation,
 } from "./git-repository.js";
+import { githubConnectionEndpoints } from "./github-connection-url.js";
+import { isGitHubOwnerAndRepo } from "./github-issue-reference.js";
 import {
   GIT_REPOSITORY_STATES,
   validateGitBranchState,
@@ -17,10 +19,21 @@ import {
 
 export const GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION = "1" as const;
 
+/** The GitHub repository a remote belongs to, decided by the server and never from the address. */
+export interface GitRemoteGitHubRepository {
+  /** Web root of github.com or of the connected GitHub server, without a trailing slash. */
+  readonly webUrl: string;
+  readonly ownerAndRepo: string;
+}
+
 export interface GitRemoteSummary {
   readonly name: string;
   readonly fetchUrl?: string | undefined;
   readonly pushUrl?: string | undefined;
+  /** Absent when the remote is not on github.com and no GitHub Pod holds its repository. */
+  readonly github?: GitRemoteGitHubRepository | undefined;
+  /** Connection data could not be read, so this remote's GitHub identity is unknown. */
+  readonly githubUnavailable?: true;
 }
 
 export interface GitRepositorySummaryRemote {
@@ -29,6 +42,8 @@ export interface GitRepositorySummaryRemote {
 
 export interface GitUpstreamSummary {
   readonly ref: string; // e.g. "origin/main"
+  /** The branch still names an upstream whose tracking ref is absent. */
+  readonly gone?: true | undefined;
   readonly remote?: string | undefined;
   readonly branch?: string | undefined;
 }
@@ -146,6 +161,26 @@ function validateRemoteUrl(
   }
 }
 
+function isRemoteGitHubRepository(value: unknown): value is GitRemoteGitHubRepository {
+  if (!isRecord(value) || !isString(value.webUrl) || !isString(value.ownerAndRepo)) return false;
+  return (
+    githubConnectionEndpoints(value.webUrl)?.webUrl === value.webUrl &&
+    isGitHubOwnerAndRepo(value.ownerAndRepo)
+  );
+}
+
+function validateRemoteGitHub(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+  index: number,
+  allowed: boolean,
+): void {
+  if (input.github === undefined) return;
+  if (!allowed) reasons.push(`remotes[${String(index)}].github is not allowed in summary`);
+  else if (!isRemoteGitHubRepository(input.github))
+    reasons.push(`remotes[${String(index)}].github must be { webUrl, ownerAndRepo } when present`);
+}
+
 function validateRemote(
   input: unknown,
   reasons: string[],
@@ -157,6 +192,7 @@ function validateRemote(
     return;
   }
   if (!isString(input.name)) reasons.push(`remotes[${String(index)}].name must be a string`);
+  validateRemoteGitHub(input, reasons, index, options.allowUrls);
   if (!options.allowUrls) {
     if (input.fetchUrl !== undefined) {
       reasons.push(`remotes[${String(index)}].fetchUrl is not allowed in summary`);
@@ -191,7 +227,7 @@ function validateRemotesArray(
 // needing its own copy of the guard.
 export function isGitUpstreamSummary(value: unknown): value is GitUpstreamSummary {
   if (!isRecord(value)) return false;
-  if (!isString(value.ref)) return false;
+  if (!isString(value.ref) || (value.gone !== undefined && value.gone !== true)) return false;
   if (value.remote === undefined && value.branch === undefined) return true;
   return isString(value.remote) && isString(value.branch);
 }

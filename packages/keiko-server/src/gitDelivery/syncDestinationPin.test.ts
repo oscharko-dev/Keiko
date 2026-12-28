@@ -155,7 +155,14 @@ describe("a fetch pinned to the reviewed address", () => {
     const [run] = transport.runs;
     const remote = run?.args.at(-1) ?? "";
     expect(remote).toMatch(/^keiko-sync-[0-9a-f]{24}$/u);
-    expect(run?.args.slice(-4)).toEqual(["fetch", "--no-tags", "--", remote]);
+    expect(run?.args.slice(-6)).toEqual([
+      "fetch",
+      "--no-tags",
+      "--prune",
+      "--no-prune-tags",
+      "--",
+      remote,
+    ]);
     expect(run?.configuration).toBe(
       [
         `[remote "${remote}"]`,

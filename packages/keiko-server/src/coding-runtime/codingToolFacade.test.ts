@@ -1066,7 +1066,7 @@ describe("CodingToolFacade", () => {
   it.each([
     ["repository-required", "not a remote or network problem"],
     ["remote-required", "no 'origin' remote"],
-    ["github-origin-required", "github.com repository"],
+    ["github-origin-required", "GitHub server connected in Knowledge Pods"],
     ["issue-binding-required", "bound to an issue"],
   ])("tells the model why a delivery is refused: %s", async (reasonCode, cause) => {
     const ports = facade();

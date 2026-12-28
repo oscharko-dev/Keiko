@@ -33,6 +33,8 @@ import { DraftDeliveryController } from "../gitDelivery/draftDeliveryService.js"
 import { foreignOriginDigest } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { resolveProjectWorkspace } from "../gitDelivery/execution.js";
 import { createGitHubConnectionRuntime } from "../github/wiring.js";
+import { connectedGitHubServer } from "../github/connectedServer.test-support.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import { createGitHubPodRuntime } from "../github/podRuntime.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { createInMemoryUiStore } from "../store/index.js";
@@ -271,6 +273,8 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     workspaceProvisioning: service.provisioning,
     workspaceLifecycle: service.lifecycle,
     codingContextGitHubPort: { readJson },
+    githubPods: undefined,
+    serverPrincipal: undefined,
     activityLog: {
       write: (event): void => {
         events.push(event);
@@ -416,7 +420,7 @@ describe("production draft delivery dependencies", () => {
     ).toBeUndefined();
     expect(await f.factory.resolveTarget(f.context)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
     expect(f.readJson).toHaveBeenCalledTimes(2);
     expect(f.factory.snapshots).toBe(f.snapshots);
@@ -527,7 +531,7 @@ describe("production draft delivery dependencies", () => {
     git(f.root, "config", "remote.origin.pushurl", url);
     expect(await f.factory.resolveTarget(f.context)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
     f.factory.publishSeams(f.context).publishAdapterFactory?.(f.context.workspace);
     expect(vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0].verifiedRemoteUrl).toBe(
@@ -608,7 +612,7 @@ describe("production draft delivery dependencies", () => {
     f.store.createProject(alias, "alias");
     expect(await f.factory.resolveTarget(f.context)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
   });
   it("rejects a checkout removed from the registry", async () => {
@@ -682,7 +686,7 @@ describe("production draft delivery dependencies", () => {
     const f = await fixture();
     expect(await f.factory.resolveTarget(f.context)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
     f.readJson.mockClear();
     const push = f.factory.publishSeams(f.context);
@@ -708,6 +712,7 @@ describe("production draft delivery dependencies", () => {
       vi.mocked(createGitHubPullProvider).mock.calls.at(-1)?.[1],
     );
     expect(publishArgs.verifiedRemoteUrl).toBe("https://github.com/owner/repo.git");
+    expect(providerOptions.repositoryDigest).toBe(f.context.issueBinding.remoteDigest);
     for (const args of [
       publishArgs,
       {
@@ -776,7 +781,11 @@ describe("production journey reader (#3389 AC5/AC6)", () => {
     const repositoryId = githubIssueReaderRepositoryId(f.root);
     if (repositoryId === undefined) throw new Error("Fixture repository required");
     expect(
-      createProductionJourneyReader(f.deps, { repositoryId, correlationId: "journey-1" }),
+      createProductionJourneyReader(f.deps, {
+        repositoryId,
+        repositoryDigest: "a".repeat(64),
+        correlationId: "journey-1",
+      }),
     ).toBeDefined();
   });
   it("denies for an unregistered or never-granted repository id", async () => {
@@ -784,6 +793,7 @@ describe("production journey reader (#3389 AC5/AC6)", () => {
     expect(
       createProductionJourneyReader(f.deps, {
         repositoryId: "repo_0000000000000000",
+        repositoryDigest: "a".repeat(64),
         correlationId: "journey-1",
       }),
     ).toBeUndefined();
@@ -794,7 +804,11 @@ describe("production journey reader (#3389 AC5/AC6)", () => {
     if (repositoryId === undefined) throw new Error("Fixture repository required");
     f.store.updateGitHubIssueReaderAuthorization(repositoryId, false, 1);
     expect(
-      createProductionJourneyReader(f.deps, { repositoryId, correlationId: "journey-1" }),
+      createProductionJourneyReader(f.deps, {
+        repositoryId,
+        repositoryDigest: "a".repeat(64),
+        correlationId: "journey-1",
+      }),
     ).toBeUndefined();
   });
   it("re-checks the grant per call rather than caching the answer the reader was built with", async () => {
@@ -802,11 +816,19 @@ describe("production journey reader (#3389 AC5/AC6)", () => {
     const repositoryId = githubIssueReaderRepositoryId(f.root);
     if (repositoryId === undefined) throw new Error("Fixture repository required");
     expect(
-      createProductionJourneyReader(f.deps, { repositoryId, correlationId: "journey-1" }),
+      createProductionJourneyReader(f.deps, {
+        repositoryId,
+        repositoryDigest: "a".repeat(64),
+        correlationId: "journey-1",
+      }),
     ).toBeDefined();
     f.store.updateGitHubIssueReaderAuthorization(repositoryId, false, 1);
     expect(
-      createProductionJourneyReader(f.deps, { repositoryId, correlationId: "journey-1" }),
+      createProductionJourneyReader(f.deps, {
+        repositoryId,
+        repositoryDigest: "a".repeat(64),
+        correlationId: "journey-1",
+      }),
     ).toBeUndefined();
   });
 });
@@ -822,7 +844,11 @@ describe("production journey CI reader (issue-to-PR handoff readiness renewal)",
     const repositoryId = githubIssueReaderRepositoryId(f.root);
     if (repositoryId === undefined) throw new Error("Fixture repository required");
     expect(
-      createProductionJourneyCiReader(f.deps, { repositoryId, correlationId: "journey-ci-1" }),
+      createProductionJourneyCiReader(f.deps, {
+        repositoryId,
+        repositoryDigest: "a".repeat(64),
+        correlationId: "journey-ci-1",
+      }),
     ).toBeDefined();
   });
   it("denies for an unregistered or never-granted repository id", async () => {
@@ -830,6 +856,7 @@ describe("production journey CI reader (issue-to-PR handoff readiness renewal)",
     expect(
       createProductionJourneyCiReader(f.deps, {
         repositoryId: "repo_0000000000000000",
+        repositoryDigest: "a".repeat(64),
         correlationId: "journey-ci-1",
       }),
     ).toBeUndefined();
@@ -840,7 +867,11 @@ describe("production journey CI reader (issue-to-PR handoff readiness renewal)",
     if (repositoryId === undefined) throw new Error("Fixture repository required");
     f.store.updateGitHubIssueReaderAuthorization(repositoryId, false, 1);
     expect(
-      createProductionJourneyCiReader(f.deps, { repositoryId, correlationId: "journey-ci-1" }),
+      createProductionJourneyCiReader(f.deps, {
+        repositoryId,
+        repositoryDigest: "a".repeat(64),
+        correlationId: "journey-ci-1",
+      }),
     ).toBeUndefined();
   });
 });
@@ -943,7 +974,7 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
     // (ADR-0086 D13); a foreign remote below answers no repository.
     expect(await f.factory.resolveBranchTarget?.(f.branchContext)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
     f.factory.publishSeams(f.branchContext).publishAdapterFactory?.(f.branchContext.workspace);
     expect(lastVerifiedRemoteUrl()).toBe("https://github.com/owner/repo.git");
@@ -953,6 +984,23 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
         .publishAdapterFactory?.(f.branchContext.workspace),
     ).toThrow("authority-denied");
     expect(f.readJson).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["another spelling of github.com", ["git://github.com/foreign/repo.git"]],
+    ["github.com beside its own remote", [FOREIGN, "https://github.com/foreign/repo.git"]],
+  ])("never pushes a non-GitHub run to %s", async (_case, pushUrls) => {
+    const f = await fixture({ issueFree: true });
+    git(f.root, "remote", "set-url", "origin", FOREIGN);
+    for (const url of pushUrls) git(f.root, "config", "--add", "remote.origin.pushurl", url);
+    const context: DraftDeliveryRunContext = {
+      ...f.branchContext,
+      repositoryDigest: foreignOriginDigest(FOREIGN),
+      repositoryKind: "foreign-origin",
+    };
+    expect(await f.factory.resolveBranchTarget?.(context)).toEqual({
+      ok: false,
+      reason: "remote-drift",
+    });
   });
   it("lets a non-GitHub origin through the pinned origin push with no verified URL", async () => {
     const f = await fixture({ issueFree: true });
@@ -986,7 +1034,7 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
     const f = await fixture({ issueFree: true });
     expect(await f.factory.resolveTarget(f.branchContext)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
     expect(f.readJson).not.toHaveBeenCalled();
     expect(f.events.at(-1)).toMatchObject({
@@ -1014,7 +1062,7 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
     // The push of the same run needs no GitHub grant and stays admissible.
     expect(await f.factory.resolveBranchTarget?.(f.branchContext)).toEqual({
       ok: true,
-      repository: "owner/repo",
+      origin: githubComOrigin("owner/repo"),
     });
   });
   it("refuses an issue-free pull request target whose origin moved to another repository", async () => {
@@ -1055,6 +1103,30 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
       reason: "remote-drift",
     });
   });
+  it.each(["git://github.com/foreign/repo.git", "ssh://git@github.com:22/foreign/repo.git"])(
+    "refuses the non-canonical push address %s of another repository",
+    async (pushUrl) => {
+      const f = await fixture({ issueFree: true });
+      git(f.root, "config", "remote.origin.pushurl", pushUrl);
+      expect(await f.factory.resolveBranchTarget?.(f.branchContext)).toEqual({
+        ok: false,
+        reason: "remote-drift",
+      });
+    },
+  );
+  // The person's own Git configuration for github.com: an SSH host alias, or a local mirror.
+  it.each(["git@github-work:owner/repo.git", "/srv/git/repo.git"])(
+    "pushes a github.com run through its origin when the push address is %s",
+    async (pushUrl) => {
+      const f = await fixture({ issueFree: true });
+      git(f.root, "config", "remote.origin.pushurl", pushUrl);
+      expect(await f.factory.resolveBranchTarget?.(f.branchContext)).toMatchObject({ ok: true });
+      f.factory.publishSeams(f.branchContext).publishAdapterFactory?.(f.branchContext.workspace);
+      expect(vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0]).not.toHaveProperty(
+        "verifiedRemoteUrl",
+      );
+    },
+  );
   it.each([
     ["a run that is not in the snapshot store", { runId: "run-missing" }],
     ["a changed task", { taskId: "other" }],
@@ -1081,6 +1153,178 @@ describe("production issue-free branch push target (ADR-0085 D1b)", () => {
       ok: false,
       reason: "authority-denied",
     });
+  });
+});
+
+describe("delivery to a connected GitHub server", () => {
+  const SERVER = "https://git.example.test/github";
+  const REMOTE = `${SERVER}/owner/repo.git`;
+  const ORIGIN = { webUrl: SERVER, ownerAndRepo: "owner/repo" };
+  type ConnectedServer = ReturnType<typeof connectedGitHubServer>;
+
+  async function onServer(
+    remote = REMOTE,
+    connection: Partial<ConnectedServer> = connectedGitHubServer(SERVER, ["owner/repo"]),
+  ): Promise<{
+    readonly f: Fixture;
+    readonly factory: DraftDeliveryDependencies;
+    readonly context: DraftDeliveryRunContext;
+  }> {
+    const f = await fixture({ issueFree: true });
+    git(f.root, "remote", "set-url", "origin", remote);
+    const { githubPods, serverPrincipal } = connection;
+    const pods = workbenchGitHubFixture(f).githubPods;
+    const factory = createProductionDraftDeliveryDependencies(
+      {
+        ...f.deps,
+        ...(githubPods === undefined ? {} : { githubPods: { ...pods, ...githubPods } }),
+        ...(serverPrincipal === undefined ? {} : { serverPrincipal }),
+      },
+      f.snapshots,
+    );
+    if (factory === undefined) throw new Error("Fixture production factory required");
+    const context = { ...f.branchContext, repositoryDigest: githubOriginDigest(ORIGIN) };
+    return { f, factory, context };
+  }
+
+  // The adapter is a stub: this shows the address handed to Git, not that the connection accepts
+  // the checkout's own spelling of it.
+  it.each([REMOTE, "https://someone@git.example.test/github/owner/repo.git"])(
+    "hands Git the address of the connection for %s and opens the pull request there",
+    async (remote) => {
+      const { factory, context } = await onServer(remote);
+      await expect(factory.resolveBranchTarget?.(context)).resolves.toEqual({
+        ok: true,
+        origin: ORIGIN,
+      });
+      factory.publishSeams(context).publishAdapterFactory?.(context.workspace);
+      expect(vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0].verifiedRemoteUrl).toBe(
+        REMOTE,
+      );
+      await expect(factory.resolveTarget(context)).resolves.toEqual({ ok: true, origin: ORIGIN });
+    },
+  );
+
+  it.each([
+    ["was removed", {}, "remote-not-github"],
+    [
+      "was replaced",
+      // The fixture's replaced Pod names no repository any more, so nothing points at the server.
+      connectedGitHubServer(SERVER, ["owner/repo"], { current: false }),
+      "remote-not-github",
+    ],
+    [
+      "no longer holds the repository",
+      connectedGitHubServer(SERVER, ["owner/other"]),
+      "repository-not-in-pod",
+    ],
+  ])("asks for the connection when it %s, and logs why", async (_case, connection, outcome) => {
+    const { f, factory, context } = await onServer(REMOTE, connection);
+    const refused = { ok: false, reason: "github-connection-required" };
+    await expect(factory.resolveBranchTarget?.(context)).resolves.toEqual(refused);
+    // The push says why it stopped, as the pull request does.
+    const { correlationId } = context;
+    expect(f.events.filter((event) => event.op.endsWith("github-remote.evaluated"))).toEqual([
+      expect.objectContaining({
+        correlationId,
+        extra: expect.objectContaining({ outcome }) as unknown,
+      }),
+    ]);
+    await expect(factory.resolveTarget(context)).resolves.toEqual(refused);
+    const line = f.events.at(-1);
+    if (line === undefined) throw new Error("expected a target-resolved event");
+    expect(() => factory.publishSeams(context).publishAdapterFactory?.(context.workspace)).toThrow(
+      "authority-denied",
+    );
+    expect(line).toMatchObject({ level: "warn", errorKind: "authority-denied" });
+    expect(
+      expectActivityLogProof(
+        "git.draft-target.resolved.emitted-line",
+        formatActivityLogProofLine(line),
+      ),
+    ).toMatchObject({ state: "blocked", reason: "github-connection-required" });
+    expect(JSON.stringify(f.events)).not.toContain("git.example.test");
+  });
+
+  it.each([
+    ["the same name on github.com", "https://github.com/owner/repo.git"],
+    ["the same name on an unknown server", "https://git.attacker.test/github/owner/repo.git"],
+    ["another path of the server", "https://git.example.test/owner/repo.git"],
+  ])("refuses an origin replaced by %s", async (_case, remote) => {
+    const { factory, context } = await onServer(remote);
+    const refused = { ok: false, reason: "remote-drift" };
+    await expect(factory.resolveBranchTarget?.(context)).resolves.toEqual(refused);
+    await expect(factory.resolveTarget(context)).resolves.toEqual(refused);
+  });
+
+  it("refuses a push address on github.com for a repository of the server", async () => {
+    const { f, factory, context } = await onServer();
+    git(f.root, "config", "remote.origin.pushurl", "https://github.com/owner/repo.git");
+    const refused = { ok: false, reason: "remote-drift" };
+    await expect(factory.resolveBranchTarget?.(context)).resolves.toEqual(refused);
+    await expect(factory.resolveTarget(context)).resolves.toEqual(refused);
+  });
+
+  it.each([
+    ["an unknown server", ["https://git.attacker.test/owner/repo.git"]],
+    ["the server and an unknown one", [REMOTE, "https://git.attacker.test/owner/repo.git"]],
+    ["a folder", ["/srv/git/repo.git"]],
+  ])("never pushes a GitHub run to %s", async (_case, pushUrls) => {
+    const { f, factory, context } = await onServer();
+    for (const url of pushUrls) git(f.root, "config", "--add", "remote.origin.pushurl", url);
+    const refused = { ok: false, reason: "remote-drift" };
+    await expect(factory.resolveBranchTarget?.(context)).resolves.toEqual(refused);
+    await expect(factory.resolveTarget(context)).resolves.toEqual(refused);
+  });
+
+  it("pushes over an SSH remote of a server whose web address has its own port", async () => {
+    const webUrl = "https://git.example.test:8443";
+    const connection = connectedGitHubServer(webUrl, ["owner/repo"]);
+    const { factory, context } = await onServer("git@git.example.test:owner/repo.git", connection);
+    const origin = { webUrl, ownerAndRepo: "owner/repo" };
+    const admitted = { ...context, repositoryDigest: githubOriginDigest(origin) };
+    const target = { ok: true, origin };
+    await expect(factory.resolveBranchTarget?.(admitted)).resolves.toEqual(target);
+    await expect(factory.resolveTarget(admitted)).resolves.toEqual(target);
+  });
+
+  // An SSH address cannot name the web port, so without the connection nothing ties it to the run.
+  it("reads that SSH remote as drift once the connection is gone, and logs why", async () => {
+    const { f, factory, context } = await onServer("git@git.example.test:owner/repo.git", {});
+    const origin = { webUrl: "https://git.example.test:8443", ownerAndRepo: "owner/repo" };
+    const admitted = { ...context, repositoryDigest: githubOriginDigest(origin) };
+    await expect(factory.resolveBranchTarget?.(admitted)).resolves.toEqual({
+      ok: false,
+      reason: "remote-drift",
+    });
+    expect(f.events.filter(({ op }) => op.endsWith("github-remote.evaluated"))).toEqual([
+      expect.objectContaining({
+        extra: expect.objectContaining({ outcome: "remote-not-github" }) as unknown,
+      }),
+    ]);
+  });
+
+  it("reads a removed origin as drift, not as a provider failure", async () => {
+    const { f, factory, context } = await onServer();
+    git(f.root, "remote", "remove", "origin");
+    const refused = { ok: false, reason: "remote-drift" };
+    await expect(factory.resolveBranchTarget?.(context)).resolves.toEqual(refused);
+    await expect(factory.resolveTarget(context)).resolves.toEqual(refused);
+  });
+
+  // The task started as a plain Git run: its delivery stays a branch push without a pull request.
+  it("keeps a run that began before the server was connected a branch push", async () => {
+    const { factory, context } = await onServer();
+    const foreign: DraftDeliveryRunContext = {
+      ...context,
+      repositoryDigest: foreignOriginDigest(REMOTE),
+      repositoryKind: "foreign-origin",
+    };
+    await expect(factory.resolveBranchTarget?.(foreign)).resolves.toEqual({ ok: true });
+    factory.publishSeams(foreign).publishAdapterFactory?.(foreign.workspace);
+    expect(vi.mocked(createNodeGitPublishAdapter).mock.calls.at(-1)?.[0]).not.toHaveProperty(
+      "verifiedRemoteUrl",
+    );
   });
 });
 

@@ -1215,6 +1215,25 @@ describe("CodingRuntimeAuthorityService", () => {
     });
   });
 
+  it.each([
+    ["github-origin", "9".repeat(64)],
+    ["foreign-origin", undefined],
+    ["local", undefined],
+  ] as const)("binds Git-delivery authority of a %s run to its repository", (kind, expected) => {
+    const authority = service();
+    const repositoryIdentity = { kind, digest: "9".repeat(64) };
+    const trusted = { ...context(), repositoryIdentity };
+    const confirmation = authority.confirmStart(intent, trusted.taskId, trusted.operatorId, NOW);
+    const minted = authority.mintStart(intent, trusted, confirmation, NOW);
+    if (!minted.ok) throw new Error("expected mint");
+    const { runId } = minted.authorityRef;
+    expect(authority.transition(runId, "ready", NOW)).toBe(true);
+    expect(authority.transition(runId, "running", NOW)).toBe(true);
+    const bound = authority.gitDeliveryAuthorityPort().current(NOW);
+    expect(bound).toBeDefined();
+    expect(bound?.repositoryDigest).toBe(expected);
+  });
+
   it("projects the narrowed resume mode to Git-delivery authority", () => {
     const authority = service();
     const minted = mint(authority);

@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connectedGitHubServer } from "../github/connectedServer.test-support.js";
+import { GitHubPodStorageError } from "../github/podStore.js";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -10,9 +12,10 @@ import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogEvent, ServerLogSink } from "../observability/index.js";
 import {
   githubIssueReaderRepositoryId,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "./githubIssueReaderAuthorization.js";
+import { githubComOrigin } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -256,7 +259,7 @@ function hermeticEnv(home: string): NodeJS.ProcessEnv {
   return { PATH: process.env.PATH ?? "", HOME: home };
 }
 
-describe("githubRemoteOwnerAndRepoFor — the production git path (#3385)", () => {
+describe("githubRemoteOriginFor — the production git path (#3385)", () => {
   const roots: string[] = [];
   const home = mkdtempSync(join(tmpdir(), "keiko-empty-home-"));
   roots.push(home);
@@ -278,16 +281,16 @@ describe("githubRemoteOwnerAndRepoFor — the production git path (#3385)", () =
   it("resolves owner and repo from an https origin", async () => {
     const root = checkoutWithRemote("https://github.com/oscharko-dev/Keiko.git");
 
-    await expect(githubRemoteOwnerAndRepoFor(root, hermeticEnv(home))).resolves.toBe(
-      "oscharko-dev/Keiko",
+    await expect(githubRemoteOriginFor(root, { env: hermeticEnv(home) })).resolves.toEqual(
+      githubComOrigin("oscharko-dev/Keiko"),
     );
   });
 
   it("resolves owner and repo from an scp-style origin", async () => {
     const root = checkoutWithRemote("git@github.com:oscharko-dev/Keiko.git");
 
-    await expect(githubRemoteOwnerAndRepoFor(root, hermeticEnv(home))).resolves.toBe(
-      "oscharko-dev/Keiko",
+    await expect(githubRemoteOriginFor(root, { env: hermeticEnv(home) })).resolves.toEqual(
+      githubComOrigin("oscharko-dev/Keiko"),
     );
   });
 
@@ -296,34 +299,34 @@ describe("githubRemoteOwnerAndRepoFor — the production git path (#3385)", () =
   it("refuses a non-GitHub origin", async () => {
     const root = checkoutWithRemote("https://gitlab.com/oscharko-dev/Keiko.git");
 
-    await expect(githubRemoteOwnerAndRepoFor(root, hermeticEnv(home))).resolves.toBeUndefined();
+    await expect(githubRemoteOriginFor(root, { env: hermeticEnv(home) })).resolves.toBeUndefined();
   });
 
   // A look-alike host must not pass: the comparison is on the hostname, not on a substring.
   it("refuses a host that merely contains github.com", async () => {
     const root = checkoutWithRemote("https://github.com.evil.example/oscharko-dev/Keiko.git");
 
-    await expect(githubRemoteOwnerAndRepoFor(root, hermeticEnv(home))).resolves.toBeUndefined();
+    await expect(githubRemoteOriginFor(root, { env: hermeticEnv(home) })).resolves.toBeUndefined();
   });
 
   it("refuses a checkout that has no origin at all", async () => {
     const root = checkoutWithRemote(undefined);
 
-    await expect(githubRemoteOwnerAndRepoFor(root, hermeticEnv(home))).resolves.toBeUndefined();
+    await expect(githubRemoteOriginFor(root, { env: hermeticEnv(home) })).resolves.toBeUndefined();
   });
 
   it("refuses a path that is not a git checkout", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-not-git-"));
     roots.push(root);
 
-    await expect(githubRemoteOwnerAndRepoFor(root, hermeticEnv(home))).resolves.toBeUndefined();
+    await expect(githubRemoteOriginFor(root, { env: hermeticEnv(home) })).resolves.toBeUndefined();
   });
 
   it("refuses an absent or empty repository root without running git", async () => {
     await expect(
-      githubRemoteOwnerAndRepoFor(undefined, hermeticEnv(home)),
+      githubRemoteOriginFor(undefined, { env: hermeticEnv(home) }),
     ).resolves.toBeUndefined();
-    await expect(githubRemoteOwnerAndRepoFor("", hermeticEnv(home))).resolves.toBeUndefined();
+    await expect(githubRemoteOriginFor("", { env: hermeticEnv(home) })).resolves.toBeUndefined();
   });
 
   // An injected resolver that throws must deny, not propagate: the read path treats "no allowed
@@ -333,7 +336,7 @@ describe("githubRemoteOwnerAndRepoFor — the production git path (#3385)", () =
     const root = checkoutWithRemote("https://github.com/oscharko-dev/Keiko.git");
 
     await expect(
-      githubRemoteOwnerAndRepoFor(root, hermeticEnv(home), () => {
+      githubRemoteOriginFor(root, { env: hermeticEnv(home) }, () => {
         throw new Error("resolver exploded");
       }),
     ).resolves.toBeUndefined();
@@ -347,7 +350,7 @@ describe("githubRemoteOwnerAndRepoFor — the production git path (#3385)", () =
  * mean the same thing". They do not: the first two are how a checkout without a GitHub remote is
  * SUPPOSED to look, the third is a broken `git`. An operator saw one denial for all three.
  */
-describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
+describe("githubRemoteOriginFor — emitted evidence (#3385)", () => {
   const roots: string[] = [];
   const home = mkdtempSync(join(tmpdir(), "keiko-empty-home-"));
   roots.push(home);
@@ -370,7 +373,7 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const { sink, events } = capturingLog();
     const root = checkoutWithRemote("https://github.com/oscharko-dev/Keiko.git");
 
-    await githubRemoteOwnerAndRepoFor(root, hermeticEnv(home), undefined, {
+    await githubRemoteOriginFor(root, { env: hermeticEnv(home) }, undefined, {
       activityLog: sink,
       correlationId: "corr-resolved",
     });
@@ -396,10 +399,53 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const { sink, events } = capturingLog();
     const root = checkoutWithRemote("https://gitlab.com/oscharko-dev/Keiko.git");
 
-    await githubRemoteOwnerAndRepoFor(root, hermeticEnv(home), undefined, { activityLog: sink });
+    await githubRemoteOriginFor(root, { env: hermeticEnv(home) }, undefined, { activityLog: sink });
 
     expect(events[0]).toMatchObject({ level: "info", extra: { outcome: "remote-not-github" } });
     expect(events[0]?.errorKind).toBeUndefined();
+  });
+
+  it.each([
+    ["remote-not-github", {}],
+    ["repository-not-in-pod", connectedGitHubServer("https://git.example.test", ["acme/other"])],
+  ])("says why a server is not recognised: %s", async (outcome, owners) => {
+    const { sink, events } = capturingLog();
+    const root = checkoutWithRemote("https://git.example.test/acme/app.git");
+    const deps = { env: hermeticEnv(home), ...owners };
+
+    await githubRemoteOriginFor(root, deps, undefined, { activityLog: sink });
+
+    expect(events[0]).toMatchObject({ level: "info", extra: { outcome } });
+    expect(JSON.stringify(events)).not.toContain("git.example.test");
+  });
+
+  it("reports unreadable connections as a warning with their cause", async () => {
+    const { sink, events } = capturingLog();
+    const root = checkoutWithRemote("https://git.example.test/acme/app.git");
+    const { githubPods, serverPrincipal } = connectedGitHubServer("https://git.example.test", [
+      "acme/app",
+    ]);
+    const list = (): never => {
+      throw new GitHubPodStorageError("read", new TypeError("damaged"));
+    };
+    const deps = {
+      env: hermeticEnv(home),
+      serverPrincipal,
+      githubPods: { ...githubPods, list },
+    };
+
+    await githubRemoteOriginFor(root, deps, undefined, { activityLog: sink });
+
+    expect(events[0]).toMatchObject({ level: "warn", errorKind: "read-failed" });
+    const persisted = expectActivityLogProof(
+      "coding-context.github-remote.evaluated.line",
+      formatActivityLogProofLine(events[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({
+      outcome: "connection-store-unreadable",
+      failureKind: "read-failed",
+      causeChain: ["TypeError"],
+    });
   });
 
   // A checkout that is not a repository at all cannot be told from the case above without this.
@@ -408,7 +454,7 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-not-git-log-"));
     roots.push(root);
 
-    await githubRemoteOwnerAndRepoFor(root, hermeticEnv(home), undefined, { activityLog: sink });
+    await githubRemoteOriginFor(root, { env: hermeticEnv(home) }, undefined, { activityLog: sink });
 
     expect(events[0]).toMatchObject({
       level: "warn",
@@ -420,9 +466,9 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
   it("reports an injected resolver that throws as its own fault, still denying", async () => {
     const { sink, events } = capturingLog();
 
-    const resolved = await githubRemoteOwnerAndRepoFor(
+    const resolved = await githubRemoteOriginFor(
       "/workspace/project",
-      hermeticEnv(home),
+      { env: hermeticEnv(home) },
       () => {
         throw Object.assign(new Error("resolver exploded"), { code: `E${"X".repeat(90)}` });
       },
@@ -442,9 +488,9 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const controller = new AbortController();
     controller.abort();
 
-    await githubRemoteOwnerAndRepoFor(
+    await githubRemoteOriginFor(
       "/workspace/project",
-      hermeticEnv(home),
+      { env: hermeticEnv(home) },
       () => Promise.reject(new Error("aborted")),
       { activityLog: sink, signal: controller.signal },
     );
@@ -467,19 +513,24 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const { sink, events } = capturingLog();
     const root = checkoutWithRemote("https://github.com/oscharko-dev/Keiko.git");
 
-    const resolved = await githubRemoteOwnerAndRepoFor(
+    const resolved = await githubRemoteOriginFor(
       root,
       {
-        ...hermeticEnv(home),
-        GITHUB_REPOSITORY: "oscharko-dev/Keiko",
-        GITHUB_REPOSITORY_OWNER: "oscharko-dev",
-        USER: "oscharko",
+        env: {
+          ...hermeticEnv(home),
+          GITHUB_REPOSITORY: "oscharko-dev/Keiko",
+          GITHUB_REPOSITORY_OWNER: "oscharko-dev",
+          USER: "oscharko",
+        },
       },
       undefined,
       { activityLog: sink },
     );
 
-    expect(resolved).toBe("oscharko-dev/Keiko");
+    expect(resolved).toEqual({
+      webUrl: "https://github.com",
+      ownerAndRepo: "oscharko-dev/Keiko",
+    });
     expect(events[0]).toMatchObject({ extra: { outcome: "resolved" } });
   });
 
@@ -492,9 +543,9 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const { sink, events } = capturingLog();
     const root = checkoutWithRemote("https://github.com/oscharko-dev/Keiko.git");
 
-    const resolved = await githubRemoteOwnerAndRepoFor(
+    const resolved = await githubRemoteOriginFor(
       root,
-      { ...hermeticEnv(home), GH_TOKEN: "oscharko-dev" },
+      { env: { ...hermeticEnv(home), GH_TOKEN: "oscharko-dev" } },
       undefined,
       { activityLog: sink },
     );
@@ -507,7 +558,7 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
   it("records an absent repository root without running git", async () => {
     const { sink, events } = capturingLog();
 
-    await githubRemoteOwnerAndRepoFor("", hermeticEnv(home), undefined, { activityLog: sink });
+    await githubRemoteOriginFor("", { env: hermeticEnv(home) }, undefined, { activityLog: sink });
 
     expect(events[0]).toMatchObject({ extra: { outcome: "repository-unresolved" } });
   });
@@ -515,7 +566,7 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
   it("falls back to the unknown correlation id rather than omitting it", async () => {
     const { sink, events } = capturingLog();
 
-    await githubRemoteOwnerAndRepoFor("", hermeticEnv(home), undefined, { activityLog: sink });
+    await githubRemoteOriginFor("", { env: hermeticEnv(home) }, undefined, { activityLog: sink });
 
     expect(events[0]?.correlationId).toBe(UNKNOWN_CORRELATION_ID);
   });
@@ -527,7 +578,7 @@ describe("githubRemoteOwnerAndRepoFor — emitted evidence (#3385)", () => {
     const { sink, events } = capturingLog();
     const root = checkoutWithRemote("https://github.com/oscharko-dev/Keiko.git");
 
-    await githubRemoteOwnerAndRepoFor(root, hermeticEnv(home), undefined, { activityLog: sink });
+    await githubRemoteOriginFor(root, { env: hermeticEnv(home) }, undefined, { activityLog: sink });
 
     const serialized = JSON.stringify(events[0]);
     expect(serialized).not.toContain(root);

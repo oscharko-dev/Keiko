@@ -580,3 +580,15 @@ home or desktop-shortcut folder, or when the person says so (a question on a ter
 `--trust-folder`). Without a terminal the command stops and the folder is neither read nor changed.
 A linked `.keiko` is refused. A folder named with `--state-dir` or `KEIKO_STATE_DIR` is the person's
 choice (ADR-0024, 2026-12-25).
+
+## A person pushes from the Git window without a run (2026-12-24)
+
+A person can push their own commits and open a pull request from the Git window without a Coding
+Workbench run, after one confirmation, as they already commit there. The confirmation names
+repository, server, branch and number of commits, and it holds for exactly that push. There is no
+force push, and protected and default branches stay refused, with the offer to create a branch.
+Keiko checks protected names and the default branch recorded for the remote in the checkout.
+Every refusal says in plain words what to do next. It is the same on github.com and on a company's
+own GitHub server; any other Git server can receive a push, a pull request needs GitHub.
+`KEIKO_GIT_PUSH=off` lets an administrator forbid sending for the Git window, Chat and the Workbench
+alike. ADR-0085 D7 and ADR-0086 D14 are the architectural record.

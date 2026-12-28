@@ -14,8 +14,8 @@ import {
 } from "./gitChangeChatContext.js";
 import type { UiHandlerDeps } from "./deps.js";
 import type { ChatGitChangeScope } from "./store/index.js";
-import { codingWorkbenchRemoteDigest } from "./coding-context/githubIssueResolution.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { githubComOrigin, githubOriginDigest } from "./github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -91,7 +91,7 @@ async function scopeAndDeps(rawModelOutput?: string): Promise<{
   const scope: ChatGitChangeScope = {
     kind: "git-change",
     relationshipId: "rel-chat-description",
-    remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+    remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
     comparisonLabel: "main...feature/chat",
     baseRef: snapshot.baseRef,
     headRef: snapshot.headRef,

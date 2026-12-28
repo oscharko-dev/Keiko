@@ -2000,6 +2000,7 @@ export {
   readGitRemoteUrl,
   readGitPushRemoteUrls,
   readGitFetchRemoteUrl,
+  readGitLocalPushStepPaths,
   readGitRemoteAliases,
   readGitIndexTreeDigest,
   readGitIndexEntries,

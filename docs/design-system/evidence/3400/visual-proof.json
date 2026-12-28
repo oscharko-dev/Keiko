@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
   "issue": 3400,
-  "checkedAt": "2026-09-06T20:18:19.938Z",
+  "checkedAt": "2026-12-24T14:59:32.860Z",
   "evidenceClass": "production-ui-deterministic-browser-fixture",
   "modelQualification": false,
   "liveAuthenticationQualification": false,
   "sourceHashes": {
-    "tests/e2e/git-change-chat-3400.spec.ts": "9047fcf321a78098b1d08a1e21a5dd26ce4cd06238094961415c78727205a20c",
-    "tests/e2e/config/playwright.git-change-chat-3400.config.ts": "d24e0151b791783a91bcc56829ed3b6ca84b72a2660304f39465ebbc3cbf2e85",
-    "tests/e2e/support/git-change-chat-3400.ts": "3dc35f2495b8d05589978d0d9c7c98d1692cc91a6c0b3744cf102be6a8cc0354",
-    "tests/e2e/support/pr-description-visual-evidence.ts": "b8fd2796d695925ac8bf2bb5e5a6442bf5a9e2940440b2c36502a14899998889",
-    "packages/keiko-ui/src/app/components/desktop/GitChangeScopePill.tsx": "777bc2f7dc0c468c2f134cf853c08a072bdd853ddf6610d312b0e6ed360e6531",
-    "packages/keiko-ui/src/app/components/desktop/ChatWindow.tsx": "32d119badfe7b60b854472aa16f6162b44dcae9d7a247fe10775a46498d44198",
-    "packages/keiko-ui/src/lib/api.ts": "06449c4452e62ea24a5c6fc6126de3d589ba3be99bfd65d5404d0d58ee42163a",
-    "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts": "ee098fa12d955ed5c6c12bea5e712eebd327d1dc430b02a022ba8997b20dbe6b"
+    "tests/e2e/git-change-chat-3400.spec.ts": "57a43a336bc360cf950b2d7db90ff98bb58401f9ecd8eb4c02f411a8f203c5cf",
+    "tests/e2e/config/playwright.git-change-chat-3400.config.ts": "63e6acb08e9f56fec0ecd3f45333f8c9736b4de0808cebc53b955d9722a92103",
+    "tests/e2e/support/git-change-chat-3400.ts": "90358bc9d4ad20f0911e0fd34859a4a240e2380b1401eae184e78137f780ac7b",
+    "tests/e2e/support/pr-description-visual-evidence.ts": "271423cb341501a2bb42d5a5f10546318fdd1880876922d143503246d9e2ee88",
+    "packages/keiko-ui/src/app/components/desktop/GitChangeScopePill.tsx": "8fa63adf65d72f126a4b173e80031928317ae7ac37e257991307957385012351",
+    "packages/keiko-ui/src/app/components/desktop/ChatWindow.tsx": "54ff370e4cfa8f1fd4ea895af400c9f63e0eaab40fc18b770d1e9ae33d7bbccf",
+    "packages/keiko-ui/src/lib/api.ts": "15b6fd0bdc0f40b177f38a3eb23d88ab881ce0d2bc26c9b966c52bc42967153c",
+    "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts": "db08f3f75cf17f86c16597d2de404a1954961621cb81589368261b94172c37e3"
   },
   "captures": [
     {
@@ -21,7 +21,7 @@
       "theme": "dark",
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/01-dark.png",
-      "screenshotSha256": "cb1aadfc2e7f108f7921ff301b2a9f5ee2f1be685a75a2663fcbbbfb3dee5756",
+      "screenshotSha256": "70a039efd50328bfdc7dc03e1e0beae01eb1ac85429efad8effb0d40bbd1fd64",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -31,7 +31,7 @@
       "theme": "light",
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/02-light.png",
-      "screenshotSha256": "78402be5ec2db7a1eef4965234a86d6937f1062cba8cf1e2803f8455d03ea837",
+      "screenshotSha256": "5c642226307d5ca20f9f63acab5c75f39b894615e4dfbcc3c5ae6468d6357041",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -42,7 +42,7 @@
       "highContrast": true,
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/03-dark-high-contrast.png",
-      "screenshotSha256": "d05a00233199813df81e3267bc8ad5e63947c34f7c69f92871267b83528e6df6",
+      "screenshotSha256": "e46c285b558e2c70349c01ba929997352a332b2880cadfff9801c9f32b577152",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -53,7 +53,7 @@
       "highContrast": true,
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/04-light-high-contrast.png",
-      "screenshotSha256": "ecc0751c109d46b052bcc9cf2609efb9c974c38e67cc6e82ae9d026a621078ea",
+      "screenshotSha256": "86e672f44d7f11076e3e7dc8356d9084b21ac4c21dd13c343a9ce0f11a3b532e",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -64,7 +64,7 @@
       "contrast": "more",
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/05-prefers-contrast.png",
-      "screenshotSha256": "0caebc8f2a3c35eb31e29317747f0cc36ff300911f63f2b5d2ef3115067e40a4",
+      "screenshotSha256": "367f5ca8f3668f92656f5a5d416793715900a37bdf46e2990a535bf4376eb9c1",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -75,7 +75,7 @@
       "forcedColors": "active",
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/06-forced-colors.png",
-      "screenshotSha256": "b22a81aba2784214e9c2bf1d40446d75fa35f247b1eeea0dd97a27bdabd93b60",
+      "screenshotSha256": "576d9ceeb3d42d3024e53a42f89ee689e35156da8ae66f1b95ebe636416de9d2",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -86,7 +86,7 @@
       "reducedMotion": "reduce",
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/07-reduced-motion.png",
-      "screenshotSha256": "b6ca5ad6c86a5a1e1258c7818a38ebcf34f831022406ef34c55512a09757f904",
+      "screenshotSha256": "3318ff15b636ac10f05dea34862231f87239af33d1372ee94ca04bf365c827b2",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -97,7 +97,7 @@
       "width": 360,
       "state": "held-preview",
       "screenshot": "docs/design-system/evidence/3400/08-compact.png",
-      "screenshotSha256": "65c4292b9258a549858b3ea87f1d428266da80fc666a7756ab1617e2595c6411",
+      "screenshotSha256": "8470e7813c5f154ca1896d32eb8ebd3416267d99f4c022926ea78284b09d853a",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []

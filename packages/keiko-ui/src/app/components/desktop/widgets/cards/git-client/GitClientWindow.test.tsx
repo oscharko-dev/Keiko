@@ -14,6 +14,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { axe } from "jest-axe";
 import { Profiler, useCallback, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type {
@@ -36,6 +37,7 @@ import type {
 } from "@/lib/api";
 import { ApiError } from "@/lib/api";
 import type { GitRepositoryStatusResponse } from "@/lib/types";
+import type { GitPersonPushReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { GitEditorDiffResponse } from "@oscharko-dev/keiko-contracts";
 import {
   resetClientDiagnosticWriter,
@@ -52,6 +54,8 @@ import type { GitClientSeam } from "./git-client-seam";
 import { GitClientWindow } from "./GitClientWindow";
 import { parseUnifiedDiff } from "../shared/diffParser";
 import { notifyWorkspaceFileMutated } from "../workspace-file-events";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
+import { UnansweredSendError } from "@/lib/unanswered-send";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
 import { notifyProjectRemoved } from "../../../hooks/useChatSession";
 import type { WindowCfgValue } from "../../../windows/types";
@@ -397,6 +401,18 @@ function makeSyncPreview(
 // `runPushSync` refuses to propose when a preview carries no `headCommitSha`, matching
 // `pushExecution.ts`'s own fail-closed handling of an unborn-HEAD preview). A test proving the
 // unborn-HEAD block overrides this explicitly to `undefined`.
+/** Confirms the question before a push. */
+async function confirmPush(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const question = await screen.findByRole("alertdialog", { name: /^Push / });
+  await user.click(within(question).getByRole("button", { name: "Push" }));
+}
+
+/** Confirms the question before a new pull request. */
+async function confirmPullRequest(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const question = await screen.findByRole("alertdialog", { name: "Create this pull request?" });
+  await user.click(within(question).getByRole("button", { name: "Create pull request" }));
+}
+
 function makePushPreview(
   overrides: Partial<GitDeliveryPushPreviewResponse> = {},
 ): GitDeliveryPushPreviewResponse {
@@ -414,6 +430,29 @@ function makePushPreview(
     preflightBlockingCodes: [],
     preflightAdvisoryCodes: [],
     policyOutcome: "allowed",
+    review: makePushReview(),
+    ...overrides,
+  };
+}
+
+const PUSH_DIGEST = "d".repeat(64);
+
+function makePushReview(overrides: Partial<GitPersonPushReview> = {}): GitPersonPushReview {
+  return {
+    digest: PUSH_DIGEST,
+    destination: "git.example.com/acme/app",
+    repository: "acme/app",
+    server: "git.example.com",
+    sourceBranch: "main",
+    targetBranch: "main",
+    targetState: "known",
+    commitCount: 2,
+    commits: [
+      { id: "1".repeat(40), subject: "Share text equality checks" },
+      { id: "2".repeat(40), subject: "Keep focus on the split diff" },
+    ],
+    uncommittedCount: 0,
+    localPushStepsSkipped: false,
     ...overrides,
   };
 }
@@ -426,6 +465,7 @@ function makePrPreview(
     actionKind: "pr-create",
     headBranchName: "main",
     baseBranchName: "main",
+    headCommitSha: "a".repeat(40),
     riskClass: "protected-or-merge",
     riskSeverity: 3,
     isDraft: false,
@@ -439,6 +479,12 @@ function makePrPreview(
     suggestedIssueRefs: ["#1577"],
     titleByteLength: 23,
     bodyByteLength: 23,
+    review: {
+      digest: PUSH_DIGEST,
+      title: "feat: x",
+      headBranch: "feature",
+      baseBranch: "main",
+    },
     ...overrides,
   };
 }
@@ -2879,7 +2925,13 @@ describe("GitClientWindow — toolbar actions", () => {
         root: REPO_A.path,
         state: "available" as const,
         available: true,
-        remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
         truncated: false,
       })),
       getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
@@ -2895,14 +2947,12 @@ describe("GitClientWindow — toolbar actions", () => {
     // The PR flow opens an embedded panel in the right pane — never a standalone window.
     const panel = await screen.findByRole("region", { name: "Pull Request" });
     expect(panel).toBeInTheDocument();
-    expect(within(panel).getByLabelText("Head branch")).toHaveValue("feat/issue-1577");
-    expect(within(panel).getByLabelText("Base branch")).toHaveValue("main");
-    // Not getByDisplayValue: the Description panel below (#3399) now also renders once the
-    // seam is fully wired, and its own repository field independently prefills to the same
-    // inferred owner/repo — so two distinct fields legitimately share this value.
-    expect(within(panel).getByLabelText("Repository (owner/repo)")).toHaveValue(
-      "oscharko-dev/Keiko",
-    );
+    // What the window knows is a fact; only the target branch is the person's to choose.
+    const facts = within(panel).getByTestId("gpr-facts");
+    expect(facts).toHaveTextContent("Fromfeat/issue-1577");
+    expect(facts).toHaveTextContent("Repositoryoscharko-dev/Keiko");
+    expect(within(panel).queryByLabelText("From")).not.toBeInTheDocument();
+    expect(within(panel).getByLabelText("Into")).toHaveValue("main");
     expect(client.getHistory).not.toHaveBeenCalled();
 
     await user.click(within(panel).getByRole("button", { name: "Preview" }));
@@ -2916,6 +2966,61 @@ describe("GitClientWindow — toolbar actions", () => {
         }),
       ),
     );
+  });
+
+  it.each([
+    {
+      case: "origin over a mirror listed before it",
+      remotes: [
+        {
+          name: "mirror",
+          fetchUrl: "https://github.com/mirror/copy.git",
+          github: { webUrl: "https://github.com", ownerAndRepo: "mirror/copy" },
+        },
+        {
+          name: "origin",
+          fetchUrl: "https://forge.example/team/project.git",
+          github: { webUrl: "https://forge.example", ownerAndRepo: "team/project" },
+        },
+      ],
+      expected: "team/project",
+    },
+    {
+      case: "nothing when origin is not recognised, whatever a mirror says",
+      remotes: [
+        { name: "origin", fetchUrl: "https://forge.example/team/project.git" },
+        {
+          name: "mirror",
+          fetchUrl: "https://github.com/mirror/copy.git",
+          github: { webUrl: "https://github.com", ownerAndRepo: "mirror/copy" },
+        },
+      ],
+      expected: "",
+    },
+  ])("prefills the pull request repository with $case", async ({ remotes, expected }) => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      getSummary: vi.fn(async () => makeSummary({ branch: "feat/issue-1577" })),
+      getRemotes: vi.fn(async () => ({
+        schemaVersion: "1" as const,
+        root: REPO_A.path,
+        state: "available" as const,
+        available: true,
+        remotes,
+        truncated: false,
+      })),
+      getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
+    await user.click(await screen.findByRole("button", { name: /Create pull request/ }));
+    const panel = await screen.findByRole("region", { name: "Pull Request" });
+    // A repository the window doesn't know is asked for.
+    if (expected === "")
+      expect(within(panel).getByLabelText("Repository (owner/repo)")).toHaveValue("");
+    else expect(within(panel).getByTestId("gpr-facts")).toHaveTextContent(`Repository${expected}`);
   });
 
   // Repair for a review residual on #3399/#3400: before git-client-seam.ts carried prApprove and
@@ -2936,7 +3041,13 @@ describe("GitClientWindow — toolbar actions", () => {
         root: REPO_A.path,
         state: "available" as const,
         available: true,
-        remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
         truncated: false,
       })),
       getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
@@ -2956,9 +3067,10 @@ describe("GitClientWindow — toolbar actions", () => {
     // (b) create still mints and attaches a server-issued approval before execute.
     const titleInput = within(panel).getByLabelText("Pull Request title");
     fireEvent.change(titleInput, { target: { value: "feat: seam wiring" } });
-    const submit = within(panel).getByRole("button", { name: "Create Pull Request" });
+    const submit = within(panel).getByRole("button", { name: "Create pull request" });
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
+    await confirmPullRequest(user);
 
     await waitFor(() => expect(client.prApprove).toHaveBeenCalledTimes(1));
     expect(client.prExecute).toHaveBeenCalledWith(
@@ -2985,7 +3097,13 @@ describe("GitClientWindow — toolbar actions", () => {
         root: REPO_A.path,
         state: "available" as const,
         available: true,
-        remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
         truncated: false,
       })),
       getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
@@ -3002,7 +3120,7 @@ describe("GitClientWindow — toolbar actions", () => {
     await user.type(within(panel).getByLabelText("Pull Request number"), "1640");
     await user.type(within(panel).getByLabelText("Pull Request title"), "fix: harden pr path");
     await user.selectOptions(within(panel).getByLabelText("Draft state"), "to-draft");
-    await user.click(within(panel).getByRole("button", { name: "Update Pull Request" }));
+    await user.click(within(panel).getByRole("button", { name: "Update pull request" }));
 
     await waitFor(() =>
       expect(client.prExecute).toHaveBeenCalledWith(
@@ -3032,7 +3150,13 @@ describe("GitClientWindow — toolbar actions", () => {
         root: REPO_A.path,
         state: "available" as const,
         available: true,
-        remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
         truncated: false,
       })),
       getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
@@ -3060,7 +3184,13 @@ describe("GitClientWindow — toolbar actions", () => {
         root: REPO_A.path,
         state: "available" as const,
         available: true,
-        remotes: [{ name: "origin", fetchUrl: "https://github.com/oscharko-dev/Keiko.git" }],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "https://github.com/oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
         truncated: false,
       })),
       getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
@@ -3085,14 +3215,86 @@ describe("GitClientWindow — toolbar actions", () => {
     const titleInput = within(panel).getByLabelText("Pull Request title");
     fireEvent.change(titleInput, { target: { value: "fix: auth path" } });
     await waitFor(() => expect(titleInput).toHaveValue("fix: auth path"));
-    const submit = within(panel).getByRole("button", { name: "Create Pull Request" });
+    const submit = within(panel).getByRole("button", { name: "Create pull request" });
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
+    await confirmPullRequest(user);
 
-    expect(await within(panel).findByTestId("gpr-outcome")).toBeInTheDocument();
-    expect(within(panel).getByTestId("gpr-outcome")).toHaveTextContent("rejected: provider-auth");
-    expect(within(panel).getByTestId("gpr-outcome")).not.toHaveTextContent(
-      /token|secret|authorization/i,
+    const notice = await within(panel).findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("The pull request was not created");
+    expect(within(notice).getByText("rejected: provider-auth").closest("details")).not.toBeNull();
+    expect(notice).not.toHaveTextContent(/token|secret|authorization/i);
+  });
+
+  it.each([
+    ["offers the fetch", {}, true],
+    [
+      "fetches origin even when the branch tracks a fork",
+      {
+        remotes: [{ name: "origin" }, { name: "fork" }],
+        upstream: { ref: "fork/other", remote: "fork", branch: "other" },
+      },
+      true,
+    ],
+    ["offers no fetch it can't run", { remotes: [] }, false],
+  ] as const)("%s where the branch on the server differs", async (_case, summary, offered) => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      getSummary: vi.fn(async () =>
+        makeSummary({
+          branch: "feat/issue-1577",
+          ...summary,
+        }),
+      ),
+      getRemotes: vi.fn(async () => ({
+        schemaVersion: "1" as const,
+        root: REPO_A.path,
+        state: "available" as const,
+        available: true,
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "https://github.com/oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
+        truncated: false,
+      })),
+      getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
+      prExecute: vi.fn<GitClientSeam["prExecute"]>(async () => ({
+        schemaVersion: "1",
+        status: "failed",
+        actionKind: "pr-create",
+        executionErrorCode: "precondition-failed",
+        prRejectionReason: "unknown",
+      })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(client.getRemotes).toHaveBeenCalledWith(REPO_A.path, expect.anything()),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Create pull request/ }));
+    const panel = await screen.findByRole("region", { name: "Pull Request" });
+    const titleInput = within(panel).getByLabelText("Pull Request title");
+    fireEvent.change(titleInput, { target: { value: "fix: auth path" } });
+    await waitFor(() => expect(titleInput).toHaveValue("fix: auth path"));
+    const submit = within(panel).getByRole("button", { name: "Create pull request" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+    await confirmPullRequest(user);
+
+    const notice = await within(panel).findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("on the server doesn't match your branch here");
+    const fetchStep = within(notice).queryByRole("button", { name: "Fetch" });
+    expect(fetchStep !== null).toBe(offered);
+    if (fetchStep === null) return;
+    await user.click(fetchStep);
+    await waitFor(() =>
+      expect(client.syncExecute).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: "fetch", remote: "origin" }),
+      ),
     );
   });
 
@@ -3109,7 +3311,13 @@ describe("GitClientWindow — toolbar actions", () => {
         root: REPO_A.path,
         state: "available" as const,
         available: true,
-        remotes: [{ name: "origin", fetchUrl: "https://github.com/oscharko-dev/Keiko.git" }],
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "https://github.com/oscharko-dev/Keiko.git",
+            github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+          },
+        ],
         truncated: false,
       })),
       getStatus: vi.fn(async () => makeStatus({ branch: "feat/issue-1577" })),
@@ -4760,6 +4968,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const client = makeClient({ getSummary: vi.fn(async () => makeSummary({ ahead: 2 })) });
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     await user.click(await screen.findByRole("button", { name: "Run sync: Push" }));
+    await confirmPush(user);
     const pill = await screen.findByRole("status", { name: /Push: succeeded/ });
     expect(pill).toHaveTextContent(/in \d+(\.\d+)?s/);
     expect(pill).not.toHaveTextContent(/ahead|behind/);
@@ -4840,6 +5049,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     await user.click(await screen.findByRole("button", { name: "Run sync: Publish upstream" }));
+    await confirmPush(user);
 
     await waitFor(() =>
       expect(client.pushPreview).toHaveBeenCalledWith({
@@ -4849,6 +5059,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         sourceBranchName: "feature/local",
         forcePush: false,
         setUpstreamTracking: true,
+        userInitiated: true,
       }),
     );
     // #3394 review: `verifiedCommitSha` is captured from the preview's own `headCommitSha` and
@@ -4861,7 +5072,245 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       forcePush: false,
       setUpstreamTracking: true,
       verifiedCommitSha: "a".repeat(40),
+      reviewDigest: PUSH_DIGEST,
     });
+  });
+
+  function pushClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {
+    return makeClient({ getSummary: vi.fn(async () => makeSummary({ ahead: 2 })), ...overrides });
+  }
+
+  function reviewedAs(review: Partial<GitPersonPushReview>): Partial<GitClientSeam> {
+    return {
+      pushPreview: vi.fn<GitClientSeam["pushPreview"]>(async () =>
+        makePushPreview({ review: makePushReview(review) }),
+      ),
+    };
+  }
+
+  async function pressPush(client: GitClientSeam): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup();
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await user.click(await screen.findByRole("button", { name: "Run sync: Push" }));
+    return user;
+  }
+
+  it("asks once with the server's facts before anything leaves, and Cancel sends nothing", async () => {
+    const client = pushClient(reviewedAs({ uncommittedCount: 2, localPushStepsSkipped: true }));
+    const user = await pressPush(client);
+    const question = await screen.findByRole("alertdialog", { name: "Push 2 commits?" });
+    const ask = within(question);
+    expect(ask.getByText("acme/app")).toBeInTheDocument();
+    expect(ask.getByText("git.example.com")).toBeInTheDocument();
+    expect(ask.getByText("Show the 2 commits").closest("details")).not.toHaveAttribute("open");
+    expect(ask.getByText("Share text equality checks")).toBeInTheDocument();
+    expect(ask.getByText("2 uncommitted changes stay on this computer.")).toBeInTheDocument();
+    expect(ask.getByText(/files in Git LFS are not uploaded/)).toBeInTheDocument();
+    expect(ask.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(await axe(question)).toHaveNoViolations();
+    await user.click(ask.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(client.pushPropose).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Run sync: Push" })).toHaveFocus(),
+    );
+  });
+
+  it("shows the address of another Git server, both branch names and no made-up number", async () => {
+    await pressPush(
+      pushClient(
+        reviewedAs({
+          repository: undefined,
+          server: undefined,
+          targetBranch: "review/main",
+          targetState: "unknown",
+          commitCount: undefined,
+          commits: [],
+        }),
+      ),
+    );
+    const question = await screen.findByRole("alertdialog", { name: "Push this branch?" });
+    expect(question).toHaveTextContent("git.example.com/acme/app");
+    expect(question).toHaveTextContent("main, named review/main on the server");
+    expect(question).toHaveTextContent("it can't count the new ones");
+    expect(question).not.toHaveTextContent("Repository");
+  });
+
+  it("counts the commits it does not list", async () => {
+    await pressPush(pushClient(reviewedAs({ commitCount: 62, targetState: "new" })));
+    const question = await screen.findByRole("alertdialog", { name: "Push 62 commits?" });
+    expect(question).toHaveTextContent("and 60 more");
+    expect(question).toHaveTextContent("main (new on the server)");
+  });
+
+  it("offers a branch of their own when the person works on a protected one", async () => {
+    const client = pushClient(reviewedAs({ refusal: "protected-branch" }));
+    const user = await pressPush(client);
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("main is protected");
+    expect(await axe(notice)).toHaveNoViolations();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.click(within(notice).getByRole("button", { name: "Create a branch" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(client.pushPropose).not.toHaveBeenCalled();
+  });
+
+  it("asks without a number when the server already has every commit", async () => {
+    await pressPush(pushClient(reviewedAs({ commitCount: 0, commits: [], targetState: "new" })));
+    const question = await screen.findByRole("alertdialog", { name: "Push this branch?" });
+    expect(question).toHaveTextContent(
+      "At the last fetch, the server already had all commits of this branch.",
+    );
+    expect(within(question).queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("reaches the folded commits with the keyboard", async () => {
+    const user = await pressPush(pushClient());
+    const question = await screen.findByRole("alertdialog", { name: "Push 2 commits?" });
+    await user.tab({ shift: true });
+    expect(within(question).getByText("Show the 2 commits")).toHaveFocus();
+  });
+
+  it("keeps the refusal of the server itself in the same words", async () => {
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(async () => ({
+        schemaVersion: "1",
+        status: "failed",
+        actionKind: "push",
+        publishRejectionReason: "protected-ref",
+      })),
+    });
+    await confirmPush(await pressPush(client));
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent(
+      "The server refused this push",
+    );
+  });
+
+  it("gives the focus back after a push that takes longer than the dialog waits", async () => {
+    let settle: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => (settle = resolve));
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(async () => {
+        await answered;
+        return { schemaVersion: "1", status: "refused", refusal: "changed" };
+      }),
+    });
+    const user = await pressPush(client);
+    // The dialog's own frames never find the button enabled while the push still runs.
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+    try {
+      await confirmPush(user);
+      await waitFor(() => expect(client.pushPropose).toHaveBeenCalledTimes(1));
+      expect(document.body).toHaveFocus();
+    } finally {
+      frames.mockRestore();
+    }
+    await act(async () => settle());
+    await screen.findByTestId("git-send-notice");
+    expect(screen.getByRole("button", { name: "Run sync: Push" })).toHaveFocus();
+  });
+
+  it("asks anew after Check again when something changed in between", async () => {
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(async () => ({
+        schemaVersion: "1",
+        status: "refused",
+        refusal: "changed",
+      })),
+    });
+    const user = await pressPush(client);
+    await confirmPush(user);
+    const notice = await screen.findByTestId("git-send-notice");
+    await user.click(within(notice).getByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("git-send-notice")).not.toBeInTheDocument();
+    expect(client.pushPropose).toHaveBeenCalledTimes(1);
+  });
+
+  it("never pushes again by itself when the answer is missing, and Fetch looks", async () => {
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(() =>
+        Promise.reject(new UnansweredSendError(new TypeError("Failed to fetch"))),
+      ),
+    });
+    const user = await pressPush(client);
+    await confirmPush(user);
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("Your commits may already be there.");
+    await user.click(within(notice).getByRole("button", { name: "Fetch" }));
+    await waitFor(() =>
+      expect(client.syncExecute).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: "fetch", remote: "origin" }),
+      ),
+    );
+    expect(client.pushPropose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that the browser connection is gone, and never that something was sent", async () => {
+    const lost = (): Promise<never> =>
+      Promise.reject(new ApiError("BROWSER_SESSION_REQUIRED", "refused", 401));
+    await pressPush(pushClient({ pushPreview: vi.fn<GitClientSeam["pushPreview"]>(lost) }));
+    expect(
+      await screen.findByText(OPTIONAL_WIDGET_EN_MESSAGES["browserApproval.connectToContinue"]),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("BROWSER_SESSION_REQUIRED");
+    expect(document.body).not.toHaveTextContent("may already be there");
+  });
+
+  it("sends what was confirmed although a refresh shows another state meanwhile", async () => {
+    let summary = makeSummary({ ahead: 2 });
+    const client = pushClient({ getSummary: vi.fn(async () => summary) });
+    const user = await pressPush(client);
+    await screen.findByRole("alertdialog", { name: "Push 2 commits?" });
+    summary = makeSummary({ remotes: [], upstream: undefined });
+    act(() => notifyGitRepositoryStateInvalidated(REPO_A.path, REPO_A.path));
+    await waitFor(() => expect(vi.mocked(client.getSummary).mock.calls.length).toBeGreaterThan(1));
+    await confirmPush(user);
+    await waitFor(() => expect(client.pushPropose).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the notice of a push when the branch changed while it ran, until the next change", async () => {
+    let summary = makeSummary({ ahead: 2 });
+    let refuse: () => void = () => undefined;
+    const client = pushClient({
+      getSummary: vi.fn(async () => summary),
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(
+        () =>
+          new Promise((resolve) => {
+            refuse = (): void =>
+              resolve({ schemaVersion: "1", status: "refused", refusal: "protected-branch" });
+          }),
+      ),
+    });
+    const switchTo = async (branch: string): Promise<void> => {
+      const reads = vi.mocked(client.getSummary).mock.calls.length;
+      summary = makeSummary({ ahead: 2, branch });
+      act(() => notifyGitRepositoryStateInvalidated(REPO_A.path, REPO_A.path));
+      await waitFor(() =>
+        expect(vi.mocked(client.getSummary).mock.calls.length).toBeGreaterThan(reads),
+      );
+      await act(async () => undefined);
+    };
+    await confirmPush(await pressPush(client));
+    await waitFor(() => expect(client.pushPropose).toHaveBeenCalled());
+    await switchTo("topic");
+    await act(async () => refuse());
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent("main is protected");
+    // The step would act on the branch now in use.
+    expect(screen.queryByRole("button", { name: "Create a branch" })).not.toBeInTheDocument();
+    await switchTo("other");
+    await waitFor(() => expect(screen.queryByTestId("git-send-notice")).not.toBeInTheDocument());
+  });
+
+  it("keeps an error Keiko itself answered in the sync line", async () => {
+    const client = pushClient({
+      pushPropose: vi.fn<GitClientSeam["pushPropose"]>(() =>
+        Promise.reject(new ApiError("INTERNAL", "Keiko had a problem.", 500)),
+      ),
+    });
+    await confirmPush(await pressPush(client));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Keiko had a problem.");
+    expect(screen.queryByTestId("git-send-notice")).not.toBeInTheDocument();
   });
 
   // A settled-but-FAILED sync used to render in the neutral success pill (role=status,
@@ -4921,7 +5370,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         status: "failed",
         actionKind: "push",
         executionErrorCode: "precondition-failed",
-        publishRejectionReason: "non-fast-forward",
+        publishRejectionReason: "auth-failed",
         recoveryDisposition: "user-fixable",
         recoveryActionHint: "resolve-conflicts",
       })),
@@ -4929,12 +5378,13 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     await user.click(await screen.findByRole("button", { name: "Run sync: Push" }));
+    await confirmPush(user);
     await waitFor(() => expect(client.pushPropose).toHaveBeenCalled());
 
     const pill = await screen.findByRole("alert");
-    expect(pill).toHaveTextContent(/newer commits/i);
+    expect(pill).toHaveTextContent(/credentials were rejected/i);
     expect(pill).toHaveTextContent(/resolve/i);
-    expect(pill).not.toHaveTextContent("non-fast-forward");
+    expect(pill).not.toHaveTextContent("auth-failed");
     expect(pill).not.toHaveTextContent("resolve-conflicts");
   });
 
@@ -4956,6 +5406,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
 
     await user.click(await screen.findByRole("button", { name: "Run sync: Push" }));
+    await confirmPush(user);
     await waitFor(() => expect(client.pushPropose).toHaveBeenCalled());
 
     const pill = await screen.findByRole("alert");
@@ -6665,7 +7116,7 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
 
     await user.click(screen.getByRole("button", { name: "Create pull request" }));
 
-    expect(screen.getByLabelText("Base branch")).toHaveValue("dev");
+    expect(screen.getByLabelText("Into")).toHaveValue("dev");
   });
 
   it("uses another available integration branch instead of the current branch as PR base", async () => {
@@ -6692,8 +7143,8 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
 
     await user.click(screen.getByRole("button", { name: "Create pull request" }));
 
-    expect(screen.getByLabelText("Base branch")).toHaveValue("main");
-    expect(screen.getByLabelText("Base branch")).not.toHaveValue("dev");
+    expect(screen.getByLabelText("Into")).toHaveValue("main");
+    expect(screen.getByLabelText("Into")).not.toHaveValue("dev");
   });
 
   it("leaves the PR base empty when no distinct branch is known yet", async () => {
@@ -6713,8 +7164,8 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
 
     await user.click(screen.getByRole("button", { name: "Create pull request" }));
 
-    expect(screen.getByLabelText("Base branch")).toHaveValue("");
-    expect(screen.getByLabelText("Head branch")).toHaveValue("feat/audit");
+    expect(screen.getByLabelText("Into")).toHaveValue("");
+    expect(screen.getByTestId("gpr-facts")).toHaveTextContent("Fromfeat/audit");
   });
 
   it("keeps the commit draft while moving between workspace and sidebar layouts", async () => {

@@ -1525,11 +1525,15 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     "remote-required":
       "This repository has no 'origin' remote, so there is nowhere to push. Report this blocker to the operator; do not add a remote or push to any other URL.",
     "github-origin-required":
-      "A draft pull request can only be opened where this repository's 'origin' is a github.com repository, and it is not. The branch push is the complete delivery here: report the pushed branch name and do not retry the pull request. This is not about an issue: no issue is needed for a pull request.",
+      "A draft pull request can only be opened where this repository's 'origin' is on github.com or on a GitHub server connected in Knowledge Pods whose Pod holds it, and when this run started it was not. The branch push is this run's complete delivery: when the push succeeded, report the pushed branch name, and do not retry the pull request in this run. Where the server has been connected since, a new task can open one. This is not about an issue: no issue is needed for a pull request.",
+    "github-connection-required":
+      "Keiko has no usable GitHub connection for this repository right now: exactly one current connection must hold it in a GitHub Pod. Report this blocker: the person can check that in Knowledge Pods. Do not retry before that, and do not push to any other remote or URL.",
     "issue-binding-required":
       "Observing a delivered pull request's CI needs a run that is bound to an issue, and this run has none. The pull request itself is delivered: report it and do not retry the observation.",
     "task-branch-required":
       "This run stands on the branch its pull request would merge into, so the pull request would have nothing to compare. Do not retry it unchanged. While the change is not pushed, create a task branch with keiko_git_branch (it starts at the current commit), push that branch and propose the pull request again. When the change is already pushed to this branch, report that the push delivered it there and that a pull request needs the work on a branch of its own.",
+    "sending-switched-off":
+      "The administrator has switched off pushing and new pull requests in Keiko. Do not retry and do not push another way. The committed work stays in this checkout: report that and that the administrator can allow it again.",
   },
   git: {
     "repository-required": REPOSITORY_REQUIRED_GUIDANCE,

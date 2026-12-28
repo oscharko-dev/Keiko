@@ -39616,7 +39616,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39652,7 +39658,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39688,7 +39700,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39724,7 +39742,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39760,7 +39784,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39796,7 +39826,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39832,7 +39868,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39868,7 +39910,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39904,7 +39952,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39924,10 +39978,10 @@
       "failureClass": "git-delivery-authority",
       "requirementContract": "git-delivery-authority",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["git.delivery.person-send.refused", "git.delivery.sending-switch.resolved"],
         "end": [],
         "failure": ["git.delivery.authority.denied"],
         "loss": []
@@ -39936,10 +39990,21 @@
         {
           "op": "git.delivery.authority.denied",
           "mode": "correlation"
+        },
+        {
+          "op": "git.delivery.person-send.refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "git.delivery.sending-switch.resolved",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": [
+        "git.delivery.person-send.refused",
+        "git.delivery.sending-switch.resolved"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -39975,6 +40040,66 @@
             "causeChain": false
           },
           "proofIds": ["git.delivery.authority.denied.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.delivery.person-send.refused",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "operation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "refusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.delivery.person-send.refused.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.delivery.sending-switch.resolved",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.delivery.sending-switch.resolved.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -46985,9 +47110,21 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
               "required": false
             },
             {
@@ -46997,10 +47134,16 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["coding-context.github-remote.evaluated.line"],
           "replayReferences": [],

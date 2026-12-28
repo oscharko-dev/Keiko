@@ -22,6 +22,8 @@ import type { GitDeliveryApprovalBinding, GitDeliveryIssuedApproval } from "./ap
 export interface PrDescriptionContext {
   readonly workspace: WorkspaceInfo;
   readonly repository: string;
+  /** Digest of the server and repository the description belongs to. */
+  readonly remoteDigest: string;
   readonly prNumber: number;
   readonly accessScope: object;
   readonly authorityDigest: string;

@@ -88,6 +88,8 @@ change the area.
   `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and Workbenches (ADR-0187).
 - **Keiko never works in its own folders**, any folder inside or around them, or a project's
   `.keiko`; one predicate decides it for every path, and a first start shows setup hints, not errors (#4847, #4848).
+- **Git window:** a person pushes and opens a pull request there without a run, after one
+  confirmation; `KEIKO_GIT_PUSH=off` forbids it there, in Chat and in runs (ADR-0085 D7).
 - **Knowledge Pods:** local, no sharing; connections only in the Knowledge Pods hub (ADR-0128 D2).
 - **Memory:** off without a stored **Allow memory** decision (`memory-enablement.ts`); a clear
   "Merke dir"/"Vergiss das" acts at once after the hard denials; memory logic

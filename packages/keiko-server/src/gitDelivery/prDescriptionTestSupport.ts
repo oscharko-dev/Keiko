@@ -16,6 +16,7 @@ import type {
 } from "@oscharko-dev/keiko-tools";
 import { createGitChangeSnapshotService } from "../gitChangeSnapshotService.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { createPrDescriptionApplicationService } from "./prDescriptionService.js";
@@ -99,6 +100,7 @@ export class DescriptionFixture {
         ignoreLines: [],
       },
       repository,
+      remoteDigest: githubOriginDigest(githubComOrigin(repository)),
       prNumber: 123,
       accessScope: {},
       authorityDigest: sha256Hex("authority"),
@@ -199,6 +201,23 @@ export class DescriptionFixture {
       },
     }).trim();
   }
+  private mutationDeps(): PrDescriptionServiceOptions["mutationDeps"] {
+    return {
+      env: {},
+      redactor: (value) => value,
+      evidenceStore: {
+        put: (id, value): string => {
+          this.evidence.set(id, value);
+          return id;
+        },
+        list: () => [...this.evidence.keys()],
+        get: (id) => this.evidence.get(id),
+        delete: (id): void => {
+          this.evidence.delete(id);
+        },
+      },
+    };
+  }
   private makeOptions(): PrDescriptionServiceOptions {
     return {
       context: () => this.context,
@@ -212,20 +231,7 @@ export class DescriptionFixture {
       },
       generation: this.generation(),
       adapter: () => this.adapter(),
-      mutationDeps: {
-        redactor: (value) => value,
-        evidenceStore: {
-          put: (id, value): string => {
-            this.evidence.set(id, value);
-            return id;
-          },
-          list: () => [...this.evidence.keys()],
-          get: (id) => this.evidence.get(id),
-          delete: (id): void => {
-            this.evidence.delete(id);
-          },
-        },
-      },
+      mutationDeps: this.mutationDeps(),
       execution: {
         now: () => this.now,
         ...(this.policyPacks === undefined ? {} : { policyPacks: this.policyPacks }),

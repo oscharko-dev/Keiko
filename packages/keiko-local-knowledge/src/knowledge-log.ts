@@ -33,6 +33,14 @@ export type KnowledgeLogLevel = "debug" | "info" | "warn" | "error";
 
 export type KnowledgeLogCategory = "embedding" | "indexing" | "search" | "diagnostic";
 
+export const EMBEDDING_LOG_REGISTRATION_DEFAULTS = {
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  category: "embedding",
+  owner: "keiko-local-knowledge",
+  releaseImpact: "patch",
+} as const;
+
 export interface KnowledgeLogEvent {
   // Omitted means `info`, matching the server sink's own default.
   readonly level?: KnowledgeLogLevel | undefined;

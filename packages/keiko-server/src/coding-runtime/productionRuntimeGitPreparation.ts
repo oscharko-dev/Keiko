@@ -8,6 +8,8 @@ import {
   type VerifiedRepositoryIdentity,
 } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { gitDeliveryTerminationHandler } from "../gitDelivery/execution.js";
+import { unrecognisedOriginRecorder } from "../coding-context/githubIssueReaderAuthorization.js";
+import type { GitHubRepositoryOriginResolver } from "../github/repositoryOrigin.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import type { VerifiedCommitRuntimeDependencies } from "./productionVerifiedCommitRuntime.js";
@@ -151,6 +153,17 @@ export function createRuntimeGitPreparation(input: PreparationInput): RuntimeGit
   return new GitPreparation(input);
 }
 
+// The kind a run is admitted with holds for its whole life, so the log says why it is no GitHub run.
+function observedOriginResolver(
+  { execution }: PreparationDeps,
+  runId: string,
+): GitHubRepositoryOriginResolver | undefined {
+  const resolve = execution?.resolveOrigin;
+  if (resolve === undefined) return undefined;
+  const observation = { activityLog: execution?.activityLog, correlationId: runId };
+  return (remoteUrl) => resolve(remoteUrl, unrecognisedOriginRecorder(remoteUrl, observation));
+}
+
 async function readIdentity(
   input: PreparationInput,
   context: CodingRuntimeTrustedContext,
@@ -168,6 +181,7 @@ async function readIdentity(
       onTerminated: gitDeliveryTerminationHandler(deps.execution ?? {}, runId),
     },
     sha256Hex(context.workspaceRoot),
+    { resolveOrigin: observedOriginResolver(deps, runId) },
   );
   if (context.issueBinding !== undefined && context.issueBinding.remoteDigest !== identity.digest)
     throw new CodingRuntimeLaunchRejectedError("repository-unavailable", false, "issue-drift");

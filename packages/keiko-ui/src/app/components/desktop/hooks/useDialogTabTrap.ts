@@ -13,7 +13,7 @@ import { useEffect, type RefObject } from "react";
 // display/visibility, not a hidden ANCESTOR's; and first/last are computed in DOM order, which
 // is not tab order once a positive tabindex is introduced.
 const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'button:not([disabled]), summary, [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function isReachable(element: HTMLElement): boolean {
   if (element.hidden) return false;

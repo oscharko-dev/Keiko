@@ -47,6 +47,7 @@ import {
   initialBranchBinding,
   initialDraftBinding,
   readDraftRemoteState,
+  resolveDraftOrigin,
   resolveDraftRepository,
 } from "./draftDeliveryFacts.js";
 import {
@@ -68,6 +69,7 @@ import { describeError } from "../diagnostics-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
 import { gitDeliveryActivityErrorKind } from "./execution.js";
+import { gitSendingAllowed } from "./sendingSwitch.js";
 import { logDraftRelatedIssues } from "./draftRelatedIssuesActivity.js";
 import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 
@@ -81,6 +83,7 @@ interface DeliveryGuard {
   readonly intent?: "push" | "pull-request" | undefined;
   readonly signal?: AbortSignal | undefined;
 }
+type DraftDeliveryWork = (context: DraftDeliveryRunContext) => Promise<CodingRuntimeDeliveryResult>;
 function recorded(record: DraftDeliveryRecord): CodingRuntimeDeliveryResult {
   return { status: "recorded", record };
 }
@@ -88,7 +91,7 @@ function unavailable(reason: DeliveryUnavailableReason): CodingRuntimeDeliveryRe
   return { status: "unavailable", reason };
 }
 // A binding of the other delivery kind than the run's own never carries over: an issue-bound run
-// opens a pull request for its issue, an issue-free run on a github.com origin opens one for its
+// opens a pull request for its issue, an issue-free run on a GitHub origin opens one for its
 // task branch, and an issue-free run on any other remote pushes its branch only.
 function issueBindingOf(binding: DraftDeliveryBinding): DraftDeliveryIssueBinding {
   if (!isDraftDeliveryIssueBinding(binding)) throw new DraftDeliveryFailure("remote-drift");
@@ -219,14 +222,26 @@ export class DraftDeliveryController implements DraftDeliveryService {
     return lease;
   }
   public proposePush(signal?: AbortSignal): Promise<CodingRuntimeDeliveryResult> {
-    return this.run((context) => this.preparePush(context), { check: () => true, signal }, true);
+    return this.run(
+      this.whileSendingAllowed((context) => this.preparePush(context)),
+      { check: () => true, signal },
+      true,
+    );
+  }
+  // Asked before anything is proposed: a proposal the switch refuses only at its redemption would
+  // have asked the person for nothing.
+  private whileSendingAllowed(propose: DraftDeliveryWork): DraftDeliveryWork {
+    return async (context) =>
+      gitSendingAllowed(this.options.mutationDeps)
+        ? await propose(context)
+        : unavailable("sending-switched-off");
   }
   public proposePullRequest(
     title: string,
     signal?: AbortSignal,
   ): Promise<CodingRuntimeDeliveryResult> {
     return this.run(
-      (context) => this.preparePullRequest(context, title),
+      this.whileSendingAllowed((context) => this.preparePullRequest(context, title)),
       {
         check: () => true,
         signal,
@@ -360,7 +375,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
       { errorKind: gitDeliveryActivityErrorKind(failureKind) },
     );
     const current = currentDraft(this.options, context);
-    if (current === undefined) return unavailable("provider-unavailable");
+    if (current === undefined)
+      return unavailable(reason === "github-connection-required" ? reason : "provider-unavailable");
     const pullRequest =
       error instanceof DraftDeliveryFailure
         ? (error.pullRequest ?? current.pullRequest)
@@ -372,7 +388,9 @@ export class DraftDeliveryController implements DraftDeliveryService {
   private getOrAdopt(context: DraftDeliveryRunContext): DraftDeliveryRecord | undefined {
     return currentDraft(this.options, context) ?? adoptDraftPredecessor(this.options, context);
   }
-  private preparePush(context: DraftDeliveryRunContext): Promise<CodingRuntimeDeliveryResult> {
+  private async preparePush(
+    context: DraftDeliveryRunContext,
+  ): Promise<CodingRuntimeDeliveryResult> {
     return isIssueBoundContext(context)
       ? this.prepareIssuePush(context)
       : this.prepareBranchPush(context);
@@ -380,7 +398,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
   private async prepareIssuePush(
     context: IssueBoundDraftDeliveryRunContext,
   ): Promise<CodingRuntimeDeliveryResult> {
-    const repository = await resolveDraftRepository(this.options, context);
+    const origin = await resolveDraftOrigin(this.options, context);
+    const repository = origin.ownerAndRepo.toLowerCase();
     const prior = this.getOrAdopt(context);
     if (prior?.phase === "pushing" || prior?.phase === "creating-pr")
       return this.reconcileCurrent(context);
@@ -390,12 +409,13 @@ export class DraftDeliveryController implements DraftDeliveryService {
       context,
       issueBindingOf(withPriorRecovery(source, prior)),
       prior,
+      origin.webUrl,
     );
   }
   // An issue-free run pushes its verified commit to its own task branch on `origin`, which may be
   // any Git remote (ADR-0085 D1b). No GitHub fact is read for the push: the only remote evidence is
   // the non-force push itself; `origin` is re-verified here and again right before the effect. On a
-  // verified github.com origin the binding also names the repository, so the pull request that may
+  // verified GitHub origin the binding also names the repository, so the pull request that may
   // follow shares this record (ADR-0086 D13).
   private async prepareBranchPush(
     context: DraftDeliveryRunContext,
@@ -404,13 +424,14 @@ export class DraftDeliveryController implements DraftDeliveryService {
     const live = await assertDraftBranchTarget(this.options, context);
     const prior = this.getOrAdopt(context);
     if (prior?.phase === "pushing") return this.reconcileCurrent(context);
-    const repository = this.branchRepository(context, live, prior);
+    const repository = this.branchRepository(context, live?.ownerAndRepo.toLowerCase(), prior);
     const source = initialBranchBinding(this.options, context, repository) ?? prior?.binding;
     if (source === undefined) return unavailable("verified-commit-required");
     return this.proposeVerifiedPush(
       context,
       branchBindingOf(withPriorRecovery(source, prior)),
       prior,
+      live?.webUrl,
     );
   }
   // The shared tail of both push kinds: the exact local candidate, then a retained or a new proposal.
@@ -418,14 +439,15 @@ export class DraftDeliveryController implements DraftDeliveryService {
     context: DraftDeliveryRunContext,
     binding: DraftDeliveryBinding,
     prior: DraftDeliveryRecord | undefined,
+    server: string | undefined,
   ): Promise<CodingRuntimeDeliveryResult> {
     await assertDraftLocalCandidate(this.options, context, binding);
     const retained = this.retainedPushProposal(context, binding, prior);
     if (retained !== undefined) return retained;
-    return this.pushProposal(context, binding, prior);
+    return this.pushProposal(context, binding, prior, server);
   }
   // A stored target never changes kind, so a record that already exists keeps the kind it was born
-  // with; a new one is bound to the repository exactly when `origin` is a verified github.com one.
+  // with; a new one is bound to the repository exactly when `origin` is a verified GitHub one.
   private branchRepository(
     context: DraftDeliveryRunContext,
     live: string | undefined,
@@ -452,6 +474,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
     context: DraftDeliveryRunContext,
     binding: DraftDeliveryBinding,
     prior: DraftDeliveryRecord | undefined,
+    server: string | undefined,
   ): Promise<CodingRuntimeDeliveryResult> {
     const command: GitPushCommand = {
       kind: "push",
@@ -466,8 +489,12 @@ export class DraftDeliveryController implements DraftDeliveryService {
     };
     const record = proposalRecord(this.options, binding, command, prior);
     storeDraft(this.options, context, record, prior?.revision ?? null);
+    const review =
+      server !== undefined && isDraftDeliveryPullRequestBinding(binding)
+        ? { record, server }
+        : { record };
     if (!isDraftDeliveryIssueBinding(binding))
-      return this.acceptProposal(context, record, command, { record }, undefined);
+      return this.acceptProposal(context, record, command, review, undefined);
     const remote = await readDraftRemoteState(this.options, context, binding);
     assertKnownDraftIdentity(record, remote);
     if (
@@ -476,7 +503,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
       remote.headSha !== prior?.binding.headSha
     )
       throw new DraftDeliveryFailure("remote-drift");
-    return this.acceptProposal(context, record, command, { record }, remote.headSha);
+    return this.acceptProposal(context, record, command, review, remote.headSha);
   }
   private async preparePullRequest(
     context: DraftDeliveryRunContext,
@@ -491,7 +518,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
     // 2026-12-07): its pull request would compare the branch with itself. It is refused here, before
     // the delivery record is touched, so a completed push keeps reading as delivered.
     if (context.headRef === context.baseRef) return unavailable("task-branch-required");
-    await resolveDraftRepository(this.options, context);
+    const origin = await resolveDraftOrigin(this.options, context);
     const current = this.getOrAdopt(context);
     if (current === undefined) return unavailable("verified-commit-required");
     const recordRefusal = pullRequestRecordRefusal(current);
@@ -507,7 +534,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
     if (remote.pullRequest !== undefined) return this.reconcileCurrent(context);
     const template = await this.composeTemplate(context, current, title);
     if (template.status !== "ready") throw new DraftDeliveryFailure("payload-changed");
-    return this.pullRequestProposal(context, current, binding, template.title, template.body);
+    return this.pullRequestProposal(context, current, binding, template, origin.webUrl);
   }
   // The server-owned body: the authored template, the closing line for the bound issue (an
   // issue-free run has none), the epic's resolved children as a non-closing related-issue line (run
@@ -596,8 +623,8 @@ export class DraftDeliveryController implements DraftDeliveryService {
     context: DraftDeliveryRunContext,
     current: DraftDeliveryRecord,
     binding: DraftDeliveryPullRequestBinding,
-    title: string,
-    body: string,
+    { title, body }: { readonly title: string; readonly body: string },
+    server: string,
   ): CodingRuntimeDeliveryResult {
     const command: GitPrCreateCommand = {
       kind: "pr-create",
@@ -621,7 +648,7 @@ export class DraftDeliveryController implements DraftDeliveryService {
       context,
       record,
       command,
-      { record, title, body },
+      { record, title, body, server },
       record.binding.headSha,
     );
   }

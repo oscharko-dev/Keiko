@@ -15,6 +15,7 @@ export interface FetchRefspecs {
   readonly tags: readonly string[];
   readonly pruning: readonly (readonly [string, string])[];
   readonly pruneTags: boolean;
+  readonly pruneTrackingRefs?: true;
   readonly branch: string | undefined;
   /** The one refspec a pull request checkout fetches into FETCH_HEAD alone, never configured ones. */
   readonly explicit?: string | undefined;
@@ -138,6 +139,66 @@ async function pullTags(
   return tag === "--tags" || tag === "--no-tags" ? [tag] : [];
 }
 
+/** Automatic pruning is limited to the conventional remote-tracking namespace. */
+export function standardTrackingRefspec(
+  alias: string,
+  refspecs: readonly string[],
+): string | undefined {
+  const expected = `refs/heads/*:refs/remotes/${alias}/*`;
+  const [refspec] = refspecs;
+  return isSafeGitRefName(alias) &&
+    alias !== "." &&
+    refspecs.length === 1 &&
+    (refspec === expected || refspec === `+${expected}`)
+    ? refspec
+    : undefined;
+}
+
+async function ownsTrackingNamespace(
+  read: GitProcessRunner,
+  alias: string,
+  options: GitProcessOptions,
+): Promise<boolean> {
+  const configured = await read(
+    [...GIT_BASE_ARGS, "config", "--null", "--get-regexp", "^remote[.].+[.]fetch$"],
+    {
+      ...options,
+      expectedExitCodes: [0, 1],
+      maxBytes: 16_384,
+    },
+  );
+  if (configured.truncated || configured.exitCode !== 0 || !configured.stdout.endsWith("\0"))
+    return false;
+  return configured.stdout
+    .slice(0, -1)
+    .split("\0")
+    .every((line) => {
+      const [key = "", mapping = ""] = line.split("\n");
+      const name = key.slice("remote.".length, -".fetch".length);
+      if (name !== alias && (name.startsWith(`${alias}/`) || alias.startsWith(`${name}/`)))
+        return false;
+      return standardTrackingRefspec(name, [mapping]) !== undefined;
+    });
+}
+
+async function safeToPrune(
+  read: GitProcessRunner,
+  alias: string,
+  options: GitProcessOptions,
+  {
+    pull,
+    refspecs,
+    pruneTags,
+  }: { readonly pull: boolean; readonly refspecs: readonly string[]; readonly pruneTags: boolean },
+): Promise<boolean> {
+  return (
+    !pull &&
+    !pruneTags &&
+    standardTrackingRefspec(alias, refspecs) !== undefined &&
+    (await ownsTrackingNamespace(read, alias, options))
+  );
+}
+
 /** Use the sources the checkout's existing fetch and pull expect, with no remote-controlled argv. */
 export async function readGitHubFetchRefspecs(
   read: GitProcessRunner,
@@ -156,11 +217,17 @@ export async function readGitHubFetchRefspecs(
   if (pull && branch === undefined) return undefined;
   const pruningConfig = await readPruningConfig(read, remoteAlias, options);
   if (pruningConfig === undefined) return undefined;
+  const shouldPrune = await safeToPrune(read, remoteAlias, options, {
+    pull,
+    refspecs,
+    pruneTags: pruningConfig.pruneTags,
+  });
   return {
     sources: sources.filter((source): source is string => source !== undefined),
     refspecs,
     tags,
     ...pruningConfig,
+    ...(shouldPrune ? { pruneTrackingRefs: true } : {}),
     branch,
   };
 }

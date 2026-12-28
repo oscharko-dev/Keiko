@@ -1,3 +1,4 @@
+import { gitPushTrackingWitness } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 // The governed remote publish gateway (Issue #476, Epic #470) — AC1–AC5.
 //
 // This is the SEPARATE remote execution authority the #472 kernel deferred: its command-union comment
@@ -69,7 +70,7 @@ export interface GitPushCommand {
    * Server-approved immutable source, mandatory (#3394 review, finding 1). Every governed push is
    * now pinned to the exact commit its preview/approval was minted against — there is no more
    * unpinned, branch-name-only push. Tracking updates are a separate, best-effort local action (see
-   * `applyUpstreamTrackingIfRequested` in git-publish-node.ts) run only after a successful pinned
+   * `applyUpstreamTracking` in git-publish-node.ts) run only after a successful pinned
    * push, never folded into the push argv itself.
    */
   readonly verifiedCommitSha: string;
@@ -391,7 +392,7 @@ export function buildPushArgv(command: GitPushCommand): GitPushArgv {
 // commit is not "a branch" from `--set-upstream`'s point of view), so the refusal used to exist only
 // to stop a combination that would otherwise silently fail to track. The Node adapter now runs the
 // local-only `git branch --set-upstream-to=…` follow-up explicitly after a successful pinned push
-// (see `applyUpstreamTrackingIfRequested`, git-publish-node.ts), so the combination is handled rather
+// (see `applyUpstreamTracking`, git-publish-node.ts), so the combination is handled rather
 // than refused.
 function verifiedPushArgv(command: GitPushCommand, remote: string, target: string): GitPushArgv {
   if (
@@ -481,7 +482,7 @@ const TRACKING_REF_UPDATE_RULES: readonly CommandRule[] = Object.freeze([
   {
     executable: "git",
     allowedSubcommands: Object.freeze(["update-ref"]),
-    valueFlags: Object.freeze(["-c"]),
+    valueFlags: Object.freeze(["-c", "-m"]),
     denyFlags: Object.freeze(["--stdin", "--delete", "-d"]),
   },
 ]);
@@ -494,7 +495,7 @@ export interface GitTrackingRefPreparation {
   readonly ref: string;
   readonly mapping: GitUpstreamRead;
   readonly read: GitUpstreamRead;
-  readonly update: (previous: string) => GitUpstreamRead;
+  readonly update: (previous: string, addressDigest?: string) => GitUpstreamRead;
 }
 
 /** Git does not update the checkout's tracking ref for a push from private Git metadata. */
@@ -520,8 +521,17 @@ export function buildTrackingRefPreparation(
       argv: ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", ref],
       commandRules: TRACKING_REF_READ_RULES,
     },
-    update: (previous): GitUpstreamRead => ({
-      argv: ["update-ref", "--no-deref", ref, verifiedCommitSha, previous],
+    update: (previous, addressDigest): GitUpstreamRead => ({
+      argv: [
+        "update-ref",
+        "--no-deref",
+        ...(addressDigest === undefined
+          ? []
+          : ["--create-reflog", "-m", gitPushTrackingWitness(addressDigest)]),
+        ref,
+        verifiedCommitSha,
+        previous,
+      ],
       commandRules: TRACKING_REF_UPDATE_RULES,
     }),
   };

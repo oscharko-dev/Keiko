@@ -10,6 +10,7 @@ import {
   AT,
   COMMIT,
   DIGEST,
+  REMOTE_DIGEST,
 } from "../gitDelivery/ciObservationTest/_support.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { DraftDeliveryDependencies } from "../gitDelivery/draftDeliveryTypes.js";
@@ -140,6 +141,7 @@ function dependencies(
   const shared = {
     snapshots,
     mutationDeps: {
+      env: {},
       redactor: (value: unknown): unknown => value,
       evidenceStore: {
         put: (): string => "evidence",
@@ -160,7 +162,11 @@ function dependencies(
   return {
     deps: {
       ...shared,
-      resolveTarget: () => Promise.resolve({ ok: true, repository: "owner/repository" }),
+      resolveTarget: () =>
+        Promise.resolve({
+          ok: true,
+          origin: { webUrl: "https://github.com", ownerAndRepo: "owner/repository" },
+        }),
       inspectionAdapter: () => undefined,
       publishSeams: () => ({}),
       pullRequestSeams: () => ({}),
@@ -216,7 +222,7 @@ function fixture(
   });
   const context = {
     runId: "run-1",
-    remoteDigest: DIGEST,
+    remoteDigest: REMOTE_DIGEST,
     prNumber: 17,
     correlationId: "run-1",
     stillAuthorized: (): boolean => true,
@@ -596,7 +602,7 @@ describe("production CI repair accounting availability", () => {
     expect(
       test.ciRepairBudget.read({
         runId: "run-2",
-        remoteDigest: DIGEST,
+        remoteDigest: REMOTE_DIGEST,
         prNumber: 17,
         correlationId: "run-2",
         stillAuthorized: (): boolean => true,

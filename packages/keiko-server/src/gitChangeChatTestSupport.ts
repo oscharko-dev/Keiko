@@ -9,8 +9,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { createGitChangeSnapshotService } from "./gitChangeSnapshotService.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { githubComOrigin, githubOriginDigest } from "./github/repositoryOrigin.js";
 import type { ChatGitChangeScope } from "./store/index.js";
-import { codingWorkbenchRemoteDigest } from "./coding-context/githubIssueResolution.js";
 
 const FIXTURE_NOW = Date.parse("2026-09-05T12:00:00.000Z");
 const GIT_EXECUTABLE = testGitExecutable();
@@ -121,7 +121,7 @@ function scopeFor(snapshot: GitChangeSnapshot): ChatGitChangeScope {
   return {
     kind: "git-change",
     relationshipId: "rel-description",
-    remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+    remoteDigest: githubOriginDigest(githubComOrigin("owner/repo")),
     comparisonLabel: "main...feature/chat",
     baseRef: snapshot.baseRef,
     headRef: snapshot.headRef,

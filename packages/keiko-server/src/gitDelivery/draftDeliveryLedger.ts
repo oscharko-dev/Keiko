@@ -84,6 +84,7 @@ const DRAFT_DELIVERY_OPERATION = defineActivityLogOperation({
         "github-origin-required",
         "issue-binding-required",
         "task-branch-required",
+        "sending-switched-off",
       ],
     },
     revision: { type: "integer", dataClass: "count", required: false },

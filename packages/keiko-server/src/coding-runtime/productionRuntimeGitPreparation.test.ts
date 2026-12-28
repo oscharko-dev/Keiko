@@ -5,16 +5,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { readVerifiedCommitFacts } from "../gitDelivery/verifiedCommitFacts.js";
-import { foreignOriginDigest } from "../gitDelivery/verifiedRepositoryIdentity.js";
+import {
+  foreignOriginDigest,
+  readVerifiedRepositoryIdentity,
+} from "../gitDelivery/verifiedRepositoryIdentity.js";
+import { connectedGitHubServer } from "../github/connectedServer.test-support.js";
 import {
   createRuntimeGitPreparation,
   type RuntimeGitPreparation,
 } from "./productionRuntimeGitPreparation.js";
 import type { CodingRuntimeTrustedContext } from "./runtimeAuthorityService.js";
+import {
+  githubComOrigin,
+  githubOriginDigest,
+  githubRepositoryOrigin,
+} from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -142,7 +150,7 @@ describe("repository identity before runtime confirmation", () => {
     expect(() => preparation.consume({ ...input })).toThrow("preparation-unavailable");
     expect(preparation.consume(input).repositoryIdentity).toEqual({
       kind: "github-origin",
-      digest: codingWorkbenchRemoteDigest("owner/repository"),
+      digest: githubOriginDigest(githubComOrigin("owner/repository")),
     });
     expect(() => preparation.consume(input)).toThrow("preparation-unavailable");
     expect(events).toContainEqual(
@@ -317,5 +325,75 @@ describe("a plain folder workspace (owner decision 2026-10-30)", () => {
       .map((event) => event.extra?.state);
     expect(states).toContain("prepared");
     expect(states).toContain("consumed");
+  });
+});
+
+// Admission and every later read must agree with the digest the issue was bound to.
+describe("a run on a connected GitHub server", () => {
+  const SERVER = "https://git.example.test";
+  const digest = githubOriginDigest({ webUrl: SERVER, ownerAndRepo: "acme/app" });
+
+  function prepareWith(connected: boolean, issueBound: boolean): RuntimeGitPreparation {
+    git(["remote", "add", "origin", `${SERVER}/acme/app.git`]);
+    const owners = connected
+      ? connectedGitHubServer(SERVER, ["acme/app"])
+      : { githubPods: undefined, serverPrincipal: undefined };
+    return createRuntimeGitPreparation({
+      deps: {
+        resolveWorkspace: () => workspace,
+        execution: {
+          activityLog: { write: (event) => events.push(event) },
+          resolveOrigin: (remoteUrl, onUnrecognised) =>
+            githubRepositoryOrigin(owners, remoteUrl, onUnrecognised),
+        },
+      },
+      context: () =>
+        issueBound
+          ? ({ ...context, issueBinding: { remoteDigest: digest } } as CodingRuntimeTrustedContext)
+          : context,
+      now: () => now,
+    });
+  }
+
+  it.each([true, false])("is admitted as a GitHub run (issue-bound: %s)", async (issueBound) => {
+    const prepared = prepareWith(true, issueBound);
+    const input = request();
+    await prepared.prepare(input);
+    expect(prepared.consume(input).repositoryIdentity).toEqual({
+      kind: "github-origin",
+      digest,
+    });
+  });
+
+  it("is a plain Git run without the connection", async () => {
+    const prepared = prepareWith(false, false);
+    const input = { ...request(), runId: "run-00000001" };
+    await prepared.prepare(input);
+    expect(prepared.consume(input).repositoryIdentity?.kind).toBe("foreign-origin");
+    expect(
+      events.find((event) => event.op === "coding-context.github-remote.evaluated"),
+    ).toMatchObject({
+      correlationId: input.runId,
+      extra: { outcome: "remote-not-github" },
+    });
+  });
+
+  it.each([
+    ["GitHub", "github-origin", digest],
+    ["plain Git", "foreign-origin", foreignOriginDigest(`${SERVER}/acme/app.git`)],
+  ] as const)("keeps a %s run what it was after the connection changed", async (_, kind, was) => {
+    git(["remote", "add", "origin", `${SERVER}/acme/app.git`]);
+    const owners = connectedGitHubServer(SERVER, ["acme/app"]);
+    for (const resolveOrigin of [
+      undefined,
+      (remoteUrl: string): ReturnType<typeof githubRepositoryOrigin> =>
+        githubRepositoryOrigin(owners, remoteUrl),
+    ])
+      expect(
+        await readVerifiedRepositoryIdentity({ workspace }, "f".repeat(64), {
+          admittedDigest: was,
+          resolveOrigin,
+        }),
+      ).toEqual({ kind, digest: was });
   });
 });

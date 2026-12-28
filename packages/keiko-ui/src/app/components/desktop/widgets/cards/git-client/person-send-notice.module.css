@@ -1,0 +1,15 @@
+/* Codes under a notice: design-system/git-window.html#pull-request. */
+.cmpDetails {
+  font: var(--text-body-sm) / 1.5 var(--font-ui);
+  color: var(--fg-muted);
+}
+
+.cmpDetails summary {
+  cursor: pointer;
+}
+
+.cmpDetails ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  overflow-wrap: anywhere;
+}

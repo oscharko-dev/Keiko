@@ -131,17 +131,26 @@ export function CodingWorkbenchJourneyOutcome(
   useEffect(() => {
     if (present && !valid) reportClientDiagnostic("[keiko] journey unavailable: binding-mismatch");
   }, [valid, present]);
-  if (valid && props.outcome !== undefined) {
-    return <JourneyCard key={props.outcome.binding.runId} {...props} outcome={props.outcome} />;
+  const { snapshot } = props;
+  const pullRequest = snapshot?.draftDelivery?.pullRequest;
+  if (valid && props.outcome !== undefined && pullRequest !== undefined) {
+    return (
+      <JourneyCard
+        key={props.outcome.binding.runId}
+        {...props}
+        outcome={props.outcome}
+        pullRequestUrl={pullRequest.url}
+      />
+    );
   }
   // #3633: a draft pull request exists but no handoff status has been observed yet (the first read
   // failed or answered without one). The card and its Refresh, the only way to read it again, stay
   // instead of the whole section disappearing. An outcome that is present but fails validation
   // (foreign, malformed, forged) still renders nothing (CodingWorkbenchJourneyOutcome.security.test).
-  if (props.outcome !== undefined || props.snapshot?.draftDelivery?.pullRequest === undefined) {
+  if (props.outcome !== undefined || snapshot === undefined || pullRequest === undefined) {
     return null;
   }
-  return <JourneyUnavailable runId={props.snapshot.runId} onRefresh={props.onRefresh} />;
+  return <JourneyUnavailable runId={snapshot.runId} onRefresh={props.onRefresh} />;
 }
 
 // #F review: the retry here used to be a bare `void onRefresh()` — `useCodingWorkbenchJourney`'s
@@ -188,7 +197,10 @@ function JourneyUnavailable({
   );
 }
 function JourneyCard(
-  props: CodingWorkbenchJourneyOutcomeProps & { readonly outcome: JourneyOutcome },
+  props: CodingWorkbenchJourneyOutcomeProps & {
+    readonly outcome: JourneyOutcome;
+    readonly pullRequestUrl: string;
+  },
 ): ReactNode {
   const { outcome, snapshot } = props;
   const t = useCodingWorkbenchTranslate();
@@ -215,7 +227,7 @@ function JourneyCard(
       {state === "stale" && (
         <p className={common.helpText}>{t("codingWorkbench.journey.staleHelp")}</p>
       )}
-      <JourneyDetails outcome={outcome} now={now} />
+      <JourneyDetails outcome={outcome} pullRequestUrl={props.pullRequestUrl} now={now} />
       <ChangedFilesSummary summary={props.changedFiles} />
       <JourneyControls {...props} ready={canProposeJourneyReady(outcome, snapshot?.state, now)} />
     </section>

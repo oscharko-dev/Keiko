@@ -416,6 +416,11 @@ import {
 } from "./memory-enablement.js";
 import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
 import {
+  gitSendingAllowed,
+  logGitSendingSwitchResolved,
+  resolveGitSendingSwitch,
+} from "./gitDelivery/sendingSwitch.js";
+import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
@@ -663,7 +668,7 @@ import { resolveProjectWorkspace } from "./gitDelivery/execution.js";
 import {
   resolvePrDescriptionApplicationServiceForContext,
   resolveWorkbenchDraftDescriptionService,
-  type BaseFields as PrDescriptionBaseFields,
+  type BoundBaseFields as PrDescriptionBaseFields,
 } from "./gitDelivery/prDescriptionRoutes.js";
 import { descriptionAuthorityEnvelopeDigest } from "./gitDelivery/runBoundAuthority.js";
 import { createProductionVerifiedCommitDependencies } from "./coding-runtime/productionVerifiedCommitDependencies.js";
@@ -766,6 +771,7 @@ import {
   createWorkspaceSnippetsService,
   type WorkspaceSnippetsService,
 } from "./editor/snippets/workspaceSnippetsService.js";
+import { githubRepositoryOrigin } from "./github/repositoryOrigin.js";
 import { isIdentityProofFailure } from "./task-workspace/errors.js";
 
 // A redactor applied to every LIVE (non-manifest) payload before it reaches the browser (D9). It is
@@ -6345,7 +6351,9 @@ function installGitHubChatCatalog(
   diagnostics: ServerDiagnosticSink,
 ): UiHandlerDeps {
   if (deps.githubConnections === undefined) return deps;
-  const runtime = createGitHubChatCatalogRuntime(deps.githubConnections, diagnostics);
+  const runtime = createGitHubChatCatalogRuntime(deps.githubConnections, diagnostics, {
+    sendingAllowed: gitSendingAllowed(deps),
+  });
   const previous = deps.dispose;
   return Object.assign(deps, {
     githubChatCatalog: runtime,
@@ -6456,7 +6464,11 @@ function assembleUiHandlerRuntimeServices(
   );
   return {
     dapRuntime,
-    gitChangeSnapshotService: createGitChangeSnapshotService({ logSink: processServerLogSink() }),
+    gitChangeSnapshotService: createGitChangeSnapshotService({
+      logSink: processServerLogSink(),
+      resolveOrigin: (remoteUrl, onUnrecognised) =>
+        githubRepositoryOrigin(args.github, remoteUrl, onUnrecognised),
+    }),
     codingRuntimeEvidenceAggregator,
     peripherals,
     dapProduction,
@@ -7222,7 +7234,7 @@ function workbenchRetentionBinding(
   const target = scope.applicationTarget;
   if (target === undefined) return undefined;
   return {
-    request: { ...target, snapshotDigest },
+    request: { ...target, snapshotDigest, remoteDigest: scope.remoteDigest },
     authorityScope: {
       remoteDigest: scope.remoteDigest,
       pr: { ownerAndRepo: target.ownerAndRepo, prNumber: target.prNumber },
@@ -7251,6 +7263,7 @@ function workbenchDescriptionContextProvider(
     return {
       workspace,
       repository: binding.request.ownerAndRepo,
+      remoteDigest: binding.request.remoteDigest,
       prNumber: binding.request.prNumber,
       accessScope,
       authorityDigest: descriptionAuthorityEnvelopeDigest(binding.authorityScope),
@@ -8922,6 +8935,7 @@ function runtimeVerifiedCommitDependencies(
       editorSettingsControl: input.editorSettingsControl,
       managedTaskWorkspaceRoot: input.managedTaskWorkspaceRoot,
       workspaceProvisioning: args.bundle.workspaceProvisioning,
+      ...args.github,
     },
     args.bundle.codingRuntimeSnapshotStore,
   );
@@ -9145,6 +9159,14 @@ function startupMemorySwitch(
   return state;
 }
 
+function reportGitSendingSwitch(options: BuildHandlerDepsOptions, correlationId: string): void {
+  logGitSendingSwitchResolved(
+    options.activityLog ?? processServerLogSink(),
+    resolveGitSendingSwitch(options.env.KEIKO_GIT_PUSH),
+    correlationId,
+  );
+}
+
 function codingWorkbenchEvidenceStoreOf(
   options: BuildHandlerDepsOptions,
   resolvedEvidenceDir: string,
@@ -9204,6 +9226,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     projections.contentRedactString,
   );
   resumeRecordedPatchCleanup(bundle, bootstrapCorrelationId);
+  reportGitSendingSwitch(options, bootstrapCorrelationId);
   restoreRememberedActivations(
     options,
     runtimeConfig,

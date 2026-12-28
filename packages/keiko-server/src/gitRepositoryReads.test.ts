@@ -3,6 +3,10 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+import {
+  connectedGitHubServer,
+  unreadableGitHubServer,
+} from "./github/connectedServer.test-support.js";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +14,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitHistoryResponse } from "@oscharko-dev/keiko-contracts";
+import type { GitHistoryResponse, GitRemotesResponse } from "@oscharko-dev/keiko-contracts";
 import { validateGitRepositorySummary } from "@oscharko-dev/keiko-contracts/runtime/git-repository-summary";
 import {
   buildRedactor,
@@ -438,6 +442,64 @@ describe("GET /api/git/summary", () => {
     const merging = await run();
     expect(merging).toMatchObject({ operationInProgress: "merge" });
     expect(validateGitRepositorySummary(merging)).toEqual({ ok: true });
+  });
+
+  it("names the GitHub repository of a remote only on github.com or a connected server", async () => {
+    const line = (name: string, url: string): string => `${name}\t${url} (fetch)\n`;
+    const listed =
+      line("hub", "https://github.com/acme/app.git") +
+      line("origin", "https://git.example.test/acme/app.git") +
+      line("other", "https://github.example.test/acme/app.git");
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(listed));
+    const result = await handleGitRemotes(
+      ctx(`/api/git/remotes?root=${encodeURIComponent(root)}`),
+      {
+        ...deps(runner, (value) => value),
+        ...(connectedGitHubServer("https://git.example.test", [
+          "acme/app",
+        ]) as Partial<UiHandlerDeps>),
+      },
+    );
+    expect((result.body as GitRemotesResponse).remotes.map(({ github }) => github?.webUrl)).toEqual(
+      ["https://github.com", "https://git.example.test", undefined],
+    );
+  });
+
+  it.each([
+    ["one warning for all remotes when the connections cannot be read", unreadableGitHubServer, 1],
+    ["nothing for an ordinary Git remote", connectedGitHubServer, 0],
+  ])("logs %s", async (_case, github, count) => {
+    const address = "origin\thttps://gitlab.example.test/[REDACTED]/app.git";
+    const listed = `${address} (fetch)\n${address} (push)\n${address.replace("origin", "fork")} (fetch)\n`;
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(ok(listed));
+    const activity = captureActivityLog();
+    const base = deps(runner, (value) => value);
+    await handleGitRemotes(
+      {
+        ...ctx(`/api/git/remotes?root=${encodeURIComponent(root)}`),
+        correlationId: "remotes-0001",
+      },
+      {
+        ...base,
+        ...(github("https://git.example.test", ["acme/app"]) as Partial<UiHandlerDeps>),
+        gitRouteOptions: { ...base.gitRouteOptions, runner, activityLog: activity.sink },
+      },
+    );
+    const lines = activity.events.filter(({ op }) => op.endsWith("github-remote.evaluated"));
+    expect(lines).toHaveLength(count);
+    for (const line of lines)
+      expect(line).toMatchObject({
+        level: "warn",
+        errorKind: "read-failed",
+        correlationId: "remotes-0001",
+        extra: { outcome: "connection-store-unreadable" },
+      });
   });
 
   it("returns an empty remotes list when none are configured", async () => {

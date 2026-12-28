@@ -14,7 +14,10 @@ export function deferredDeliveryDependencies(
 ): DraftDeliveryDependencies {
   let cached: DraftDeliveryDependencies | undefined;
   const actual = (): DraftDeliveryDependencies => {
-    cached ??= createProductionDraftDeliveryDependencies(deps(), snapshots);
+    cached ??= createProductionDraftDeliveryDependencies(
+      { githubPods: undefined, serverPrincipal: undefined, ...deps() },
+      snapshots,
+    );
     if (cached === undefined) throw new Error("delivery-fixture-dependencies-unavailable");
     return cached;
   };

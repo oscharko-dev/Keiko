@@ -69,9 +69,9 @@ function connectorDependencies(): GitHubDeliveryTransportDeps {
 
 import {
   createTrustedGitDeliveryBranchProtectionReader,
-  githubOwnerAndRepoFromRemoteUrl,
   signatureRequirementOf,
 } from "./branchProtectionPreflight.js";
+import { githubOwnerAndRepoFromRemoteUrl } from "../github/repositoryOrigin.js";
 
 describe("githubOwnerAndRepoFromRemoteUrl", () => {
   it.each([

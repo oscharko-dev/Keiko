@@ -18,7 +18,7 @@ It assumes the implementation from Epic #470 is present and verified by the
    (Settings). Without it a Coding Workbench run still pushes its branch, and its pull request stops
    with `github-access-required`.
 
-3. For a remote that is not hosted GitHub, confirm the account Keiko runs as can push to it the same
+3. For a remote that is neither hosted GitHub nor on a server with a GitHub connection, confirm the account Keiko runs as can push to it the same
    way its own shell can: an SSH agent or `~/.ssh` key, or a git credential helper. Such a push runs
    the user's own credential
    configuration and never prompts — a missing credential fails the publish rather than hanging.
@@ -34,7 +34,8 @@ It assumes the implementation from Epic #470 is present and verified by the
    committing to such a branch. An unknown or unavailable branch-protection read does not require
    signing.
 
-5. Confirm policy packs are loaded from trusted server-side configuration. Clients may request action
+5. Confirm that the built-in policy packs fit, and set `KEIKO_GIT_PUSH=off` where Keiko must not push or
+   open pull requests ([administrator controls](../trust/administrator-controls.md)). Clients may request action
    intent, but clients do not assert policy decisions or approval state as authority.
 
 6. Confirm evidence storage is writable if audit export is required. Evidence append is best-effort for

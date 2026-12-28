@@ -1,19 +1,21 @@
 {
   "schemaVersion": 1,
   "issue": 3389,
-  "checkedAt": "2026-09-06T20:18:22.855Z",
+  "checkedAt": "2026-12-27T03:47:58.405Z",
   "evidenceClass": "production-ui-deterministic-browser-fixture",
   "modelQualification": false,
   "liveAuthenticationQualification": false,
   "sourceHashes": {
-    "tests/e2e/git-change-chat-3400.spec.ts": "9047fcf321a78098b1d08a1e21a5dd26ce4cd06238094961415c78727205a20c",
-    "tests/e2e/config/playwright.git-change-chat-3400.config.ts": "d24e0151b791783a91bcc56829ed3b6ca84b72a2660304f39465ebbc3cbf2e85",
-    "tests/e2e/support/git-change-chat-3400.ts": "3dc35f2495b8d05589978d0d9c7c98d1692cc91a6c0b3744cf102be6a8cc0354",
-    "tests/e2e/support/pr-description-visual-evidence.ts": "b8fd2796d695925ac8bf2bb5e5a6442bf5a9e2940440b2c36502a14899998889",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.tsx": "0936e3c2755854cf355db23d5dfd20e31bb520e075acd7c1d37a4c2b2f49f44f",
-    "packages/keiko-ui/src/app/components/desktop/widgets/index.tsx": "ca1a9493021033631b6313a76b72e7d303157d67deb52fdcf19de75a8c059a24",
-    "packages/keiko-ui/src/lib/api.ts": "06449c4452e62ea24a5c6fc6126de3d589ba3be99bfd65d5404d0d58ee42163a",
-    "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts": "ee098fa12d955ed5c6c12bea5e712eebd327d1dc430b02a022ba8997b20dbe6b"
+    "tests/e2e/git-change-chat-3400.spec.ts": "16d431d3f90880c5dac3a13c2bd38bd3845655b83e3c8dc07c3cc22db89b50c2",
+    "tests/e2e/config/playwright.git-change-chat-3400.config.ts": "63e6acb08e9f56fec0ecd3f45333f8c9736b4de0808cebc53b955d9722a92103",
+    "tests/e2e/support/git-change-chat-3400.ts": "90358bc9d4ad20f0911e0fd34859a4a240e2380b1401eae184e78137f780ac7b",
+    "tests/e2e/support/pr-description-visual-evidence.ts": "271423cb341501a2bb42d5a5f10546318fdd1880876922d143503246d9e2ee88",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/GovernedPullRequestCard.tsx": "42e575db5b6087e2e95e8d4ab958627a2ec8f8cca589395fb853840b16918ada",
+    "packages/keiko-ui/src/app/components/desktop/widgets/index.tsx": "121029788a8c41c4ef4bbdfffef4bf23634010f4197339f4c182694c8f928b29",
+    "packages/keiko-ui/src/app/components/desktop/widgets/repositoryHosts.tsx": "9892ab9290e9a02b6a2587c9a6d2ab4a2e97518c208e614fdbdeeeb72e071782",
+    "packages/keiko-ui/src/app/components/desktop/widgets/windowCfg.ts": "c9c1f4696f7689ac2159feb24cd673c0cb80f3a5a320c641e07821332fec705f",
+    "packages/keiko-ui/src/lib/api.ts": "15aec88794da2086c1d33a8eeb165c43783c1718287791be1143eea91f6a15b7",
+    "packages/keiko-ui/src/lib/coding-workbench-lazy-fetchers.ts": "bbcea8cba62b96bf7a5457a5e2e5dabd5e261a3ee6e8de13a6e1aa6e27f51032"
   },
   "captures": [
     {
@@ -21,7 +23,7 @@
       "theme": "dark",
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/01-dark.png",
-      "screenshotSha256": "3f2f2cfc235d6afe984fe97ee056ed4787f3dd261e6f64a562ca86d615036cc9",
+      "screenshotSha256": "594b818877a915861f44bc5eeb62f278c6fcd96da363e2ba443ce738de355630",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -31,7 +33,7 @@
       "theme": "light",
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/02-light.png",
-      "screenshotSha256": "16dd31581441f45ffa8d93cb98dafd1eb1212297f46a5de7a0368c2353d1838a",
+      "screenshotSha256": "025cf60a8b7452d29285171733a94ff33f31db6a567ab950edec2a209c7dca7e",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -42,7 +44,7 @@
       "highContrast": true,
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/03-dark-high-contrast.png",
-      "screenshotSha256": "ab572db3c10089a6ff244814f5eeb9c298efe98c287c387fd85630cd1724819e",
+      "screenshotSha256": "7889b218e62850e13bbc79b226ddaf2f0f7ec99253133c7de20956ef0c7eb69e",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -53,7 +55,7 @@
       "highContrast": true,
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/04-light-high-contrast.png",
-      "screenshotSha256": "8af3f4c83bc7ebe1cdf580610395c5ceec597eeb277239697a3a25b215642dea",
+      "screenshotSha256": "bb4b22201082186daa54193dfacfcf60564cc5141a8a2d3123243b05a9b5d6da",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -64,7 +66,7 @@
       "contrast": "more",
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/05-prefers-contrast.png",
-      "screenshotSha256": "ab572db3c10089a6ff244814f5eeb9c298efe98c287c387fd85630cd1724819e",
+      "screenshotSha256": "7889b218e62850e13bbc79b226ddaf2f0f7ec99253133c7de20956ef0c7eb69e",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -75,7 +77,7 @@
       "forcedColors": "active",
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/06-forced-colors.png",
-      "screenshotSha256": "726fa614d78a4f4403b04bf3ad41f557715dad34324a77bbe479b1b72766bf21",
+      "screenshotSha256": "0cd89b7713f9799a229adff8f1ae46d14b9d6dd5a3e6bcab231ec55e397c6153",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -86,7 +88,7 @@
       "reducedMotion": "reduce",
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/07-reduced-motion.png",
-      "screenshotSha256": "3f2f2cfc235d6afe984fe97ee056ed4787f3dd261e6f64a562ca86d615036cc9",
+      "screenshotSha256": "594b818877a915861f44bc5eeb62f278c6fcd96da363e2ba443ce738de355630",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []
@@ -97,7 +99,7 @@
       "width": 360,
       "state": "preview-loaded",
       "screenshot": "docs/design-system/evidence/3389/08-compact.png",
-      "screenshotSha256": "50f7e64a0572ea1cceb300c695ee7163832da40573390d21b857974b7a69bca1",
+      "screenshotSha256": "e07aa5e664412fcc160699fe74698516245f457787a0c1d7ce8cb9f49d3acf9c",
       "seriousOrCriticalViolations": 0,
       "horizontalOverflow": false,
       "violations": []

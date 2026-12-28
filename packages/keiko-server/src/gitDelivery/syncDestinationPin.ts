@@ -584,6 +584,9 @@ function pinnedArgs(
     `include.path=${configuration}`,
     "fetch",
     ...target.plan.tags,
+    ...(target.refspec === undefined && target.plan.pruneTrackingRefs === true
+      ? ["--prune", "--no-prune-tags"]
+      : []),
     "--",
     privateRemote,
     ...pinnedRefspecs(target),

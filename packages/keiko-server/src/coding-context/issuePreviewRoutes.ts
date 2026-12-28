@@ -141,6 +141,24 @@ const TRANSIENT_READ_FAILURE_STATUS: FailureStatus = {
   message: "GitHub could not be reached (rate limit or a temporary error). Try again.",
 };
 
+// The checkout names no GitHub repository Keiko recognises, so nothing was compared: "a different
+// repository" would send the person the wrong way when what is missing is a connection. The wire
+// `failure` stays the closed "repository-mismatch"; the browser keys on this code.
+const REPOSITORY_NOT_CONNECTED_STATUS: FailureStatus = {
+  status: 409,
+  code: "CODING_WORKBENCH_ISSUE_REPOSITORY_NOT_CONNECTED",
+  message: "No connected GitHub repository was found at this path.",
+};
+
+function failureStatus(
+  failure: CodingWorkbenchIssueBindingFailure,
+  reason: GitHubIssueResolutionReason | undefined,
+): FailureStatus {
+  if (reason === "read-transient-failure") return TRANSIENT_READ_FAILURE_STATUS;
+  if (reason === "remote-unresolved") return REPOSITORY_NOT_CONNECTED_STATUS;
+  return FAILURE_STATUSES[failure];
+}
+
 type BodyRead =
   | { readonly ok: true; readonly request: CodingWorkbenchIssuePreviewRequestWire }
   | { readonly ok: false; readonly result: RouteResult };
@@ -233,10 +251,7 @@ function failureResult(
   failureReason: GitHubIssueResolutionReason | undefined,
   correlationId: string | undefined,
 ): RouteResult {
-  const mapped =
-    failureReason === "read-transient-failure"
-      ? TRANSIENT_READ_FAILURE_STATUS
-      : FAILURE_STATUSES[failure];
+  const mapped = failureStatus(failure, failureReason);
   const body: CodingWorkbenchIssuePreviewFailureWire = {
     failure,
     error: errorBody(mapped.code, mapped.message, correlationId).error,

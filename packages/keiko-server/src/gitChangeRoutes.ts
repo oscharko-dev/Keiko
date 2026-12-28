@@ -54,10 +54,9 @@ import { observedGitRunner } from "./gitProcessActivity.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { parsePorcelainV2Branch } from "./gitPorcelainStatus.js";
-import { codingWorkbenchRemoteDigest } from "./coding-context/githubIssueResolution.js";
 import {
   contentFreeWorkspaceFor,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "./coding-context/githubIssueReaderAuthorization.js";
 import {
@@ -73,6 +72,7 @@ import type {
 import type { StoredRelationship } from "./store/relationships.js";
 import { resolveChatRepository } from "./gitChangeRepository.js";
 import { MAX_GIT_CHANGE_SCOPES } from "./store/chats.js";
+import { githubOriginDigest } from "./github/repositoryOrigin.js";
 import { UiStoreError } from "./store/errors.js";
 
 const GIT_CHANGE_CHAT_CONNECTED_OPERATION = defineActivityLogOperation({
@@ -327,10 +327,9 @@ async function resolvePullRequestByHead(
   if (!isGitHubIssueReaderAuthorized(deps, repositoryRoot, { correlationId })) {
     return "reader-unauthorized";
   }
-  const ownerAndRepo = await githubRemoteOwnerAndRepoFor(repositoryRoot, deps.env, undefined, {
-    correlationId,
-  });
-  if (ownerAndRepo === undefined) return "remote-unresolved";
+  const origin = await githubRemoteOriginFor(repositoryRoot, deps, undefined, { correlationId });
+  if (origin === undefined) return "remote-unresolved";
+  const { ownerAndRepo } = origin;
   const workspace = contentFreeWorkspaceFor(repositoryRoot);
   const adapter = createGitPullRequestAdapter({
     processEnv: deps.env,
@@ -339,6 +338,7 @@ async function resolvePullRequestByHead(
       workspace,
       correlationId,
       current: () => isGitHubIssueReaderAuthorized(deps, repositoryRoot, { correlationId }),
+      repositoryDigest: githubOriginDigest(origin),
     }),
   });
   const result = await adapter.findPullRequestsByHead({ ownerAndRepo, headBranchName: headRef });
@@ -348,7 +348,7 @@ async function resolvePullRequestByHead(
   if (open.length > 1) return "ambiguous-pull-request";
   const identity = open[0];
   if (identity === undefined) return "no-pull-request";
-  return { identity, remoteDigest: codingWorkbenchRemoteDigest(ownerAndRepo) };
+  return { identity, remoteDigest: githubOriginDigest(origin) };
 }
 
 // ─── Snapshot capture ───────────────────────────────────────────────────────────────────────────

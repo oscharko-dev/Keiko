@@ -116,7 +116,9 @@ async function fixture(onTestFinished: (cleanup: () => Promise<void>) => void): 
     fetchImpl: providerReply,
   });
   const pods = createGitHubPodRuntime({ configPath, connections });
-  const catalog = createGitHubChatCatalogRuntime(connections, undefined);
+  const catalog = createGitHubChatCatalogRuntime(connections, undefined, {
+    sendingAllowed: true,
+  });
   onTestFinished(async () => {
     await catalog.close();
     await deps.dispose?.();

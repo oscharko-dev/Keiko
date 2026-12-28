@@ -1266,6 +1266,7 @@ const CODING_RUNTIME_DESCRIPTION_OPERATION = defineActivityLogOperation({
         "model-egress-denied",
         "budget-exhausted",
         "generation-unavailable",
+        "github-connection-required",
         "interrupted",
         "provider-failed",
       ],

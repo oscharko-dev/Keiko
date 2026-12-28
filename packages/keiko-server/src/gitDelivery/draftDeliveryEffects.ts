@@ -99,7 +99,7 @@ function dispatchContext(effect: EffectContext): DraftDeliveryRunContext {
 // An issue-bound run re-reads the frozen issue, the canonical repository and the remote head. An
 // issue-free run's push has no such record: it re-verifies that `origin` is still the remote the run
 // was admitted with and that the local candidate is still the exact verified commit (ADR-0085 D1b).
-// Its pull request, on a verified github.com origin, re-reads the repository and the remote heads
+// Its pull request, on a verified GitHub origin, re-reads the repository and the remote heads
 // exactly like an issue-bound one, without an issue (ADR-0086 D13).
 async function assertBeforeBranchEffect(effect: EffectContext): Promise<void> {
   await assertDraftBranchTarget(effect.options, effect.context);
@@ -203,6 +203,7 @@ async function push(effect: EffectContext, dispatch: EffectContext): Promise<Dra
     options.mutationDeps,
     {
       ...seams,
+      authoritySource: "accepted-run",
       snapshotReader: () => pushSnapshot(effect),
       beforeRemoteDispatch: dispatch.context.stillAuthorized,
       publishAdapterFactory: () => ({
@@ -216,7 +217,7 @@ async function push(effect: EffectContext, dispatch: EffectContext): Promise<Dra
   );
   assertDraftPushSucceeded(result);
   // The pinned non-force push exiting 0 is the only remote evidence an issue-free push has, on a
-  // foreign remote and on a github.com origin alike.
+  // foreign remote and on a GitHub origin alike.
   if (!isDraftDeliveryIssueBinding(record.binding))
     return advanceDraft(options, context, record, "pushed", "completed");
   const remote = await readDraftRemoteState(options, context, record.binding);
@@ -268,6 +269,7 @@ async function createPullRequest(
     options.mutationDeps,
     {
       ...seams,
+      authoritySource: "accepted-run",
       policyPacks:
         seams.policyPacks ?? basePinnedPrPolicyPacks("pr-create", record.binding.baseRef),
       snapshotReader: () => snapshot(effect),

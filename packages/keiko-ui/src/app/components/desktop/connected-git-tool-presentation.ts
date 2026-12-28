@@ -160,6 +160,7 @@ const REASON_GROUPS = {
   "chat.git.reason.noRemote": ["no-remote", "remote-alias-missing"],
   "chat.git.reason.noUpstream": ["no-upstream", "no-upstream-configured"],
   "chat.git.reason.nothingToPush": ["nothing-to-push"],
+  "chat.git.reason.sendingSwitchedOff": ["sending-switched-off"],
   "chat.git.reason.uncommittedChanges": [
     "dirty-worktree",
     "untracked-files-impacted",

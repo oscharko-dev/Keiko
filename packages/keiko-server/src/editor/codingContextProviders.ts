@@ -61,7 +61,7 @@ import { createGitHubCodeContextConnector } from "../coding-context/githubCodeCo
 import type { GitHubCodeContextApiPort } from "../coding-context/githubCodeContextConnector.js";
 import {
   gitHubCodeContextPortFor,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
@@ -1196,16 +1196,17 @@ export async function runConnectedContextProvider(
   if (isAborted(ctx.signal) || refs.length === 0) {
     return { excerpts: [], omission: omission("connected-context", "unavailable") };
   }
+  const remote = await githubRemoteOriginFor(
+    ctx.realRoot,
+    ctx.deps,
+    ctx.deps.codingContextGitHubRemoteResolver,
+    { correlationId: ctx.correlationId },
+  );
   const intake = connectedContextIntake(
     ctx.deps,
     ctx.realRoot,
     ctx.correlationId,
-    await githubRemoteOwnerAndRepoFor(
-      ctx.realRoot,
-      ctx.deps.env,
-      ctx.deps.codingContextGitHubRemoteResolver,
-      { correlationId: ctx.correlationId },
-    ),
+    remote?.ownerAndRepo,
   );
   if (isAborted(ctx.signal) || intake === undefined) {
     return { excerpts: [], omission: omission("connected-context", "unavailable") };

@@ -1,3 +1,4 @@
+import { assertBlockedPullRequestPolicy } from "./support/git-delivery-readiness.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { Buffer } from "node:buffer";
@@ -296,7 +297,13 @@ function remotesBody(): unknown {
     repositoryRoot: EVIDENCE_PROJECT_PATH,
     state: "available",
     available: true,
-    remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+    remotes: [
+      {
+        name: "origin",
+        fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+        github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+      },
+    ],
     truncated: false,
   };
 }
@@ -853,16 +860,12 @@ async function verifyPrAndMerge(
   await expect(createPullRequest).toBeVisible();
   await createPullRequest.click();
   const prPanel = page.getByRole("region", { name: "Pull Request", exact: true });
-  // #3394 added a "Description repository (owner/repo)" field to this panel, which the default
-  // substring match of getByLabel also resolves; the creation field is the exact label.
-  await expect(prPanel.getByLabel("Repository (owner/repo)", { exact: true })).toHaveValue(
-    "oscharko-dev/Keiko",
-  );
+  await expect(prPanel.getByTestId("gpr-facts")).toContainText("oscharko-dev/Keiko");
   // #3272 (inferBaseBranch): a pull request base is never inferred equal to the head. This fixture
   // sits on `main` with `main` as its upstream and no other integration branch, so nothing can be
   // inferred and Preview stays disabled until the person names the base, as they do here.
-  await expect(prPanel.getByLabel("Head branch")).toHaveValue("main");
-  await prPanel.getByLabel("Base branch").fill("dev");
+  await expect(prPanel.getByTestId("gpr-facts")).toContainText("main");
+  await prPanel.getByLabel("Into", { exact: true }).fill("dev");
   // Exact: the panel's description section has its own "Preview description" button (#3394).
   await prPanel.getByRole("button", { name: "Preview", exact: true }).click();
   await expect
@@ -870,7 +873,7 @@ async function verifyPrAndMerge(
     .toBeGreaterThan(0);
   expect(commitRequestField(ledger.prPreviews[0], "headBranchName")).toBe("main");
   expect(commitRequestField(ledger.prPreviews[0], "baseBranchName")).toBe("dev");
-  await expect(prPanel.locator('[data-field="policy"]')).toContainText("policy-pack-blocked");
+  await assertBlockedPullRequestPolicy(prPanel);
   // The control returns to the changes view; #3272 relabelled it from "Back to diff".
   await page.getByRole("button", { name: "Back to changes" }).click();
 

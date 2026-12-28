@@ -210,6 +210,7 @@ const LOG = defineActivityLogOperation({
         "untracked-files-impacted",
         "no-upstream-configured",
         "nothing-to-push",
+        "sending-switched-off",
         "non-fast-forward",
         "remote-alias-missing",
         "remote-unreachable",

@@ -163,6 +163,7 @@ export interface GitPrExecResult extends GitDeliveryExecutionResult {
    * fact.
    */
   readonly observedHeadSha?: string | undefined;
+  readonly headInspection?: "unreadable";
 }
 
 /** The closed, body-free failure words and counts an adapter attached to a failed result; carried
@@ -177,6 +178,7 @@ export type GitPrExecFailureDetail = Pick<
   | "stderrBytes"
   | "exitCode"
   | "observedHeadSha"
+  | "headInspection"
 >;
 
 export interface GitPullRequestAdapter {
@@ -795,16 +797,18 @@ function prExecutionEvidence(result: GitPrExecResult): GitDeliveryExecutionResul
 }
 
 function prFailureDetail(result: GitPrExecResult): Pick<GitPullRequestLifecycleResult, "failure"> {
-  const failure: GitPrExecFailureDetail = {
-    ...(result.rejectionReason === undefined ? {} : { rejectionReason: result.rejectionReason }),
-    ...(result.failureClass === undefined ? {} : { failureClass: result.failureClass }),
-    ...(result.identityIssue === undefined ? {} : { identityIssue: result.identityIssue }),
-    ...(result.stdoutBytes === undefined ? {} : { stdoutBytes: result.stdoutBytes }),
-    ...(result.stderrBytes === undefined ? {} : { stderrBytes: result.stderrBytes }),
-    ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
-    ...(result.observedHeadSha === undefined ? {} : { observedHeadSha: result.observedHeadSha }),
-  };
-  return Object.keys(failure).length === 0 ? {} : { failure };
+  const projected = {
+    rejectionReason: result.rejectionReason,
+    failureClass: result.failureClass,
+    identityIssue: result.identityIssue,
+    stdoutBytes: result.stdoutBytes,
+    stderrBytes: result.stderrBytes,
+    exitCode: result.exitCode,
+    observedHeadSha: result.observedHeadSha,
+    headInspection: result.headInspection === "unreadable" ? result.headInspection : undefined,
+  } satisfies { [Key in keyof Required<GitPrExecFailureDetail>]: GitPrExecFailureDetail[Key] };
+  const entries = Object.entries(projected).filter(([, value]) => value !== undefined);
+  return entries.length === 0 ? {} : { failure: Object.fromEntries(entries) };
 }
 
 function createdIdentityResult(

@@ -1,3 +1,4 @@
+import { ok } from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -35,6 +36,19 @@ describe("reference control source", () => {
   it("uses a real selector or passive value in model assignment specimens", () => {
     const models = readFileSync(resolve(root, "settings-models.html"), "utf8");
     expect(models).not.toMatch(/class="sm-pick\b/u);
+  });
+
+  it("labels each Git draft or merge choice through its own trigger", () => {
+    const page = readFileSync(resolve(root, "git-window.html"), "utf8");
+    const ids = [...page.matchAll(/\sid="([^"]+)"/gu)].map((match) => match[1]);
+    const selects = [...page.matchAll(/<keiko-select\s+id="([^"]+)"/gu)];
+    const labels = [...page.matchAll(/<label\s+for="([^"]+)"/gu)].map((match) => match[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(selects).toHaveLength(4);
+    for (const [, id] of selects) {
+      ok(id, "Each Git select declares an ID");
+      expect(labels).toContain(`${id}-trigger`);
+    }
   });
 });
 

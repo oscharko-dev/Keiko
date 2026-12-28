@@ -1137,6 +1137,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dafür ist kein Remote verfügbar. Gibt es mehrere, das gewünschte nennen.",
   "chat.git.reason.noUpstream": "Dieser Branch folgt noch keinem Remote-Branch.",
   "chat.git.reason.nothingToPush": "Es gibt nichts Neues zu pushen.",
+  "chat.git.reason.sendingSwitchedOff":
+    "Die Administration hat das Pushen in Keiko abgeschaltet und kann es wieder erlauben.",
   "chat.git.reason.uncommittedChanges":
     "Es gibt Änderungen, die noch nicht committet sind. Diese zuerst committen.",
   "chat.git.reason.pullFirst":
@@ -3212,6 +3214,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub hat das erneute Ausführen abgelehnt. Das Token der Verbindung braucht die Berechtigung „Actions“ mit Lesen und Schreiben.",
   "githubChange.rerunChanged":
     "Keiko hat keine Jobs erneut ausgeführt, weil sich der Pull Request oder der Lauf nach der Vorschau geändert hat. Frage noch einmal, um den aktuellen Stand zu sehen.",
+  "githubChange.sendingOff":
+    "Neue Pull Requests aus Keiko sind hier ausgeschaltet. Deine Administration kann das ändern. Auf GitHub wurde nichts geändert.",
   "githubChange.rerunNotCurrent":
     "Keiko hat keine Jobs erneut ausgeführt. Dieser Lauf gehört zu einem älteren Commit des Pull Requests, und Keiko führt nur Läufe des aktuellen Commits des Pull Requests erneut aus. Frage stattdessen nach dem aktuellen Lauf.",
   "githubChange.rerunNotFailed":
@@ -4278,6 +4282,185 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Änderungen von {upstream} in {branch} übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
+  "gitClientWindow.confirm.push.titleOne": "1 Commit pushen?",
+  "gitClientWindow.confirm.push.title": "{count} Commits pushen?",
+  "gitClientWindow.confirm.push.titleUnknown": "Diesen Branch pushen?",
+  "gitClientWindow.confirm.push.body": "Auf dem Server können andere diese Arbeit sehen.",
+  "gitClientWindow.confirm.push.unknown":
+    "Keiko kann nicht erkennen, welche Commits der Server schon hat, und zählt die neuen deshalb nicht.",
+  "gitClientWindow.confirm.push.repository": "Repository",
+  "gitClientWindow.confirm.push.server": "Server",
+  "gitClientWindow.confirm.push.address": "Adresse",
+  "gitClientWindow.confirm.push.branch": "Branch",
+  "gitClientWindow.confirm.push.branchNew": "{branch} (neu auf dem Server)",
+  "gitClientWindow.confirm.push.branchOther": "{branch}, auf dem Server {target}",
+  "gitClientWindow.confirm.push.branchOtherNew": "{branch}, auf dem Server {target} (dort neu)",
+  "gitClientWindow.confirm.push.showOne": "Den Commit anzeigen",
+  "gitClientWindow.confirm.push.show": "Die {count} Commits anzeigen",
+  "gitClientWindow.confirm.push.moreOne": "und 1 weiterer",
+  "gitClientWindow.confirm.push.more": "und {count} weitere",
+  "gitClientWindow.confirm.push.uncommittedOne":
+    "1 nicht committete Änderung bleibt auf diesem Computer.",
+  "gitClientWindow.confirm.push.uncommitted":
+    "{count} nicht committete Änderungen bleiben auf diesem Computer.",
+  "gitClientWindow.confirm.push.localSteps":
+    "Hier ist eine Pre-Push-Prüfung oder Git LFS eingerichtet. Keikos Push führt beides nicht aus, Dateien in Git LFS werden also nicht hochgeladen.",
+  "gitClientWindow.confirm.push.action": "Pushen",
+  "gitClientWindow.confirm.headCommit": "Letzter Commit",
+  "gitClientWindow.confirm.pr.title": "Diesen Pull Request erstellen?",
+  "gitClientWindow.confirm.pr.body": "Andere können ihn auf dem Server sehen und prüfen.",
+  "gitClientWindow.confirm.pr.name": "Titel",
+  "gitClientWindow.confirm.pr.from": "Von",
+  "gitClientWindow.confirm.pr.into": "Nach",
+  "gitClientWindow.confirm.pr.action": "Pull Request erstellen",
+  "gitClientWindow.send.pr-exists.title": "Für {branch} gibt es schon einen Pull Request",
+  "gitClientWindow.send.pr-exists.body":
+    "Öffne ihn auf dem Server, um ihn zu lesen oder zu ändern.",
+  "gitClientWindow.send.pr-refused.title": "Der Server hat diesen Pull Request abgelehnt",
+  "gitClientWindow.send.pr-refused.body":
+    "Es wurde kein Pull Request erstellt. Prüfe deinen Zugriff, den Titel und die Branches und versuche es dann erneut.",
+  "gitClientWindow.send.server-busy.title": "Der Server nimmt gerade keine Anfragen mehr an",
+  "gitClientWindow.send.server-busy.body":
+    "Es wurde kein Pull Request erstellt. Warte ein paar Minuten und versuche es dann erneut.",
+  "gitClientWindow.send.fetch-elsewhere.title":
+    "Dieses Remote ruft aus einem anderen Repository ab",
+  "gitClientWindow.send.fetch-elsewhere.body":
+    "Es wurde nichts gesendet. Für GitHub braucht Keiko dasselbe Repository zum Abrufen und zum Pushen. Setze beide Adressen dieses Remotes auf das Repository, in das du pushst, und prüfe dann erneut.",
+  "gitClientWindow.send.branch-name.title": "Keiko kann einen Branch mit diesem Namen nicht pushen",
+  "gitClientWindow.send.branch-name.body":
+    "Es wurde nichts gesendet. Erstelle einen Branch mit einem einfacheren Namen und pushe diesen.",
+  "gitClientWindow.send.push-refused.title": "Der Server hat diesen Push abgelehnt",
+  "gitClientWindow.send.push-refused.body":
+    "Eine Regel auf dem Server hat ihn gestoppt, und er hat keinen deiner Commits übernommen. Ist der Branch geschützt, lege sie auf einen eigenen Branch. Sonst frage, wer den Server betreut, welche Regel es war.",
+  "gitClientWindow.send.not-allowed-pr.title":
+    "Die Regeln hier lassen diesen Pull Request nicht zu",
+  "gitClientWindow.send.not-allowed-pr.body":
+    "Es wurde kein Pull Request erstellt. Wähle einen anderen Ziel-Branch.",
+  "gitClientWindow.send.not-created.title": "Der Pull Request wurde nicht erstellt",
+  "gitClientWindow.send.not-created.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.not-updated.title": "Der Pull Request wurde nicht aktualisiert",
+  "gitClientWindow.send.not-updated.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.unconfirmed.title": "Die Änderung ließ sich nicht bestätigen",
+  "gitClientWindow.send.unconfirmed.body":
+    "Der Pull Request kann schon geändert sein. Sieh auf dem Server nach und erstelle dann eine neue Vorschau.",
+  "gitClientWindow.send.branch-differs.title":
+    "{branch} auf dem Server stimmt nicht mit deinem Branch hier überein",
+  "gitClientWindow.send.branch-differs.body":
+    "Es wurde kein Pull Request erstellt. Rufe den aktuellen Stand ab, dann zeigt das Git-Fenster den nächsten Schritt.",
+  "gitClientWindow.send.branch-differs-update.title":
+    "{branch} auf dem Server stimmt nicht mit deinem Branch hier überein",
+  "gitClientWindow.send.branch-differs-update.body":
+    "Der Pull Request wurde nicht geändert. Rufe den aktuellen Stand ab, dann zeigt das Git-Fenster den nächsten Schritt.",
+  "gitClientWindow.send.server-busy-update.title": "Der Server nimmt gerade keine Anfragen mehr an",
+  "gitClientWindow.send.server-busy-update.body":
+    "Der Pull Request wurde nicht geändert. Warte ein paar Minuten und versuche es dann erneut.",
+  "gitClientWindow.confirm.push.asOf": "Gezählt nach dem Stand des letzten Abrufens.",
+  "gitClientWindow.send.no-answer-update.title": "Die Antwort des Servers fehlt",
+  "gitClientWindow.send.no-answer-update.body":
+    "Der Pull Request ist vielleicht schon aktualisiert. Sieh auf dem Server nach, bevor du ihn erneut aktualisierst.",
+  "gitClientWindow.send.no-preview.title": "Die Vorschau konnte nicht geladen werden",
+  "gitClientWindow.send.no-preview.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.updated.title": "Pull Request #{number} aktualisiert",
+  "gitClientWindow.send.updated.body": "Deine Änderungen sind auf dem Server.",
+  "gitClientWindow.confirm.push.upToDate":
+    "Beim letzten Abrufen hatte der Server schon alle Commits dieses Branches.",
+  "gitClientWindow.send.created.title": "Pull Request #{number} erstellt",
+  "gitClientWindow.send.created.body": "Andere können ihn auf dem Server prüfen.",
+  "gitClientWindow.send.step.checkAgain": "Erneut prüfen",
+  "gitClientWindow.send.step.tryAgain": "Erneut versuchen",
+  "gitClientWindow.send.step.createBranch": "Branch erstellen",
+  "gitClientWindow.send.step.fetch": "Abrufen",
+  "gitClientWindow.send.step.openPods": "Knowledge Pods öffnen",
+  "gitClientWindow.send.step.push": "Pushen",
+  "gitClientWindow.send.confirmation-required.title": "Deine Bestätigung ist abgelaufen",
+  "gitClientWindow.send.confirmation-required.body":
+    "Es wurde nichts gesendet. Prüfe die Angaben und bestätige erneut.",
+  "gitClientWindow.send.default-branch.title": "{branch} ist der Standard-Branch",
+  "gitClientWindow.send.default-branch.body":
+    "Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe diesen.",
+  "gitClientWindow.send.not-allowed.title": "Die Regeln hier lassen diesen Push nicht zu",
+  "gitClientWindow.send.not-allowed.body":
+    "Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe diesen.",
+  "gitClientWindow.send.task-workspace.title": "Dieser Ordner gehört zu einer Workbench-Aufgabe",
+  "gitClientWindow.send.task-workspace.body":
+    "Es wurde nichts gesendet. Sende aus der Aufgabe in der Workbench.",
+  "gitClientWindow.send.nothing-to-send.title": "Der Server hat schon alle deine Commits",
+  "gitClientWindow.send.nothing-to-send.body": "Es gibt nichts zu pushen.",
+  "gitClientWindow.send.no-branch.title": "Kein Branch mit Commits ist ausgecheckt",
+  "gitClientWindow.send.no-branch.body": "Wechsle zu einem Branch mit Commits oder erstelle einen.",
+  "gitClientWindow.send.no-remote.title": "Dieses Repository hat noch keinen Server",
+  "gitClientWindow.send.no-remote.body":
+    "Füge ein Git-Remote mit dem Namen origin hinzu und versuche es dann erneut.",
+  "gitClientWindow.send.several-addresses.title": "Dieses Remote hat mehrere Push-Adressen",
+  "gitClientWindow.send.several-addresses.body":
+    "Es wurde nichts gesendet. Keiko pusht an eine Adresse. Lass in den Git-Einstellungen nur eine stehen und prüfe dann erneut.",
+  "gitClientWindow.send.address-unclear.title": "Keiko erkennt nicht, wohin das ginge",
+  "gitClientWindow.send.address-unclear.body":
+    "Es wurde nichts gesendet. Berichtige die Adresse des Remotes in den Git-Einstellungen und prüfe dann erneut.",
+  "gitClientWindow.send.github-not-in-pod.title": "Dieses Repository ist in keinem GitHub-Pod",
+  "gitClientWindow.send.github-not-in-pod.body":
+    "Nimm es in den Knowledge Pods in einen Pod auf und versuche es dann erneut.",
+  "gitClientWindow.send.not-github.title": "Dieser Server ist kein verbundenes GitHub",
+  "gitClientWindow.send.not-github.body":
+    "Keiko erstellt Pull Requests auf GitHub-Servern, die in den Knowledge Pods verbunden sind. Verbinde diesen dort oder erstelle den Pull Request auf der Webseite des Servers.",
+  "gitClientWindow.send.github-unavailable.title": "Keiko konnte die GitHub-Verbindung nicht lesen",
+  "gitClientWindow.send.github-unavailable.body":
+    "Es wurde nichts gesendet. Deine Commits sind auf diesem Computer sicher.",
+  "gitClientWindow.send.branch-unreadable.title": "Keiko konnte den Branch nicht prüfen",
+  "gitClientWindow.send.branch-unreadable.body":
+    "Es wurde kein Pull Request erstellt. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es erneut.",
+  "gitClientWindow.send.branch-unreadable-update.title": "Keiko konnte den Branch nicht prüfen",
+  "gitClientWindow.send.branch-unreadable-update.body":
+    "Der Pull Request wurde nicht geändert. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es erneut.",
+  "gitClientWindow.send.created-unconfirmed.title":
+    "Pull Request Nr. {number} konnte nicht geprüft werden",
+  "gitClientWindow.send.created-unconfirmed.body":
+    "Öffne ihn auf dem Server und prüfe seine Commits, bevor du fortfährst.",
+  "gitClientWindow.send.send-unavailable.title": "Keiko konnte den Pull Request nicht senden",
+  "gitClientWindow.send.send-unavailable.body": "Die Anfrage ist auf diesem Computer geblieben.",
+  "gitClientWindow.sync.upstreamGone":
+    "{ref} ist nicht mehr auf dem Server. Du kannst diesen Branch erneut pushen.",
+  "gitClientWindow.send.branch-not-sent.title":
+    "{branch} ist noch nicht vollständig auf dem Server",
+  "gitClientWindow.send.branch-not-sent.body":
+    "Es wurde kein Pull Request erstellt. Pushe den Branch zuerst und erstelle dann den Pull Request.",
+  "gitClientWindow.send.base-not-allowed.title": "Der Pull Request kann nicht nach {branch} gehen",
+  "gitClientWindow.send.base-not-allowed.body":
+    "Es wurde kein Pull Request erstellt. Wähle einen anderen Ziel-Branch.",
+  "gitClientWindow.send.switched-off-pr.title":
+    "Pull Requests aus Keiko zu erstellen ist hier abgeschaltet",
+  "gitClientWindow.send.switched-off-pr.body": "Deine Administration kann das ändern.",
+  "gitClientWindow.send.no-answer.title": "Die Antwort des Servers fehlt",
+  "gitClientWindow.send.no-answer.body":
+    "Deine Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
+  "gitClientWindow.send.no-answer-pr.title": "Die Antwort des Servers fehlt",
+  "gitClientWindow.send.no-answer-pr.body":
+    "Den Pull Request gibt es vielleicht schon. Sieh auf dem Server nach, bevor du ihn erneut erstellst.",
+  "gitClientWindow.send.protected-branch.title": "{branch} ist geschützt",
+  "gitClientWindow.send.protected-branch.body":
+    "Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe diesen.",
+  "gitClientWindow.send.changed.title": "Seit deiner Prüfung hat sich etwas geändert",
+  "gitClientWindow.send.changed.body":
+    "Es wurde nichts gesendet. Prüfe die neuen Angaben und bestätige dann erneut.",
+  "gitClientWindow.send.server-ahead.title": "Auf dem Server liegen neuere Commits",
+  "gitClientWindow.send.server-ahead.body":
+    "Es wurde nichts gesendet. Rufe sie ab, führe sie mit deinem Branch zusammen und pushe dann erneut.",
+  "gitClientWindow.send.github-not-connected.title":
+    "Dieses Repository hat keine GitHub-Verbindung",
+  "gitClientWindow.send.github-not-connected.body":
+    "Verbinde den Server in den Knowledge Pods und nimm das Repository in einen Pod auf.",
+  "gitClientWindow.send.checkout-busy.title": "Dieser Ordner wird gerade benutzt",
+  "gitClientWindow.send.checkout-busy.body":
+    "Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt benutzt ihn, oder eine beendete Aufgabe lässt sich noch rückgängig machen. Versuche es erneut, wenn das erledigt ist.",
+  "gitClientWindow.send.switched-off.title": "Pushen aus Keiko ist hier abgeschaltet",
+  "gitClientWindow.send.switched-off.body":
+    "Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.",
+  "gitClientWindow.send.server-unreachable.title": "Der Server ist nicht erreichbar",
+  "gitClientWindow.send.server-unreachable.body":
+    "Deine Commits sind auf diesem Computer sicher. Prüfe das Netzwerk und versuche es dann erneut.",
   "gitClientWindow.branch.createdPendingSwitch":
     "Der Branch {branch} wurde erstellt, aber der Wechsel dorthin ist fehlgeschlagen. Behebe das Problem und wechsle anschließend über die Branch-Liste dorthin.",
   "gitClientWindow.addRepository.title": "Repository hinzufügen",
@@ -7332,6 +7515,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.panel.pullRequest": "Pull Request",
   "gitClientWindow.panel.merge": "Merge",
   "gitClientWindow.action.backToDiff": "Zurück zu Änderungen",
+  "governedPullRequestCard.live.busy": "Der Pull Request wird bearbeitet.",
+  "governedPullRequestCard.live.preview": "Die Vorschau ist fertig.",
+  "governedPullRequestCard.description.failed.title": "Dieser Schritt hat nicht geklappt",
+  "governedPullRequestCard.description.failed.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
   "governedPullRequestCard.description.heading": "Beschreibung",
   "governedPullRequestCard.description.regionAria": "Pull-Request-Beschreibung",
   "governedPullRequestCard.description.state.current": "Übernommen und bestätigt",
@@ -7689,6 +7877,40 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "resourceLimits.ui.step": "Schritt",
   "relationshipPanel.ui.sourceEndpoint": "Quellendpunkt",
   "relationshipPanel.ui.targetEndpoint": "Zielendpunkt",
+  "governedDelivery.ui.readinessUnknown": "nicht verfügbar",
+  "governedDelivery.ui.policyBlocked": "gesperrt",
+  "governedDelivery.ui.policyAllowed": "erlaubt",
+  "governedDelivery.ui.blockerDetail": "Hindernis: {code}",
+  "governedDelivery.ui.policyDetail": "Richtliniengrund: {code}",
+  "governedDelivery.prRecommendation.create-as-draft": "einen Pull Request als Entwurf erstellen",
+  "governedDelivery.prRecommendation.create-as-ready": "einen Pull Request zur Prüfung erstellen",
+  "governedDelivery.prRecommendation.update-to-ready": "den Pull Request zur Prüfung freigeben",
+  "governedDelivery.prRecommendation.keep-as-draft": "den Pull Request als Entwurf behalten",
+  "governedDelivery.prRecommendation.keep-as-is": "den Pull Request beibehalten",
+  "governedDelivery.prRecommendation.blocked": "die folgenden Hindernisse beheben",
+  "governedDelivery.prBlocker.head-unpublished": "Pushe den Quellbranch auf den Server.",
+  "governedDelivery.prBlocker.base-missing": "Der Zielbranch ist nicht verfügbar.",
+  "governedDelivery.prBlocker.head-equals-base": "Wähle einen anderen Zielbranch.",
+  "governedDelivery.prBlocker.draft-pr": "Der Pull Request ist ein Entwurf.",
+  "governedDelivery.prBlocker.required-checks-failing":
+    "Eine erforderliche Prüfung ist fehlgeschlagen.",
+  "governedDelivery.prBlocker.checks-pending": "Die Prüfungen laufen noch.",
+  "governedDelivery.prBlocker.approval-insufficient": "Weitere Freigaben sind erforderlich.",
+  "governedDelivery.prBlocker.merge-conflict": "Löse die Merge-Konflikte.",
+  "governedDelivery.prBlocker.provider-error":
+    "Keiko konnte den Status des Pull Requests nicht lesen.",
+  "governedDelivery.prBlocker.unknown":
+    "Keiko konnte nicht feststellen, ob der Pull Request zur Prüfung bereit ist.",
+  "governedDelivery.ui.mergeServer": "GitHub-Server: {server}",
+  "governedDelivery.ui.mergeRunning": "Die Merge-Anfrage läuft.",
+  "governedDelivery.ui.mergeError": "Die Merge-Anfrage konnte nicht verarbeitet werden.",
+  "governedDelivery.ui.mergePreviewReady": "Die Merge-Vorschau ist bereit.",
+  "governedDelivery.mergeOutcome.succeeded": "Merge erfolgreich.",
+  "governedDelivery.mergeOutcome.blocked": "Der Merge ist gesperrt.",
+  "governedDelivery.mergeOutcome.approval-required": "Der Merge braucht eine Freigabe.",
+  "governedDelivery.mergeOutcome.failed": "Der Merge ist fehlgeschlagen.",
+  "governedDelivery.mergeOutcome.recovery-required":
+    "Prüfe den Pull Request auf dem Server, bevor du es erneut versuchst.",
   "governedDelivery.ui.yes": "ja",
   "governedDelivery.ui.no": "nein",
   "governedDelivery.ui.mergeable": "Mergefähig: {value}",

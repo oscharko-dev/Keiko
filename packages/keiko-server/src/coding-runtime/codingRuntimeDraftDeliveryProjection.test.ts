@@ -5,15 +5,17 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { IssueBoundDraftDeliveryRecord } from "@oscharko-dev/keiko-contracts/runtime/draft-delivery";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import { runMigrations } from "../store/schema.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 
 const at = "2026-09-05T00:00:00.000Z";
 const digest = "a".repeat(64);
+const remoteDigest = githubOriginDigest(githubComOrigin("owner/repository"));
 const issue = {
   schemaVersion: "1",
   repositoryId: "repository-1",
-  remoteDigest: digest,
+  remoteDigest,
   issueNumber: 1,
   issueIdDigest: digest,
   defaultBaseRef: "dev",
@@ -27,7 +29,7 @@ const commit: VerifiedCommitResult = {
   envelopeDigest: digest,
   runtimeAuthorityDigest: digest,
   workspaceDigest: digest,
-  repositoryDigest: digest,
+  repositoryDigest: remoteDigest,
   baseSha: "1".repeat(40),
   parentSha: "2".repeat(40),
   stagedTreeDigest: digest,
@@ -53,7 +55,7 @@ const proposed: IssueBoundDraftDeliveryRecord = {
     workspaceDigest: digest,
     runtimeAuthorityDigest: digest,
     envelopeDigest: digest,
-    remoteDigest: digest,
+    remoteDigest,
     issueBindingDigest: digest,
     issueIdDigest: digest,
     issueNumber: 1,

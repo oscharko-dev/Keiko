@@ -52,6 +52,8 @@ import { processServerLogSink } from "./process-log-sink.js";
 import { FilesError, runFilesHandler } from "./files.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { unreadableConnectionRecorder } from "./coding-context/githubIssueReaderAuthorization.js";
+import { inspectGitHubRepositoryOrigin } from "./github/repositoryOrigin.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
 type UnavailableReason = NonNullable<GitRepositoryStatusResponse["reason"]>;
@@ -534,6 +536,23 @@ async function computeGitSummary(
 
 // --- remotes route ----------------------------------------------------------
 
+// The browser never decides from an address what is GitHub: it is told, by the same rule every
+// delivery step follows.
+function withGitHubRepository(
+  deps: UiHandlerDeps,
+  remote: GitRemoteSummary,
+  recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
+): GitRemoteSummary {
+  const url = remote.fetchUrl ?? remote.pushUrl;
+  if (url === undefined) return remote;
+  const inspected = inspectGitHubRepositoryOrigin(deps, url);
+  if ("webUrl" in inspected) return { ...remote, github: inspected };
+  recorderFor(url)(inspected);
+  return inspected.unrecognised === "connection-store-unreadable"
+    ? { ...remote, githubUnavailable: true }
+    : remote;
+}
+
 export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
 /** Not the summary: clients share its cached read, so one that leaves must not end it. */
 export const handleHttpGitRemotes = withGitReadCancellation(handleGitRemotes);
@@ -559,6 +578,10 @@ export async function readGitRemotes(
         body: redacted(deps, { ...body, truncated: result.truncated }),
       };
     }
+    const recorderFor = unreadableConnectionRecorder({
+      activityLog: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
+      correlationId: ctx.correlationId,
+    });
     return {
       status: 200,
       body: redacted(deps, {
@@ -567,7 +590,9 @@ export async function readGitRemotes(
         repositoryRoot: repo.repositoryRoot,
         state: "available",
         available: true,
-        remotes: parseRemotes(result.stdout),
+        remotes: parseRemotes(result.stdout).map((remote) =>
+          withGitHubRepository(deps, remote, recorderFor),
+        ),
         truncated: result.truncated,
       } satisfies GitRemotesResponse),
     };

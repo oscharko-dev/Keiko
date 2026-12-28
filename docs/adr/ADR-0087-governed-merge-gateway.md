@@ -162,7 +162,7 @@ and exact-head technical-readiness projection are the further #3388 work on this
 
 ### D6 — Default merge policy pack: merge is approval-gated and bound to the active Authority Envelope
 
-`KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. A deployment may override with a stricter pack (e.g. naming specific `requiredApprovers`).
+`KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. The pack is built in; no setting replaces it.
 
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
 before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`
@@ -196,7 +196,7 @@ Contract tests prove the pure readiness/strategy/rejection derivations. keiko-to
 ### Neutral
 
 - `GIT_MERGE_COMMAND_RULES` is structurally independent of the mutation, publish, and PR allowlists. Adding a merge sub-path touches only the merge rules.
-- `KEIKO_DEFAULT_MERGE_POLICY_PACK` encodes the approval-gated default; deployments override via injected config. No default behaviour changes until governed git delivery is explicitly enabled.
+- `KEIKO_DEFAULT_MERGE_POLICY_PACK` encodes the approval-gated default; it is built in, and only tests inject another. No default behaviour changes until governed git delivery is explicitly enabled.
 - Branch deletion after merge is honoured as a guarded, non-fatal follow-up; deployments that prefer GitHub's own auto-delete-head-branch setting can pass `deleteBranchAfterMerge: false`.
 
 ## Alternatives Considered

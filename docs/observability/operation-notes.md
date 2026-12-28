@@ -805,6 +805,27 @@ acknowledged the merge and Keiko could not verify it with a separate native read
 readable answer, so the merge may or may not have happened). Both outcomes require recovery before
 further delivery. Branch cleanup only runs after a confirmed merge.
 
+## A person's own push or new pull request
+
+`git.delivery.person-send.refused` is written once for each push or new pull request from the Git window
+that Keiko refuses, with the closed `operation` (`push`, `pull-request`), `phase` (`review`, `approve`,
+`send`, `dispatch` for a standing that ended or a connection that was replaced just before anything would leave, or `tracking` when it
+ended after the push went out, so only the local record of the server's branch was not moved) and
+`refusal`. The pull request refusal `send-unavailable` at `dispatch` proves that the write was
+stopped before the request left Keiko. The line names no branch, repository or address. A confirmed
+approval carries `source: local-user` on `git.delivery.push.approval.minted` and
+`git.delivery.pr.approval.minted`, and has no run id. Preview, approve and send are three requests, so three correlation ids; the result
+is the usual `git.delivery.mutation.completed` line under the correlation id of the send.
+
+When the source of the tracked branch cannot be read and there is no independent push proof,
+the push review leaves its commit count unknown. An unexpected `FETCH_HEAD` read failure writes `server.diagnostic.failure` with
+`diagnosticOperation: git-delivery.fetch-head-read` under the review correlation id, without the
+path or contents. A checkout with no such file has no recorded evidence to report.
+
+`git.delivery.sending-switch.resolved` records what `KEIKO_GIT_PUSH` resolved to. When it forbids sending,
+every way Keiko itself sends is refused, not only the Git window; a run's proposal answers
+`sending-switched-off` and Chat's `chat.git.write` line carries the same reason.
+
 ## Governed branch start
 
 `git.delivery.mutation.completed` carries the optional closed field `startPointKind: revision` for a

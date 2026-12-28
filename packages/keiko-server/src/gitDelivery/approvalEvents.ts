@@ -19,6 +19,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import { GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS } from "./activityLogDefaults.js";
 
 // A caller-supplied commit SHA a governed push / PR create / PR update request carries: a full Git
 // object id naming the commit the client previewed/approved. Consumed by `pushRoutes.ts`'s
@@ -74,144 +75,74 @@ const APPROVAL_FIELDS = {
     required: true,
     values: ["push", "pr", "commit", "fetch", "pull", "pr-mark-ready"],
   },
-  runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+  // Absent for a person's own push or pull request: no run stood behind it (`source` says so).
+  runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
+  source: { type: "string", dataClass: "closed-enum", required: false, values: ["local-user"] },
   prExternalId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
 } as const;
 
-const PUSH_APPROVAL_REQUIRED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
-  op: "git.delivery.push.approval.required",
+const APPROVAL_REGISTRATION = {
+  ...GIT_DELIVERY_ACTIVITY_LOG_DEFAULTS,
   category: "security",
-  owner: "keiko-server",
   emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
   fields: APPROVAL_FIELDS,
-  causal: "correlation",
-  lifecycle: "state",
   analyzerProjection: "timeline",
   failureClasses: ["git-delivery-approval"],
+} as const;
+
+const PUSH_APPROVAL_REQUIRED_OPERATION = defineActivityLogOperation({
+  ...APPROVAL_REGISTRATION,
+  op: "git.delivery.push.approval.required",
+  lifecycle: "state",
   proofIds: ["git.delivery.push.approval.required.emitted-line"],
-  releaseImpact: "patch",
 });
 const PUSH_APPROVAL_MINTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.push.approval.minted",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.push.approval.minted.emitted-line"],
-  releaseImpact: "patch",
 });
 const PR_APPROVAL_REQUIRED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.pr.approval.required",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.pr.approval.required.emitted-line"],
-  releaseImpact: "patch",
 });
 const PR_APPROVAL_MINTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.pr.approval.minted",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.pr.approval.minted.emitted-line"],
-  releaseImpact: "patch",
 });
 const COMMIT_APPROVAL_REQUIRED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.commit.approval.required",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.commit.approval.required.emitted-line"],
-  releaseImpact: "patch",
 });
 const COMMIT_APPROVAL_MINTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.commit.approval.minted",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.commit.approval.minted.emitted-line"],
-  releaseImpact: "patch",
 });
 const SYNC_APPROVAL_MINTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.sync.approval.minted",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.sync.approval.minted.emitted-line"],
-  releaseImpact: "patch",
 });
 const PR_MARK_READY_APPROVAL_REQUIRED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.pr-mark-ready.approval.required",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.pr-mark-ready.approval.required.emitted-line"],
-  releaseImpact: "patch",
 });
 const PR_MARK_READY_APPROVAL_MINTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...APPROVAL_REGISTRATION,
   op: "git.delivery.pr-mark-ready.approval.minted",
-  category: "security",
-  owner: "keiko-server",
-  emitter: "gitDelivery/approvalEvents.logGitDeliveryApprovalEvent",
-  fields: APPROVAL_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
-  analyzerProjection: "timeline",
-  failureClasses: ["git-delivery-approval"],
   proofIds: ["git.delivery.pr-mark-ready.approval.minted.emitted-line"],
-  releaseImpact: "patch",
 });
 
 interface ApprovalEventEnvelope {
@@ -221,7 +152,8 @@ interface ApprovalEventEnvelope {
 
 interface ApprovalEventFields {
   readonly operation: GitDeliveryApprovalOperation;
-  readonly runId: string;
+  readonly runId?: string;
+  readonly source?: "local-user";
   readonly prExternalId?: string;
 }
 
@@ -331,12 +263,13 @@ export function logGitDeliveryApprovalEvent(
   op: GitDeliveryApprovalEventOp,
   operation: GitDeliveryApprovalOperation,
   correlationId: string,
-  runId: string,
+  // The accepted run that asked, or the person's own click: a run id is never made up for it.
+  origin: string | { readonly source: "local-user" },
   evidence: { readonly prExternalId?: string } = {},
 ): void {
   const fields = {
     operation,
-    runId,
+    ...(typeof origin === "string" ? { runId: origin } : { source: origin.source }),
     ...(evidence.prExternalId === undefined ? {} : { prExternalId: evidence.prExternalId }),
   };
   const envelope = { correlationId, status: 200 } as const;

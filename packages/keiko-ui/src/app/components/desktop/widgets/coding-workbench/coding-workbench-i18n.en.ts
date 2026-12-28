@@ -1410,7 +1410,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.reason.provider-failed":
     "The provider did not confirm the operation. Check remote state before retrying.",
   "codingWorkbench.draftDelivery.reason.github-connection-required":
-    "Add or verify the GitHub connection in Knowledge Pods before pushing again.",
+    "Check in Knowledge Pods that exactly one current GitHub connection holds this repository, then try again.",
   "codingWorkbench.draftDelivery.reason.github-access-required":
     "Opening a pull request needs GitHub issue access. Turn it on for this repository in Settings before trying again.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
@@ -1435,6 +1435,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.draftDelivery.remote.notDraft": "Not a draft",
   "codingWorkbench.draftDelivery.details": "Saved delivery target",
   "codingWorkbench.draftDelivery.repository": "Repository",
+  "codingWorkbench.draftDelivery.server": "GitHub server",
   "codingWorkbench.draftDelivery.remoteName": "Remote",
   "codingWorkbench.draftDelivery.issue": "Accepted issue",
   "codingWorkbench.draftDelivery.headRef": "Feature branch",
@@ -1468,6 +1469,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model was not authorized for this attempt.",
   "codingWorkbench.descriptionStatus.reason.budget-exhausted":
     "Too many description drafts are in progress right now.",
+  "codingWorkbench.descriptionStatus.reason.github-connection-required":
+    "Keiko has no usable GitHub connection for this repository. Check it in Knowledge Pods; Keiko writes the description with the next change.",
   "codingWorkbench.descriptionStatus.reason.interrupted":
     "Generation was interrupted and must be retried on the next change.",
   "codingWorkbench.descriptionStatus.reason.provider-failed":
@@ -2488,6 +2491,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.authority-denied":
     "The current authority does not allow binding a run to this issue. Review the autonomy mode and try again.",
   "codingWorkbench.issue.error.cancelled": "The issue intake was cancelled. No run was started.",
+  "codingWorkbench.issue.error.repository-not-connected":
+    "Keiko found no connected GitHub repository at this path. If it is on your company's GitHub server, check in Knowledge Pods that exactly one current connection to it holds the repository in a GitHub Pod, then send your prompt again.",
   "codingWorkbench.issue.error.unknown-repository":
     "Open this repository in the workbench first, then send your prompt again.",
   "codingWorkbench.issue.error.unknown":

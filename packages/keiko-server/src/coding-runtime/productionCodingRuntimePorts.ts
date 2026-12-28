@@ -87,7 +87,10 @@ import {
   type GitDeliveryDescriptionAuthorityScope,
 } from "../gitDelivery/runBoundAuthority.js";
 import type { WorkbenchDescriptionScope } from "./codingRuntimeDescriptionJobStore.js";
-import { readVerifiedRepositoryIdentity } from "../gitDelivery/verifiedRepositoryIdentity.js";
+import {
+  readVerifiedRepositoryIdentity,
+  type VerifiedRepositoryIdentity,
+} from "../gitDelivery/verifiedRepositoryIdentity.js";
 import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
 import {
   activityLogEvent,
@@ -1751,7 +1754,7 @@ export interface ProductionWorkbenchDescriptionDeps {
    * The identity digest of the repository at `root` now, as a run binds it (GitHub, another host or
    * none); test seam, the governed Git read by default.
    */
-  readonly repositoryDigestAt?: (root: string, signal: AbortSignal) => Promise<string>;
+  readonly repositoryIdentityAt?: typeof liveRepositoryIdentity;
 }
 
 export interface ProductionWorkbenchArtifactRetention {
@@ -1832,18 +1835,31 @@ function unavailableCaptureOutcome(
   return { reason: drifted ? "stale-snapshot" : "generation-unavailable" };
 }
 
-async function liveRepositoryDigest(root: string, signal: AbortSignal): Promise<string> {
-  const identity = await readVerifiedRepositoryIdentity(
+async function liveRepositoryIdentity(
+  root: string,
+  signal: AbortSignal,
+  admittedDigest: string,
+): Promise<VerifiedRepositoryIdentity> {
+  return readVerifiedRepositoryIdentity(
     { workspace: minimalWorkspaceInfo(root), signal },
     sha256Hex(root),
+    { admittedDigest },
   );
-  return identity.digest;
 }
 
-// The snapshot names a remote only when it is a GitHub repository. Without one, the repository the
-// run was bound to, unchanged, is one that cannot host a pull request: no description to write
-// (2026-11-29). A GitHub origin removed or replaced since then is drift, which the person can
-// repair, as is a remote, base or head that moved.
+// The snapshot names a remote only when it is a recognised GitHub repository. Without one, while
+// the checkout still names what the run was bound to, the run either has a repository that cannot
+// host a pull request, so there is no description to write (2026-11-29; also when its server was
+// connected only after the run began), or its GitHub connection is gone, which the person can
+// restore. A remote replaced since then is drift, as is a base or head that moved.
+function remoteMismatchReason(
+  live: VerifiedRepositoryIdentity,
+  scope: WorkbenchDescriptionScope,
+): "stale-snapshot" | "github-connection-required" | "generation-unavailable" {
+  if (live.digest !== scope.remoteDigest) return "stale-snapshot";
+  return live.kind === "github-origin" ? "github-connection-required" : "generation-unavailable";
+}
+
 async function capturedScopeMismatch(
   deps: ProductionWorkbenchDescriptionDeps,
   root: string,
@@ -1851,14 +1867,18 @@ async function capturedScopeMismatch(
   scope: WorkbenchDescriptionScope,
   signal: AbortSignal,
 ): Promise<ProductionWorkbenchDescriptionOutcome | undefined> {
-  if (captured.remoteDigest === undefined) {
-    const live = await (deps.repositoryDigestAt ?? liveRepositoryDigest)(root, signal);
-    return { reason: live === scope.remoteDigest ? "generation-unavailable" : "stale-snapshot" };
+  if (captured.remoteDigest !== scope.remoteDigest) {
+    const readLive = deps.repositoryIdentityAt ?? liveRepositoryIdentity;
+    const reason = remoteMismatchReason(await readLive(root, signal, scope.remoteDigest), scope);
+    // A known digest on another server is positive drift even if origin is restored after capture.
+    return {
+      reason:
+        reason === "github-connection-required" && captured.remoteDigest !== undefined
+          ? "stale-snapshot"
+          : reason,
+    };
   }
-  const moved =
-    captured.remoteDigest !== scope.remoteDigest ||
-    captured.baseSha !== scope.baseSha ||
-    captured.headSha !== scope.headSha;
+  const moved = captured.baseSha !== scope.baseSha || captured.headSha !== scope.headSha;
   return moved ? { reason: "stale-snapshot" } : undefined;
 }
 

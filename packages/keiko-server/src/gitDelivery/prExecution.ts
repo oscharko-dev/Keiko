@@ -10,6 +10,7 @@
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
+  GitDeliveryAuthoritySource,
   GitDeliveryApprovalRequirement,
   GitDeliveryRepoPolicyPack,
   GitDeliveryRiskClass,
@@ -39,8 +40,12 @@ import {
   type GitPullRequestLifecycleResult,
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
-import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  createGitPullRequestAdapter,
+  type GitPullRequestProvider,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
+import type { ReviewedConnection } from "./githubDeliveryTransport.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
@@ -58,9 +63,8 @@ import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPrepa
 // branch (dev, main, release/*, feat/*) and only within the protected-or-merge ceiling. A base outside
 // this allow-list is blocked with `policy-pack-blocked`. Opening a PR TO a protected base is a governed,
 // normal operation (unlike a direct push to one, which the #476 publish pack blocks). Per-target
-// approval escalation is a deployment override (an `approval-gated` rule); the gateway supports it but
-// the default keeps PR creation reviewable-by-default with merge-approval deferred to #478. Applies only
-// when governed git delivery is ENABLED and no stricter pack is configured; still EVALUATED every time.
+// approval escalation would be an `approval-gated` rule; the gateway supports it, no setting adds one.
+// Merge approval is #478. The decision is EVALUATED every time.
 const PR_BASE_CONSTRAINTS = [
   { kind: "risk-class-ceiling", maxRiskClass: "protected-or-merge" },
   {
@@ -116,9 +120,15 @@ export interface GitDeliveryPullRequestSeams {
   readonly now?: (() => number) | undefined;
   readonly newActionId?: (() => string) | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  /** The verified repository this operation was approved for (see `GitHubDeliveryProviderOptions`). */
+  readonly repositoryDigest?: string | undefined;
+  readonly reviewedConnection?: ReviewedConnection | undefined;
+  readonly onUnsentWrite?: (() => void) | undefined;
   // Set by the route alongside `beforeRemoteDispatch` when that guard is the continuity re-check. A
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
+  /** Who stands behind the attempt, for the evidence record. */
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
 }
 
 function authorityGuardedPrAdapter(
@@ -143,6 +153,51 @@ function authorityGuardedPrAdapter(
   };
 }
 
+interface PullRequestGuard {
+  readonly current: (() => boolean) | undefined;
+  readonly onWrite: () => void;
+  /** The connection the person confirmed is gone; after a write that no longer refuses anything. */
+  readonly reviewedConnection: ReviewedConnection | undefined;
+  readonly watch: (provider: GitPullRequestProvider) => GitPullRequestProvider;
+}
+
+/**
+ * Asked before every GitHub request, every further write included. Only the read of the branch that
+ * confirms a write belongs to it: an authority that ends in between can't undo the write. A refusal
+ * after a write stops the rest, but never says that nothing happened.
+ */
+function pullRequestGuard(seams: GitDeliveryPullRequestSeams): PullRequestGuard {
+  const { beforeRemoteDispatch: ask, authorityDenialCapture: denial, reviewedConnection } = seams;
+  let written = false;
+  let confirming = false;
+  const allowed = (question: () => boolean): boolean => {
+    if (confirming || question()) return true;
+    if (written && denial !== undefined) delete denial.result;
+    return false;
+  };
+  return {
+    onWrite: (): void => {
+      written = true;
+    },
+    current: ask === undefined ? undefined : (): boolean => allowed(ask),
+    reviewedConnection:
+      reviewedConnection === undefined
+        ? undefined
+        : {
+            identity: reviewedConnection.identity,
+            onReplaced: (): void => {
+              if (!written) reviewedConnection.onReplaced();
+            },
+          },
+    watch:
+      (provider) =>
+      (call, signal): ReturnType<GitPullRequestProvider> => {
+        confirming = written && call.kind === "head" && call.view === "commit";
+        return provider(call, signal);
+      },
+  };
+}
+
 function prAdapterFor(
   workspace: WorkspaceInfo,
   deps: Parameters<typeof createGitHubPullProvider>[0],
@@ -150,15 +205,22 @@ function prAdapterFor(
   correlationId: string | undefined,
 ): GitPullRequestAdapter {
   if (seams.prAdapterFactory !== undefined) return seams.prAdapterFactory(workspace);
+  const guard = pullRequestGuard(seams);
   return createGitPullRequestAdapter({
     processEnv: process.env,
     reportFailure: gitHubPullFailureReporter(deps, correlationId),
-    provider: createGitHubPullProvider(deps, {
-      workspace,
-      correlationId,
-      current: seams.beforeRemoteDispatch,
-      onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
-    }),
+    provider: guard.watch(
+      createGitHubPullProvider(deps, {
+        workspace,
+        correlationId,
+        current: guard.current,
+        onWrite: guard.onWrite,
+        onUnsentWrite: seams.onUnsentWrite,
+        repositoryDigest: seams.repositoryDigest,
+        reviewedConnection: guard.reviewedConnection,
+        onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+      }),
+    ),
   });
 }
 
@@ -171,7 +233,7 @@ export function executeGovernedPullRequest(
   command: GitPullRequestCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
+  deps: Pick<UiHandlerDeps, "env" | "evidenceStore" | "redactor"> &
     Parameters<typeof createGitHubPullProvider>[0],
   seams: GitDeliveryPullRequestSeams,
   correlationId?: string,
@@ -408,6 +470,8 @@ export function gitDeliveryPrExecuteResponse(
     result.createdPrExternalId !== undefined
       ? { ...base, createdPrExternalId: result.createdPrExternalId }
       : base;
+  if (result.failure?.headInspection === "unreadable")
+    return { ...withId, prRejectionReason: "branch-unreadable" };
   if (result.rejection === undefined) {
     return withId;
   }

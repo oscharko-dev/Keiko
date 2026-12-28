@@ -24,7 +24,7 @@ structurally independent (different transport, output shape, failure taxonomy).
 | tools (Node) | `keiko-tools/src/git-pr-node.ts` (on the `./internal/git-mutation` subpath) | `createNodeGitPullRequestAdapter`: keeps the approval, live-head and native-identity checks and reaches GitHub only through the typed pull-request provider.                                                                                                                                                                                                                                                                                                           |
 | server       | `keiko-server/src/gitDelivery/githubPullProvider.ts`                        | `createGitHubPullProvider`: the typed create, update and draft-state requests over the GitHub connection the repository's Pod admits. The credential stays in the connection's custody; output is credential-redacted before classification.                                                                                                                                                                                                                           |
 | server       | `keiko-server/src/gitDelivery/prExecution.ts` + `prRoutes.ts`               | `POST /api/git-delivery/pr/preview` (read-only metadata + readiness + recommendation + policy) and `POST /api/git-delivery/pr/execute` (governed create/update + evidence). Reuses the policy/evidence path. Default `KEIKO_DEFAULT_PR_POLICY_PACK`.                                                                                                                                                                                                                   |
-| ui           | `keiko-ui/.../cards/GovernedPullRequestCard.tsx`                            | The PR command center: an editable metadata draft, the readiness panel, the recommendation, reviewer/label/linkage suggestions, and the open/update actions. Inline styles via CSS custom properties (globals.css untouched). Outcome conveyed by text + icon, never colour alone.                                                                                                                                                                                     |
+| ui           | `keiko-ui/.../cards/GovernedPullRequestCard.tsx`                            | The pull request view (`design-system/git-window.html#pull-request`): the target, title and body, one confirmation for a new pull request, the answer in words with its next step, then the readiness and description panels. The answer's codes stand only under Technical details.                                                                                                                                                                                   |
 
 ## Transport and the token boundary (ADR-0086 D2)
 
@@ -64,11 +64,18 @@ satisfied) belongs to the #478 merge-governance slice.
 
 `KEIKO_DEFAULT_PR_POLICY_PACK` permits `pr-create` / `pr-update` whose **base** branch is a legitimate
 integration target (`dev`, `main`, `release/*`, `feat/*`) within the `protected-or-merge` ceiling; a base
-outside the allow-list is blocked with `policy-pack-blocked`. Per-target approval escalation is a
-deployment override (`runGitPullRequest` fully supports the `approval-gated` → `approval-required` path).
+outside the allow-list is blocked with `policy-pack-blocked`. The repository's own default branch, as
+the checkout records it, is always a permitted base (ADR-0086). The pack is built in; no
+setting replaces it (`runGitPullRequest` also supports the `approval-gated` → `approval-required` path).
 The PR surface is always registered. It becomes operational when the project worktree is known, a GitHub
 connection in the Knowledge Pods hub admits the repository, provider readiness is available, and policy
 allows or approval-gates the requested action.
+
+## A person's own pull request (ADR-0085 D7)
+
+A person creates a pull request from the Git window without a coding run. The preview returns what
+would be sent and a digest of it, the person confirms once, and the grant holds for exactly that
+content over exactly that GitHub connection. `KEIKO_GIT_PUSH=off` forbids it.
 
 ## Mandatory commit pinning and the live-head re-read (ADR-0086 D12)
 
@@ -98,7 +105,7 @@ resubmit as `verifiedCommitSha` on approve/execute — the user never types a co
 - server: `gitDelivery/prRoutes.test.ts` (route guards, policy block, content-free evidence,
   normalized rejection, approval-gated hold — all with a fake adapter, no network).
 - ui: `GovernedPullRequestCard.test.tsx` + `.a11y.test.tsx` (metadata seeding, dispatch payloads,
-  outcome banner, readable API failure alert, WCAG 2.2 AA).
+  confirmation, the answer in words, WCAG 2.2 AA).
 - browser evidence (non-gating, coordinator): `tests/e2e/config/playwright.issue-477-pr-command-center.config.ts` +
   `tests/e2e/pr-command-center-477.spec.ts` drive the real packaged app, proving the UI PR path reaches
   the governed BFF routes and surfaces the policy block with no client-side escape. Run with

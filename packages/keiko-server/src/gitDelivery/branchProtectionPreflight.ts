@@ -7,7 +7,7 @@ import {
   readGitRemoteUrl,
   readGitHubBranchProtection,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
+import { githubOwnerAndRepoFromRemoteUrl } from "../github/repositoryOrigin.js";
 import { bindGitHubWorkspaceRemote } from "../github/workspaceBinding.js";
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 import { createGitHubMergeProvider } from "./githubMergeProvider.js";
@@ -25,12 +25,6 @@ export type GitDeliveryBranchProtectionReader = (
   remoteAlias: string,
   branchName: string,
 ) => Promise<GitDeliveryBranchProtectionPreflight>;
-
-export function githubOwnerAndRepoFromRemoteUrl(remoteUrl: string): string | undefined {
-  // Checkout identity can omit user info. Connector dispatch still checks the original remote.
-  const remoteIdentity = remoteUrl.replace(/^https:\/\/[^/@?#\s\\]+@/iu, "https://");
-  return githubWorkspaceRepository(remoteIdentity, "https://github.com");
-}
 
 interface BranchProtectionConnector {
   readonly deps: GitHubDeliveryTransportDeps;
@@ -70,6 +64,8 @@ export function createTrustedGitDeliveryBranchProtectionReader(
           : createGitHubMergeProvider(connector.deps, {
               workspace,
               remoteAlias,
+              // A read of the remote the caller selected, whichever repository it names now.
+              repositoryDigest: undefined,
               ...connector,
               onTerminated,
             });
