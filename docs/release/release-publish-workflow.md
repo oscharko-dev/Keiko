@@ -519,14 +519,14 @@ gh run download "$QUALIFICATION_RUN_ID" --repo oscharko-dev/Keiko \
 ```
 
 Record the run with the three target receipts in #4707. Each receipt names the candidate commit,
-manifest and lockfile digests, the packed root digest, the target, and that target's exact 1.1.11
+manifest and lockfile digests, the packed root digest, the target, and that target's exact selected
 package identity, registry integrity, and successful admission. The tagged product publish workflow
 independently requires the same native matrix on the exact release checkout before the publish job
 can access release credentials.
 
-For OpenCode 2.6.7, runtime package 1.1.12 is the pending candidate for all three targets. Repeat
-native qualification with `npm_runtime_candidate=1.1.12` on the exact candidate ref after the
-three approved runtime tarballs have been published and their registry integrity is recorded.
+For OpenCode 2.6.7, the manifest selects runtime package 1.1.12 for all three targets. Repeat native
+qualification on the exact release candidate ref, so the receipts name these packages and the
+integrity the registry records for them.
 
 ### Reproducing the Windows runtime helpers
 

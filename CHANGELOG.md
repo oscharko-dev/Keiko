@@ -10,19 +10,23 @@ described in the [release policy](docs/release/release-policy.md).
 ### Before you update
 
 - Stop Keiko and copy your data folder before you update. The first start of this version upgrades the database, and Keiko 1.12.x cannot open it afterwards. To go back, restore the copy. #5028
-- After the update, open Keiko from the Start menu on Windows or from Applications on macOS, and delete older downloaded Keiko folders. A downloaded 1.12.0 copy can still try to start itself, and it cannot open the upgraded database. #5012
+- If you use the downloaded app, open Keiko from the Start menu on Windows or from Applications on macOS after the update, and delete older downloaded Keiko folders. A downloaded 1.12.0 copy can still try to start itself, and it cannot open the upgraded database. #5012
 
 ### New
 
-- Coding Workbench: On Windows, the Coding Workbench now works with OpenCode's own tools inside Keiko's sandbox, with Keiko's search, as it already does on macOS. #5028
+- Coding Workbench: On Windows, the Coding Workbench now works with OpenCode's own file tools and Keiko's search, inside Keiko's sandbox where Windows can start it. #5028
 - Coding Workbench: On Windows, a project's own agents, commands and skills are now used. Before, Keiko used them only on macOS. #5028
 - Git: You can push a branch from the Git window without starting a Coding Workbench run. #5025
 - Git: You can open a pull request from the Git window after you have reviewed its repository, server, branch and head commit. #5025
 - Git: The Coding Workbench uses the company GitHub server connected through Knowledge Pods to open issues, manage pull requests, read checks and reviews, and merge. #5025
 - Git: Pull requests and merge previews in the Git window use the repository's existing Knowledge Pods connection. #5025
+- Git: An administrator can switch off pushing from Keiko with `KEIKO_GIT_PUSH=off`, in the Git window, in Chat and in runs. #5025
 
 ### Improved
 
+- Coding Workbench: Keiko now runs OpenCode 2.6.7. #5028
+- Coding Workbench: In a folder that is not a Git repository, Keiko says that there is no list of changed files. #5028
+- Git: The Git window has a new layout that matches the rest of Keiko. #5025
 - Git: Push confirmations show the head commit and list the outgoing commits when Keiko can verify them. #5025
 - Git: Keiko shows the pull request number when the pull request was created and the check that follows is still pending. #5025
 - Git: The Git window explains pull request readiness and merge results in English and German. #5025
@@ -37,12 +41,13 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: Keiko tells you when another start, repair or uninstall is using your launcher records. #5021
 - Updates and installation: Removing a shortcut from a linked project or data folder says to use the real folder. #5021
 - Updates and installation: Removing the Windows gateway service explains the approval wait and how to stop waiting. #5021
+- Updates and installation: On Windows, `keiko uninstall` no longer removes the machine-wide runtime gateway service and says that it stays. To remove it, run `keiko gateway-service uninstall` before you uninstall Keiko. #5021
 
 ### Fixed
 
 - Coding Workbench: Stopping a run on Windows keeps the proof that the run was cleaned up when a remaining process belongs to another program. #5028
 - Coding Workbench: Stopping a run no longer shows a false Undo warning. #5028
-- Coding Workbench: The repository, branch and “Work in” menus stay open while the Workbench finishes a temporary change to its workspace. #5028
+- Coding Workbench: The branch and “Work in” menus stay open while the Workbench finishes a temporary change to its workspace. #5028
 - Coding Workbench: After `/init` or an edit to AGENTS.md, the next turn uses the updated repository instructions. #5028
 - Knowledge Pods: When an image cannot be recognized during an update, Keiko keeps the previous text and tries again on the next update. #5018
 - Knowledge Pods: A large PDF whose reading keeps ending the process is given up after a few attempts, until the file or the reader changes. #5018
@@ -52,13 +57,15 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: `keiko doctor` flags a project command on PATH that points to a different program. #5023
 - Updates and installation: On Windows, `keiko doctor` shows the portable installation on PATH also when an old npm package is still beside it. #5023
 - Updates and installation: When the version on disk differs from the running one, `keiko doctor` shows both and recommends a restart if the installed one is newer. #5023
-- Updates and installation: Uninstalling on Windows leaves a machine-wide runtime gateway service in place and says so. #5021
-- Project checks: On a damaged installation, `keiko verify` reports “Not checked” instead of a loader error. #5021
+- Project checks: On a damaged installation on Windows, `keiko verify` reports “Not checked” instead of a loader error. #5021
+- Updates and installation: When `keiko uninstall` cannot remove a Memory database, it keeps the Memory key, so the database stays readable. #5023
 
 ### Known limits
 
-- On Windows, the Coding Workbench has no free terminal and no Undo. #5028
-- After you create a branch in the Git window, the Coding Workbench shows the task again only after you reload the page. #5025
+- On Windows, Coding Workbench runs have no shell, and there is no Undo. #5028
+- After you create a branch in the Git window, reload the page before you continue in the Coding Workbench. #5025
+- Git: A push from Keiko runs neither a pre-push hook nor Git LFS, so files in Git LFS are not uploaded. Push such repositories with your usual Git program. #5025
+- While a Coding Workbench run with a shell or a project check without a sandbox is going on, and for a while after a run with a shell, Keiko connects no new browser. Continue in the browser that is already connected, or wait. #5028
 - On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
 - On Windows, the first Workbench task after Keiko starts can take about 5 seconds longer to begin than in 1.9.1. This was measured for 1.10.0, on average about 23 instead of 19 seconds with five Workbenches starting at once, and not again since. #4931
 - Jira: Keiko does not send a move to the status an issue already has, unless it sets fields, so a workflow step that only runs an automatic action on that status does not run. #5006
