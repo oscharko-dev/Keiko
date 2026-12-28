@@ -116,7 +116,7 @@ This entry remains visible in the decision table as the existing publication cel
 | -------------------------------- | ---------------------------------------------------- | -------- |
 | Intel Mac blocks npm publication | Native npm qualification / nightly Intel Mac control | Codex 39 |
 
-Three decisions formerly listed here are in force. A change to committed measurement records and budgets alone runs the `Measurement records` job instead of the product jobs, with the plan row above unchanged. A change to the approved OpenCode entry or the runtime package pins must pass the coding performance gate on its pull request. Script coverage counts the lines a child process executes (`scripts/lib/subprocess-coverage.mjs`).
+Three decisions formerly listed here are in force. A change to committed measurement records and budgets alone runs the `Measurement records` job instead of the product jobs. The decision table has no row for this admission. A change to the approved OpenCode entry or the runtime package pins must pass the coding performance gate on its pull request. Script coverage counts the lines a child process executes (`scripts/lib/subprocess-coverage.mjs`).
 
 ## First detection and one backstop
 
