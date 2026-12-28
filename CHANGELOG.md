@@ -20,7 +20,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: You can open a pull request from the Git window after you have reviewed its repository, server, branch and head commit. #5025
 - Git: The Coding Workbench uses the company GitHub server connected through Knowledge Pods to open issues, manage pull requests, read checks and reviews, and merge. #5025
 - Git: Pull requests and merge previews in the Git window use the repository's existing Knowledge Pods connection. #5025
-- Git: An administrator can switch off pushing from Keiko with `KEIKO_GIT_PUSH=off`, in the Git window, in Chat and in runs. #5025
+- Git: An administrator can switch off pushing and new pull requests from Keiko with `KEIKO_GIT_PUSH=off`, in the Git window, in Chat and in runs. #5025
 
 ### Improved
 
@@ -36,7 +36,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: Where “Live Files” would change nothing because the connected sources are already used together, the choice is greyed out and says why. #4987
 - Settings and models: On Windows, the MCP settings now say that local MCP servers run outside the sandbox, with your user rights. #5028
 - Updates and installation: A Keiko shortcut reopens the project and data folder it was created for, and explains how to replace a shortcut whose folder is missing. #5021
-- Updates and installation: On Windows, `keiko status` and `keiko repair` say that a shortcut made by an earlier version for the JavaScript entry no longer starts Keiko, and how to replace it. #5021
+- Updates and installation: On Windows, `keiko status` and `keiko repair` say that a shortcut made by an earlier version for the JavaScript entry may no longer start Keiko, and how to replace it. #5021
 - Updates and installation: Keiko keeps launcher records it cannot read and tells you how to recover them. #5021
 - Updates and installation: Keiko tells you when another start, repair or uninstall is using your launcher records. #5021
 - Updates and installation: Removing a shortcut from a linked project or data folder says to use the real folder. #5021
@@ -54,7 +54,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Fetch in the pull request notice refreshes the origin when the branch on the server has moved. #5025
 - Git: Fetch removes the tracking of a branch that was deleted on the server, for usual remotes. #5025
 - Git: After the remote address changes, Keiko hides the old count of outgoing commits until it can check the new destination. #5025
-- Updates and installation: `keiko doctor` flags a project command on PATH that points to a different program. #5023
+- Updates and installation: On macOS and Linux, `keiko doctor` flags a project command on PATH that points to a different program. #5023
 - Updates and installation: On Windows, `keiko doctor` shows the portable installation on PATH also when an old npm package is still beside it. #5023
 - Updates and installation: When the version on disk differs from the running one, `keiko doctor` shows both and recommends a restart if the installed one is newer. #5023
 - Project checks: On a damaged installation on Windows, `keiko verify` reports “Not checked” instead of a loader error. #5021
@@ -65,7 +65,7 @@ described in the [release policy](docs/release/release-policy.md).
 - On Windows, Coding Workbench runs have no shell, and there is no Undo. #5028
 - After you create a branch in the Git window, reload the page before you continue in the Coding Workbench. #5025
 - Git: A push from Keiko runs neither a pre-push hook nor Git LFS, so files in Git LFS are not uploaded. Push such repositories with your usual Git program. #5025
-- While a Coding Workbench run with a shell or a project check without a sandbox is going on, and for a while after a run with a shell, Keiko connects no new browser. Continue in the browser that is already connected, or wait. #5028
+- On Windows, while a project check runs without the sandbox, Keiko connects no new browser. Continue in the browser that is already connected, or wait. #5028
 - On Linux, Keiko from npm has no Coding Workbench; it runs on Windows (x64) and macOS. #4974
 - On Windows, the first Workbench task after Keiko starts can take about 5 seconds longer to begin than in 1.9.1. This was measured for 1.10.0, on average about 23 instead of 19 seconds with five Workbenches starting at once, and not again since. #4931
 - Jira: Keiko does not send a move to the status an issue already has, unless it sets fields, so a workflow step that only runs an automatic action on that status does not run. #5006
