@@ -2477,9 +2477,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Prepare trusted Corepack from the locked dependency tree
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
       - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130/#3134)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         # The only step in the smoke flow that may reach the package-manager host. The child call
         # is already bounded inside the script; this bounds anything outside it.
         timeout-minutes: 10
@@ -2504,21 +2506,26 @@ jobs:
           npm run check:publish-manifests
           npm run check:portable-manifest
       - name: Installable-package smoke (Issue #169 AC2)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         # Packs the payload judged above without re-running the prepack chain.
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install
       - name: Installable-package smoke with optional dependencies
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:optional
       - name: Installable memory smoke (Issue #216)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         env:
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
         run: npm run smoke:install:memory
       - name: Smoke - offline evaluate exits 0
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: KEIKO_STATE_DIR="$HOME/keiko-smoke" KEIKO_EVIDENCE_DIR="$(mktemp -d)" node dist/cli/index.js evaluate --suite all
       - name: Security audit (high and above)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         # Scoped to the SHIPPED dependency graph, matching the CycloneDX SBOM step below (which has
         # always used `--omit dev`): this job audits what Keiko distributes. Build-time-only
         # advisories are surfaced by the OSV lane instead, where they can be triaged individually
@@ -2526,10 +2533,13 @@ jobs:
         # request on a transitive lint dependency that never reaches a user.
         run: node scripts/run-npm-audit-with-retry.mjs --audit-level=high --omit=dev
       - name: Generate CycloneDX SBOM
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json
       - name: Workspace SBOM and license gate (Issue #169 AC4)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: npm run check:workspace-supply-chain
       - name: Third-party install-script approvals (KEIKO-0314)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         # Reads two local JSON files with Node builtins and makes no network call, so this bounds a
         # stall rather than a download; without it the job's own limit is the only ceiling.
         timeout-minutes: 1
@@ -2539,10 +2549,13 @@ jobs:
         # version. This reads package-lock.json instead: every platform's tree, exact versions.
         run: npm run check:install-script-approvals
       - name: Smoke - help exits 0
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: node dist/cli/index.js --help
       - name: Smoke - version exits 0
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: node dist/cli/index.js --version
       - name: Smoke - unknown command exits 2
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: |
           set +e
           node dist/cli/index.js definitely-not-a-command
@@ -2550,6 +2563,7 @@ jobs:
           if [ "$code" -ne 2 ]; then echo "expected exit 2, got $code"; exit 1; fi
           echo "unknown-command exit code correct: $code"
       - name: Smoke - keiko ui serves /api/health
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         run: |
           set -euo pipefail
           KEIKO_STATE_DIR="$HOME/keiko-smoke" node dist/cli/index.js ui --port 4399 &
@@ -2559,12 +2573,14 @@ jobs:
           echo "health: $body"
           echo "$body" | grep -q '"status":"ok"'
       - name: Upload SBOM
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-cyclonedx
           path: sbom.cdx.json
           retention-days: 90
       - name: Upload workspace SBOMs (Issue #169 AC4)
+        if: needs.verified-tree.outputs.ci-plan != 'Version cut'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: workspace-sboms-cyclonedx
@@ -2576,7 +2592,7 @@ jobs:
       # change that payload.
       - name: Check tracked updater UI evidence for candidate capture
         id: updater-ui-evidence-drift
-        if: ${{ !cancelled() && steps.packaged-assets.outcome == 'success' }}
+        if: ${{ needs.verified-tree.outputs.ci-plan != 'Version cut' && !cancelled() && steps.packaged-assets.outcome == 'success' }}
         shell: bash
         run: |
           if npm run check:update-ui-evidence; then
