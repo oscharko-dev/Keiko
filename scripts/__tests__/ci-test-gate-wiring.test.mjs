@@ -292,7 +292,7 @@ describe("CI test/gate wiring guard", () => {
     expect(windowsJobStart).toBeGreaterThan(-1);
     // Only the macOS leg ever leaves its platform, where our Mac proved it (docs/qa/local-ci.md).
     expect(windowsJob).toContain(
-      "runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 'ubuntu-latest' || matrix.os }}",
+      "runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (!startsWith(github.run_id, '0') && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && 'ubuntu-latest' || matrix.os }}",
     );
     expect(windowsJob).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
     expect(buildStep).toBeGreaterThan(-1);

@@ -683,7 +683,7 @@ describe("the aggregator still fails closed", () => {
       "${{ contains(needs.verified-tree.outputs.proven-gates, format(',portable-secure-read/{0},', matrix.platform_target)) }}",
     );
     expect(job.env.OURS).toBe(
-      "${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}",
+      "${{ matrix.platform_target == 'macos-arm64' && (needs.mac-proof.outputs.ours == 'true' || (!startsWith(github.run_id, '0') && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) }}",
     );
     const demand = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
     expect(demand.if).toBe("env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'");
