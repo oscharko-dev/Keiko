@@ -12,44 +12,6 @@ const PUBLISH_GUIDE = "docs/release/release-publish-workflow.md";
 const TEXT = new Set(["CHANGELOG.md", PUBLISH_GUIDE, CATALOG]);
 const MECHANICAL = /^(?:package(?:-lock)?\.json|packages\/keiko-[a-z0-9-]+\/(?:package\.json|src\/version\.ts))$/u;
 
-function trustworthyRun(run, repo, base) {
-  return (
-    Number.isSafeInteger(run.id) &&
-    run.repository?.full_name === repo &&
-    run.head_repository?.full_name === repo &&
-    run.event === "push" &&
-    run.path === ".github/workflows/ci.yml" &&
-    run.head_branch === "dev" &&
-    run.head_sha === base &&
-    run.status === "completed" &&
-    run.conclusion === "success" &&
-    Number.isSafeInteger(run.run_attempt) &&
-    run.run_attempt > 0
-  );
-}
-
-export async function greenBase(repo, base, read) {
-  const root = `/repos/${repo}/actions`;
-  const page = await read(`${root}/workflows/ci.yml/runs?event=push&branch=dev&head_sha=${base}&per_page=1`);
-  if (page.workflow_runs?.length !== 1) return false;
-  const [run] = page.workflow_runs;
-  if (!trustworthyRun(run, repo, base)) return false;
-  const { jobs, total_count: total } = await read(
-    `${root}/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
-  );
-  if (jobs.length !== total) return false;
-  const verdicts = jobs.filter((job) => job.name === "ci");
-  const [ci] = verdicts;
-  return (
-    verdicts.length === 1 &&
-    ci.head_sha === base &&
-    ci.run_id === run.id &&
-    ci.run_attempt === run.run_attempt &&
-    ci.status === "completed" &&
-    ci.conclusion === "success"
-  );
-}
-
 export function releaseText(path, before, after, version) {
   if (path === CATALOG) return releaseCatalog(before, after, version);
   if (path === PUBLISH_GUIDE) return !after.includes("\0");

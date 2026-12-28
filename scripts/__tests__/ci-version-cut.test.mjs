@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { versionCut, greenBase, releaseText } from "../lib/ci-version-cut.mjs";
+import { correctionEntries } from "../resolve-verified-tree-evidence.mjs";
+import { greenBase } from "../lib/ci-version-evidence.mjs";
+import { inspectCut, releasePlan } from "../resolve-ci-version-cut.mjs";
+import { versionCut, releaseText } from "../lib/ci-version-cut.mjs";
 import { readFileSync } from "node:fs";
 import { expectedProductFiles, selectedRuntime, versionedLock } from "../lib/ci-version-files.mjs";
 
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 const base = "62aa7cc74f52585af5d0ef7e79f307fb2d4ef4cc";
 const head = "9843cc782403afd8f73cb9eadee3dbb8ab11ef9c";
 const repo = "oscharko-dev/Keiko";
@@ -24,7 +31,12 @@ function evidence(name) {
   return { name, conclusion: "success", status: "completed", run_id: run.id, run_attempt: 1, head_sha: base };
 }
 
-function api(candidate = run, jobs = [evidence("ci")]) {
+function measurements() {
+  const jobs = correctionEntries().map(({ name }) => evidence(name));
+  return [...jobs, evidence("ci"), evidence("Verified tree")];
+}
+
+function api(candidate = run, jobs = measurements()) {
   return async (url) => {
     if (url.endsWith("/jobs?per_page=100")) return { total_count: jobs.length, jobs };
     return { total_count: 1, workflow_runs: [candidate] };
@@ -32,6 +44,17 @@ function api(candidate = run, jobs = [evidence("ci")]) {
 }
 
 describe("the base measurement for #5029", () => {
+  it("rejects a green aggregate without any measurements", async () => {
+    expect(await greenBase(repo, base, api(run, [evidence("ci")]))).toBe(false);
+  });
+
+  it.each(["failure", "skipped", "cancelled"])("never borrows a %s job", async (conclusion) => {
+    const jobs = measurements();
+    jobs[0].conclusion = conclusion;
+    const read = api(run, jobs);
+    expect(await greenBase(repo, base, async (path) => path.includes("/pulls?") ? [] : read(path))).toBe(false);
+  });
+
   it("binds the aggregate of the successful dev push to the measured content", async () => {
     expect(await greenBase(repo, base, api())).toBe(true);
   });
@@ -101,7 +124,7 @@ describe("cut admission", () => {
     expect(await versionCut(input())).toMatchObject({ cut: true, runtimeChanged: false });
   });
 
-  it("rejects a changed executable mode on an admitted file", async () => {
+  it("rejects an added manifest", async () => {
     const change = input();
     change.entries[0].status = "A";
     expect((await versionCut(change)).cut).toBe(false);
@@ -146,5 +169,108 @@ describe("exact manifests and lock entries", () => {
     }
     next.optionalDependencies[pins[0].name] = "1.1.11";
     expect(() => selectedRuntime(value, next, registry)).toThrow("package.json");
+  });
+});
+
+function localCandidate(edit) {
+  const cwd = mkdtempSync(join(tmpdir(), "keiko-cut-"));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Cut fixture", "-c",
+    "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args], {cwd, encoding:"utf8"}).trim();
+  const write = (value) => writeFileSync(join(cwd, manifest), JSON.stringify({ version:value }));
+  git("init", "--initial-branch=dev");
+  write("1.12.0");
+  git("add", manifest);
+  git("commit", "-m", "base");
+  const prior = git("rev-parse","HEAD");
+  write("1.13.0");
+  git("add", manifest);
+  edit(git, cwd);
+  git("commit","-m","cut");
+  const candidate = git("rev-parse","HEAD");
+  git("checkout","--detach","--quiet",prior);
+  return {cwd, base:prior, candidate, prove:async()=>true,
+    reproduce:()=>new Map([[manifest,'{"version":"1.13.0"}']])};
+}
+
+describe("candidate data on the trusted checkout", () => {
+  it.each([
+    ["mode", (git) => git("update-index","--chmod=+x",manifest)],
+    ["extra source", (git, root) => {
+        writeFileSync(join(root,"entry.ts"),"export const changed = true;");
+        git("add","entry.ts");
+    }],
+  ])("rejects a real %s edit", async (_label, edit) => {
+    const change=localCandidate(edit);
+    try {
+      await expect(inspectCut(change)).rejects.toThrow();
+    } finally { rmSync(change.cwd,{recursive:true,force:true}); }
+  });
+
+  it("measures a clean stamped tree and notices a generator mismatch",async()=>{
+    const change=localCandidate(()=>undefined);
+    try {
+      expect((await inspectCut(change)).cut).toBe(true);
+      const reproduce=()=>new Map([[manifest,"other"]]);
+      expect((await inspectCut({...change,reproduce})).cut).toBe(false);
+    } finally { rmSync(change.cwd,{recursive:true,force:true}); }
+  });
+
+  it("forces the whole plan before an API request", async () => {
+    const read=vi.fn();
+    const env = {
+      GITHUB_REPOSITORY: repo,
+      KEIKO_HEAD_REPOSITORY: repo,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_BASE_REF: "dev",
+      KEIKO_CHANGE_BASE_SHA:base,
+      KEIKO_CHANGE_HEAD_SHA:head,
+      KEIKO_CANDIDATE_SHA:head,
+      KEIKO_CI_FULL_TESTS:"true",
+    };
+    expect((await releasePlan(env, ".", read)).cut).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("the squash merge behind the #5029 base", () => {
+  const producer = {
+    ...run,
+    id: 52243392418,
+    display_title: "PR 5028 into dev: Windows tools",
+    head_sha: "e82d639f0786fef5bac2c8d0e02f766af6264528",
+    run_attempt: 2,
+    event: "pull_request",
+  };
+  const association = {
+    number: 5028,
+    merged_at: "2026-12-28T07:47:08Z",
+    merge_commit_sha: base,
+    base: { ref: "dev", repo: source },
+    head: { sha: producer.head_sha, repo: source },
+  };
+
+  function graph({ tree = head, pr = producer, result = "success" } = {}) {
+    const direct = measurements();
+    const [leg] = direct;
+    leg.conclusion = "skipped";
+    const prior = { ...leg, run_id: producer.id, head_sha: producer.head_sha, run_attempt: 2, conclusion: result };
+    return async (url) => {
+      if (url.includes("commits/") && url.includes("/pulls?")) return [association];
+      if (url.includes("/git/commits/")) {
+        const sha = url.split("/").at(-1);
+        return { sha, tree: { sha: sha === base ? head : tree } };
+      }
+      if (url.includes("event=pull_request")) return { workflow_runs:[pr] };
+      if (url.includes(`/runs/${producer.id}/`)) return { total_count:1, jobs:[prior] };
+      return api(run,direct)(url);
+    };
+  }
+
+  it("finds a positive leg on the same-repository, same-tree producer", async () => {
+    expect(await greenBase(repo,base,graph())).toBe(true);
+  });
+
+  it.each([{tree:base},{pr:{...producer,head_repository:{full_name:"other/Keiko"}}},{result:"skipped"},{result:"failure"},{result:"cancelled"}])("requires a real measurement %j",async(options)=>{
+    expect(await greenBase(repo,base,graph(options))).toBe(false);
   });
 });

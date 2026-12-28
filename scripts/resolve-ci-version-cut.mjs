@@ -3,7 +3,8 @@
 // objects only. A missing proof or failed reproduction always costs the full plan.
 import { execFileSync } from "node:child_process";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
-import { greenBase, versionCut } from "./lib/ci-version-cut.mjs";
+import { greenBase } from "./lib/ci-version-evidence.mjs";
+import { versionCut } from "./lib/ci-version-cut.mjs";
 import { reproduceCut } from "./lib/ci-version-replay.mjs";
 import { changedEntries } from "./select-ci-tests.mjs";
 
