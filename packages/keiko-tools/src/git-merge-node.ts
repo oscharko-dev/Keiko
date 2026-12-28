@@ -169,11 +169,15 @@ function rawMergeReadinessFrom(
 
 function capableStrategiesFrom(
   cfg: Record<string, unknown>,
-): readonly GitDeliveryMergeStrategyHint[] {
+): readonly GitDeliveryMergeStrategyHint[] | undefined {
+  const { squash, rebase, merge } = cfg;
+  // A partial repository response cannot establish the complete set of allowed strategies.
+  if (typeof squash !== "boolean" || typeof rebase !== "boolean" || typeof merge !== "boolean")
+    return undefined;
   const caps: GitDeliveryMergeStrategyHint[] = [];
-  if (cfg.squash === true) caps.push("squash");
-  if (cfg.rebase === true) caps.push("rebase");
-  if (cfg.merge === true) caps.push("merge-commit");
+  if (squash) caps.push("squash");
+  if (rebase) caps.push("rebase");
+  if (merge) caps.push("merge-commit");
   return caps;
 }
 

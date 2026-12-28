@@ -57,6 +57,14 @@ function correlatedProjectResponse(correlationId: string): { project: ProjectWit
   return value;
 }
 
+describe("AddRepositoryDialog in a narrow window", () => {
+  it("wraps its actions rather than cutting them off", () => {
+    render(<AddRepositoryDialog client={makeClient()} onAdded={vi.fn()} onClose={vi.fn()} />);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel.parentElement).toHaveStyle({ flexWrap: "wrap" });
+  });
+});
+
 // #4491 (Windows 1.5.9 lab): the path fields showed a macOS path on Windows.
 describe("AddRepositoryDialog example paths", () => {
   it("shows a drive path in a Windows browser and a POSIX path elsewhere", () => {
@@ -80,6 +88,27 @@ describe("AddRepositoryDialog example paths", () => {
       examplePath("existing-repo"),
     );
   });
+});
+
+it("keeps both repository mode buttons framed after switching modes", async () => {
+  const user = userEvent.setup();
+  render(
+    <AddRepositoryDialog
+      client={makeClient()}
+      onAdded={vi.fn()}
+      onClose={vi.fn()}
+      initialMode="clone"
+    />,
+  );
+  const clone = screen.getByRole("button", { name: "Clone repository", pressed: true });
+  const open = screen.getByRole("button", { name: "Open local repository", pressed: false });
+
+  await user.click(open);
+  expect(clone).toHaveAttribute("data-variant", "default");
+  expect(open).toHaveAttribute("data-variant", "accent");
+  await user.click(clone);
+  expect(open).toHaveAttribute("data-variant", "default");
+  expect(clone).toHaveAttribute("data-variant", "accent");
 });
 
 describe("AddRepositoryDialog — settlement after the dialog has closed", () => {

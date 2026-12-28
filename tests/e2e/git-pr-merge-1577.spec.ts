@@ -1,4 +1,7 @@
-import { assertBlockedPullRequestPolicy } from "./support/git-delivery-readiness.js";
+import {
+  assertBlockedPullRequestPolicy,
+  assertPendingMergeChecks,
+} from "./support/git-delivery-readiness.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -220,6 +223,7 @@ function mergePreviewBody(): unknown {
     riskSeverity: 4,
     requestedStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     recommendation: "blocked",
@@ -443,8 +447,7 @@ test("Git window embeds Pull Request and Merge repository operations", async ({ 
   await expect(mergePanel.getByLabel("Repository (owner/repo)")).toHaveValue("oscharko-dev/Keiko");
   await mergePanel.getByLabel("Pull Request number").fill("1577");
   await mergePanel.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(mergePanel.getByText("required-checks-pending")).toBeVisible();
-  await expect(mergePanel.getByText("refresh-merge-readiness")).toBeVisible();
+  await assertPendingMergeChecks(mergePanel);
   expect(ledger.mergePreviews).toHaveLength(1);
 
   await page.locator('[data-window-id="issue-1577-git-pr-merge"]').screenshot({

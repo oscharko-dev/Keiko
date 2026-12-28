@@ -2059,15 +2059,14 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           so files in Git LFS are not uploaded." ("Hier ist eine Pre-Push-Prüfung oder Git LFS
           eingerichtet. Keikos Push führt beides nicht aus, Dateien in Git LFS werden also nicht
           hochgeladen."). When the count is none, the title is "Push this branch?" too and one line
-          says "At the last fetch, the server already had all commits of this branch." ("Beim
-          letzten Abrufen hatte der Server schon alle Commits dieses Branches."). At most 50
-          subjects are listed, then "and 12 more" ("und 12 weitere"). Under the subjects one line
-          says "Counted from the last fetch." ("Gezählt nach dem Stand des letzten Abrufens."),
-          because Keiko knows the server's state only from there. Names with hidden characters show
-          them as marks. When the branch on the server has another name, both names are shown. On a
-          server that isn't GitHub, the address and path stand in place of the repository. A pull
-          request needs its branch on the server; if it is missing, the push is asked first, as its
-          own question.
+          says "The review found no new commits to send." ("Die Prüfung hat keine neuen Commits zum
+          Senden gefunden."). At most 50 subjects are listed, then "and 12 more" ("und 12 weitere").
+          Under the subjects one line says "Counted from the last fetch." ("Gezählt nach dem Stand
+          des letzten Abrufens."), because Keiko knows the server's state only from there. Names
+          with hidden characters show them as marks. When the branch on the server has another name,
+          both names are shown. On a server that isn't GitHub, the address and path stand in place
+          of the repository. A pull request needs its branch on the server; if it is missing, the
+          push is asked first, as its own question.
         </p>
         <p>
           One of something is written out: "Push 1 commit?", "Show the commit", "and 1 more", "1
@@ -2077,6 +2076,47 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           (new there)" ("feature-x, auf dem Server team-x", "feature-x, auf dem Server team-x (dort
           neu)"). The other server's row is called Address ("Adresse").
         </p>
+        <p>
+          The toolbar can say a branch is ahead of its local tracking ref. Preview supplies the
+          number of commits to send, taking into account other branches the server already has.
+          While the question is open, both places use that preview and say so if the number is
+          unavailable.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="card" lang="en">
+            <p>Your branch is ahead of origin/feature-x. Review the push before sending it.</p>
+            <p>
+              Keiko can't tell which commits the server already has, so it can't count the new ones.
+            </p>
+          </div>
+          <div class="card" lang="de">
+            <p>Dein Branch liegt vor origin/feature-x. Prüfe den Push vor dem Senden.</p>
+            <p>
+              Keiko kann nicht erkennen, welche Commits der Server schon hat, und zählt die neuen
+              deshalb nicht.
+            </p>
+          </div>
+        </div>
+        <div class="gw-ask-pair" id="deleted-upstream">
+          <div class="card" lang="en">
+            <button class="c-btn c-btn--primary">Push</button>
+            <p>
+              <output>
+                Fetch: succeeded in 1s. origin/feature-x is no longer on the server. You can push
+                this branch again.
+              </output>
+            </p>
+          </div>
+          <div class="card" lang="de">
+            <button class="c-btn c-btn--primary">Pushen</button>
+            <p>
+              <output>
+                Abrufen: erfolgreich in 1 s. origin/feature-x ist nicht mehr auf dem Server. Du
+                kannst diesen Branch erneut pushen.
+              </output>
+            </p>
+          </div>
+        </div>
         <div class="gw-ask-pair">
           <section class="gw-ask" lang="en" aria-label="Push 3 commits?">
             <h3>Push 3 commits?</h3>
@@ -3219,14 +3259,18 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           column resizer is gone, and choosing a file or a commit brings what it opens into sight.
         </p>
         <p>
-          Toolbar cells share a row while they fit and take their own row otherwise. A branch, file
-          or commit name that is longer than its place ends with an ellipsis and keeps the whole
-          name in its title. A button or sentence that carries such a name wraps, and nothing
-          overlaps.
+          The toolbar follows the same width. Above 56rem its cells share one row. Up to 56rem the
+          repository and the window's three actions take the first row, branch and sync the second.
+          Up to 44rem branch and sync take a row each. A branch, file or commit name that is longer
+          than its place ends with an ellipsis and keeps the whole name in its title. A button or
+          sentence that carries such a name wraps. If the branch list lacks room below its button,
+          it can open above it. The list scrolls within the window.
         </p>
         <p lang="de">
-          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander. Seitlich rollen
-          nur lange Zeilen im Diff.
+          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander, und die Leiste
+          hat zwei Zeilen. Bis 44rem bekommen Branch und Synchronisierung je eine eigene. Seitlich
+          rollen nur lange Zeilen im Diff. Fehlt unten Platz, kann die Branch-Liste oberhalb der
+          Schaltfläche öffnen. Sie lässt sich innerhalb des Fensters scrollen.
         </p>
       </section>
 
@@ -3307,6 +3351,281 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             >
           </div>
         </details>
+        <h3 id="merge-strategy-availability">When the strategy cannot be chosen</h3>
+        <p>
+          Separate a preview that has not run, a read that could not verify the options, and an
+          answer that leaves no usable strategy.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-strategy-availability">
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>Run Preview to check which merge strategies are allowed.</p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>Öffne die Vorschau, um die erlaubten Merge-Strategien zu prüfen.</p>
+          </div>
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>Keiko could not verify the allowed merge strategies. Run Preview again.</p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko konnte die erlaubten Merge-Strategien nicht ermitteln. Öffne die Vorschau
+              erneut.
+            </p>
+          </div>
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko has no merge strategy it can use for this pull request. Check the repository’s
+              merge settings on GitHub.
+            </p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko kann für diesen Pull Request keine Merge-Strategie verwenden. Prüfe auf GitHub
+              die Merge-Einstellungen des Repositorys.
+            </p>
+          </div>
+        </div>
+        <p>
+          When Preview can verify the options and the requested one is unavailable, name it and ask
+          the person to choose one of the offered strategies, then run Preview again.
+        </p>
+        <p lang="de">
+          „Diese Strategie ist für den Merge nicht verfügbar. Wähle eine angebotene Strategie und
+          öffne die Vorschau erneut.“
+        </p>
+        <p>
+          If the server withdraws a strategy during Merge, the selector is disabled until the next
+          Preview. “Run Preview again to see which merge strategies are still available.”
+        </p>
+        <p lang="de">
+          „Öffne die Vorschau erneut, um die noch verfügbaren Merge-Strategien zu sehen.“
+        </p>
+        <h3 id="merge-without-code-task">Merge on GitHub</h3>
+        <p>
+          Preview checks whether the existing Code task authority covers the current pull request
+          and commits. Without it, disable Merge and link to that pull request on its own GitHub
+          server.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-without-code-task">
+          <div lang="en" class="gw-ask">
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko needs an authorized Code task to merge this version of the pull request
+                  here.
+                </div>
+                <div class="c-msg-act">
+                  <a class="c-btn" href="https://git.example.com/octo/example/pull/42"
+                    >Open pull request on GitHub</a
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="gw-ask-f">
+              <button class="c-btn">Preview</button>
+              <button class="c-btn c-btn--primary" disabled>Merge Pull Request</button>
+            </div>
+          </div>
+          <div lang="de" class="gw-ask">
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko braucht eine berechtigte Code-Aufgabe, um diese Version des Pull Requests
+                  hier zu mergen.
+                </div>
+                <div class="c-msg-act">
+                  <a class="c-btn" href="https://git.example.com/octo/example/pull/42"
+                    >Pull Request auf GitHub öffnen</a
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="gw-ask-f">
+              <button class="c-btn">Vorschau</button>
+              <button class="c-btn c-btn--primary" disabled>Pull Request mergen</button>
+            </div>
+          </div>
+        </div>
+        <h3 id="merge-feedback">Merge readiness and result</h3>
+        <p>
+          Say what GitHub confirmed and what the person can do next. Use the
+          <a href="messages.html#mapping">state-to-level mapping</a> for every notice. Keep original
+          strategy, risk, policy, blocker and result values in Technical details, closed by default.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-feedback">
+          <div lang="en">
+            <div class="c-msg c-msg--danger c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="error" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko could not check the pull request on GitHub. Check the pull request details
+                  and your GitHub connection, then run Preview again.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>blocker: provider-error (blocking, internal) → wait-for-provider</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--danger c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="error" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko konnte den Pull Request auf GitHub nicht prüfen. Prüfe die Angaben und die
+                  GitHub-Verbindung und öffne dann die Vorschau erneut.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>blocker: provider-error (blocking, internal) → wait-for-provider</p>
+            </details>
+          </div>
+          <div lang="en">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="alert" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  The branches have merge conflicts. Resolve them on GitHub or in Git, then run
+                  Preview again.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>blocker: conflicts (blocking, user-actionable) → resolve-conflicts</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="alert" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Die Branches haben Merge-Konflikte. Löse sie auf GitHub oder in Git und öffne dann
+                  die Vorschau erneut.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>blocker: conflicts (blocking, user-actionable) → resolve-conflicts</p>
+            </details>
+          </div>
+          <div lang="en">
+            <div class="c-msg c-msg--hint c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko could not tell whether this pull request is ready to merge. Check it on
+                  GitHub, then run Preview again.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>recommendation: blocked</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--hint c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko konnte nicht feststellen, ob der Pull Request für den Merge bereit ist.
+                  Prüfe ihn auf GitHub und öffne dann die Vorschau erneut.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>recommendation: blocked</p>
+            </details>
+          </div>
+          <div lang="en">
+            <div class="c-msg c-msg--ok c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="success" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">GitHub merged the pull request.</div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>merged: true</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--ok c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="success" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">GitHub hat den Pull Request zusammengeführt.</div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>merged: true</p>
+            </details>
+          </div>
+        </div>
       </section>
 
       <section class="sec" id="anatomy">

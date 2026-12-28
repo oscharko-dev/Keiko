@@ -1,4 +1,7 @@
-import { assertBlockedPullRequestPolicy } from "./support/git-delivery-readiness.js";
+import {
+  assertBlockedPullRequestPolicy,
+  assertPendingMergeChecks,
+} from "./support/git-delivery-readiness.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { Buffer } from "node:buffer";
@@ -450,6 +453,7 @@ function mergePreviewBody(): unknown {
     riskSeverity: 4,
     requestedStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     recommendation: "blocked",
@@ -867,7 +871,9 @@ async function verifyPrAndMerge(
   await expect(prPanel.getByTestId("gpr-facts")).toContainText("main");
   await prPanel.getByLabel("Into", { exact: true }).fill("dev");
   // Exact: the panel's description section has its own "Preview description" button (#3394).
-  await prPanel.getByRole("button", { name: "Preview", exact: true }).click();
+  const previewPullRequest = prPanel.getByRole("button", { name: "Preview", exact: true });
+  await expect(previewPullRequest).toBeEnabled();
+  await previewPullRequest.click();
   await expect
     .poll(() => ledger.prPreviews.length, { message: "PR preview route called" })
     .toBeGreaterThan(0);
@@ -877,8 +883,7 @@ async function verifyPrAndMerge(
   // The control returns to the changes view; #3272 relabelled it from "Back to diff".
   await page.getByRole("button", { name: "Back to changes" }).click();
 
-  // The merge card seeds its form once, from the repository state at the moment it opens, so open
-  // it only after the Git window shows that state (the toolbar names the current branch).
+  // Verify the same checkout stays active across the handoff from Pull Request to Merge.
   await expect(gitWindow.getByRole("button", { name: "Branch: main" })).toBeVisible();
   await gitWindow.getByRole("button", { name: /Merge/u }).click();
   const mergePanel = page.getByRole("region", { name: "Merge", exact: true });
@@ -889,11 +894,15 @@ async function verifyPrAndMerge(
   await mergePanel.getByLabel("Pull Request number").fill("1578");
   // The merge target needs a base branch too, and none is inferred here (see the PR step above).
   await mergePanel.getByLabel("Base branch", { exact: true }).fill("dev");
-  await mergePanel.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(mergePanel.getByLabel("Pull Request number")).toHaveValue("1578");
+  await expect(mergePanel.getByLabel("Base branch", { exact: true })).toHaveValue("dev");
+  const previewMerge = mergePanel.getByRole("button", { name: "Preview", exact: true });
+  await expect(previewMerge).toBeEnabled();
+  await previewMerge.click();
   await expect
     .poll(() => ledger.mergePreviews.length, { message: "merge preview route called" })
     .toBeGreaterThan(0);
-  await expect(mergePanel.getByText("required-checks-pending")).toBeVisible();
+  await assertPendingMergeChecks(mergePanel);
   await assertNoPrivateEvidence(page, fixture);
 }
 

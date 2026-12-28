@@ -37,13 +37,8 @@ import {
   repositoryAddRefusal,
   type RepositoryAddMode,
 } from "./repository-add-refusal";
-import {
-  INPUT_STYLE,
-  PRIMARY_BTN,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import { INPUT_STYLE, SUBTLE_TEXT_STYLE } from "./git-client-styles";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CloseIcon = Icons.close;
@@ -91,17 +86,6 @@ const FIELD_LABEL_STYLE: CSSProperties = {
   textTransform: "uppercase",
   letterSpacing: "0.02em",
   color: "var(--fg-faint)",
-};
-
-const MODE_TAB_STYLE: CSSProperties = {
-  ...SECONDARY_BTN,
-  flex: 1,
-};
-
-const MODE_TAB_ACTIVE_STYLE: CSSProperties = {
-  border: "1px solid var(--accent-line)",
-  background: "var(--accent-dim)",
-  color: "var(--accent-text)",
 };
 
 type AddMode = RepositoryAddMode;
@@ -217,9 +201,8 @@ interface FolderButtonProps {
 
 function FolderButton({ label, unavailable, onChoose }: FolderButtonProps): ReactNode {
   return (
-    <button
-      type="button"
-      style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)", ...disabledStyle(unavailable) }}
+    <Button
+      iconOnly
       onClick={onChoose}
       // Stays focusable while the chooser is open or a request is pending, so the focus is not lost
       // to the page; a folder picked then would land beside a running request.
@@ -228,7 +211,7 @@ function FolderButton({ label, unavailable, onChoose }: FolderButtonProps): Reac
       title={label}
     >
       <FolderIcon size={16} />
-    </button>
+    </Button>
   );
 }
 
@@ -687,15 +670,14 @@ export function AddRepositoryDialog({
               {t("gitClientWindow.addRepository.title")}
             </h2>
             <span style={{ flex: 1 }} />
-            <button
-              type="button"
-              style={{ ...SECONDARY_BTN, padding: "0 var(--space-3)" }}
+            <Button
+              iconOnly
               onClick={leave}
               aria-label={t("gitClientWindow.addRepository.close")}
               title={t("gitClientWindow.addRepository.close")}
             >
               <CloseIcon size={14} />
-            </button>
+            </Button>
           </div>
 
           {addedNotice && (
@@ -704,15 +686,14 @@ export function AddRepositoryDialog({
                 {t("gitClientWindow.addRepository.notice.filtersSkipped")}
               </output>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button
-                  type="button"
+                <Button
                   ref={doneButtonRef}
                   aria-describedby={noticeId}
-                  style={PRIMARY_BTN}
+                  variant="primary"
                   onClick={leave}
                 >
                   {t("gitClientWindow.addRepository.done")}
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -720,41 +701,40 @@ export function AddRepositoryDialog({
           {!addedNotice && (
             <>
               <fieldset
-                style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "var(--space-3)",
+                  margin: 0,
+                  padding: 0,
+                  border: 0,
+                }}
                 aria-label={t("gitClientWindow.addRepository.mode")}
               >
-                <button
-                  type="button"
+                <Button
                   aria-pressed={mode === "clone"}
+                  variant={mode === "clone" ? "accent" : "default"}
                   disabled={busy}
-                  style={{
-                    ...MODE_TAB_STYLE,
-                    ...(mode === "clone" ? MODE_TAB_ACTIVE_STYLE : {}),
-                    ...disabledStyle(busy),
-                  }}
+                  style={{ flex: 1 }}
                   onClick={() => {
                     setMode("clone");
                     setError(null);
                   }}
                 >
                   {t("gitClientWindow.addRepository.clone")}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   aria-pressed={mode === "open"}
+                  variant={mode === "open" ? "accent" : "default"}
                   disabled={busy}
-                  style={{
-                    ...MODE_TAB_STYLE,
-                    ...(mode === "open" ? MODE_TAB_ACTIVE_STYLE : {}),
-                    ...disabledStyle(busy),
-                  }}
+                  style={{ flex: 1 }}
                   onClick={() => {
                     setMode("open");
                     setError(null);
                   }}
                 >
                   {t("gitClientWindow.addRepository.openLocal")}
-                </button>
+                </Button>
               </fieldset>
 
               {mode === "clone" ? (
@@ -811,17 +791,18 @@ export function AddRepositoryDialog({
                 </p>
               ) : null}
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-4)" }}>
-                <button type="button" style={SECONDARY_BTN} onClick={onClose}>
-                  {t("gitClientWindow.addRepository.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  style={{ ...PRIMARY_BTN, ...disabledStyle(submitDisabled) }}
-                  disabled={submitDisabled}
-                >
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "flex-end",
+                  gap: "var(--space-4)",
+                }}
+              >
+                <Button onClick={onClose}>{t("gitClientWindow.addRepository.cancel")}</Button>
+                <Button type="submit" variant="primary" disabled={submitDisabled}>
                   {submitButtonLabel(busy, mode, t)}
-                </button>
+                </Button>
               </div>
             </>
           )}

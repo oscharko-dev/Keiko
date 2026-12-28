@@ -75,13 +75,18 @@ function pushTitle(count: number | undefined, t: OptionalWidgetTranslate): strin
     : t("gitClientWindow.confirm.push.title", { count });
 }
 
+/** Both the toolbar and the question speak from the same server review. */
+export function pushReviewCountText(count: number | undefined, t: OptionalWidgetTranslate): string {
+  if (count === undefined) return t("gitClientWindow.confirm.push.unknown");
+  if (count === 0) return t("gitClientWindow.confirm.push.upToDate");
+  return pushTitle(count, t);
+}
+
 function PushCommits({ review }: { readonly review: GitPersonPushReview }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const { commitCount, commits } = review;
-  if (commitCount === undefined)
-    return <p className={styles.cmpNote}>{t("gitClientWindow.confirm.push.unknown")}</p>;
-  if (commitCount === 0)
-    return <p className={styles.cmpNote}>{t("gitClientWindow.confirm.push.upToDate")}</p>;
+  if (commitCount === undefined || commitCount === 0)
+    return <p className={styles.cmpNote}>{pushReviewCountText(commitCount, t)}</p>;
   const more = commitCount - commits.length;
   return (
     <details className={styles.cmpCommits}>

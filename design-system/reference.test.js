@@ -29,6 +29,43 @@ test("the normal audit colours follow canonical tokens even under OS high contra
   }
 });
 
+/** @param {import("@playwright/test").Locator} button */
+async function dangerHoverContrast(button) {
+  await button.hover();
+  return button.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return window.KeikoA11y.measure({
+      fg: style.color,
+      bg: style.backgroundColor,
+      base: "var(--surface-primary)",
+      min: 4.5,
+    }).ratios[document.documentElement.dataset.theme];
+  });
+}
+
+test("the hovered danger button stays readable on its confirmation card", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"]) {
+    const page = await visit(browser, "components", theme);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addScriptTag({ path: here + "/a11y-measure.js" });
+    const button = page.locator("#buttons .c-btn--danger");
+    const reference = await dangerHoverContrast(button);
+    assert.ok(reference >= 4.5, theme + " reference danger hover ratio: " + reference);
+    await page.addStyleTag({
+      path:
+        here + "/../packages/keiko-ui/src/app/components/desktop/widgets/shared/Button.module.css",
+    });
+    await button.evaluate((element) => {
+      element.className = "cmpButton cmpButton_danger";
+    });
+    const product = await dangerHoverContrast(page.locator("#buttons .cmpButton_danger"));
+    assert.ok(product >= 4.5, theme + " product danger hover ratio: " + product);
+    await page.close();
+  }
+});
+
 test("the catalogue distinguishes deployed names from reference-only proposals", () => {
   /** @type {{compileProductDesignTokens(root: string): string}} */
   const product = createRequire(import.meta.url)("../packages/keiko-ui/design-tokens.mjs");

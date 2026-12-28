@@ -3,6 +3,32 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 
+describe("ConfirmDialog actions", () => {
+  it.each(["primary", "danger"] as const)(
+    "aligns Cancel and %s actions with visible frames",
+    (tone) => {
+      render(
+        <ConfirmDialog
+          title="Push this branch?"
+          body="Others can see this work on the server."
+          cancelLabel="Cancel"
+          confirmLabel="Confirm"
+          tone={tone}
+          onCancel={(): void => undefined}
+          onConfirm={(): void => undefined}
+        />,
+      );
+
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      const confirmButton = screen.getByRole("button", { name: "Confirm" });
+      expect(cancel).toHaveAttribute("data-variant", "default");
+      expect(confirmButton).toHaveAttribute("data-variant", tone);
+      expect(cancel).toHaveAttribute("data-size", "md");
+      expect(confirmButton).toHaveAttribute("data-size", "md");
+    },
+  );
+});
+
 describe("ConfirmDialog in a small window", () => {
   // jsdom lays nothing out: these are the three declarations that keep the actions reachable at
   // 320 x 256 (400 % zoom).

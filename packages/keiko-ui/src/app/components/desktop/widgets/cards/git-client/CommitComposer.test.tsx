@@ -18,6 +18,7 @@ import {
 } from "./CommitComposer";
 import type { ReactNode } from "react";
 import { formatCommitDraftRevision } from "./commitDraftRevision";
+import styles from "./GitClient.module.css";
 
 type CommitComposerFixtureProps = Omit<
   Parameters<typeof RepositoryCommitComposer>[0],
@@ -93,6 +94,15 @@ describe("CommitComposer — commit gate", () => {
   it("exposes a visible Commit heading", () => {
     renderComposer();
     expect(screen.getByRole("heading", { name: "Commit" })).toBeInTheDocument();
+  });
+
+  it("lets a long Commit action wrap without losing the standard control height or frame", () => {
+    renderComposer();
+
+    const button = screen.getByRole("button", { name: /^Commit/ });
+    expect(button).toHaveAttribute("data-variant", "primary");
+    expect(button).toHaveAttribute("data-size", "md");
+    expect(Array.from(button.classList)).toContain(styles.cmpWide);
   });
 
   it("disables Commit until a summary is entered", async () => {

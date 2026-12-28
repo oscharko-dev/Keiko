@@ -42,6 +42,20 @@
   }
 }
 
+.cmpViewportWindow .cmpTooSmall {
+  block-size: auto;
+  min-block-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.cmpTooSmall .cmpTooSmallAction {
+  max-inline-size: 100%;
+  min-block-size: var(--control-height);
+  block-size: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .cmpViewportWindow[data-max="true"] {
   max-width: none;
   max-height: none;

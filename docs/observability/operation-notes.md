@@ -799,6 +799,12 @@ identities and returned source content stay out of the log.
 
 ## Governed merge confirmation
 
+The `git.delivery.readiness.observed` timeline line for a Merge preview contains
+`mergeAuthority` when the route checked availability. It records `available`,
+`no-code-task` or `unavailable` under the preview correlation ID. A local lookup failure
+sets `mergeAuthorityReadFailed` and carries structured diagnostics. Approval and execution
+record their own admissions.
+
 `git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
 acknowledged the merge and Keiko could not verify it with a separate native read, and
 `mergeConfirmation: unknown` when no acknowledgement arrived either (the write ended without a

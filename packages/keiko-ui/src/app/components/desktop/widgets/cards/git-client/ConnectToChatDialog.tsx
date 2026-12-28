@@ -35,13 +35,9 @@ import { notifyChatUpsert } from "../../../hooks/useChatSession";
 import { Icons } from "../../../Icons";
 import KeikoSelect from "../../../KeikoSelect";
 import { formatUserError } from "../../../format-error";
-import {
-  INPUT_STYLE,
-  PRIMARY_BTN,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import { INPUT_STYLE, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
+import styles from "./GitClient.module.css";
 
 const BranchIcon = Icons.branch;
 
@@ -65,7 +61,7 @@ const FORM_STYLE: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: "var(--space-4)",
-  width: "min(440px, calc(100vw - 48px))",
+  width: "min(600px, calc(100vw - 48px))",
   padding: "var(--space-5)",
   border: "1px solid var(--border-subtle)",
   borderRadius: "var(--radius-lg)",
@@ -165,26 +161,21 @@ function ModeToggle({
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
-    <fieldset
-      style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
-      aria-label={t("gitChangeScope.connect.modeLabel")}
-    >
-      <button
-        type="button"
+    <fieldset className={styles.cmpModes} aria-label={t("gitChangeScope.connect.modeLabel")}>
+      <Button
         aria-pressed={mode === "comparison"}
-        style={{ ...SECONDARY_BTN, flex: 1 }}
+        variant={mode === "comparison" ? "accent" : "default"}
         onClick={() => onChange("comparison")}
       >
         {t("gitChangeScope.connect.modeComparison")}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         aria-pressed={mode === "pull-request"}
-        style={{ ...SECONDARY_BTN, flex: 1 }}
+        variant={mode === "pull-request" ? "accent" : "default"}
         onClick={() => onChange("pull-request")}
       >
         {t("gitChangeScope.connect.modePullRequest")}
-      </button>
+      </Button>
     </fieldset>
   );
 }
@@ -278,28 +269,27 @@ function HeadBranchField({
 }
 
 function ConnectDialogActions({
-  busy,
   canSubmit,
   onCancel,
   t,
 }: {
-  readonly busy: boolean;
   readonly canSubmit: boolean;
   readonly onCancel: () => void;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-3)" }}>
-      <button type="button" style={SECONDARY_BTN} onClick={onCancel}>
-        {t("gitChangeScope.connect.cancel")}
-      </button>
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        style={{ ...PRIMARY_BTN, ...disabledStyle(!canSubmit || busy) }}
-      >
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "flex-end",
+        gap: "var(--space-3)",
+      }}
+    >
+      <Button onClick={onCancel}>{t("gitChangeScope.connect.cancel")}</Button>
+      <Button type="submit" disabled={!canSubmit} variant="primary">
         {t("gitChangeScope.connect.submit")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -316,7 +306,6 @@ interface ConnectDialogFieldsProps {
   readonly baseBranchChoices: readonly string[];
   readonly baseBranchDisabled: boolean;
   readonly error: string | null;
-  readonly busy: boolean;
   readonly canSubmit: boolean;
   readonly onCancel: () => void;
   readonly t: I18nTranslate;
@@ -337,7 +326,6 @@ function ConnectDialogFields(props: ConnectDialogFieldsProps): ReactNode {
     baseBranchChoices,
     baseBranchDisabled,
     error,
-    busy,
     canSubmit,
     onCancel,
     t,
@@ -365,7 +353,7 @@ function ConnectDialogFields(props: ConnectDialogFieldsProps): ReactNode {
           {error}
         </span>
       ) : null}
-      <ConnectDialogActions busy={busy} canSubmit={canSubmit} onCancel={onCancel} t={t} />
+      <ConnectDialogActions canSubmit={canSubmit} onCancel={onCancel} t={t} />
     </>
   );
 }
@@ -375,7 +363,6 @@ function blockedOrNetworkError(error: unknown, t: I18nTranslate): string {
 }
 
 interface SubmitState {
-  readonly busy: boolean;
   readonly error: string | null;
   readonly canSubmit: boolean;
   readonly submit: () => void;
@@ -435,7 +422,6 @@ function useSubmit(input: SubmitInput): SubmitState {
   }
 
   return {
-    busy,
     error,
     canSubmit,
     submit: (): void => {
@@ -490,7 +476,6 @@ interface ConnectDialogState {
   readonly setMode: (mode: ConnectMode) => void;
   readonly baseRef: string;
   readonly setBaseRef: (name: string) => void;
-  readonly busy: boolean;
   readonly error: string | null;
   readonly canSubmit: boolean;
   readonly submit: () => void;
@@ -524,7 +509,7 @@ function useConnectDialogState(
         : defaultBaseRef(currentBranch, baseBranchName, baseBranchChoices),
     );
   }, [baseBranchName, choicesKey, currentBranch, baseBranchChoices]);
-  const { busy, error, canSubmit, submit } = useSubmit({
+  const { error, canSubmit, submit } = useSubmit({
     chatId,
     mode,
     currentBranch,
@@ -534,7 +519,7 @@ function useConnectDialogState(
     onClose,
     t,
   });
-  return { chatId, setChatId, mode, setMode, baseRef, setBaseRef, busy, error, canSubmit, submit };
+  return { chatId, setChatId, mode, setMode, baseRef, setBaseRef, error, canSubmit, submit };
 }
 
 // The server accepts a safe, resolvable ref even when it is not among the local
@@ -591,7 +576,6 @@ function ConnectDialogForm({
         baseBranchChoices={fieldChoices}
         baseBranchDisabled={fieldChoices.length === 0}
         error={state.error}
-        busy={state.busy}
         canSubmit={state.canSubmit}
         onCancel={onClose}
         t={t}

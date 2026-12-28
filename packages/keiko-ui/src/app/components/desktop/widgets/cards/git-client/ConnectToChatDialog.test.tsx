@@ -4,7 +4,7 @@
 // refines a description itself. These tests pin that boundary as well as the happy/blocked/error
 // paths of the connect flow.
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import type { Chat, ChatsResponse } from "@/lib/types";
 import { ConnectToChatDialog, type ConnectToChatDialogProps } from "./ConnectToChatDialog";
+import styles from "./GitClient.module.css";
 
 function makeChat(id: string, title: string): Chat {
   return {
@@ -179,6 +180,19 @@ describe("ConnectToChatDialog", () => {
     await user.click(await screen.findByRole("combobox", { name: "Chat" }));
     expect(await screen.findByRole("option", { name: "Release notes" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Bug triage" })).toBeInTheDocument();
+  });
+
+  // #4967: the longer label left the dialog. jsdom has no layout, so the declared width and the class
+  // whose wrap GitClient.module.css.test.ts pins are the evidence.
+  it("has room for both comparison labels and wraps them instead of letting one leave", () => {
+    render(<ConnectToChatDialog {...baseProps()} />);
+    const modes = screen.getByRole("group", { name: "Comparison" });
+    expect(modes).toHaveClass(styles.cmpModes ?? "missing");
+    expect(within(modes).getAllByRole("button")).toHaveLength(2);
+    expect(modes.closest("form")?.style.width).toContain("600px");
+    for (const label of ["Exact base…head comparison", "Open pull request for this branch"]) {
+      expect(screen.getByRole("button", { name: label })).toBeVisible();
+    }
   });
 
   it("shows an empty-chats hint and keeps Connect disabled when the repository has no chats", async () => {

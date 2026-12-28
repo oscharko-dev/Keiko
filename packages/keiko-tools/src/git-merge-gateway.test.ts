@@ -503,6 +503,9 @@ describe("runGitMerge gates (AC1/AC4/AC5)", () => {
     expect(result.lifecycle.outcome.status).toBe("failed");
     expect(result.readiness?.mergeable).toBe(false);
     expect(result.readiness?.blockers.some((b) => b.code === "provider-error")).toBe(true);
+    expect(result.readiness?.blockers.map((blocker) => blocker.code)).not.toContain(
+      "strategy-unavailable",
+    );
     expect(adapter.mergeCalls()).toHaveLength(0);
   });
 

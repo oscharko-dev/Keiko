@@ -35982,10 +35982,26 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "closed-enum",
         required: true,
       },
+      mergeAuthority: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["available", "no-code-task", "unavailable"],
+      },
+      mergeAuthorityReadFailed: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       count: {
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      strategyCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       errorClass: {
         type: "string",

@@ -25,6 +25,7 @@ const PREVIEW: GitDeliveryMergePreviewResponse = {
   eligibleStrategies: ["squash", "rebase"],
   selectedDefaultStrategy: "squash",
   requestedStrategyEligible: true,
+  mergeAuthority: "available",
   policyOutcome: "approval-gated",
   requiresApproval: true,
   readiness: {
@@ -38,7 +39,7 @@ const PREVIEW: GitDeliveryMergePreviewResponse = {
       },
     ],
   },
-  recommendation: "merge-ready",
+  recommendation: "needs-approval",
 };
 
 const OUTCOME: GitDeliveryMergeExecuteResponse = {
@@ -118,10 +119,14 @@ describe("GovernedMergeCard — a11y (WCAG 2.2 AA)", () => {
     fillTarget();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gm-readiness")).toBeInTheDocument();
-    expect(screen.getByTestId("gm-readiness")).toHaveTextContent("Mergeable: yes");
+    const readiness = within(screen.getByTestId("gm-readiness"));
+    expect(readiness.getByText("Confirm the merge below to continue.")).toBeVisible();
+    expect(readiness.getByText(/Some optional checks failed/u)).toBeVisible();
+    expect(readiness.getByText(/recommendation: needs-approval/u)).not.toBeVisible();
     fireEvent.click(screen.getByLabelText("I confirm this high-risk merge"));
     fireEvent.click(screen.getByTestId("gm-submit"));
     const outcome = await screen.findByTestId("gm-outcome");
-    expect(within(outcome).getByText("Merge is blocked.", { exact: true })).toBeVisible();
+    expect(within(outcome).getByText(/Keiko’s Git policy blocks this merge/u)).toBeVisible();
+    expect(outcome.parentElement).toHaveAttribute("aria-live", "polite");
   });
 });
