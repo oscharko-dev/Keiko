@@ -18,9 +18,11 @@ A native Windows Workbench task starts OpenCode directly under the signed-in acc
 Windows sandbox (ADR-0043 D21, amendment 1.28). The model's commands have that user's Windows
 rights, and the host's network and application control policy applies. Modes, tools, approvals,
 Undo and the audit trail are the same as on macOS. One notice per installation explains this, and
-the run details keep it. The task asks no question about protection and offers no choice.
+the run details keep it. Starting a task asks no question about protection and offers no choice.
 
-Windows project checks outside the Workbench keep their own protection rules.
+A project check inside a task can still ask. Without a container runtime and without a usable
+process supervisor, the check asks **Run without sandbox** or **Don’t run**. A check outside a
+Workbench task never asks; it is refused instead.
 
 ## Diagnostic steps
 
@@ -29,19 +31,18 @@ Windows project checks outside the Workbench keep their own protection rules.
 2. Check runtime availability in the Workbench. A failed sidecar or native image verification
    blocks startup. A missing runtime and an optional helper that could not start have different
    remedies.
-3. If a project check outside a Workbench task waits for an answer,
-   `runtime.process-guard.choice-asked` names the reason (`blocked` or `unanswered`) and
-   `runtime.process-guard.choice-answered` the decision, `withdrawn` when Windows started the
-   supervisor before anyone answered, or `superseded` when more than 32 starts waited and this was
-   the oldest.
-4. For such a check, or a run recorded by an earlier version, look for
-   `runtime.process-guard.unavailable` and the run ID. `missing`, `policy-refused` and
-   `spawn-refused` identify the point at which the supervisor became unavailable. A failed
-   preparation can mean that Windows PowerShell never reached the private copy check. Check the
-   volume and owner inspection events for the same run. A missing process ID tells Keiko that the
-   program did not start. Only the system's event logs can confirm an application control decision.
-   The secure text reader is a separate component. Its contained descriptor reads record
-   `coding-runtime.workspace-read` without any file name or content.
+3. If a project check inside a task waits for an answer, `runtime.process-guard.choice-asked` names
+   the reason (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision,
+   `withdrawn` when Windows started the supervisor before anyone answered, or `superseded` when more
+   than 32 starts waited and this was the oldest.
+4. Look for `runtime.process-guard.unavailable` and the run ID. Every new native Windows Workbench
+   run records it with the reason `chosen-standalone`; that is expected and not a fault. `missing`,
+   `policy-refused` and `spawn-refused` identify the point at which the supervisor became
+   unavailable. A failed preparation can mean that Windows PowerShell never reached the private copy
+   check. Check the volume and owner inspection events for the same run. A missing process ID tells
+   Keiko that the program did not start. Only the system's event logs can confirm an application
+   control decision. The secure text reader is a separate component. Its contained descriptor reads
+   record `coding-runtime.workspace-read` without any file name or content.
 
 5. If Start still fails, check `runtime.confinement.failed` for the same run ID.
    A `windowsRuntimeSpawn` value means Windows could not start OpenCode itself.
@@ -97,9 +98,8 @@ not appear as error messages in the Workbench.
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,
 restore the approved package using the installation method for that machine. In a managed
 installation, contact the team that supplies the package. Keep application control enabled.
-The notice that commands run without a sandbox needs no action. A project check outside the
-Workbench that asks first needs an answer: **Run without sandbox**, or **Don’t start** until the
-IT team allows the supervisor.
+The notice that commands run without a sandbox needs no action. A project check that asks first
+needs an answer: **Run without sandbox**, or **Don’t run** until the IT team allows the supervisor.
 
 An interrupted run blocks nothing. Open its task in Coding History and check the saved work.
 
