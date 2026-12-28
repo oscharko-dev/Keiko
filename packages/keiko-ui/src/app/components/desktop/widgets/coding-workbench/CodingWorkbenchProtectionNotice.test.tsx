@@ -41,6 +41,15 @@ function claimCommandsNotice(): Response {
   return Response.json({ show });
 }
 
+function closeCommandsFallback(body: RequestInit["body"]): void {
+  if (keiko.restarting) {
+    keiko.restarting = false;
+    keiko.restart();
+    throw new TypeError("offline");
+  }
+  keiko.closed = (JSON.parse(String(body)) as { closed: true }).closed;
+}
+
 async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? "GET";
   if (init?.body === JSON.stringify({ shown: true })) return claimCommandsNotice();
@@ -48,13 +57,8 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
   keiko.requests.push(method);
   if (keiko.failing) throw new TypeError("offline");
-  if (method === "PUT" && keiko.restarting) {
-    keiko.restarting = false;
-    keiko.restart();
-    throw new TypeError("offline");
-  }
   // The answer is what the server knew when the request arrived, however late it is delivered.
-  if (method === "PUT") keiko.closed = (JSON.parse(String(init?.body)) as { closed: true }).closed;
+  if (method === "PUT") closeCommandsFallback(init?.body);
   const body = JSON.stringify({ closed: keiko.closed, start: `start-${String(keiko.start)}` });
   await keiko.hold;
   return new Response(body, { status: 200, headers: { "content-type": "application/json" } });

@@ -1574,8 +1574,7 @@ describe("native npm runtime qualification", () => {
       const lines = activityLogLines(f.stateDir);
       const [old, current, settled] = lines;
       expect(lines.map((line) => line.instanceId)).toEqual(["11223344", "aabbccdd", "aabbccdd"]);
-      const admit = (records) =>
-        assertNpmRuntimeAdmission(records, target, ADMISSION_RUN_ID);
+      const admit = (records) => assertNpmRuntimeAdmission(records, target, ADMISSION_RUN_ID);
       expect(() => admit(lines)).not.toThrow();
       expect(() => admit([current, old, settled])).not.toThrow();
       const duplicate = { ...settled, instanceId: old.instanceId };
