@@ -78,7 +78,9 @@ describe("Button", () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]).toMatchObject({ background: "transparent", color: "var(--feedback-danger)" });
     // Under the pointer it takes a tint, and the ink stays.
-    expect(seen[1]?.background).toMatch(/^color-mix\(.*--feedback-danger\) 14%, transparent\)$/);
+    expect(seen[1]?.background).toBe(
+      "color-mix(in oklch, var(--feedback-danger) 10%, transparent)",
+    );
     expect(seen[1]).not.toHaveProperty("color");
     render(<Button variant="danger">Remove</Button>);
     expect(screen.getByRole("button", { name: "Remove" }).className).toMatch(/cmpButton_danger/);
