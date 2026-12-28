@@ -268,6 +268,7 @@ function fail(report, error) {
       "execution refusal missing",
       "installed executable mismatch",
       "block event missing",
+      "block log unreadable",
     ].includes(error.message)
   )
     report.cause = error.message;

@@ -87,7 +87,7 @@ const BLOCK_EVENTS = [
   "$since=[datetime]::Parse($env:CW38_SINCE,$null,'RoundtripKind').ToLocalTime()",
   "Start-Sleep -Seconds 2",
   "$paths=@()",
-  "try { $paths=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-AppLocker/EXE and DLL';Id=8004;StartTime=$since} | ForEach-Object { $data=([xml]$_.ToXml()).Event.UserData.RuleAndFileData; if ($data.FullFilePath) { $data.FullFilePath } else { $data.FilePath } }) } catch {}",
+  "try { $paths=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-AppLocker/EXE and DLL';Id=8004;StartTime=$since} | ForEach-Object { $data=([xml]$_.ToXml()).Event.UserData.RuleAndFileData; if ($data.FullFilePath) { $data.FullFilePath } else { $data.FilePath } }) } catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $paths='unreadable' } }",
   "ConvertTo-Json -Compress -InputObject $paths",
 ].join("; ");
 
@@ -101,7 +101,9 @@ function proveBlock(file, io) {
   const probe = io.spawn(file, ["--version"], { stdio: "ignore", timeout: 30_000 });
   if (!["EACCES", "EPERM", "UNKNOWN"].includes(probe.error?.code))
     throw new Error("execution refusal missing");
-  const blocked = [JSON.parse(io.ps(BLOCK_EVENTS, { CW38_SINCE: since }) || "[]")].flat();
+  const answer = JSON.parse(io.ps(BLOCK_EVENTS, { CW38_SINCE: since }) || "[]");
+  if (answer === "unreadable") throw new Error("block log unreadable");
+  const blocked = [answer].flat();
   if (!blocked.some((path) => eventPath(path, io.env) === file.toUpperCase()))
     throw new Error("block event missing");
   return { decision, refusal: probe.error.code };

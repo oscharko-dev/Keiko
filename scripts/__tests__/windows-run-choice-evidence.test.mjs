@@ -2,7 +2,7 @@ import { apiKeyHeaderValue } from "../../packages/keiko-model-gateway/dist/index
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { observeRules } from "../testing/windows-run-choice/conditions.mjs";
 import { failureCause } from "../testing/windows-run-choice/entry.mjs";
@@ -144,10 +144,16 @@ it("records a scripted tool call delivered without streaming", async () => {
 
 it("reads AppLocker's variables in an event path", () => {
   const target = installation();
-  const [, first] = target.rg.split("/");
-  const machine = {
-    ...lab([target.rg.replace(`/${first}`, "%OSDRIVE%")]),
-    env: { SystemDrive: `/${first}` },
-  };
+  const drive = dirname(target.expected.installed);
+  const reported = target.rg.replace(drive, "%OSDRIVE%");
+  expect(reported).toContain("%OSDRIVE%");
+  const machine = { ...lab([reported]), env: { SystemDrive: drive } };
   expect(observeRules("ripgrep", target.expected, machine)).toMatchObject({ event: 8004 });
+});
+
+it("names a log it cannot read instead of a missing event", () => {
+  const target = installation();
+  expect(() => observeRules("ripgrep", target.expected, lab("unreadable"))).toThrow(
+    "block log unreadable",
+  );
 });
