@@ -1,10 +1,13 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { URL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { resolveNpmFolderVersion } from "../resolve-npm-folder-version.mjs";
+import { npmFolderPrVersionResolver } from "../testing/release-lab/publication/release-tree.mjs";
 
 const rootPackage = { name: "@oscharko-dev/keiko", version: "1.7.2" };
 const npmFound = { status: 0, stdout: '"1.7.2"\n', stderr: "" };
@@ -73,6 +76,20 @@ describe("npm folder qualification version (#4931)", () => {
       const refused = run({ env: { REQUESTED_VERSION: version } });
       expect(refused.report, version).toThrow("version must be x.y.z");
       expect(refused.runNpm).not.toHaveBeenCalled();
+    }
+  });
+
+  it("runs the nightly resolver and rejects PR and schedule mutations in the release lab", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nightly-folder-"));
+    try {
+      const probe = await npmFolderPrVersionResolver({ root });
+      expect(probe).toMatchObject({
+        status: "passed",
+        negativeControl: "passed",
+        resolver: { boundary: "npm-and-gh-command-stand-ins" },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
