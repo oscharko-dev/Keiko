@@ -60,7 +60,7 @@ describe("the test contract (#5026)", () => {
   });
 
   it("retains the independent admission contexts on #5029", () => {
-    expect(planFor("Version cut", "codeql/Analyze")).toBe("run");
+    expect(planFor("Version cut", "codeql/Analyze", "actions")).toBe("run");
     expect(planFor("Version cut", "ci/coverage-ui")).toBe("out");
     expect(planFor("Version cut", "ci/build-scan-sbom-smoke")).toBe("run");
   });
