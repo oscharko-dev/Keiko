@@ -669,6 +669,8 @@ function GovernedMergeBody({
     confirmation === undefined &&
     visibleError === null;
   const canExecute = readyToMerge && (!requiresApproval || confirmed);
+  const previewReady = preview !== null && visibleOutcome === null && visibleError === null;
+  const previewAnnouncement = previewReady ? tUi("governedDelivery.ui.mergePreviewReady") : "";
   return (
     <div
       className={styles.cmpForm}
@@ -698,11 +700,7 @@ function GovernedMergeBody({
           clip: "rect(0 0 0 0)",
         }}
       >
-        {async.busy
-          ? tUi("governedDelivery.ui.mergeRunning")
-          : preview !== null && visibleOutcome === null && visibleError === null
-            ? tUi("governedDelivery.ui.mergePreviewReady")
-            : ""}
+        {async.busy ? tUi("governedDelivery.ui.mergeRunning") : previewAnnouncement}
       </p>
       <MergeTargetFields form={form} busy={async.busy} onChange={onChange} />
       <StrategySelector
