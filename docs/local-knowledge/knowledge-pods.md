@@ -579,6 +579,11 @@ continue only in the first case. Either way the old model and every old index st
 second start while one runs is refused. Every run has its own id, and Stop names it, so a stop that
 arrives late never ends the run that followed.
 
+At server startup Keiko marks unfinished indexing work from a lost model change as interrupted.
+If every Pod was deleted before the interruption, startup completes the switch once. Reading the
+change panel or declining a start leaves the recorded change alone. To continue an interrupted
+change, confirm the model and Pod choices again.
+
 The start is bound to the model the dialog showed: the status names the target with a revision over
 the model and its connection, and a start whose revision no longer matches is refused, so the dialog
 asks again. Stored text goes only to the endpoint

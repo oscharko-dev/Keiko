@@ -535,6 +535,7 @@ import type { RuntimeCapabilityRouteOptions } from "./runtime/capabilityRoutes.j
 import type { GitRouteOptions } from "./gitRoutes.js";
 import type { NativeFileDialogRouteOptions } from "./native-file-dialog/route.js";
 import { createProviderSecretResolver, type ProviderSecretResolver } from "./credentialVault.js";
+import { recoverEmbeddingMigrationAtStartup } from "./local-knowledge-embedding-migration.js";
 import { createLocalKnowledgeKeyProvider } from "./localKnowledgeKeyProvider.js";
 import type {
   ContextualRetrievalChatGateway,
@@ -9303,7 +9304,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     projections.contentRedactString,
   );
   runStartupSteps(options, gateway.runtimeConfig, bundle, resolvedUiDbPath, bootstrapCorrelationId);
-  return assembleUiHandlerDeps({
+  const handlers = assembleUiHandlerDeps({
     options,
     resolvedUiDbPath,
     resolvedEvidenceDir,
@@ -9323,6 +9324,8 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     pairingHold: options.pairingHold ?? createPairingHold(),
     ...createProcessCredentialRelays(),
   });
+  recoverEmbeddingMigrationAtStartup(handlers, bootstrapCorrelationId);
+  return handlers;
 }
 
 /**
