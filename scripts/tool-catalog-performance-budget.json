@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "target": "tool-catalog",
   "policy": "reviewed-non-widening-ceilings-v1",
-  "calibrationSha256": "8b8fe68ae97db7d4a5a7ea54c8307eaf669d4298311e40342ae6e1f61f2e8193",
+  "calibrationSha256": "76c202e99585d835269dc6576a0555e179cb53777b6cb51c4c3f63a265d6bfe3",
   "ceilingP95Ms": {
     "legacy-native-6-tool": {
       "coldCompileMs": 10.366624999999658,
