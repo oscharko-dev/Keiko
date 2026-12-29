@@ -16,6 +16,7 @@ import { bffRequestErrorKind } from "@/lib/http";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubConnections as Connections } from "../../useGitHubConnections";
+import { Button } from "../shared/Button";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import {
@@ -466,12 +467,12 @@ function PodEditorActions({
   const blocked = draft === undefined ? !editor.valid : !draft.ready;
   return (
     <div className="acx-actions">
-      <button type="submit" className="lk-btn lk-btn-primary" disabled={busy || blocked}>
+      <Button type="submit" variant="primary" disabled={busy || blocked}>
         {t(submitLabel(pod, draft))}
-      </button>
-      <button type="button" className="lk-btn" onClick={onClose} disabled={busy}>
+      </Button>
+      <Button type="button" variant="default" onClick={onClose} disabled={busy}>
         {t("atlassianConnectors.add.cancel")}
-      </button>
+      </Button>
     </div>
   );
 }

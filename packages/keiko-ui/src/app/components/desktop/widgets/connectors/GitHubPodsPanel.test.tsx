@@ -270,6 +270,10 @@ describe("GitHub Pods hub", () => {
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const form = await screen.findByRole("form", { name: "Create GitHub Pod" });
     const edit = within(form);
+    const submit = edit.getByRole("button", { name: "Create GitHub Pod" });
+    expect(submit).toHaveAttribute("data-variant", "primary");
+    expect(submit).toBeDisabled();
+    expect(edit.getByRole("button", { name: "Cancel" })).toHaveAttribute("type", "button");
     await user.type(edit.getByLabelText("Name", { exact: true }), "Release review");
     await user.selectOptions(edit.getByLabelText("GitHub connection"), CONNECTION.id);
     expect(edit.getByLabelText("Name", { exact: true })).toHaveValue("Release review");
@@ -278,7 +282,8 @@ describe("GitHub Pods hub", () => {
     await user.click(await edit.findByRole("checkbox", { name: "org/two" }));
     await user.selectOptions(edit.getByLabelText("Default repository"), String(TWO.id));
     await user.selectOptions(edit.getByLabelText("Review template source"), String(ONE.id));
-    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
+    expect(submit).toBeEnabled();
+    await user.click(submit);
     expect(createGitHubPod).toHaveBeenCalledExactlyOnceWith({
       displayName: "Release review",
       connection: { id: CONNECTION.id, generation: 1 },
