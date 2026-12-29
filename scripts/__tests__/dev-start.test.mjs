@@ -812,17 +812,21 @@ describe("dev-start gateway config credentials seed (KEIKO-0542)", () => {
 describe("dev-start concurrency lock (KEIKO-0719)", () => {
   it("serialises two concurrent withDevStartLock calls", async () => {
     const order = [];
+    let finishFirst;
+    // Acquiring a free lock and finding a held one both happen before the call returns.
     const first = withDevStartLock(async () => {
       order.push("A-start");
-      await new Promise((resolveDelay) => globalThis.setTimeout(resolveDelay, 50));
+      await new Promise((resolveFirst) => {
+        finishFirst = resolveFirst;
+      });
       order.push("A-end");
     });
-    // Give A a tick to acquire the lock and start work.
-    await new Promise((resolveTick) => globalThis.setImmediate(resolveTick));
     const second = withDevStartLock(async () => {
       order.push("B-start");
       order.push("B-end");
     });
+    expect(order).toEqual(["A-start"]);
+    finishFirst();
     await Promise.all([first, second]);
     expect(order).toEqual(["A-start", "A-end", "B-start", "B-end"]);
     // Lock file removed after both settle.

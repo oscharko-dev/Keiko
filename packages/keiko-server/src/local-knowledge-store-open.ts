@@ -1,11 +1,9 @@
 import { dirname } from "node:path";
 import type { CapsuleHealth, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
-import type {
-  KnowledgeStore,
-  VectorIndexOptions,
-  VectorIndexUnexpectedFailureDiagnostic,
-} from "@oscharko-dev/keiko-local-knowledge";
 import {
+  type KnowledgeStore,
+  type VectorIndexOptions,
+  type VectorIndexUnexpectedFailureDiagnostic,
   createLocalKnowledgeStoreVectorIndexPort,
   findResumableJob,
   interruptedIndexingJobs,
