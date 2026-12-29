@@ -50,12 +50,14 @@ function partlyReadMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate):
     : t("localKnowledge.pod.meta.partlyRead.many", values);
 }
 
-// A run that stopped because the search model could not be reached says so; any other stop is
-// named plainly, never with the server's own message.
+// Only the unavailable gateway proves a connection problem. The adapter can also refuse
+// a document, and the summary omits the detailed cause.
 function failedMeta(run: LocalKnowledgeCapsuleRunSummary, t: I18nTranslate): string {
-  return failureCause(run.lastErrorCode) === "search-model"
+  if (failureCause(run.lastErrorCode) !== "search-model")
+    return t("localKnowledge.pod.meta.failed");
+  return run.lastErrorCode === "EMBEDDING_GATEWAY_UNAVAILABLE"
     ? t("localKnowledge.pod.meta.failedSearchModel")
-    : t("localKnowledge.pod.meta.failed");
+    : t("localKnowledge.pod.meta.modelProcessingStopped");
 }
 
 /** "6 documents · processed today, 17:12", as the pod page's state line says it. */

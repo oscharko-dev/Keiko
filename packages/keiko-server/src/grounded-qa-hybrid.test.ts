@@ -136,6 +136,7 @@ import {
 import { lookupGroundedTurn } from "./grounded-turn-registry.js";
 import { runLocalKnowledgeProvider } from "./editor/codingContextProviders.js";
 import { handleEditorLocalKnowledgeRetrieve } from "./editor/contextRoutes.js";
+import { assembleCodingContext } from "./editor/codingContext.js";
 import { retrieveEditorLocalKnowledge } from "./editor/localKnowledgeRetrieval.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -4550,6 +4551,122 @@ function fixtureGroundedResponse(modelId: string, content: string): NormalizedRe
     },
   };
 }
+
+it.each(["local-knowledge/retrieve", "context"] as const)(
+  "withholds editor evidence when retrieval spans a cutover for %s",
+  async (operation) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      adoptActiveCentralEmbedding(knowledgeStore, CUTOVER_OLD);
+      const pods = await seedCutoverPods(knowledgeStore, 1);
+      const [capsuleId] = pods;
+      if (capsuleId === undefined) throw new TypeError("Expected a fixture Pod");
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const diagnostics: ServerDiagnosticRecord[] = [];
+      const read = deferred<boolean>();
+      connectorReadGate.afterRead = async (result, modelId): Promise<void> => {
+        read.resolve(result.references.length > 0 && modelId === CUTOVER_OLD.modelId);
+        await resume.promise;
+      };
+      const pending = retrieveEditorLocalKnowledge(
+        {
+          ...cutoverDeps(),
+          config: canonicalCutoverConfig(),
+          diagnostics: { record: (record) => diagnostics.push(record) },
+        },
+        knowledgeStore,
+        { kind: "capsule", capsuleId, connectedAtMs: NOW },
+        CUTOVER_QUESTION,
+        new AbortController().signal,
+        "editor-cutover",
+        operation,
+      );
+      try {
+        expect(await Promise.race([read.promise, pending.then(() => false)])).toBe(true);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({ kind: "not-ready", reason: "GROUNDING_SCOPE_CHANGED" });
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          operation: `POST /api/editor/${operation}`,
+          source: "editor.knowledge.embedding-epoch-changed",
+          correlationId: "editor-cutover",
+          diagnosticOutcome: operation === "context" ? "routine" : "request-refused",
+        }),
+      );
+      expect(diagnostics.at(-1)?.httpStatus).toBe(operation === "context" ? undefined : 409);
+      expect(JSON.stringify(diagnostics)).not.toContain(CUTOVER_QUESTION);
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
+
+it.each(["context", "completion", "test-generation"] as const)(
+  "checks editor evidence after reranking for %s",
+  async (operation) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      adoptActiveCentralEmbedding(knowledgeStore, CUTOVER_OLD);
+      const pods = await seedCutoverPods(knowledgeStore, 1);
+      const [capsuleId] = pods;
+      if (capsuleId === undefined) throw new TypeError("Expected a fixture Pod");
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const documentPath = "handover.ts";
+      writeFileSync(join(tmp, documentPath), "export const handover = true;");
+      const diagnostics: ServerDiagnosticRecord[] = [];
+      const rank = vi.fn<NonNullable<UiHandlerDeps["rerankRequest"]>>((request) => {
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+        return Promise.resolve(successfulRerank(request.documents.map((_, index) => index)));
+      });
+      const pending = assembleCodingContext(
+        {
+          schemaVersion: "1",
+          purpose: "completion",
+          documentPath,
+          queryText: CUTOVER_QUESTION,
+          capsuleId,
+          symbol: undefined,
+          changedFiles: undefined,
+          capsuleSetId: undefined,
+        },
+        {
+          deps: {
+            ...cutoverDeps(rank),
+            diagnostics: { record: (record) => diagnostics.push(record) },
+          },
+          realRoot: tmp,
+          fs: nodeWorkspaceFs,
+          signal: new AbortController().signal,
+          nowMs: NOW,
+          correlationId: "editor-pack-cutover",
+          editorOperation: operation,
+        },
+      );
+      await expect(pending).rejects.toMatchObject({ code: "GROUNDING_SCOPE_CHANGED" });
+      expect(rank).toHaveBeenCalledOnce();
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          operation: `POST /api/editor/${operation}`,
+          source: "editor.knowledge.embedding-epoch-changed",
+          correlationId: "editor-pack-cutover",
+          diagnosticOutcome: operation === "completion" ? "routine" : "request-refused",
+        }),
+      );
+      expect(diagnostics.at(-1)?.httpStatus).toBe(operation === "completion" ? undefined : 409);
+      expect(JSON.stringify(diagnostics)).not.toContain(CUTOVER_QUESTION);
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
 
 it.each([true, false])(
   "editor refuses a reachable foreign Pod with an embedding provider available: %s",

@@ -54,6 +54,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: Reconnect waits for you to choose the verified checkout. #5012
 - Coding Workbench: You can still pause, resume or stop the earlier task while choosing where to start a new one. #5012
 - Coding Workbench: On Windows, you can start a task without choosing a separate sandbox setting for each project. #4931
+- Coding Workbench: In a narrow window, the task name stays readable and the actions move to the next line. #5002
+- Coding Workbench: The message line stays visible while a decision is waiting. #4994
 - Knowledge Pods: Reopening the window brings back the last Pod if it still exists. #5012
 - Knowledge Pods: Pods fed only by connectors hide the button for resuming a file on disk. #5012
 - Knowledge Pods: Chat can use more of each passage when there is room in the answer. #5012
@@ -62,6 +64,9 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: When you change the search model, Keiko retries a Pod that changed during the switch. #5012
 - Knowledge Pods: When a source passage is shortened, Keiko suggests opening the document to read it in full. #5012
 - Knowledge Pods: Refreshing several large documents uses less memory. #4885
+- Knowledge Pods: You can open a Pod and ask questions while another process is writing to its data. #4885
+- Knowledge Pods: The Pod list reads progress faster when there are many Pods. #4885
+- Knowledge Pods: When you change the search model, each Pod clearly labels the option to delete it. #4842
 - Activity Log: Routine limits now appear as information, and the summary counts every dropped report. #2098
 - Connectors: Signing in to an MCP server uses the proxy and company certificate file set for your gateway. #5012
 - Updates and installation: If the installed launcher is missing, Keiko tells you how to reinstall it. #5031
@@ -100,6 +105,14 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: Retrying one Pod keeps the reasons other Pods could not use the search model. #5012
 - Knowledge Pods: When a document is too long to open, a follow-up search can still cite the passage it found. #5012
 - Knowledge Pods: When Keiko can read only part of a scanned document again, it keeps the earlier text available. #5012
+- Knowledge Pods: Continue resumes the job shown in the overview when two jobs started at the same time. #5002
+- Knowledge Pods: Looking at the search model change no longer cancels a running indexing job. #4885
+- Knowledge Pods: A code block inside a source passage no longer breaks the passage in answers and citation checks. #4887
+- Knowledge Pods: A Pod’s details no longer mix counts from before and after a running job. #5002
+- Knowledge Pods: A manual refresh reports page changes only when they take effect, including pages removed during a partial refresh. #5012
+- Knowledge Pods: The list still opens when one Pod has damaged progress data. #4885
+- Knowledge Pods: When a search model stops processing a Pod, Keiko no longer guesses that the connection is the cause. #4885
+- Knowledge Pods: Continue keeps the keyboard focus while the Pod resumes and hands it to Pause. #5002
 - Coding Workbench: On Windows, Keiko can use the project’s approved agent instructions in Markdown. #5012
 - Coding Workbench: On Windows, Keiko can load the project’s approved commands. #5012
 - Coding Workbench: On Windows, Keiko can load the project’s approved skills. #5012
@@ -122,6 +135,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Editor: Search checks the file against the preview before inserting new text. #5025
 - Editor: The preview now places replacements on the right lines in files with Windows line endings. #5025
 - Editor: You can preview a replacement even when the changed text fills most of a large file. #5025
+- Editor: If the search model changes while the editor is looking for passages, Keiko leaves out the outdated results. #4885
+- Editor: Replace across files leaves a file that is too large out of the preview. #5002
 - Connectors: Requests now use the proxy configured for your gateway. #5012
 - Connectors: Keiko uses your company certificate file when your gateway requires it. #5012
 - Connectors: Your choices stay visible while the list refreshes. #5012
@@ -136,6 +151,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: Keiko tells you when it could not read the GitHub Pod you chose for an answer. #5012
 - Files and Editor: Clearing a suggested folder leaves the field empty. #5025
 - Buttons: You can still read a delete button’s label when the pointer is over it. #5033
+- Buttons: The main button of the GitHub Pod form stays visible in Windows high contrast mode. #4905
 - Git: If the server cannot confirm the merge methods, Keiko explains why the list is unavailable. #5033
 - Git: When a merge method disappears, Keiko asks you to preview again and clears the message when the new choices arrive. #5033
 - Git: Opening Merge during loading fills in missing repository and branch names without overwriting what you typed. #5033
@@ -143,10 +159,14 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: After Fetch finds that a remote branch was deleted, Keiko offers a regular push to recreate it. #5033
 - Git: Screen readers announce a blocked action immediately. #5033
 - Git: Previewing a second pull request keeps the first merge result with the right pull request. #5033
+- Git: Diff and blame tell you when Git cannot read the repository. #4947
+- Git: Confirmation dialogs focus Cancel as soon as they open and keep the focus when reopened quickly. #5039
 - Settings: Reopening Settings keeps a server sign-in or cancellation in progress. #5012
 - Activity Log: You can see how many passages Keiko kept after a text recognition failure. #5012
 - Activity Log: When Keiko cannot read an error report from the browser, it records a warning without saying that logging is unavailable. #2098
 - Verification: Keiko uses your gateway’s proxy to read packages from the project registry. #5012
+- Desktop: In high contrast, the active workspace and the history item under the pointer are easier to identify. #4842
+- Updates and installation: The npm package page links to the guide and pictures of the version you installed. #4887
 
 ### Known limits
 

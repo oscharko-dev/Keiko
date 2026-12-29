@@ -270,6 +270,10 @@ describe("GitHub Pods hub", () => {
     await user.click(await screen.findByRole("button", { name: "Create GitHub Pod" }));
     const form = await screen.findByRole("form", { name: "Create GitHub Pod" });
     const edit = within(form);
+    const submit = edit.getByRole("button", { name: "Create GitHub Pod" });
+    expect(submit).toHaveAttribute("data-variant", "primary");
+    expect(submit).toBeDisabled();
+    expect(edit.getByRole("button", { name: "Cancel" })).toHaveAttribute("type", "button");
     await user.type(edit.getByLabelText("Name", { exact: true }), "Release review");
     await user.selectOptions(edit.getByLabelText("GitHub connection"), CONNECTION.id);
     expect(edit.getByLabelText("Name", { exact: true })).toHaveValue("Release review");
@@ -278,7 +282,8 @@ describe("GitHub Pods hub", () => {
     await user.click(await edit.findByRole("checkbox", { name: "org/two" }));
     await user.selectOptions(edit.getByLabelText("Default repository"), String(TWO.id));
     await user.selectOptions(edit.getByLabelText("Review template source"), String(ONE.id));
-    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
+    expect(submit).toBeEnabled();
+    await user.click(submit);
     expect(createGitHubPod).toHaveBeenCalledExactlyOnceWith({
       displayName: "Release review",
       connection: { id: CONNECTION.id, generation: 1 },
@@ -1273,7 +1278,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     const user = userEvent.setup();
     await showPods(locale, { pods: [{ ...POD, connectionCurrent: false }], connections: [] });
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
-    expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.missing);
+    await waitFor(() => {
+      expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.missing);
+    });
     expect(await menuActions(user, labels.more)).toEqual([labels.remove]);
     await user.click(card.getByRole("button", { name: nextName(labels.edit) }));
     expect(await screen.findByRole("form", { name: labels.edit })).toBeVisible();
@@ -1289,7 +1296,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
       connections: [expired],
     });
     const card = within((await screen.findAllByTestId("github-pod"))[0] as HTMLElement);
-    expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+    await waitFor(() => {
+      expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+    });
     expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
     await user.click(card.getByRole("button", { name: nextName(labels.replace) }));
     expect(card.getByLabelText(labels.newToken)).toHaveFocus();
@@ -1330,7 +1339,9 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
         window.dispatchEvent(new Event("keiko:github-connectors-changed"));
         await vi.advanceTimersByTimeAsync(10);
       });
-      expect(await card.findByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+      await waitFor(() => {
+        expect(card.getByTestId("github-pod-state")).toHaveTextContent(labels.expired);
+      });
       expect(card.getByRole("button", { name: nextName(labels.replace) })).toBeVisible();
       expect(card.queryByRole("button", { name: nextName(labels.update) })).not.toBeInTheDocument();
     } finally {

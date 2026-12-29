@@ -41,6 +41,7 @@ import {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
+  resolveActiveCentralEmbedding,
   startEmbeddingMigration,
   type ReembedPodIntoShadowOptions,
 } from "./embedding-migration.js";
@@ -181,6 +182,29 @@ const SHADOW = "SELECT COUNT(*) AS n FROM vectors_shadow WHERE capsule_id = :c";
 const CHUNKS = "SELECT COUNT(*) AS n FROM chunks WHERE capsule_id = :c";
 
 describe("central embedding-model migration (#4821)", () => {
+  it("resolves a legacy store without publishing or waiting for the writer", async () => {
+    const store = await twoPodStore();
+    const writer = secondConnection(store);
+    const target = { modelId: "next", provider: "replacement" };
+    store._internal.db.exec("PRAGMA busy_timeout = 0");
+    try {
+      writer._internal.db.exec("BEGIN IMMEDIATE");
+      const selected = resolveActiveCentralEmbedding(store, target);
+      expect(selected).toEqual({
+        modelId: DEFAULT_EMBEDDING.modelId,
+        provider: DEFAULT_EMBEDDING.provider,
+      });
+      expect(readActiveCentralEmbedding(store)).toBeUndefined();
+      writer._internal.db.exec("ROLLBACK");
+      expect(adoptActiveCentralEmbedding(store, target)).toEqual(selected);
+      expect(resolveActiveCentralEmbedding(store, target)).toEqual(
+        readActiveCentralEmbedding(store),
+      );
+    } finally {
+      writer.close();
+    }
+  });
+
   it("adopts the model the existing pods use, never a newly configured one, and keeps it", async () => {
     const store = await twoPodStore();
     expect(readActiveCentralEmbedding(store)).toBeUndefined();
@@ -199,7 +223,11 @@ describe("central embedding-model migration (#4821)", () => {
     const configured = { modelId: "m-1", provider: "p-1" };
     expect(adoptActiveCentralEmbedding(store, configured)).toEqual(configured);
     const changed = { modelId: "m-2", provider: "p-2" };
+    expect(resolveActiveCentralEmbedding(store, changed)).toEqual(changed);
+    expect(readActiveCentralEmbedding(store)).toEqual(configured);
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(0);
     expect(adoptActiveCentralEmbedding(store, changed)).toEqual(changed);
+    expect(readActiveCentralEmbeddingEpoch(store)).toBe(1);
     expect(readActiveCentralEmbedding(store)).toEqual(changed);
   });
 

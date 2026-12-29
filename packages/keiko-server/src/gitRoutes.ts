@@ -2129,6 +2129,25 @@ function gitReadTimeout(ctx: Pick<RouteContext, "correlationId">): RouteResult {
   };
 }
 
+function editorGitError(
+  ctx: Pick<RouteContext, "correlationId">,
+  operation: "diff" | "blame",
+): RouteResult {
+  return operation === "diff"
+    ? correlatedGitError(ctx, "GIT_DIFF_FAILED", "Git diff is unavailable for this folder.")
+    : correlatedGitError(ctx, "GIT_BLAME_FAILED", "Git blame is unavailable for this folder.");
+}
+
+function editorRepositoryError(
+  ctx: Pick<RouteContext, "correlationId">,
+  reason: GitRepositoryStatusResponse["reason"],
+  operation: "diff" | "blame",
+): RouteResult | undefined {
+  if (reason === "timeout") return gitReadTimeout(ctx);
+  if (reason === "git-missing" || reason === "git-error") return editorGitError(ctx, operation);
+  return undefined;
+}
+
 export async function handleGitStructuredDiff(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -2146,8 +2165,10 @@ export async function handleGitStructuredDiff(
       );
       const repo = await repository;
       if ("available" in repo) {
-        if (repo.reason === "timeout") return gitReadTimeout(ctx);
-        return unavailableEditorGitRead(deps, unavailableStructuredDiff(scope));
+        return (
+          editorRepositoryError(ctx, repo.reason, "diff") ??
+          unavailableEditorGitRead(deps, unavailableStructuredDiff(scope))
+        );
       }
       if (path !== undefined)
         await assertContainedGitPath(repo, path, diffViewLog(ctx, deps, rawOptions));
@@ -2159,11 +2180,7 @@ export async function handleGitStructuredDiff(
         if (isUnavailableReadFailure(result)) {
           return unavailableEditorGitRead(deps, unavailableStructuredDiff(scope));
         }
-        return correlatedGitError(
-          ctx,
-          "GIT_DIFF_FAILED",
-          "Git diff is unavailable for this folder.",
-        );
+        return editorGitError(ctx, "diff");
       }
       return {
         status: 200,
@@ -2260,8 +2277,10 @@ export async function readGitBlame(
     const request = parseBlameRequest(ctx);
     const repo = await ctx.resolve(options);
     if ("available" in repo) {
-      if (repo.reason === "timeout") return gitReadTimeout(ctx);
-      return unavailableEditorGitRead(deps, unavailableBlame(request));
+      return (
+        editorRepositoryError(ctx, repo.reason, "blame") ??
+        unavailableEditorGitRead(deps, unavailableBlame(request))
+      );
     }
     await assertContainedGitPath(repo, request.path, diffViewLog(ctx, deps, rawOptions));
     const result = await runBlame(repo, options, request);
@@ -2270,11 +2289,7 @@ export async function readGitBlame(
       if (isUnavailableReadFailure(result)) {
         return unavailableEditorGitRead(deps, unavailableBlame(request));
       }
-      return correlatedGitError(
-        ctx,
-        "GIT_BLAME_FAILED",
-        "Git blame is unavailable for this folder.",
-      );
+      return editorGitError(ctx, "blame");
     }
     return { status: 200, body: redacted(deps, blameBody(request, result)) };
   });

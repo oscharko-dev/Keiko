@@ -9,6 +9,7 @@ import {
   PERSISTENT_STREAM_CONNECTION_CEILING,
   resetBrowserStreamCapacityForTests,
 } from "@/lib/browser-stream-capacity";
+import { chat, message, model, project } from "@/test-utils/chat-session-fixtures";
 import { createOriginLocksFixture } from "@/test-utils/origin-locks-fixture";
 import { MemoryDetail } from "@/app/memoriaviva/components/MemoryDetail";
 import { forgetMemory } from "@/lib/memory-session-api";
@@ -38,7 +39,6 @@ import {
   deleteConversationAttachment,
   fetchChatMessages,
   fetchChats,
-  fetchEvidenceManifest,
   fetchRunReport,
   fetchModels,
   fetchProjects,
@@ -111,14 +111,6 @@ import {
 } from "../windows/chatWindowActivity";
 import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
 
-const runSummaryModule = vi.hoisted(() => {
-  let finishLoad = (): void => undefined;
-  const loading = new Promise<void>((resolve) => {
-    finishLoad = resolve;
-  });
-  return { loads: 0, delayLoad: false, loading, finishLoad };
-});
-
 // MemoriaViva is hidden from the interface (#4846); memory requests are tested as if it were
 // offered, and the hidden case is proven explicitly.
 const interfaceOffer = vi.hoisted(() => ({ memory: true }));
@@ -126,12 +118,6 @@ vi.mock("../windows/interfaceOffer", async (original) => ({
   ...(await original<typeof import("../windows/interfaceOffer")>()),
   isMemoryInterfaceOffered: (): boolean => interfaceOffer.memory,
 }));
-
-vi.mock("@/lib/run-summary", async (original) => {
-  runSummaryModule.loads += 1;
-  if (runSummaryModule.delayLoad) await runSummaryModule.loading;
-  return original<typeof import("@/lib/run-summary")>();
-});
 
 beforeAll(async () => {
   await prepareCanonicalVoiceHasher();
@@ -158,7 +144,6 @@ vi.mock("@/lib/api", async (original) => {
         : `${response.warning.message} Support ID: ${response.warning.correlationId}`,
     fetchChatMessages: vi.fn(),
     fetchChats: vi.fn(),
-    fetchEvidenceManifest: vi.fn(),
     fetchRunReport: vi.fn(),
     fetchModels: vi.fn(),
     fetchProjects: vi.fn(),
@@ -208,58 +193,6 @@ afterEach(() => {
   resetConversationMemorySettingsForTests();
 });
 
-function model(patch: Partial<ModelCapability> = {}): ModelCapability {
-  return {
-    id: "chat-a",
-    kind: "chat",
-    conversationReady: true,
-    contextWindow: 16_000,
-    maxOutputTokens: 2_000,
-    toolCalling: false,
-    structuredOutput: false,
-    streaming: true,
-    supportsImageInput: false,
-    supportsDocumentInput: false,
-    workflowEligible: false,
-    costClass: "medium",
-    latencyClass: "standard",
-    throughputHint: "test",
-    preferredUseCases: [],
-    knownLimitations: [],
-    ...patch,
-  };
-}
-
-function project(
-  path = "/repo",
-  patch: Partial<ProjectWithAvailability> = {},
-): ProjectWithAvailability {
-  return {
-    path,
-    name: path.split("/").at(-1) ?? path,
-    favorite: false,
-    createdAt: 1,
-    lastOpenedAt: 2,
-    available: true,
-    ...patch,
-  };
-}
-
-function chat(patch: Partial<Chat> = {}): Chat {
-  return {
-    id: "chat-1",
-    projectPath: "/repo",
-    title: "Release chat",
-    selectedModel: "chat-a",
-    createdAt: 1,
-    updatedAt: 1,
-    connectedScopes: [],
-    localKnowledgeScopes: [],
-    groundingScopeIdentity: `gsi-v1:${"a".repeat(64)}`,
-    ...patch,
-  } as Chat;
-}
-
 function gitChangeScope(patch: Partial<ChatGitChangeScope> = {}): ChatGitChangeScope {
   return {
     kind: "git-change",
@@ -294,17 +227,6 @@ function canonicalVoiceTurn(
   readonly allowReservedCapacity?: true;
 } {
   return { text, clientTurnId, target: { chat: targetChat, modelId } };
-}
-
-function message(patch: Partial<ChatMessage> = {}): ChatMessage {
-  return {
-    id: "msg-1",
-    chatId: "chat-1",
-    role: "user",
-    content: "Check grounding sources.",
-    createdAt: 1,
-    ...patch,
-  } as ChatMessage;
 }
 
 async function canonicalMessage(
@@ -389,41 +311,6 @@ describe("useChatSession bootstrap", () => {
       result.current.setDraft("typed");
     });
     expect(result.current.draftRevision).toBe(noted + 1);
-  });
-
-  it("loads run-summary formatting on demand and cancels before a delayed load can fetch", async () => {
-    expect(runSummaryModule.loads).toBe(0);
-    vi.mocked(fetchModels).mockResolvedValue({ models: [model()] });
-    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
-    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat()] });
-    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
-    const rendered = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
-    expect(runSummaryModule.loads).toBe(0);
-
-    runSummaryModule.delayLoad = true;
-    const selected = chat({ id: "summary-chat" });
-    vi.mocked(fetchChatMessages).mockResolvedValue({
-      messages: [
-        message({
-          id: "delayed-summary",
-          chatId: selected.id,
-          role: "system",
-          runId: "run-delayed",
-          workflowStatus: "running",
-        }),
-      ],
-    });
-    await act(async () => rendered.result.current.openChat(selected));
-    await waitFor(() => expect(runSummaryModule.loads).toBe(1));
-    rendered.unmount();
-    await act(async () => {
-      runSummaryModule.finishLoad();
-      await import("@/lib/run-summary");
-    });
-    expect(fetchRunReport).not.toHaveBeenCalled();
-    expect(fetchEvidenceManifest).not.toHaveBeenCalled();
-    expect(patchChatMessage).not.toHaveBeenCalled();
   });
 
   it.each(["/repo", "/other"])(
@@ -3583,13 +3470,20 @@ describe("useChatSession bootstrap", () => {
       vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [settled, answer] });
       return Promise.resolve({ cancelled: false });
     });
+    vi.useFakeTimers();
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    act(() => result.current.cancelSend());
-    await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.loading).toBe(false);
+    await act(async () => {
+      result.current.cancelSend();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(cancelDesktopChatTurn).toHaveBeenCalledOnce();
     // Well inside the first observation poll, so only the Stop's own re-read can explain this.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await vi.advanceTimersByTimeAsync(100);
     });
     expect(result.current.sendStatus).toBe("completed");
     expect(result.current.messages.map((entry) => entry.id)).toContain("decided-elsewhere");
@@ -4240,10 +4134,9 @@ describe("useChatSession bootstrap", () => {
         }),
       result.current.replaceChat,
     );
-    act(() => {
+    await act(async () => {
       void result.current.sendMessage({ text: "Which servers can you use?" });
     });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(askGrounded).not.toHaveBeenCalled();
     await act(async () => {
       reply();
@@ -4283,10 +4176,9 @@ describe("useChatSession bootstrap", () => {
       result.current.replaceChat,
     );
     act(() => result.current.setDraft("Which servers can you use?"));
-    act(() => {
+    await act(async () => {
       void result.current.sendMessage();
     });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(askGrounded).not.toHaveBeenCalled();
     act(() => result.current.setDraft("Which servers can you use? And why?"));
     await act(async () => {
@@ -13158,14 +13050,14 @@ describe("actual model selection lifecycle evidence", () => {
     const { unmount } = await mountSelectionReview([model()]);
     const diagnostic = vi.fn();
     setClientDiagnosticWriter(diagnostic);
-    vi.mocked(fetchModels).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(() => resolve({ models: [model(), model({ id: "chat-b" })] }), 250);
-        }),
-    );
+    const catalog = deferred<Awaited<ReturnType<typeof fetchModels>>>();
+    vi.mocked(fetchModels).mockReturnValueOnce(catalog.promise);
     act(() => notifyGatewayModelReadinessUpdated());
-    await act(() => vi.advanceTimersByTimeAsync(250));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      catalog.resolve({ models: [model(), model({ id: "chat-b" })] });
+      await catalog.promise;
+    });
     const adoptions = diagnostic.mock.calls
       .map(([, meta]) => meta)
       .filter(

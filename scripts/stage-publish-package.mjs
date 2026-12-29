@@ -91,13 +91,28 @@ export function findRelativeReadmeTargets(markdown) {
   return [...new Set(targets.filter((target) => !ABSOLUTE_README_TARGET.test(target)))];
 }
 
-function assertPublishableReadme(path) {
-  const relativeTargets = findRelativeReadmeTargets(readFileSync(path, "utf8"));
+// Keep the development page live. The copy on npm belongs to the package's release tag,
+// including the avatar served from the raw host. Links to other projects keep their own refs.
+function stagedReadme(path, manifest) {
+  const repository = manifest.repository?.url;
+  const slug = /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/u.exec(repository)?.[1];
+  let markdown = readFileSync(path, "utf8");
+  if (slug !== undefined) {
+    for (const prefix of [
+      `https://github.com/${slug}/blob/`,
+      `https://github.com/${slug}/tree/`,
+      `https://raw.githubusercontent.com/${slug}/`,
+    ]) {
+      markdown = markdown.replaceAll(`${prefix}dev/`, `${prefix}v${manifest.version}/`);
+    }
+  }
+  const relativeTargets = findRelativeReadmeTargets(markdown);
   if (relativeTargets.length > 0) {
     throw new Error(
       `README.md has relative targets that npmjs.com cannot render: ${relativeTargets.join(", ")}`,
     );
   }
+  return markdown;
 }
 
 function copyRootSurface(repoRoot, stageRoot, rootManifest) {
@@ -109,8 +124,11 @@ function copyRootSurface(repoRoot, stageRoot, rootManifest) {
     }
     const destination = join(stageRoot, relativePath);
     mkdirSync(dirname(destination), { recursive: true });
-    if (relativePath === "README.md") assertPublishableReadme(source);
-    cpSync(source, destination, { recursive: true });
+    if (relativePath === "README.md") {
+      writeFileSync(destination, stagedReadme(source, rootManifest), "utf8");
+    } else {
+      cpSync(source, destination, { recursive: true });
+    }
   }
 }
 

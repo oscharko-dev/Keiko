@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { StrictMode, useLayoutEffect, type ReactNode } from "react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 describe("ConfirmDialog actions", () => {
@@ -50,4 +51,71 @@ describe("ConfirmDialog in a small window", () => {
     expect(panel?.style.maxHeight).toContain("32px");
     expect(panel?.style.overflowY).toBe("auto");
   });
+});
+
+// A sibling observes this commit before a passive effect or a queued animation frame can run.
+function Question({ revision }: { readonly revision: string | undefined }): ReactNode {
+  useLayoutEffect(() => {
+    const target =
+      revision === undefined ? screen.getByRole("alertdialog") : screen.getByText("Cancel");
+    expect(target).toHaveFocus();
+  }, [revision]);
+  return null;
+}
+
+function review(revision?: string): ReactNode {
+  return (
+    <StrictMode>
+      <ConfirmDialog
+        title="Push this branch?"
+        body="Others can see this work on the server."
+        cancelLabel="Cancel"
+        confirmLabel="Confirm"
+        {...(revision === undefined ? {} : { cancelFocusKey: revision })}
+        onCancel={(): void => undefined}
+        onConfirm={(): void => undefined}
+      />
+      <Question revision={revision} />
+    </StrictMode>
+  );
+}
+
+it("focuses the safe action before paint on each new question and restores the trigger", async () => {
+  const closed = (
+    <StrictMode>
+      <button>Open</button>
+    </StrictMode>
+  );
+  const view = render(closed);
+  const trigger = screen.getByText("Open");
+  trigger.focus();
+  const question = (key: string): ReactNode => (
+    <StrictMode>
+      <button>Open</button>
+      {review(key)}
+    </StrictMode>
+  );
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    view.rerender(question("first"));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(screen.getByText("Cancel")).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
+  const confirm = screen.getByText("Confirm");
+  confirm.focus();
+  view.rerender(question("first"));
+  expect(confirm).toHaveFocus();
+  view.rerender(question("second"));
+  expect(screen.getByText("Cancel")).toHaveFocus();
+  view.rerender(closed);
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("focuses the dialog before paint for callers without a question key", () => {
+  render(review());
+  expect(screen.getByRole("alertdialog")).toHaveFocus();
 });

@@ -291,6 +291,16 @@ describe("the real register", () => {
     expect(registerProblems(real, repoRoot)).toEqual([]);
   });
 
+  it("keeps every release-critical instrument in the release decision", () => {
+    const critical = real.instruments.filter((entry) => entry.releaseCritical);
+    expect(critical.map((entry) => entry.id).sort()).toEqual([
+      "perf-coding-runtime",
+      "perf-editor-d12",
+      "perf-tool-catalog",
+      "perf-workspace",
+    ]);
+  });
+
   it("lists one row per instrument", () => {
     expect(formatRegister(real).split("\n")).toHaveLength(real.instruments.length + 2);
   });

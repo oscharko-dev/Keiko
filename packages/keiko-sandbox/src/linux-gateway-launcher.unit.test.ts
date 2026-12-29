@@ -13,6 +13,7 @@ import {
 
 const spawnMock = vi.hoisted(() => vi.fn<typeof spawn>());
 const accessMock = vi.hoisted(() => vi.fn<typeof access>());
+const readNamespace = vi.hoisted(() => vi.fn(() => "pid:[2]"));
 const fstatSyncMock = vi.hoisted(() => vi.fn<typeof fstatSync>());
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -27,7 +28,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, fstatSync: fstatSyncMock, readlinkSync: (): string => "pid:[2]" };
+  return { ...actual, fstatSync: fstatSyncMock, readlinkSync: readNamespace };
 });
 
 interface FakeChild {
@@ -159,6 +160,7 @@ describe("Linux gateway launcher in-process orchestration", () => {
     spawnMock.mockReset();
     accessMock.mockReset();
     fstatSyncMock.mockReset();
+    readNamespace.mockReset();
     isolateProcess();
     setProcessProperty("platform", "linux");
     clearPrivateEnvironment();
@@ -354,10 +356,16 @@ describe("Linux gateway launcher in-process orchestration", () => {
     ["another namespace", "pid:[1]", "EPERM"],
     ["its own namespace", "pid:[2]", undefined],
     ["an unknown namespace", undefined, undefined],
+    ["an unreadable namespace", "pid:[1]", "EACCES"],
   ] as const)(
     "ends what the target left behind only when the host runs in %s",
     async (_name, host, code) => {
       const port = await reservePort();
+      if (code === "EACCES") {
+        readNamespace.mockImplementationOnce(() => {
+          throw Object.assign(new Error(code), { code });
+        });
+      }
       installIpcSend((...args: unknown[]): boolean => {
         callbackFrom(args)?.(null);
         return true;
@@ -370,9 +378,10 @@ describe("Linux gateway launcher in-process orchestration", () => {
       vi.stubEnv("KEIKO_LINUX_GATEWAY_HOST_PID_NAMESPACE", host);
       try {
         const run = runLinuxGatewayLauncher(namespaceArgs("bubblewrap", port));
-        if (code === "EPERM") await expect(run).rejects.toThrow("EPERM");
+        if (code === "EPERM" || code === "EACCES") await expect(run).rejects.toThrow(code);
         else await expect(run).resolves.toBe(0);
-        expect(kill.mock.calls).toEqual(code === undefined ? [] : [[-1, "SIGKILL"]]);
+        const shouldKill = code === "EPERM" || code === "ESRCH";
+        expect(kill.mock.calls).toEqual(shouldKill ? [[-1, "SIGKILL"]] : []);
       } finally {
         kill.mockRestore();
         vi.unstubAllEnvs();

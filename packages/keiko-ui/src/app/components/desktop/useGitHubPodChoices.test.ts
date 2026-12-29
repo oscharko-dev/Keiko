@@ -5,6 +5,20 @@ import { ApiError } from "@/lib/api";
 import { GITHUB_CONNECTORS_CHANGED_EVENT } from "@/lib/github-pods-api";
 import { useGitHubPodsCatalog } from "./useGitHubPodChoices";
 
+function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason?: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 // A production bundle may turn the default reader into a new function on every render. Its
 // identity is no reason to read again: one mount reads once, a failure is not retried by itself,
 // and only `reload` reads again.
@@ -19,13 +33,14 @@ it.for([
   "reads the Pods once when its reader is a new function on every render and the server %s",
   async ([, answer]) => {
     const read = vi.fn((_signal?: AbortSignal) => answer());
-    const { result } = renderHook(() => useGitHubPodsCatalog(true, (signal) => read(signal)));
+    const { result, rerender } = renderHook(() =>
+      useGitHubPodsCatalog(true, (signal) => read(signal)),
+    );
     await waitFor(() => {
       expect(result.current.loading).toBe(false);
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    rerender();
+    expect(result.current.loading).toBe(false);
     expect(read).toHaveBeenCalledOnce();
     act(() => {
       result.current.reload();
@@ -53,18 +68,27 @@ const POD = { id: "gh-1", displayName: "Synthetic", connectionCurrent: true } as
 
 function controlledReads(): {
   readonly read: () => Promise<Read>;
-  readonly answer: (index: number, outcome: Read | Error) => void;
+  readonly answer: (index: number, outcome: Read | Error) => Promise<void>;
   readonly settle: (index: number, outcome: Read | Error) => Promise<void>;
 } {
-  const waiting: ((outcome: Promise<Read>) => void)[] = [];
-  const answer = (index: number, outcome: Read | Error): void => {
-    waiting[index]?.(outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome));
+  const waiting: ReturnType<typeof deferred<Read>>[] = [];
+  const answer = async (index: number, outcome: Read | Error): Promise<void> => {
+    const pending = waiting[index];
+    if (pending === undefined) throw new Error("Missing catalog read");
+    if (outcome instanceof Error) {
+      pending.reject(outcome);
+      await expect(pending.promise).rejects.toBe(outcome);
+    } else {
+      pending.resolve(outcome);
+      await pending.promise;
+    }
   };
   return {
-    read: (): Promise<Read> =>
-      new Promise<Read>((resolve) => {
-        waiting.push(resolve);
-      }),
+    read: (): Promise<Read> => {
+      const pending = deferred<Read>();
+      waiting.push(pending);
+      return pending.promise;
+    },
     answer,
     settle: async (index, outcome): Promise<void> => {
       await act(async () => answer(index, outcome));
@@ -93,8 +117,7 @@ it("takes no answer that was asked for before the connectors changed", async () 
   // The old answer arrives before React has shown the change and ended the old read.
   await act(async () => {
     window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
-    answer(0, [POD]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await answer(0, [POD]);
   });
   expect(result.current).toMatchObject({ loading: true, pods: [] });
   expect(result.current.admitPick(POD.id)).toBe(false);

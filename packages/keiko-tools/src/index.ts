@@ -139,6 +139,7 @@ export {
   buildRestorePatch,
   inspectPatch,
   invertPatch,
+  PATCH_SOURCE_MAX_FILE_BYTES,
   projectValidatedPatch,
   renderDryRun,
   validatePatch,

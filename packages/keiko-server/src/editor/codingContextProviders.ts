@@ -66,6 +66,7 @@ import {
 } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
+import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
 import { vaultAsQueryPort } from "../memory-query-port.js";
 import { memoryEffectivelyEnabled } from "../memory-enablement.js";
@@ -79,6 +80,7 @@ import {
 import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import {
   buildLocalKnowledgeScope,
+  type EditorContextOperation,
   retrieveEditorLocalKnowledge,
 } from "./localKnowledgeRetrieval.js";
 
@@ -99,6 +101,8 @@ export interface ProviderOutcome {
 }
 
 export interface ProviderContext {
+  readonly editorOperation?: EditorContextOperation;
+  readonly onKnowledgeRead?: (epoch: KnowledgeEmbeddingEpoch) => void;
   readonly deps: UiHandlerDeps;
   readonly realRoot: string;
   readonly fs: WorkspaceFs;
@@ -834,6 +838,24 @@ function localKnowledgeExcerpts(
   return excerpts;
 }
 
+function knowledgeOutcome(
+  ctx: ProviderContext,
+  store: ReturnType<typeof openStoreForDeps>["store"],
+  outcome: Awaited<ReturnType<typeof retrieveEditorLocalKnowledge>>,
+): ProviderOutcome {
+  if (outcome.kind === "conflict") {
+    return { excerpts: [], omission: omission("local-knowledge", "denied") };
+  }
+  if (outcome.kind === "not-ready" || outcome.noEvidence) {
+    return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
+  }
+  ctx.onKnowledgeRead?.(outcome.epoch);
+  return {
+    excerpts: localKnowledgeExcerpts(ctx, store, outcome.references),
+    omission: undefined,
+  };
+}
+
 export async function runLocalKnowledgeProvider(
   ctx: ProviderContext,
   input: {
@@ -864,17 +886,9 @@ export async function runLocalKnowledgeProvider(
       query,
       ctx.signal,
       ctx.correlationId,
+      ctx.editorOperation ?? "context",
     );
-    if (outcome.kind === "conflict") {
-      return { excerpts: [], omission: omission("local-knowledge", "denied") };
-    }
-    if (outcome.kind === "not-ready" || outcome.noEvidence) {
-      return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
-    }
-    return {
-      excerpts: localKnowledgeExcerpts(ctx, env.store, outcome.references),
-      omission: undefined,
-    };
+    return knowledgeOutcome(ctx, env.store, outcome);
   } catch {
     return { excerpts: [], omission: omission("local-knowledge", "unavailable") };
   } finally {

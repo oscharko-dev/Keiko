@@ -25,6 +25,7 @@ export {
   type KnowledgeLogLevel,
   type KnowledgeLogSink,
 } from "./knowledge-log.js";
+export { withKnowledgeSnapshot } from "./transaction.js";
 export { resolveKnowledgeStorePath, type ResolveKnowledgeStorePathOptions } from "./store-paths.js";
 export {
   openKnowledgeStore,
@@ -69,6 +70,7 @@ export {
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
   reopenChangedPods,
+  resolveActiveCentralEmbedding,
   SEARCH_MODEL_CHANGE_RUNNING_CODE,
   SEARCH_MODEL_CHANGED_CODE,
   isEmptyEmbeddingMigration,

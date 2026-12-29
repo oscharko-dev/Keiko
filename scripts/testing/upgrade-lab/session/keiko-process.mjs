@@ -198,9 +198,10 @@ async function awaitReadiness(state, deps, readinessTimeoutMs) {
 }
 
 /** Terminates the owned process and returns any error so the caller keeps its own reason. */
-function killFailure(state) {
+function killFailure(state, requireLiveServer = false) {
   try {
-    state.terminate();
+    const requested = state.terminate();
+    if (requireLiveServer && !requested) return new Error("the server exited before the kill");
     return undefined;
   } catch (error) {
     return error;
@@ -242,7 +243,7 @@ async function stopClean(state, deps, timeoutMs = CLEAN_STOP_TIMEOUT_MS) {
 }
 
 async function stopUnclean(state, deps) {
-  const failed = killFailure(state);
+  const failed = killFailure(state, true);
   if (failed !== undefined)
     throw new BenchError("stop-unclean", "the kill failed", { cause: failed });
   const finished = await settledWithin(state.exited, OWNED_EXIT_WAIT_MS, deps);
@@ -251,6 +252,8 @@ async function stopUnclean(state, deps) {
     throw new BenchError("stop-unclean", "the server process cleanup failed", {
       cause: finished.error,
     });
+  if (!state.confirmsKill(finished))
+    throw new BenchError("stop-unclean", "the server exited before the forced stop");
   await confirmGone(state, deps, "unclean stop");
   return finished;
 }
@@ -297,6 +300,7 @@ async function readyServer(run, { port, sandbox, ipc, readinessTimeoutMs }, deps
     dataDir: sandbox.dataDir,
     exited: run.exited,
     terminate: run.terminate,
+    confirmsKill: run.confirmsKill,
   };
   const timeLeft = Math.max(0, readinessTimeoutMs - (deps.now() - startedAt));
   await awaitReadiness(state, deps, timeLeft);

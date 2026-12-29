@@ -344,11 +344,12 @@ staged answer and citations, even if a second cutover has returned to the origin
 Retrieval and model-use audit lines record work that already occurred. A new question starts with
 the current indexes.
 
-The central model is the store's **active** model, recorded when the store is first asked (its
-pods' most common model, or the configured one while it holds no pods). A changed configuration
-names only the target: the pods are re-embedded into a shadow table while the old index answers,
-and one transaction cuts every chosen pod over and makes the target active, so no question ever
-combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
+The central model is the store's **active** model. Questions select it without writing to the
+store, including on first use. Pod management records the initial selection. Both use the most
+common model of the existing pods, or the configured one while the store has no pods and no
+change in progress. A changed configuration names only the target. The pods are re-embedded
+into a shadow table while the old index answers. One transaction moves all chosen pods and
+makes the target active, so no question ever combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
 
 Every indexing run holds its pod from start to end (`indexing/active-runs.ts`), and a cutover never
 touches a held pod. Every change of the central model has its own identity, which a stop must name. The

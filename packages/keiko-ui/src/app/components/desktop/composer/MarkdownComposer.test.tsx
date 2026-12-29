@@ -46,6 +46,7 @@ function props(value = ""): MarkdownComposerProps {
 }
 const editors: ComposerEditorController[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const editor of editors.splice(0)) editor.destroy();
   diagnostics.report.mockClear();
 });
@@ -516,6 +517,7 @@ describe("Markdown composer editing", () => {
     act(() => config.inputRef.current?.setSelectionRange(4, 4));
   });
   it("coalesces controlled draft updates and cancels them when the chat changes", async (): Promise<void> => {
+    vi.useFakeTimers();
     const config = props();
     const rendered = render(<MarkdownComposer {...config} />);
     const first = config.inputRef.current;
@@ -526,24 +528,25 @@ describe("Markdown composer editing", () => {
     });
     expect(config.onChange).not.toHaveBeenCalled();
     await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
+      await vi.advanceTimersByTimeAsync(25);
     });
     expect(config.onChange).toHaveBeenCalledExactlyOnceWith("ab", 2);
     act(() => first.view.dispatch(first.view.state.tr.insertText("c")));
     rendered.rerender(<MarkdownComposer {...config} documentKey="chat-2" />);
     await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
+      await vi.advanceTimersByTimeAsync(25);
     });
     expect(config.onChange).toHaveBeenCalledTimes(1);
   });
   it("keeps newer native edits when React acknowledges an older published draft", async (): Promise<void> => {
+    vi.useFakeTimers();
     const config = props();
     const rendered = render(<MarkdownComposer {...config} />);
     const editor = config.inputRef.current;
     if (!(editor instanceof ComposerEditorController)) throw new TypeError("Missing composer");
     act(() => type(editor, "SE"));
     await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
+      await vi.advanceTimersByTimeAsync(25);
     });
     expect(config.onChange).toHaveBeenLastCalledWith("SE", 2);
     act(() => type(editor, "L"));
@@ -551,6 +554,7 @@ describe("Markdown composer editing", () => {
     expect(serializeComposerMarkdown(editor.view.state.doc)).toBe("SEL");
   });
   it("cancels a pending local publication when an external draft replaces it", async (): Promise<void> => {
+    vi.useFakeTimers();
     const config = props();
     const rendered = render(<MarkdownComposer {...config} />);
     const editor = config.inputRef.current;
@@ -559,7 +563,7 @@ describe("Markdown composer editing", () => {
     rendered.rerender(<MarkdownComposer {...config} value="external" />);
     expect(serializeComposerMarkdown(editor.view.state.doc)).toBe("external");
     await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 25));
+      await vi.advanceTimersByTimeAsync(25);
     });
     expect(config.onChange).not.toHaveBeenCalled();
   });

@@ -2,7 +2,10 @@
 // native and customer jobs executes, including the standard account action.
 import { stepRefusal } from "../../verify-mac-proof.mjs";
 
-const harness = "node scripts/testing/qualify-coding-workbench-customer-shape.mjs";
+// The workflow reaches the harness through `npm run`, which puts the workspace's own tools first on
+// PATH. The harness needs them (the pinned corepack), so a direct guest call adds the same entry.
+const harness =
+  'PATH="$PWD/node_modules/.bin:$PATH" node scripts/testing/qualify-coding-workbench-customer-shape.mjs';
 const archive = '"$RUNNER_TEMP/keiko-root.tgz"';
 const account = ".github/actions/macos-standard-account/action.yml";
 

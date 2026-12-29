@@ -145,7 +145,7 @@ function keikoEnvironment(home, nexus, denyProxy) {
   };
 }
 
-async function runCase(entry, ctx) {
+export async function runCase(entry, ctx) {
   const started = Date.now();
   try {
     const details = await entry.run(ctx);
@@ -157,8 +157,11 @@ async function runCase(entry, ctx) {
       details,
     };
   } catch (error) {
-    const reason =
-      error instanceof CaseFailure ? error.message : `error:${error?.name ?? "unknown"}`;
+    // Only a case assertion can supply a verdict. Let the CLI report an interrupted lab
+    // through its exit-2 path without printing arbitrary client output.
+    if (!(error instanceof CaseFailure))
+      throw new Error(`case interrupted: ${entry.id}`, { cause: error });
+    const reason = error.message;
     const gatewayRefusals = ctx.tap.refusals(started);
     return {
       id: entry.id,

@@ -902,6 +902,7 @@ describe("one waiter takes one slot", () => {
         request: base.request,
         query: async () => {
           const snapshot = await base.query();
+          expect(vi.isFakeTimers()).toBe(true);
           await new Promise((resolve) => window.setTimeout(resolve, 50));
           return snapshot;
         },

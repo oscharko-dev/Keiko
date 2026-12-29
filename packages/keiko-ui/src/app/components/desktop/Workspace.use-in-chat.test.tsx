@@ -44,7 +44,10 @@ afterEach(() => {
 });
 
 it("answers a Use in chat click made while the bridge chunk is still loading", async () => {
-  const api = workspaceApiFixture();
+  const api = workspaceApiFixture({
+    add: vi.fn(() => "node-1"),
+    currentWindowStack: () => ["chat-1", "node-1"],
+  });
   const openChat = vi.fn(() => "chat-1");
   const diagnostics: string[] = [];
   setClientDiagnosticWriter((message) => diagnostics.push(message));
@@ -71,7 +74,7 @@ it("answers a Use in chat click made while the bridge chunk is still loading", a
       />
     );
   };
-  render(view([]));
+  const { rerender } = render(view([]));
 
   expect(dispatchUseInChat(HANDBOOK)).toBe(true);
   expect(dispatchUseInChat(HANDBOOK)).toBe(true);
@@ -85,7 +88,20 @@ it("answers a Use in chat click made while the bridge chunk is still loading", a
     await vi.dynamicImportSettled();
   });
   await vi.waitFor(() => expect(openChat).toHaveBeenCalledOnce());
-  expect(api.add).toHaveBeenCalledOnce();
+  expect(api.add).toHaveBeenCalledExactlyOnceWith("connector", {
+    presentation: "node",
+    selectedKind: HANDBOOK.kind,
+    selectedId: HANDBOOK.id,
+    selectedLabel: HANDBOOK.label,
+    selectedState: HANDBOOK.lifecycleState,
+  });
+  const frame = { x: 0, y: 0, w: 340, h: 300, max: false };
+  const chat: AppWindow = { ...frame, id: "chat-1", type: "chat", z: 1, cfg: {} };
+  const node: AppWindow = { ...frame, id: "node-1", type: "connector", z: 2, cfg: {} };
+  rerender(view([chat, node]));
+  expect(api.connect).not.toHaveBeenCalled();
+  rerender(view([{ ...chat, cfg: { chatId: "conversation-1" } }, node]));
+  expect(api.connect).toHaveBeenCalledExactlyOnceWith("node-1", "chat-1", expect.any(Function));
 
   // From here on the mounted bridge answers directly, and nothing is held for a later mount.
   act(() => {

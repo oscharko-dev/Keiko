@@ -902,15 +902,10 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
 
       await user.click(screen.getByRole("button", { name: "Clone from URL" }));
 
-      // requestAnimationFrame is used; run pending timers via act
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      });
-
       const dialog = screen.getByRole("dialog");
       const inputs = within(dialog).getAllByRole("textbox");
       // First visible input (Repository URL) should receive focus
-      expect(inputs[0]).toHaveFocus();
+      await waitFor(() => expect(inputs[0]).toHaveFocus());
     });
 
     it("Tab key wraps focus within the dialog (focus trap)", async () => {

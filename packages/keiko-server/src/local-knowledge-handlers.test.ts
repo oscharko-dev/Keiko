@@ -22,6 +22,7 @@ import {
   capsuleCanAnswer,
   createCapsule,
   createCapsuleSet,
+  deleteCapsule,
   getCapsule,
   listCapsules,
   openKnowledgeStore,
@@ -2815,6 +2816,87 @@ describe("local-knowledge handlers", () => {
     expect(result.status).toBe(503);
     expect(JSON.stringify(result.body)).toContain("Local knowledge storage is unavailable.");
     expect(JSON.stringify(result.body)).not.toContain("manhattan");
+  });
+
+  it("reads configured Pod health while another connection has the write lock", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    try {
+      const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
+        store._internal.db.exec("BEGIN IMMEDIATE");
+        return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
+      });
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: capId } },
+        { ...depsFor(tmp), localKnowledgeOcrAdapter: { kind: "ocr", ocrPage } },
+      );
+      expect(ocrPage).toHaveBeenCalledOnce();
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ capsule: { id: capId }, health: { chunkCount: 0 } });
+    } finally {
+      store.close();
+    }
+  });
+
+  it("returns 404 if the Pod disappears during capability discovery", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    try {
+      const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
+        deleteCapsule(store, capId);
+        return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
+      });
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: capId } },
+        { ...depsFor(tmp), localKnowledgeOcrAdapter: { kind: "ocr", ocrPage } },
+      );
+      expect(ocrPage).toHaveBeenCalledOnce();
+      expect(result.status).toBe(404);
+      expect(JSON.stringify(result.body)).not.toContain("Audit Capsule");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("reads one Pod version when an indexing job finishes during capability discovery", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    updateCapsuleState(store, capId, "indexing");
+    try {
+      const ocrPage = vi.fn<OcrAdapter["ocrPage"]>(() => {
+        seedIndexedChunk(store, capId, tmp);
+        store._internal.db
+          .prepare(
+            `INSERT INTO indexing_jobs (
+              id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents,
+              processed_documents, failed_documents, skipped_documents, cancellation_requested
+            ) VALUES ('job-finished', :c, '["src-context"]', 12, 13, 'succeeded', 1, 1, 0, 0, 0)`,
+          )
+          .run({ c: capId });
+        updateCapsuleState(store, capId, "ready");
+        return Promise.resolve({ ok: false, reason: "ocr-not-configured" });
+      });
+
+      const result = await handleGetLocalKnowledgeCapsule(
+        { ...baseCtx(tmp, "GET"), params: { capsuleId: capId } },
+        { ...depsFor(tmp), localKnowledgeOcrAdapter: { kind: "ocr", ocrPage } },
+      );
+
+      expect(ocrPage).toHaveBeenCalledOnce();
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({
+        capsule: { sourceIds: ["src-context"], lifecycleState: "ready" },
+        health: { sourceIds: ["src-context"], chunkCount: 1 },
+        sources: [{ sourceId: "src-context", indexedCount: 1 }],
+        indexingJobs: [{ id: "job-finished", status: "succeeded", processedDocuments: 1 }],
+        indexingJobsTotal: 1,
+      });
+    } finally {
+      store.close();
+    }
   });
 
   it("returns capsule detail with health, source stats, diagnostics, and jobs", async () => {

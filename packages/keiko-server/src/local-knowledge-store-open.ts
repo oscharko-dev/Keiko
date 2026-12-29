@@ -1,13 +1,13 @@
 import { dirname } from "node:path";
 import type { CapsuleHealth, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
-import type {
-  KnowledgeStore,
-  VectorIndexOptions,
-  VectorIndexUnexpectedFailureDiagnostic,
-} from "@oscharko-dev/keiko-local-knowledge";
 import {
+  type KnowledgeStore,
+  type VectorIndexOptions,
+  type VectorIndexUnexpectedFailureDiagnostic,
   createLocalKnowledgeStoreVectorIndexPort,
   findResumableJob,
+  interruptedIndexingJobs,
+  type InterruptedIndexingJob,
   isPodBeingIndexed,
   KnowledgeStoreError,
   openKnowledgeStore,
@@ -27,12 +27,6 @@ import {
 import { processServerLogSink } from "./process-log-sink.js";
 
 type ResumableIndexingJobRecord = NonNullable<ReturnType<typeof findResumableJob>>;
-
-interface RecoverableRunningJobRow {
-  readonly id: string;
-  readonly capsule_id: string;
-  readonly cancellation_requested: number;
-}
 
 export interface IndexingRecoveryCandidate {
   readonly state: NonNullable<CapsuleHealth["indexingRecovery"]>["state"];
@@ -59,8 +53,23 @@ function isValidResumeSourceIds(sourceIds: readonly string[]): boolean {
   );
 }
 
-function isValidResumableJob(job: ResumableIndexingJobRecord): boolean {
+type RecoveryFacts = Pick<ResumableIndexingJobRecord, "id" | "sourceIds" | "resumeToken">;
+
+function isValidResumableJob(job: RecoveryFacts): boolean {
   return isValidResumeToken(job.resumeToken) && isValidResumeSourceIds(job.sourceIds);
+}
+
+export function indexingRecoveryState(
+  capsuleId: KnowledgeCapsuleId,
+  job: RecoveryFacts,
+): IndexingRecoveryCandidate["state"] | undefined {
+  if (
+    localKnowledgeIndexingRegistry.isActiveCapsule(String(capsuleId)) ||
+    localKnowledgeIndexingRegistry.isActiveJob(job.id)
+  ) {
+    return "active";
+  }
+  return isValidResumableJob(job) ? "resumable" : undefined;
 }
 
 export function findIndexingRecoveryCandidate(
@@ -69,45 +78,16 @@ export function findIndexingRecoveryCandidate(
 ): IndexingRecoveryCandidate | undefined {
   const job = findResumableJob(store, capsuleId);
   if (job === undefined) return undefined;
-  if (
-    localKnowledgeIndexingRegistry.isActiveCapsule(String(capsuleId)) ||
-    localKnowledgeIndexingRegistry.isActiveJob(job.id)
-  ) {
-    return { state: "active", job };
-  }
-  return isValidResumableJob(job) ? { state: "resumable", job } : undefined;
+  const state = indexingRecoveryState(capsuleId, job);
+  return state === undefined ? undefined : { state, job };
 }
 
-function isActiveRunningRow(row: RecoverableRunningJobRow): boolean {
-  return (
-    // A connector sync or a manual refresh holds its pod without an entry in the registry.
-    isPodBeingIndexed(row.capsule_id as KnowledgeCapsuleId) ||
-    localKnowledgeIndexingRegistry.isActiveCapsule(row.capsule_id) ||
-    localKnowledgeIndexingRegistry.isActiveJob(row.id)
-  );
-}
-
-function candidateForRow(
-  store: KnowledgeStore,
-  row: RecoverableRunningJobRow,
-  resumableByCapsule: Map<string, ResumableIndexingJobRecord | undefined>,
-): ResumableIndexingJobRecord | undefined {
-  if (!resumableByCapsule.has(row.capsule_id)) {
-    resumableByCapsule.set(
-      row.capsule_id,
-      findResumableJob(store, row.capsule_id as KnowledgeCapsuleId),
-    );
-  }
-  return resumableByCapsule.get(row.capsule_id);
-}
-
-function shouldPreserveRunningRow(
-  row: RecoverableRunningJobRow,
-  candidate: ResumableIndexingJobRecord | undefined,
-): boolean {
-  return (
-    row.cancellation_requested !== 1 && candidate?.id === row.id && isValidResumableJob(candidate)
-  );
+function shouldPreserveRunningRow(row: InterruptedIndexingJob): boolean {
+  const { capsuleId, latest, cancellationRequested } = row;
+  // A connector sync or manual refresh holds its Pod without an entry in the registry.
+  if (isPodBeingIndexed(capsuleId)) return true;
+  const state = indexingRecoveryState(capsuleId, row);
+  return state === "active" || (latest && !cancellationRequested && state === "resumable");
 }
 
 /**
@@ -120,26 +100,10 @@ export function recoverAbandonedIndexingJobs(
   store: KnowledgeStore,
   diagnostics?: ServerDiagnosticSink,
 ): void {
-  const rows = store._internal.db
-    .prepare(
-      [
-        "SELECT id, capsule_id, cancellation_requested",
-        "FROM indexing_jobs",
-        "WHERE status = 'running'",
-        "ORDER BY started_at ASC, id DESC",
-      ].join(" "),
-    )
-    .all() as unknown as readonly RecoverableRunningJobRow[];
-  if (rows.length === 0) {
-    return;
-  }
-  const resumableByCapsule = new Map<string, ResumableIndexingJobRecord | undefined>();
-  for (const row of rows) {
-    if (isActiveRunningRow(row)) continue;
-    const candidate = candidateForRow(store, row, resumableByCapsule);
-    if (shouldPreserveRunningRow(row, candidate)) continue;
+  for (const row of interruptedIndexingJobs(store)) {
+    if (shouldPreserveRunningRow(row)) continue;
     try {
-      settleInterruptedPod(store, row.capsule_id as KnowledgeCapsuleId, row.id);
+      settleInterruptedPod(store, row.capsuleId, row.id);
     } catch (error) {
       emitServerDiagnostic(
         diagnostics,

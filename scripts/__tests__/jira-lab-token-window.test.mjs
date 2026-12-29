@@ -218,13 +218,15 @@ it("waits for another active lane before creating or retiring a PAT", async () =
   const lanes = join(f.session.directory, "lanes");
   mkdirSync(lanes);
   writeFileSync(join(lanes, String(other)), "active\n", { mode: 0o600 });
+  const isAlive = vi.fn(() => true);
   const operation = ensureFixtureToken(f.session, "admin", 3600, {
     pollMs: 1,
-    isAlive: () => true,
+    isAlive,
     log: () => undefined,
   });
   try {
-    await new Promise((resolve) => globalThis.setTimeout(resolve, 20));
+    // A second look at the other lane shows that this one is waiting for it.
+    await vi.waitFor(() => expect(isAlive.mock.calls.length).toBeGreaterThan(1));
     expect(native.mock.calls.some((call) => call[1] !== "GET")).toBe(false);
     expect(readFileSync(f.path, "utf8")).toBe("synthetic-old-private-token");
   } finally {

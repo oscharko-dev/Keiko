@@ -24,7 +24,8 @@ import {
   otherSteps,
   otherStepReasons,
   gitIn as checkGit,
-  main,
+  main as beforePush,
+  scanGroup,
   plan,
   PREPARATION,
   runsAlone,
@@ -72,6 +73,11 @@ vi.mock("../lib/host-npm-invocation.mjs", async (load) => {
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
 // The same for the workflow scan, which workflow-scan.test.mjs covers.
 vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
+
+// These synthetic workflows have no hygiene or CodeQL jobs. push-analysis.test.mjs exercises both.
+function main(args, cwd, options) {
+  return beforePush(args, cwd, { analyze: () => ({}), ...options });
+}
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const REPOSITORY = resolve(WORKFLOWS, "..", "..");
@@ -422,7 +428,12 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const note = `require('node:fs').writeFileSync('${seen}', process.env.KEIKO_EVIDENCE_DIR)`;
     checkout({ build: `node -e "${note}; setTimeout(() => {}, 20000)"` });
     const script = join(REPOSITORY, "scripts", "check-before-push.mjs");
-    const child = spawn(process.execPath, [script], { cwd: root, detached: true });
+    const command = `import { main } from ${JSON.stringify(script)};
+      process.exitCode = await main([], process.cwd(), { analyze: () => ({}) });`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", command], {
+      cwd: root,
+      detached: true,
+    });
     const ended = once(child, "exit");
     await vi.waitUntil(() => existsSync(seen) && readFileSync(seen, "utf8") !== "", {
       timeout: 15_000,
@@ -1212,5 +1223,15 @@ describe("the workflow steps with no npm or node command", () => {
       otherSteps([readFileSync(join(folder, name), "utf8")]),
     );
     expect(found.filter((step, index) => found.indexOf(step) !== index)).toEqual([]);
+  });
+});
+
+describe("standalone preflight groups", () => {
+  it("refuses an unknown group, a dirty index and an unresolved base before scanning", () => {
+    const git = vi.fn(() => "untracked");
+    expect(() => scanGroup(["--group", "other"], ".", git)).toThrow(/Expected/u);
+    expect(() => scanGroup(["--group", "analysis"], ".", git)).toThrow(/Commit/u);
+    git.mockReturnValueOnce("").mockReturnValueOnce(undefined);
+    expect(() => scanGroup(["--group", "workflows"], ".", git)).toThrow(/range/u);
   });
 });

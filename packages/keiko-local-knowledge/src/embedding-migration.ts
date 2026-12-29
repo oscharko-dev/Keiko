@@ -99,32 +99,41 @@ export function readActiveCentralEmbeddingEpoch(store: KnowledgeStore): number {
   return readActiveRecord(store._internal.db)?.epoch ?? 0;
 }
 
-// The first time a store is asked, it records its active model. A store that already holds pods
-// adopts the model most of them were indexed with, so an upgrade never re-points existing pods to a
-// newly configured model. While a store holds no pod and no change runs, there is nothing to
-// re-index, so its active model simply follows the configured one. Otherwise only a cutover changes
-// it, so a configuration change never re-points the query model of existing pods on its own.
+// A legacy store starts on the model most of its Pods already use. An empty store follows
+// configuration until a migration starts. Both reads and publication must make the same choice.
+function selectActiveModel(
+  db: Db,
+  existing: CentralEmbeddingModelRef | undefined,
+  configured: CentralEmbeddingModelRef,
+): CentralEmbeddingModelRef {
+  const podModel = mostCommonPodModel(db);
+  const followsConfig = podModel === undefined && readMigrationTarget(db) === undefined;
+  const model = followsConfig ? configured : (existing ?? podModel ?? configured);
+  return { modelId: model.modelId, provider: model.provider };
+}
+
+/** A question must work even while another connection has the write lock. */
+export function resolveActiveCentralEmbedding(
+  store: KnowledgeStore,
+  configured: CentralEmbeddingModelRef,
+): CentralEmbeddingModelRef {
+  const db = store._internal.db;
+  return selectActiveModel(db, readActiveRecord(db), configured);
+}
+
+/** Only a management operation records the first model or advances an empty store. */
 export function adoptActiveCentralEmbedding(
   store: KnowledgeStore,
   configured: CentralEmbeddingModelRef,
 ): CentralEmbeddingModelRef {
   const db = store._internal.db;
   const existing = readActiveRecord(db);
-  const podModel = mostCommonPodModel(db);
-  if (podModel === undefined && readMigrationTarget(db) === undefined) {
-    const followed = { modelId: configured.modelId, provider: configured.provider };
-    if (existing === undefined || !sameModelRef(existing, followed)) {
-      writeMeta(db, ACTIVE_KEY, {
-        ...followed,
-        epoch: existing === undefined ? 0 : existing.epoch + 1,
-      });
-    }
-    return followed;
+  const active = selectActiveModel(db, existing, configured);
+  if (existing === undefined || !sameModelRef(existing, active)) {
+    const epoch = existing === undefined ? 0 : existing.epoch + 1;
+    writeMeta(db, ACTIVE_KEY, { ...active, epoch });
   }
-  if (existing !== undefined) return { modelId: existing.modelId, provider: existing.provider };
-  const adopted = podModel ?? { modelId: configured.modelId, provider: configured.provider };
-  writeMeta(db, ACTIVE_KEY, { ...adopted, epoch: 0 });
-  return adopted;
+  return active;
 }
 
 function sameModelRef(left: CentralEmbeddingModelRef, right: CentralEmbeddingModelRef): boolean {

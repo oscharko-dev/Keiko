@@ -13,9 +13,17 @@ import type {
   KnowledgeCapsuleId,
   LargeDocumentJobProgress,
 } from "@oscharko-dev/keiko-contracts";
-import { checkpointCompatibility } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
+import {
+  checkpointCompatibility,
+  isTerminalExtractionPhase,
+} from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 
-import { listExtractionCheckpoints, selectExtractionCheckpoint } from "./checkpoint-persist.js";
+import {
+  listExtractionCheckpoints,
+  parseDiagnostics,
+  selectExtractionCheckpoint,
+  totalPagesOf,
+} from "./checkpoint-persist.js";
 import type { KnowledgeStore } from "../store.js";
 
 export type CheckpointResumeDecision =
@@ -52,7 +60,12 @@ export function resolveExtractionResume(
 // standard path is read whole every time: it is never "large", and it has no place to resume from,
 // even though its checkpoint rests at "extracted". Every view of large documents (the pod page's
 // list, the resume button, "place kept" in the pod row, the running document of a run) reads this.
-export function isLargeDocumentCheckpoint(checkpoint: ExtractionCheckpointRecord): boolean {
+type ResumeFacts = Pick<
+  ExtractionCheckpointRecord,
+  "strategy" | "phase" | "chunkCursor" | "terminalDiagnostics"
+>;
+
+export function isLargeDocumentCheckpoint(checkpoint: ResumeFacts): boolean {
   return checkpoint.strategy !== "standard-buffer";
 }
 
@@ -69,12 +82,12 @@ export function listLargeDocumentCheckpoints(
 // these spends a retry, and the next run goes on from the passages, so the batch cap bounds one run and
 // not the document. The checkpoint of a document that failed on its pages or on cutting them counts no
 // passages.
-export function failedWhileEmbedding(checkpoint: ExtractionCheckpointRecord): boolean {
+export function failedWhileEmbedding(checkpoint: ResumeFacts): boolean {
   return checkpoint.phase === "failed" && checkpoint.chunkCursor > 0;
 }
 
 /** A page write failed while the earlier extraction checkpoint was still usable. */
-export function failedToStoreReading(checkpoint: ExtractionCheckpointRecord): boolean {
+export function failedToStoreReading(checkpoint: ResumeFacts): boolean {
   return (
     checkpoint.phase === "failed" &&
     checkpoint.chunkCursor === 0 &&
@@ -85,7 +98,7 @@ export function failedToStoreReading(checkpoint: ExtractionCheckpointRecord): bo
 // A checkpoint is resumable for UI/BFF purposes when it belongs to a large document and carries
 // progress that is neither complete nor a hard failure (it stopped mid-flight, was cancelled or
 // failed while its passages were embedded).
-export function isResumableCheckpoint(checkpoint: ExtractionCheckpointRecord): boolean {
+export function isResumableCheckpoint(checkpoint: ResumeFacts): boolean {
   if (!isLargeDocumentCheckpoint(checkpoint)) return false;
   if (checkpoint.phase === "complete") return false;
   return (
@@ -123,4 +136,78 @@ export function listResumableDocuments(
   return listLargeDocumentCheckpoints(store, capsuleId)
     .filter(isResumableCheckpoint)
     .map((checkpoint) => checkpoint.documentId);
+}
+
+interface CheckpointCountersRow {
+  readonly capsule_id: KnowledgeCapsuleId;
+  readonly document_id: DocumentId;
+  readonly strategy: ExtractionCheckpointRecord["strategy"];
+  readonly phase: ExtractionCheckpointRecord["phase"];
+  readonly page_cursor: number;
+  readonly total_pages: number | null;
+  readonly chunk_cursor: number;
+  readonly embedded_chunk_cursor: number;
+  readonly failure: string | null;
+}
+
+type CurrentDocument = Pick<
+  LargeDocumentJobProgress,
+  "documentId" | "phase" | "processedPages" | "totalPages" | "chunkCount" | "embeddedChunkCount"
+>;
+
+export interface PodReadingCounters {
+  resumableDocuments: number;
+  largeDocument?: CurrentDocument;
+}
+
+// A resume after a failed page write is the only decision here that needs a diagnostic.
+// In particular, keep the full fingerprint and the learned page furniture off the list path.
+const READING_COUNTERS_SQL = [
+  "SELECT capsule_id, document_id, strategy, phase, page_cursor, total_pages,",
+  " chunk_cursor, embedded_chunk_cursor,",
+  " CASE WHEN phase = 'failed' AND chunk_cursor = 0 THEN terminal_diagnostics_json END AS failure",
+  "FROM extraction_checkpoints WHERE strategy <> 'standard-buffer' AND phase <> 'complete'",
+  "ORDER BY capsule_id, updated_at DESC, document_id ASC",
+].join(" ");
+
+function canContinueReading(row: CheckpointCountersRow): boolean {
+  return isResumableCheckpoint({
+    strategy: row.strategy,
+    phase: row.phase,
+    chunkCursor: row.chunk_cursor,
+    terminalDiagnostics: row.failure === null ? [] : parseDiagnostics(row.failure),
+  });
+}
+
+function readingProgress(row: CheckpointCountersRow): CurrentDocument {
+  return {
+    documentId: row.document_id,
+    phase: row.phase,
+    processedPages: row.page_cursor,
+    chunkCount: row.chunk_cursor,
+    embeddedChunkCount: row.embedded_chunk_cursor,
+    ...totalPagesOf(row.total_pages),
+  };
+}
+
+/** Count resumable large documents and retain only the newest live cursor in each Pod. */
+export function podReadingCounters(
+  store: KnowledgeStore,
+): ReadonlyMap<KnowledgeCapsuleId, PodReadingCounters> {
+  const totals = new Map<KnowledgeCapsuleId, PodReadingCounters>();
+  const statement = store._internal.db.prepare(READING_COUNTERS_SQL);
+  for (const raw of statement.iterate()) {
+    const row = raw as unknown as CheckpointCountersRow;
+    const counts = totals.get(row.capsule_id) ?? { resumableDocuments: 0 };
+    if (canContinueReading(row)) counts.resumableDocuments += 1;
+    if (
+      counts.largeDocument === undefined &&
+      !isTerminalExtractionPhase(row.phase) &&
+      row.phase !== "embedded"
+    ) {
+      counts.largeDocument = readingProgress(row);
+    }
+    totals.set(row.capsule_id, counts);
+  }
+  return totals;
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchWorkspaceSearch } from "@/lib/api";
@@ -83,7 +83,6 @@ describe("SearchPanel a11y", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search files and symbols" }), {
       target: { value: "needle" },
     });
-    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 260)));
     await screen.findByText("test/app.test.ts");
 
     expect(await axe(container)).toHaveNoViolations();

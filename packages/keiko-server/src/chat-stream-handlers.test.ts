@@ -5166,6 +5166,32 @@ describe("desktop chat SSE streaming handler", () => {
         regenerated: handleRegenerateDesktopChat,
       }[mode];
 
+      async function incompleteTurn(
+        chatId: string,
+        model: ModelPort,
+        reason: "length" | "error" | "cancelled",
+      ): Promise<{ captured: CapturedRes; outcome: unknown }> {
+        const captured = captureRes();
+        const records: import("./diagnostics-log.js").ServerDiagnosticRecord[] = [];
+        const correlationId = `incomplete-${mode}-${reason}`;
+        const outcome = await handler(
+          { ...routeContext(turnInput(chatId), captured.res), correlationId },
+          deps(model, { diagnostics: { record: (record) => records.push(record) } }),
+        );
+        expect(records).toHaveLength(1);
+        const exhausted = reason === "length";
+        expect(records[0]).toMatchObject({
+          correlationId,
+          code: exhausted ? "GATEWAY_OUTPUT_EXHAUSTED" : "GATEWAY_PROVIDER_ERROR",
+          errorClass: exhausted ? "ProviderOutputExhaustedError" : "ProviderError",
+          message: "server-operation-failed",
+          source: mode === "streamed" ? "chat.stream" : "chat.send",
+        });
+        const evidence = JSON.stringify(records);
+        expect(evidence).not.toMatch(/The total is 12|compute the total|original answer/u);
+        return { captured, outcome };
+      }
+
       function turnInput(
         chatId: string,
         clientTurn: { readonly clientTurnId?: string } = {
@@ -5435,8 +5461,7 @@ describe("desktop chat SSE streaming handler", () => {
             yield await Promise.resolve({ type: "done", response });
           },
         };
-        const captured = captureRes();
-        const outcome = await handler(routeContext(turnInput(chatId), captured.res), deps(model));
+        const { captured, outcome } = await incompleteTurn(chatId, model, "length");
         const code =
           mode === "streamed"
             ? (eventFrames(parseSse(captured.writes))[0] as { data: { code: string } }).data.code
@@ -5456,8 +5481,7 @@ describe("desktop chat SSE streaming handler", () => {
               yield await Promise.resolve({ type: "done", response });
             },
           };
-          const captured = captureRes();
-          const outcome = await handler(routeContext(turnInput(chatId), captured.res), deps(model));
+          const { captured, outcome } = await incompleteTurn(chatId, model, finishReason);
           if (mode === "streamed") {
             expect(eventFrames(parseSse(captured.writes))).toMatchObject([
               { event: "error", data: { code: "GATEWAY_PROVIDER_ERROR" } },

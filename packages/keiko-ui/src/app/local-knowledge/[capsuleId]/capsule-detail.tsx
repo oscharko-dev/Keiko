@@ -98,6 +98,7 @@ import {
   ActionsMenu,
   type ActionsMenuItem,
 } from "@/app/components/desktop/widgets/shared/ActionsMenu";
+import { useFocusFallback } from "@/app/components/desktop/useFocusFallback";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
 import { DisconnectConfirmDialog } from "../disconnect-dialog";
@@ -1752,6 +1753,7 @@ function coverageTone(coverage: CoverageQuality): StatusTone {
 }
 
 interface IndexingRecoverySectionProps {
+  readonly focus: ReturnType<typeof useFocusFallback<HTMLElement>>;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly recovery: NonNullable<CapsuleHealth["indexingRecovery"]>;
   readonly onActionComplete: () => void;
@@ -1761,6 +1763,7 @@ interface IndexingRecoverySectionProps {
 function IndexingRecoverySection({
   capsuleId,
   recovery,
+  focus,
   onActionComplete,
   resumeImpl,
 }: IndexingRecoverySectionProps): ReactNode {
@@ -1778,6 +1781,7 @@ function IndexingRecoverySection({
   const title = t("localKnowledge.detail.recovery.title");
   return (
     <InlineMessage
+      {...focus}
       tone="warn"
       title={title}
       icon={<LevelGlyph level="warn" />}
@@ -1788,7 +1792,7 @@ function IndexingRecoverySection({
       actions={
         <Button
           variant="primary"
-          disabled={busy}
+          working={busy}
           aria-label={t("localKnowledge.detail.recovery.resumeAria")}
           onClick={() => void handleResume()}
         >
@@ -1836,6 +1840,7 @@ function LargeDocumentRow({
 }
 
 interface LargeDocumentSectionProps {
+  readonly focus: ReturnType<typeof useFocusFallback<HTMLElement>>;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly health: CapsuleLargeDocumentHealth;
   readonly onActionComplete: () => void;
@@ -1857,6 +1862,7 @@ export function resumeButtonLabel(busy: boolean, resumableCount: number, t: I18n
 function LargeDocumentSection({
   capsuleId,
   health,
+  focus,
   onActionComplete,
   jobActive,
   canResume,
@@ -1877,7 +1883,7 @@ function LargeDocumentSection({
     resume(() => (resumeImpl ?? resumeCapsuleLargeDocuments)(capsuleId));
 
   return (
-    <section aria-labelledby="lkd-large-doc-heading" className="lkd-status-section">
+    <section {...focus} aria-labelledby="lkd-large-doc-heading" className="lkd-status-section">
       <div className="lkd-section-title-row">
         <SectionHeading help={t("localKnowledge.detail.help.largeDocuments")}>
           <span id="lkd-large-doc-heading">{t("localKnowledge.detail.large.title")}</span>
@@ -1918,18 +1924,18 @@ function LargeDocumentSection({
         </ul>
       ) : null}
       {canResume && health.resumableDocuments.length > 0 ? (
-        <button
+        <Button
           type="button"
           onClick={() => {
             void handleResume();
           }}
-          disabled={busy || jobActive}
+          working={busy}
+          disabled={jobActive && !busy}
           aria-label={t("localKnowledge.detail.large.resumeAria")}
           title={t("localKnowledge.detail.help.largeResume")}
-          className="lk-action-button"
         >
           {resumeButtonLabel(busy, health.resumableDocuments.length, t)}
-        </button>
+        </Button>
       ) : null}
       {error !== null ? <PodErrorNotice failed="resume" {...error} /> : null}
     </section>
@@ -2070,11 +2076,13 @@ function PodStateLine({ data }: { readonly data: CapsuleDetailData }): ReactNode
  * While a run is under way the bar of documents sits right under it (knowledge-pods.html#create).
  */
 function PodPageHeader({
+  titleRef,
   data,
   liveData,
   actions,
   rename,
 }: {
+  readonly titleRef: RefObject<HTMLHeadingElement | null>;
   readonly data: CapsuleDetailData;
   /** What the run's poll last read; the state line counts along with it while a run is watched. */
   readonly liveData: CapsuleDetailData | null;
@@ -2089,7 +2097,9 @@ function PodPageHeader({
       </span>
       <div className={podRowStyles.cmpHeadText}>
         <div className={podRowStyles.cmpTitleRow}>
-          <h1 className={`lk-title ${detailStyles.podTitle}`}>{data.capsule.displayName}</h1>
+          <h1 ref={titleRef} tabIndex={-1} className={`lk-title ${detailStyles.podTitle}`}>
+            {data.capsule.displayName}
+          </h1>
           {rename}
         </div>
         <PodStateLine data={liveData ?? data} />
@@ -2333,12 +2343,13 @@ function DocumentsSection({
 }
 
 interface TechnicalDetailsProps {
+  readonly resumeTarget: () => HTMLElement | null;
+  readonly refresh: () => void;
   readonly capsuleId: KnowledgeCapsuleId;
   readonly data: CapsuleDetailData;
   /** What a watched run's poll last read; the summary cards follow it while a run is under way. */
   readonly liveData: CapsuleDetailData | null;
   readonly maintenance: ReactNode;
-  readonly reload: () => void;
   readonly beginReplacement: CapsuleDetailState["beginReplacement"];
   readonly resumeImpl: typeof resumeCapsuleLargeDocuments | undefined;
   readonly updateContextualRetrievalImpl: typeof updateCapsuleContextualRetrieval | undefined;
@@ -2490,6 +2501,7 @@ function IndexRowBody({ data }: { readonly data: CapsuleDetailData }): ReactNode
 }
 
 function LargeDocumentsTechRow(props: TechnicalDetailsProps): ReactNode {
+  const focus = useFocusFallback<HTMLElement>(props.resumeTarget);
   const t = useTranslate();
   const large = props.data.largeDocumentHealth;
   // Only a pod that holds a large document shows the row; an empty "0 large documents" says nothing.
@@ -2503,7 +2515,8 @@ function LargeDocumentsTechRow(props: TechnicalDetailsProps): ReactNode {
       <LargeDocumentSection
         capsuleId={props.capsuleId}
         health={large}
-        onActionComplete={props.reload}
+        focus={focus}
+        onActionComplete={props.refresh}
         jobActive={largeDocumentJobActive(props.data)}
         canResume={props.data.connectorAuthRef === undefined}
         {...optionalResumeImplementation(props.resumeImpl)}
@@ -2768,16 +2781,19 @@ function deleteDetailsOf(
 /** A folder run with a kept checkpoint can continue. A connector sync starts again. */
 function PodRecoveryNotice({
   capsuleId,
-  state: { data, reload },
+  state: { data, refresh },
+  resumeTarget,
   resumeImpl,
-}: PodPageProps): ReactNode {
+}: PodPageProps & Pick<TechnicalDetailsProps, "resumeTarget">): ReactNode {
+  const focus = useFocusFallback<HTMLElement>(resumeTarget);
   const recovery = data.health.indexingRecovery;
   if (recovery === undefined || data.connectorAuthRef !== undefined) return null;
   return (
     <IndexingRecoverySection
       capsuleId={capsuleId}
       recovery={recovery}
-      onActionComplete={reload}
+      focus={focus}
+      onActionComplete={refresh}
       {...optionalResumeImplementation(resumeImpl)}
     />
   );
@@ -2794,10 +2810,13 @@ function PodPageLayout({
   readonly rename: ReactNode;
 }): ReactNode {
   const { capsuleId, state } = props;
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const resumeTarget = (): HTMLElement | null => parts.nextStepRef.current ?? titleRef.current;
   const { data, reload, refresh } = state;
   return (
     <div className={`lkd-content ${detailStyles.detailContent}`}>
       <PodPageHeader
+        titleRef={titleRef}
         data={data}
         liveData={parts.liveDetail}
         actions={parts.headerActions}
@@ -2810,17 +2829,18 @@ function PodPageLayout({
         disabled={parts.actionDisabled}
         onRetry={() => parts.requestAction("repair")}
       />
-      <PodRecoveryNotice {...props} />
+      <PodRecoveryNotice {...props} resumeTarget={resumeTarget} />
       <DocumentsSection
         {...{ capsuleId, data, parts, reload, refresh }}
         liveData={parts.liveDetail}
       />
       <TechnicalDetails
+        resumeTarget={resumeTarget}
+        refresh={refresh}
         capsuleId={capsuleId}
         data={data}
         liveData={parts.liveDetail}
         maintenance={parts.maintenance}
-        reload={reload}
         beginReplacement={state.beginReplacement}
         resumeImpl={props.resumeImpl}
         updateContextualRetrievalImpl={props.updateContextualRetrievalImpl}

@@ -320,17 +320,66 @@ function insidePollingLoop(sourceCode, node) {
   return false;
 }
 
+function isTimerCallback(callee) {
+  if (callee.type === "Identifier") return callee.name === "setTimeout";
+  return (
+    memberName(callee) === "setTimeout" && ["window", "globalThis"].includes(callee.object.name)
+  );
+}
+
+// A delayed response may run long after its callback was defined. Check the
+// clock at the scheduling site so a restored host timer would fail immediately.
+function verifiesFakeClock(statement) {
+  const match = statement?.expression;
+  if (match?.type !== "CallExpression" || memberName(match.callee) !== "toBe") return false;
+  const assertion = match.callee.object;
+  if (assertion?.callee?.name !== "expect" || match.arguments[0]?.value !== true) return false;
+  return probesFakeClock(assertion.arguments[0]);
+}
+
+function probesFakeClock(probe) {
+  return probe?.callee?.object?.name === "vi" && memberName(probe.callee) === "isFakeTimers";
+}
+
+function clockInstallation(statement) {
+  const call = statement.expression;
+  if (call?.callee?.object?.name !== "vi") return undefined;
+  const method = memberName(call.callee);
+  if (method === "useFakeTimers" && call.arguments.length === 0) return true;
+  if (["useRealTimers", "useFakeTimers"].includes(method)) return false;
+  return undefined;
+}
+
+function isVirtualFixture(sourceCode, node) {
+  const ancestors = sourceCode.getAncestors(node);
+  const statement = ancestors.findLast((part) => part.parent?.type === "BlockStatement");
+  if (statement?.type !== "ExpressionStatement") return false;
+  const block = statement.parent;
+  if (!verifiesFakeClock(block.body[block.body.indexOf(statement) - 1])) return false;
+  const parent = sourceCode.getAncestors(block).findLast((part) => part.type === "BlockStatement");
+  if (!parent) return false;
+  const registration = ancestors[ancestors.indexOf(parent) + 1];
+  const before = parent.body.slice(0, parent.body.indexOf(registration));
+  return before.map(clockInstallation).findLast((item) => item !== undefined) === true;
+}
+
 function isFixedSleep(sourceCode, node) {
   if (insidePollingLoop(sourceCode, node)) return false;
   const callee = node.callee;
   if (memberName(callee) === "waitForTimeout") return positiveNumber(node.arguments[0]);
-  if (callee.type !== "Identifier") return false;
-  if (isTimerPromiseImport(sourceCode.getScope(node), callee.name)) {
+  if (
+    callee.type === "Identifier" &&
+    isTimerPromiseImport(sourceCode.getScope(node), callee.name)
+  ) {
     return positiveNumber(node.arguments[0]);
   }
-  if (callee.name !== "setTimeout" || !positiveNumber(node.arguments[1])) return false;
+  if (!isTimerCallback(callee) || !positiveNumber(node.arguments[1])) return false;
   const resolver = resolvedCallee(node.arguments[0]);
-  return resolver !== null && isPromiseResolver(sourceCode, node, resolver);
+  return (
+    resolver !== null &&
+    isPromiseResolver(sourceCode, node, resolver) &&
+    !isVirtualFixture(sourceCode, node)
+  );
 }
 
 const noFixedSleep = {

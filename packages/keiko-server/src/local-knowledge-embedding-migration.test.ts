@@ -1324,6 +1324,35 @@ describe("central embedding-model migration routes (#4821)", () => {
     );
   }
 
+  it("includes a pod created during the last embedding request in the same cutover", async () => {
+    const tmp = tempWorkspace();
+    const active = depsFor(tmp, OLD_MODEL);
+    const first = await indexedPod(active, tmp, "alpha");
+    const submitted: string[] = [];
+    let late: string | undefined;
+    const target = depsFor(tmp, NEW_MODEL, {
+      takesText: async (text) => {
+        submitted.push(text);
+        late ??= await indexedPod(active, tmp, "beta");
+        return true;
+      },
+    });
+    const started = await handleStartEmbeddingMigration(
+      ctx("POST", {
+        ...(await confirmedTarget(tmp)),
+        pods: [{ capsuleId: first, choice: "reindex" }],
+      }),
+      target,
+    );
+    expect(started.status).toBe(202);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(late).toBeDefined();
+    expect(submitted.filter((text) => text.includes("beta"))).toHaveLength(1);
+    expect(podModel(tmp, first)).toBe(NEW_MODEL);
+    expect(podModel(tmp, String(late))).toBe(NEW_MODEL);
+  });
+
   it("retries a Pod changed during its own provider request and cuts over both Pods", async () => {
     const tmp = tempWorkspace();
     const [first, second] = await podPair(tmp);
@@ -1624,6 +1653,27 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(after).toMatchObject({ running: false, needed: true });
     expect(after.pods[0]?.choice).toBeUndefined();
     expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+  });
+
+  it("does not recover indexing jobs when polling search model status", async () => {
+    const tmp = tempWorkspace();
+    const [id] = await podPair(tmp);
+    inStore(tmp, (store) => {
+      store._internal.db
+        .prepare(
+          "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, status, total_documents, processed_documents, failed_documents, skipped_documents, cancellation_requested) VALUES ('poll-job', ?, '[]', 1, 'running', 1, 0, 0, 0, 1)",
+        )
+        .run(id);
+    });
+
+    const deps = depsFor(tmp, NEW_MODEL);
+    expect((await handleGetEmbeddingMigration(ctx("GET"), deps)).status).toBe(200);
+    inStore(tmp, (store) => {
+      const row = store._internal.db
+        .prepare("SELECT status FROM indexing_jobs WHERE id = 'poll-job'")
+        .get();
+      expect(row?.status).toBe("running");
+    });
   });
 
   it("says which pods keep their content on this computer", async () => {

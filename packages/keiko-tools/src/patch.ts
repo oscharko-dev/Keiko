@@ -65,7 +65,7 @@ import {
   type PatchValidation,
 } from "./types.js";
 
-const PATCH_SOURCE_MAX_FILE_BYTES = 1_000_000;
+export const PATCH_SOURCE_MAX_FILE_BYTES = 1_000_000;
 const PATCH_SOURCE_MAX_TOTAL_BYTES = 4_000_000;
 
 interface SourceReadBudget {

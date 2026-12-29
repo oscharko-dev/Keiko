@@ -62,9 +62,8 @@ const SELECT_RUNNING_BY_CAPSULE_SQL = [
   "  last_error_code, last_error_message, resume_token, cancellation_requested",
   "FROM indexing_jobs",
   "WHERE capsule_id = :c AND status = 'running'",
-  // started_at DESC so the most recent abandoned run wins. Ties broken by id ASC for
-  // deterministic resume behaviour across clocks that issue duplicate ms timestamps.
-  "ORDER BY started_at DESC, id ASC",
+  // Match the Pod overview and run summary when the clock yields duplicate timestamps.
+  "ORDER BY started_at DESC, id DESC",
   "LIMIT 1",
 ].join(" ");
 
@@ -184,8 +183,16 @@ export function isJobCancellationRequested(db: DatabaseSync, id: string): boolea
 }
 
 // ─── Row → IndexingJobRecord ──────────────────────────────────────────────────
-function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
-  const parsed: unknown = JSON.parse(json);
+// Invalid scope cannot authorize a resume. Treat broken JSON like a malformed array so a
+// single damaged row cannot keep an unrelated Pod from opening.
+export function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
   if (
     !Array.isArray(parsed) ||
     !parsed.every(

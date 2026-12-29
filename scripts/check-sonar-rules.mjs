@@ -22,6 +22,7 @@ import { ESLint } from "eslint";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 
+import { changedUiTimingFailures } from "./lib/changed-ui-timing.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import {
   isTestPath,
@@ -451,7 +452,16 @@ export async function evaluate({
   const input = readRunInput(argv, env, run);
   if (input.failure !== undefined) return { failures: [input.failure], ok: false };
   const { scope, base } = input;
-  const { files, whole } = filesToLint({ run, base, exists, analysed, scope });
+  const { files, whole, timingFiles } = filesToLint({ run, base, exists, analysed, scope });
+  const sonar = await checkFiles(files, whole, scope, lint, ignored);
+  // Core quality runs the changed scope. Keep timing diagnostics independent of the
+  // SonarCloud profile and its issue exclusions, including when both checks fail.
+  const timing = changedUiTimingFailures(timingFiles, run);
+  if (timing.length === 0) return sonar;
+  return { failures: [...timing, ...sonar.failures], ok: false };
+}
+
+async function checkFiles(files, whole, scope, lint, ignored) {
   if (files.length === 0) return { failures: [], ok: true, summary: emptySummary(scope) };
   const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
   return verdictFor(findings, files.length, whole);
@@ -500,12 +510,18 @@ function filesToLint({ run, base, exists, analysed, scope }) {
   const whole =
     scope !== "changed" &&
     ruleEngineChanged(changedNames, (ref, path) => run(["show", `${ref}:${path}`]), base);
-  if (scope === "engine" && !whole) return { files: [], whole };
+  if (scope === "engine" && !whole) return { files: [], whole, timingFiles: [] };
   // Every file HEAD tracks exists in it, so the whole tree skips the per-file existence check.
   const candidates = whole
     ? changedLintableFiles(run(["ls-tree", "-r", "--name-only", "HEAD"]), () => true)
     : changedLintableFiles(changedNames, exists);
-  return { files: candidates.filter((file) => analysed(file)), whole };
+  const timingFiles =
+    scope === "engine"
+      ? []
+      : changedLintableFiles(changedNames, exists).filter(
+          (path) => path.startsWith("packages/keiko-ui/") && isNamedTestFile(path),
+        );
+  return { files: candidates.filter((file) => analysed(file)), whole, timingFiles };
 }
 
 function verdictFor(findings, fileCount, whole) {

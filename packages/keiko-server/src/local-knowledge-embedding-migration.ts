@@ -862,7 +862,7 @@ export function embeddingMigrationStatus(
   if (!running) settleRunlessMigration(store, correlationId);
   const config = currentGatewayConfig(deps);
   const target = centralEmbeddingModel(config);
-  const guard = activeCentralEmbeddingModel(config, store);
+  const guard = activeCentralEmbeddingModel(config, store, "manage");
   const active = readActiveCentralEmbedding(store);
   const activeConfigured = isSameCentralModel(guard, active);
   const run = currentRun(store, dbPath);
@@ -897,7 +897,7 @@ export async function handleGetEmbeddingMigration(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(() => {
-    const env = openStoreForDeps(deps);
+    const env = openKnowledgeStoreForDeps(deps, { recover: false });
     const correlationId = correlationIdOrUnknown(ctx.correlationId);
     try {
       return {

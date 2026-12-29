@@ -981,3 +981,81 @@ describe("lintGroupInChild", () => {
     }
   }, 120_000);
 });
+
+describe("timing guard on changed test files", () => {
+  async function evaluateTest(source) {
+    const diff = "packages/keiko-ui/src/example.test.tsx\n";
+    const run = ([task]) => {
+      if (task === "merge-base") return "before";
+      if (task === "diff") return diff;
+      if (task === "show") return source;
+      throw new Error("Unexpected read");
+    };
+    return evaluate({ argv: ["--scope=changed"], exists: () => true, lint: async () => [], run });
+  }
+
+  it.each([
+    "const dialog = await screen.findByRole('alertdialog'); expect(within(dialog).getByRole('button')).toHaveFocus();",
+    "const el = await screen.findByText('Done'); expect(el.parentElement.scrollTop).toBe(280);",
+    "await screen.findByRole('dialog'); expect(title).toBeVisible(); expect(cancel).toHaveFocus();",
+    "expect(await screen.findByTestId('output')).toHaveAttribute('data-state', state);",
+    "await screen.findByRole('dialog'); expect(document.activeElement).toBe(cancel);",
+    "await screen.findByText('Done'); await waitFor(() => expect(title).toBeVisible()); expect(ok).toHaveFocus();",
+    "const button = await screen.findByRole('button'); expect(button).toBeDisabled(); expect(button).toHaveFocus();",
+    "await screen.findByRole('button'); if (open) { expect(field).toHaveFocus(); }",
+    "await screen.findByRole('button'); expect(panel.scrollLeft).toBe(5);",
+    "await screen.findByRole('button'); await new Promise(r => setTimeout(r, 20));",
+    "vi.useFakeTimers(); vi.useRealTimers(); await new Promise(r => window.setTimeout(r, 25));",
+    "if (manual) vi.useFakeTimers(); await new Promise(r => setTimeout(r, 25));",
+    "vi.useFakeTimers({ toFake: ['Date'] }); await new Promise(r => setTimeout(r, 25));",
+    "expect(await screen.findByTestId('apply')).not.toBeDisabled();",
+    "expect(await screen.findByTestId('status')).toHaveTextContent(label);",
+    "const button = await screen.findByTestId('approve'); expect(button).toBeEnabled();",
+    "const status = await screen.findByTestId('status'); expect(status).toHaveTextContent(label);",
+    "await screen.findByRole('dialog'); await waitFor(() => expect(a).toHaveFocus()); expect(b).toHaveFocus();",
+    "await waitFor(() => expect(client.read).toHaveBeenCalled()); expect(screen.getByText('No commits yet')).toBeInTheDocument();",
+    "vi.useFakeTimers(); await new Promise(r => setTimeout(r, 25)); await vi.advanceTimersByTimeAsync(25);",
+    "vi.useFakeTimers(); const reply = async () => { await new Promise(r => setTimeout(r, 25)); }; vi.useRealTimers(); await reply(); await vi.advanceTimersByTimeAsync(25);",
+    "vi.useFakeTimers({ toFake: ['Date'] }); const reply = async () => { await new Promise(r => setTimeout(r, 25)); }; await reply(); await vi.advanceTimersByTimeAsync(25);",
+    "await screen.findByRole('dialog'); await waitFor(() => expect(client.read).toHaveBeenCalled()); expect(cancel).toHaveFocus();",
+    "await screen.findByRole('dialog'); expect(document.activeElement === cancel).toBe(true);",
+    "await screen.findByText('Done'); expect(Math.round(panel.scrollTop)).toBe(5);",
+    "vi.useFakeTimers(); const reply = async () => { await new Promise(r => setTimeout(r, 25)); }; await vi.advanceTimersByTimeAsync(25); vi.useRealTimers(); await reply();",
+    "vi.useFakeTimers({ toFake: ['Date'] }); const reply = async () => { expect(vi.isFakeTimers()).toBe(true); await new Promise(r => window.setTimeout(r, 25)); }; await reply();",
+    "vi.useFakeTimers(); const reply = async () => { await new Promise(r => window.setTimeout(r, 25)); }; await vi.advanceTimersByTimeAsync(25); vi.useRealTimers(); await reply();",
+    "const notice = await screen.findByTestId('notice'); await screen.findByRole('dialog'); expect(notice).toHaveTextContent(label);",
+    "await new Promise(r => window.setTimeout(r, 25));",
+    "await new Promise(r => globalThis.setTimeout(r, 25));",
+    "await new Promise(r => setTimeout(r, 25));",
+    "const began = performance.now(); parse(); expect(performance.now()-began).toBeLessThan(12);",
+  ])("rejects a host-dependent verdict in %s", async (code) => {
+    const verdict = await evaluateTest("async function check() { " + code + " }");
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain("example.test.tsx:1");
+  });
+
+  it.each([
+    "await screen.findByRole('dialog'); await waitFor(() => expect(cancel).toHaveFocus());",
+    "const b = await screen.findByRole('button'); b.focus(); expect(b).toHaveFocus();",
+    "await screen.findByText('Done'); await user.tab(); expect(field).toHaveFocus();",
+    "expect(await screen.findByText('Done')).toBeInTheDocument();",
+    "await waitFor(() => expect(screen.getByTestId('state')).toHaveAttribute('data-state', state));",
+    "render(<Dialog />); expect(cancel).toHaveFocus();",
+    "await screen.findByRole('dialog'); await waitFor(() => expect(cancel).toHaveFocus()); expect(cancel).toHaveFocus();",
+    "await screen.findByRole('dialog'); const other = () => expect(field).toHaveFocus();",
+    "await screen.findByRole('dialog'); await waitFor(() => expect(panel.scrollTop).toBe(5));",
+    "const field = await screen.findByRole('textbox'); await user.click(field); expect(field).toHaveFocus();",
+    "const color: string = 'blue'; render(<Icon color={color} />);",
+    "vi.useFakeTimers(); const reply = async () => { expect(vi.isFakeTimers()).toBe(true); await new Promise(r => window.setTimeout(r, 50)); }; const pending = reply(); await vi.advanceTimersByTimeAsync(50); await pending;",
+    "await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent(label));",
+    "await waitFor(() => expect(screen.getByTestId('apply')).not.toBeDisabled());",
+    "expect(await screen.findByText('Done')).toHaveTextContent('Done');",
+    "const trigger = await screen.findByTestId('open'); await user.click(trigger); expect(trigger).toBeDisabled();",
+    "await waitFor(() => expect(client.read).toHaveBeenCalled()); expect(await screen.findByText('No commits yet')).toBeInTheDocument();",
+    "const button = await screen.findByRole('button', { enabled: true }); expect(button).toBeInTheDocument();",
+    "const notice = await screen.findByTestId('notice'); { const notice = document.body; expect(notice).toHaveTextContent('Done'); }",
+    "vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(25);",
+  ])("keeps a condition or explicit action in %s", async (code) => {
+    expect((await evaluateTest("async function check() { " + code + " }")).ok).toBe(true);
+  });
+});

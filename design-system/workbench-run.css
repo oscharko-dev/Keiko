@@ -1045,10 +1045,11 @@ button:is(.wr-ch-hd, .wr-row, .wr-think-hd):hover {
     flex-wrap: wrap;
     align-items: center;
   }
-  .wr-held:not(.few) + .wf-box > .ph {
-    display: none;
+  .wr-held + .wf-box > .ph {
+    flex: 1 1 12ch;
+    overflow-wrap: anywhere;
   }
-  .wr-held + .wf-box > :is(.wr-goes, .ph) {
+  .wr-held + .wf-box > .wr-goes {
     flex: 1;
   }
   /* an own answer is possible here, and the field says so; its note stays for the screen reader */

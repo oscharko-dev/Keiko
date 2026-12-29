@@ -39,6 +39,7 @@ import {
   openKnowledgeStore,
   refreshRepositoryPod,
   removeSourceFromCapsule,
+  resolveActiveCentralEmbedding,
   runIndexingJob,
   storedEmbeddingProviderMatches,
   updateSourceScopeInCapsule,
@@ -90,6 +91,7 @@ import {
   DEFAULT_DISCOVERY_OPTIONS,
   KnowledgeNotFoundError,
   KnowledgeStoreError,
+  withKnowledgeSnapshot,
 } from "@oscharko-dev/keiko-local-knowledge";
 import {
   findIndexingRecoveryCandidate,
@@ -97,7 +99,7 @@ import {
   type IndexingRecoveryCandidate,
 } from "./local-knowledge-store-open.js";
 import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
-import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
+import { capsuleRunSummaries } from "./local-knowledge-run-summary.js";
 import { connectorPodAuthRef, hasOnlyConnectorSources } from "./atlassian/connectorPodSource.js";
 import type { AtlassianSyncJobRegistry } from "./atlassian/syncService.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -475,7 +477,7 @@ function forceReembedProviderForCapsule(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
 ): ModelProviderConfig | undefined {
-  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store);
+  return activeCentralEmbeddingProvider(currentGatewayConfig(deps), store, "manage");
 }
 
 async function verifiedForceReembedIdentity(
@@ -1532,40 +1534,43 @@ function connectorPodSyncState(
   return activeSyncJobId === undefined ? binding : { ...binding, activeSyncJobId };
 }
 
-// F4 (Epic #189): the response shape for both GET /capsules/:id and POST /capsules
-// includes truncation metadata so a future UI can prompt the user to refine their
-// view when the persisted history grew past the per-response cap.
 async function buildCapsuleResponseBody(
   deps: UiHandlerDeps,
   store: ReturnType<typeof openKnowledgeStore>,
   dbPath: string,
-  stored: KnowledgeCapsule,
+  id: KnowledgeCapsuleId,
 ): Promise<Record<string, unknown>> {
-  const capsule = withRefusedSources(store, stored);
-  const diagnostics = loadParserDiagnostics(store, capsule.id);
-  const jobs = loadIndexingJobs(store, capsule.id);
   const [capabilities, { resolveAtlassianSyncJobRegistry }] = await Promise.all([
     localKnowledgeExtractionCapabilitiesFor(localKnowledgeOcrAdapter(deps)),
     import("./atlassian/syncService.js"),
   ]);
-  return {
-    capsule,
-    ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
-    health: buildCapsuleHealth(deps, store, dbPath, capsule),
-    largeDocumentHealth: buildLargeDocumentHealth(
-      store,
+  // A run can finish during discovery. Re-read the Pod together with its capped histories.
+  // Health uses the same read-only model selection as a question, even before adoption.
+  return withKnowledgeSnapshot(store, "read", () => {
+    const stored = getCapsule(store, id);
+    if (stored === undefined) throw new KnowledgeNotFoundError(`Capsule not found: ${id}`);
+    const capsule = withRefusedSources(store, stored);
+    const diagnostics = loadParserDiagnostics(store, capsule.id);
+    const jobs = loadIndexingJobs(store, capsule.id);
+    return {
       capsule,
-      resolveLargeDocumentPolicy(),
-      capabilities,
-    ),
-    sources: loadSourceStats(store, capsule.id),
-    parserDiagnostics: diagnostics.items,
-    parserDiagnosticsTotal: diagnostics.total,
-    parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
-    indexingJobs: jobs.items,
-    indexingJobsTotal: jobs.total,
-    indexingJobsTruncated: jobs.total > jobs.items.length,
-  };
+      ...connectorPodSyncState(store, capsule, resolveAtlassianSyncJobRegistry(deps)),
+      health: buildCapsuleHealth(deps, store, dbPath, capsule),
+      largeDocumentHealth: buildLargeDocumentHealth(
+        store,
+        capsule,
+        resolveLargeDocumentPolicy(),
+        capabilities,
+      ),
+      sources: loadSourceStats(store, capsule.id),
+      parserDiagnostics: diagnostics.items,
+      parserDiagnosticsTotal: diagnostics.total,
+      parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
+      indexingJobs: jobs.items,
+      indexingJobsTotal: jobs.total,
+      indexingJobsTruncated: jobs.total > jobs.items.length,
+    };
+  });
 }
 
 function deleteActionResponse(input: {
@@ -1736,19 +1741,19 @@ export function centralEmbeddingModel(
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
 
-// The model every pod question is embedded with and every pod is guarded against (#4821): the
-// store's ACTIVE central model, adopted from the configuration the first time a store sees one. A
-// changed configuration names only the TARGET; the active model moves at a migration's cutover, so
-// old indexes keep answering meanwhile. When the active model is no longer a configured embedding
-// model it cannot embed a question, so the target becomes the guard and older pods are refused.
+// Pod management records the initial model. Questions resolve exactly the same identity without
+// a write, even on an upgraded store. Configuration only names the target until cutover. If the
+// active endpoint is no longer configured, the target guard refuses the retired indexes.
 export function activeCentralEmbeddingProvider(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
+  purpose: "query" | "manage" = "query",
 ): ModelProviderConfig | undefined {
   const providers = configuredEmbeddingProviders(config);
   const [target] = providers;
   if (target === undefined) return undefined;
-  const active = adoptActiveCentralEmbedding(store, {
+  const select = purpose === "manage" ? adoptActiveCentralEmbedding : resolveActiveCentralEmbedding;
+  const active = select(store, {
     modelId: target.modelId,
     provider: embeddingProviderIdentity(target),
   });
@@ -1764,8 +1769,9 @@ export function activeCentralEmbeddingProvider(
 export function activeCentralEmbeddingModel(
   config: GatewayConfig | undefined,
   store: KnowledgeStore,
+  purpose: "query" | "manage" = "query",
 ): CentralEmbeddingModel | undefined {
-  const provider = activeCentralEmbeddingProvider(config, store);
+  const provider = activeCentralEmbeddingProvider(config, store, purpose);
   if (provider === undefined) return undefined;
   return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
 }
@@ -1792,7 +1798,7 @@ export function newPodEmbeddingProvider(
 ):
   | { readonly ok: true; readonly provider: ModelProviderConfig }
   | { readonly ok: false; readonly result: RouteResult } {
-  const provider = activeCentralEmbeddingProvider(config, store);
+  const provider = activeCentralEmbeddingProvider(config, store, "manage");
   if (provider === undefined) return { ok: false, result: conflict(NO_EMBEDDING_FOR_NEW_PODS) };
   const active = readActiveCentralEmbedding(store);
   const bound =
@@ -2822,9 +2828,10 @@ export async function handleListLocalKnowledgeCapsules(
     const syncs = resolveAtlassianSyncJobRegistry(deps);
     const env = openStoreForDeps(deps);
     try {
+      const summaries = capsuleRunSummaries(env.store);
       const capsules = listCapsules(env.store).map((stored) => {
         const capsule = withRefusedSources(env.store, stored, ctx.correlationId);
-        const latestRun = capsuleRunSummary(env.store, capsule.id);
+        const latestRun = summaries.get(capsule.id);
         return {
           id: capsule.id,
           displayName: capsule.displayName,
@@ -3099,7 +3106,7 @@ export async function handleUpdateLocalKnowledgeCapsule(
       const capsule = updateCapsuleDetails(env.store, capsuleId, patch);
       return {
         status: 200,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
       };
     } finally {
       env.close();
@@ -3138,7 +3145,7 @@ export async function handleCreateLocalKnowledgeCapsule(
       );
       return {
         status: 201,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
       };
     } finally {
       env.close();
@@ -3160,7 +3167,7 @@ export async function handleGetLocalKnowledgeCapsule(
       }
       return {
         status: 200,
-        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+        body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
       };
     } finally {
       env.close();
@@ -4390,8 +4397,7 @@ async function refreshedCapsuleResponse(
   capsule: KnowledgeCapsule,
   status: 200 | 201,
 ): Promise<RouteResult> {
-  const updated = getCapsule(env.store, capsule.id) ?? capsule;
-  return { status, body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, updated) };
+  return { status, body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id) };
 }
 
 export async function handleConnectLocalKnowledgeCapsule(
@@ -4417,7 +4423,7 @@ export async function handleConnectLocalKnowledgeCapsule(
         settleSourceConnect(attempt, { outcome: "already-connected" });
         return {
           status: 200,
-          body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule),
+          body: await buildCapsuleResponseBody(deps, env.store, env.dbPath, capsule.id),
         };
       }
       addSourceToCapsule(

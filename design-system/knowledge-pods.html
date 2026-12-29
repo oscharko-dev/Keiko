@@ -1102,27 +1102,29 @@
             documents and its path entry; and in a search model change for Start processing, Stop
             processing, Discard and Check again: at work they stay in place, inert, and keep the
             focus. One that leaves hands it to what takes its place, such as Pause after Process
-            now, or to the notice or heading that stays. Continue of an interrupted run stays inert
-            until the list shows that run or the request fails. Retry on the notice that the pods
-            could not be loaded does the same as in a group; once the list is read the notice
-            leaves, and the page's heading takes the focus, as it does when the notice of a failed
-            action in the list is dismissed. A confirmed Delete or Remove documents hands the focus
-            to that heading too, because its row is inactive at once. The hint that there are no
-            Knowledge Pods yet speaks for every kind: it appears only once every list was read and
-            none has a pod. When the hint leaves while its button holds the focus, the window's
-            heading takes that focus. The window says that the pods are loading while the person's
-            own list is read for the first time or by Retry, and while the Jira or GitHub list is
-            read for the first time and no pod is shown yet. That second case needs the person's own
-            list to have been read: after it failed, only its own message speaks. A list that could
-            not be read says so itself: Jira and GitHub in their group, the person's own list in a
-            message above the list. The summary for screen readers counts the pods of every kind. It
-            waits to say there are zero pods until every list finishes reading, including during a
-            refresh that keeps the last empty view in place. Each row shows its state in words and
-            offers one next step, delete, and a menu for everything else. The pod's name opens its
-            page, by click or by Enter; dragging the row places it on the canvas. Header and list
-            share one width, so Create pod sits at the list's right edge. After a reload the window
-            comes back in the view it was left in, the list or the same pod's page; a pod deleted
-            meanwhile says so and offers All pods.
+            now, or to the notice or heading that stays. On a pod’s page, Continue keeps focus while
+            the request runs, including for large documents. If the control leaves, the next step
+            takes focus, or the pod title when there is no next step. In the list, Continue of an
+            interrupted run stays inert until the list shows that run or the request fails. Retry on
+            the notice that the pods could not be loaded does the same as in a group; once the list
+            is read the notice leaves, and the page's heading takes the focus, as it does when the
+            notice of a failed action in the list is dismissed. A confirmed Delete or Remove
+            documents hands the focus to that heading too, because its row is inactive at once. The
+            hint that there are no Knowledge Pods yet speaks for every kind: it appears only once
+            every list was read and none has a pod. When the hint leaves while its button holds the
+            focus, the window's heading takes that focus. The window says that the pods are loading
+            while the person's own list is read for the first time or by Retry, and while the Jira
+            or GitHub list is read for the first time and no pod is shown yet. That second case
+            needs the person's own list to have been read: after it failed, only its own message
+            speaks. A list that could not be read says so itself: Jira and GitHub in their group,
+            the person's own list in a message above the list. The summary for screen readers counts
+            the pods of every kind. It waits to say there are zero pods until every list finishes
+            reading, including during a refresh that keeps the last empty view in place. Each row
+            shows its state in words and offers one next step, delete, and a menu for everything
+            else. The pod's name opens its page, by click or by Enter; dragging the row places it on
+            the canvas. Header and list share one width, so Create pod sits at the list's right
+            edge. After a reload the window comes back in the view it was left in, the list or the
+            same pod's page; a pod deleted meanwhile says so and offers All pods.
           </p>
         </div>
         <figure class="kp-win mock" id="mock-overview" lang="en" aria-label="Knowledge Pods window">
@@ -1830,7 +1832,7 @@
                   <div>
                     <div class="kp-name" data-copy="lr.pod">Annual reports</div>
                     <div class="kp-meta" data-copy="lr.row.fail">
-                      Stopped: the search model is not reachable
+                      Stopped: the search model could not process this pod
                     </div>
                   </div>
                   <span class="kp-st kp-st--danger"
@@ -2274,7 +2276,10 @@
                 </tr>
                 <tr>
                   <td>Choosing: pods to delete</td>
-                  <td>Their names and how many documents they hold in total.</td>
+                  <td>
+                    Each pod offers “Delete pod” in bold danger text. The warning lists the selected
+                    pods and their total document count.
+                  </td>
                   <td>Confirm the deletion</td>
                 </tr>
                 <tr>
@@ -3191,7 +3196,7 @@
             "lr.row.int": "Keiko wurde beendet · Stelle gemerkt",
             "lr.st.int": "Unterbrochen",
             "lr.row.part": "4 von 5 eingelesen · 1 Dokument nicht lesbar",
-            "lr.row.fail": "Gestoppt: Das Suchmodell ist nicht erreichbar",
+            "lr.row.fail": "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
             "lr.row.ready": "5 Dokumente · eingelesen in 47 Min.",
             "lr.rail":
               "Fenster geschlossen: Ein kleiner Ring an „Knowledge Pods“ in der linken Leiste zeigt, dass noch eingelesen wird. Er verschwindet, wenn alle Pods bereit sind.",

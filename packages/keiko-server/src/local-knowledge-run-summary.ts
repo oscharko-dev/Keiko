@@ -8,38 +8,17 @@ import type {
   IndexingJobStatus,
   KnowledgeCapsuleId,
   LocalKnowledgeCapsuleRunSummary,
-  LocalKnowledgeRunLargeDocument,
 } from "@oscharko-dev/keiko-contracts";
 import { INDEXING_JOB_STATUSES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
-import { isTerminalExtractionPhase } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
-  checkpointToProgress,
-  listLargeDocumentCheckpoints,
-  listResumableDocuments,
+  latestIndexingJobPerPod,
+  podReadingCounters,
+  withKnowledgeSnapshot,
   type KnowledgeStore,
+  type LatestIndexingJob,
+  type PodReadingCounters,
 } from "@oscharko-dev/keiko-local-knowledge";
-import { findIndexingRecoveryCandidate } from "./local-knowledge-store-open.js";
-
-interface LatestJobRow {
-  readonly id: string;
-  readonly started_at: number;
-  readonly finished_at: number | null;
-  readonly status: string;
-  readonly total_documents: number;
-  readonly processed_documents: number;
-  readonly failed_documents: number;
-  readonly skipped_documents: number;
-  readonly last_error_code: string | null;
-}
-
-const LATEST_JOB_SQL = [
-  "SELECT id, started_at, finished_at, status, total_documents, processed_documents,",
-  "  failed_documents, skipped_documents, last_error_code",
-  "FROM indexing_jobs",
-  "WHERE capsule_id = :c",
-  "ORDER BY started_at DESC, id DESC",
-  "LIMIT 1",
-].join(" ");
+import { indexingRecoveryState } from "./local-knowledge-store-open.js";
 
 // A closed machine code, never prose: anything else is dropped rather than shown.
 const ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/u;
@@ -48,64 +27,68 @@ function isJobStatus(value: string): value is IndexingJobStatus {
   return (INDEXING_JOB_STATUSES as readonly string[]).includes(value);
 }
 
-function optionalFields(
-  row: LatestJobRow,
-  resumeJobId: string | undefined,
-): Pick<LocalKnowledgeCapsuleRunSummary, "finishedAt" | "lastErrorCode" | "resumeJobId"> {
-  return {
-    ...(row.finished_at === null ? {} : { finishedAt: row.finished_at }),
-    ...(row.last_error_code !== null && ERROR_CODE.test(row.last_error_code)
-      ? { lastErrorCode: row.last_error_code }
-      : {}),
-    ...(resumeJobId === row.id ? { resumeJobId } : {}),
-  };
+function safeErrorCode(code: unknown): string | undefined {
+  return typeof code === "string" && ERROR_CODE.test(code) ? code : undefined;
 }
 
-function resumableJobId(store: KnowledgeStore, capsuleId: KnowledgeCapsuleId): string | undefined {
-  const candidate = findIndexingRecoveryCandidate(store, capsuleId);
-  return candidate?.state === "resumable" ? candidate.job.id : undefined;
-}
-
-// The most recently advanced large document that is still under way. Its name stays on the pod page;
-// the list carries only the step and the counts.
-function runningLargeDocument(
+// A grounded question only needs the error flag for its own Pod.
+export function latestRunErrorCode(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
-): { readonly largeDocument?: LocalKnowledgeRunLargeDocument } {
-  const checkpoint = listLargeDocumentCheckpoints(store, capsuleId).find(
-    (entry) => !isTerminalExtractionPhase(entry.phase) && entry.phase !== "embedded",
-  );
-  if (checkpoint === undefined) return {};
-  const progress = checkpointToProgress(checkpoint, "");
-  return {
-    largeDocument: {
-      documentId: progress.documentId,
-      phase: progress.phase,
-      processedPages: progress.processedPages,
-      chunkCount: progress.chunkCount,
-      embeddedChunkCount: progress.embeddedChunkCount,
-      ...(progress.totalPages === undefined ? {} : { totalPages: progress.totalPages }),
-    },
-  };
+): string | undefined {
+  const row = store._internal.db
+    .prepare(
+      "SELECT last_error_code, status FROM indexing_jobs WHERE capsule_id = :c " +
+        "ORDER BY started_at DESC, id DESC LIMIT 1",
+    )
+    .get({ c: String(capsuleId) });
+  return row !== undefined && typeof row.status === "string" && isJobStatus(row.status)
+    ? safeErrorCode(row.last_error_code)
+    : undefined;
 }
 
-/** The pod's newest run, or undefined for a pod that was never processed. */
-export function capsuleRunSummary(
-  store: KnowledgeStore,
-  capsuleId: KnowledgeCapsuleId,
+function resumableJobId(job: LatestIndexingJob): string | undefined {
+  if (job.status !== "running") return undefined;
+  return indexingRecoveryState(job.capsuleId, job) === "resumable" ? job.id : undefined;
+}
+
+function projectJob(
+  job: LatestIndexingJob,
+  progress: PodReadingCounters | undefined,
 ): LocalKnowledgeCapsuleRunSummary | undefined {
-  const row = store._internal.db.prepare(LATEST_JOB_SQL).get({ c: String(capsuleId) }) as
-    LatestJobRow | undefined;
-  if (row === undefined || !isJobStatus(row.status)) return undefined;
+  if (!isJobStatus(job.status)) return undefined;
+  const running = job.status === "running";
+  const resumeJobId = resumableJobId(job);
+  const lastErrorCode = safeErrorCode(job.lastErrorCode);
+  const largeDocument = running ? progress?.largeDocument : undefined;
   return {
-    status: row.status,
-    startedAt: row.started_at,
-    totalDocuments: row.total_documents,
-    processedDocuments: row.processed_documents,
-    failedDocuments: row.failed_documents,
-    skippedDocuments: row.skipped_documents,
-    resumableDocuments: listResumableDocuments(store, capsuleId).length,
-    ...optionalFields(row, resumableJobId(store, capsuleId)),
-    ...(row.status === "running" ? runningLargeDocument(store, capsuleId) : {}),
+    status: job.status,
+    startedAt: job.startedAt,
+    totalDocuments: job.totalDocuments,
+    processedDocuments: job.processedDocuments,
+    failedDocuments: job.failedDocuments,
+    skippedDocuments: job.skippedDocuments,
+    resumableDocuments: progress?.resumableDocuments ?? 0,
+    ...(job.finishedAt === null ? {} : { finishedAt: job.finishedAt }),
+    ...(lastErrorCode === undefined ? {} : { lastErrorCode }),
+    ...(resumeJobId === undefined ? {} : { resumeJobId }),
+    ...(largeDocument === undefined ? {} : { largeDocument }),
   };
+}
+
+/** One read snapshot for the job rows and the resumable progress of the whole Pod list. */
+export function capsuleRunSummaries(
+  store: KnowledgeStore,
+): ReadonlyMap<KnowledgeCapsuleId, LocalKnowledgeCapsuleRunSummary> {
+  return withKnowledgeSnapshot(store, "read", () => {
+    const summaries = new Map<KnowledgeCapsuleId, LocalKnowledgeCapsuleRunSummary>();
+    const latest = latestIndexingJobPerPod(store);
+    if (latest.length === 0) return summaries;
+    const counters = podReadingCounters(store);
+    for (const job of latest) {
+      const row = projectJob(job, counters.get(job.capsuleId));
+      if (row !== undefined) summaries.set(job.capsuleId, row);
+    }
+    return summaries;
+  });
 }

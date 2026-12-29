@@ -105,7 +105,7 @@ async function resolveProviderForCapsule(
 ): Promise<
   { readonly identity: EmbeddingModelIdentity; readonly provider: ModelProviderConfig } | undefined
 > {
-  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store);
+  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store, "manage");
   const identity =
     provider === undefined ? undefined : await probeProvider(options, provider, capsule);
   if (provider === undefined || identity === undefined) {

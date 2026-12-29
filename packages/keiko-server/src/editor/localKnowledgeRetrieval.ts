@@ -14,17 +14,75 @@ import type { ChatLocalKnowledgeScope } from "@oscharko-dev/keiko-contracts/bff-
 import { runLocalKnowledgeRetrieval } from "@oscharko-dev/keiko-local-knowledge";
 import type { KnowledgeStore } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "../deps.js";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { FilesError } from "../files.js";
 import type { RouteResult } from "../routes.js";
 import {
-  centralEmbeddingModelOption,
+  captureScopedKnowledgeEmbeddingEpoch,
   createEmbeddingAdapter,
+  openStoreForDeps,
   scopeStateFailure,
   selectedCapsulesForScope,
 } from "../local-knowledge-grounded-qa.js";
+import {
+  type KnowledgeEmbeddingEpoch,
+  KnowledgeEmbeddingEpochChanged,
+  knowledgeEmbeddingEpochIsCurrent,
+} from "../knowledge-embedding-epoch.js";
+
+export type EditorContextOperation =
+  "context" | "completion" | "test-generation" | "inline-completion";
+
+function editorScopeChanged(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  operation: EditorContextOperation | "local-knowledge/retrieve",
+  refused: boolean,
+): KnowledgeEmbeddingEpochChanged {
+  const error = new KnowledgeEmbeddingEpochChanged();
+  emitServerDiagnostic(deps.diagnostics, {
+    ...serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation: `POST /api/editor/${operation}`,
+      source: "editor.knowledge.embedding-epoch-changed",
+      error,
+      redact: () => "editor-knowledge-scope-changed",
+    }),
+    errorClass: "invalid-request",
+    diagnosticOutcome: refused ? "request-refused" : "routine",
+    ...(refused ? { httpStatus: 409 } : {}),
+  });
+  return error;
+}
+
+// Context assembly can outlive the provider's read session. Check the same store again
+// after sibling reads and ranking, without keeping the database open across remote calls.
+export function checkEditorKnowledgeEpoch(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  epoch: KnowledgeEmbeddingEpoch,
+  operation: EditorContextOperation,
+): void {
+  const env = openStoreForDeps(deps);
+  try {
+    if (knowledgeEmbeddingEpochIsCurrent(deps, env.store, epoch)) return;
+    const error = editorScopeChanged(
+      deps,
+      correlationId,
+      operation,
+      operation === "context" || operation === "test-generation",
+    );
+    throw new FilesError(409, error.code, error.message);
+  } finally {
+    env.close();
+  }
+}
 
 export type EditorLocalKnowledgeOutcome =
   | {
       readonly kind: "ok";
+      readonly epoch: KnowledgeEmbeddingEpoch;
       readonly references: readonly RetrievalReference[];
       readonly noEvidence: boolean;
       readonly reason: string | undefined;
@@ -47,6 +105,20 @@ export function buildLocalKnowledgeScope(
   return { kind: "capsule-set", capsuleSetId: capsuleSetId as CapsuleSetId, connectedAtMs: 0 };
 }
 
+function staleRetrieval(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  operation: EditorContextOperation | "local-knowledge/retrieve",
+): Extract<EditorLocalKnowledgeOutcome, { readonly kind: "not-ready" }> {
+  const changed = editorScopeChanged(
+    deps,
+    correlationId,
+    operation,
+    operation === "local-knowledge/retrieve",
+  );
+  return { kind: "not-ready", reason: changed.code, message: changed.message };
+}
+
 export async function retrieveEditorLocalKnowledge(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -54,6 +126,7 @@ export async function retrieveEditorLocalKnowledge(
   queryText: string,
   signal: AbortSignal,
   correlationId: string | undefined,
+  operation: EditorContextOperation | "local-knowledge/retrieve" = "local-knowledge/retrieve",
 ): Promise<EditorLocalKnowledgeOutcome> {
   const selected = selectedCapsulesForScope(scope, store);
   if ("status" in selected) {
@@ -63,6 +136,7 @@ export async function retrieveEditorLocalKnowledge(
   if (stateFailure !== undefined) {
     return { kind: "not-ready", reason: stateFailure.reason, message: stateFailure.message };
   }
+  const epoch = captureScopedKnowledgeEmbeddingEpoch(deps, store);
   const adapter = createEmbeddingAdapter(deps);
   if ("status" in adapter) {
     return { kind: "conflict", routeResult: adapter };
@@ -72,7 +146,7 @@ export async function retrieveEditorLocalKnowledge(
       store,
       embeddingAdapter: adapter,
       signal,
-      ...centralEmbeddingModelOption(deps, store),
+      ...epoch.searchOptions,
       ...(correlationId === undefined ? {} : { logContext: { correlationId } }),
     },
     {
@@ -81,8 +155,13 @@ export async function retrieveEditorLocalKnowledge(
       ...(scope.kind === "capsule-set" ? { capsuleSetId: scope.capsuleSetId } : {}),
     },
   );
+  // The model or its index can change while retrieval is waiting for the provider.
+  if (!knowledgeEmbeddingEpochIsCurrent(deps, store, epoch)) {
+    return staleRetrieval(deps, correlationId, operation);
+  }
   return {
     kind: "ok",
+    epoch,
     references: retrieval.references,
     noEvidence: retrieval.noEvidence,
     reason: retrieval.reason,

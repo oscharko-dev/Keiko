@@ -20,13 +20,12 @@ describe("useGitHubConnections", () => {
     "reads once when its reader is a new function on every render and the server %s",
     async ([, answer]) => {
       const read = vi.fn((_signal?: AbortSignal) => answer());
-      const { result } = renderHook(() => useGitHubConnections((signal) => read(signal)));
+      const { result, rerender } = renderHook(() => useGitHubConnections((signal) => read(signal)));
       await waitFor(() => {
         expect(result.current.loading).toBe(false);
       });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      });
+      rerender();
+      expect(result.current.loading).toBe(false);
       expect(read).toHaveBeenCalledOnce();
       act(() => {
         notifyGitHubConnectorsChanged();

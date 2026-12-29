@@ -258,11 +258,9 @@ describe("useMcpServerChoices", () => {
     );
     const { result, rerender } = renderHook(() => useMcpServerChoices());
     await waitFor(() => expect(result.current.servers).toHaveLength(1));
-    rerender();
-    rerender();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    await act(async () => rerender());
+    await act(async () => rerender());
+    expect(result.current.servers).toHaveLength(1);
     expect(http.bffFetchJson).toHaveBeenCalledExactlyOnceWith(
       "/api/mcp/servers",
       { signal: expect.any(AbortSignal) },
@@ -281,15 +279,20 @@ describe("useMcpServerChoices", () => {
 // A production bundle may turn the default reader into a new function on every render. A reader's
 // identity is no reason to read again: one mount reads once, and only `reload` reads again.
 it("reads once when its reader is a new function on every render", async () => {
-  const read = vi.fn((_signal?: AbortSignal) => Promise.resolve(snapshot([server("alpha")])));
-  const { result } = renderHook(() => useMcpServerChoices((signal) => read(signal)));
+  // A reader-identity loop must fail at the call-count assertion, even if React would
+  // otherwise keep starting fresh reads before the test regains control.
+  const read = vi
+    .fn<(_signal?: AbortSignal) => Promise<ReturnType<typeof snapshot>>>()
+    .mockResolvedValueOnce(snapshot([server("alpha")]))
+    .mockImplementation(() => new Promise<never>(() => undefined));
+  const { result, rerender } = renderHook(() => useMcpServerChoices((signal) => read(signal)));
   await waitFor(() => {
     expect(result.current.servers).toHaveLength(1);
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
+  await act(async () => rerender());
+  expect(result.current.loading).toBe(false);
   expect(read).toHaveBeenCalledOnce();
+  read.mockResolvedValueOnce(snapshot([server("alpha")]));
   act(() => {
     result.current.reload();
   });

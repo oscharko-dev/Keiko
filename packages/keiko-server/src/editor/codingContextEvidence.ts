@@ -9,12 +9,21 @@
 
 import { createHash } from "node:crypto";
 import type {
+  CodingContextPack,
+  CodingContextRequest,
   CodingContextSourceTier,
   CodingContextWirePack,
   EvidenceStore,
 } from "@oscharko-dev/keiko-contracts";
-import { CODING_CONTEXT_SOURCE_TIERS } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
+import {
+  CODING_CONTEXT_SOURCE_TIERS,
+  toCodingContextWirePack,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import type { Redactor } from "../deps.js";
+import { strictRedactor } from "../content-redactor.js";
+import { assembleCodingContext } from "./codingContext.js";
+
+type CodingContextOptions = Parameters<typeof assembleCodingContext>[1];
 
 export const CODING_CONTEXT_EVIDENCE_SCHEMA_VERSION = "1" as const;
 
@@ -76,4 +85,34 @@ export function recordCodingContextEvidence(
     // Audit persistence is best-effort; a write failure must never fail the user's request.
   }
   return runId;
+}
+
+// The one way the editor's completion routes obtain context: what reaches a model is recorded first.
+export async function assembleRecordedCodingContext(
+  request: CodingContextRequest,
+  // The caller's model context: it carries the request-bound options and nothing is copied by hand.
+  caller: CodingContextOptions,
+  editorOperation: NonNullable<CodingContextOptions["editorOperation"]>,
+  budgetBytes: number,
+): Promise<CodingContextPack> {
+  const { deps, realRoot, fs, signal, nowMs, correlationId } = caller;
+  const pack = await assembleCodingContext(request, {
+    editorOperation,
+    deps,
+    realRoot,
+    fs,
+    signal,
+    nowMs,
+    budgetBytes,
+    // The git context calls the git routes in-process; without the id their failure lines are
+    // orphaned under UNKNOWN_CORRELATION_ID (AGENTS.md §8 Rule 1). #3357.
+    correlationId,
+  });
+  recordCodingContextEvidence(
+    deps.evidenceStore,
+    strictRedactor(deps),
+    toCodingContextWirePack(pack),
+    nowMs,
+  );
+  return pack;
 }

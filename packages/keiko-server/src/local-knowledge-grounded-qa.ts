@@ -156,7 +156,7 @@ import {
   shortenedPassagesAnswer,
 } from "./knowledge-passage-budget.js";
 import { INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
-import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
+import { latestRunErrorCode } from "./local-knowledge-run-summary.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
   emitServerDiagnostic,
@@ -551,7 +551,7 @@ const SEARCH_MODEL_CHANGED_CODES: ReadonlySet<string> = new Set(
 // A pod whose last run ended on a changed search model is recorded as an error, but nothing in it is
 // broken: it needs processing again, as its own page and the pod list say.
 function stoppedByChangedModel(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
-  const code = capsuleRunSummary(store, capsule.id)?.lastErrorCode;
+  const code = latestRunErrorCode(store, capsule.id);
   return code !== undefined && SEARCH_MODEL_CHANGED_CODES.has(code);
 }
 
@@ -872,17 +872,35 @@ function deliveredNumericEvidence(
   return evidenceBlock(marker, label, { text: stripUnsafeFormatChars(excerpt), shortened: false });
 }
 
+// Keep framing inside the citation judge's allowance even for a source made of backticks.
+// A numbered literal boundary leaves the exact passage intact in both model requests.
+function literalPassage(text: string): string {
+  let width = 3;
+  for (const run of text.matchAll(/`{3,}/gu)) {
+    width = Math.max(width, run[0].length + 1);
+  }
+  if (width <= 128) {
+    const fence = "`".repeat(width);
+    return `${fence}text\n${text}\n${fence}`;
+  }
+  const boundaries = new Set(text.match(/PASSAGE \d+/gu));
+  let id = 1;
+  while (boundaries.has(`PASSAGE ${String(id)}`)) id += 1;
+  return `BEGIN PASSAGE ${String(id)}\n${text}\nEND PASSAGE ${String(id)}`;
+}
+
 function evidenceBlock(
   marker: number,
   label: string,
   excerpt: CappedExcerpt,
   missing = "",
 ): SentCitationEvidence {
+  const block = literalPassage(excerpt.text || missing);
   return {
     ...excerpt,
     marker,
     label,
-    excerptText: `[${String(marker)}] ${passagePromptLabel(label, excerpt.shortened)}\n\`\`\`text\n${excerpt.text || missing}\n\`\`\``,
+    excerptText: `[${String(marker)}] ${passagePromptLabel(label, excerpt.shortened)}\n${block}`,
   };
 }
 

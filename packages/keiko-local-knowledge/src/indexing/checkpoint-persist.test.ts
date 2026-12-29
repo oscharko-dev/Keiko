@@ -28,6 +28,7 @@ import {
   isResumableCheckpoint,
   listLargeDocumentCheckpoints,
   listResumableDocuments,
+  podReadingCounters,
   resolveExtractionResume,
 } from "./checkpoint-resume.js";
 
@@ -456,5 +457,40 @@ describe("total page count in a checkpoint", () => {
       .prepare("UPDATE extraction_checkpoints SET total_pages = :v")
       .run({ v: value });
     expect(readRecord()?.totalPages).toBeUndefined();
+  });
+});
+
+describe("reading counters of the Pod list", () => {
+  let fixture: Fixture;
+  beforeEach(() => {
+    fixture = buildFixture();
+  });
+  afterEach(() => {
+    fixture.cleanup();
+  });
+
+  it("counts resumable documents and keeps the newest live cursor of each Pod", () => {
+    const db = fixture.store._internal.db;
+    const rows: readonly [string, Partial<ExtractionCheckpointRecord>][] = [
+      ["older", { phase: "extracting", updatedAt: 100, totalPages: 90 }],
+      ["newest", { phase: "extracting", updatedAt: 400, totalPages: 50, pageCursor: 7 }],
+      ["stored-failure", { phase: "failed", chunkCursor: 0, updatedAt: 300 }],
+      ["finished", { phase: "complete", updatedAt: 500 }],
+      ["whole", { strategy: "standard-buffer", updatedAt: 600 }],
+    ];
+    for (const [id, overrides] of rows) {
+      upsertExtractionCheckpoint(db, checkpoint(fixture.capsuleId, id as DocumentId, overrides));
+    }
+
+    const counts = podReadingCounters(fixture.store).get(fixture.capsuleId);
+
+    expect(counts?.resumableDocuments).toBe(
+      listResumableDocuments(fixture.store, fixture.capsuleId).length,
+    );
+    expect(counts?.largeDocument).toMatchObject({
+      documentId: "newest",
+      processedPages: 7,
+      totalPages: 50,
+    });
   });
 });
