@@ -3583,13 +3583,20 @@ describe("useChatSession bootstrap", () => {
       vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [settled, answer] });
       return Promise.resolve({ cancelled: false });
     });
+    vi.useFakeTimers();
     const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    act(() => result.current.cancelSend());
-    await waitFor(() => expect(cancelDesktopChatTurn).toHaveBeenCalledOnce());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.loading).toBe(false);
+    await act(async () => {
+      result.current.cancelSend();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(cancelDesktopChatTurn).toHaveBeenCalledOnce();
     // Well inside the first observation poll, so only the Stop's own re-read can explain this.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await vi.advanceTimersByTimeAsync(100);
     });
     expect(result.current.sendStatus).toBe("completed");
     expect(result.current.messages.map((entry) => entry.id)).toContain("decided-elsewhere");
@@ -4240,10 +4247,9 @@ describe("useChatSession bootstrap", () => {
         }),
       result.current.replaceChat,
     );
-    act(() => {
+    await act(async () => {
       void result.current.sendMessage({ text: "Which servers can you use?" });
     });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(askGrounded).not.toHaveBeenCalled();
     await act(async () => {
       reply();
@@ -4283,10 +4289,9 @@ describe("useChatSession bootstrap", () => {
       result.current.replaceChat,
     );
     act(() => result.current.setDraft("Which servers can you use?"));
-    act(() => {
+    await act(async () => {
       void result.current.sendMessage();
     });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(askGrounded).not.toHaveBeenCalled();
     act(() => result.current.setDraft("Which servers can you use? And why?"));
     await act(async () => {

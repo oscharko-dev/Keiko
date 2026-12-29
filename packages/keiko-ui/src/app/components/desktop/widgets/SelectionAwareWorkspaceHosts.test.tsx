@@ -3286,24 +3286,24 @@ describe("ChatWindowSessionHost target missing", () => {
     );
 
     await waitFor((): void => expect(chatSessionState.openProject).toHaveBeenCalledTimes(3));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    expect(chatSessionState.openProject).toHaveBeenCalledTimes(3);
     // #4126 review: the exhausted window stops waiting, shows that the chat could not be opened and
     // records the closed failure outcome with the attempts it made.
     expect(await screen.findByText("Could not open chat.")).toBeInTheDocument();
+    expect(chatSessionState.openProject).toHaveBeenCalledTimes(3);
     expect(screen.queryByText("Opening chat...")).not.toBeInTheDocument();
     expect(screen.queryByText("Chat not found")).not.toBeInTheDocument();
-    expect(reportClientDiagnosticMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        bindingReport: expect.objectContaining({
-          outcome: "project-open-exhausted",
-          projectOpenAttemptCount: 3,
-        }) as unknown,
-      }),
-    );
+    await waitFor(() => {
+      expect(reportClientDiagnosticMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          bindingReport: expect.objectContaining({
+            outcome: "project-open-exhausted",
+            projectOpenAttemptCount: 3,
+          }) as unknown,
+        }),
+      );
+    });
+    expect(chatSessionState.openProject).toHaveBeenCalledTimes(3);
   });
 
   // #4126 review: a routing episode that ended (the project held) must not leave its attempts

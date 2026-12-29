@@ -1098,9 +1098,12 @@ describe("private Coding Workbench drafts", () => {
   it("stays local without a window identity", async () => {
     vi.mocked(readCodingWorkbenchDraft).mockReset();
     vi.mocked(writeCodingWorkbenchDraft).mockReset();
+    vi.useFakeTimers();
     const { result } = renderHook(() => usePrivateDraft(undefined, "coding-workbench"));
     act(() => result.current.setText("Local only"));
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
     expect(result.current.text).toBe("Local only");
     expect(readCodingWorkbenchDraft).not.toHaveBeenCalled();
     expect(writeCodingWorkbenchDraft).not.toHaveBeenCalled();
