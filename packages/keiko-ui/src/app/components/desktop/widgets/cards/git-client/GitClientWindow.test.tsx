@@ -1,3 +1,11 @@
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 // Behavioural unit tests for the GitClientWindow shell (Issue #1574, Epic #1571).
 // Uses a makeClient(overrides) factory returning a GitClientSeam with vi.fn() stubs so
 // no module-level vi.mock() is needed (the client prop is the DI seam).
@@ -5630,7 +5638,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     const switchTo = async (branch: string): Promise<void> => {
       const reads = vi.mocked(client.getSummary).mock.calls.length;
       summary = makeSummary({ ahead: 2, branch });
-      const refresh = Promise.withResolvers<typeof summary>();
+      const refresh = deferred<typeof summary>();
       vi.mocked(client.getSummary).mockReturnValueOnce(refresh.promise);
       act(() => notifyGitRepositoryStateInvalidated(REPO_A.path, REPO_A.path));
       await waitFor(() =>
