@@ -162,9 +162,10 @@ export function restoreModalTriggerFocus(
   const settle = startFocusRestoration(correlationId);
   const initialFocus = document.activeElement;
   const initiallyOutside = focusWasOutsideClosingScope(options.modalScope, initialFocus, trigger);
+  const cancelled = (): boolean => initiallyOutside || options.reopened?.() === true;
   const restore = (frames: number): void => {
     window.requestAnimationFrame(() => {
-      if (initiallyOutside || options.reopened?.() === true) return settle("cancelled");
+      if (cancelled()) return settle("cancelled");
       const target = returnFocusTarget(trigger, options.fallback);
       if (target?.isConnected !== true) return settle("unavailable");
       if (focusMovedAway(initialFocus, target)) return settle("cancelled");

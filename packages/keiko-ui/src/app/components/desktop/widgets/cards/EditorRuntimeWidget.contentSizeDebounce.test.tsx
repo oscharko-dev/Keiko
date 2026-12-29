@@ -169,6 +169,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const encodes = (): number => encodeSpy?.mock.calls.length ?? -1;
+
 describe("EditorRuntimeWidget's own content-size encode debouncing, host-only (KEIKO-0819)", () => {
   it("does not ALSO re-run a full UTF-8 encode synchronously per simulated onContentChange call, only once per settled debounce window", async () => {
     // Scope reminder (see file header): `onContentChange` below is called directly, bypassing
@@ -198,20 +200,20 @@ describe("EditorRuntimeWidget's own content-size encode debouncing, host-only (K
     // synchronously on every one of the 5 onContentChange calls above (no timer involved), so the
     // encode count would already be 5 here. The fix defers the full-buffer encode entirely into the
     // widget's debounced effect timer.
-    expect(encodeSpy?.mock.calls.length ?? -1).toBe(0);
+    expect(encodes()).toBe(0);
 
     // Check both sides of the actual 150 ms boundary, then flush any competing edits.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(149);
     });
-    expect(encodeSpy?.mock.calls.length ?? -1).toBe(0);
+    expect(encodes()).toBe(0);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(encodeSpy?.mock.calls.length ?? -1).toBe(1);
+    expect(encodes()).toBe(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(250);
     });
-    expect(encodeSpy?.mock.calls.length ?? -1).toBe(1);
+    expect(encodes()).toBe(1);
   });
 });
