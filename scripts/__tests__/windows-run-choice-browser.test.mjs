@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { api, product } from "../testing/windows-run-choice/browser.mjs";
 
 const ui = vi.hoisted(() => ({
@@ -14,15 +15,18 @@ const ui = vi.hoisted(() => ({
 }));
 vi.mock("@playwright/test", () => ({
   chromium: { launch: ui.launch },
-  expect(value) {
-    return {
-      toBe: (expected) => expect(value).toBe(expected),
-      toHaveCount: async (expected) => expect(await value.count()).toBe(expected),
-      toBeVisible: () => expect(value.visible).toBe(true),
-      toBeChecked: () => expect(value.checked).toBe(true),
-      toBeHidden: () => expect(value.visible).toBe(false),
-    };
-  },
+  expect: Object.assign(
+    function assertion(value) {
+      return {
+        toBe: (expected) => expect(value).toBe(expected),
+        toHaveCount: async (expected) => expect(await value.count()).toBe(expected),
+        toBeVisible: () => expect(value.visible).toBe(true),
+        toBeChecked: () => expect(value.checked).toBe(true),
+        toBeHidden: () => expect(value.visible).toBe(false),
+      };
+    },
+    { poll: (sample) => ({ toBeGreaterThan: (count) => expect(sample()).toBeGreaterThan(count) }) },
+  ),
 }));
 vi.mock("../testing/release-lab/workbench/repository.mjs", () => ({
   openWorkbenchInformation: ui.open,
@@ -47,7 +51,13 @@ vi.mock("../testing/coding-workbench-lab/lab-common.mjs", () => ({
   CSRF_HEADERS: {},
 }));
 
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
 function frame() {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
   const radio = {
     checked: false,
     locator: () => ({
@@ -118,4 +128,53 @@ it("ties the supported run mode and the helper question to the launched page", a
   } finally {
     rmSync(project, { recursive: true, force: true });
   }
+});
+
+async function restartWithClaim(read) {
+  const project = mkdtempSync(join(tmpdir(), "choice-restart-"));
+  const page = frame();
+  page.getByTestId = () => ({ count: () => 0 });
+  const listener = () => page.on.mock.calls[0][1];
+  const claim = {
+    url: () => "http://localhost/api/coding-workbench/protection-notice",
+    request: () => ({ method: () => "PUT", postDataJSON: () => ({ shown: true }) }),
+    ok: () => true,
+  };
+  ui.launch.mockResolvedValue({ newPage: () => page, close: vi.fn() });
+  ui.activate.mockImplementationOnce(() => listener()({ ...claim, json: read }));
+  ui.reopen.mockImplementationOnce(() => listener()({ ...claim, json: async () => ({ show: false }) }));
+  try {
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    await product(
+      {
+        project,
+        repo: "lab",
+        initial: false,
+        version: "2.6.7",
+        mode: { id: "governed-assist" },
+        stateDir: join(project, "state"),
+      },
+      async () => true,
+    );
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+}
+
+it("reads the restart claim before navigation can discard its body", async () => {
+  const bodyRead = vi.fn();
+  await restartWithClaim(async () => {
+    await nextEventLoopTurn();
+    bodyRead();
+    return { show: false };
+  });
+  expect(bodyRead).toHaveBeenCalledBefore(ui.reopen);
+});
+
+it("fails closed when the notice body is lost", async () => {
+  await expect(
+    restartWithClaim(async () => {
+      throw new Error("discarded");
+    }),
+  ).rejects.toThrow("notice result");
 });

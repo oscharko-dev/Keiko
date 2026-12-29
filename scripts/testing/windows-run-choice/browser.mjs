@@ -61,14 +61,12 @@ export async function notice(ctx, initial, report) {
   const { page, displays } = ctx;
   const item = page.getByTestId("coding-runtime-process-guard");
   if (process.platform === "win32") {
-    await expect.poll(() => displays.length).toBeGreaterThan(0);
-    const claims = await Promise.all(displays);
-    if (claims.some((value) => typeof value !== "boolean")) throw new Error("notice result");
+    const claims = await displays.readAfter(0);
     if (initial && !ctx.visibleBeforeReload) throw new Error("first notice missing");
     await expect(item).toHaveCount(0);
     report.check(initial ? "notice" : "restart", claims.filter(Boolean).length === Number(initial));
   } else {
-    if (displays.length) throw new Error("Windows notice on Mac");
+    if (displays.count()) throw new Error("Windows notice on Mac");
   }
   await expect(page.getByTestId("windows-run-choice")).toHaveCount(0);
   const old = await page.request.get(
@@ -111,10 +109,23 @@ function watchDisplays(page) {
       response.request().method() === "PUT" &&
       response.request().postDataJSON()?.shown === true
     ) {
-      displays.push(response.json().then((body) => body.show));
+      // Headers can arrive before a navigation destroys the response body. Handle
+      // rejection immediately and fail the receipt when the observation is read.
+      displays.push(
+        response
+          .json()
+          .then((body) => (response.ok() ? body?.show : undefined))
+          .catch(() => undefined),
+      );
     }
   });
-  return displays;
+  async function readAfter(before) {
+    await expect.poll(() => displays.length).toBeGreaterThan(before);
+    const claims = await Promise.all(displays);
+    if (claims.some((value) => typeof value !== "boolean")) throw new Error("notice result");
+    return claims;
+  }
+  return { count: () => displays.length, readAfter };
 }
 
 async function openProduct(context, version) {
@@ -137,10 +148,11 @@ async function openProduct(context, version) {
     await activateModel(page);
   }
   const visibleBeforeReload = await closeInitial(page, context.initial, version);
-  const before = displays.length;
+  const observeWindows = process.platform === "win32" && version !== undefined;
+  if (observeWindows) await displays.readAfter(0);
+  const before = displays.count();
   const workbench = await reopenWorkbench(page);
-  if (process.platform === "win32" && version !== undefined)
-    await expect.poll(() => displays.length).toBeGreaterThan(before);
+  if (observeWindows) await displays.readAfter(before);
   await expect(page.getByText("Run without the Windows sandbox?", { exact: true })).toHaveCount(0);
   const opened = { ...context, page, workbench, displays, visibleBeforeReload, helperQuestions: 0 };
   page.on("response", (response) => {

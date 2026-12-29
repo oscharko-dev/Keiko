@@ -152,8 +152,9 @@ export function start([profile, lane, destination, ...flags]) {
     if (!meta.written) writeFileSync(receipt, JSON.stringify(meta, null, 2));
     console.error("Qualification incomplete at " + meta.stage);
     process.exitCode = 1;
-  } finally {
-    rmSync(work, { force: true, recursive: true });
+    console.error("Retained private build files:", work);
+    return;
   }
+  rmSync(work, { force: true, recursive: true });
 }
 if (isMainModule(import.meta.url)) start(process.argv.slice(2));

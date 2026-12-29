@@ -131,15 +131,20 @@ function noteFailure(run, error) {
     [
       "missing Windows instruction",
       "script refusal missing",
+      "tool sequence",
+      "notice result",
+      "first notice missing",
+      "unfinished turn",
+      "ambiguous permission",
+      "unscripted permission",
+      "late trust",
+      "revert did not settle",
+      "permission refused",
       "tool-missing",
       "tool-result",
       "tool-order",
       "early terminal",
-      "unscripted permission",
-      "late trust",
       "trust",
-      "approval refused",
-      "no permission gate",
     ].includes(error.message)
   )
     run.reason = error.message;
@@ -338,7 +343,8 @@ export async function main([scenario, lane, receiptPath, ...flags]) {
     fail(report, error);
   } finally {
     save();
-    rmSync(scratch, { recursive: true, force: true });
+    if (report.stage === "complete") rmSync(scratch, { recursive: true, force: true });
+    else console.error("Retained private case files:", scratch);
   }
 }
 if (isMainModule(import.meta.url)) await main(process.argv.slice(2));
