@@ -123,6 +123,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   _resetEditorAgentBridgeStateForTests();
   delete (globalThis as { EventSource?: unknown }).EventSource;
 });
@@ -312,6 +313,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
   });
 
   it("retries a decision that hits a transient bridge-lease race instead of losing it", async () => {
+    vi.useFakeTimers();
     postResultSpy
       .mockRejectedValueOnce(new Error("BRIDGE_LEASE_INACTIVE"))
       .mockResolvedValue({ result: { status: "succeeded" } });
@@ -340,7 +342,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     expect(result.current.pendingReview?.deciding).toBe(true);
 
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await vi.advanceTimersByTimeAsync(200);
     });
     await flushMicrotasks();
 
@@ -349,6 +351,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
   });
 
   it("forces a fresh bridge reconnect and retries once more when every attempt keeps failing", async () => {
+    vi.useFakeTimers();
     // Every attempt in the normal retry budget fails (a stale, silently-dead SSE stream that
     // never self-heals within that window); only the attempt made after a forced reconnect
     // succeeds. Proves the escalation path actually re-registers the session rather than giving
@@ -377,7 +380,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
 
     // Drain the bounded retry budget (150 + 400 + 900ms) while every attempt keeps rejecting.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 1_600));
+      await vi.advanceTimersByTimeAsync(1_600);
     });
     await flushMicrotasks();
     // Still deciding: the forced-reconnect escalation has not resolved yet.
@@ -387,7 +390,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
     // (non-rejecting) resolved value queued in beforeEach once the "always reject" mock is cleared.
     postResultSpy.mockResolvedValue({ result: { status: "succeeded" } });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await vi.advanceTimersByTimeAsync(400);
     });
     await flushMicrotasks();
 
@@ -585,6 +588,7 @@ describe("useCodingWorkbenchEditorBridge — applyChangeset", () => {
 // switch mid-run silently re-targeted a still-live run's file edits at the wrong root.
 describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
   it("keeps the session bound to the run's original root when the active workspace switches mid-run", async () => {
+    vi.useFakeTimers();
     const { rerender } = renderHook(
       (props: { root: string }) =>
         useCodingWorkbenchEditorBridge({
@@ -605,11 +609,11 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
     rerender({ root: "/repo/other-workspace" });
     await flushMicrotasks();
     // The re-registration this new (unlocked) `root` would otherwise trigger is itself debounced
-    // (EDITOR_SNAPSHOT_DEBOUNCE_MS, a REAL 300ms timer) — flushing only microtasks would let this
-    // assertion pass even without the fix, since that timer never gets to fire. Wait past it for
-    // real so a still-unlocked root has every chance to prove itself.
+    // (EDITOR_SNAPSHOT_DEBOUNCE_MS, a 300ms timer) — flushing only microtasks would let this
+    // assertion pass even without the fix, since that timer never gets to fire. Advance past it
+    // so a still-unlocked root has every chance to prove itself.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await vi.advanceTimersByTimeAsync(400);
     });
 
     // The invariant this pin exists for: no registration EVER names the workspace the operator
@@ -633,6 +637,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
   // session to a workspace this run has no authority over, and leaves the run's real root with no
   // session at all, so every governed edit it makes fails.
   it("locks a delayed Start onto its submission-time root, not the live one", async () => {
+    vi.useFakeTimers();
     const { rerender } = renderHook(
       (props: { root: string; runId: string | undefined }) =>
         useCodingWorkbenchEditorBridge({
@@ -653,7 +658,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
     // The delayed Start response lands: the run id appears while the live pointer names B.
     rerender({ root: "/repo/other-workspace", runId: "run-1" });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await vi.advanceTimersByTimeAsync(400);
     });
 
     expect(postSnapshotSpy).toHaveBeenCalled();
@@ -693,6 +698,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
   // #4698 review: a recovered run whose own workspace is not yet identified used to arm from the
   // live root, so the session served the workspace the person had selected since.
   it("registers no session while the run's own root is unresolved, whatever the live root", async () => {
+    vi.useFakeTimers();
     renderHook(() =>
       useCodingWorkbenchEditorBridge({
         root: "/repo/other-workspace",
@@ -702,7 +708,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
       }),
     );
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await vi.advanceTimersByTimeAsync(400);
     });
     expect(postSnapshotSpy).not.toHaveBeenCalled();
   });
@@ -740,6 +746,7 @@ describe("useCodingWorkbenchEditorBridge — run-bound root", () => {
 // "retry once on failure" implementation would miss.
 describe("useCodingWorkbenchEditorBridge — registration retry", () => {
   it("does not force a reconnect cycle while registration keeps succeeding", async () => {
+    vi.useFakeTimers();
     renderHook(() =>
       useCodingWorkbenchEditorBridge({
         root: "/repo/task-1",
@@ -753,12 +760,13 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
     // Give any (wrongly triggered) retry cycle every chance to run — it must not, since nothing
     // ever failed.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await vi.advanceTimersByTimeAsync(700);
     });
     expect(createSourceSpy).toHaveBeenCalledTimes(1);
   });
 
   it("retries registration via a forced reconnect after a failed attempt without any external trigger", async () => {
+    vi.useFakeTimers();
     postSnapshotSpy.mockRejectedValueOnce(new Error("network unreachable"));
     postSnapshotSpy.mockResolvedValue({
       snapshot: null,
@@ -773,37 +781,24 @@ describe("useCodingWorkbenchEditorBridge — registration retry", () => {
       }),
     );
     // The first registration attempt fails and is surfaced.
-    await waitFor(
-      () => {
-        expect(result.current.bridgeUnavailable).toBe(true);
-      },
-      { timeout: 2_000 },
-    );
-    // Nothing about `root`/`runId`/`active` changed and nothing external retried it — only the
-    // hook's own forced reconnect can make a second attempt happen, and it does. Wait for the
-    // (monotonic, never-regressing) call count rather than `bridgeUnavailable` itself, which dips
-    // transiently to `false` mid-cycle (`enabled` goes false for the ~120ms the reconnect is
-    // suspended, and `bridgeUnavailable` is defined as `enabled && registrationFailed`).
-    await waitFor(
-      () => {
-        expect(postSnapshotSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
-      },
-      { timeout: 2_000 },
-    );
+    await flushMicrotasks();
+    expect(result.current.bridgeUnavailable).toBe(true);
+    // The disabled portion of a reconnect also reports available. Require a second
+    // registration and a live stream before accepting the healthy state.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(postSnapshotSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     const lastSnapshot = postSnapshotSpy.mock.calls.at(-1)?.[0] as { workspaceRoot: string };
     expect(lastSnapshot.workspaceRoot).toBe("/repo/task-1");
-    await waitFor(() => {
-      expect(result.current.bridgeUnavailable).toBe(false);
-    });
+    expect(result.current.bridgeUnavailable).toBe(false);
     // The now-registered session actually forms a live bridge — the shared registry never opens
     // a stream for a session that never registered a capability.
-    await waitFor(() => {
-      expect(createSourceSpy).toHaveBeenCalled();
-    });
+    expect(createSourceSpy).toHaveBeenCalled();
 
     // Recovery holds: it does not flip back to unavailable once healthy.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await vi.advanceTimersByTimeAsync(700);
     });
     expect(result.current.bridgeUnavailable).toBe(false);
   });
@@ -1230,6 +1225,7 @@ function leaseRefusal(): ApiError {
 
 describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
   it("reports bridgeUnavailable while the run is active but registration keeps failing, and clears once it succeeds", async () => {
+    vi.useFakeTimers();
     postSnapshotSpy.mockRejectedValue(new Error("network unreachable"));
     const { result } = renderHook(() =>
       useCodingWorkbenchEditorBridge({
@@ -1241,17 +1237,15 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
     );
     expect(result.current.bridgeUnavailable).toBe(false);
 
-    await waitFor(() => {
-      expect(result.current.bridgeUnavailable).toBe(true);
-    });
+    await flushMicrotasks();
+    expect(result.current.bridgeUnavailable).toBe(true);
 
     postSnapshotSpy.mockResolvedValue({ snapshot: null, bridgeDecisionCapability: "A".repeat(43) });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await vi.advanceTimersByTimeAsync(400);
     });
-    await waitFor(() => {
-      expect(result.current.bridgeUnavailable).toBe(false);
-    });
+    await flushMicrotasks();
+    expect(result.current.bridgeUnavailable).toBe(false);
   });
 
   it("never reports bridgeUnavailable while the run is not active", async () => {
@@ -1269,6 +1263,7 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
   });
 
   it("clears a stale registration failure for a new run rather than carrying the prior session's outcome", async () => {
+    vi.useFakeTimers();
     postSnapshotSpy.mockRejectedValue(new Error("network unreachable"));
     const { result, rerender } = renderHook(
       (props: { runId: string }) =>
@@ -1280,9 +1275,8 @@ describe("useCodingWorkbenchEditorBridge — bridgeUnavailable", () => {
         }),
       { initialProps: { runId: "run-1" } },
     );
-    await waitFor(() => {
-      expect(result.current.bridgeUnavailable).toBe(true);
-    });
+    await flushMicrotasks();
+    expect(result.current.bridgeUnavailable).toBe(true);
 
     postSnapshotSpy.mockResolvedValue({ snapshot: null, bridgeDecisionCapability: "A".repeat(43) });
     rerender({ runId: "run-2" });
