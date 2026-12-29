@@ -43,3 +43,23 @@ function foreignBranches(
   }
   return foreign;
 }
+
+/**
+ * An orphan as young as the run needs earlier evidence of foreign lineage. A holder of the
+ * parent's id that is younger than the process cannot be its parent.
+ */
+export function hasUnlinkedProcess(
+  rootCreatedAt: string,
+  table: readonly UnguardedProcessEntry[],
+  foreign?: WindowsForeignProcessEvidence,
+): boolean {
+  const holders = new Map(table.map((entry) => [entry.pid, BigInt(entry.createdAt)]));
+  const since = BigInt(rootCreatedAt);
+  return table.some((entry) => {
+    const created = BigInt(entry.createdAt);
+    const parent = holders.get(entry.parentPid);
+    return (
+      created >= since && (parent === undefined || parent > created) && !foreign?.includes(entry)
+    );
+  });
+}

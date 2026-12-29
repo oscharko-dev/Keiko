@@ -42,7 +42,7 @@ import {
 } from "./windowsProcessTable.js";
 
 import { ProcessTableHost } from "./windowsProcessTableHost.js";
-import { WindowsForeignProcessEvidence } from "./windowsForeignProcessEvidence.js";
+import { hasUnlinkedProcess, WindowsForeignProcessEvidence } from "./windowsForeignProcessEvidence.js";
 
 export { parseProcessTable, type UnguardedProcessEntry } from "./windowsProcessTable.js";
 
@@ -638,26 +638,6 @@ export function descendantsOf(
     }
   }
   return found;
-}
-
-/**
- * An orphan as young as the run needs earlier evidence of foreign lineage. A holder of the
- * parent's id that is younger than the process cannot be its parent.
- */
-function hasUnlinkedProcess(
-  rootCreatedAt: string,
-  table: readonly UnguardedProcessEntry[],
-  foreign: WindowsForeignProcessEvidence,
-): boolean {
-  const holders = new Map(table.map((entry) => [entry.pid, BigInt(entry.createdAt)]));
-  const since = BigInt(rootCreatedAt);
-  return table.some((entry) => {
-    const created = BigInt(entry.createdAt);
-    const parent = holders.get(entry.parentPid);
-    return (
-      created >= since && (parent === undefined || parent > created) && !foreign.includes(entry)
-    );
-  });
 }
 
 function knownParents(
