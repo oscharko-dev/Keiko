@@ -631,20 +631,7 @@ describe("refreshHtmlManualPod", () => {
     mutated.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));
     mutated.set(REFERENCE, manualPage("Reference Revised"));
 
-    const failingAdapter = scriptedAdapter({
-      identity: DEFAULT_EMBEDDING,
-      responder: (request) =>
-        request.input.includes("ZZZMARKERZZZ")
-          ? { ok: false, kind: "unsupported-model" }
-          : {
-              ok: true,
-              value: {
-                vector: new Float32Array(DEFAULT_EMBEDDING.vectorDimensions).fill(0.1),
-                modelId: DEFAULT_EMBEDDING.modelId,
-              },
-            },
-    });
-
+    const failingAdapter = failMarkedPage();
     const result = await refreshHtmlManualPod(
       refreshDeps(mutated, { embeddingAdapter: failingAdapter }),
     );
@@ -674,18 +661,8 @@ describe("refreshHtmlManualPod", () => {
     expect(fingerprintsAfterRetry.has("guide.html")).toBe(true);
   });
 
-  it("does not prune a page that disappeared upstream when another page in the same refresh fails to re-embed", async () => {
-    // Regression for the post-merge epic-integration finding
-    // "refresh-partial-failure-destroys-content-behind-misleading-guidance" (compound-failure half).
-    // A crawl cannot tell a page that is gone from one it could not fetch, so Reference must survive
-    // a refresh in which Guide fails to re-embed (`retainUndiscoveredOnFailure`).
-    await createBasePod();
-    const mutated = baseManual();
-    mutated.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));
-    mutated.set(HOME, manualPage("Home", ["guide.html"]));
-    mutated.delete(REFERENCE);
-
-    const failingAdapter = scriptedAdapter({
+  function failMarkedPage(): ReturnType<typeof scriptedAdapter> {
+    return scriptedAdapter({
       identity: DEFAULT_EMBEDDING,
       responder: (request) =>
         request.input.includes("ZZZMARKERZZZ")
@@ -698,7 +675,40 @@ describe("refreshHtmlManualPod", () => {
               },
             },
     });
+  }
 
+  it("counts a confirmed deletion once when another page fails to re-embed", async () => {
+    await createBasePod();
+    const pages = baseManual();
+    pages.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));
+    const result = await refreshHtmlManualPod(
+      refreshDeps(pages, {
+        ...confirmedMissingReference(pages),
+        embeddingAdapter: failMarkedPage(),
+      }),
+    );
+    expect(result.indexing).toMatchObject({ status: "succeeded", failedDocuments: 1 });
+    expect(result.changeSummary.removalDetection).toBe("partial");
+    expect(result.changeSummary.counts.removedPages).toBe(1);
+    const retained = readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID);
+    expect(retained.has("reference.html")).toBe(false);
+
+    const retry = await refreshHtmlManualPod(refreshDeps(pages, confirmedMissingReference(pages)));
+    expect(retry.changeSummary.counts.removedPages).toBe(0);
+  });
+
+  it("does not prune a page that disappeared upstream when another page in the same refresh fails to re-embed", async () => {
+    // Regression for the post-merge epic-integration finding
+    // "refresh-partial-failure-destroys-content-behind-misleading-guidance" (compound-failure half).
+    // A crawl cannot tell a page that is gone from one it could not fetch, so Reference must survive
+    // a refresh in which Guide fails to re-embed (`retainUndiscoveredOnFailure`).
+    await createBasePod();
+    const mutated = baseManual();
+    mutated.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));
+    mutated.set(HOME, manualPage("Home", ["guide.html"]));
+    mutated.delete(REFERENCE);
+
+    const failingAdapter = failMarkedPage();
     const result = await refreshHtmlManualPod(
       refreshDeps(mutated, { embeddingAdapter: failingAdapter }),
     );
@@ -739,20 +749,7 @@ describe("refreshHtmlManualPod", () => {
 
     const mutated = baseManual();
     mutated.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));
-    const failingAdapter = scriptedAdapter({
-      identity: DEFAULT_EMBEDDING,
-      responder: (request) =>
-        request.input.includes("ZZZMARKERZZZ")
-          ? { ok: false, kind: "unsupported-model" }
-          : {
-              ok: true,
-              value: {
-                vector: new Float32Array(DEFAULT_EMBEDDING.vectorDimensions).fill(0.1),
-                modelId: DEFAULT_EMBEDDING.modelId,
-              },
-            },
-    });
-
+    const failingAdapter = failMarkedPage();
     await refreshHtmlManualPod(refreshDeps(mutated, { embeddingAdapter: failingAdapter }));
 
     const after = listPersistedDocumentsForSource(store._internal.db, CAPSULE_ID, SOURCE_ID);

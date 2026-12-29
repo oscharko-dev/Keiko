@@ -307,6 +307,7 @@ function retainUnverifiedPages(
   const accountedFor = new Set([
     ...found.map((page) => page.relativePath),
     ...(crawl.withdrawnPages ?? []),
+    ...(crawl.confirmedWithdrawals ?? []),
   ]);
   return [...found, ...[...prior.values()].filter((page) => !accountedFor.has(page.relativePath))];
 }
