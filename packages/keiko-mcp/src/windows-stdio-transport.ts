@@ -14,6 +14,7 @@ type Tree = ReturnType<NonNullable<OwnedStdioLaunch["startTree"]>>;
 interface ParametersWithOwner extends StdioServerParameters {
   readonly launch: OwnedStdioLaunch;
   readonly admit: () => void;
+  readonly reportFrameFailure: () => void;
   readonly cwd: string;
   readonly maxBufferSize: number;
 }
@@ -43,23 +44,26 @@ export class WindowsStdioTransport implements Transport {
     return this.#job?.pid ?? null;
   }
 
-  public get stderr(): null {
-    return null;
-  }
+  public readonly stderr = null;
 
   public async start(): Promise<void> {
-    if (this.#started || this.#closing) throw new ManagedMcpError("closed");
+    if (this.#started) throw new ManagedMcpError("closed");
+    this.#assertOpen();
     this.#started = true;
     const { launch, admit } = this._serverParams;
     admit();
     if (launch.refused !== undefined && (await this.#startJob(launch.refused))) return;
-    if (this.#closing) throw new ManagedMcpError("closed");
+    this.#assertOpen();
     admit();
     try {
       this.#startWorker();
     } catch {
       throw new ManagedMcpError("closed", undefined, "none", "spawn");
     }
+  }
+
+  #assertOpen(): void {
+    if (this.#closing) throw new ManagedMcpError("closed");
   }
 
   async #startJob(refused: (error: unknown) => boolean): Promise<boolean> {
@@ -116,13 +120,19 @@ export class WindowsStdioTransport implements Transport {
 
   #wire(pipes: Pick<Tree, "stdin" | "stdout" | "stderr">): void {
     pipes.stderr.resume();
-    pipes.stdout.on("data", (chunk: Buffer) => this.#read(chunk));
-    pipes.stdin.on("error", () => this.#failed());
-    pipes.stdout.on("error", () => this.#failed());
-    pipes.stderr.on("error", () => this.#failed());
+    pipes.stdout.on("data", (chunk: Buffer) => {
+      this.#read(chunk);
+    });
+    const fail = (): void => {
+      this.#failed();
+    };
+    pipes.stdin.on("error", fail);
+    pipes.stdout.on("error", fail);
+    pipes.stderr.on("error", fail);
   }
 
   #read(chunk: Buffer): void {
+    if (this.#closing) return;
     try {
       this.#frames.append(chunk);
       for (
@@ -133,6 +143,8 @@ export class WindowsStdioTransport implements Transport {
         this.onmessage?.(message);
       }
     } catch {
+      const { reportFrameFailure } = this._serverParams;
+      reportFrameFailure();
       this.#failed();
     }
   }
@@ -200,7 +212,9 @@ export class WindowsStdioTransport implements Transport {
     try {
       // Keep the worker alive for the process table's last parent/creation-time snapshot.
       tree.terminate("graceful");
-      const force = setTimeout(() => tree.terminate("force"), 5_000);
+      const force = setTimeout(() => {
+        tree.terminate("force");
+      }, 5_000);
       try {
         await tree.reconcile();
       } finally {

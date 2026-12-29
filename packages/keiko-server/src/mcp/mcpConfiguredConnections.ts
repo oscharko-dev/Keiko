@@ -437,10 +437,8 @@ function guardedConnection(
   configured: ReadonlyMap<string, string>,
 ): ExternalMcpConnection {
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
-  const floor = (known: Iterable<string>): string[] => [
-    ...known,
-    ...oauthCredentials(options, server),
-  ];
+  const floor = (known: Iterable<string>): string[] =>
+    [...known].concat(oauthCredentials(options, server));
   const secrets = floor(configured.values());
   admitMetadata(connection, secrets);
   return {

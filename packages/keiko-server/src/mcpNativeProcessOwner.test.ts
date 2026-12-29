@@ -660,9 +660,9 @@ it("records the refusal on the connection before starting only the admitted work
       expect.objectContaining({
         op: "runtime.process-guard.unavailable",
         correlationId: "fixture-connection",
-        extra: expect.objectContaining({ reason: "probe-mismatch" }),
       }),
     );
+    expect(write.mock.calls[0]?.[0].extra).toMatchObject({ reason: "probe-mismatch" });
     expect(JSON.stringify(write.mock.calls)).not.toContain("private-");
   } finally {
     start.mockRestore();

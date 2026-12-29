@@ -79,25 +79,25 @@ type NoticeDeps = Pick<
   | "openCodeGatewayReadinessRegistry"
 >;
 
-/** Claim one Windows notice in the installation store, across windows, ports and program starts. */
+function windowsNoticeApplies(deps: NoticeDeps, ctx: RouteContext, source: NoticeSource): boolean {
+  if (source === "mcp") {
+    const connections = deps.mcpConnections?.inspect(ctx.correlationId ?? newCorrelationId()) ?? [];
+    return connections.some((row) => row.state === "connected" && row.windowsTracked === true);
+  }
+  const windows = deps.codingRuntimePortableTarget === "windows-x64";
+  const native = deps.openCodeGatewayReadinessRegistry?.toolProfile === "native";
+  return windows && native && deps.codingRuntimeHostQualified === true;
+}
+
 async function windowsWorkbenchNotice(
   deps: NoticeDeps,
   ctx: RouteContext,
   start: string,
-  mcp = false,
+  source: NoticeSource,
 ): Promise<RouteResult> {
-  const applies = mcp
-    ? deps.mcpConnections
-        ?.inspect(ctx.correlationId ?? newCorrelationId())
-        .some(
-          (connection) => connection.state === "connected" && connection.windowsTracked === true,
-        ) === true
-    : deps.codingRuntimeHostQualified === true &&
-      deps.codingRuntimePortableTarget === "windows-x64" &&
-      deps.openCodeGatewayReadinessRegistry?.toolProfile === "native";
-  const show =
-    applies && (await deps.editorSettingsControl?.claimWindowsCommandsNotice?.()) === true;
-  if (applies) {
+  let show = false;
+  if (windowsNoticeApplies(deps, ctx, source)) {
+    show = (await deps.editorSettingsControl?.claimWindowsCommandsNotice?.()) === true;
     (deps.activityLog ?? processServerLogSink()).write(
       activityLogEvent(
         WINDOWS_COMMANDS_NOTICE,
@@ -137,6 +137,13 @@ function refusal(body: object): RouteResult | undefined {
   return "status" in body && body.status === TOO_LARGE.status ? TOO_LARGE : REFUSED;
 }
 
+function noticeSource(body: object): NoticeSource | undefined {
+  if (!("shown" in body) || body.shown !== true) return undefined;
+  const count = Object.keys(body).length;
+  if (count === 1) return "workbench";
+  return count === 2 && "mcp" in body && body.mcp === true ? "mcp" : undefined;
+}
+
 /** One set of handlers holds one program start's answer; `routes.ts` creates it once. */
 export function createProtectionNoticeHandlers(): ProtectionNoticeHandlers {
   let closed = false;
@@ -151,15 +158,8 @@ export function createProtectionNoticeHandlers(): ProtectionNoticeHandlers {
     read: answer,
     async close(ctx, deps): Promise<RouteResult> {
       const body = await readJsonObject(ctx.req, MAX_BODY_BYTES);
-      if (
-        "shown" in body &&
-        body.shown === true &&
-        body.mcp === true &&
-        Object.keys(body).length === 2
-      )
-        return windowsWorkbenchNotice(deps, ctx, start, true);
-      if ("shown" in body && body.shown === true && Object.keys(body).length === 1)
-        return windowsWorkbenchNotice(deps, ctx, start);
+      const source = noticeSource(body);
+      if (source !== undefined) return windowsWorkbenchNotice(deps, ctx, start, source);
       const refused = refusal(body);
       if (refused !== undefined) return refused;
       const outcome = closed ? "already-closed" : "closed";
@@ -175,3 +175,5 @@ export function createProtectionNoticeHandlers(): ProtectionNoticeHandlers {
     },
   };
 }
+
+type NoticeSource = "mcp" | "workbench";

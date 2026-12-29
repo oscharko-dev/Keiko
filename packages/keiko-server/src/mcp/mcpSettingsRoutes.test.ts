@@ -568,9 +568,7 @@ it.each([
       ...deps,
       mcpConnections: {
         ...deps.mcpConnections,
-        connect: async () => {
-          throw failure;
-        },
+        connect: () => Promise.reject(failure),
       } as ConfiguredMcpConnections,
     },
   );

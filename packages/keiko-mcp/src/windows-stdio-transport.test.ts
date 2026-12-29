@@ -1,8 +1,8 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { ChildProcess, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, type Mock } from "vitest";
 import { ownedStdioLaunch, type OwnedStdioLaunch } from "./owned-stdio.js";
 import { WindowsStdioTransport } from "./windows-stdio-transport.js";
 
@@ -11,7 +11,16 @@ vi.mock("node:child_process", async (original) => {
   return { ...natives, spawn: vi.fn(natives.spawn) };
 });
 
-function fixture() {
+interface TestTree {
+  readonly stdin: PassThrough;
+  readonly stdout: PassThrough;
+  readonly stderr: PassThrough;
+  onTreeExit(listener: (code: number | null) => void): void;
+  readonly terminate: Mock;
+  readonly reconcile: Mock<() => Promise<boolean>>;
+}
+
+function fixture(): { tree: TestTree; exit: () => void } {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -21,12 +30,19 @@ function fixture() {
     stdout,
     stderr,
     onTreeExit(listener: (code: number | null) => void): void {
-      exited = () => listener(1);
+      exited = (): void => {
+        listener(1);
+      };
     },
     terminate: vi.fn(),
     reconcile: vi.fn(() => Promise.resolve(true)),
   };
-  return { tree, exit: (): void => exited() };
+  return {
+    tree,
+    exit: (): void => {
+      exited();
+    },
+  };
 }
 
 function transport(startTree: NonNullable<OwnedStdioLaunch["startTree"]>): WindowsStdioTransport {
@@ -42,6 +58,7 @@ function transport(startTree: NonNullable<OwnedStdioLaunch["startTree"]>): Windo
     cwd: process.cwd(),
     maxBufferSize: 4096,
     admit: vi.fn(),
+    reportFrameFailure: vi.fn(),
   });
 }
 
@@ -55,7 +72,8 @@ it("runs the provider inside the Windows worker with the same encoded environmen
       platform: "win32",
       systemRoot: "C:\\Windows",
       nativeOwner: {
-        acquire: async () => ({ startTree: () => tree, release: async () => undefined }),
+        acquire: () =>
+          Promise.resolve({ startTree: (): TestTree => tree, release: () => Promise.resolve() }),
       },
     },
   );
@@ -75,8 +93,10 @@ it("reports one closed error for an oversized frame and a subsequent pipe error"
   expect(channel.stderr).toBeNull();
   tree.stdout.write(Buffer.alloc(4097, 0x78));
   expect(failed).toHaveBeenCalledOnce();
+  tree.stdout.write(Buffer.alloc(4097, 0x78));
   tree.stderr.emit("error", new Error("private diagnostic"));
   await channel.close();
+  expect(channel._serverParams.reportFrameFailure).toHaveBeenCalledOnce();
   expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: "closed" }));
   expect(tree.reconcile).toHaveBeenCalledOnce();
   await expect(channel.send({ jsonrpc: "2.0", method: "ping", id: 1 })).rejects.toThrow();
@@ -124,9 +144,9 @@ it.each([false, true])(
     const channel = transport(() => {
       const root = fixture();
       if (cancel)
-        root.tree.reconcile.mockImplementationOnce(async () => {
+        root.tree.reconcile.mockImplementationOnce(() => {
           control.abort();
-          return true;
+          return Promise.resolve(true);
         });
       roots.push(root);
       root.tree.stdin.on("data", (bytes: Buffer) => {
@@ -157,7 +177,9 @@ it.each([false, true])(
     try {
       const admitted = new WindowsStdioTransport({
         ...channel._serverParams,
-        admit: () => control.signal.throwIfAborted(),
+        admit: (): void => {
+          control.signal.throwIfAborted();
+        },
       });
       const pending = client.connect(admitted, { timeout: 2000 });
       if (cancel) {
@@ -222,18 +244,19 @@ it("bounds a refused Job stop and reports the incomplete exit", async () => {
   const failed = vi.fn();
   channel.onerror = failed;
   await channel.start();
-  const exit = Promise.withResolvers<void>();
+  let exited: Promise<unknown[]> | undefined;
   const kill = vi.spyOn(ChildProcess.prototype, "kill").mockImplementationOnce(function (
     this: ChildProcess,
   ) {
     // Signal the real child after returning a failed stop so the fixture always retires.
-    this.once("exit", () => exit.resolve());
+    exited = once(this, "exit");
     queueMicrotask(() => this.kill());
     return false;
   });
   try {
     await expect(channel.close()).rejects.toThrow();
-    await exit.promise;
+    expect(exited).toBeDefined();
+    await exited;
     expect(failed).toHaveBeenCalledOnce();
   } finally {
     kill.mockRestore();
@@ -245,10 +268,11 @@ it("a created Job owns its end, including a failed handshake", async () => {
   const refused = channel._serverParams.launch.refused;
   await channel.start();
   expect(channel.pid).toBeGreaterThan(0);
-  const closed = Promise.withResolvers<void>();
-  channel.onclose = closed.resolve;
+  const closed = new Promise<void>((resolve) => {
+    channel.onclose = resolve;
+  });
   await channel.send({ jsonrpc: "2.0", method: "initialize", id: 1 });
-  await closed.promise;
+  await closed;
   await channel.close();
   expect(refused).not.toHaveBeenCalled();
 });

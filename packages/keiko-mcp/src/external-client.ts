@@ -156,12 +156,16 @@ function connectTimeRemaining({ signal, deadline }: ConnectAttempt): number {
   return remaining;
 }
 
+interface TransportAttempt extends ConnectAttempt {
+  readonly reportFrameFailure: () => void;
+}
+
 function transportFor(
   options: ExternalMcpTransportOptions,
   contexts: AsyncLocalStorage<ManagedMcpInvocationContext>,
   callSignals: AsyncLocalStorage<AbortSignal>,
   stdio: OwnedStdioLaunch | undefined,
-  attempt: ConnectAttempt,
+  attempt: TransportAttempt,
 ): Transport {
   if (options.kind === "remote") {
     if (!URL.canParse(options.url)) throw new ManagedMcpError("not-admitted");
@@ -196,7 +200,7 @@ function transportFor(
 function guardedStdioTransport(
   stdio: OwnedStdioLaunch,
   cwd: string,
-  attempt: ConnectAttempt,
+  attempt: TransportAttempt,
 ): Transport {
   const parameters = {
     command: stdio.command,
@@ -210,6 +214,7 @@ function guardedStdioTransport(
     return new WindowsStdioTransport({
       ...parameters,
       launch: stdio,
+      reportFrameFailure: attempt.reportFrameFailure,
       admit: (): void => {
         connectTimeRemaining(attempt);
       },
@@ -507,6 +512,9 @@ class ExternalClient implements ExternalMcpConnection {
     this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals, stdio, {
       ...attempt,
       signal: this.attemptSignal,
+      reportFrameFailure: (): void => {
+        this.line("failed", "protocol-error");
+      },
     });
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
     installExternalMetadataAdmission(
