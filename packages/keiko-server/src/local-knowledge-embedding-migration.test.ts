@@ -1324,6 +1324,35 @@ describe("central embedding-model migration routes (#4821)", () => {
     );
   }
 
+  it("includes a pod created during the last embedding request in the same cutover", async () => {
+    const tmp = tempWorkspace();
+    const active = depsFor(tmp, OLD_MODEL);
+    const first = await indexedPod(active, tmp, "alpha");
+    const submitted: string[] = [];
+    let late: string | undefined;
+    const target = depsFor(tmp, NEW_MODEL, {
+      takesText: async (text) => {
+        submitted.push(text);
+        if (late === undefined) late = await indexedPod(active, tmp, "beta");
+        return true;
+      },
+    });
+    const started = await handleStartEmbeddingMigration(
+      ctx("POST", {
+        ...(await confirmedTarget(tmp)),
+        pods: [{ capsuleId: first, choice: "reindex" }],
+      }),
+      target,
+    );
+    expect(started.status).toBe(202);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+
+    expect(late).toBeDefined();
+    expect(submitted.filter((text) => text.includes("beta"))).toHaveLength(1);
+    expect(podModel(tmp, first)).toBe(NEW_MODEL);
+    expect(podModel(tmp, String(late))).toBe(NEW_MODEL);
+  });
+
   it("retries a Pod changed during its own provider request and cuts over both Pods", async () => {
     const tmp = tempWorkspace();
     const [first, second] = await podPair(tmp);
