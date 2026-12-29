@@ -103,6 +103,19 @@ describe("release alignment lane", () => {
     expect(close.run).not.toContain("gh issue create");
   });
 
+  it("closes the Mac alarm only on a pass and keeps one issue per finding", () => {
+    const { steps } = workflow.jobs["mac-audit"];
+    const raise = steps.find((step) => step.name === "Raise one native measurement alarm");
+    const close = steps.find((step) => step.name === "Close the native measurement alarm");
+    expect(close.if).toBe("steps.control.outputs.status == 'passed'");
+    expect(close.run).toContain("gh issue close");
+    expect(close.run).not.toContain("gh issue create");
+    for (const step of [raise, close]) {
+      expect(step.run).toContain(".title == ");
+      expect(step.run).not.toContain("${{");
+    }
+  });
+
   it("passes no expression into a shell script", () => {
     for (const step of job.steps) {
       if (step.run !== undefined) expect(step.run, String(step.name)).not.toContain("${{");

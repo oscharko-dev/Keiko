@@ -47,6 +47,7 @@ jobs:
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Require timely measurements on both Mac architectures
+        id: control
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/check-published-mac-control.mjs
@@ -58,10 +59,25 @@ jobs:
         run: |
           set -euo pipefail
           title="Published Mac runtime qualification is incomplete"
-          existing="$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
+          existing="$(gh issue list --state open --limit 500 --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
           if [ -z "$existing" ]; then
             gh issue create --title "$title" --body "Check both native processors in $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
           fi
+
+      - name: Close the native measurement alarm
+        if: steps.control.outputs.status == 'passed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="Published Mac runtime qualification is incomplete"
+          gh issue list --state open --limit 500 --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" |
+            while read -r number; do
+              gh issue close "$number" --comment "Both native processors are measured again in $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID."
+            done
 
   # Draft metadata is visible only with push access. This job executes no
   # repository or artifact code. Only the identity of empty stable drafts leaves it.

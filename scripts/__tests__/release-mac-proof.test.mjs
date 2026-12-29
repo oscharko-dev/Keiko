@@ -198,14 +198,50 @@ describe("published Mac monitor", () => {
       releases: [item, { ...item, id: 4, head_branch: "dev" }],
       after: [run],
     };
-    expect(requiredMeasurements(input)).toStrictEqual([night, run]);
-    expect(() => requiredMeasurements({ ...input, after: [] })).toThrow("post-publication");
-    expect(() => requiredMeasurements({ ...input, nights: [] })).toThrow("nightly");
+    expect(requiredMeasurements(input)).toStrictEqual({ required: [night, run], pending: [] });
+    const later = Date.parse("2026-12-29T07:00:00Z");
+    const next = { ...night, id: 5, created_at: "2026-12-28T15:00:00Z" };
+    expect(() => requiredMeasurements({ ...input, now: later, nights: [next], after: [] })).toThrow(
+      "post-publication",
+    );
+    expect(() => requiredMeasurements({ ...input, now: later, nights: [] })).toThrow("nightly");
     expect(() =>
-      requiredMeasurements({ ...input, nights: [{ ...night, status: "queued" }] }).forEach(() =>
-        requireHardwareJobs([]),
-      ),
+      requiredMeasurements({
+        ...input,
+        nights: [{ ...night, status: "queued" }],
+      }).required.forEach(() => requireHardwareJobs([])),
     ).toThrow("macos-arm64");
+  });
+  it("reports a measurement as not yet due until a nightly run after publication was due", () => {
+    const published = { ...item, updated_at: "2026-12-28T14:48:00Z" };
+    const input = { nights: [], releases: [published], after: [], latest: () => "1.13.0" };
+    const waiting = {
+      required: [],
+      pending: ["nightly Mac control", "post-publication Mac control for v1.13.0"],
+    };
+    // The first slot after this publication is 29 December 14:17, allowed to start 12 hours late.
+    for (const at of ["2026-12-29T13:00:00Z", "2026-12-30T02:16:00Z"]) {
+      expect(requiredMeasurements({ ...input, now: Date.parse(at) })).toStrictEqual(waiting);
+    }
+    expect(() =>
+      requiredMeasurements({ ...input, now: Date.parse("2026-12-30T02:17:00Z") }),
+    ).toThrow("nightly");
+  });
+  it("lets a later nightly run stand in for the npm latest release only", () => {
+    const later = { ...night, created_at: "2026-12-28T15:00:00Z" };
+    const input = {
+      now: Date.parse("2026-12-29T07:00:00Z"),
+      nights: [later],
+      releases: [item],
+      after: [],
+    };
+    expect(requiredMeasurements({ ...input, latest: () => "1.13.0" })).toStrictEqual({
+      required: [later],
+      pending: [],
+    });
+    expect(() => requiredMeasurements({ ...input, latest: () => "1.12.0" })).toThrow(
+      "post-publication",
+    );
   });
   it("measures both processors, refuses a missing or queued processor and rejects a red leg", () => {
     const jobs = ["macos-arm64", "macos-x64"].map((target) => ({
@@ -271,7 +307,7 @@ it("follows a delayed release attempt beyond page one and refuses a torn run or 
     return JSON.stringify({ total_count: 1, workflow_runs: [item] });
   };
   const observe = () => inspectPublishedControls("org/project", get, now);
-  expect(observe).not.toThrow();
+  expect(observe()).toStrictEqual([]);
   matrix.pop();
   expect(observe).toThrow("job inventory");
   matrix.push({ ...matrix[0], id: 2, name: "Audit the published npm runtime on macos-x64" });
@@ -322,7 +358,8 @@ vi.mock("node:child_process", async (original) => {
 it("requires a native audit even if npm accepted the bytes but the publisher failed during smoke", () => {
   const npm = vi.mocked(spawnSync);
   const old = npm.getMockImplementation();
-  const now = Date.parse("2026-12-29T04:00:00Z");
+  // The first nightly slot after this publication is overdue by now.
+  const now = Date.parse("2026-12-30T04:00:00Z");
   const recordedAt = "2026-12-28T15:00:00Z";
   const run = {
     id: 218,
@@ -342,7 +379,7 @@ it("requires a native audit even if npm accepted the bytes but the publisher fai
     head_sha: run.head_sha,
     steps: [{ name: "Publish package", conclusion: "failure" }],
   };
-  const night = { id: 60, event: "schedule", status: "completed", created_at: recordedAt };
+  const night = { ...run, id: 60, event: "schedule", created_at: "2026-12-29T15:00:00Z" };
   function api(args) {
     const path = args.at(-1);
     if (path.includes("/attempts/3/jobs")) return JSON.stringify({ total_count: 1, jobs: [job] });
@@ -356,7 +393,10 @@ it("requires a native audit even if npm accepted the bytes but the publisher fai
   }
   const audit = () => inspectPublishedControls("org/project", api, now);
   try {
-    npm.mockReturnValueOnce({ status: 0, stdout: '"1.13.4"' });
+    // The bytes were served, and npm `latest` still names the release before: a `next` release.
+    npm
+      .mockReturnValueOnce({ status: 0, stdout: '"1.13.4"' })
+      .mockReturnValueOnce({ status: 0, stdout: '"1.13.3"' });
     expect(audit).toThrow("post-publication");
     npm.mockReturnValueOnce({ status: 1, stderr: "E404" });
     expect(audit).toThrow("unexpected MAC evidence source");

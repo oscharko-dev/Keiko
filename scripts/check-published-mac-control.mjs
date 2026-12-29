@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { URL } from "node:url";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 // An unassigned Intel job cannot report its own absence. The alignment schedule
 // observes both jobs independently and only counts actual successful executions.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -13,33 +13,67 @@ const hour = 3600000;
 const begun = (run) => Date.parse(run.created_at);
 const matches = (item, event) => item.event === event && Number.isSafeInteger(item.id);
 
-export function requiredMeasurements({ nights, releases, after, now }) {
-  const nightly = nights.filter((run) => matches(run, "schedule") && begun(run) >= now - 36 * hour);
-  const recent = nightly.sort((a, b) => begun(b) - begun(a));
+// The nightly slot of coding-workbench-customer-shape.yml, and how late GitHub may start it
+// (8 h 19 min observed for the alignment schedule on 2026-12-29).
+const nightlySlot = (14 * 60 + 17) * 60000;
+const lateStart = 12 * hour;
+const day = 24 * hour;
+const slotAfter = (time) => Math.floor((time - nightlySlot) / day + 1) * day + nightlySlot;
+const lastOverdueSlot = (now) => slotAfter(now - lateStart) - day;
+const overdue = (published, now) => now >= slotAfter(published) + lateStart;
+
+function publicationsOf(releases) {
+  return releases.filter(
+    (entry) =>
+      matches(entry, "workflow_dispatch") &&
+      /^v\d+\.\d+\.\d+$/u.test(entry.head_branch) &&
+      (entry.conclusion === "success" || entry.registryPublished === true),
+  );
+}
+
+// The newest finished (or overlong) nightly run. Absence is a finding only once a run after the
+// newest publication was due; until then it is neither a pass nor an alarm.
+function nightlyMeasurement(nights, publications, now) {
+  const recent = nights
+    .filter((run) => matches(run, "schedule") && begun(run) >= now - 36 * hour)
+    .sort((a, b) => begun(b) - begun(a));
   const settled = recent.find((run) => run.status === "completed" || now - begun(run) > hour);
-  if (!settled) throw new Error("missing completed nightly Mac control");
-  const required = [settled];
-  for (const entry of releases) {
-    if (
-      !matches(entry, "workflow_dispatch") ||
-      !/^v\d+\.\d+\.\d+$/u.test(entry.head_branch) ||
-      (entry.conclusion !== "success" && entry.registryPublished !== true) ||
-      now - Date.parse(entry.updated_at) < hour
-    )
-      continue;
-    const run = after.find(
-      (candidate) =>
-        matches(candidate, "workflow_run") &&
-        candidate.display_title ===
-          "Native npm audit of release run " +
-            String(entry.id) +
-            " attempt " +
-            String(entry.run_attempt),
-    );
-    if (!run) throw new Error("missing post-publication Mac control for " + entry.head_branch);
-    required.push(run);
+  const newest = Math.max(...publications.map((entry) => Date.parse(entry.updated_at)));
+  const due = publications.length === 0 || overdue(newest, now);
+  if (!due) return { run: settled, pending: settled ? [] : ["nightly Mac control"] };
+  if (settled && begun(settled) >= lastOverdueSlot(now)) return { run: settled, pending: [] };
+  throw new Error("missing completed nightly Mac control");
+}
+
+// The nightly run measures the npm `latest` version only, so it can stand in for that release.
+function publicationMeasurement(entry, { after, now, night, latest }) {
+  const published = Date.parse(entry.updated_at);
+  const title =
+    "Native npm audit of release run " + String(entry.id) + " attempt " + String(entry.run_attempt);
+  const run = after.find(
+    (candidate) => matches(candidate, "workflow_run") && candidate.display_title === title,
+  );
+  const waiting = { pending: entry.head_branch };
+  if (run) {
+    const running = run.status !== undefined && run.status !== "completed";
+    return running && !overdue(published, now) ? waiting : { run };
   }
-  return required;
+  if (night && begun(night) > published && latest() === entry.head_branch.slice(1)) return {};
+  if (!overdue(published, now)) return waiting;
+  throw new Error("missing post-publication Mac control for " + entry.head_branch);
+}
+
+export function requiredMeasurements({ nights, releases, after, now, latest = () => undefined }) {
+  const publications = publicationsOf(releases);
+  const nightly = nightlyMeasurement(nights, publications, now);
+  const required = nightly.run ? [nightly.run] : [];
+  const pending = [...nightly.pending];
+  for (const entry of publications) {
+    const found = publicationMeasurement(entry, { after, now, night: nightly.run, latest });
+    if (found.run) required.push(found.run);
+    if (found.pending) pending.push("post-publication Mac control for " + found.pending);
+  }
+  return { required, pending };
 }
 
 export function requireHardwareJobs(jobs) {
@@ -110,16 +144,15 @@ function publisherDelivered(job, run, served) {
   return served(run);
 }
 
-function servedVersion(run) {
+function registryVersion(tag) {
   const name = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).name;
-  const spec = name + "@" + run.head_branch.slice(1);
   const npm = hostNpmInvocation(resolveHostExecutable("npm"));
   const result = spawnSync(
     npm.command,
     [
       ...npm.args,
       "view",
-      spec,
+      name + "@" + tag,
       "version",
       "--json",
       "--prefer-online",
@@ -128,10 +161,15 @@ function servedVersion(run) {
     { encoding: "utf8" },
   );
   if (result.status !== 0) {
-    if (String(result.stderr).includes("E404")) return false;
+    if (String(result.stderr).includes("E404")) return undefined;
     throw new Error("could not check a partially published registry version");
   }
-  return JSON.parse(result.stdout) === run.head_branch.slice(1);
+  return JSON.parse(result.stdout);
+}
+
+function servedVersion(run) {
+  const version = run.head_branch.slice(1);
+  return registryVersion(version) === version;
 }
 
 function admissionAfterFailure(base, run, gh) {
@@ -173,10 +211,28 @@ export function inspectPublishedControls(repo, gh, now = Date.now()) {
     gh,
     workflow + "workflow_run&created=>=" + new Date(now - 48 * hour).toISOString(),
   );
-  for (const run of requiredMeasurements({ nights, releases: publications, after, now })) {
+  const { required, pending } = requiredMeasurements({
+    nights,
+    releases: publications,
+    after,
+    now,
+    latest: () => registryVersion("latest"),
+  });
+  for (const run of required) {
     const path = base + "runs/" + String(run.id) + "/jobs?filter=latest";
     requireHardwareJobs(inventory(gh, path, "jobs", "incomplete Mac hardware job inventory"));
   }
+  return pending;
+}
+
+function report(pending, output) {
+  const status = pending.length === 0 ? "passed" : "pending";
+  if (output) appendFileSync(output, "status=" + status + "\n");
+  console.log(
+    status === "passed"
+      ? "Published Mac native measurements: PASS"
+      : "::notice::Published Mac native measurements: NOT YET DUE (" + pending.join(", ") + ")",
+  );
 }
 
 if (isMainModule(import.meta.url)) {
@@ -186,7 +242,6 @@ if (isMainModule(import.meta.url)) {
     const run = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).workflow_run;
     console.log("admitted=" + String(publishedAttempt("repos/" + repo + "/actions/", run, query)));
   } else {
-    inspectPublishedControls(repo, query);
-    console.log("Published Mac native measurements: PASS");
+    report(inspectPublishedControls(repo, query), process.env.GITHUB_OUTPUT);
   }
 }
