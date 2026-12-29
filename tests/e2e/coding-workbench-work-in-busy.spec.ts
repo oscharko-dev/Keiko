@@ -225,9 +225,11 @@ test("keeps the next task and two isolated Chat drafts across a slow worktree sw
   baseURL,
 }) => {
   const { root } = createGitEditorWorkspace();
-  // Pair the separate browser before a task can retire the lab's launcher handoffs.
-  const left = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
-  const right = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  if (baseURL === undefined) throw new Error("Chat contexts need the test server origin.");
+  // Each Chat owns its layout. Pair both before a run can retire the lab's launcher handoffs.
+  const blank = { baseURL, storageState: { cookies: [], origins: [] } };
+  const left = await browser.newContext(blank);
+  const right = await browser.newContext(blank);
   try {
     const first = await left.newPage();
     const second = await right.newPage();
