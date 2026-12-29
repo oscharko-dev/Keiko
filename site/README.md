@@ -42,6 +42,9 @@ Each of the three named stops in a scene has a data-time position in seconds and
 
 ## Verification
 
+The root `npm run typecheck` checks this project with its own TypeScript settings. The root
+`npm run lint` covers the site in the repository partition.
+
 Run the following targeted checks with the repository dependencies and Playwright Chromium installed.
 
 ```sh
