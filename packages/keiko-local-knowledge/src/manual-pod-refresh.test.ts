@@ -70,8 +70,8 @@ function baseManual(): Map<string, InMemoryManualPage> {
   ]);
 }
 
-function confirmedMissingReference(): Partial<RefreshHtmlManualPodDeps> {
-  const normal = createInMemoryManualFetcher(baseManual());
+function confirmedMissingReference(pages = baseManual()): Partial<RefreshHtmlManualPodDeps> {
+  const normal = createInMemoryManualFetcher(pages);
   return {
     fetcher: {
       fetchManualPage: (target, options) =>
@@ -529,6 +529,49 @@ describe("refreshHtmlManualPod", () => {
     expect(result.summary.counts.documentCount).toBe(3);
   });
 
+  it.each(["failed", "cancelled"] as const)(
+    "reports only confirmed withdrawals when indexing is %s before publication",
+    async (status) => {
+      await createBasePod();
+      const pages = baseManual();
+      pages.set(HOME, manualPage("Home", ["reference.html", "extra.html"]));
+      pages.set(EXTRA, manualPage("Extra"));
+      const controller = new AbortController();
+      const adapter = scriptedAdapter({ identity: DEFAULT_EMBEDDING });
+      const result = await refreshHtmlManualPod(
+        refreshDeps(pages, {
+          ...confirmedMissingReference(pages),
+          signal: controller.signal,
+          onIndexEvent: (event): void => {
+            if (event.kind === "document-chunked" && status === "cancelled") controller.abort();
+          },
+          embeddingAdapter: {
+            ...adapter,
+            request: async (req): ReturnType<typeof adapter.request> =>
+              status === "failed"
+                ? { ok: false, kind: "invalid-response" }
+                : adapter.request(req),
+          },
+        }),
+      );
+      expect(result.indexing?.status).toBe(status);
+      expect(result.changeSummary.outcome).toBe(status);
+      expect(result.changeSummary.counts).toMatchObject({
+        addedPages: 0,
+        changedPages: 0,
+        removedPages: 1,
+        movedPages: 0,
+      });
+      expect(result.changeSummary.reasonCodes).toContain("pages-removed");
+      expect(result.changeSummary.reasonCodes).not.toContain("pages-changed");
+      expect(result.summary.manualRefresh).toMatchObject(result.changeSummary);
+      const current = readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID);
+      expect(current.has("guide.html")).toBe(true);
+      expect(current.has("reference.html")).toBe(false);
+      expect(current.has("extra.html")).toBe(false);
+    },
+  );
+
   it("leaves the previous pod usable when the refresh crawl is empty", async () => {
     await createBasePod();
     const result = await refreshHtmlManualPod(refreshDeps(new Map()));
@@ -612,6 +655,7 @@ describe("refreshHtmlManualPod", () => {
     expect(result.indexing?.failedDocuments).toBeGreaterThan(0);
     expect(result.changeSummary.outcome).toBe("partial");
     expect(result.changeSummary.counts.failedPages).toBeGreaterThan(0);
+    expect(result.changeSummary.counts).toMatchObject({ changedPages: 1, removedPages: 0 });
 
     // The regression: guide.html's fingerprint baseline must NOT be advanced to the new (failed,
     // unindexed) content -- otherwise a later refresh would treat it as already caught up.

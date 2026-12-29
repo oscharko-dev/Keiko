@@ -40,6 +40,7 @@ export interface ManualRefreshChangeInput {
   // closed before applying (a limit-reached, empty, or cancelled crawl).
   readonly applied: boolean;
   readonly confirmedWithdrawals?: readonly string[];
+  readonly failedRelativePaths?: ReadonlySet<string>;
   readonly refreshedAt: number;
 }
 
@@ -51,14 +52,16 @@ type PageDelta = FingerprintSetDelta;
 function diffPages(
   prior: ReadonlyMap<string, ManualPageFingerprint>,
   newPages: readonly ManualPageFingerprint[],
+  failed?: ReadonlySet<string>,
 ): PageDelta {
   const priorByPath = new Map<string, string>();
   for (const [path, fingerprint] of prior) {
-    priorByPath.set(path, fingerprint.contentFingerprint);
+    // A failed page has neither a published revision nor evidence of removal.
+    if (!failed?.has(path)) priorByPath.set(path, fingerprint.contentFingerprint);
   }
   const nextByPath = new Map<string, string>();
   for (const page of newPages) {
-    nextByPath.set(page.relativePath, page.contentFingerprint);
+    if (!failed?.has(page.relativePath)) nextByPath.set(page.relativePath, page.contentFingerprint);
   }
   return diffFingerprintSets(priorByPath, nextByPath, { detectMoves: true });
 }
@@ -79,7 +82,9 @@ function removalDetectionFor(input: ManualRefreshChangeInput): ManualRefreshRemo
   // withdrawals can be settled even when there was no replacement crawl to apply.
   if (!input.applied)
     return (input.confirmedWithdrawals?.length ?? 0) > 0 ? "partial" : "not-evaluated-page-limit";
-  return input.crawl.removalCoverageIncomplete ? "partial" : "evaluated";
+  return input.indexing?.status === "succeeded" && !input.crawl.removalCoverageIncomplete
+    ? "evaluated"
+    : "partial";
 }
 
 function deniedLinkCount(crawl: ManualCrawlResult): number {
@@ -94,15 +99,16 @@ function countsFor(delta: PageDelta, input: ManualRefreshChangeInput): ManualRef
   const outsideBaseline = withdrawn.filter((path) => !priorFingerprints.has(path)).length;
   // A refresh that could not apply its crawl reports only removals confirmed and stored
   // independently of the crawl. The incomplete diff cannot prove any other change.
-  const appliedDelta = applied
-    ? { ...delta, removed: delta.removed + outsideBaseline }
-    : {
-        added: 0,
-        changed: 0,
-        removed: withdrawn.length,
-        moved: 0,
-        unchanged: delta.unchanged,
-      };
+  const appliedDelta =
+    applied && indexing?.status === "succeeded"
+      ? { ...delta, removed: delta.removed + outsideBaseline }
+      : {
+          added: 0,
+          changed: 0,
+          removed: withdrawn.length,
+          moved: 0,
+          unchanged: delta.unchanged,
+        };
   return {
     addedPages: appliedDelta.added,
     changedPages: appliedDelta.changed,
@@ -191,7 +197,7 @@ export function computeManualRefreshChangeSummary(
   input: ManualRefreshChangeInput,
 ): ManualRefreshChangeSummary {
   const removalDetection = removalDetectionFor(input);
-  const delta = diffPages(input.priorFingerprints, input.newPages);
+  const delta = diffPages(input.priorFingerprints, input.newPages, input.failedRelativePaths);
   const counts = countsFor(delta, input);
   return {
     schemaVersion: HTML_MANUAL_REFRESH_SCHEMA_VERSION,
