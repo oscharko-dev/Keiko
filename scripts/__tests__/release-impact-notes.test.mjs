@@ -14,6 +14,17 @@ function currentChangelogNotes() {
   return `-----BEGIN KEIKO RELEASE NOTES-----\n${section}\n-----END KEIKO RELEASE NOTES-----`;
 }
 
+function currentDecision() {
+  const entries = JSON.parse(readFileSync("release-impact.catalog.json", "utf8")).entries;
+  const entry = entries.find((row) => row.packageVersion === currentRepoVersion());
+  return entry;
+}
+
+function currentChannel() {
+  const entry = currentDecision();
+  return entry.publicationChannel ?? entry.distTag;
+}
+
 function currentRepoVersion() {
   return JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version;
 }
@@ -106,6 +117,24 @@ function releasePublish(args) {
 }
 
 describe("release-impact release notes", () => {
+  it.each(["next", "latest"])("renders an explicitly requested %s", (tag) => {
+    const result = renderReleaseImpactNotes(
+      catalog([entry({ publicationChannel: tag })]),
+      rootManifest(),
+      { tag },
+    );
+    expect(result.notes).toContain("npm dist-tag: `" + tag + "`");
+    expect(result.ok).toBe(true);
+  });
+
+  it("renders the initial publication channel and rejects an opposite override", () => {
+    const fixture = catalog([entry({ publicationChannel: "next" })]);
+    expect(renderReleaseImpactNotes(fixture, rootManifest()).notes).toContain(
+      "npm dist-tag: `next`",
+    );
+    expect(renderReleaseImpactNotes(fixture, rootManifest(), { tag: "latest" }).ok).toBe(false);
+  });
+
   it("renders reviewed impact metadata as ordered human-readable notes", () => {
     const critical = entry({
       id: "critical-security-fix",
@@ -355,10 +384,10 @@ describe("release-impact release notes", () => {
   it("prints the changelog entry during plan-only release proof without publishing", () => {
     // Version-agnostic repo-state proof: the plan-only run prints CHANGELOG.md's entry of the
     // CURRENT package version, whatever that version is (#4871).
-    const result = releasePublish(["--plan-only", "--tag", "beta"]);
+    const result = releasePublish(["--plan-only", "--tag", currentChannel()]);
     const output = `${result.stdout}\n${result.stderr}`;
 
-    expect(result.status).toBe(0);
+    expect(result.status, result.stderr).toBe(0);
     expect(output).toContain(currentChangelogNotes());
     expect(output).toContain("release-publish: PLAN-ONLY complete.");
   }, 60_000);
@@ -366,6 +395,11 @@ describe("release-impact release notes", () => {
   it("proves the latest dist-tag path during plan-only proof", () => {
     const version = currentRepoVersion();
     const result = releasePublish(["--plan-only", "--tag", "latest"]);
+    if (currentChannel() === "next") {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("publication channel next");
+      return;
+    }
     const output = `${result.stdout}\n${result.stderr}`;
 
     if (version.includes("-")) {
@@ -376,7 +410,7 @@ describe("release-impact release notes", () => {
       );
       return;
     }
-    expect(result.status).toBe(0);
+    expect(result.status, result.stderr).toBe(0);
     expect(output).toContain(currentChangelogNotes());
     expect(output).toContain("release-publish: PLAN-ONLY complete.");
   }, 60_000);

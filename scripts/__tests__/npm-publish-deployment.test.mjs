@@ -84,7 +84,14 @@ describe("recordNpmPublishDeployment", () => {
     expect(result.kind).toBe("skipped");
   });
 
-  it("skips for any non-latest dist-tag", () => {
+  it("records the protected next channel outside Actions", () => {
+    const result = recordNpmPublishDeployment(
+      baseArgs({ tag: "next", spawnGh: () => ({ status: 403, stderr: "403" }) }),
+    );
+    expect(result.kind).toBe("failed");
+  });
+
+  it("skips the evaluation dist-tag", () => {
     const spawnGh = () => {
       throw new Error("gh must not run for a non-latest publish");
     };

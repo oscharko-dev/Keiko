@@ -54,6 +54,7 @@ import {
   RELEASE_PIPELINE_TEST_TIMEOUT_MS,
   passthroughViewBody,
   prepublishedEvaluationState,
+  registryVersionBody,
   runPublish,
   npmStub,
   npmPackStubLines,
@@ -297,6 +298,20 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         }
         it("repeats the verification of its own public release on a retry, writing nothing", () => {
           lastRun = runPublish(promotedRelease().rerun(1));
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expectNoPublicationSideEffect(lastRun.calls);
+          expect(lastRun.stdout).toContain("verified and downloaded on published");
+        });
+        it("only verifies a public next release on retry while Latest stays behind", () => {
+          const retry = promotedRelease().rerun(1, {
+            previousLatest: "v0.0.1",
+            publicationObservedLatest: "0.0.1",
+          });
+          lastRun = runPublish({
+            ...retry,
+            channel: "next",
+            extraArgs: ["--tag", "next", "--complete-portable"],
+          });
           expect(lastRun.status, lastRun.stderr).toBe(0);
           expectNoPublicationSideEffect(lastRun.calls);
           expect(lastRun.stdout).toContain("verified and downloaded on published");
@@ -875,30 +890,37 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith("npm "))).toBe(false);
     });
 
-    it("previews a stable latest plan without the workflow-only qualification environment", () => {
-      // A local `release:plan` has no KEIKO_PORTABLE_ASSETS_* environment — that exists only
-      // inside the release workflow. Demanding it here made a preview fail before rendering its
-      // notes even with a valid manifest, which is not what a preview is for (Codex finding on
-      // #3054). The structural manifest validation still runs.
-      lastRun = runPublish({
-        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
-        initState: { published: true, tagged: true },
-        extraArgs: ["--plan-only"],
-        qualificationEnv: {
-          KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: undefined,
-          KEIKO_PORTABLE_ASSETS_REPOSITORY: undefined,
-          KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: undefined,
-          KEIKO_PORTABLE_ASSETS_RUN_ID: undefined,
-          KEIKO_PORTABLE_ASSETS_SOURCE_SHA: undefined,
-          KEIKO_PORTABLE_ASSETS_TAG: undefined,
-          KEIKO_PORTABLE_ASSETS_WORKFLOW_PATH: undefined,
-        },
-      });
+    it.each(["latest", "next"])(
+      "previews a stable %s plan without the workflow-only qualification environment",
+      (channel) => {
+        // A local `release:plan` has no KEIKO_PORTABLE_ASSETS_* environment — that exists only
+        // inside the release workflow. Demanding it here made a preview fail before rendering its
+        // notes even with a valid manifest, which is not what a preview is for (Codex finding on
+        // #3054). The structural manifest validation still runs.
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          initState: { published: true, tagged: true },
+          extraArgs: ["--plan-only", "--tag", channel],
+          channel,
+          qualificationEnv: {
+            KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: undefined,
+            KEIKO_PORTABLE_ASSETS_REPOSITORY: undefined,
+            KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: undefined,
+            KEIKO_PORTABLE_ASSETS_RUN_ID: undefined,
+            KEIKO_PORTABLE_ASSETS_SOURCE_SHA: undefined,
+            KEIKO_PORTABLE_ASSETS_TAG: undefined,
+            KEIKO_PORTABLE_ASSETS_WORKFLOW_PATH: undefined,
+          },
+        });
 
-      expect(lastRun.status, lastRun.stderr).toBe(0);
-      expect(lastRun.stdout, lastRun.stderr).toContain("PLAN-ONLY complete");
-      expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
-    });
+        expect(lastRun.status, lastRun.stderr).toBe(0);
+        expect(lastRun.stdout, lastRun.stderr).toContain("PLAN-ONLY complete");
+        expect(lastRun.stdout).toContain(
+          changelogSection(readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8"), RELEASE_VERSION),
+        );
+        expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
+      },
+    );
 
     it("publishes the changelog entry of the version as the release text, and nothing else", () => {
       const changelog = readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8");
@@ -980,6 +1002,67 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
     });
 
+    it.each(["latest", "beta"])(
+      "rejects a conflicting %s before invoking any release tool",
+      (tag) => {
+        lastRun = runPublish({
+          initState: { published: false, tagged: false },
+          channel: "next",
+          extraArgs: ["--tag", tag],
+          npmBody: npmStub(passthroughViewBody()),
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("publication channel next");
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
+    it.each([
+      ["another npm latest", { publicationObservedLatest: "0.3.15" }, "matching npm and GitHub"],
+      ["Latest already moved", { previousLatest: "v" + RELEASE_VERSION }, "previous"],
+    ])("stops next before a write for %s", (_reason, change, message) => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: {
+          published: false,
+          tagged: true,
+          previousLatest: "v1.13.0",
+          publicationObservedLatest: "1.13.0",
+          ...change,
+        },
+        channel: "next",
+        extraArgs: ["--tag", "next"],
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(message);
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("keeps qualified bytes and both Latest pointers isolated on next", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(registryVersionBody(), { recordPublishedArchive: true }),
+        initState: {
+          published: false,
+          tagged: true,
+          previousLatest: "v1.13.0",
+          publicationObservedLatest: "1.13.0",
+        },
+        channel: "next",
+        extraArgs: ["--tag", "next"],
+      });
+      expect(lastRun.status, lastRun.stderr).toBe(0);
+      const writes = lastRun.calls.filter((call) => /^npm \["(?:publish|dist-tag)"/u.test(call));
+      expect(writes.join(" ")).toContain('"--tag","next"');
+      expect(writes.join(" ")).not.toContain('"latest"');
+      expect(writes.some((line) => line.includes('"dist-tag","add"'))).toBe(false);
+      expect(lastRun.qualifiedArchiveIntegrity).toMatch(/^sha512-/u);
+      expect(lastRun.state.publishedArchiveIntegrity).toBe(lastRun.qualifiedArchiveIntegrity);
+      const edit = lastRun.calls.find((line) => line.startsWith('gh ["release","edit"'));
+      expect(edit).toContain('"--latest=false"');
+      expect(edit).not.toContain('"--latest"');
+      expect(lastRun.calls.join(" ")).toContain("prerelease=false");
+    });
+
     it("refuses a published release with another text before anything reaches npm", () => {
       lastRun = runPublish({
         npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
@@ -990,7 +1073,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           releaseBody: "an older text",
         },
         portableAssets: false,
-        extraArgs: ["--tag", "next"],
+        prereleaseFixture: true,
+        extraArgs: ["--tag", "beta"],
       });
 
       expect(lastRun.status).toBe(1);
@@ -1012,7 +1096,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           releaseBody: currentEntry(),
         },
         portableAssets: false,
-        extraArgs: ["--tag", "next"],
+        prereleaseFixture: true,
+        extraArgs: ["--tag", "beta"],
       });
 
       expect(lastRun.status).toBe(1);
@@ -1047,7 +1132,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
         initState: { published: false, tagged: true, ...initState },
         portableAssets: false,
-        extraArgs: ["--tag", "next"],
+        prereleaseFixture: true,
+        extraArgs: ["--tag", "beta"],
       });
 
       expect(lastRun.status).toBe(1);
@@ -1062,7 +1148,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           npmBody: npmStub(passthroughViewBody()),
           initState: { published: false, tagged: true, releaseViewUnreadable: true },
           portableAssets: false,
-          extraArgs: ["--tag", "next", flag],
+          prereleaseFixture: true,
+          extraArgs: ["--tag", "beta", flag],
         });
 
         expect(lastRun.stderr).not.toContain("could not read GitHub release");

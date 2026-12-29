@@ -2656,6 +2656,56 @@ describe("update preflight service", () => {
   });
 });
 
+describe.each(["1.13.0", "1.14.0"])(
+  "while next is 1.14.0 and latest is 1.13.0",
+  (currentVersion) => {
+    it("keeps the npm installation at the running version", async () => {
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonResponse({ latest: "1.13.0", next: "1.14.0" }))
+        .mockResolvedValueOnce(
+          jsonResponse({
+            ...portableRelease("windows-x64"),
+            tag_name: "v" + currentVersion,
+            html_url: "https://github.com/oscharko-dev/Keiko/releases/tag/v" + currentVersion,
+          }),
+        );
+      const deps = depsWith(fetchImpl);
+      const report = await runUpdatePreflight(deps, { currentVersion });
+      expect(report).toMatchObject({
+        status: "current",
+        updateAvailable: false,
+        targetVersion: currentVersion,
+        blockers: [],
+        warnings: [],
+        release: { tag: "v" + currentVersion },
+      });
+      expect(requestUrl(fetchImpl.mock.calls.at(0)?.[0] ?? "")).toContain("/dist-tags");
+      deps.store.close();
+    });
+    it("leaves Windows downloads current without asking for an older archive", async () => {
+      const release: unknown = JSON.parse(
+        JSON.stringify(portableRelease("windows-x64")).replaceAll("0.2.11", "1.13.0"),
+      );
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(release));
+      const deps = depsWith(fetchImpl);
+      const report = await runUpdatePreflight(deps, {
+        currentVersion,
+        installMode: () => portableMode("windows-x64"),
+      });
+      expect(report).toMatchObject({
+        status: "current",
+        updateAvailable: false,
+        blockers: [],
+        warnings: [],
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(requestUrl(fetchImpl.mock.calls.at(0)?.[0] ?? "")).toMatch(/\/releases\/latest$/u);
+      deps.store.close();
+    });
+  },
+);
+
 describe("update preflight route handlers", () => {
   it("reuses the startup session on GET and retries on manual POST", async () => {
     const fetchImpl = vi

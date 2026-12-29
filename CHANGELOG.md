@@ -5,6 +5,151 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.14.0
+
+### Before you update
+
+- Stop Keiko and copy your data folder before updating. The first start upgrades the database. Keiko 1.13.x cannot open it afterwards. To go back, restore your copy. #5012
+- After updating, start Keiko from the Start menu on Windows or the Applications folder on macOS. Delete older downloaded Keiko folders. Clicking an older download can still start that copy. Keep your data folder. #5031
+
+### Security
+
+- Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions. They can read, change or delete files outside the project and reach your network shares. Run only tasks you trust. #4931
+
+### New
+
+- Coding Workbench: If a script changes between the start of the task and the end of a check, the summary tells you. #5012
+- Coding Workbench: On Windows, Keiko can run shell commands during a task. #4931
+- Coding Workbench: On Windows, you can now undo a task’s last changes when Keiko has a snapshot. #4931
+- Coding Workbench: The first Windows task explains how your chosen mode controls approvals. #4931
+- Coding Workbench: Keiko checks the project instructions again before each turn on Windows and macOS. #5012
+- Coding Workbench: Before you undo, Keiko warns you which files may also lose your own edits. #5012
+- Coding Workbench: When Keiko cannot verify the file state it needs for Restore, it tells you why. #5012
+- Verification: Keiko stops before running npm if the lockfile disagrees with the project’s package declarations. #5025
+- Chat: Keiko saves your unsent text so you can keep writing after a reload or restart. #5012
+- Git: Reopening the Git window or restarting Keiko brings back your unsent commit summary and description. #5025
+- Git: Draft pull requests list the Jira issues the task mentioned and Keiko successfully read. #5012
+- Jira: If a draft could match more than one issue, you can see which issue keys to check. #5012
+
+### Improved
+
+- Chat: If your model cannot yet use a GitHub Pod, Keiko explains how to check the model, switch models or disconnect the Pod. #5012
+- Editor: Screen readers identify the original and changed versions in the side-by-side comparison. #5033
+- Editor: The buttons between the two versions in a comparison are easier to click. #5033
+- Browser: Even in a narrow window, you can see when a new browser connection has to wait. #5012
+- Models: The speed gauge shows how long you waited for the first words of the step it measured. #5012
+- Coding Workbench: On macOS, a task can finish promptly after its last reply. #5012
+- Coding Workbench: If Windows refuses to run a script needed for a check, the task summary says so. #5012
+- Coding Workbench: When a new working folder cannot open, choose Retry or go back to your previous location. #5012
+- Coding Workbench: If an earlier task summary still needs saving, Keiko offers it for review. #5012
+- Coding Workbench: History shows when Keiko started shortening the conversation for the model and how it ended, even after the task finishes. #5012
+- Coding Workbench: If company policy blocks a PowerShell launcher, Keiko knows how to call the matching Windows command file. #4931
+- Coding Workbench: When a project check cannot start, Keiko explains what stopped it. #5012
+- Coding Workbench: You can reopen recent tool details after closing the preview. #5012
+- Coding Workbench: If a question closes while you type a custom answer, you can finish it in the message field. #5012
+- Coding Workbench: While a draft still needs saving, Keiko keeps its window available for editing. #5012
+- Coding Workbench: You can recover earlier requests in a task and its preview even if you have since sent the same words again. #5012
+- Coding Workbench: You can cancel Start while Keiko checks the selected folder. #5012
+- Coding Workbench: If Keiko cannot identify the previous working folder, it asks you where to continue. #5012
+- Coding Workbench: Reconnect waits for you to choose the verified checkout. #5012
+- Coding Workbench: You can still pause, resume or stop the earlier task while choosing where to start a new one. #5012
+- Coding Workbench: On Windows, you can start a task without choosing a separate sandbox setting for each project. #4931
+- Knowledge Pods: Reopening the window brings back the last Pod if it still exists. #5012
+- Knowledge Pods: Pods fed only by connectors hide the button for resuming a file on disk. #5012
+- Knowledge Pods: Chat can use more of each passage when there is room in the answer. #5012
+- Knowledge Pods: Keiko directs you to Sync when a Pod fed only by a connector needs an update. #5012
+- Knowledge Pods: You can pause a connector Sync after a reload or from another Pod window. #5012
+- Knowledge Pods: When you change the search model, Keiko retries a Pod that changed during the switch. #5012
+- Knowledge Pods: When a source passage is shortened, Keiko suggests opening the document to read it in full. #5012
+- Connectors: Signing in to an MCP server uses the proxy and company certificate file set for your gateway. #5012
+- Updates and installation: If the installed launcher is missing, Keiko tells you how to reinstall it. #5031
+- Updates and installation: Opening the 1.14.0 download starts the installed copy if it is already as new or newer. #5031
+- Updates and installation: Opening a newer download updates your installation before it starts. #5031
+- Updates: The database upgrade keeps your chats, drafts and coding history. #5012
+- Git: A successful commit clears the message you submitted. #5025
+- Git: The toolbar wraps to fit a narrow window. #5033
+- Git: You can scroll through a long list of branches inside the window. #5033
+- Git: Button borders stay visible in Windows high contrast mode. #5033
+- Git: Merge previews explain in English and German what is holding up a pull request. #5033
+- Git: After a merge attempt, Keiko explains the result and what to do next in English and German. #5033
+- Git: When a merge needs an authorized Code task, Keiko explains why and links to the pull request. #5033
+- Desktop: If a window is too small to use, you can make it fit again with the mouse or keyboard. #5033
+- Jira: When Keiko confirms an existing issue, the draft shows you which one it found. #5012
+- Jira: Draft cards tell you whether to check the connection or decide which issue to use. #5012
+- GitHub: You can see when an action on a result is still in progress. #5012
+- Projects: Keiko uses the proxy and company certificate file from your gateway when reading a code repository. #5012
+
+### Fixed
+
+- Knowledge Pods: If a connector temporarily cannot read an item, its previous text stays searchable. #5012
+- Knowledge Pods: If the Pod you had open is gone, Keiko returns you to the list. #5012
+- Knowledge Pods: A full source check clears an earlier interruption so the Pod can answer again. #5012
+- Knowledge Pods: If a file returns during a repository refresh, Keiko keeps the current copy until it finishes reading the file again. #5012
+- Knowledge Pods: If the search model changes during your question, Keiko asks you to ask again so it can search the current index. #5012
+- Knowledge Pods: If reading an unchanged file produces no text, the previous text stays searchable. #5012
+- Knowledge Pods: A temporary failure to reread a file keeps the previous copy available for search. #5012
+- Knowledge Pods: If a manual page is temporarily unavailable, you can still search the previous copy. #5012
+- Knowledge Pods: You can reconnect a source you moved to a different approved folder. #5012
+- Knowledge Pods: If saving a page fails, Keiko can continue from the last page it saved. #5012
+- Knowledge Pods: Keiko stops retrying after repeated interruptions at the same point. #5012
+- Knowledge Pods: Pausing, cancelling or shutting down keeps the count of earlier failed attempts. #5012
+- Knowledge Pods: Clearing indexed Jira or Confluence documents keeps the approved connection. #5012
+- Knowledge Pods: If Sync is waiting for a search model change, Keiko tells you how to continue. #5012
+- Knowledge Pods: Retrying one Pod keeps the reasons other Pods could not use the search model. #5012
+- Knowledge Pods: When a document is too long to open, a follow-up search can still cite the passage it found. #5012
+- Knowledge Pods: When Keiko can read only part of a scanned document again, it keeps the earlier text available. #5012
+- Coding Workbench: On Windows, Keiko can use the project’s approved agent instructions in Markdown. #5012
+- Coding Workbench: On Windows, Keiko can load the project’s approved commands. #5012
+- Coding Workbench: On Windows, Keiko can load the project’s approved skills. #5012
+- Coding Workbench: Your unsent instructions survive a restart even if Keiko can no longer find the task. #5025
+- Coding Workbench: Your instructions stay in the message field while Keiko reopens the task. #4491
+- Coding Workbench: New task remembers your click while Keiko checks the workspace. #5025
+- Coding Workbench: Send waits until the new task is open, so your request goes to the right task. #5025
+- Coding Workbench: Start waits for the task’s working folder to open. #5012
+- Coding Workbench: Keiko waits for your New task decision before reopening a remembered workspace. #5012
+- Coding Workbench: Keiko remembers your choice when two paths lead to the same checkout. #5012
+- Coding Workbench: While Keiko checks your working folder, your draft stays with the location you selected. #5012
+- Coding Workbench: Send keeps your draft in the message field while an earlier task is waiting for your decision. #5012
+- Coding Workbench: If you switch branches outside Keiko, it asks before continuing on the new branch. #5025
+- Coding Workbench: The first click opens the menu even when loading moves the button. #5025
+- Coding Workbench: Keiko tells you when there are no models to choose from. #5025
+- Coding Workbench: On a standard Windows desktop, Keiko can run local npm project checks. #4931
+- Coding Workbench: Windows project checks recognize folder paths written with backslashes. #4931
+- Editor: Replacing text across files preserves the line endings of the text you leave in place. #5025
+- Editor: When you change the replacement text, Search asks for a fresh preview. #5025
+- Editor: Search checks the file against the preview before inserting new text. #5025
+- Editor: The preview now places replacements on the right lines in files with Windows line endings. #5025
+- Editor: You can preview a replacement even when the changed text fills most of a large file. #5025
+- Connectors: Requests now use the proxy configured for your gateway. #5012
+- Connectors: Keiko uses your company certificate file when your gateway requires it. #5012
+- Connectors: Your choices stay visible while the list refreshes. #5012
+- Connectors: Keiko waits for confirmation before accepting a new selection. #5012
+- Chat: If a send fails after you start a new draft, you can recover the question that failed to send. #5012
+- Chat: If you start typing before a saved draft arrives, Keiko keeps both texts. #5012
+- Chat: Restoring a draft keeps its spaces and line breaks. #5025
+- Chat: When you press Stop, the question you sent stays in history. #5012
+- Chat: Stopping a reply keeps a newer unsent draft even when it repeats the question word for word. #5012
+- Chat: You can read the partial answer again after you stop a reply. #5025
+- Chat: You can reopen the part of an answer that arrived before the connection broke. #5025
+- Chat: Keiko tells you when it could not read the GitHub Pod you chose for an answer. #5012
+- Files and Editor: Clearing a suggested folder leaves the field empty. #5025
+- Buttons: You can still read a delete button’s label when the pointer is over it. #5033
+- Git: If the server cannot confirm the merge methods, Keiko explains why the list is unavailable. #5033
+- Git: When a merge method disappears, Keiko asks you to preview again and clears the message when the new choices arrive. #5033
+- Git: Opening Merge during loading fills in missing repository and branch names without overwriting what you typed. #5033
+- Git: The push confirmation and toolbar agree on how many commits Keiko can verify. #5033
+- Git: After Fetch finds that a remote branch was deleted, Keiko offers a regular push to recreate it. #5033
+- Git: Screen readers announce a blocked action immediately. #5033
+- Git: Previewing a second pull request keeps the first merge result with the right pull request. #5033
+- Settings: Reopening Settings keeps a server sign-in or cancellation in progress. #5012
+- Activity Log: You can see how many passages Keiko kept after a text recognition failure. #5012
+- Verification: Keiko uses your gateway’s proxy to read packages from the project registry. #5012
+
+### Known limits
+
+- The Coding Workbench has been tested on a Windows 11 virtual machine with emulation. Testing on a physical x64 PC is still pending. #4931
+- A new browser must wait during a shell task and briefly afterwards. You can continue in an already connected browser. #5012
+
 ## 1.13.0
 
 ### Before you update

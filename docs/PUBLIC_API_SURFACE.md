@@ -119,10 +119,14 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
-- Pending (#3897): The UI store upgrades to schema 117 on first start. Migration 116 recorded the
+- 1.14.0: The root exports and CLI entrypoints are unchanged. Stable releases can first appear on
+  npm `next` with an exact version. The updater continues to follow npm `latest` and GitHub Latest.
+  The catalog's `publicationChannel` records the initial release decision. Its `distTag` continues
+  to identify the installed client's update contract.
+- 1.14.0 (#3897): The UI store upgrades to schema 117 on first start. Migration 116 recorded the
   former Windows run choice; its table stays as installation history. Migration 117 adds opaque
   Chat composer write ownership, retained draft text and message-scoped draft recovery.
-- Pending (#4931) removes the Windows per-project run preference endpoint. The authenticated
+- 1.14.0 (#4931) removes the Windows per-project run preference endpoint. The authenticated
   `PUT /api/coding-workbench/protection-notice` also accepts `{ "shown": true }` and returns
   `{ "show": true }` for the first native Windows notice in this installation. The existing
   session close operation keeps its own lifetime.

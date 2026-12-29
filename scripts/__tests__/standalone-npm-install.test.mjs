@@ -28,7 +28,7 @@ import { locateNpmCli } from "./support/host-npm-cli.mjs";
 // npm installs and which registry it asks, which no stand-in for npm can show.
 
 const LAUNCHER = fileURLToPath(new URL("../standalone/npm/keiko-npm.mjs", import.meta.url));
-const VERSION = "1.2.3";
+const VERSION = "1.14.0";
 const PUBLIC_TARBALL = `https://registry.npmjs.org/@oscharko-dev/keiko/-/keiko-${VERSION}.tgz`;
 // A registry that serves the stand-in tarball for every .tgz request and records every request.
 // Given a release file, it holds each tarball until that file exists.
@@ -42,6 +42,14 @@ function sendTarball(response) {
 }
 const server = createServer((request, response) => {
   appendFileSync(log, request.url + "\\n");
+  if (request.url.toLowerCase() === "/@oscharko-dev%2fkeiko") {
+    const version = "${VERSION}";
+    const name = "@oscharko-dev/keiko";
+    const dist = {tarball: "http://127.0.0.1:" + server.address().port + "/keiko.tgz"};
+    response.writeHead(200, {"content-type": "application/json"});
+    response.end(JSON.stringify({name, "dist-tags":{latest:"1.13.0",next:version}, versions:{"1.13.0":{name,version:"1.13.0",dist:{tarball:dist.tarball.replace("keiko.tgz","older.tgz")}},[version]:{name, version,dist}}}));
+    return;
+  }
   if (!request.url.endsWith(".tgz")) {
     response.writeHead(404);
     response.end();
@@ -185,6 +193,39 @@ async function startRegistry(tarball, log, release) {
 }
 
 describe("the first start with the real npm", () => {
+  it("installs the exact stable next version when the gateway refuses the dist-tags endpoint", async () => {
+    const root = tempDir("keiko-exact-");
+    const npm = locateNpmCli();
+    const { tarball } = standInTarball(root, npm, "");
+    const mirror = await startRegistry(tarball, join(root, "mirror.log"));
+    const result = spawnSync(
+      process.execPath,
+      [
+        npm,
+        "install",
+        "--global",
+        "--prefix",
+        join(root, "prefix"),
+        "--ignore-scripts",
+        "--no-audit",
+        "--registry",
+        mirror.url,
+        "@oscharko-dev/keiko@1.14.0",
+      ],
+      { cwd: root, env: isolatedEnv(join(root, "home")), encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const prefix =
+      process.platform === "win32" ? join(root, "prefix") : join(root, "prefix", "lib");
+    const installed = JSON.parse(
+      readFileSync(join(prefix, "node_modules/@oscharko-dev/keiko/package.json"), "utf8"),
+    );
+    expect(installed.version).toBe("1.14.0");
+    expect(mirror.requests()).toContain("/keiko.tgz");
+    expect(mirror.requests()).not.toContain("dist-tags");
+    expect(mirror.requests()).not.toContain("older.tgz");
+  });
+
   it("reads no global npm configuration of the host", () => {
     // Review finding on PR #4464: npm read the host Node.js installation's global npmrc.
     const root = tempDir("keiko-npm-globalconfig-");

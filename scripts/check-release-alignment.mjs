@@ -7,14 +7,13 @@
 // the Deployments panel kept showing v0.3.11 while npm `latest` was already 0.3.15 — nothing ever
 // read all five sources together and said so.
 //
-// Reads five sources and applies one rule: let L = npm `latest`. Tag `v<L>` must exist, the
-// GitHub Latest release must be `v<L>`, and the newest `npm-publish` deployment ref must be
-// `v<L>`. The checkout version may equal L (already released) or be exactly one patch/minor step
-// ahead of it (a release cut pending) — anything else is a divergence. An unreadable source is
-// itself a divergence: this gate fails closed, never silently passes on a network hiccup.
+// On a single channel, GitHub Latest, npm latest, the highest stable tag and the
+// deployment must agree. During a split, check that same predecessor against
+// every other stable tag, then independently verify next's release and deployment.
+// Missing facts keep the gate closed.
 //
 // Exported as `checkReleaseAlignment(seams)` so scripts/__tests__ can drive it hermetically, and
-// so scripts/release-publish.mjs can call it at the end of a real `latest` publish without a
+// so scripts/release-publish.mjs can call it at the end of a real stable publish without a
 // second implementation of the same rule.
 //
 // The CLI separates two kinds of red for the standing release-alignment lane, which files a public
@@ -28,6 +27,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { publicationChannel } from "./lib/release-channel.mjs";
 import { parse as parseYaml } from "yaml";
 
 import { isMainModule } from "./lib/is-main-module.mjs";
@@ -116,7 +116,7 @@ function parsedJson(result) {
   }
 }
 
-function readNpmLatest({ packageName, registry, rows, runNpm }) {
+function readNpmChannels({ packageName, registry, rows, runNpm }) {
   // `--prefer-online` bypasses npm's Cloudflare CDN cache (max-age=300 on registry.npmjs.org) that
   // serves the pre-publish packument for up to ~5 minutes after our own publish. Without it, the
   // in-job alignment check runs right after a fresh publish and reads the previous latest — the
@@ -137,7 +137,7 @@ function readNpmLatest({ packageName, registry, rows, runNpm }) {
     return undefined;
   }
   rows.push({ source: "npm latest dist-tag", value: latest });
-  return latest;
+  return parsed;
 }
 
 function readTags({ rows, runGit }) {
@@ -150,6 +150,12 @@ function readTags({ rows, runGit }) {
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
+  const newest = greatestTag(tags);
+  rows.push({ source: "newest tag", value: newest ?? "(none)" });
+  return { newestTag: newest, tags };
+}
+
+function greatestTag(tags) {
   const newest = tags
     .map((tag) => ({ tag, version: parseVersion(tag) }))
     .filter((entry) => entry.version !== undefined)
@@ -161,8 +167,7 @@ function readTags({ rows, runGit }) {
         entry.version.patch - best.version.patch;
       return cmp > 0 ? entry : best;
     }, undefined);
-  rows.push({ source: "newest tag", value: newest?.tag ?? "(none)" });
-  return { newestTag: newest?.tag, tags };
+  return newest?.tag;
 }
 
 function readGithubLatestRelease({ repository, rows, runGh }) {
@@ -178,19 +183,23 @@ function readGithubLatestRelease({ repository, rows, runGh }) {
 }
 
 // An unreadable or non-list payload is not an answer; an empty list is one: no deployment exists.
-function readNewestDeployment({ repository, rows, runGh }) {
+function readNewestDeployment({ repository, rows, runGh, ref: requested }) {
+  const filter = requested ? "&ref=" + encodeURIComponent(requested) : "";
+  const source = requested
+    ? "npm-publish deployment for " + requested
+    : "newest npm-publish deployment";
   const result = runGh([
     "api",
-    `repos/${repository}/deployments?environment=${NPM_PUBLISH_ENVIRONMENT}&per_page=1`,
+    `repos/${repository}/deployments?environment=${NPM_PUBLISH_ENVIRONMENT}&per_page=1${filter}`,
   ]);
   const parsed = parsedJson(result);
   if (!Array.isArray(parsed)) {
-    rows.push({ source: "newest npm-publish deployment", value: UNREADABLE });
+    rows.push({ source, value: UNREADABLE });
     return { answered: false, ref: undefined };
   }
   const ref = isRecord(parsed[0]) ? parsed[0].ref : undefined;
   const named = typeof ref === "string" && ref.length > 0;
-  rows.push({ source: "newest npm-publish deployment", value: named ? ref : "(none)" });
+  rows.push({ source, value: named ? ref : "(none)" });
   return { answered: true, ref: named ? ref : undefined, sha: parsed[0]?.sha };
 }
 
@@ -280,6 +289,136 @@ function observeVisibilityGap(facts, sources) {
   }
 }
 
+function checkNextRelease(input, tag) {
+  const { repository, runGh, rows } = input;
+  const result = parsedJson(runGh(["api", `repos/${repository}/releases/tags/${tag}`]));
+  rows.push({ source: "GitHub next release", value: result?.tag_name ?? UNREADABLE });
+  if (result?.tag_name !== tag || result.draft !== false || result.prerelease !== false)
+    return ["Missing public stable GitHub release for next " + tag + "."];
+  return [];
+}
+
+// A maintenance checkout must keep its own append-only catalog free of
+// future entries. Read a higher cut's reviewed row from its exact release tag.
+function taggedDecision({ runGit, packageName }, tag) {
+  const snapshot = parsedJson(
+    runGit(["show", "refs/tags/" + tag + ":release-impact.catalog.json"]),
+  );
+  const manifest = { name: packageName, version: tag.slice(1) };
+  publicationChannel(snapshot?.entries ?? [], manifest, "next");
+}
+
+function needsTaggedCatalog(input, tag) {
+  return (
+    input.tags.includes(tag) &&
+    input.channels.length > 0 &&
+    /^v[0-9]+[.][0-9]+[.][0-9]+$/u.test(tag) &&
+    tag === input.newestTag &&
+    tag !== "v" + input.channelsOnNpm?.latest &&
+    tag !== "v" + input.checkoutVersion
+  );
+}
+
+function isolatedTags(input) {
+  const { channels, packageName, tags, channelsOnNpm } = input;
+  const isolated = new Set();
+  for (const entry of channels) {
+    if (entry.publicationChannel !== "next" || !tags.includes(entry.releaseTag)) continue;
+    const manifest = { name: packageName, version: entry.packageVersion };
+    publicationChannel(channels, manifest, "next");
+    isolated.add(entry.releaseTag);
+  }
+  const tag = "v" + channelsOnNpm?.next;
+  if (!isolated.has(tag) && needsTaggedCatalog(input, tag)) {
+    taggedDecision(input, tag);
+    isolated.add(tag);
+  }
+  return isolated;
+}
+
+function promoted(tag, channels) {
+  const latest = parseVersion(channels?.latest);
+  const target = parseVersion(tag);
+  if (!target || !latest) return false;
+  const order =
+    latest.major - target.major || latest.minor - target.minor || latest.patch - target.patch;
+  return order > 0 || (order === 0 && channels.latest === channels.next);
+}
+
+function alignmentFacts(input) {
+  const { channelsOnNpm, tags, checkoutVersion, publishedChannel } = input;
+  const failures = [];
+  if (publishedChannel && channelsOnNpm?.[publishedChannel] !== checkoutVersion)
+    failures.push("Published channel does not match the checkout.");
+  const isolated = isolatedTags(input);
+  const expected = greatestTag([...isolated]);
+  if (!expected) {
+    if (publishedChannel === "next") failures.push("Missing declared next tag.");
+    return { failures };
+  }
+  // After the owner promotes the same bytes, both public Latest pointers,
+  // the newest deployment and the ordinary tag order must agree again.
+  if (publishedChannel !== "next" && promoted(expected, channelsOnNpm)) return { failures };
+  return splitFacts({ tags, expected, failures, channelsOnNpm });
+}
+
+function splitFacts({ tags, expected, failures, channelsOnNpm }) {
+  // A promoted predecessor keeps its original next decision in the immutable
+  // catalog. Only the active next tag can sit outside ordinary version order.
+  const ordinary = greatestTag(tags.filter((tag) => tag !== expected));
+  if (!ordinary) failures.push("Missing ordinary stable predecessor.");
+  if (expected !== "v" + channelsOnNpm?.next || channelsOnNpm?.latest === channelsOnNpm?.next)
+    failures.push("npm next must name the declared isolated version.");
+  return { expected, ordinary, failures };
+}
+
+function splitAlignment(input) {
+  const { channelsOnNpm, repository, rows, runGh, deployment } = input;
+  const { failures, expected, ordinary } = alignmentFacts(input);
+  if (!expected || !ordinary) return { failures, deployment, newestTag: input.newestTag };
+  rows.push({ source: "npm next dist-tag", value: channelsOnNpm?.next ?? UNREADABLE });
+  const visibility = checkNextRelease(input, expected);
+  const other = deployment.ref === expected ? ordinary : expected;
+  const additional = readNewestDeployment({ repository, rows, runGh, ref: other });
+  failures.push(...deploymentFailures({ deployment: additional, expectedTag: other }));
+  if (deployment.ref !== expected && deployment.ref !== ordinary)
+    failures.push("Newest deployment matches neither public channel.");
+  return {
+    failures,
+    visibility,
+    expected,
+    newestTag: ordinary,
+    deployment: deployment.ref === expected ? additional : deployment,
+  };
+}
+
+function checkNextDraft(input, sources) {
+  const { split, observePortable, checkoutVersion, githubLatestTag, rows, failures } = input;
+  if (!split.visibility?.length) return undefined;
+  if (
+    !observePortable ||
+    failures.length > 0 ||
+    split.expected !== "v" + checkoutVersion ||
+    sources.deploymentRef !== split.expected
+  ) {
+    failures.push(...split.visibility);
+    return undefined;
+  }
+  try {
+    const until = observePortable({
+      ...sources,
+      tag: split.expected,
+      latest: checkoutVersion,
+      previous: githubLatestTag,
+    });
+    if (!Number.isFinite(Date.parse(until))) throw new Error("invalid portable expiry");
+    return { aligned: false, pendingUntil: until, rows, unanswered: [], failures: [] };
+  } catch (error) {
+    failures.push(...split.visibility, "No verified next delivery wait: " + error.message);
+    return undefined;
+  }
+}
+
 /**
  * @param packageName      npm package name of the checkout
  * @param checkoutVersion  root package.json version of the checkout
@@ -288,31 +427,57 @@ function observeVisibilityGap(facts, sources) {
  * @param runGit, runGh, runNpm  (args) => {status, stdout, stderr, error} seams
  * @returns { aligned, rows, failures }
  */
-export function checkReleaseAlignment({
-  checkoutVersion,
-  packageName,
-  registry,
-  repository,
-  runGh,
-  runGit,
-  runNpm,
-  observePortable,
-  readReleaseLine = declaredReleaseLine,
-}) {
+export function checkReleaseAlignment(input) {
+  const {
+    channels = [],
+    publishedChannel,
+    checkoutVersion,
+    packageName,
+    registry,
+    repository,
+    runGh,
+    runGit,
+    runNpm,
+  } = input;
   const rows = [{ source: "checkout version", value: checkoutVersion }];
 
-  const latest = readNpmLatest({ packageName, registry, rows, runNpm });
+  const channelsOnNpm = readNpmChannels({ packageName, registry, rows, runNpm });
+  const latest = channelsOnNpm?.latest;
   const { newestTag, tags } = readTags({ rows, runGit }) ?? {};
   const githubLatestTag = readGithubLatestRelease({ repository, rows, runGh });
   const deployment = readNewestDeployment({ repository, rows, runGh });
 
-  const failures = evaluateAgainstLatest({
+  const split = splitAlignment({
+    channels,
+    packageName,
+    channelsOnNpm,
+    tags: tags ?? [],
+    checkoutVersion,
+    publishedChannel,
+    repository,
+    rows,
+    runGh,
     deployment,
+    newestTag,
+    runGit,
+  });
+  return assessAlignment(
+    { split, latest, tags, githubLatestTag, newestTag, rows, deployment },
+    input,
+  );
+}
+
+function assessAlignment(state, input) {
+  const { split, latest, tags, githubLatestTag } = state;
+  const { checkoutVersion, readReleaseLine = declaredReleaseLine } = input;
+  const failures = evaluateAgainstLatest({
+    deployment: split.deployment,
     githubLatestTag,
     latest,
-    newestTag,
+    newestTag: split.newestTag,
     tags,
   });
+  failures.push(...split.failures);
   if (latest !== undefined && checkoutDiverges(checkoutVersion, latest, readReleaseLine())) {
     failures.push(
       `checkout version ${checkoutVersion} diverges from npm latest ${latest} ` +
@@ -321,9 +486,33 @@ export function checkReleaseAlignment({
     );
   }
 
+  return draftOrResult({ ...state, failures }, input);
+}
+function draftOrResult(
+  { split, latest, tags, githubLatestTag, rows, deployment, failures },
+  input,
+) {
+  const {
+    checkoutVersion,
+    publishedChannel,
+    observePortable,
+    repository,
+    packageName,
+    registry,
+    runGit,
+    runNpm,
+    runGh,
+  } = input;
+  const sources = { repository, packageName, registry, runGit, runNpm, runGh };
+  const facts = { checkoutVersion, githubLatestTag, rows, failures };
+  const waiting = checkNextDraft(
+    { ...facts, split, observePortable: publishedChannel ? undefined : observePortable },
+    { ...sources, deploymentSha: deployment.sha, deploymentRef: deployment.ref },
+  );
+  if (waiting) return waiting;
   const since = observeVisibilityGap(
-    { observePortable, checkoutVersion, latest, failures, newestTag, githubLatestTag, tags, rows },
-    { repository, packageName, registry, runGit, runNpm, runGh, deploymentSha: deployment.sha },
+    { ...facts, observePortable, latest, newestTag: split.newestTag, tags },
+    { ...sources, deploymentSha: split.deployment.sha },
   );
   if (since) return since;
   const unanswered = rows.filter((row) => row.value === UNREADABLE).map((row) => row.source);
@@ -351,8 +540,8 @@ export function printAlignmentReport(result, { log = console.log, logError = con
   }
   if (result.aligned) {
     log(
-      "release-alignment: PASS - version, tag, GitHub Latest release, npm latest, and the " +
-        "deployment record agree.",
+      "release-alignment: PASS - version, tags, published releases, npm channels and deployment " +
+        "records agree.",
     );
     return;
   }
@@ -393,6 +582,8 @@ export function runReleaseAlignment({
     return 2;
   }
   const result = checkReleaseAlignment({
+    channels:
+      seams.channels ?? readJsonFile(resolve(moduleRoot, "release-impact.catalog.json")).entries,
     checkoutVersion: manifest.version,
     packageName: manifest.name,
     registry: env.KEIKO_REGISTRY_URL ?? "https://registry.npmjs.org/",

@@ -7,6 +7,7 @@
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { URLSearchParams } from "node:url";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -478,8 +479,7 @@ describe("printAlignmentReport", () => {
       "  newest tag                     v0.3.15",
       "  GitHub Latest release          v0.3.15",
       "  newest npm-publish deployment  v0.3.15",
-      "release-alignment: PASS - version, tag, GitHub Latest release, npm latest, and the " +
-        "deployment record agree.",
+      "release-alignment: PASS - version, tags, published releases, npm channels and deployment records agree.",
     ]);
     expect(logError.messages).toEqual([]);
   });
@@ -564,5 +564,163 @@ describe("declaredReleaseLine", () => {
 
   it("yields undefined when the workflow cannot be read", () => {
     expect(declaredReleaseLine(rootWith(undefined))).toBeUndefined();
+  });
+});
+
+describe("a stable version on next", () => {
+  function deploymentReply(path, deployment, missing) {
+    const ref = new URLSearchParams(path.split("?")[1]).get("ref");
+    if (missing && ref) return ok("[]");
+    return ok(JSON.stringify([{ ref: ref ?? "v" + deployment }]));
+  }
+  function observationDefaults({
+    latest = "1.13.0",
+    next = "1.14.0",
+    deployment = next,
+    checkout = next,
+    github = latest,
+    ...options
+  }) {
+    return { latest, next, deployment, checkout, github, draft: false, ...options };
+  }
+
+  function declaredChannels(channel, checkout, publication, afterPromotion) {
+    const current = {
+      ...channel,
+      releaseTag: "v" + checkout,
+      packageVersion: checkout,
+      publicationChannel: publication,
+    };
+    return afterPromotion ? [channel, current] : [current];
+  }
+
+  function tagList(latest, checkout, extras = []) {
+    return ok(["v1.13.0", "v1.14.0", "v" + latest, "v" + checkout, ...extras].join("\n"));
+  }
+
+  function observe(options = {}) {
+    const {
+      latest,
+      next,
+      deployment,
+      checkout,
+      github,
+      draft,
+      promoted,
+      otherMissing,
+      observePortable,
+    } = observationDefaults(options);
+    const channel = {
+      packageName: PACKAGE_NAME,
+      releaseTag: "v1.14.0",
+      distTag: "latest",
+      packageVersion: "1.14.0",
+      publicationChannel: "next",
+    };
+    const publishing = options.channel ?? "next";
+    return checkReleaseAlignment(
+      alignedSeams({
+        checkoutVersion: checkout,
+        observePortable,
+        channels: declaredChannels(channel, checkout, publishing, options.afterPromotion),
+        publishedChannel: promoted ? undefined : publishing,
+        runGit: ([command, target]) => {
+          if (command === "show") {
+            expect(target).toEqual("refs/tags/v1.14.0:release-impact.catalog.json");
+            return ok(JSON.stringify({ entries: [channel] }));
+          }
+          return tagList(latest, checkout, options.extraTags);
+        },
+        runNpm: () => ok(JSON.stringify({ latest, next })),
+        runGh: ([, path]) => {
+          if (path.endsWith("releases/latest"))
+            return ok(JSON.stringify({ tag_name: "v" + github }));
+          if (path.endsWith("releases/tags/v" + next))
+            return ok(JSON.stringify({ tag_name: "v" + next, draft, prerelease: false }));
+          if (path.includes("deployments?")) return deploymentReply(path, deployment, otherMissing);
+          throw new Error(path);
+        },
+      }),
+    );
+  }
+
+  it("counts a previously promoted next as the predecessor of the following next", () => {
+    const later = { latest: "1.14.0", next: "1.15.0", afterPromotion: true };
+    expect(observe(later).failures).toEqual([]);
+    expect(observe({ ...later, extraTags: ["v1.14.1"] }).aligned).toBe(false);
+  });
+
+  it("refuses a missing predecessor deployment", () => {
+    expect(observe({ otherMissing: true }).aligned).toBe(false);
+  });
+
+  it("needs the promoted deployment after maintenance", () => {
+    expect(observe({ latest: "1.14.0", deployment: "1.13.1", promoted: true }).aligned).toBe(false);
+    expect(observe({ latest: "1.14.0", deployment: "1.14.0", promoted: true }).aligned).toBe(true);
+  });
+
+  it("keeps a private draft subject to the same timed observation", () => {
+    const observePortable = () => "2027-01-02T00:00:00Z";
+    expect(observe({ draft: true, promoted: true, observePortable }).pendingUntil).toBe(
+      observePortable(),
+    );
+    expect(observe({ draft: true, observePortable }).aligned).toBe(false);
+    expect(observe({ draft: true, promoted: true, observePortable: () => "" }).aligned).toBe(false);
+  });
+
+  it("proves both public channels independently", () => {
+    expect(observe().failures).toEqual([]);
+  });
+
+  it("allows a verified maintenance draft while next remains public", () => {
+    const observePortable = () => "2027-01-02T00:00:00Z";
+    const maintenance = {
+      latest: "1.13.1",
+      checkout: "1.13.1",
+      channel: "latest",
+      deployment: "1.13.1",
+      github: "1.13.0",
+      promoted: true,
+    };
+    expect(observe({ ...maintenance, observePortable }).pendingUntil).toBe(observePortable());
+    expect(observe({ ...maintenance, observePortable: () => "" }).aligned).toBe(false);
+  });
+
+  it("accepts a later patch on latest while next stays ahead", () => {
+    expect(
+      observe({
+        latest: "1.13.1",
+        deployment: "1.13.1",
+        checkout: "1.13.1",
+        channel: "latest",
+      }).failures,
+    ).toEqual([]);
+  });
+
+  it("permits promotion of the exact published bytes only after both latest surfaces move", () => {
+    expect(observe({ latest: "1.14.0", checkout: "1.14.0", promoted: true }).aligned).toBe(true);
+    expect(observe({ latest: "1.14.0", checkout: "1.14.0" }).aligned).toBe(false);
+  });
+
+  it("fails closed on a contradictory version declaration", () => {
+    const argument = {
+      packageName: PACKAGE_NAME,
+      packageVersion: "1.14.0",
+      releaseTag: "v1.14.0",
+      publicationChannel: "next",
+    };
+    expect(() =>
+      checkReleaseAlignment(alignedSeams({ channels: [argument], runGit: gitTags(["v1.14.0"]) })),
+    ).toThrow();
+  });
+
+  it.each([
+    { next: "0.3.3" },
+    { deployment: "1.12.0" },
+    { github: "1.14.0" },
+    { draft: true },
+    { latest: "1.14.0", github: "1.13.0" },
+  ])("refuses channel drift %j", (change) => {
+    expect(observe(change).aligned).toBe(false);
   });
 });
