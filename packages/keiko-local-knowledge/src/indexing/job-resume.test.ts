@@ -10,7 +10,11 @@ import { addSourceToCapsule } from "../source-lifecycle.js";
 import { freshStore, sampleCapsuleInput, sampleSourceInput } from "../_support.js";
 
 import { finalizeJobRow, insertJobRow, type JobCounters } from "./job-persist.js";
-import { findResumableJob, interruptedIndexingJobs } from "./job-resume.js";
+import {
+  findResumableJob,
+  interruptedIndexingJobs,
+  latestIndexingJobPerPod,
+} from "./job-resume.js";
 import type { KnowledgeStore } from "../store.js";
 
 interface Fixture {
@@ -124,6 +128,28 @@ describe("findResumableJob", () => {
       ["job-a", false],
       ["job-z", true],
     ]);
+  });
+
+  it("shows one latest run per Pod with what a resume needs, and only while it runs", () => {
+    const db = fixture.store._internal.db;
+    const run = { capsuleId: fixture.capsuleId, sourceIds: [fixture.sourceId] };
+    insertJobRow(db, { ...run, id: "job-old", startedAt: 1_700_000_000_000 });
+    insertJobRow(db, { ...run, id: "job-new", startedAt: 1_700_000_010_000 });
+    db.prepare("UPDATE indexing_jobs SET resume_token = 'doc#u0#c0' WHERE id = 'job-new'").run();
+
+    expect(latestIndexingJobPerPod(fixture.store)).toMatchObject([
+      { id: "job-new", resumeToken: "doc#u0#c0", sourceIds: [fixture.sourceId] },
+    ]);
+
+    finalizeJobRow(db, {
+      id: "job-new",
+      status: "succeeded",
+      finishedAt: 1_700_000_020_000,
+      counters: EMPTY_COUNTERS,
+    });
+    const [settled] = latestIndexingJobPerPod(fixture.store);
+    expect(settled).toMatchObject({ id: "job-new", finishedAt: 1_700_000_020_000, sourceIds: [] });
+    expect(settled?.resumeToken).toBeUndefined();
   });
 
   it("scopes by capsule — a running job on a different capsule is not returned", () => {
