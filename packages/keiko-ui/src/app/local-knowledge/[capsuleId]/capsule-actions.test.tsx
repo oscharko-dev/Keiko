@@ -1245,6 +1245,7 @@ describe("CapsuleActions — header actions", () => {
       "headerActions",
       "liveDetail",
       "maintenance",
+      "nextStepRef",
       "requestAction",
       "run",
     ]);
