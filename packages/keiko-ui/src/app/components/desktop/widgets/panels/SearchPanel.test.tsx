@@ -431,6 +431,7 @@ describe("SearchPanel", () => {
 
   it("previews replace as a diff before explicit apply", async () => {
     renderPanel();
+    fireEvent.click(screen.getByLabelText("Match whole word"));
     await searchFor("needle");
     fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
 
@@ -438,7 +439,12 @@ describe("SearchPanel", () => {
     await screen.findByTestId("replace-diff");
 
     expect(fetchWorkspaceReplacePreviewMock).toHaveBeenCalledWith(
-      expect.objectContaining({ root: "/repo", query: "needle", replacement: "thread" }),
+      expect.objectContaining({
+        root: "/repo",
+        query: "needle",
+        replacement: "thread",
+        wholeWord: true,
+      }),
     );
     expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
 
@@ -457,6 +463,7 @@ describe("SearchPanel", () => {
       query: "needle",
       mode: "literal",
       caseSensitive: false,
+      wholeWord: true,
       replacement: "thread",
       files: [{ path: "src/app.ts", baseContentHash: "a".repeat(64) }],
     });

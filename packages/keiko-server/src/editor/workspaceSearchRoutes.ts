@@ -185,9 +185,7 @@ function escapeLiteralForRegex(value: string): string {
 // unchanged, not just its first token.
 function patternForRequest(request: SearchTermsRequest): string {
   const pattern = request.mode === "literal" ? escapeLiteralForRegex(request.query) : request.query;
-  return "wholeWord" in request && request.wholeWord === true
-    ? String.raw`\b(?:${pattern})\b`
-    : pattern;
+  return request.wholeWord === true ? String.raw`\b(?:${pattern})\b` : pattern;
 }
 
 function queryForRequest(
@@ -374,11 +372,9 @@ function* replaceMatches(
   for (const [lineIndex, lineStart] of lineStarts.entries()) {
     // Match in the same logical line that the browser uses to apply a reviewed range.
     const line = content.slice(lineStart, lineContentEnd(content, lineStarts, lineIndex));
-    regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(line)) !== null) {
+    // matchAll advances empty Unicode matches by a code point and keeps UTF-16 edit columns.
+    for (const match of line.matchAll(regex)) {
       yield { offset: lineStart + match.index, lineIndex, match };
-      if (match[0].length === 0) regex.lastIndex += 1;
     }
   }
 }
@@ -591,6 +587,7 @@ function parseWorkspaceReplacePreviewRequest(
     query: body.query as string,
     mode: body.mode as WorkspaceReplacePreviewRequest["mode"],
     caseSensitive: body.caseSensitive as boolean,
+    wholeWord: body.wholeWord as boolean | undefined,
     includeGlobs: body.includeGlobs as readonly string[],
     excludeGlobs: body.excludeGlobs as readonly string[],
     replacement: body.replacement as string,
@@ -606,6 +603,7 @@ function parseWorkspaceReplaceApplyRequest(
     query: body.query as string,
     mode: body.mode as WorkspaceReplaceApplyRequest["mode"],
     caseSensitive: body.caseSensitive as boolean,
+    wholeWord: body.wholeWord as boolean | undefined,
     replacement: body.replacement as string,
     files: body.files as readonly WorkspaceReplaceApplyFile[],
   };

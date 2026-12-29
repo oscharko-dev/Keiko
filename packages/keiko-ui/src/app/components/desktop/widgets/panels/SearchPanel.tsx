@@ -352,6 +352,7 @@ interface TargetReplacePreviewRequest {
   readonly query: string;
   readonly mode: WorkspaceSearchMode;
   readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
   readonly includeText: string;
   readonly excludeText: string;
   readonly replacement: string;
@@ -367,6 +368,7 @@ async function previewReplaceTarget(
     query: args.query,
     mode: args.mode,
     caseSensitive: args.caseSensitive,
+    wholeWord: args.wholeWord,
     replacement: args.replacement,
   };
   try {
@@ -1049,6 +1051,7 @@ async function runReplacePreview(args: ReplaceActionArgs): Promise<void> {
     query,
     mode: args.form.mode,
     caseSensitive: args.form.caseSensitive,
+    wholeWord: args.form.wholeWord,
     includeText: args.form.includeText,
     excludeText: args.form.excludeText,
     replacement: args.form.replacement,
