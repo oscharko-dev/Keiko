@@ -21,15 +21,23 @@ function assertionTarget(node) {
   return receiver.arguments[0];
 }
 
-function queriedById(target, query) {
-  if (name(query?.callee) !== "findByTestId") return false;
-  const result = query.parent;
-  if (result === target || query === target) return true;
-  const binding = result.type === "AwaitExpression" ? result.parent : result;
-  return binding.type === "VariableDeclarator" && binding.id.name === target.name;
+function queriedById(source, target, queries) {
+  let result = target;
+  if (target.type === "Identifier") {
+    const reference = source.getScope(target).references.find((ref) => ref.identifier === target);
+    result = reference?.resolved?.defs[0]?.node.init;
+  }
+  const query = result?.type === "AwaitExpression" ? result.argument : result;
+  return queries.has(query);
 }
 
-function readKind(source, node, target, query) {
+function rememberQuery(pending, owner, node) {
+  const ids = pending.get(owner)?.ids ?? new Set();
+  if (name(node.callee) === "findByTestId") ids.add(node);
+  pending.set(owner, { ids, observed: new Set() });
+}
+
+function readKind(source, node, target, ids) {
   const matcher = name(node.callee);
   if (matcher === "toHaveFocus") return "focus";
   if (
@@ -39,7 +47,7 @@ function readKind(source, node, target, query) {
     return "status";
   if (
     ["toBeEnabled", "toBeDisabled", "toHaveTextContent"].includes(matcher) &&
-    queriedById(target, query)
+    queriedById(source, target, ids)
   )
     return "status";
   return stateRead(source, target);
@@ -88,7 +96,7 @@ function checkAssertion(context, pending, node, owner) {
   if (sequence.mock) {
     checkMockResult(context, node, target, outer);
   }
-  if (sequence.query) checkQueryResult(context, node, target, sequence, outer);
+  if (sequence.ids) checkQueryResult(context, node, target, sequence, outer);
 }
 
 function checkMockResult(context, node, target, outer) {
@@ -99,7 +107,7 @@ function checkMockResult(context, node, target, outer) {
 }
 
 function checkQueryResult(context, node, target, sequence, outer) {
-  const kind = readKind(context.sourceCode, node, target, sequence.query);
+  const kind = readKind(context.sourceCode, node, target, sequence.ids);
   if (!kind) return;
   const key = kind + "/" + context.sourceCode.getText(node);
   if (outer) sequence.observed.add(key);
@@ -122,7 +130,7 @@ const noUnsettledAssertion = {
     return {
       "CallExpression:exit"(node) {
         const owner = enclosingFunction(source, node);
-        if (isQuery(node)) pending.set(owner, { query: node, observed: new Set() });
+        if (isQuery(node)) rememberQuery(pending, owner, node);
         if (isInteraction(node)) pending.delete(owner);
         checkAssertion(context, pending, node, owner);
       },

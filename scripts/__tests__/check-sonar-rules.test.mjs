@@ -1023,6 +1023,7 @@ describe("timing guard on changed test files", () => {
     "vi.useFakeTimers(); const reply = async () => { await new Promise(r => setTimeout(r, 25)); }; await vi.advanceTimersByTimeAsync(25); vi.useRealTimers(); await reply();",
     "vi.useFakeTimers({ toFake: ['Date'] }); const reply = async () => { expect(vi.isFakeTimers()).toBe(true); await new Promise(r => window.setTimeout(r, 25)); }; await reply();",
     "vi.useFakeTimers(); const reply = async () => { await new Promise(r => window.setTimeout(r, 25)); }; await vi.advanceTimersByTimeAsync(25); vi.useRealTimers(); await reply();",
+    "const notice = await screen.findByTestId('notice'); await screen.findByRole('dialog'); expect(notice).toHaveTextContent(label);",
     "await new Promise(r => window.setTimeout(r, 25));",
     "await new Promise(r => globalThis.setTimeout(r, 25));",
     "await new Promise(r => setTimeout(r, 25));",
@@ -1052,6 +1053,7 @@ describe("timing guard on changed test files", () => {
     "const trigger = await screen.findByTestId('open'); await user.click(trigger); expect(trigger).toBeDisabled();",
     "await waitFor(() => expect(client.read).toHaveBeenCalled()); expect(await screen.findByText('No commits yet')).toBeInTheDocument();",
     "const button = await screen.findByRole('button', { enabled: true }); expect(button).toBeInTheDocument();",
+    "const notice = await screen.findByTestId('notice'); { const notice = document.body; expect(notice).toHaveTextContent('Done'); }",
     "vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(25);",
   ])("keeps a condition or explicit action in %s", async (code) => {
     expect((await evaluateTest("async function check() { " + code + " }")).ok).toBe(true);
