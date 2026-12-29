@@ -13381,6 +13381,9 @@ describe("turn revert on the run port (B3, S04)", () => {
   const CHANGED = [
     { file: "a.txt", patch: "SECRET-PATCH", additions: 3, deletions: 1, status: "modified" },
   ];
+  // No edit of Keiko's wrote a.txt in these fixtures, so Undo takes it back only when the person
+  // ticks it in the question before Undo, as CodingWorkbenchRevert sends it.
+  const CHOSEN = ["a.txt"];
 
   function revertControl(
     profile: "native" | "direct" | "code-mode" = "native",
@@ -13472,6 +13475,24 @@ describe("turn revert on the run port (B3, S04)", () => {
     }
   });
 
+  it("writes nothing for a file no edit of Keiko's wrote until the person ticks it", async () => {
+    const { control, revert } = revertControl();
+    const fixture = await startBridgeFixture(revertFacade, undefined, control);
+    try {
+      const port = fixture.runtime.runPort;
+      revert.messages = TURN;
+      await port.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.abort());
+      revert.requests.length = 0;
+      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toMatchObject({
+        ok: false,
+        reason: "nothing-to-undo",
+      });
+      expect(revert.requests.every(({ method }) => method === "GET")).toBe(true);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("keeps held undo available after monitor quiescence while productive turns stay closed", async () => {
     const { control, revert, promptBodies } = revertControl();
     const fixture = await startBridgeFixture(revertFacade, undefined, control);
@@ -13486,7 +13507,9 @@ describe("turn revert on the run port (B3, S04)", () => {
       await expect(port.submitTask(FIXTURE_RUN_ID, "no new productive turn")).resolves.toBe(false);
       expect(promptBodies).toEqual([]);
       await expect(port.revertState?.(FIXTURE_RUN_ID)).resolves.toMatchObject({ fileCount: 1 });
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(
+        port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN),
+      ).resolves.toMatchObject({ ok: true });
       revert.messages = [];
       await expect(port.revertTurn?.(FIXTURE_RUN_ID, "restore")).resolves.toMatchObject({
         ok: true,
@@ -13563,7 +13586,9 @@ describe("turn revert on the run port (B3, S04)", () => {
         expect(revert.requests).toEqual([{ method: "GET", path: "/api/session/ses_tool/diff" }]);
       });
       revert.requests.length = 0;
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo", "corr-revert-0001")).resolves.toEqual({
+      await expect(
+        port.revertTurn?.(FIXTURE_RUN_ID, "undo", "corr-revert-0001", CHOSEN),
+      ).resolves.toEqual({
         ok: true,
         fileCount: 1,
         additions: 3,
@@ -13619,7 +13644,9 @@ describe("turn revert on the run port (B3, S04)", () => {
       revert.messages = TURN;
       await port.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.abort());
       // Healthy control: while the file is as the turn left it, undo and restore both apply.
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toMatchObject({ ok: true });
+      await expect(
+        port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN),
+      ).resolves.toMatchObject({ ok: true });
       revert.messages = [];
       await expect(port.revertTurn?.(FIXTURE_RUN_ID, "restore")).resolves.toMatchObject({
         ok: true,
@@ -13627,7 +13654,7 @@ describe("turn revert on the run port (B3, S04)", () => {
       revert.messages = TURN;
       revert.requests.length = 0;
       writeFileSync(join(workspaceRoot, "a.txt"), "a human edit after the turn\n");
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toEqual({
+      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN)).resolves.toEqual({
         ok: false,
         reason: "workspace-changed",
       });
@@ -13649,7 +13676,7 @@ describe("turn revert on the run port (B3, S04)", () => {
       runControl.statusResponses.splice(0, runControl.statusResponses.length, { ses_tool: {} }, {});
       revert.messages = TURN;
       // Nothing proves who changed the file while the turn runs: the undo is refused, unstopped.
-      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo")).resolves.toEqual({
+      await expect(port.revertTurn?.(FIXTURE_RUN_ID, "undo", undefined, CHOSEN)).resolves.toEqual({
         ok: false,
         reason: "workspace-changed",
       });
@@ -13679,7 +13706,9 @@ describe("turn revert on the run port (B3, S04)", () => {
     ): ReturnType<NonNullable<OpenCodeRuntimeComposition["runPort"]["revertTurn"]>> {
       const revert = fixture.runtime.runPort.revertTurn;
       if (revert === undefined) throw new Error("expected native Undo and Restore");
-      return revert(fixture.preparation.runId, action);
+      return action === "undo"
+        ? revert(fixture.preparation.runId, action, undefined, [CONFLICT_PATH])
+        : revert(fixture.preparation.runId, action);
     }
 
     async function nativePolicy(
