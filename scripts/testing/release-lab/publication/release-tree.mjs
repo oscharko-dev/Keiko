@@ -21,11 +21,6 @@ import { nullServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { parse } from "yaml";
 import { sha256, sha256FileChunked } from "../../../lib/digest.mjs";
 import { resolveHostExecutable } from "../../../lib/host-executable.mjs";
-import {
-  TREE_PROVEN_RELEASE_JOBS,
-  runReleaseTreeProof,
-  treeProvenReleaseJobs,
-} from "../../../lib/release-tree-proof.mjs";
 import { check, mustReject } from "../desktop/proof.mjs";
 import {
   capturedPortableRelease,
@@ -35,149 +30,21 @@ import {
 } from "../folders/archives.mjs";
 import { installedPortableModule } from "../folders/comparison.mjs";
 import { installationDigest, packagePayloadDigest } from "../qualification/installed.mjs";
-import { digest, directory, json, requireProof, single } from "../workbench/evidence.mjs";
-import { coordinates, exactJob, executed, records } from "./capture.mjs";
-import { artifacts } from "./archives.mjs";
-
-export function requireProofLoss(before, after) {
-  requireProof(
-    before.size === 2 && after.size === 1 && [...after].every((job) => before.has(job)),
-    "proof loss",
-  );
-}
-
-function stage(root, phase, run) {
-  const { sha, repository } = coordinates(run);
-  const { runGh } = records(directory(root, phase));
-  const env = { GITHUB_REPOSITORY: repository, GITHUB_SHA: sha };
-  const { outputs } = runReleaseTreeProof({ env, runGh });
-  const result = treeProvenReleaseJobs({ runGh, repository, sha });
-  for (const { output, releaseJob } of TREE_PROVEN_RELEASE_JOBS) {
-    const expected = result.has(releaseJob) ? "proven" : "run";
-    requireProof(outputs.includes(output + "=" + expected + "\n"), "authorization outputs");
-  }
-  return result;
-}
-
-function lostProof(release, after) {
-  try {
-    release.resolve({ ...release.input, treeProvenJobs: after });
-  } catch (error) {
-    requireProof(
-      error.message.includes("tagged release qualification did not succeed"),
-      "missing check reason",
-    );
-    return;
-  }
-  throw new Error("unsupported skip accepted");
-}
-
-function missingAtPublication(root, run, published) {
-  const { repository, sha } = coordinates(run);
-  const before = records(directory(root, "authorize"));
-  const after = records(directory(root, "publisher"));
-  const lost = single(
-    TREE_PROVEN_RELEASE_JOBS.filter((entry) => !published.has(entry.releaseJob)),
-    "lost qualification",
-  );
-  const base = "repos/" + repository;
-  const checks = base + "/commits/" + sha + "/check-runs?filter=latest&per_page=100&page=1";
-  const prior = single(
-    before.read(checks).body.check_runs.filter((entry) => entry.name === lost.nightlyCheck),
-    "original check",
-  );
-  const current = after.read(checks);
-  requireProof(current.status === 200, "fresh check listing");
-  const latest = current.body.check_runs.find((entry) => entry.name === lost.nightlyCheck);
-  if (!latest || latest.id !== prior.id || latest.conclusion !== "success") return;
-  const jobId = /\/job\/(\d+)$/u.exec(prior.details_url)?.[1];
-  const job = base + "/actions/jobs/" + jobId;
-  requireProof(
-    before.read(job).status === 200 && after.read(job).status === 404,
-    "lost job record",
-  );
-}
-
-async function reuse(root, lost) {
-  const run = json(root, "run.json");
-  const authorized = stage(root, "authorize", run);
-  const published = stage(root, "publisher", run);
-  requireProof(authorized.size === 2, "authorization reuse");
-  const release = await artifacts(root, authorized);
-  if (lost) {
-    requireProofLoss(authorized, published);
-    missingAtPublication(root, run, published);
-    lostProof(release, published);
-  } else {
-    requireProof(published.size === 2, "publication reuse");
-    release.resolve({ ...release.input, treeProvenJobs: published });
-    requireProof(
-      release.input.releaseJobs.some(
-        (job) =>
-          job.conclusion === "skipped" &&
-          TREE_PROVEN_RELEASE_JOBS.some(
-            ({ releaseJob }) => releaseJob === job.name || releaseJob.startsWith(job.name + " / "),
-          ),
-      ),
-      "observed skip",
-    );
-    lostProof(release, new Set());
-  }
-  return release.proof;
-}
-
-function commitDiffers(root, run, phase) {
-  const { repository, sha } = coordinates(run);
-  const { read } = records(directory(root, phase));
-  const base = "repos/" + repository + "/commits/";
-  const query = "/check-runs?filter=latest&per_page=100&page=1";
-  const listing = read(base + sha + query).body;
-  requireProof(
-    Array.isArray(listing.check_runs) &&
-      listing.total_count === listing.check_runs.length &&
-      listing.check_runs.length < 100,
-    "complete publication inventory",
-  );
-  for (const entry of TREE_PROVEN_RELEASE_JOBS) {
-    requireProof(
-      !listing.check_runs.some(
-        (check) =>
-          check.name === entry.nightlyCheck &&
-          check.head_sha === sha &&
-          check.conclusion === "success",
-      ),
-      "changed publication commit",
-    );
-  }
-  const original = read(base + sha).body.commit.tree.sha;
-  const pulls = read(base + sha + "/pulls?per_page=100").body;
-  requireProof(pulls.length > 0 && /^[a-f0-9]{40}$/u.test(original), "reference tree");
-  for (const pull of pulls) {
-    const tree = read(base + pull.head.sha).body.commit.tree.sha;
-    requireProof(/^[a-f0-9]{40}$/u.test(tree) && original !== tree, "changed tree");
-  }
-}
+import { digest, directory, requireProof, single } from "../workbench/evidence.mjs";
+import { artifacts, rejectTreeReuse } from "./archives.mjs";
 
 export async function releaseTree(root) {
-  const identical = await reuse(directory(root, "identical"), false);
-  const lost = await reuse(directory(root, "lost"), true);
-  const changed = directory(root, "changed");
-  const run = json(changed, "run.json");
-  for (const phase of ["authorize", "publisher"]) {
-    commitDiffers(changed, run, phase);
-    requireProof(stage(changed, phase, run).size === 0, "tree reuse");
-  }
-  const { input, proof } = await artifacts(changed, new Set());
-  const { releaseJobs, releaseRun } = input;
-  for (const { releaseJob } of TREE_PROVEN_RELEASE_JOBS) {
-    executed(exactJob(releaseJobs, releaseRun, releaseJob, releaseRun.run_attempt));
-  }
-  const runs = [...identical.runs, ...lost.runs, ...proof.runs];
+  const identical = await artifacts(directory(root, "identical"), "identical");
+  const lost = await artifacts(directory(root, "lost"), "lost");
+  const changed = await artifacts(directory(root, "changed"), "published");
+  rejectTreeReuse(identical.admission, changed.admission.tree);
+  const captures = [identical, lost, changed];
+  const runs = captures.flatMap(({ proof }) => proof.runs);
   requireProof(new Set(runs.map(({ id }) => id)).size === runs.length, "distinct tagged runs");
   return {
     runs,
-    artifacts: [...identical.artifacts, ...lost.artifacts, ...proof.artifacts],
-    packages: [...identical.packages, ...lost.packages, ...proof.packages],
+    artifacts: captures.flatMap(({ proof }) => proof.artifacts),
+    packages: captures.flatMap(({ proof }) => proof.packages),
   };
 }
 

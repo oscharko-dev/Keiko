@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { CODING_RUNTIME_RELEASES_FILE } from "../../../lib/coding-runtime-releases.mjs";
 import { sha256FileChunked } from "../../../lib/digest.mjs";
+import { RELEASE_MAC_CHECKS, requireReleaseProofs } from "../../../lib/mac-proof/release.mjs";
+import { REGISTER_PATH } from "../../../verify-mac-proof.mjs";
 import { folderPackageArchiveName } from "../../../lib/folder-package-release.mjs";
 import {
   extractZipArchiveEntries,
@@ -48,19 +51,57 @@ function extract(root, scratch, artifact, file, ceiling) {
   return dir;
 }
 
-function committed(sha, file) {
-  const command = spawnSync("git", ["--no-replace-objects", "show", sha + ":" + file], {
+function localObject(spec, operation = "show") {
+  const command = spawnSync("git", ["--no-replace-objects", operation, spec], {
     cwd: ROOT,
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_NO_LAZY_FETCH: "1" },
     maxBuffer: RECEIPT,
   });
   requireProof(command.status === 0, "local release objects");
-  return { sha: digest(command.stdout), value: JSON.parse(command.stdout.toString("utf8")) };
+  return command.stdout;
+}
+
+function committed(sha, file) {
+  const bytes = localObject(sha + ":" + file);
+  return { sha: digest(bytes), value: JSON.parse(bytes.toString("utf8")) };
+}
+
+function signedInputs(commit) {
+  const register = committed(commit, REGISTER_PATH);
+  requireProof(register.sha === committed("HEAD", REGISTER_PATH).sha, "reviewed Mac register");
+  const tree = localObject(commit + "^{tree}", "rev-parse")
+    .toString("utf8")
+    .trim();
+  const files = new Map();
+  const read = (file) => {
+    if (!files.has(file)) files.set(file, localObject(commit + ":" + file).toString("utf8"));
+    return files.get(file);
+  };
+  return { register: register.value, read, tree };
+}
+
+function verificationTime({ releaseRun, releaseJobs }, name, stepName) {
+  const job = exactJob(releaseJobs, releaseRun, name, releaseRun.run_attempt);
+  const step = single(
+    job.steps.filter((item) => item.name === stepName),
+    "Mac verification step",
+  );
+  const started = Date.parse(step.started_at);
+  const now = Date.parse(step.completed_at);
+  requireProof(
+    job.status === "completed" &&
+      job.conclusion === "success" &&
+      step.conclusion === "success" &&
+      Date.parse(job.started_at) <= started &&
+      started <= now &&
+      now <= Date.parse(job.completed_at),
+    "Mac verification time",
+  );
+  return { started, now };
 }
 
 async function verifyBytes(root, run, selection, scratch) {
-  const { assertNpmReleaseReceipts, assertNpmReleaseTarball } =
-    await import("../../../lib/customer-shape-evidence.mjs");
+  const { assertNpmReleaseTarball } = await import("../../../lib/customer-shape-evidence.mjs");
   const commit = run.head_sha;
   const manifest = committed(commit, "package.json");
   const lockfile = committed(commit, "package-lock.json");
@@ -75,17 +116,83 @@ async function verifyBytes(root, run, selection, scratch) {
     return receipt;
   });
   assertNpmReleaseTarball(tarball, productSha256);
-  assertNpmReleaseReceipts({
-    manifest: manifest.value,
-    lockfile: lockfile.value,
-    register: committed(commit, CODING_RUNTIME_RELEASES_FILE).value,
-    commit,
-    manifestSha256: manifest.sha,
-    lockfileSha256: lockfile.sha,
-    productSha256,
+  return {
+    source: {
+      manifest: manifest.value,
+      lockfile: lockfile.value,
+      register: committed(commit, CODING_RUNTIME_RELEASES_FILE).value,
+      commit,
+      manifestSha256: manifest.sha,
+      lockfileSha256: lockfile.sha,
+      productSha256,
+    },
     receipts,
+  };
+}
+
+export async function replayDispatch(root, input, measured, signed, publication = "stage") {
+  const { source, receipts } = measured;
+  const { now } = verificationTime(
+    input,
+    "Verify the three signed Mac release checks",
+    "Verify the signed statements against the staged npm root",
+  );
+  const proofs = json(root, "mac-release.json");
+  await verifyAdmission(source, receipts, { ...signed, proofs, now });
+  if (publication === "stage") return;
+  const atPublish = verificationTime(input, "Publish to npm", "Publish package");
+  requireProof(now <= atPublish.started, "publication order");
+  const publisher = json(root, "publisher-mac-release.json");
+  if (publication === "identical")
+    requireProof(isDeepStrictEqual(proofs, publisher), "retained statements");
+  const fresh = {
+    ...signed,
+    now: atPublish.now,
+    proofs: publisher,
+    productSha256: source.productSha256,
+  };
+  await verifyAdmission(source, receipts, fresh);
+  if (publication === "lost") rejectMissingProof(fresh);
+  return fresh;
+}
+
+export function rejectTreeReuse(admission, tree) {
+  requireProof(admission.tree !== tree, "changed release tree");
+  const failures = RELEASE_MAC_CHECKS.map((id) => id + " — another tree");
+  requireMacRefusal({ ...admission, tree }, failures.join(", "));
+}
+
+// Start with an independently verified publisher bundle. Lose just one purpose at a time.
+function rejectMissingProof(input) {
+  for (const id of RELEASE_MAC_CHECKS) {
+    const proofs = Object.fromEntries(Object.entries(input.proofs).filter(([key]) => key !== id));
+    requireMacRefusal({ ...input, proofs }, id + " — missing signed proof");
+  }
+}
+
+function requireMacRefusal(input, reason) {
+  try {
+    requireReleaseProofs(input);
+  } catch (error) {
+    requireProof(
+      error.message === "Mac release qualification refused: " + reason,
+      "Mac refusal reason",
+    );
+    return;
+  }
+  throw new Error("invalid Mac admission accepted");
+}
+
+export async function verifyAdmission(source, receipts, evidence) {
+  const { assertNpmReleaseReceipts } = await import("../../../lib/customer-shape-evidence.mjs");
+  const statements = requireReleaseProofs({ ...evidence, productSha256: source.productSha256 });
+  const guest = statements["release-mac-runtime-arm64"];
+  assertNpmReleaseReceipts({
+    ...source,
+    signedAdmission: true,
+    guestCommit: guest.guestCommit,
+    receipts: [...receipts, guest.receipt],
   });
-  return productSha256;
 }
 
 export function verifiedRelease({ run, releaseRun }, { stage, receipts }, productSha256) {
@@ -105,7 +212,7 @@ function releaseDispatch(root, expected, assertRun) {
   return { releaseRun, releaseJobs: listed(root, "jobs", "release-jobs") };
 }
 
-export async function selectArtifacts(root, treeProvenJobs) {
+export async function selectArtifacts(root) {
   const { assertNpmQualificationRun, assertNpmReleaseRun, qualifiedNpmArtifactSet } =
     await import("../../../lib/customer-shape-evidence.mjs");
   const run = json(root, "run.json");
@@ -125,7 +232,6 @@ export async function selectArtifacts(root, treeProvenJobs) {
     artifactId: stage.id,
     artifacts: all,
     jobs,
-    treeProvenJobs,
     archiveLimit: ARCHIVE,
     receiptLimit: RECEIPT,
     signedAdmission: true,
@@ -133,13 +239,14 @@ export async function selectArtifacts(root, treeProvenJobs) {
   return { input, selected: qualifiedNpmArtifactSet(input), resolve: qualifiedNpmArtifactSet };
 }
 
-export async function artifacts(root, treeProvenJobs) {
-  const release = await selectArtifacts(root, treeProvenJobs);
+export async function artifacts(root, publication) {
+  const release = await selectArtifacts(root);
   const { input, selected } = release;
-  const productSha256 = await scratch((temporary) =>
-    verifyBytes(root, input.run, selected, temporary),
-  );
-  return { ...release, proof: verifiedRelease(input, selected, productSha256) };
+  const measured = await scratch((temporary) => verifyBytes(root, input.run, selected, temporary));
+  const signed = signedInputs(input.run.head_sha);
+  const admission = await replayDispatch(root, input, measured, signed, publication);
+  const { productSha256 } = measured.source;
+  return { ...release, admission, proof: verifiedRelease(input, selected, productSha256) };
 }
 
 // The tag build admits one native leg, Windows, on a hosted runner. A claimed rerun executed it.
@@ -167,24 +274,39 @@ function originalAttempt({ jobs, run }, { target, artifact }) {
 }
 
 export async function partial(root) {
-  const { input, selected, proof, resolve } = await artifacts(root, new Set());
-  const { run, jobs, stage } = input;
+  const { input, selected, proof, resolve } = await artifacts(root);
+  const { run, stage } = input;
   requireProof(run.run_attempt === 2 && stage.name === "npm-root-release-1", "partial rerun");
   const producers = selected.receipts.map((item) => originalAttempt(input, item));
   requireAttemptMix(producers);
+  rejectRestagedRoot({ input, resolve });
+  return { ...proof, producers };
+}
+
+export function rejectRestagedRoot({ input, resolve }) {
+  const { run, jobs, stage } = input;
   const copy = exactJob(jobs, run, STAGE, 2);
   const reexecuted = { ...copy, started_at: run.run_started_at, completed_at: run.updated_at };
   requireProof(Date.parse(reexecuted.started_at) > Date.parse(copy.completed_at), "stage timing");
-  const newStage = { ...stage, name: "npm-root-release-2" };
+  // Even a byte-identical upload gets a fresh id. Leave the Windows receipt bound to the old one.
+  const id = Math.max(...input.artifacts.map((item) => item.id)) + 1;
+  requireProof(Number.isSafeInteger(id), "restaged artifact id");
+  const newStage = { ...stage, id, name: "npm-root-release-2" };
   try {
     resolve({
       ...input,
       stage: newStage,
+      artifactId: id,
+      artifacts: [...input.artifacts, newStage],
       jobs: jobs.map((job) => (job === copy ? reexecuted : job)),
     });
   } catch (error) {
-    requireProof(error.message.includes("no unique successful native receipt"), "stage control");
-    return { ...proof, producers };
+    requireProof(
+      error.message ===
+        "the tagged release has no unique successful native receipt for windows-x64",
+      "stage control",
+    );
+    return;
   }
   throw new Error("old receipts accepted after restaging");
 }

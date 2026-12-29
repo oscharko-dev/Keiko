@@ -17,6 +17,7 @@ import {
   publisherResult,
 } from "../../../../scripts/testing/release-lab/publication/registry.mjs";
 import {
+  rejectRestagedRoot,
   selectArtifacts,
   verifiedRelease,
 } from "../../../../scripts/testing/release-lab/publication/archives.mjs";
@@ -30,7 +31,6 @@ import {
   requireAttemptMix,
   requireLegs,
   requireObservation,
-  requireProofLoss,
   run,
 } from "../../../../scripts/testing/release-lab/publication/index.mjs";
 import { runCases } from "../../../../scripts/testing/release-lab/qualification/dispatch.mjs";
@@ -144,12 +144,6 @@ describe("publication input discrimination", () => {
     }).toThrow("native leg");
   });
 
-  it("LAB-0132 requires independent proof at publication", () => {
-    expect(() => {
-      requireProofLoss(new Set(["a", "b"]), new Set(["a", "b"]));
-    }).toThrow("loss");
-  });
-
   it("does not promote a missing trace to a nonpublishing success", async () => {
     await expect(run({ id: "LAB-0129", root: "" })).rejects.toThrow();
   });
@@ -159,7 +153,14 @@ describe("publication input discrimination", () => {
 const hostedTargets = ["windows-x64"];
 const releaseCommit = "a".repeat(40);
 
-function releaseCapture(): Record<string, object> {
+type Capture = Record<string, object> & {
+  run: object;
+  jobs: { total_count: number; jobs: { id: number }[] };
+  artifacts: { total_count: number; artifacts: { name: string }[] };
+  "release-jobs": { total_count: number; jobs: object[] };
+};
+
+function releaseCapture(): Capture {
   const repository = { id: 7, full_name: "synthetic/keiko" };
   const run = {
     id: 101,
@@ -173,7 +174,7 @@ function releaseCapture(): Record<string, object> {
     status: "completed",
     conclusion: "success",
   };
-  const jobs = (runId: number, names: readonly string[]): object => ({
+  const jobs = (runId: number, names: readonly string[]): Capture["jobs"] => ({
     total_count: names.length,
     jobs: names.map((name, index) => ({
       id: runId * 100 + index,
@@ -185,7 +186,17 @@ function releaseCapture(): Record<string, object> {
       conclusion: "success",
     })),
   });
-  const artifact = (id: number, name: string): object => ({
+  const artifact = (
+    id: number,
+    name: string,
+  ): {
+    id: number;
+    name: string;
+    expired: boolean;
+    size_in_bytes: number;
+    digest: string;
+    workflow_run: object;
+  } => ({
     id,
     name,
     expired: false,
@@ -231,6 +242,61 @@ function releaseCapture(): Record<string, object> {
   };
 }
 
+it("LAB-0129 rejects the original Windows receipt only for a newly staged artifact", async () => {
+  const root = mkdtempSync(join(tmpdir(), "keiko-restage-"));
+  try {
+    const capture = releaseCapture();
+    const start = "2026-03-01T10:00:00Z";
+    const retryStart = "2026-03-01T10:01:00Z";
+    const run = {
+      ...capture.run,
+      run_attempt: 2,
+      run_started_at: retryStart,
+      updated_at: "2026-03-01T10:04:00Z",
+    };
+    const first = capture.jobs.jobs.map((job, index) => ({
+      ...job,
+      started_at: start,
+      completed_at: "2026-03-01T10:00:59Z",
+      conclusion: index === 2 ? "failure" : "success",
+    }));
+    const retry = first.map((job, index) => ({
+      ...job,
+      id: job.id + 10,
+      run_attempt: 2,
+      conclusion: "success",
+      ...(index === 2 ? { started_at: retryStart, completed_at: run.updated_at } : {}),
+    }));
+    const jobs = { total_count: 6, jobs: [...first, ...retry] };
+    const artifacts = {
+      ...capture.artifacts,
+      artifacts: capture.artifacts.artifacts.map((item) => ({
+        ...item,
+        name: item.name.replace("60-1-windows-x64", "60-2-windows-x64"),
+      })),
+    };
+    for (const [file, value] of Object.entries({ ...capture, run, jobs, artifacts }))
+      writeFileSync(join(root, file + ".json"), JSON.stringify(value));
+    const release = await selectArtifacts(root);
+    expect(() => {
+      rejectRestagedRoot(release);
+    }).not.toThrow();
+    expect(() => {
+      rejectRestagedRoot({ ...release, resolve: () => release.selected });
+    }).toThrow("old receipts accepted after restaging");
+    expect(() => {
+      rejectRestagedRoot({
+        ...release,
+        resolve: () => {
+          throw new Error("unrelated");
+        },
+      });
+    }).toThrow("stage control");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("LAB-0129 selects the published artifacts from the tag build and its release dispatch", async () => {
   const root = mkdtempSync(join(tmpdir(), "keiko-release-capture-"));
   const write = (capture: Record<string, object>): void => {
@@ -240,7 +306,7 @@ it("LAB-0129 selects the published artifacts from the tag build and its release 
   try {
     const capture = releaseCapture();
     write(capture);
-    const { input, selected } = await selectArtifacts(root, new Set());
+    const { input, selected } = await selectArtifacts(root);
     expect(selected.receipts.map(({ artifact }) => artifact.name)).toEqual(
       hostedTargets.map((target) => `npm-runtime-release-60-1-${target}`),
     );
@@ -252,15 +318,15 @@ it("LAB-0129 selects the published artifacts from the tag build and its release 
     const proof = { status: "passed", negativeControl: "passed", publication };
     const receipt = await runCases(["LAB-0129"], {}, () => Promise.resolve(proof));
     expect(receipt.rows).toMatchObject([{ status: "passed" }]);
-    const { jobs } = capture["release-jobs"] as { jobs: object[] };
+    const { jobs } = capture["release-jobs"];
     write({ "release-jobs": { total_count: 1, jobs: jobs.slice(1, 2) } });
-    await expect(selectArtifacts(root, new Set())).rejects.toThrow("did not authorize the publish");
+    await expect(selectArtifacts(root)).rejects.toThrow("did not authorize the publish");
     write({ "release-jobs": { total_count: 2, jobs: jobs.slice(1) } });
-    await expect(selectArtifacts(root, new Set())).rejects.toThrow("incomplete listing");
+    await expect(selectArtifacts(root)).rejects.toThrow("incomplete listing");
     write({ "release-jobs": { total_count: 1, jobs: jobs.slice(0, 1) } });
-    await expect(selectArtifacts(root, new Set())).rejects.toThrow("signed Mac release checks");
-    write({ "release-jobs": capture["release-jobs"] ?? {}, "release-run": capture.run ?? {} });
-    await expect(selectArtifacts(root, new Set())).rejects.toThrow("authorized release workflow");
+    await expect(selectArtifacts(root)).rejects.toThrow("signed Mac release checks");
+    write({ "release-jobs": capture["release-jobs"], "release-run": capture.run });
+    await expect(selectArtifacts(root)).rejects.toThrow("authorized release workflow");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -14,7 +14,6 @@ export { requireActionCounts, requireActionTiming, requireAdvanceConcurrency } f
 export { requireAttemptMix } from "./archives.mjs";
 export { requireLegs } from "./integration.mjs";
 export { requireObservation } from "./registry.mjs";
-export { requireProofLoss } from "./release-tree.mjs";
 
 const CASES = new Map([
   ["LAB-0128", advance],
