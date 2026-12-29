@@ -38,21 +38,18 @@ sandbox confines this run”. The Seatbelt limits in the table above still apply
 processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
 required.
 
-On Windows, a project check that uses the verified Windows sandbox needs its working folder on
-the system volume, the drive where Windows is installed (usually `C:`). If you run the check in
-your own folder, that folder must be on the system volume. If Keiko creates a worktree, the
-worktree must be there. The original repository can stay on another drive. A network share cannot
-serve as the sandbox's working folder.
+Native Windows Workbench commands use the permissions of your signed-in account. When you select
+an ordinary folder or local checkout, Keiko works in it directly. For a task in a new Git worktree,
+Keiko edits that worktree. Either working folder can be on another local drive.
 
-Keiko creates worktrees under its state folder. For sandboxed checks, set `KEIKO_STATE_DIR` to a
-folder inside your home folder on the system volume, for example `C:\Users\<you>\.keiko-c`, and
-restart Keiko. Keiko does not move your existing data there. If your home folder is on another
-drive, run `keiko start` from a folder on the system volume with the variable unset. Keiko uses
-`.keiko` there. This option requires the command-line installation.
+Earlier versions used a Windows sandbox that required the working folder on the system volume,
+the drive where Windows is installed (usually `C:`). That restriction ended for native Workbench
+tasks with [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md). You can leave Keiko's
+state folder and your project on their current drives.
 
-Native Windows Workbench commands use your signed-in account's permissions. When you select an
-ordinary folder, Keiko works in it directly. The sandbox's volume rule applies only to checks
-that use the sandbox.
+A separate Windows project check can use a container. When the verified Windows supervisor runs
+a check on the host, Keiko copies the project into a private temporary folder and runs the check
+there. The result records which execution path the check used.
 
 A project check or governed command ends together with the processes it started, so a dev server
 that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
