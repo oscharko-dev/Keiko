@@ -135,7 +135,7 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     );
     keiko = await start(keikoArgs, keikoEnv, origin);
 
-    // First start: the setup dialog is there, and connecting closes it.
+    // First start: the setup dialog is there; its result stays until Continue, which reloads.
     await pair(page, origin);
     await page.goto(origin);
     const dialog = page.getByRole("dialog");
@@ -143,6 +143,11 @@ test("connect, activate, stop and send again, and stay active after a restart @s
     await dialog.getByLabel(/api token/i).fill("e2e-token");
     await dialog.getByLabel(/deployment names/i).fill(E2E_CHAT_MODEL_ID);
     await dialog.getByRole("button", { name: /test & save/i }).click();
+    const next = dialog.getByRole("button", { name: "Continue" });
+    await expect(next).toBeVisible({ timeout: 60_000 });
+    const reloaded = page.waitForEvent("load");
+    await next.click();
+    await reloaded;
     await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 60_000 });
 
     // Settings > Models: the first connection leaves the model active. A person can turn it off and

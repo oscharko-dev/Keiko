@@ -430,15 +430,15 @@
           <p>
             Proposed (not built yet). One dialog with three steps: enter, test, confirm. It asks
             only what the gateway cannot answer itself, and it never closes or reloads before the
-            person chooses Continue. The result names verified chat models, configured search
-            models, the reranker and any checks still needed. Everything else (key header, protocol,
-            API version, timeout, separate audio connection, proxy, certificate) lives under “More
-            settings”. “Edit connection” opens the same dialog; stored values stay unless replaced.
-            A setup file without secrets prepares it for everybody, so a person only enters their
-            key. A second connection, when providers are added, joins the same role list: each
-            choice then names its connection. An existing connection stays as it is after the
-            update; nothing is entered again. Changing the search model while Knowledge Pods exist
-            asks first, as in
+            person chooses Continue (built for the first connection; a clean edit still moves on by
+            itself). The result names verified chat models, configured search models, the reranker
+            and any checks still needed. Everything else (key header, protocol, API version,
+            timeout, separate audio connection, proxy, certificate) lives under “More settings”.
+            “Edit connection” opens the same dialog; stored values stay unless replaced. A setup
+            file without secrets prepares it for everybody, so a person only enters their key. A
+            second connection, when providers are added, joins the same role list: each choice then
+            names its connection. An existing connection stays as it is after the update; nothing is
+            entered again. Changing the search model while Knowledge Pods exist asks first, as in
             <a href="#change-embedding">05</a>.
           </p>
         </div>

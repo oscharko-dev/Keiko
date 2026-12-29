@@ -89,7 +89,15 @@ export async function setupGateway(page, { baseUrl, token }) {
   await dialog.getByRole("textbox", { name: "Base URL" }).fill(baseUrl);
   await dialog.getByRole("textbox", { name: "API token" }).fill(token);
   await dialog.getByRole("button", { name: "Test & save" }).click();
-  await dialog.waitFor({ state: "hidden", timeout: ANSWER_TIMEOUT_MS });
+  // Versions before the Continue step close the dialog themselves; later ones keep the result.
+  const next = dialog.getByRole("button", { name: "Continue", exact: true });
+  const waits = { timeout: ANSWER_TIMEOUT_MS };
+  const offered = await Promise.any([
+    dialog.waitFor({ state: "hidden", ...waits }).then(() => false),
+    next.waitFor(waits).then(() => true),
+  ]);
+  if (offered) await next.click();
+  await dialog.waitFor({ state: "hidden", ...waits });
 }
 
 /**
