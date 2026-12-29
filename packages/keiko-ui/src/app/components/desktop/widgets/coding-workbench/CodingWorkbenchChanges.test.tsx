@@ -163,7 +163,7 @@ function ReviewPanelWithComposer({
   scope = ROOT,
 }: {
   readonly changesClient: CodingWorkbenchChangesClient;
-  readonly addReference: ((references: string) => void) | null;
+  readonly addReference: ((references: string) => boolean) | null;
   readonly changeSignal?: string | null;
   readonly scope?: string;
 }): ReactNode {
@@ -204,6 +204,7 @@ it("releases the workspace before handing a reviewed line to the composer", asyn
   const addReference = vi.fn((_references: string) => {
     expect(screen.getByTestId("workspace")).not.toHaveAttribute("inert");
     screen.getByRole("textbox", { name: "Task instructions" }).focus();
+    return true;
   });
   render(<ReviewPanelWithComposer changesClient={client()} addReference={addReference} />);
   const trigger = screen.getByRole("button", { name: "Review changes" });
@@ -389,7 +390,7 @@ it("keeps review editable when the existing draft has no room for its comments",
 
 it("keeps marked lines when the review closes, and drops them for other work", async () => {
   const changesClient = client();
-  const addReference = vi.fn();
+  const addReference = vi.fn(() => true);
   const view = render(
     <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
   );
@@ -411,9 +412,24 @@ it("keeps marked lines when the review closes, and drops them for other work", a
   expect(addReference).not.toHaveBeenCalled();
 });
 
+it("retains the notes until the composer accepts the queued delivery", async () => {
+  const addReference = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+  render(<ReviewPanelWithComposer changesClient={client()} addReference={addReference} />);
+  const review = await openReview();
+  fireEvent.click(review.getByRole("button", { name: /Comment on line 1 of/u }));
+  fireEvent.click(review.getByRole("button", { name: "Add to draft (1)" }));
+  await waitFor(() => expect(addReference).toHaveBeenCalledOnce());
+
+  const retry = await openReview();
+  fireEvent.click(retry.getByRole("button", { name: "Add to draft (1)" }));
+  await waitFor(() => expect(addReference).toHaveBeenCalledTimes(2));
+  expect(addReference.mock.calls[1]).toEqual(addReference.mock.calls[0]);
+  expect((await openReview()).queryByRole("button", { name: /Add to draft/u })).toBeNull();
+});
+
 it("keeps marked lines that the composer could not take when the review closed", async () => {
   const changesClient = client();
-  const addReference = vi.fn();
+  const addReference = vi.fn(() => true);
   const view = render(
     <ReviewPanelWithComposer changesClient={changesClient} addReference={addReference} />,
   );

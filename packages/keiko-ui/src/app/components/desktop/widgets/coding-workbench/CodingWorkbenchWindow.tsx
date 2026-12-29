@@ -240,7 +240,7 @@ import {
   useChatDraftUnloadGuard,
   type ChatDraftPersistence,
 } from "../../hooks/useChatDraft";
-import { seededDraft } from "../../hooks/chat-draft-state";
+import { desktopChatInputSizeCheck, seededDraft } from "../../hooks/chat-draft-state";
 import { ChatDraftStatus, draftNeedsAttention } from "../../ChatDraftStatus";
 import {
   useRepositoryBranchState,
@@ -407,10 +407,7 @@ import { repositoryRegistration } from "./codingWorkbenchRepositoryAvailability"
 import { useCodingWorkbenchConnectors, withPodTools } from "./useCodingWorkbenchConnectors";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
 import { CodingWorkbenchJiraIssueHint } from "./CodingWorkbenchJiraIssueHint";
-import {
-  CodingWorkbenchLineCommentProvider,
-  type AddLineReference,
-} from "./codingWorkbenchLineComment";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
@@ -4065,6 +4062,8 @@ function dockResetIdentity(decisionKey: string, notice: WorkbenchAlertNotice | n
   return JSON.stringify([decisionKey, failure?.code, failure?.correlationId]);
 }
 
+type AcceptLineReference = (reference: string) => boolean;
+
 /**
  * A diff line's reference goes after the draft's own words, and the person writes on from there.
  * None while a pending send owns the draft (#4698 review): the reference would keep the delivered
@@ -4075,15 +4074,20 @@ function useAddLineReference(
   onTaskIntentChange: (taskIntent: string) => void,
   composerHandle: RefObject<ComposerHandle | null>,
   draftOwned: boolean,
-): AddLineReference | null {
+): AcceptLineReference | null {
   const latest = useRef({ taskIntent, onTaskIntentChange, draftOwned });
-  latest.current = { taskIntent, onTaskIntentChange, draftOwned };
+  useLayoutEffect(() => {
+    latest.current = { taskIntent, onTaskIntentChange, draftOwned };
+  });
   const add = useCallback(
-    (reference: string): void => {
-      if (latest.current.draftOwned) return;
+    (reference: string): boolean => {
+      if (latest.current.draftOwned) return false;
       const { taskIntent: draft, onTaskIntentChange: change } = latest.current;
-      change(`${seededDraft(draft, reference)} `);
+      const next = `${seededDraft(draft, reference)} `;
+      if (!desktopChatInputSizeCheck(next).withinLimits) return false;
+      change(next);
       composerHandle.current?.focus();
+      return true;
     },
     [composerHandle],
   );
@@ -4289,7 +4293,7 @@ interface WorkbenchColumnDraft {
   readonly draftOwned: boolean;
   readonly composerBusy: boolean;
   readonly configurationLocked: boolean;
-  readonly addLineReference: AddLineReference | null;
+  readonly addLineReference: AcceptLineReference | null;
 }
 
 const EMPTY_RESTART_TARGET: DraftDestination = {

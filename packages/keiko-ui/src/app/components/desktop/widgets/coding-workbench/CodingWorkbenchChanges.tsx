@@ -228,7 +228,7 @@ interface WorkbenchReviewLayerProps {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly close: () => void;
   readonly returnFocus: DiffViewerReturnFocus;
-  readonly addLineReference: AddLineReference | null;
+  readonly addLineReference: ((reference: string) => boolean) | null;
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
@@ -249,11 +249,10 @@ function ScopedReviewLayer({
   const references = useReviewReferences(scope);
   // The composer that takes the lines is the one there once the review has closed.
   const deliver = useRef<() => void>(() => undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     deliver.current = (): void => {
       if (addLineReference === null || references.items.length === 0) return;
-      addLineReference(references.text);
-      references.clear();
+      if (addLineReference(references.text)) references.clear();
     };
   });
   if (!open) return null;
