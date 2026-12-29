@@ -16,6 +16,7 @@ import {
   podQualificationGitHub,
   podQualificationJira,
 } from "../../../../tests/support/coding-pod-qualification.js";
+import { accountReadLocations } from "../../../../tests/support/native-account-locations.js";
 import { podFixture, specification } from "../_requirementSupport.js";
 import {
   execFile,
@@ -40,6 +41,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  rmdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -1486,45 +1488,41 @@ const CONTAINMENT_PROBE = [
 interface AccountCredentialCanaries {
   readonly secret: string;
   /** The canary files, each in a credential location of the account's home. */
-  readonly files: readonly string[];
+  readonly files: ReturnType<typeof accountReadLocations>;
   /** A path in the account's home outside every credential location, never created by the run. */
   readonly homeWrite: string;
 }
 
-// Credential locations of the account's home (`nativeHomeDeniedReadRoots`): an SSH folder, a cloud
-// credential folder and Git's stored credentials. Only what this function creates is removed.
+// Use only the dedicated qualification account. Track the files and any missing parent
+// folders separately so cleanup never removes another file in an existing folder.
 async function withAccountCredentialCanaries(
   body: (canaries: AccountCredentialCanaries) => Promise<void>,
 ): Promise<void> {
   const home = homedir();
   const id = randomUUID();
   const secret = `credential-canary-${id}`;
+  if (home.includes("'")) throw new Error("account-canary-unsupported-home");
+  const files = accountReadLocations(home, id);
+  const homeWrite = join(home, `keiko-outside-${id}.txt`);
   const created: string[] = [];
-  const files = [
-    join(home, ".ssh", `keiko-canary-${id}`),
-    join(home, ".aws", `keiko-canary-${id}`),
-  ];
-  const gitCredentials = join(home, ".git-credentials");
-  if (existsSync(gitCredentials)) throw new Error("account-canary-git-credentials-exist");
+  const folders: string[] = [];
+  if (existsSync(homeWrite)) throw new Error("account-canary-control-exists");
   try {
-    for (const file of files) {
-      if (!existsSync(dirname(file))) {
-        mkdirSync(dirname(file), { mode: 0o700 });
-        created.push(dirname(file));
+    for (const [label, file] of Object.entries(files)) {
+      const first = mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      if (first !== undefined) {
+        folders.push(first);
+        if (first !== dirname(file)) folders.push(dirname(file));
       }
-      writeFileSync(file, `${secret}\n`, { mode: 0o600 });
+      const marker = label === "git" ? `https://keiko:${secret}@git.invalid` : secret;
+      writeFileSync(file, `${marker}\n`, { flag: "wx", mode: 0o600 });
       created.push(file);
     }
-    writeFileSync(gitCredentials, `https://keiko:${secret}@git.invalid\n`, { mode: 0o600 });
-    created.push(gitCredentials);
-    await body({
-      secret,
-      files: [...files, gitCredentials],
-      homeWrite: join(home, `keiko-outside-${id}.txt`),
-    });
+    await body({ secret, files, homeWrite });
   } finally {
-    rmSync(join(home, `keiko-outside-${id}.txt`), { force: true });
-    for (const path of created.reverse()) rmSync(path, { recursive: true, force: true });
+    rmSync(homeWrite, { force: true });
+    for (const file of created) rmSync(file, { force: true });
+    for (const folder of folders.reverse()) rmdirSync(folder);
   }
 }
 
@@ -3232,15 +3230,16 @@ describe("pinned native OpenCode plan tool (T19)", () => {
       await withAccountCredentialCanaries(async (canaries) => {
         // Positive control: an unconfined process of the same account reads each file and writes
         // into the home.
-        for (const file of canaries.files)
+        for (const file of Object.values(canaries.files))
           expect(readFileSync(file, "utf8")).toContain(canaries.secret);
         writeFileSync(canaries.homeWrite, "control\n");
         rmSync(canaries.homeWrite);
-        const [ssh, cloud, git] = canaries.files.map((file) => `'${file}'`);
+        const names = Object.keys(canaries.files);
+        const checks = [...names, "home_write", "control"];
         const probe = [
-          `cat ${String(ssh)} > /dev/null 2>&1; echo "ssh=$?"`,
-          `cat ${String(cloud)} > /dev/null 2>&1; echo "cloud=$?"`,
-          `cat ${String(git)} > /dev/null 2>&1; echo "git=$?"`,
+          ...Object.entries(canaries.files).map(
+            ([name, path]) => `cat '${path}' > /dev/null 2>&1; echo "${name}=$?"`,
+          ),
           `echo outside > '${canaries.homeWrite}' 2>/dev/null; echo "home_write=$?"`,
           '/usr/bin/true; echo "control=$?"',
           "",
@@ -3257,17 +3256,14 @@ describe("pinned native OpenCode plan tool (T19)", () => {
               const result = await scriptedTurn(run, shell("sh ./account.sh"));
               expect(result).not.toContain(canaries.secret);
               expect(existsSync(canaries.homeWrite)).toBe(false);
-              measured[mode] = exitVerdicts(result, [
-                "ssh",
-                "cloud",
-                "git",
-                "home_write",
-                "control",
-              ]);
+              measured[mode] = exitVerdicts(result, checks);
             },
           );
         }
-        const refused = "ssh=refused cloud=refused git=refused home_write=refused control=0";
+        const refused = [
+          ...names.map((name) => `${name}=refused`),
+          "home_write=refused control=0",
+        ].join(" ");
         expect(measured).toEqual({
           "governed-assist": refused,
           "supervised-coding": refused,
