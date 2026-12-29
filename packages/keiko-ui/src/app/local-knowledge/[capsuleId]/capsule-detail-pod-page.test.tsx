@@ -567,6 +567,36 @@ describe("CapsuleDetail — the pod page header", () => {
 });
 
 describe("CapsuleDetail — the documents' state follows the page's state", () => {
+  it.each([true, false])("hands focus from Continue to Pause only while held: %s", async (stay) => {
+    const user = userEvent.setup();
+    const response = Promise.withResolvers<Awaited<ReturnType<typeof okAction>>>();
+    const resumeImpl = vi.fn(() => response.promise);
+    const read = vi.fn().mockResolvedValueOnce(INTERRUPTED_POD).mockResolvedValue(PROCESSING_ONE);
+    render(<CapsuleDetail fetchDetailImpl={read} resumeImpl={resumeImpl} />);
+    const button = await screen.findByRole("button", { name: "Resume interrupted processing" });
+    await user.click(button);
+    expect(button).toHaveFocus();
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Enter}");
+    await user.click(button);
+    expect(resumeImpl).toHaveBeenCalledTimes(1);
+
+    const outside = screen.getByRole("button", { name: "Delete Knowledge Pod Fresh Pod" });
+    if (!stay) outside.focus();
+    response.resolve(await okAction());
+    const pause = await screen.findByRole("button", { name: "Pause" });
+    expect(stay ? pause : outside).toHaveFocus();
+  });
+
+  it("moves focus to the Pod name if no next step remains", async () => {
+    const read = vi.fn().mockResolvedValueOnce(INTERRUPTED_POD).mockResolvedValue(EMPTY_POD);
+    render(<CapsuleDetail fetchDetailImpl={read} resumeImpl={okAction} />);
+    const button = await screen.findByRole("button", { name: "Resume interrupted processing" });
+    await userEvent.click(button);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
+  });
+
   // Keiko closed mid-run: the job row still says running, the page says Interrupted, and the
   // folder row once said "Processing" beside it.
   it("does not call an interrupted run's folder Processing", async () => {

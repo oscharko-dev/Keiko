@@ -954,6 +954,7 @@ export interface CapsuleActionsProps {
 
 /** The pieces the pod page places: header actions, the documents step, maintenance, dialogs. */
 export interface CapsuleActionsParts {
+  readonly nextStepRef: RefObject<HTMLButtonElement | null>;
   readonly headerActions: ReactNode;
   /** The run under the header: bar, run card and note while it runs; empty at rest. */
   readonly run: ReactNode;
@@ -1581,6 +1582,7 @@ export function CapsuleActions(props: CapsuleActionsProps): ReactNode {
   const part: PartProps = { props, actions, run, progress, sync, actionDisabled, nextStepRef };
   const liveDetail = run.indexBusy ? (progress?.detail ?? null) : null;
   const parts: CapsuleActionsParts = {
+    nextStepRef,
     actionDisabled,
     requestAction: actions.open,
     liveDetail,

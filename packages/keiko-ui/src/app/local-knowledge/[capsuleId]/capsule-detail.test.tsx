@@ -1668,10 +1668,10 @@ describe("CapsuleDetail — large-document progress", () => {
     expect(screen.queryByRole("heading", { name: "Large documents" })).not.toBeInTheDocument();
   });
 
-  it("invokes the resume seam when the Resume control is clicked", async () => {
-    const resumeImpl = vi.fn((id: KnowledgeCapsuleId) =>
-      Promise.resolve({ ok: true as const, capsuleId: id }),
-    );
+  it("keeps the large-document Resume button focused and admits just one request", async () => {
+    const user = userEvent.setup();
+    const response = Promise.withResolvers<{ ok: true; capsuleId: KnowledgeCapsuleId }>();
+    const resumeImpl = vi.fn(() => response.promise);
     render(
       <CapsuleDetail
         fetchDetailImpl={resolveDetail(detailWithLargeDocs(largeDocumentHealth()))}
@@ -1681,10 +1681,16 @@ describe("CapsuleDetail — large-document progress", () => {
     const button = await screen.findByRole("button", {
       name: "Resume interrupted large-document processing",
     });
-    await userEvent.click(button);
-    await waitFor(() => {
-      expect(resumeImpl).toHaveBeenCalledTimes(1);
-    });
+    await user.click(button);
+    expect(button).toHaveFocus();
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Enter}");
+    await user.click(button);
+    expect(resumeImpl).toHaveBeenCalledExactlyOnceWith(FULL_DETAIL.capsule.id);
+    response.resolve({ ok: true, capsuleId: FULL_DETAIL.capsule.id });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    expect(button).toHaveFocus();
   });
 
   it("has no accessibility violations with the large-document section", async () => {
