@@ -2,6 +2,28 @@ import { pathToFileURL } from "node:url";
 
 import type { LanguageRange, LanguageServiceRequest } from "@oscharko-dev/keiko-contracts";
 
+// Sample one quick response and one slower response without measuring host load.
+export function diagnosticClock(): { now: () => number; onMessage: (method: string) => void } {
+  let elapsed = 0;
+  return {
+    now: () => elapsed,
+    onMessage(method): void {
+      if (method === "textDocument/diagnostic") elapsed += elapsed === 0 ? 8 : 80;
+    },
+  };
+}
+
+export const EXPECTED_DIAGNOSTIC_LATENCY = {
+  count: 2,
+  totalMs: 88,
+  maximumMs: 80,
+  lessThanOrEqual10Ms: 1,
+  lessThanOrEqual50Ms: 0,
+  lessThanOrEqual250Ms: 1,
+  lessThanOrEqual1Second: 0,
+  greaterThan1Second: 0,
+} as const;
+
 const PROVIDER_CONFORMANCE_RANGE: LanguageRange = Object.freeze({
   start: { line: 0, character: 0 },
   end: { line: 0, character: 5 },

@@ -20,6 +20,8 @@ import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { LspSpawnFn } from "../lspNodeAdapter.js";
 import { createFakeLspProcess } from "../testing/fakeLspProcess.js";
 import {
+  diagnosticClock,
+  EXPECTED_DIAGNOSTIC_LATENCY,
   providerConformanceCapabilities,
   providerConformanceResults,
 } from "../testing/providerConformanceFixture.js";
@@ -86,7 +88,7 @@ function hoverRequest(text: string): LanguageServiceRequest {
   };
 }
 
-function countingSpawn(): {
+function countingSpawn(onMessage?: (method: string) => void): {
   spawn: LspSpawnFn;
   spawnCount: () => number;
   controllers: () => readonly ReturnType<typeof createFakeLspProcess>[];
@@ -96,6 +98,7 @@ function countingSpawn(): {
   const spawn: LspSpawnFn = () => {
     count += 1;
     const controller = createFakeLspProcess({
+      onMessage,
       initializeResult: providerConformanceCapabilities(false),
       results: providerConformanceResults(scriptPath, false),
     });
@@ -112,6 +115,7 @@ function countingSpawn(): {
 function runOp(
   request: LanguageServiceRequest,
   spawn: LspSpawnFn,
+  now?: () => number,
 ): ReturnType<typeof runHostLanguageOperation> {
   const rules: readonly CommandRule[] = [
     { executable: "bash-language-server" },
@@ -125,6 +129,7 @@ function runOp(
     overlayAbsolutePath: scriptPath,
     signal: new AbortController().signal,
     spawn,
+    now,
     activationAuthorized: true,
     activationStillAuthorized: (): boolean => true,
   });
@@ -167,16 +172,15 @@ describe("Bash Language Server provider performance evidence (#2277)", () => {
   });
 
   it("diagnostics delay: the health-snapshot latency histogram records bounded warm latency", async () => {
-    const { spawn } = countingSpawn();
+    const clock = diagnosticClock();
+    const { spawn } = countingSpawn(clock.onMessage);
     const text = "#!/usr/bin/env bash\nvalue() { echo 1; }\n";
-    await runOp(diagnosticsRequest(text), spawn);
+    await runOp(diagnosticsRequest(text), spawn, clock.now);
 
-    await runOp(diagnosticsRequest(text), spawn);
+    await runOp(diagnosticsRequest(text), spawn, clock.now);
 
     const [snapshot] = listHostLspHealthSnapshotsForRoot(root);
-    expect(snapshot?.latency.count).toBe(2);
-    expect(snapshot?.latency.maximumMs).toBeLessThan(5_000);
-    expect(snapshot?.latency.greaterThan1Second).toBe(0);
+    expect(snapshot?.latency).toEqual(EXPECTED_DIAGNOSTIC_LATENCY);
   });
 
   it("large-file degradation: a large shell script completes on the warm process without respawning", async () => {
