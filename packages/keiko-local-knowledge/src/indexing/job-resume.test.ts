@@ -99,6 +99,18 @@ describe("findResumableJob", () => {
     expect(row?.id).toBe("job-new");
   });
 
+  it("resumes the same tied run as the Pod summary and detail", () => {
+    for (const id of ["job-z", "job-a"]) {
+      insertJobRow(fixture.store._internal.db, {
+        id,
+        capsuleId: fixture.capsuleId,
+        sourceIds: [fixture.sourceId],
+        startedAt: 1_700_000_000_000,
+      });
+    }
+    expect(findResumableJob(fixture.store, fixture.capsuleId)?.id).toBe("job-z");
+  });
+
   it("scopes by capsule — a running job on a different capsule is not returned", () => {
     const otherCapsule = "cap-other" as KnowledgeCapsuleId;
     createCapsule(
