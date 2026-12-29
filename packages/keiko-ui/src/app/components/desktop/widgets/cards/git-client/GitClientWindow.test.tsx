@@ -5347,7 +5347,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(ask.getByText("Share text equality checks")).toBeInTheDocument();
     expect(ask.getByText("2 uncommitted changes stay on this computer.")).toBeInTheDocument();
     expect(ask.getByText(/files in Git LFS are not uploaded/)).toBeInTheDocument();
-    expect(ask.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await waitFor(() => expect(ask.getByRole("button", { name: "Cancel" })).toHaveFocus());
     expect(await axe(question)).toHaveNoViolations();
     await user.click(ask.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -5508,6 +5508,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
   it("reaches the folded commits with the keyboard", async () => {
     const user = await pressPush(pushClient());
     const question = await screen.findByRole("alertdialog", { name: "Push 2 commits?" });
+    const cancel = within(question).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toHaveFocus());
     await user.tab({ shift: true });
     expect(within(question).getByText("Show the 2 commits")).toHaveFocus();
   });

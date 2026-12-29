@@ -615,7 +615,7 @@ describe("the second question for a repository with Coding tasks", () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await screen.findByRole("button", { name: "Remove with Coding tasks" });
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
     expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
     expect(within(screen.getByRole("alertdialog")).getByRole("status")).toHaveTextContent(
       "still has Coding tasks. Removing it also permanently deletes them",
