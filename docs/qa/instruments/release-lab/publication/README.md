@@ -1,6 +1,8 @@
 # Publication qualification
 
-Use a private evidence directory and a separate report destination.
+Package 1 defers LAB-0128, LAB-0129, LAB-0131 and LAB-0132 in the qualification command.
+Its offline tests exercise the publication driver and receipt checks directly. Use the command
+below from package 2 onward with a private evidence directory and a separate report destination.
 
 ```sh
 node scripts/testing/release-lab/qualify.mjs cases \
