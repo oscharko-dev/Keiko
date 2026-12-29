@@ -54,18 +54,27 @@ const POD = { id: "gh-1", displayName: "Synthetic", connectionCurrent: true } as
 
 function controlledReads(): {
   readonly read: () => Promise<Read>;
-  readonly answer: (index: number, outcome: Read | Error) => void;
+  readonly answer: (index: number, outcome: Read | Error) => Promise<void>;
   readonly settle: (index: number, outcome: Read | Error) => Promise<void>;
 } {
-  const waiting: ((outcome: Promise<Read>) => void)[] = [];
-  const answer = (index: number, outcome: Read | Error): void => {
-    waiting[index]?.(outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome));
+  const waiting: PromiseWithResolvers<Read>[] = [];
+  const answer = async (index: number, outcome: Read | Error): Promise<void> => {
+    const pending = waiting[index];
+    if (pending === undefined) throw new Error("Missing catalog read");
+    if (outcome instanceof Error) {
+      pending.reject(outcome);
+      await expect(pending.promise).rejects.toBe(outcome);
+    } else {
+      pending.resolve(outcome);
+      await pending.promise;
+    }
   };
   return {
-    read: (): Promise<Read> =>
-      new Promise<Read>((resolve) => {
-        waiting.push(resolve);
-      }),
+    read: (): Promise<Read> => {
+      const pending = Promise.withResolvers<Read>();
+      waiting.push(pending);
+      return pending.promise;
+    },
     answer,
     settle: async (index, outcome): Promise<void> => {
       await act(async () => answer(index, outcome));
@@ -94,8 +103,7 @@ it("takes no answer that was asked for before the connectors changed", async () 
   // The old answer arrives before React has shown the change and ended the old read.
   await act(async () => {
     window.dispatchEvent(new Event(GITHUB_CONNECTORS_CHANGED_EVENT));
-    answer(0, [POD]);
-    await Promise.resolve();
+    await answer(0, [POD]);
   });
   expect(result.current).toMatchObject({ loading: true, pods: [] });
   expect(result.current.admitPick(POD.id)).toBe(false);
