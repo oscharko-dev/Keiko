@@ -1,4 +1,5 @@
 // quick-check: guard
+import { RELEASE_PR_CHECKS } from "../check-release-pr-evidence.mjs";
 import {
   existsSync,
   mkdtempSync,
@@ -455,16 +456,42 @@ describe("dev quality workflows", () => {
         expect(packageJson.scripts[script]).toContain(pin);
       }
     }
-    // The release judges the pins only because its tarball stage runs the whole prepack chain
-    // before npm publish; packing with --ignore-scripts there would leave every pin unenforced.
-    // #4931: the stable tag build stages the tarball, and its qualification gates the publish.
+    // The release PR supplies the only staged archive. Its evidence gate
+    // must judge every release-only performance pin before tag promotion.
+    const gate = ciWorkflow.jobs.ui.steps.find(
+      (step) => step.run === "node scripts/check-release-pr-evidence.mjs",
+    );
+    expect(gate.if).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(gate.env.KEIKO_PR_BASE_SHA).toBe("${{ github.event.pull_request.base.sha }}");
+    const versionGate = ciWorkflow.jobs["plan-checks"].steps.find(
+      (step) => step.if === "needs.change-scope.outputs.ci-plan == 'Version cut'",
+    );
+    expect(versionGate.run.split("\n")).toContain("node scripts/check-release-pr-evidence.mjs");
+    expect(versionGate.env.KEIKO_PR_BASE_SHA).toBe(gate.env.KEIKO_PR_BASE_SHA);
+    for (const pin of RELEASE_PR_CHECKS)
+      expect(packageJson.scripts.prepack).toContain("npm run " + pin);
     const tagBuild = parse(
       readFileSync(resolve(root, ".github/workflows/portable-assets.yml"), "utf8"),
       { maxAliasCount: 0 },
     );
     const stage = tagBuild.jobs["stage-npm-root"];
-    expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
-    expect(tagBuild.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
+    const producers = stage.steps.filter((step) => step.run?.includes("--stage-release-root"));
+    expect(producers).toHaveLength(1);
+    expect(producers[0].if).toContain("github.event_name == 'pull_request'");
+    expect(tagBuild.jobs["release-files"].steps.at(-1).run).toContain("exit 1");
+    const native = parse(
+      readFileSync(resolve(root, ".github/workflows/npm-qualification.yml"), "utf8"),
+    );
+    expect(
+      native.jobs["stage-npm-root"].steps.find(
+        (step) =>
+          step.with?.["artifact-ids"] === "${{ needs.release-files.outputs.npm-artifact-id }}",
+      ).with["run-id"],
+    ).toBe("${{ needs.release-files.outputs.run-id }}");
+    expect(native.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
+    expect(native.jobs["release-files"].steps.find((step) => step.id === "verify").run).toContain(
+      " --verify-root ",
+    );
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync as realSpawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { expressionScope, interpolate } from "../lib/ci-local/expressions.mjs";
 import { envValue } from "../check-release-required-workflow-names.mjs";
 import {
   assertTagKeepsBetaSequenceMonotonic,
@@ -37,9 +38,10 @@ const PORTABLE_ASSETS_WORKFLOW = parse(
 /** The names GitHub gives a matrix job's legs, so a renamed job turns the publisher's tests red. */
 function workflowJobNames(jobId) {
   const { name, strategy } = PORTABLE_ASSETS_WORKFLOW.jobs[jobId];
-  return strategy.matrix.include.map((leg) =>
-    name.replace("${{ matrix.platform_target }}", leg.platform_target),
-  );
+  return interpolate(
+    strategy.matrix.include,
+    expressionScope({ github: { event_name: "workflow_dispatch", ref: "refs/heads/dev" } }),
+  ).map((leg) => name.replace("${{ matrix.platform_target }}", leg.platform_target));
 }
 
 function realSpawn(command, args, options) {

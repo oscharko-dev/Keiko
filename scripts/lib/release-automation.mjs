@@ -37,7 +37,7 @@ import {
 } from "./release-candidate.mjs";
 
 export const AUTOMATION_ACTOR = "github-actions[bot]";
-const PORTABLE_ASSETS_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
+const NPM_QUALIFICATION_WORKFLOW_PATH = ".github/workflows/npm-qualification.yml";
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const STABLE_TAG = /^v\d+\.\d+\.\d+$/u;
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
@@ -87,7 +87,7 @@ export function newestStableBuild(buildRuns, tag, sha) {
         run?.event === "push" &&
         run?.head_branch === tag &&
         run?.head_sha === sha &&
-        String(run?.path ?? "").split("@")[0] === PORTABLE_ASSETS_WORKFLOW_PATH,
+        String(run?.path ?? "").split("@")[0] === NPM_QUALIFICATION_WORKFLOW_PATH,
     ),
   )[0];
 }
@@ -273,16 +273,17 @@ export function readRootPackageAt(runGh, repository, sha) {
   }
 }
 
-/** Every stable-build candidate run of portable-assets.yml for `sha`. */
+/** Every stable-build candidate run of npm-qualification.yml for `sha`. */
 export function readBuildRuns(runGh, repository, sha) {
   const listing = readFound(
     runGh,
-    `repos/${repository}/actions/workflows/portable-assets.yml/runs?event=push&head_sha=${sha}&per_page=${PAGE_SIZE}`,
-    "the portable-assets runs",
+    `repos/${repository}/actions/workflows/npm-qualification.yml/runs?event=push&head_sha=${sha}&per_page=${PAGE_SIZE}`,
+    "the npm qualification runs",
   );
-  if (!Array.isArray(listing?.workflow_runs)) fail("the portable-assets runs are malformed.");
+  if (!Array.isArray(listing?.workflow_runs)) fail("the npm qualification runs are malformed.");
   // One commit never has a full page of builds; refusing one keeps the decision off a partial listing.
-  if (listing.workflow_runs.length >= PAGE_SIZE) fail(`${sha} has too many portable-assets runs.`);
+  if (listing.workflow_runs.length >= PAGE_SIZE)
+    fail(`${sha} has too many npm qualification runs.`);
   return listing.workflow_runs;
 }
 

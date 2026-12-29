@@ -932,11 +932,11 @@ describe("the dev rehearsal", () => {
 describe("a re-run of the dev rehearsal", () => {
   const workflow = readFileSync(resolve(repoRoot, ".github/workflows/portable-assets.yml"), "utf8");
 
-  it("fails when the plan no longer gives it the build, so it never turns green unmeasured", () => {
-    expect(workflow).toContain(
-      "if: ${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}",
-    );
-    expect(workflow).toMatch(/cannot measure this commit\." >&2\n {10}exit 1\n/u);
+  it("measures even a Windows re-run and keeps the planner on the nightly bundle", () => {
+    const { jobs } = parse(workflow);
+    expect(jobs.stage.if).not.toContain("run_attempt");
+    expect(jobs.stage.if).not.toContain("outputs.ready");
+    expect(jobs.assemble.if).toContain("needs.rehearsal-readiness.outputs.ready == 'true'");
   });
 });
 
@@ -1339,6 +1339,8 @@ describe("observer workflow wiring", () => {
       "      checks: read",
       "      contents: read",
       "      pull-requests: read",
+      "      contents: read",
+      "      actions: read",
     ]);
     expect(grants.filter((line) => line.endsWith(": write"))).toHaveLength(1);
   });
@@ -1405,7 +1407,9 @@ describe("observer workflow wiring", () => {
   it("passes the run id and mode through env indirection, never into the run body", () => {
     expect(workflow).toContain('--run-id "$OBSERVED_RUN_ID"');
     expect(workflow).toContain('--mode "$OBSERVER_MODE"');
-    expect(workflow).not.toMatch(/run: \|[\s\S]*\$\{\{/u);
+    for (const job of Object.values(parse(workflow).jobs)) {
+      for (const step of job.steps) expect(step.run ?? "").not.toContain("${{");
+    }
   });
 
   it("keeps the allowlisted lanes pointing at workflow files that exist", () => {
@@ -1419,13 +1423,13 @@ describe("observer workflow wiring", () => {
 describe("the observer's concurrency group", () => {
   // The sweep and every observer of a Portable assets run except a pull-request build's share
   // "portable": such a build is never re-run, so its observer there could only displace a waiting one.
-  it("keeps a pull-request build's observer out of the shared portable group", () => {
+  it("keeps PR and nightly reports out of the shared portable group", () => {
     const { concurrency } = parse(
       readFileSync(resolve(repoRoot, ".github/workflows/infra-failure-retry.yml"), "utf8"),
     );
     expect(concurrency).toEqual({
       group:
-        "infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id || (github.event_name == 'schedule' || github.event.workflow_run.path == '.github/workflows/portable-assets.yml' && github.event.workflow_run.event != 'pull_request') && 'portable' || github.event.workflow_run.id }}",
+        "infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id || (github.event_name == 'schedule' || github.event.workflow_run.path == '.github/workflows/portable-assets.yml' && github.event.workflow_run.event == 'push') && 'portable' || github.event.workflow_run.id }}",
       "cancel-in-progress": false,
     });
   });

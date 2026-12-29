@@ -22,6 +22,7 @@
 // exit 2 means at least one source could not answer at all, so no alignment result exists. An empty
 // tag or deployment list is an answer, not an unreadable source.
 
+import { pendingDeadline } from "./lib/portable-wait.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -190,7 +191,7 @@ function readNewestDeployment({ repository, rows, runGh }) {
   const ref = isRecord(parsed[0]) ? parsed[0].ref : undefined;
   const named = typeof ref === "string" && ref.length > 0;
   rows.push({ source: "newest npm-publish deployment", value: named ? ref : "(none)" });
-  return { answered: true, ref: named ? ref : undefined };
+  return { answered: true, ref: named ? ref : undefined, sha: parsed[0]?.sha };
 }
 
 // A newer tag can exist while the expected one is still present — a stray or premature tag push
@@ -242,6 +243,43 @@ function evaluateAgainstLatest({ deployment, githubLatestTag, latest, newestTag,
   ];
 }
 
+// A single signed predecessor in Latest is the sole permissible gap.
+function observeVisibilityGap(facts, sources) {
+  const {
+    observePortable,
+    checkoutVersion,
+    latest,
+    failures,
+    newestTag,
+    githubLatestTag,
+    tags,
+    rows,
+  } = facts;
+  if (
+    !observePortable ||
+    checkoutVersion !== latest ||
+    failures.length !== 1 ||
+    !githubLatestTag ||
+    !tags?.includes(githubLatestTag)
+  )
+    return undefined;
+  if (failures[0] !== githubLatestReleaseFailures({ expectedTag: newestTag, githubLatestTag })[0])
+    return undefined;
+  try {
+    const until = observePortable({
+      ...sources,
+      tag: newestTag,
+      latest,
+      previous: githubLatestTag,
+    });
+    if (!Number.isFinite(Date.parse(until))) throw new Error("invalid portable expiry");
+    return { aligned: false, pendingUntil: until, rows, unanswered: [], failures: [] };
+  } catch (error) {
+    failures.push("portable delivery has no verified live wait: " + error.message);
+    return undefined;
+  }
+}
+
 /**
  * @param packageName      npm package name of the checkout
  * @param checkoutVersion  root package.json version of the checkout
@@ -258,6 +296,7 @@ export function checkReleaseAlignment({
   runGh,
   runGit,
   runNpm,
+  observePortable,
   readReleaseLine = declaredReleaseLine,
 }) {
   const rows = [{ source: "checkout version", value: checkoutVersion }];
@@ -282,11 +321,17 @@ export function checkReleaseAlignment({
     );
   }
 
+  const since = observeVisibilityGap(
+    { observePortable, checkoutVersion, latest, failures, newestTag, githubLatestTag, tags, rows },
+    { repository, packageName, registry, runGit, runNpm, runGh, deploymentSha: deployment.sha },
+  );
+  if (since) return since;
   const unanswered = rows.filter((row) => row.value === UNREADABLE).map((row) => row.source);
   return { aligned: failures.length === 0, failures, rows, unanswered };
 }
 
 export function releaseAlignmentExitCode(result) {
+  if (result.pendingUntil) return 3;
   if (result.aligned) return 0;
   return result.unanswered.length > 0 ? 2 : 1;
 }
@@ -296,6 +341,13 @@ export function printAlignmentReport(result, { log = console.log, logError = con
   const width = Math.max(...result.rows.map((row) => row.source.length));
   for (const row of result.rows) {
     log(`  ${row.source.padEnd(width)}  ${row.value}`);
+  }
+  if (result.pendingUntil) {
+    log(
+      "release-alignment: WAIT - verified npm is live, portable assembly is active until " +
+        result.pendingUntil,
+    );
+    return;
   }
   if (result.aligned) {
     log(
@@ -317,6 +369,8 @@ export function spawnResult(command, args) {
 
 function realSeams() {
   return {
+    observePortable: (facts) =>
+      pendingDeadline({ ...facts, drafts: process.env.KEIKO_VISIBLE_DRAFTS }),
     runGh: (args) => spawnResult(resolveHostExecutable("gh"), args),
     runGit: (args) => spawnResult(resolveHostExecutable("git"), args),
     runNpm: (args) => {
@@ -343,6 +397,7 @@ export function runReleaseAlignment({
     packageName: manifest.name,
     registry: env.KEIKO_REGISTRY_URL ?? "https://registry.npmjs.org/",
     repository,
+    observePortable: seams.observePortable,
     runGh: seams.runGh,
     runGit: seams.runGit,
     runNpm: seams.runNpm,

@@ -3,11 +3,12 @@
 // A release pull request (one that raises the root package version) runs the stage jobs and the npm
 // root job of portable-assets.yml on its head, next to its CI, and attests a digest list of the
 // files. After the merge, the stable tag build takes exactly those files when the released tree is
-// byte-identical to that head and the attestation holds (release-prebuild-files.mjs), and builds them
-// itself otherwise. The publisher binds the commit and run the manifests name before it accepts them.
+// identical to that head and the attestation holds (release-prebuild-files.mjs).
+// A stable tag refuses a missing or unusable prebuild. The publisher binds the
+// manifest commit and run again before accepting the measured npm bytes.
 //
-// Every fact that cannot be read or bound exactly means "no prebuild": the release then builds, as it
-// did before. Nothing read here proves which code produced the files; only the attestation does.
+// An unreadable or ambiguous fact is never permission to promote. Only the
+// attestation can establish which run produced the release files.
 
 import { measuredPullRequest } from "../check-pull-request-base.mjs";
 import { readFound } from "./github-api.mjs";
@@ -94,18 +95,36 @@ function measuredRun(run, repository, pull) {
   );
 }
 
+function rootResult(run, rootOnly) {
+  return rootOnly && run.status === "completed";
+}
+
+function building(run) {
+  return (
+    ["queued", "waiting", "pending", "requested", "in_progress"].includes(run.status) &&
+    run.conclusion === null
+  );
+}
+
 /** Only the newest run counts, so an older success never outvotes a newer failure or a running one. */
-function prebuildRun(runGh, repository, pull) {
+function prebuildRun(runGh, repository, pull, rootOnly = false) {
   const path = `repos/${repository}/actions/workflows/portable-assets.yml/runs?event=pull_request&head_sha=${pull.head.sha}&per_page=${String(PAGE_SIZE)}`;
   const runs = readFound(runGh, path, "the pull request's build runs")?.workflow_runs;
   if (!Array.isArray(runs) || runs.length >= PAGE_SIZE) refuse("its build runs cannot be judged");
   const own = runs.filter((run) => measuredRun(run, repository, pull));
   if (own.length === 0) refuse("its pull request has no build run");
   const newest = own.reduce((first, run) => (run.id > first.id ? run : first));
+  // The PR root has its own credential-free staging and its own attestation.
+  // Only the root jobs authorize npm. Native companion results belong to the separate draft check.
+  if (building(newest) || rootResult(newest, rootOnly)) return newest;
+  requireCompletedBuild(newest);
+  return newest;
+}
+
+function requireCompletedBuild(newest) {
   if (newest.status !== "completed" || newest.conclusion !== "success") {
     refuse(`build run ${String(newest.id)} did not succeed`);
   }
-  return newest;
 }
 
 function listed(runGh, path, key, label) {
@@ -126,6 +145,70 @@ function assertEveryBuildJobSucceeded(runGh, repository, run) {
       refuse(`job "${name}" did not succeed in build run ${String(run.id)}`);
     }
   }
+}
+
+function requireRootEvidence(runGh, repository, run) {
+  const base = `repos/${repository}/actions/runs/${String(run.id)}`;
+  const jobs = listed(
+    runGh,
+    base + "/jobs?filter=latest&per_page=" + String(PAGE_SIZE),
+    "jobs",
+    "the root jobs",
+  );
+  for (const name of ["Stage the single root npm tarball", "Attest the reviewed npm root"]) {
+    const matches = jobs.filter((job) => job.name === name);
+    const job = matches[0];
+    if (
+      matches.length !== 1 ||
+      job.run_id !== run.id ||
+      job.run_attempt !== run.run_attempt ||
+      job.head_sha !== run.head_sha ||
+      job.status !== "completed" ||
+      job.conclusion !== "success"
+    )
+      refuse("missing successful root job " + name);
+  }
+  return reviewedArtifact(runGh, base, run);
+}
+
+function reviewedArtifact(runGh, base, run) {
+  const expected = "npm-root-release-" + String(run.run_attempt);
+  const items = listed(
+    runGh,
+    base + "/artifacts?per_page=" + String(PAGE_SIZE),
+    "artifacts",
+    "the npm uploads",
+  );
+  const selected = items.filter((entry) => entry.name === expected);
+  const artifact = selected[0];
+  if (
+    selected.length !== 1 ||
+    !artifactBoundToRun(artifact, run) ||
+    !uploadedThisAttempt(artifact, run)
+  )
+    refuse("no immutable root in this PR attempt");
+  return artifact.id;
+}
+
+function uploadedThisAttempt(artifact, run) {
+  const created = Date.parse(artifact.created_at);
+  const started = Date.parse(run.run_started_at);
+  return Number.isFinite(created) && Number.isFinite(started) && created >= started;
+}
+
+// An attested root is ready independently of the three portable stages.
+// A missing or malformed fact here is a hard refusal, never a request to pack.
+export function reviewedRoot({ runGh, repository, sha }) {
+  const pull = releasedPull({ runGh, repository, sha });
+  const run = prebuildRun(runGh, repository, pull, true);
+  return {
+    found: true,
+    number: pull.number,
+    commitSha: pull.head.sha,
+    runId: run.id,
+    runAttempt: run.run_attempt,
+    npmArtifactId: requireRootEvidence(runGh, repository, run),
+  };
 }
 
 /** An unexpired, digest-bearing upload of this run and head. */
@@ -172,6 +255,12 @@ function releasedPull({ runGh, repository, sha }) {
 function provenPrebuild({ runGh, repository, sha }) {
   const pull = releasedPull({ runGh, repository, sha });
   const run = prebuildRun(runGh, repository, pull);
+  if (building(run))
+    return {
+      found: false,
+      waitingFor: run.id,
+      reason: "current build run did not succeed yet, waiting for portable jobs",
+    };
   assertEveryBuildJobSucceeded(runGh, repository, run);
   const npmArtifact = `npm-root-release-${String(run.run_attempt)}`;
   const stages = PREBUILD_TARGETS.map((target) => `portable-stage-${target}`);

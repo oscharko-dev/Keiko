@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
+import { expressionScope, interpolate } from "../lib/ci-local/expressions.mjs";
 import {
   decisions,
   groupFor,
@@ -48,6 +49,16 @@ function actualLegs(key, job) {
   const { include, exclude, ...axes } = shape;
   if (typeof exclude === "string") expect(exclude, key).toContain("needs.");
   else expect(exclude, key).toBeUndefined();
+  if (
+    key === "portable-assets/stage" ||
+    key === "coding-workbench-customer-shape/qualify-npm-runtime"
+  ) {
+    expect(Object.keys(axes)).toHaveLength(0);
+    const github = { event_name: "pull_request", ref: "refs/pull/42/merge" };
+    const inputs = { qualify_npm_runtime: false, npm_runtime_candidate: "review" };
+    const rows = interpolate(include, expressionScope({ github, inputs }));
+    return rows.map((entry) => entry.platform_target ?? entry.target);
+  }
   if (Array.isArray(include)) {
     expect(Object.keys(axes)).toHaveLength(0);
     return include.map((entry) => entry.platform_target ?? entry.target);

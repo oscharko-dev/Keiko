@@ -32,22 +32,19 @@ A stable release starts from a reviewed, unpublished version already integrated 
    approval reference records the owner's decision, but a merged PR is not itself a publication
    request. On each eligible `dev` push whose version is approved and not yet published,
    `release-candidate.yml` assigns `v<version>` to that commit through the release tag GitHub App;
-   the tag push builds the stable portable assets beside CI.
+   the tag push starts npm qualification and the independent portable build beside CI.
 3. An allowlisted, non-bot owner presses the button: `npm run release`, or **Actions → Release →
    Run workflow** on `dev`. No inputs are supplied. The `request` job authorizes exactly the commit
    it started on and binds `v<version>` to it. It refuses an already-published version, missing
    approval, or a competing publish. It never changes package versions or opens a version-bump PR.
-4. `release-advance.yml` runs when the request, portable build or a release-required check workflow
-   completes. Once the requested commit has a successful stable build and all release-required
-   checks pass, it dispatches `release.yml` on the tag. `authorize` verifies the owner's exact
-   request and the build identity. The remaining qualification and publish jobs release that build
-   to npm and GitHub and verify the results. Nothing polls, and no second owner action is needed
-   for a successful request.
-   A release pull request builds the release files itself, next to its CI (`portable-assets.yml`).
-   When the released tree is identical to its head, the tag build takes those files, starts the npm
-   package on each platform, and assembles, attests and publishes them (ADR-0178 D10). Merge it after that build succeeded; merged
-   earlier, or with any other tree, the tag build builds the files as before. It does so too when only the
-   failed jobs of the pull request's build were re-run, so re-run that build whole.
+4. The tag starts two builds. `npm-qualification.yml` admits the independently attested
+   PR root from the exact release tree. Windows installs that root. The publisher checks the
+   owner's three Mac statements against the tree, measured inputs, expiry and product bytes.
+   `release-advance.yml` dispatches the authorized release as soon as that build and the
+   required checks are green. `portable-assets.yml` waits for the reviewed native files and
+   attests the complete set separately. The tag refuses replacement npm bytes.
+   Repeat the Mac measurements when the tree, inputs or package change or the evidence expires.
+
    Merges that land on `dev` after the button was pressed do not move the tag; they belong to the next
    release. A failed tag build or required check stops the release; re-running the failed workflow
    continues it (for a failed tag build "Re-run failed jobs" is enough when the tagged commit holds
@@ -58,12 +55,13 @@ A stable release starts from a reviewed, unpublished version already integrated 
    up to three attempts at once and eight through the scheduled sweep, ADR-0161), and a fix that needs a new `dev` commit needs a new press. A failed publish is never
    retried automatically: press the button again. The only exception is a failed first publish attempt whose
    failed jobs all executed zero steps under a pinned runner-failure annotation (ADR-0161): the
-   advance re-runs its failed jobs once (#4804). After any failure, "Re-run failed jobs" on the publish run
-   is enough; the publisher accepts the tarball staged by the earlier attempt. The `npm-publish` environment scopes credentials but
+   advance re-runs its failed jobs once (#4804). For an interrupted portable delivery,
+   use the same protected run as described below. The `npm-publish` environment scopes credentials but
    has no reviewer rule; the owner's request is the authorization. An allowlisted owner may still
    dispatch `release.yml` directly on a tag, and cutting the tag by hand (`git tag -s v<version>` on the
    reviewed commit) remains the fallback while the App is unavailable. Do not publish packages and then
    manually remember the rest of the cleanup.
+
 5. After the product release is published and npm reports its version, publish the npm folder
    packages. An allowlisted, non-bot owner runs **Actions → npm folder packages → Run workflow** on
    `dev` with the version (`.github/workflows/npm-folder-publish.yml`). The workflow refuses a
@@ -89,13 +87,24 @@ A stable release starts from a reviewed, unpublished version already integrated 
    [npm Folder Package: Download From GitHub](standalone-npm-package.md#download-from-github)
    has the verification commands.
 
-`scripts/release-publish.mjs` is the source of truth for the final publish. A stable `latest`
-release is created or updated BEFORE npm publishes, so its downloads can be verified while the
-dist-tag is still private; every other dist-tag creates or updates its GitHub Release after the
-mandatory npm and Yarn registry install smokes pass. Stable `latest` publishes are marked as GitHub's `Latest`
-release. If the GitHub Release is missing
-after `release:publish` exits successfully, treat that as a script defect, not a manual
-follow-up.
+The stable release has three phases on the protected runner. Each invocation of
+`scripts/release-publish.mjs` independently checks the selected root, workflow authority,
+governed inputs and signed Mac evidence.
+
+1. `--reserve-draft` reserves a private GitHub draft and signs its identity with the
+   existing release key. The job must retain the immutable ownership statement before
+   any registry mutation. An ambiguous draft stops the release. The registry step requires this retained ownership evidence.
+2. `--npm-first` verifies that reservation and publishes the measured archive. It checks
+   exact registry integrity and runs installation smokes. A retry of the same protected run
+   repeats the checks and smoke on an existing version without a second registry write.
+   The publisher signs a separate, time-limited statement for the observer. A recovery statement can only finish the original draft. It grants no fresh wait. npm customers
+   receive the measured package immediately. Portable installations continue to see the last
+   complete public release.
+3. `--complete-portable` requires the existing npm version with that integrity, the same draft,
+   the portable run for the same repository, tag and SHA and the signed handoff. It verifies
+   the complete set in private, rechecks npm, tag, draft identity, receipt and remote asset
+   digests before promotion and checks public downloads and alignment afterwards.
+   Other dist-tags keep their existing registry-first sequence.
 
 Release-impact metadata is governed by the [release-impact runbook](release-impact-runbook.md) and
 validated from [`release-impact.catalog.json`](../../release-impact.catalog.json). Publish metadata
@@ -131,12 +140,9 @@ because only the next patch version can repair it (v1.0.0 was lost to a create-t
 on 2026-09-14). A production stable `latest` publish must end with all four downloads
 (`keiko-windows-x64.zip`, `keiko-macos-arm64.zip`, `keiko-macos-x64.zip`, and
 `keiko-windows-x64-setup.exe`; no Linux archive since #4851) present on the GitHub Release; the publisher
-verifies that against the release itself and fails closed **before** npm learns the dist-tag. A
-production run must supply `--portable-assets-manifest` / `KEIKO_PORTABLE_ASSETS_MANIFEST` and
-uploads that exact three-archive set plus the Windows companion; prepublished evaluation assets are
-not release-trust inputs. Beta, next, plan-only, and dry-run executions do not require real portable
-files unless a manifest is supplied. When supplied, the manifest is validated before npm publish
-starts: for stable `latest`,
+verifies the draft before promotion. The completion step supplies
+`--portable-assets-manifest` or `KEIKO_PORTABLE_ASSETS_MANIFEST`. A single-phase run that
+supplies a manifest validates it before writing to npm. For stable `latest`,
 the publisher creates or updates the GitHub Release, uploads and verifies the four zero-id portable
 candidates, binds the uploaded manifest copies to the actual GitHub release id and archive asset
 ids, signs that final binding with the protected Keiko release key, uploads the evidence assets,
@@ -284,15 +290,26 @@ those files after verifying their attestation, in place of steps 2 to 4 (ADR-017
    attestations are supplementary provenance; the publisher later adds mandatory Keiko release
    trust.
 
-A push to `dev` uses the shared release-candidate planner
-([ADR-0177](../adr/ADR-0177-rehearse-the-stable-release-on-every-dev-push.md)). Its
-`rehearsal-readiness` job assigns one owner. An approved unpublished SHA belongs only to the
-`stable-tag` build; an already-published version may run the full `dev-rehearsal`; stale,
-unapproved, or publish-blocked SHAs run no expensive portable jobs. A rehearsal runs every step
-above for `v<package.json version>` except tag identity and tagged-commit required-check
-verification. Its bundle is uploaded as `portable-rehearsal-assets`, which the Release workflow
-refuses. A newer `dev` push cancels an older rehearsal; tag runs and manual dispatches are never
-cancelled.
+Every `dev` push builds and smokes Windows x64 and runs its secure-read harness. The run
+summary states that macOS was **not measured on this commit**. The project Mac supplies the
+reviewed proofs described below. Keep the two measurements distinct.
+
+At 01:37 UTC the default branch `dev` runs the same native stage and smoke commands on
+Windows, Apple silicon and Intel. Find the scheduled **Portable assets** run for the commit in
+Actions. Open that attempt and read **Report nightly portable Mac measurements** in the
+Infrastructure failure re-run workflow. Use the source run's SHA and attempt number. The
+Linux report lists the two architectures and their results. The observer may itself start
+on a later default-branch commit.
+
+A missing Mac is **not measured** and fails the report. An actual staging or smoke failure
+fails the build. The schedule never re-runs a measurement automatically. A missing approved
+release-impact catalog entry for the current version and platform is a build error.
+
+The shared [release planner](../adr/ADR-0177-rehearse-the-stable-release-on-every-dev-push.md) decides
+whether this nightly run may assemble a complete rehearsal. Only `dev-rehearsal` can do that.
+Its bundle is uploaded as `portable-rehearsal-assets`, which the publisher refuses. Release pull
+requests and stable tags retain all three targets and the required provenance. Each push, schedule,
+tag and manual run has an independent concurrency group.
 
 Version approval is a pull request: [`portable-runtime-approvals.json`](../../portable-runtime-approvals.json)
 pins the Node.js runtime version and each coding sidecar's immutable upstream commit, raw protocol
@@ -312,8 +329,8 @@ protected native-runner jobs triggered by a reviewed stable tag, with separate e
 exact `v<package.json.version>`, digest, and signing-identity guards. Only their
 `verified-production` outputs may enter the reviewed-candidate bundle. The Ubuntu assembler
 validates those outputs but cannot generate or upgrade signing-verification booleans. `release.yml`
-publishes only the green `Portable assets` tag run its `authorize` job resolves for the exact tag and
-commit. `release-advance.yml` dispatches that publish with the workflow token after an allowlisted
+requires a successful independent `Portable assets` run on the exact tag and commit to
+promote the draft. `release-advance.yml` dispatches the npm publish with the workflow token after an allowlisted
 owner requested the commit with the release button, and `authorize` accepts the resulting
 `github-actions[bot]` dispatch only because that owner's request run exists for exactly this commit.
 
@@ -869,9 +886,9 @@ the release evidence supports.
 - The npm dist-tag is `latest`: the button releases stable versions only.
 - Production stable `latest` publishes require the four archives plus the Windows setup companion
   to be present on the GitHub Release when the run finishes; a reviewed portable asset bundle is how
-  this run uploads them. Evaluation artifacts are never release-trust inputs. `authorize` hands the
-  publish job the newest successful stable-tag run of `.github/workflows/portable-assets.yml` for the
-  exact tag and commit, with its attempt and the canonical artifact `portable-release-assets`; the
+  this run uploads them. Evaluation artifacts are never release-trust inputs. After npm publication
+  the publisher identifies the unique independent stable push to `.github/workflows/portable-assets.yml`
+  for the exact tag and commit, with its attempt and artifact `portable-release-assets`. The
   workflow verifies that the run is a successful stable-tag push for the exact repository, SHA, tag,
   and attempt and contains one nonexpired canonical artifact, then downloads it with
   `gh run download` and resolves `.portable-release-assets/portable-assets.json`. Absolute paths,
@@ -966,11 +983,15 @@ v0.3.8 dispatch publish on 2026-08-16.
 The run summaries record the reviewed tag/SHA, portable-assets run id/attempt, canonical artifact
 name, four target statuses, and manifest/archive digests. Do not copy provider logs, certificate
 bodies, credentials, private paths, or raw tool output. If run resolution, fresh native
-qualification, assembly, upload, remote binding, or full-byte verification fails, npm and its
-dist-tags stay unchanged. Recover by fixing the producer input or protected configuration and
-rerunning the stable-tag portable-assets workflow; its completion starts the publish again when the
-request is still open. Never reuse an expired artifact, edit a candidate manifest, fabricate positive
-ids, or promote a partial target set.
+qualification, assembly, signing or remote verification fails, the release lane stops.
+If npm already carries the reviewed root, leave the original draft private. The protected job
+requires its retained reservation and rechecks the bytes, latest and smoke on retry. Correct the
+failing portable producer, re-run the failed tag jobs on the same commit, then use
+`gh run rerun "$RELEASE_RUN_ID" --failed` on the original protected Release run. The job
+restores the original signed reservation and verifies npm again before completing the draft. An
+interrupted upload is verified again in full. The recovery ticket lives for seven days and binds the previous attempt. An expired or missing artifact, a different
+package or draft, an unauthorized run or an invalid signature stops recovery. Escalate
+to the release owner. Never replace the draft or repeat a registry write to repair downloads.
 
 ### Built-in updater qualification (#3403/#3405)
 
@@ -997,17 +1018,13 @@ first release-trusted build. Do not retroactively change their trust scope or tr
 as a canary. Apple/Microsoft provider access is not a prerequisite and this updater repair grants no
 publish approval.
 
-The publish job runs `npm run release:publish -- --tag "$NPM_DIST_TAG"` once `authorize` accepted its
-dispatch — either a direct tag dispatch by an allowlisted owner, or the `github-actions[bot]`
-dispatch from `release-advance.yml` for a commit a successful owner release request authorized — and
-after it re-verifies the release-required checks of the commit it was dispatched for and validates
-the green `Portable assets` run of that commit as its input. The Ubuntu staging job runs
-`prepack` and uploads one root npm tarball before the publication credentials are available.
-The macOS arm64, Intel macOS and Windows x64 npm jobs each install that artifact and record its
-SHA-256, checkout, runtime package and locked registry integrity with their admission result.
-The publisher verifies all three receipts before creating or modifying the portable release and
-passes the same tarball to npm with package scripts disabled. The pre-pin candidate run still
-builds a temporary package per native target.
+After owner authorization the protected publisher checks the release SHA and required
+checks again. Ubuntu transfers the reviewed PR archive. Windows records its digest, native
+platform, checkout, pinned runtime and registry integrity. The Mac admission job and the
+protected publisher separately verify the registered operator's package-bound customer
+journey and Apple silicon runtime measurements and the tree-bound native boundary. Native
+Intel runs on its own hardware at night and after publication. The two Mac ZIPs still
+require the production builders and their attestations before the draft goes public.
 
 The script:
 
@@ -1031,9 +1048,8 @@ The script:
   signing verification summaries as GitHub Release Assets,
 - binds real positive release/asset ids only from the GitHub API snapshot, then verifies HTTPS
   `browser_download_url` values and complete unauthenticated download size/SHA-256 after upload,
-- publishes stable `latest` portable ZIPs and evidence before npm publication, so the primary
-  user journey is download once, click the bundled launcher, and keep npm as a developer and
-  compatibility path,
+- keeps portable ZIPs and evidence private after the npm write until the whole set passes,
+  then promotes the draft to Latest and tests the public download URLs,
 - keeps `npm run smoke:portable-launch-setup` green for deterministic launch/setup evidence and
   validates staged target directories when `--stage-root` is supplied,
 - takes the GitHub Release text from the version's `CHANGELOG.md` entry, and requires reviewed
@@ -1138,13 +1154,21 @@ and the previous tag object. The publisher reads the current registry `latest`
 while holding the reservation and refuses an older release or an unverifiable version order before
 changing GitHub Release assets, the registry, or deployments.
 
-Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID and
-`KEIKO_PORTABLE_ASSETS_RUN_ID` to the successful stable tag build its `authorize` job named. Look up
-both IDs in GitHub Actions. Since #4931 the stable tag build stages and natively qualifies the npm
-root, and the publisher finds its newest `npm-root-release-<attempt>` artifact there. It checks
-both runs' workflow, tag and commit, the tag build's success, stable-tag validation and successful
-staging attempt, the release run's authorization, the customer-shape and macOS native boundary
-results, and the three effective native job attempts. Each artifact is bound to the attempt
+Set `KEIKO_NPM_RELEASE_RUN_ID` to the completed authorized tag run ID. Take
+the independent `KEIKO_NPM_BUILD_RUN_ID` and `KEIKO_NPM_BUILD_RUN_ATTEMPT` from the
+authorization outputs. Set `KEIKO_PORTABLE_ASSETS_RUN_ID` to the exact successful portable tag
+build. The reviewed npm root is the `npm-root-release-<attempt>` upload of npm qualification.
+The publisher checks the three runs' workflow, tag and commit, the npm build's success,
+stable-tag validation and successful staging attempt. It also checks the release authorization,
+signed admission and Windows admission of that archive. Use the clean tag checkout to collect the
+same proof refs again before recovery. Refuse an unavailable or expired proof.
+
+```bash
+export KEIKO_RELEASE_MAC_PROOFS="$(mktemp -d)/mac-release.json"
+node scripts/collect-release-mac-proofs.mjs "$KEIKO_RELEASE_MAC_PROOFS"
+```
+
+Each artifact is bound to the attempt
 in which its job executed: after "Re-run failed jobs" the copied successful jobs of the new attempt
 point back to that execution. It downloads the root tarball and its matching receipts by immutable artifact ID and checks
 the GitHub archive digests, exact package bytes, and runtime identities. It checks the run attempt
@@ -1161,7 +1185,11 @@ image, not a release image, so a publish from it needs three things added in the
   as non-root and `/usr/local/bin` is read-only).
 - **Credentials and the allowlist, forwarded explicitly**: the Compose service declares none, so
   pass `-e GH_TOKEN -e NPM_TOKEN -e KEIKO_RELEASE_OWNER_GITHUB_LOGINS` from the operator's shell,
-  together with `-e KEIKO_NPM_RELEASE_RUN_ID` and the `KEIKO_PORTABLE_ASSETS_*` values.
+  together with `-e KEIKO_NPM_RELEASE_RUN_ID -e KEIKO_NPM_BUILD_RUN_ID -e KEIKO_NPM_BUILD_RUN_ATTEMPT`
+  and the `KEIKO_PORTABLE_ASSETS_*` values. Mount the freshly collected Mac statements with
+  `--volume "$KEIKO_RELEASE_MAC_PROOFS:/run/recovery/mac-release.json:ro" -e KEIKO_RELEASE_MAC_PROOFS=/run/recovery/mac-release.json`.
+  The temporary proof path must be a regular file readable by the container's non-root user.
+  The protected split workflow is the only authority for a reserved split draft.
 - **A container-local clone of the tag**, not the bind-mounted checkout: `git clone --depth 1
 --branch v<version>` into a path under `/tmp`, then `npm ci` and `npm run provision:usearch`
   there. A checkout mounted from a git worktree carries a `.git` _file_ pointing at a main
@@ -1239,14 +1267,118 @@ It reads the checkout version, the newest `v*` tag, the GitHub Latest release, n
 the newest `npm-publish` deployment ref, and passes only when the checkout equals npm `latest` or
 is exactly one patch/minor release ahead of it (a cut pending) and the other four sources all name
 that same version. An unreadable source fails the check without an alignment result, never a
-pass. The CLI exits 0 when
+pass. The ordinary CLI exits 0 when
 aligned, 1 for a divergence every source answered, and 2 when a source could not answer at all (a
 failed command or unparseable output); an empty tag or deployment list is an answer, not an
 unreadable source.
 
-The `Release alignment` workflow (`.github/workflows/release-alignment.yml`) asks the same
-question every night and on manual dispatch, so a release left half-finished between two publishes
-no longer waits for someone to run the check by hand. A divergence files or updates one
-`Release alignment diverged` tracking issue and fails the lane; the first aligned run closes that
-issue. Exit 2 fails the lane without filing anything, because no alignment result exists. The lane
-only detects: finishing or repairing a release stays a maintainer action.
+The `Release alignment` workflow checks every ten minutes and at release completion.
+Exit 3 is a monitored wait with the previous public Latest intact. It requires the signed
+receipt, immutable registry integrity, exact tag, commit, deployment, active publisher,
+attempt and private draft. The standing observer reads Actions evidence. A separate job
+uses `contents: write` to read draft coordinates because drafts require push access. It
+runs one fixed metadata query without checkout, downloaded code or a write request.
+The publisher already holds the portable signing key. No extra secret is needed.
+
+The waiting period ends one hour after signing. The two build observers read
+their respective Actions run once a minute while waiting. The monitor reports divergence on expiry,
+a failed run, invalid signature or mismatched facts. A pending observation leaves any open
+alarm in place. The first fully aligned check resolves it. An authorized retry can validate
+draft ownership for the seven-day artifact retention period. It cannot reset the hourly
+deadline. During a portable outage require the same registry version and bytes,
+complete target list and draft ID on every retry. The private download set remains
+subject to attestation and signing even if a companion build is re-run. The post-release Mac audit and the nightly native alarm operate independently.
+
+## Mac operator procedure for a stable npm root
+
+Use a clean checkout of trusted current `dev` on the operator's Mac. Set `PR` to the release
+pull number, `APPROVED_HEAD` to the reviewed full head SHA and `RUN` to the newest PR run of
+Portable assets. Root admission needs that attempt's two successful root jobs and the
+immutable, independently attested root artifact. Companion jobs may still be queued.
+Install the pinned dependencies on the trusted checkout. Keep the tool and any private
+keys outside the submitted tree.
+
+Before merge leave `LANDED_SHA` unset. After a squash use the original reviewed head and
+set `LANDED_SHA` to the full merge SHA. When a branch has disappeared, recover the original
+reviewed head from the pull request ref. A different tree, signer, attempt, input set or archive
+requires another admission. A missing ref stops these instructions.
+
+```bash
+set -euo pipefail
+git fetch origin dev
+git switch --detach origin/dev
+test -n "$PR"
+test -n "$RUN"
+test -z "$(git status --porcelain)"
+REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+REVIEWED_HEAD="$(gh pr view "$PR" --json headRefOid -q .headRefOid)"
+test "$REVIEWED_HEAD" = "$APPROVED_HEAD"
+git fetch origin "refs/pull/$PR/head"
+test "$(git rev-parse FETCH_HEAD)" = "$REVIEWED_HEAD"
+if [[ -n "${LANDED_SHA:-}" ]]; then
+  test "$(gh pr view "$PR" --json mergeCommit -q .mergeCommit.oid)" = "$LANDED_SHA"
+  test "$(git rev-parse "$REVIEWED_HEAD^{tree}")" = "$(git rev-parse "$LANDED_SHA^{tree}")"
+  git merge-base --is-ancestor "$LANDED_SHA" origin/dev
+fi
+test "$(gh api "repos/$REPO/actions/runs/$RUN" --jq '[.path,.event,.head_sha,.head_repository.full_name] | join(" ")')" = ".github/workflows/portable-assets.yml pull_request $REVIEWED_HEAD $REPO"
+ATTEMPT="$(gh api "repos/$REPO/actions/runs/$RUN" --jq .run_attempt)"
+WORK="$(mktemp -d)"
+JOBS="$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100")"
+for JOB in "Stage the single root npm tarball" "Attest the reviewed npm root"
+do
+  jq -e --arg job "$JOB" --arg sha "$REVIEWED_HEAD" --argjson attempt "$ATTEMPT" \
+    '.total_count == (.jobs | length) and ([.jobs[] | select(.name==$job)] |
+      length==1 and .[0].head_sha==$sha and .[0].run_attempt==$attempt and
+      .[0].status=="completed" and .[0].conclusion=="success")' <<<"$JOBS" >/dev/null
+done
+mkdir -p "$WORK/prebuilt/npm-root"
+ROOT_ID="$(gh api "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" |
+  jq -er --arg name "npm-root-release-$ATTEMPT" --arg sha "$REVIEWED_HEAD" --argjson run "$RUN" '
+    if .total_count != (.artifacts|length) then error("incomplete PR inventory")
+    else [.artifacts[] | select(.name==$name and .expired==false and .workflow_run.id==$run and .workflow_run.head_sha==$sha)] |
+      if length==1 then .[0].id else error("no unique reviewed root") end end')"
+gh api "repos/$REPO/actions/artifacts/$ROOT_ID/zip" > "$WORK/npm-root.zip"
+test "$(unzip -Z1 "$WORK/npm-root.zip")" = "keiko-root.tgz"
+unzip -p "$WORK/npm-root.zip" keiko-root.tgz > "$WORK/prebuilt/npm-root/keiko-root.tgz"
+GITHUB_TOKEN="$(gh auth token)" GITHUB_REPOSITORY="$REPO" GITHUB_SHA="${LANDED_SHA:-$REVIEWED_HEAD}" \
+  KEIKO_PREBUILD_NUMBER="$PR" KEIKO_PREBUILD_COMMIT="$REVIEWED_HEAD" \
+  KEIKO_PREBUILD_RUN_ID="$RUN" KEIKO_PREBUILD_RUN_ATTEMPT="$ATTEMPT" \
+  node scripts/release-prebuild.mjs --verify-root "$WORK/prebuilt/npm-root/keiko-root.tgz"
+REVIEWED_ROOT="$WORK/prebuilt/npm-root/keiko-root.tgz"
+REVIEWED_SHA256="$(shasum -a 256 "$REVIEWED_ROOT" | cut -d' ' -f1)"
+git rev-parse "$REVIEWED_HEAD^{tree}"
+printf '%s\n' "$REVIEWED_SHA256"
+```
+
+Record the archive ID and independently verified digest with the run and attempt.
+Use the reviewed PR tree for qualification. Before releasing confirm the stable tag's
+peeled commit matches the authorized SHA and its tree equals that measured PR tree.
+The portable manifest and full attested file list remain mandatory for the draft.
+
+The disposable guests require the SSH and VM prerequisites in
+[Local CI](../qa/local-ci.md), noninteractive sudo, and no existing keikoqa
+account or home. Use the reviewed guest image for the macOS series in the
+register. Confirm the standard-account preflight and keep the SSH signing
+key off all guests. Start one qualification in the approved Mac queue.
+Use a previously unused output directory outside the checkout.
+
+```bash
+PROOF_DIR="$WORK/proof"
+HEAVY_SLOT_PRIORITY=1 "$HOME/.keiko-lab/governor/heavy-slot.sh" codex39-owner-release -- \
+  node scripts/run-mac-release-proof.mjs --head "$REVIEWED_HEAD" \
+  --archive "$REVIEWED_ROOT" --sha256 "$REVIEWED_SHA256" \
+  --vm "$BASE_VM" --vmtool "$VM_RUNNER" --ssh-key "$GUEST_SSH_KEY" \
+  --key "$HOST_SIGNING_KEY" --out "$PROOF_DIR"
+```
+
+The signing command publishes the three statements together under the tree's
+Mac proof refs. Replace `--key "$HOST_SIGNING_KEY"` with `--no-sign` for a local
+diagnostic. A diagnostic does not authorize publication. A normal CI smoke or
+a skipped hosted job cannot replace any release purpose. Windows still installs
+the staged npm root on Windows x64. Intel admission follows publication. The
+nightly and post-release controls compare registry bytes with the signed product
+digest before a native launch. The independent Ubuntu observer in Release
+alignment checks missing, queued and failed hardware jobs. A version predating
+this procedure lacks that digest. The monitor reports missing evidence until
+the first governed version has been published. A refusal requires investigation
+and a corrected qualification or release. No automatic hosted fallback exists.

@@ -257,6 +257,12 @@ The command needs a macOS VM it can clone:
 
 Without these the command answers `NOT CHECKED` and publishes nothing.
 
+For the release boundary, the isolated guest must also allow the SSH account to
+run noninteractive `sudo -n` and start without the `keikoqa` user or home. The host checks both before
+installing tools. Only the guest creates that standard account. Keep the signing key on the host.
+
+See [the release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root) for the staging digest, separate purposes and signature transport.
+
 Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
 the working directory, the home folder or the temporary folder, after links are followed.
 

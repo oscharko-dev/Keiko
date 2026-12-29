@@ -126,6 +126,7 @@ function artifactForRun(run, id, name) {
 
 function nativeArtifactFixture() {
   const run = {
+    event: "push",
     id: 101,
     run_attempt: 1,
     head_sha: "a".repeat(40),
@@ -154,7 +155,7 @@ function nativeArtifactFixture() {
   const receipts = names.map((name, index) =>
     artifactForRun(run, 61 + index, `npm-runtime-release-60-1-${name}`),
   );
-  const releaseRun = { ...run, id: 202 };
+  const releaseRun = { ...run, id: 202, event: "workflow_dispatch" };
   const releaseJobs = [
     "Authorize the publish of this tag",
     "Qualify staged Coding Workbench on customer shape",
@@ -1063,10 +1064,15 @@ describe("npm runtime admission failure evidence", () => {
 });
 
 describe("native npm runtime qualification", () => {
-  it("requires the reusable three-target qualification before exposing publication credentials", () => {
+  it("gates the tag on Windows, the signed Mac and the same staged root", () => {
     // #4931: the stable tag build qualifies the staged root, and release-advance starts the publish
     // only after that build succeeded; release-publish.mjs re-derives every receipt from it.
-    const tagBuild = parse(portableWorkflow);
+    const tagBuild = parse(
+      readFileSync(
+        resolve(import.meta.dirname, "../../.github/workflows/npm-qualification.yml"),
+        "utf8",
+      ),
+    );
     expect(tagBuild.jobs["qualify-npm-runtime"]).toMatchObject({
       needs: ["release-inputs", "stage-npm-root"],
       permissions: { contents: "read" },
@@ -1083,14 +1089,19 @@ describe("native npm runtime qualification", () => {
     const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
     expect(native.permissions).toEqual({ contents: "read" });
     expect(native.environment).toBeUndefined();
-    expect(native.strategy.matrix.include).toEqual([
+    const variants = Array.from(native.strategy.matrix.include.matchAll(/'([^']+)'/gu), (m) =>
+      JSON.parse(m[1]),
+    );
+    expect(variants[0]).toStrictEqual([
+      { runner: "windows-2025", target: "windows-x64", platform: "win32", arch: "x64" },
+    ]);
+    expect(native.strategy.matrix.include).toContain("inputs.qualify_npm_runtime");
+    expect(variants[1]).toEqual([
       { runner: "macos-26", target: "macos-arm64", platform: "darwin", arch: "arm64" },
       { runner: "macos-15-intel", target: "macos-x64", platform: "darwin", arch: "x64" },
       { runner: "windows-2025", target: "windows-x64", platform: "win32", arch: "x64" },
     ]);
-    const packages = native.strategy.matrix.include.map(({ target }) =>
-      platformRuntimePackageName(target),
-    );
+    const packages = variants[1].map(({ target }) => platformRuntimePackageName(target));
     expect(packages.toSorted()).toEqual(requiredPlatformRuntimePackageNames.toSorted());
     expect(native.steps.at(-1)?.with?.["if-no-files-found"]).toBe("error");
   });
@@ -1341,7 +1352,7 @@ describe("native npm runtime qualification", () => {
       ...run,
       repository,
       head_repository: repository,
-      path: ".github/workflows/portable-assets.yml@refs/tags/v1.5.15",
+      path: ".github/workflows/npm-qualification.yml@refs/tags/v1.5.15",
       event: "push",
       status: "completed",
       conclusion: "success",
@@ -1437,7 +1448,12 @@ describe("native npm runtime qualification", () => {
   });
 
   it("uses one credential-free staged tarball for tagged native qualification and publishing", () => {
-    const tagBuild = parse(portableWorkflow);
+    const tagBuild = parse(
+      readFileSync(
+        resolve(import.meta.dirname, "../../.github/workflows/npm-qualification.yml"),
+        "utf8",
+      ),
+    );
     const stage = tagBuild.jobs["stage-npm-root"];
     expect(stage).toMatchObject({
       needs: ["release-files", "release-inputs"],
@@ -1447,7 +1463,18 @@ describe("native npm runtime qualification", () => {
     expect(stage.environment).toBeUndefined();
     expect(stage.if).toContain("needs.release-inputs.result == 'success'");
     expect(stage.if).toContain("startsWith(github.ref, 'refs/tags/v')");
-    expect(stage.steps.some((step) => step.run?.includes("--stage-release-root"))).toBe(true);
+    const reviewed = parse(portableWorkflow).jobs["stage-npm-root"];
+    expect(
+      reviewed.steps.filter((step) => step.run?.includes("--stage-release-root")),
+    ).toHaveLength(1);
+    expect(reviewed.if).toContain("github.event_name == 'pull_request'");
+    expect(
+      stage.steps.find(
+        (step) =>
+          step.with?.["artifact-ids"] === "${{ needs.release-files.outputs.npm-artifact-id }}",
+      ).with["run-id"],
+    ).toBe("${{ needs.release-files.outputs.run-id }}");
+    expect(stage.steps.some((step) => step.run?.includes("--stage-release-root"))).toBe(false);
     expect(tagBuild.jobs["qualify-npm-runtime"].with).toMatchObject({
       staged_root_artifact_id: "${{ needs.stage-npm-root.outputs.artifact-id }}",
       staged_root_sha256: "${{ needs.stage-npm-root.outputs.sha256 }}",
@@ -1463,8 +1490,12 @@ describe("native npm runtime qualification", () => {
     ).toBe(true);
     const publish = release.jobs.publish.steps.find((step) => step.name === "Publish package");
     expect(publish.env.KEIKO_NPM_RELEASE_RUN_ID).toBe("${{ github.run_id }}");
-    expect(publish.env.KEIKO_PORTABLE_ASSETS_RUN_ID).toBe("${{ env.PORTABLE_ASSETS_RUN_ID }}");
-    expect(release.jobs.publish.env.PORTABLE_ASSETS_RUN_ID).toBe(
+    expect(publish.env.KEIKO_PORTABLE_ASSETS_RUN_ID).toBeUndefined();
+    expect(publish.env.KEIKO_PORTABLE_ASSETS_MANIFEST).toBeUndefined();
+    expect(release.jobs.publish.env.KEIKO_NPM_BUILD_RUN_ATTEMPT).toBe(
+      "${{ needs.authorize.outputs.run-attempt }}",
+    );
+    expect(release.jobs.publish.env.KEIKO_NPM_BUILD_RUN_ID).toBe(
       "${{ needs.authorize.outputs.run-id }}",
     );
     expect(publish.env.KEIKO_NPM_PRODUCT_ARTIFACT_ID).toBeUndefined();
@@ -1702,7 +1733,7 @@ function qualificationStepGate(installStep, qualifyStep, steps) {
 
 function qualificationJobGate(qualification) {
   if (qualification?.["runs-on"] !== "macos-26") return false;
-  if (qualification.needs !== "authorize") return false;
+  if (qualification.if?.includes("pull_request") !== true) return false;
   const steps = qualification.steps;
   const index = (name) => steps.findIndex((step) => step.name === name);
   const install = index("Install Chromium for customer-shape qualification");
@@ -1720,24 +1751,41 @@ function publishStepsGate(steps) {
     (step) => step.name === "Build workspace packages for publisher imports",
   );
   const publishIndex = steps.findIndex((step) => step.name === "Publish package");
+  const completion = steps.findIndex(
+    (step) => step.run === 'npm run release:publish -- --tag "$NPM_DIST_TAG" --complete-portable',
+  );
   return (
     buildIndex >= 0 &&
     publishIndex > buildIndex &&
     steps[buildIndex]?.run === "npm run build:packages" &&
     unconditionalStep(steps[buildIndex]) &&
-    steps[publishIndex]?.run === 'npm run release:publish -- --tag "$NPM_DIST_TAG"'
+    steps[publishIndex]?.run === 'npm run release:publish -- --tag "$NPM_DIST_TAG" --npm-first' &&
+    steps.findIndex((entry) => entry.id === "portable_assets") > publishIndex &&
+    completion > publishIndex &&
+    unconditionalStep(steps[completion])
   );
 }
 
 function publishJobGate(publishJob) {
-  if (!publishJob.needs?.includes("qualify-customer-shape")) return false;
-  if (!publishJob.if?.includes("needs.qualify-customer-shape.result == 'success'")) return false;
+  if (!publishJob.needs?.includes("mac-admission")) return false;
+  if (!publishJob.if?.includes("needs.mac-admission.result == 'success'")) return false;
   return publishStepsGate(publishJob.steps);
 }
 
 function executableGate(source) {
   const { jobs } = parse(source);
-  return qualificationJobGate(jobs["qualify-customer-shape"]) && publishJobGate(jobs.publish);
+  const admission = jobs["mac-admission"];
+  return (
+    admission?.needs === "authorize" &&
+    admission.steps.some(
+      (step) =>
+        step.run?.startsWith("node scripts/collect-release-mac-proofs.mjs ") &&
+        step.run.includes("keiko-root.tgz") &&
+        unconditionalStep(step),
+    ) &&
+    qualificationJobGate(parse(pullRequestWorkflow).jobs.qualify) &&
+    publishJobGate(jobs.publish)
+  );
 }
 
 function pullRequestGate(source) {
@@ -1788,20 +1836,20 @@ describe("customer-shape publish gate", () => {
   });
 
   it("rejects an on-demand Chromium installer instead of the pinned local CLI", () => {
-    const weakened = workflow.replace(
+    const weakened = pullRequestWorkflow.replace(
       "run: node node_modules/playwright/cli.js install --with-deps chromium",
       "run: npx playwright install --with-deps chromium",
     );
-    expect(weakened).not.toBe(workflow);
-    expect(executableGate(weakened)).toBe(false);
+    expect(weakened).not.toBe(pullRequestWorkflow);
+    expect(qualificationJobGate(parse(weakened).jobs.qualify)).toBe(false);
   });
 
-  it("rejects a comment that mentions qualification when the executable step is bypassed", () => {
-    const bypassed = workflow.replace(
-      "run: npm run qualify:coding-workbench:customer-shape",
-      "run: echo bypassed\n        # run: npm run qualify:coding-workbench:customer-shape",
+  it("rejects a comment about signed admission when the executable check is missing", () => {
+    const weakened = workflow.replace(
+      'run: node scripts/collect-release-mac-proofs.mjs "$RUNNER_TEMP/mac-release.json"',
+      "run: echo bypassed # node scripts/collect-release-mac-proofs.mjs",
     );
-    expect(executableGate(bypassed)).toBe(false);
+    expect(executableGate(weakened)).toBe(false);
   });
 
   it("rejects a publish job whose clean runner never builds publisher imports", () => {
@@ -1824,16 +1872,29 @@ describe("customer-shape publish gate", () => {
     expect(executableGate(stringify(modified))).toBe(false);
   });
 
+  it.each([
+    ["if", "false"],
+    ["continue-on-error", true],
+  ])("rejects a portable completion step with a %s override", (property, value) => {
+    const modified = parse(workflow);
+    const step = modified.jobs.publish.steps.find(
+      (candidate) => candidate.name === "Publish only the verified complete portable release",
+    );
+    if (step === undefined) throw new Error("portable completion step missing");
+    step[property] = value;
+    expect(executableGate(stringify(modified))).toBe(false);
+  });
+
   it.each(["shell", "working-directory"])(
     "rejects a qualification step with a %s execution override",
     (property) => {
-      const modified = parse(workflow);
-      const step = modified.jobs["qualify-customer-shape"].steps.find(
+      const modified = parse(pullRequestWorkflow);
+      const step = modified.jobs.qualify.steps.find(
         (candidate) => candidate.name === "Run customer-shape qualification",
       );
       if (step === undefined) throw new Error("qualification step missing");
       step[property] = property === "shell" ? 'bash -c "true" -- {0}' : "scripts";
-      expect(executableGate(stringify(modified))).toBe(false);
+      expect(qualificationJobGate(modified.jobs.qualify)).toBe(false);
     },
   );
 });
@@ -1847,7 +1908,7 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
   });
 
   it("rejects a release qualification that never provisions it", () => {
-    const weakened = withoutStep(workflow, "qualify-customer-shape", PROVISION);
+    const weakened = withoutStep(pullRequestWorkflow, "qualify", PROVISION);
     expect(executableGate(weakened)).toBe(false);
   });
 
@@ -1861,7 +1922,9 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
       step.run = "echo provisioned";
     };
     expect(
-      executableGate(withStepChange(workflow, "qualify-customer-shape", PROVISION, change)),
+      qualificationJobGate(
+        parse(withStepChange(pullRequestWorkflow, "qualify", PROVISION, change)).jobs.qualify,
+      ),
     ).toBe(false);
     expect(pullRequestGate(withStepChange(pullRequestWorkflow, "qualify", PROVISION, change))).toBe(
       false,
@@ -1873,7 +1936,9 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
       step.if = "false";
     };
     expect(
-      executableGate(withStepChange(workflow, "qualify-customer-shape", PROVISION, change)),
+      qualificationJobGate(
+        parse(withStepChange(pullRequestWorkflow, "qualify", PROVISION, change)).jobs.qualify,
+      ),
     ).toBe(false);
     expect(pullRequestGate(withStepChange(pullRequestWorkflow, "qualify", PROVISION, change))).toBe(
       false,
@@ -1882,7 +1947,11 @@ describe("customer-shape qualification provisions the pinned ripgrep", () => {
 
   it("rejects a provision step that only runs after the qualification it feeds", () => {
     for (const [source, jobName, gate] of [
-      [workflow, "qualify-customer-shape", executableGate],
+      [
+        pullRequestWorkflow,
+        "qualify",
+        (source) => qualificationJobGate(parse(source).jobs.qualify),
+      ],
       [pullRequestWorkflow, "qualify", pullRequestGate],
     ]) {
       const modified = parse(source);

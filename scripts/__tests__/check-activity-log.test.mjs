@@ -308,13 +308,9 @@ function ciFindings(workflowText) {
   const [{ name, job, step }] = hosts;
   const findings = [];
   if (!(workflow.jobs.ci?.needs ?? []).includes(name)) findings.push("ci-job-not-required");
-  // The gate must never be narrowed by a condition — least of all a changed-file one, since it
-  // exists precisely so an UNCHANGED emitter is proven again. #4042 excludes closed metadata
-  // events before candidate work. For admitted events, ADR-0178's exact reuse guard fires only when this
-  // commit's tree is byte-identical to a pull-request head whose own run executed this very gate
-  // over the complete inventory. That is strictly stronger than "the diff did not touch it" — the
-  // whole worktree is proven, not a subset — so the invariant this pin protects is preserved. Any
-  // other condition, including a broadened version of this one, still fails here.
+  // Only live PR admission, exact prior proof and the closed measurement record lane
+  // (ADR-0178 D13) can narrow this host. That lane cannot edit an emitter or a scenario.
+  // Match the complete condition. A path filter or broader exception fails the pin.
   if (job.if !== undefined && job.if !== ACTIVITY_LOG_REUSE_GUARD) {
     findings.push("ci-job-conditional");
   }
@@ -522,9 +518,21 @@ describe.each([
       (w) => ({ ...w, agents: `${w.agents}\nRun \`npm run check:activity-log-lite\`.\n` }),
       "agents-unknown-command:check:activity-log-lite",
     ],
-    // ADR-0178 narrowed this pin from "no condition at all" to "exactly the reuse guard". These
+    // The full expression admits one exact records-only lane. These
     // mutations prove the narrowing is not a hole: the condition class the pin exists to reject —
     // a changed-file scope — must still fail, and so must any broadened form of the guard itself.
+    [
+      "the hosting job reverses only the measurement record decision",
+      (input) => ({
+        ...input,
+        workflow: replaced(
+          input.workflow,
+          GATE_HOST_GUARDED,
+          GATE_HOST_GUARDED.replace("measurements-only != 'true'", "measurements-only == 'true'"),
+        ),
+      }),
+      "ci-job-conditional",
+    ],
     [
       "the hosting job takes a changed-file condition instead of the reuse guard",
       (w) => ({

@@ -12,7 +12,7 @@ const env = {
   GITHUB_REPOSITORY: REPOSITORY,
   GITHUB_RUN_ID: "50815635362",
   GITHUB_SHA: SHA,
-  PORTABLE_ASSETS_RUN_ID: "50807082260",
+  KEIKO_NPM_BUILD_RUN_ID: "50807082260",
 };
 
 // The recorded times of the 1.7.2 release.
@@ -68,7 +68,7 @@ describe("report-release-timing", () => {
   });
 
   it.each([
-    ["a missing build id", { PORTABLE_ASSETS_RUN_ID: "" }, /stable tag build is missing/u],
+    ["a missing build id", { KEIKO_NPM_BUILD_RUN_ID: "" }, /stable tag build is missing/u],
     ["a malformed commit", { GITHUB_SHA: "dev" }, /release commit is missing or malformed/u],
   ])("reports no number for %s", (_label, change, message) => {
     expect(() =>
@@ -116,7 +116,7 @@ describe("report-release-timing", () => {
     expect(() => report("2026-12-21T13:55:00Z")).toThrow(/not published by this attempt/u);
   });
 
-  it("runs last in the publish job, after npm serves the version, and cannot fail the release", () => {
+  it("runs before waiting for portable builders, after npm serves the version, and cannot fail the release", () => {
     const workflow = parse(
       readFileSync(
         new globalThis.URL("../../.github/workflows/release.yml", import.meta.url),
@@ -124,14 +124,18 @@ describe("report-release-timing", () => {
       ),
     );
     const job = Object.values(workflow.jobs).find((entry) => entry.name === "Publish to npm");
-    expect(job.steps.at(-2).run).toContain("npm run release:publish");
-    expect(job.steps.at(-1)).toMatchObject({
+    const report = job.steps.findIndex(
+      (step) => step.run === "node scripts/report-release-timing.mjs",
+    );
+    expect(report).toBeGreaterThan(job.steps.findIndex((step) => step.id === "registry"));
+    expect(report).toBeLessThan(job.steps.findIndex((step) => step.run?.includes("gh run watch")));
+    expect(job.steps[report]).toMatchObject({
       "continue-on-error": true,
       run: "node scripts/report-release-timing.mjs",
       "timeout-minutes": 2,
     });
     // Reads only, with the job's token; the build id is the job-level one authorize named.
-    expect(job.steps.at(-1).env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
-    expect(job.env.PORTABLE_ASSETS_RUN_ID).toBe("${{ needs.authorize.outputs.run-id }}");
+    expect(job.steps[report].env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+    expect(job.env.KEIKO_NPM_BUILD_RUN_ID).toBe("${{ needs.authorize.outputs.run-id }}");
   });
 });

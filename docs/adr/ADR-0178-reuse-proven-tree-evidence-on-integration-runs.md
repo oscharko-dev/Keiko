@@ -87,11 +87,6 @@ The package matrix grew from four to six shards on 2026-12-05: at four, the slow
 37-44 minutes on `dev` and crossed the job's 45-minute limit on a slower runner. When a shard
 nears that limit, add shards rather than raise the limit.
 
-A pull-request run that had a base plan (its `Checks selected by the base plan` job was not
-skipped) lends nothing: the plan leaves steps and matrix legs out of jobs that still report
-success. `dev` then measures the merged tree again, and a correction run inherits no result from
-such a run.
-
 Firefox and the other UI browser journeys execute in parallel. The required `ci` aggregate
 joins both job results and rejects a failed, cancelled, missing or unexpected skipped Firefox
 result, including when tree reuse is claimed. Only the existing Editor fast-path exception
@@ -245,18 +240,34 @@ the merged head judged nothing, so D8 does not let it outvote the result the mer
 The resolver now serves `push` and `merge_group` only. The artifact that recorded the candidate merge
 tree and the `reused-required-checks` job served the old rule and are gone.
 
-### D7 — Scheduled release measurement on the publication commit
+### D7 — Admission of one exact npm archive on our Mac (#4804, #5028)
 
-For staged customer-shape and the native boundary, both authorization and npm
-publication require a successful schedule on the exact publication commit on
-`dev` for reuse. Each result must name the same repository, workflow, check, finished job,
-attempt and successful run. A skipped job, including a scheduled skip because the
-branch was quiet, contributes no new measurement. A pre-squash measurement with
-the same files has a different SHA. Missing or partial proof runs the individual
-qualification at release. The publisher reads everything again and stops if the
-proof for a skipped job disappeared. A fresh qualification still requires every
-command and every report. This choice ties publication to a nightly environment
-and may miss a platform change introduced between that night and the tag.
+The release PR stages one npm root. The publisher must promote the same archive.
+A PR name, a green check on a matching commit, an old CI smoke signature or a
+skip cannot authorize a different installation. The existing project Mac key
+signs three separately registered purposes. Admission on Linux and the publisher
+each verify signers, purpose, age, platform, tree, workflow and effective input
+definitions. The customer journey and native Apple silicon runtime bind the SHA-256
+of the reviewed installation file. The native boundary uses just the checkout and
+its built sandbox under a new standard account. It never consumes the npm package.
+The tagged run still proves the same file on Windows. The publisher independently
+checks the admitted runtime, checkout metadata and digests before mutating npm.
+Any defect in a required statement stops publication and names the check.
+
+A green hosted job on an identical tree would remove the local signer dependency
+but cannot prove an independently installed archive. Rebuilding the archive on
+the tag would discard the identity reviewed by the operator. Signed promotion
+concentrates trust in the project's signer, clean host and guest isolation.
+Expiry, absent artifacts or an inability to prepare the guest block publication.
+The host signs the results it observes after all three guests have shut down.
+An admission is reusable on the PR, dev and stable tag only while every input holds.
+
+A native Intel user receives the reviewed x64 npm dependency. The release makes
+no claim of prepublication Intel installation. Native arm64 and Intel jobs exercise
+published bytes after release and nightly. Their independent Linux observer reports
+a missing, skipped or failed measurement including one waiting for a runner.
+Portable staging, attestation, verification and signing remain prerequisites for
+the public portable release. A PR has no new hardware requirement.
 
 ### D8 — The release does not wait for a dev run of a check the pull request passed (#4931)
 
@@ -266,8 +277,7 @@ release-advance and the publish job share (`evaluateRequiredChecks` and `resolve
 in `scripts/verify-release-required-checks.mjs`). A check that is `skipped`, still running, or not
 yet reported on that commit counts as green when the one pull-request head that carries the
 identical tree passed it, produced by the same app; a check not yet reported is matched only to a
-GitHub Actions job. A pull-request run that had a base plan (D9) counts for none of its jobs, so the
-release waits for the `dev` run. The evidence comes only from the pull request merged as that commit (`merged_at` set,
+GitHub Actions job. The evidence comes only from the pull request merged as that commit (`merged_at` set,
 `merge_commit_sha` equal to it), only from the jobs of a `pull_request` run on its head (a
 `workflow_dispatch` run there checks some jobs out at another ref), and only the newest run of each
 check name and app on its head counts, ordered by start, so an older success never outvotes a newer
@@ -339,14 +349,21 @@ raises the root package version, from this repository) now runs the stage jobs a
 `portable-assets.yml` on its head, next to its CI. No pull request requires them, and no other pull
 request starts them.
 
-The build ends with one job that lists every built file with its SHA-256 and attests that list with
+The root stage also attests its own archive independently. On a stable push
+`npm-qualification.yml` accepts this one root from the reviewed attempt when the
+two root jobs succeeded, even if a companion build is still running or failed.
+The same repository, merge, head, signer, attempt and tree constraints apply.
+The independent portable workflow waits for the complete run, re-evaluates
+all its facts and checks the full list before the draft can go public.
+A release never invents a second npm archive when evidence is unavailable.
+
+The portable build ends with one job that lists every built file with its SHA-256 and attests that list with
 the run's identity. It installs no dependency. On the stable tag the build takes the files instead of
 building them only when all of this holds: one merged pull request into `dev` resolves to the commit;
 its head has the byte-identical tree; its newest `portable-assets.yml` run for that pull request and
 base succeeded with every build job; the list is attested by that very run and attempt of
 `portable-assets.yml` on that pull request's merge ref; the attested merge commit merged the released head into a commit that is part of
-the released history; and the downloaded files are exactly the listed ones. Any other answer, a
-failed download or an unreadable one included, builds on the tag as before.
+the released history; and the downloaded files are exactly the listed ones. A failed companion download or ambiguous answer stops portable promotion. Root qualification has its own gate.
 
 - A run's name, job names and artifacts are written by whatever workflow file it used, and a second
   pull request from the same head into another branch runs another file. The signed ref and the
@@ -357,7 +374,7 @@ failed download or an unreadable one included, builds on the tag as before.
 - The files name the pull request's head commit and its run. The publisher binds that commit and run
   itself before it accepts manifests that name another build than the tag's.
 - A partial re-run of the pull request's build keeps files of an earlier attempt, which cannot be
-  assembled with the new ones: the tag build then builds. Re-run all jobs to keep the reuse.
+  assembled with the new ones. The tag refuses the set. Re-run every PR build job before merging.
 - A release pull request merged before its build finished releases as before.
 
 ### Amendment 2026-12-27 — Intel secure-read runs in nightly full control
@@ -375,7 +392,7 @@ the selected native matrix to succeed. Every Intel failure in nightly full contr
 nightly run red. Pull-request runs lend evidence only for their three native rows.
 
 The nightly check can surface an Intel-only failure after integration.
-The release builds retain their Intel Mac qualification.
+D7 governs Intel npm admission. Portable assembly still checks both Mac architectures.
 
 ### D11 — Earlier measurements of a correction on the same pull request
 
@@ -422,7 +439,7 @@ a failed or missing night.
 | npm folder | No PR execution against an unpublished root | Nightly qualification, manual dispatch and the publication call |
 | Portable release assets | None | Original build and attestation remain required |
 
-The nightly customer-shape job and native boundary qualify release inputs. The
+Nightly customer-shape and native boundary runs are independent controls. D7 binds publication to the signed measurements. The
 owner keeps asset staging and its attestation on release pull requests, so those
 builds still use their original runners. The Linux PR summary explains the registry dependency. It never certifies a
 hosted measurement. Native boundary and npm folder keep their manual and reusable

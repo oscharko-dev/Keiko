@@ -32,7 +32,7 @@ on:
       - Coding Workbench customer-shape qualification
       - macOS native boundary
       - Nightly test control
-      # A stable tag build and the dev rehearsal; a dispatch is recorded and never re-run.
+      # Stable tags and dev pushes may retry. The scheduled build is measured once.
       - Portable assets
       # Observed but never re-run: every one of these re-reads live external state or measures
       # wall-clock, so a second execution would not assert what the first one did. ADR-0156 rejects
@@ -69,13 +69,13 @@ permissions: {}
 # was classifying without a decision record. The sweep and the observers of portable builds that no pull
 # request started share one group, so two of them never re-run the same build; a waiting one that
 # GitHub drops is covered by the next sweep. A pull-request build is never re-run, so its observer
-# keeps a group of its own.
+# keeps a group of its own. The nightly observer also owns a separate group by run id.
 concurrency:
   group: >-
     infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id
     || (github.event_name == 'schedule'
     || github.event.workflow_run.path == '.github/workflows/portable-assets.yml'
-    && github.event.workflow_run.event != 'pull_request')
+    && github.event.workflow_run.event == 'push')
     && 'portable' || github.event.workflow_run.id }}
   cancel-in-progress: false
 
@@ -135,9 +135,37 @@ jobs:
               --github-output "$GITHUB_OUTPUT"
           }
           if [ "$OBSERVER_SWEEP" = "true" ]; then
-            # The release goes first: the rehearsal waits while a tag build runs.
+            # The release goes first, ahead of any Windows push re-run.
             observe --sweep release
             observe --sweep rehearsal
           else
             observe --run-id "$OBSERVED_RUN_ID"
           fi
+
+  # No Mac runner can report its own absence. Observe the completed scheduled
+  # attempt even when GitHub cancelled it without assigning either architecture.
+  portable-measurements:
+    name: Report nightly portable Mac measurements
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule'
+      && github.event.workflow_run.path == '.github/workflows/portable-assets.yml'
+      && github.event.workflow_run.head_branch == 'dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Require both native smoke results from this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" |
+            node scripts/report-portable-macs.mjs | tee -a "$GITHUB_STEP_SUMMARY"

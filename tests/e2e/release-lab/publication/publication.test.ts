@@ -92,12 +92,12 @@ describe("publication input discrimination", () => {
     }).toThrow("retry");
   });
 
-  it("LAB-0129 refuses three copied legs when a rerun is claimed", () => {
+  it("LAB-0129 refuses a copied leg when a rerun is claimed", () => {
     expect(() => {
-      requireAttemptMix([1, 2, 1]);
+      requireAttemptMix([2]);
     }).not.toThrow();
     expect(() => {
-      requireAttemptMix([1, 1, 1]);
+      requireAttemptMix([1]);
     }).toThrow("executing attempt");
   });
 
@@ -155,7 +155,8 @@ describe("publication input discrimination", () => {
   });
 });
 
-const releaseTargets = ["macos-arm64", "macos-x64", "windows-x64"];
+// The stable tag build admits Windows on a hosted runner. Mac evidence arrives as signed statements.
+const hostedTargets = ["windows-x64"];
 const releaseCommit = "a".repeat(40);
 
 function releaseCapture(): Record<string, object> {
@@ -167,7 +168,7 @@ function releaseCapture(): Record<string, object> {
     head_branch: "v1.6.0",
     repository,
     head_repository: repository,
-    path: ".github/workflows/portable-assets.yml",
+    path: ".github/workflows/npm-qualification.yml",
     event: "push",
     status: "completed",
     conclusion: "success",
@@ -203,16 +204,16 @@ function releaseCapture(): Record<string, object> {
     jobs: jobs(run.id, [
       "Validate the release inputs once",
       "Stage the single root npm tarball",
-      ...releaseTargets.map(
+      ...hostedTargets.map(
         (target) =>
           `Qualify the selected npm runtimes on their native targets / Qualify fresh npm runtime admission on ${target}`,
       ),
     ]),
     artifacts: {
-      total_count: 4,
+      total_count: 2,
       artifacts: [
         artifact(60, "npm-root-release-1"),
-        ...releaseTargets.map((target, index) =>
+        ...hostedTargets.map((target, index) =>
           artifact(61 + index, `npm-runtime-release-60-1-${target}`),
         ),
       ],
@@ -225,8 +226,7 @@ function releaseCapture(): Record<string, object> {
     },
     "release-jobs": jobs(202, [
       "Authorize the publish of this tag",
-      "Qualify staged Coding Workbench on customer shape",
-      "Prove the macOS native boundary / macOS native boundary from the model's shell",
+      "Verify the three signed Mac release checks",
     ]),
   };
 }
@@ -242,12 +242,12 @@ it("LAB-0129 selects the published artifacts from the tag build and its release 
     write(capture);
     const { input, selected } = await selectArtifacts(root, new Set());
     expect(selected.receipts.map(({ artifact }) => artifact.name)).toEqual(
-      releaseTargets.map((target) => `npm-runtime-release-60-1-${target}`),
+      hostedTargets.map((target) => `npm-runtime-release-60-1-${target}`),
     );
     // The receipt check must take the runs, artifacts and package that the driver hands over.
     const publication = {
       ...verifiedRelease(input, selected, "3".repeat(64)),
-      producers: [1, 1, 2],
+      producers: [2],
     };
     const proof = { status: "passed", negativeControl: "passed", publication };
     const receipt = await runCases(["LAB-0129"], {}, () => Promise.resolve(proof));
@@ -255,8 +255,10 @@ it("LAB-0129 selects the published artifacts from the tag build and its release 
     const { jobs } = capture["release-jobs"] as { jobs: object[] };
     write({ "release-jobs": { total_count: 1, jobs: jobs.slice(1, 2) } });
     await expect(selectArtifacts(root, new Set())).rejects.toThrow("did not authorize the publish");
-    write({ "release-jobs": { total_count: 3, jobs: jobs.slice(1) } });
+    write({ "release-jobs": { total_count: 2, jobs: jobs.slice(1) } });
     await expect(selectArtifacts(root, new Set())).rejects.toThrow("incomplete listing");
+    write({ "release-jobs": { total_count: 1, jobs: jobs.slice(0, 1) } });
+    await expect(selectArtifacts(root, new Set())).rejects.toThrow("signed Mac release checks");
     write({ "release-jobs": capture["release-jobs"] ?? {}, "release-run": capture.run ?? {} });
     await expect(selectArtifacts(root, new Set())).rejects.toThrow("authorized release workflow");
   } finally {

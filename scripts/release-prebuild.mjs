@@ -20,7 +20,7 @@ import {
   assertListAttested,
   writeFileDigestList,
 } from "./lib/release-prebuild-files.mjs";
-import { prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
+import { reviewedRoot, prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
 
 function versionAt(runGit, commit) {
   const shown = runGit(["show", `${String(commit)}:package.json`]);
@@ -43,14 +43,17 @@ function pullRequestPlan(env, runGit) {
   };
 }
 
-function tagPlan(env, runGh) {
-  const built = resolveReleasePrebuild({
+function tagPlan(env, runGh, resolver = resolveReleasePrebuild) {
+  const built = resolver({
     runGh,
     repository: env.GITHUB_REPOSITORY,
     sha: env.GITHUB_SHA,
   });
   if (!built.found) {
-    return { line: `The tag build builds the release files: ${built.reason}.`, outputs: "" };
+    return {
+      line: `The stable tag requires the attested release PR archive: ${built.reason}.`,
+      outputs: built.waitingFor ? "waiting-for=" + String(built.waitingFor) + "\n" : "",
+    };
   }
   return {
     line: `Pull-request run ${String(built.runId)} built the identical tree on ${built.commitSha}.`,
@@ -59,9 +62,9 @@ function tagPlan(env, runGh) {
       `run-id=${String(built.runId)}`,
       `run-attempt=${String(built.runAttempt)}`,
       `commit-sha=${built.commitSha}`,
-      `stage-artifact-ids=${built.stageArtifactIds.join(",")}`,
+      `stage-artifact-ids=${(built.stageArtifactIds ?? []).join(",")}`,
       `npm-artifact-id=${String(built.npmArtifactId)}`,
-      `digest-artifact-id=${String(built.digestArtifactId)}`,
+      `digest-artifact-id=${String(built.digestArtifactId ?? "")}`,
       "",
     ].join("\n"),
   };
@@ -73,7 +76,7 @@ export function releasePrebuildPlan({ env, runGh, runGit }) {
     : tagPlan(env, runGh);
 }
 
-export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
+function verifyProvenance({ env, runGh, listPath }) {
   assertListAttested({
     runGh,
     repository: env.GITHUB_REPOSITORY,
@@ -84,15 +87,36 @@ export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
     runId: env.KEIKO_PREBUILD_RUN_ID,
     runAttempt: env.KEIKO_PREBUILD_RUN_ATTEMPT,
   });
+}
+
+export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
+  verifyProvenance({ env, runGh, listPath });
   await assertFilesMatchList(root, listPath);
   return { line: "Taking the release files the release pull request built: they are attested." };
 }
 
-const MODES = new Set([undefined, "--list", "--verify"]);
+const ROOT_MODES = new Set(["--verify-root", "--root-only"]);
+const MODES = new Set([undefined, "--list", "--verify", ...ROOT_MODES]);
 
 function tokenGh(env) {
   const ghEnv = { ...env, GH_TOKEN: env.GITHUB_TOKEN };
   return (args) => spawnHostExecutable("gh", args, { env: ghEnv });
+}
+
+function rootMode(mode, root, listPath, env, runGh) {
+  if (mode === "--verify-root") {
+    if (!root || listPath) throw new Error("expected only the reviewed npm root");
+    verifyProvenance({ env, runGh, listPath: root });
+    return 0;
+  }
+  if (
+    env.GITHUB_EVENT_NAME !== "push" ||
+    !/^refs\/tags\/v\d+\.\d+\.\d+$/u.test(env.GITHUB_REF) ||
+    root ||
+    listPath
+  )
+    throw new Error("root-only admission requires a stable tag push");
+  return runReleaseAutomationCli("release-prebuild", () => tagPlan(env, runGh, reviewedRoot));
 }
 
 export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {}) {
@@ -100,6 +124,7 @@ export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {
   if (!MODES.has(mode) || extra !== undefined) {
     throw new TypeError(`unsupported argument ${String(MODES.has(mode) ? extra : mode)}`);
   }
+  if (ROOT_MODES.has(mode)) return rootMode(mode, root, listPath, env, runGh);
   if (mode === "--list") {
     await writeFileDigestList(root, listPath);
     return 0;
