@@ -106,11 +106,19 @@ it("checks the database commands and reads the SARIF even when the tool exits ze
     }
     return { status: 0 };
   });
-  const check = () => codeqlChecks(process.cwd(), ["scripts/example.test.mjs"], run);
+  const changed = ["scripts/lib/push-analysis.mjs", "scripts/gone.mjs", "docs/qa/local-ci.md"];
+  const check = () => codeqlChecks(process.cwd(), changed, run);
   expect(check()).toMatchObject([{ language: "javascript-typescript" }]);
+  // Only the changed scripts that still exist are read, never the whole tree.
+  const [, checkout] = run.mock.calls.find(([tool]) => tool === "git");
+  expect(checkout.slice(2)).toEqual(["--", "scripts/lib/push-analysis.mjs"]);
   expect(run.mock.calls.at(-1)[1]).toContain("analyze");
   clean.results.push({ ruleId: "js/incomplete-url-substring-sanitization" });
   expect(check).toThrow(/findings/u);
   run.mockReturnValueOnce({ status: 1 });
   expect(check).toThrow(/CodeQL/u);
+  clean.results.length = 0;
+  expect(codeqlChecks(process.cwd(), ["package-lock.json"], run)).toMatchObject([
+    { language: "actions" },
+  ]);
 });

@@ -57,8 +57,10 @@ audit over the checkout. The checkout check examines every job in a changed work
 privileged trigger, even a job whose own condition rules out that event. CodeQL uses the default
 bundle pinned for the two CI languages, materializes tracked sources including tests and times
 each selected language. A missing tool, analysis error, incomplete SARIF or reported alert
-stops the command. Local analysis considers the whole database for each affected language.
-The hosted comparison can distinguish older alerts. These groups can run before the independent
+stops the command. The actions analysis reads every tracked workflow and action. The
+javascript-typescript analysis reads only the changed scripts, because the whole tree took more
+than 50 minutes on a four-core machine: a data flow that runs through an unchanged file is seen
+on GitHub only, and the command says so. The hosted comparison can distinguish older alerts. These groups can run before the independent
 review. Each group reports only its own verdict.
 
 ## The quick check

@@ -1,5 +1,5 @@
 // The gaps between the local SonarJS scan and the pull request's workflow and CodeQL jobs.
-import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -140,7 +140,7 @@ export function sarifFindings(report) {
   return total;
 }
 
-function analyze(language, root, run) {
+function analyze(language, root, source, run) {
   const database = join(root, language);
   const output = join(root, `${language}.sarif`);
   const started = Date.now();
@@ -150,7 +150,7 @@ function analyze(language, root, run) {
     database,
     "--build-mode=none",
     `--language=${language}`,
-    `--source-root=${join(root, "source")}`,
+    `--source-root=${source}`,
   ]);
   if (create.status !== 0) throw new Error(`CodeQL extraction failed for ${language}`);
   const verdict = run("codeql", [
@@ -169,6 +169,26 @@ function analyze(language, root, run) {
   return { language, ms };
 }
 
+const SCRIPT = /\.(?:[cm]?[jt]sx?)$/iu;
+export const CHANGED_ONLY =
+  "CodeQL javascript-typescript read the changed files only: a data flow through an unchanged file is seen on GitHub.";
+
+// The whole JavaScript tree took more than 50 minutes on a four-core machine, so only the changed
+// scripts are read. The actions analysis takes seconds and reads everything.
+function materialize(cwd, root, language, paths, run) {
+  const prefix = join(root, `source-${language}`);
+  let selected = ["--all"];
+  if (language !== "actions") {
+    const files = paths.filter((file) => SCRIPT.test(file) && existsSync(join(cwd, file)));
+    if (files.length === 0) return undefined;
+    selected = ["--", ...files];
+  }
+  if (run("git", ["checkout-index", `--prefix=${prefix}/`, ...selected]).status !== 0) {
+    throw new Error("Cannot materialize tracked CodeQL sources.");
+  }
+  return prefix;
+}
+
 /** Analyze committed sources, including test fixtures. The CLI exit status alone misses alerts. */
 export function codeqlChecks(cwd, paths, run) {
   const languages = languagePlan(read(cwd, `${FOLDER}/codeql.yml`), paths);
@@ -179,11 +199,13 @@ export function codeqlChecks(cwd, paths, run) {
   }
   const root = mkdtempSync(join(tmpdir(), "keiko-codeql-"));
   try {
-    const prefix = join(root, "source");
-    if (run("git", ["checkout-index", "--all", `--prefix=${prefix}/`]).status !== 0) {
-      throw new Error("Cannot materialize tracked CodeQL sources.");
-    }
-    return languages.map((language) => analyze(language, root, run));
+    return languages.flatMap((language) => {
+      const source = materialize(cwd, root, language, paths, run);
+      if (source === undefined) return [];
+      const result = analyze(language, root, source, run);
+      if (language !== "actions") console.log(CHANGED_ONLY);
+      return [result];
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
