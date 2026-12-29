@@ -14,12 +14,35 @@ function isQuery(node) {
   return node.type === "CallExpression" && /^find(?:All)?By[A-Z]/u.test(name(node.callee));
 }
 
-function isStateAssertion(node) {
-  return (
-    node.type === "CallExpression" &&
-    name(node.callee) === "toHaveAttribute" &&
+function assertionTarget(node) {
+  let receiver = node.callee.object;
+  while (receiver?.type === "MemberExpression") receiver = receiver.object;
+  if (receiver?.type !== "CallExpression" || name(receiver.callee) !== "expect") return undefined;
+  return receiver.arguments[0];
+}
+
+function queriedById(target, query) {
+  if (name(query?.callee) !== "findByTestId") return false;
+  const result = query.parent;
+  if (result === target || query === target) return true;
+  const binding = result.type === "AwaitExpression" ? result.parent : result;
+  return binding.type === "VariableDeclarator" && binding.id.name === target.name;
+}
+
+function readKind(node, target, query) {
+  const matcher = name(node.callee);
+  if (matcher === "toHaveFocus") return "focus";
+  if (
+    matcher === "toHaveAttribute" &&
     ["data-state", "data-status"].includes(node.arguments[0]?.value)
-  );
+  )
+    return "status";
+  if (
+    ["toBeEnabled", "toBeDisabled", "toHaveTextContent"].includes(matcher) &&
+    queriedById(target, query)
+  )
+    return "status";
+  return stateRead(target);
 }
 
 function isInteraction(node) {
@@ -34,23 +57,54 @@ function enclosingFunction(source, node) {
 
 function stateRead(node) {
   const member = name(node);
-  if (["toHaveFocus", "activeElement"].includes(member)) return "focus";
+  if (member === "activeElement") return "focus";
   if (["scrollTop", "scrollLeft"].includes(member)) return "scroll";
   return undefined;
 }
 
-function assertion(context, pending, node, state) {
-  const owner = enclosingFunction(context.sourceCode, node);
+function waitOwner(source, owner) {
   const call = owner?.parent;
   if (
-    call?.type === "CallExpression" &&
-    name(call.callee) === "waitFor" &&
-    call.parent.type === "AwaitExpression"
-  ) {
-    pending.get(enclosingFunction(context.sourceCode, call))?.delete(state);
+    call?.type !== "CallExpression" ||
+    name(call.callee) !== "waitFor" ||
+    call.parent.type !== "AwaitExpression"
+  )
+    return undefined;
+  return enclosingFunction(source, call);
+}
+
+function checkAssertion(context, pending, node, owner) {
+  const target = assertionTarget(node);
+  if (!target) return;
+  const source = context.sourceCode;
+  const outer = waitOwner(source, owner);
+  const matcher = name(node.callee);
+  if (outer && /^toHaveBeenCalled/u.test(matcher)) {
+    pending.set(outer, { mock: true });
     return;
   }
-  if (pending.get(owner)?.has(state)) context.report({ node, messageId: "unsettled" });
+  const sequence = pending.get(outer ?? owner);
+  if (!sequence) return;
+  if (sequence.mock) {
+    checkMockResult(context, node, target, outer);
+    return;
+  }
+  checkQueryResult(context, node, target, sequence, outer);
+}
+
+function checkMockResult(context, node, target, outer) {
+  if (outer || name(node.callee) !== "toBeInTheDocument") return;
+  if (/^getBy(?:Text|TestId)$/u.test(name(target.callee))) {
+    context.report({ node, messageId: "mock" });
+  }
+}
+
+function checkQueryResult(context, node, target, sequence, outer) {
+  const kind = readKind(node, target, sequence.query);
+  if (!kind) return;
+  const key = kind + "/" + context.sourceCode.getText(node);
+  if (outer) sequence.observed.add(key);
+  else if (!sequence.observed.has(key)) context.report({ node, messageId: "unsettled" });
 }
 
 const noUnsettledAssertion = {
@@ -58,6 +112,7 @@ const noUnsettledAssertion = {
     type: "problem",
     schema: [],
     messages: {
+      mock: "A mock call records a request. Await the rendered result before checking it.",
       unsettled:
         "Await the focus, scroll or status being asserted. For a layout contract, assert at commit time.",
     },
@@ -68,21 +123,9 @@ const noUnsettledAssertion = {
     return {
       "CallExpression:exit"(node) {
         const owner = enclosingFunction(source, node);
-        if (isQuery(node)) pending.set(owner, new Set(["focus", "scroll", "status"]));
+        if (isQuery(node)) pending.set(owner, { query: node, observed: new Set() });
         if (isInteraction(node)) pending.delete(owner);
-        if (isStateAssertion(node)) assertion(context, pending, node, "status");
-      },
-      "MemberExpression:exit"(node) {
-        const state = stateRead(node);
-        if (!state) return;
-        const inExpect = source
-          .getAncestors(node)
-          .some(
-            (ancestor) => ancestor.type === "CallExpression" && name(ancestor.callee) === "expect",
-          );
-        if (inExpect || name(node) === "toHaveFocus") {
-          assertion(context, pending, node, state);
-        }
+        checkAssertion(context, pending, node, owner);
       },
     };
   },

@@ -327,6 +327,43 @@ function isTimerCallback(callee) {
   );
 }
 
+function clockOperation(statement) {
+  if (statement.type !== "ExpressionStatement") return undefined;
+  const expression = statement.expression;
+  const call = expression.type === "AwaitExpression" ? expression.argument : expression;
+  if (call.type !== "CallExpression" || call.callee.object?.name !== "vi") return undefined;
+  const method = memberName(call.callee);
+  if (method === "useFakeTimers" && call.arguments.length > 0) return "useRealTimers";
+  return method;
+}
+
+// A fake network response can model latency while the test drives its own clock.
+// A direct sleep, an optional clock install or a restored clock still needs a diagnostic.
+function drivesFixtureTimer(block, node) {
+  const commands = block.body.map(clockOperation);
+  const fixture = block.body.indexOf(node);
+  const install = commands.indexOf("useFakeTimers");
+  const advance = commands.indexOf("advanceTimersByTimeAsync", fixture + 1);
+  return (
+    install >= 0 &&
+    install < fixture &&
+    advance > fixture &&
+    !commands.slice(install, advance).includes("useRealTimers")
+  );
+}
+
+function isVirtualFixture(sourceCode, node) {
+  const ancestors = sourceCode.getAncestors(node);
+  const owner = ancestors.findLast(
+    (part) => FUNCTIONS.has(part.type) && part.parent?.type !== "NewExpression",
+  );
+  if (owner?.async !== true) return false;
+  const block = sourceCode.getAncestors(owner).findLast((part) => part.type === "BlockStatement");
+  if (!block) return false;
+  const outer = ancestors[ancestors.indexOf(block) + 1];
+  return outer !== owner && drivesFixtureTimer(block, outer);
+}
+
 function isFixedSleep(sourceCode, node) {
   if (insidePollingLoop(sourceCode, node)) return false;
   const callee = node.callee;
@@ -339,7 +376,11 @@ function isFixedSleep(sourceCode, node) {
   }
   if (!isTimerCallback(callee) || !positiveNumber(node.arguments[1])) return false;
   const resolver = resolvedCallee(node.arguments[0]);
-  return resolver !== null && isPromiseResolver(sourceCode, node, resolver);
+  return (
+    resolver !== null &&
+    isPromiseResolver(sourceCode, node, resolver) &&
+    !isVirtualFixture(sourceCode, node)
+  );
 }
 
 const noFixedSleep = {
