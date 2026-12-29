@@ -878,11 +878,17 @@ function evidenceBlock(
   excerpt: CappedExcerpt,
   missing = "",
 ): SentCitationEvidence {
+  const text = excerpt.text || missing;
+  let width = 3;
+  for (const run of text.matchAll(/`{3,}/gu)) {
+    width = Math.max(width, run[0].length + 1);
+  }
+  const fence = "`".repeat(width);
   return {
     ...excerpt,
     marker,
     label,
-    excerptText: `[${String(marker)}] ${passagePromptLabel(label, excerpt.shortened)}\n\`\`\`text\n${excerpt.text || missing}\n\`\`\``,
+    excerptText: `[${String(marker)}] ${passagePromptLabel(label, excerpt.shortened)}\n${fence}text\n${text}\n${fence}`,
   };
 }
 

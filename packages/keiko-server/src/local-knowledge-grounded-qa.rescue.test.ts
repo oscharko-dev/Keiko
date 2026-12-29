@@ -4970,7 +4970,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
       displayName: "Contract",
       capsuleId: "cap-follow-up-search",
       sourceId: "src-follow-up-search",
-      text: "The notice period is three months.",
+      text: "The notice period is three months.\n```\nSample\n``````",
       chunkingOptions: { maxTokens: 64, minTokens: 0, overlapTokens: 0 },
     });
     updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
@@ -5055,6 +5055,11 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
 
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       expect(answerPrompts).toHaveLength(2);
+      for (const prompt of answerPrompts) {
+        expect(prompt).toContain(
+          "```````text\nThe notice period is three months.\n```\nSample\n``````\n```````",
+        );
+      }
       expect(answerPrompts[0]).toContain("SEARCH: <search words>");
       expect(answerPrompts[1]).not.toContain("SEARCH: <search words>");
       expect(embeddingInputs).toContain("termination period");
