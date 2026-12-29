@@ -174,7 +174,7 @@
       }
     },
     "keiko-mcp": {
-      "files": 27,
+      "files": 28,
       "uncoveredFiles": 0,
       "uncoveredLines": 37,
       "totalLines": 1180,
@@ -342,7 +342,7 @@
       }
     },
     "keiko-ui": {
-      "files": 1057,
+      "files": 1059,
       "uncoveredFiles": 4,
       "uncoveredLines": 2939,
       "totalLines": 58777,
