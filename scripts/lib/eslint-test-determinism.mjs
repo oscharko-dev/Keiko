@@ -334,7 +334,10 @@ function verifiesFakeClock(statement) {
   if (match?.type !== "CallExpression" || memberName(match.callee) !== "toBe") return false;
   const assertion = match.callee.object;
   if (assertion?.callee?.name !== "expect" || match.arguments[0]?.value !== true) return false;
-  const probe = assertion.arguments[0];
+  return probesFakeClock(assertion.arguments[0]);
+}
+
+function probesFakeClock(probe) {
   return probe?.callee?.object?.name === "vi" && memberName(probe.callee) === "isFakeTimers";
 }
 

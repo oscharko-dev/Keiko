@@ -17,4 +17,4 @@ try {
 // Short host stalls make timers run late without changing deadlines, fake clocks or handles.
 // The fork exits normally even if no test gets as far as teardown.
 const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-setInterval(() => Atomics.wait(signal, 0, 0, 4), 23).unref();
+globalThis.setInterval(() => Atomics.wait(signal, 0, 0, 4), 23).unref();
