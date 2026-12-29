@@ -8,6 +8,7 @@ import {
   isGitZeroObjectId,
   sameGitHeadState,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { readVerifiedRepositoryIdentity } from "./verifiedRepositoryIdentity.js";
 import { gitDeliveryTerminationHandler, type GitDeliveryExecutionSeams } from "./execution.js";
 import {
@@ -141,6 +142,7 @@ export async function readVerifiedCommitRead(
   return {
     raw,
     facts: {
+      checkout: sha256Hex(context.workspace.root),
       head: raw.head,
       base,
       stagedTreeDigest: raw.stagedTreeDigest,
@@ -153,6 +155,7 @@ export async function readVerifiedCommitRead(
 
 export function sameVerifiedCommitFacts(a: VerifiedCommitFacts, b: VerifiedCommitFacts): boolean {
   return (
+    a.checkout === b.checkout &&
     a.clean &&
     b.clean &&
     sameGitHeadState(a.head, b.head) &&

@@ -909,7 +909,12 @@ class VerifiedCommitController implements VerifiedCommitService {
     this.ticketIdentities.delete(ticket);
     if (identity === undefined) return false;
     const { runId, facts: candidate } = identity;
-    const state = { runId, candidate, editRevision: scope.editRevision };
+    const state = {
+      checkout: candidate.checkout,
+      runId,
+      candidate,
+      editRevision: scope.editRevision,
+    };
     this.arrive(report, scope, state, candidate.stagedTreeDigest);
     const context = this.context();
     if (before === undefined || context === undefined || !contextMatches(context, before.context)) {
@@ -952,6 +957,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     guard: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined } | undefined,
   ): Promise<boolean> {
     if (context?.runId !== identity.runId || report.overallStatus !== "passed") return false;
+    if (sha256Hex(context.workspace.root) !== state.checkout) return false;
     try {
       const after = await this.factsAfterRun(context, guard);
       if (after === undefined) return false;
@@ -998,7 +1004,12 @@ class VerifiedCommitController implements VerifiedCommitService {
   ): boolean {
     const measured = verificationVerdict(context, before, after, report, this.now());
     const { editRevision } = scope;
-    const state = { runId: context.runId, candidate: before.facts, editRevision };
+    const state = {
+      checkout: before.facts.checkout,
+      runId: context.runId,
+      candidate: before.facts,
+      editRevision,
+    };
     // Only a run that passed on an unchanged candidate answers a red result.
     if (measured.passed) {
       this.openFailures.recordPassed(report, scope, state);
@@ -1029,16 +1040,27 @@ class VerifiedCommitController implements VerifiedCommitService {
 
   private standing(proof: VerificationProof): StandingVerification {
     const { context, facts: candidate, editRevision } = proof;
-    const open = this.openOn({ runId: context.runId, candidate, editRevision });
+    const open = this.openOn({
+      checkout: candidate.checkout,
+      runId: context.runId,
+      candidate,
+      editRevision,
+    });
     const history = this.historyOf(context.runId);
     const evidenceId = this.storeEvidence(verificationEvidence(proof, open, history));
     return {
       proof,
       open,
-      packages: this.openFailures.openPackages({ runId: context.runId, candidate, editRevision }),
+      packages: this.openFailures.openPackages({
+        checkout: candidate.checkout,
+        runId: context.runId,
+        candidate,
+        editRevision,
+      }),
       passed: proof.passed && open.length === 0,
       evidenceId,
       namedTargets: this.openFailures.openTargets({
+        checkout: candidate.checkout,
         runId: context.runId,
         candidate,
         editRevision,
@@ -1057,15 +1079,16 @@ class VerifiedCommitController implements VerifiedCommitService {
       this.tickets.delete(ticket);
       this.ticketIdentities.delete(ticket);
     }
-    const run = identity ?? this.options.context();
-    if (run === undefined) return;
+    const observed = identity ?? this.options.context();
+    if (observed === undefined) return;
     const state = {
-      runId: run.runId,
+      checkout: "facts" in observed ? observed.facts.checkout : sha256Hex(observed.workspace.root),
+      runId: observed.runId,
       candidate: identity?.facts,
       editRevision: scope.editRevision,
     };
     if (this.arrive(report, scope, state, identity?.facts.stagedTreeDigest))
-      this.logObserved(run, report, state);
+      this.logObserved(observed, report, state);
   }
 
   // The history is what the pull request's check list reads, and a red result holds a later commit:
@@ -1104,7 +1127,12 @@ class VerifiedCommitController implements VerifiedCommitService {
     // The run's identity alone is needed to hold a red result; a paused run still owes it.
     const run = this.options.context();
     if (run === undefined) return;
-    const state = { runId: run.runId, candidate: undefined, editRevision: scope.editRevision };
+    const state = {
+      checkout: sha256Hex(run.workspace.root),
+      runId: run.runId,
+      candidate: undefined,
+      editRevision: scope.editRevision,
+    };
     const red = this.arrive(report, scope, state);
     const live = this.context() !== undefined;
     if (live && report.overallStatus === "passed")
@@ -1256,7 +1284,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     const proof = this.proof;
     if (proof?.passed !== true) return false;
     const { context, facts: candidate, editRevision } = proof;
-    return this.openOn({ runId: context.runId, candidate, editRevision }).length > 0;
+    return (
+      this.openOn({ checkout: candidate.checkout, runId: context.runId, candidate, editRevision })
+        .length > 0
+    );
   }
 
   /** The untracked paths a Full-access commit leaves outside, once its verification ran (#3907). */
@@ -1294,6 +1325,7 @@ class VerifiedCommitController implements VerifiedCommitService {
       context: { ...context, readSession: undefined },
       expiresAtMs: this.now() + GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS,
       checked: {
+        checkout: proof.facts.checkout,
         runId: proof.context.runId,
         candidate: proof.facts,
         editRevision: proof.editRevision,

@@ -32,6 +32,7 @@ export interface VerificationCheckScope {
 }
 
 export interface CheckState {
+  readonly checkout: string;
   readonly runId: string;
   readonly candidate: VerifiedCommitFacts | undefined;
   readonly editRevision: number | undefined;
@@ -57,6 +58,7 @@ const MAX_ANSWERED = 16;
 // The same staged candidate on the same head and base; untracked files outside it are not compared.
 export function sameCommitCandidate(a: VerifiedCommitFacts, b: VerifiedCommitFacts): boolean {
   return (
+    a.checkout === b.checkout &&
     sameGitHeadState(a.head, b.head) &&
     sameGitHeadState(a.base, b.base) &&
     a.stagedTreeDigest === b.stagedTreeDigest &&
@@ -134,9 +136,11 @@ function afterPass(failure: OpenFailure, state: CheckState): OpenFailure | undef
   return { ...failure, answered };
 }
 
+// Keep the server-wide limit on detailed records. Only a checkout which actually lost
+// detail retains an overflow marker. No workspace paths appear in evidence.
 export class OpenFailedChecks {
   private failures: readonly OpenFailure[] = [];
-  private readonly dropped = new Set<VerificationKind>();
+  private readonly dropped = new Map<string, Set<VerificationKind>>();
 
   public constructor(private readonly limit: number = MAX_OPEN_FAILURES) {}
 
@@ -164,9 +168,13 @@ export class OpenFailedChecks {
   }
 
   private hold(added: OpenFailure, state: CheckState): void {
-    const live = this.failures.filter((failure) => !outdated(state, failure));
+    const live = this.failures.filter(
+      (failure) => failure.checkout !== state.checkout || !outdated(state, failure),
+    );
     const replaced = (failure: OpenFailure): boolean =>
-      failure.target === added.target && replaces(state, failure);
+      failure.checkout === state.checkout &&
+      failure.target === added.target &&
+      replaces(state, failure);
     // Two reports may be recorded in the other order than they arrived: the newest instant counts.
     const arrivedAtMs = Math.max(
       added.arrivedAtMs,
@@ -174,7 +182,11 @@ export class OpenFailedChecks {
     );
     const next = [...live.filter((failure) => !replaced(failure)), { ...added, arrivedAtMs }];
     const excess = Math.max(0, next.length - this.limit);
-    for (const { kind } of next.slice(0, excess)) this.dropped.add(kind);
+    for (const { checkout, kind } of next.slice(0, excess)) {
+      const dropped = this.dropped.get(checkout) ?? new Set<VerificationKind>();
+      dropped.add(kind);
+      this.dropped.set(checkout, dropped);
+    }
     this.failures = next.slice(excess);
   }
 
@@ -183,7 +195,7 @@ export class OpenFailedChecks {
     for (const result of report.results.filter(({ status }) => status === "passed")) {
       const target = scope.targetOf?.(result.kind) ?? result.kind;
       this.failures = this.failures.flatMap((failure) => {
-        if (failure.target !== target) return [failure];
+        if (failure.checkout !== state.checkout || failure.target !== target) return [failure];
         const startedAtMs = scope.admittedAtMs ?? report.startedAtMs;
         if (!answersRed(startedAtMs, failure.arrivedAtMs)) return [failure];
         return afterPass(failure, state) ?? [];
@@ -193,7 +205,7 @@ export class OpenFailedChecks {
 
   /** The kinds of the checks still red for this state, one entry per check. */
   open(state: CheckState): readonly VerificationKind[] {
-    return [...this.openByTarget(state).values(), ...this.dropped];
+    return [...this.openByTarget(state).values(), ...(this.dropped.get(state.checkout) ?? [])];
   }
 
   /**
@@ -202,24 +214,27 @@ export class OpenFailedChecks {
    */
   openPackages(state: CheckState): readonly { kind: VerificationKind; packageDir: string }[] {
     const named = this.failures
-      .filter((failure) => sameState(failure, state))
+      .filter((failure) => failure.checkout === state.checkout && sameState(failure, state))
       .map(({ kind, packageDir = "" }) => {
         return [`${kind} ${packageDir}`, { kind, packageDir }] as const;
       });
-    const forgotten = [...this.dropped].map((kind) => ({ kind, packageDir: "" }));
+    const forgotten = [...(this.dropped.get(state.checkout) ?? [])].map((kind) => ({
+      kind,
+      packageDir: "",
+    }));
     return [...new Map(named).values(), ...forgotten];
   }
 
   /** Which checks are still red for this state: the identities behind `open`. */
   openTargets(state: CheckState): readonly string[] {
-    const dropped = [...this.dropped].map((kind) => `dropped:${kind}`);
+    const dropped = [...(this.dropped.get(state.checkout) ?? [])].map((kind) => `dropped:${kind}`);
     return [...this.openByTarget(state).keys(), ...dropped];
   }
 
   private openByTarget(state: CheckState): ReadonlyMap<string, VerificationKind> {
     return new Map(
       this.failures
-        .filter((failure) => sameState(failure, state))
+        .filter((failure) => failure.checkout === state.checkout && sameState(failure, state))
         .map(({ target, kind }) => [target, kind]),
     );
   }
