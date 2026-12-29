@@ -327,41 +327,37 @@ function isTimerCallback(callee) {
   );
 }
 
-function clockOperation(statement) {
-  if (statement.type !== "ExpressionStatement") return undefined;
-  const expression = statement.expression;
-  const call = expression.type === "AwaitExpression" ? expression.argument : expression;
-  if (call.type !== "CallExpression" || call.callee.object?.name !== "vi") return undefined;
-  const method = memberName(call.callee);
-  if (method === "useFakeTimers" && call.arguments.length > 0) return "useRealTimers";
-  return method;
+// A delayed response may run long after its callback was defined. Check the
+// clock at the scheduling site so a restored host timer would fail immediately.
+function verifiesFakeClock(statement) {
+  const match = statement?.expression;
+  if (match?.type !== "CallExpression" || memberName(match.callee) !== "toBe") return false;
+  const assertion = match.callee.object;
+  if (assertion?.callee?.name !== "expect" || match.arguments[0]?.value !== true) return false;
+  const probe = assertion.arguments[0];
+  return probe?.callee?.object?.name === "vi" && memberName(probe.callee) === "isFakeTimers";
 }
 
-// A fake network response can model latency while the test drives its own clock.
-// A direct sleep, an optional clock install or a restored clock still needs a diagnostic.
-function drivesFixtureTimer(block, node) {
-  const commands = block.body.map(clockOperation);
-  const fixture = block.body.indexOf(node);
-  const install = commands.indexOf("useFakeTimers");
-  const advance = commands.indexOf("advanceTimersByTimeAsync", fixture + 1);
-  return (
-    install >= 0 &&
-    install < fixture &&
-    advance > fixture &&
-    !commands.slice(install, advance).includes("useRealTimers")
-  );
+function clockInstallation(statement) {
+  const call = statement.expression;
+  if (call?.callee?.object?.name !== "vi") return undefined;
+  const method = memberName(call.callee);
+  if (method === "useFakeTimers" && call.arguments.length === 0) return true;
+  if (["useRealTimers", "useFakeTimers"].includes(method)) return false;
+  return undefined;
 }
 
 function isVirtualFixture(sourceCode, node) {
   const ancestors = sourceCode.getAncestors(node);
-  const owner = ancestors.findLast(
-    (part) => FUNCTIONS.has(part.type) && part.parent?.type !== "NewExpression",
-  );
-  if (owner?.async !== true) return false;
-  const block = sourceCode.getAncestors(owner).findLast((part) => part.type === "BlockStatement");
-  if (!block) return false;
-  const outer = ancestors[ancestors.indexOf(block) + 1];
-  return outer !== owner && drivesFixtureTimer(block, outer);
+  const statement = ancestors.findLast((part) => part.parent?.type === "BlockStatement");
+  if (statement?.type !== "ExpressionStatement") return false;
+  const block = statement.parent;
+  if (!verifiesFakeClock(block.body[block.body.indexOf(statement) - 1])) return false;
+  const parent = sourceCode.getAncestors(block).findLast((part) => part.type === "BlockStatement");
+  if (!parent) return false;
+  const registration = ancestors[ancestors.indexOf(parent) + 1];
+  const before = parent.body.slice(0, parent.body.indexOf(registration));
+  return before.map(clockInstallation).findLast((item) => item !== undefined) === true;
 }
 
 function isFixedSleep(sourceCode, node) {

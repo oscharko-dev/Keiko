@@ -29,7 +29,7 @@ function queriedById(target, query) {
   return binding.type === "VariableDeclarator" && binding.id.name === target.name;
 }
 
-function readKind(node, target, query) {
+function readKind(source, node, target, query) {
   const matcher = name(node.callee);
   if (matcher === "toHaveFocus") return "focus";
   if (
@@ -42,7 +42,7 @@ function readKind(node, target, query) {
     queriedById(target, query)
   )
     return "status";
-  return stateRead(target);
+  return stateRead(source, target);
 }
 
 function isInteraction(node) {
@@ -55,10 +55,10 @@ function enclosingFunction(source, node) {
   return source.getAncestors(node).findLast((ancestor) => ancestor.type.includes("Function"));
 }
 
-function stateRead(node) {
-  const member = name(node);
-  if (member === "activeElement") return "focus";
-  if (["scrollTop", "scrollLeft"].includes(member)) return "scroll";
+function stateRead(source, node) {
+  const members = source.getTokens(node).map((token) => token.value);
+  if (members.includes("activeElement")) return "focus";
+  if (members.includes("scrollTop") || members.includes("scrollLeft")) return "scroll";
   return undefined;
 }
 
@@ -80,16 +80,15 @@ function checkAssertion(context, pending, node, owner) {
   const outer = waitOwner(source, owner);
   const matcher = name(node.callee);
   if (outer && /^toHaveBeenCalled/u.test(matcher)) {
-    pending.set(outer, { mock: true });
+    pending.set(outer, { ...pending.get(outer), mock: true });
     return;
   }
   const sequence = pending.get(outer ?? owner);
   if (!sequence) return;
   if (sequence.mock) {
     checkMockResult(context, node, target, outer);
-    return;
   }
-  checkQueryResult(context, node, target, sequence, outer);
+  if (sequence.query) checkQueryResult(context, node, target, sequence, outer);
 }
 
 function checkMockResult(context, node, target, outer) {
@@ -100,7 +99,7 @@ function checkMockResult(context, node, target, outer) {
 }
 
 function checkQueryResult(context, node, target, sequence, outer) {
-  const kind = readKind(node, target, sequence.query);
+  const kind = readKind(context.sourceCode, node, target, sequence.query);
   if (!kind) return;
   const key = kind + "/" + context.sourceCode.getText(node);
   if (outer) sequence.observed.add(key);
