@@ -16,11 +16,15 @@ import type { KnowledgeStore } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "../deps.js";
 import type { RouteResult } from "../routes.js";
 import {
-  centralEmbeddingModelOption,
+  captureScopedKnowledgeEmbeddingEpoch,
   createEmbeddingAdapter,
   scopeStateFailure,
   selectedCapsulesForScope,
 } from "../local-knowledge-grounded-qa.js";
+import {
+  KnowledgeEmbeddingEpochChanged,
+  knowledgeEmbeddingEpochIsCurrent,
+} from "../knowledge-embedding-epoch.js";
 
 export type EditorLocalKnowledgeOutcome =
   | {
@@ -63,6 +67,7 @@ export async function retrieveEditorLocalKnowledge(
   if (stateFailure !== undefined) {
     return { kind: "not-ready", reason: stateFailure.reason, message: stateFailure.message };
   }
+  const epoch = captureScopedKnowledgeEmbeddingEpoch(deps, store);
   const adapter = createEmbeddingAdapter(deps);
   if ("status" in adapter) {
     return { kind: "conflict", routeResult: adapter };
@@ -72,7 +77,7 @@ export async function retrieveEditorLocalKnowledge(
       store,
       embeddingAdapter: adapter,
       signal,
-      ...centralEmbeddingModelOption(deps, store),
+      ...epoch.searchOptions,
       ...(correlationId === undefined ? {} : { logContext: { correlationId } }),
     },
     {
@@ -81,6 +86,11 @@ export async function retrieveEditorLocalKnowledge(
       ...(scope.kind === "capsule-set" ? { capsuleSetId: scope.capsuleSetId } : {}),
     },
   );
+  // The model or its index can change while retrieval is waiting for the provider.
+  if (!knowledgeEmbeddingEpochIsCurrent(deps, store, epoch)) {
+    const changed = new KnowledgeEmbeddingEpochChanged();
+    return { kind: "not-ready", reason: changed.code, message: changed.message };
+  }
   return {
     kind: "ok",
     references: retrieval.references,

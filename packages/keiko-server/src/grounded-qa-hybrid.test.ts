@@ -4551,6 +4551,42 @@ function fixtureGroundedResponse(modelId: string, content: string): NormalizedRe
   };
 }
 
+it("withholds editor evidence when the retrieval spans a cutover", async () => {
+  const knowledgeStore = openKnowledgeStore({
+    dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+  });
+  const resume = deferred<undefined>();
+  try {
+    adoptActiveCentralEmbedding(knowledgeStore, CUTOVER_OLD);
+    const pods = await seedCutoverPods(knowledgeStore, 1);
+    const [capsuleId] = pods;
+    if (capsuleId === undefined) throw new TypeError("Expected a fixture Pod");
+    await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+    const read = deferred<boolean>();
+    connectorReadGate.afterRead = async (result, modelId): Promise<void> => {
+      read.resolve(result.references.length > 0 && modelId === CUTOVER_OLD.modelId);
+      await resume.promise;
+    };
+    const pending = retrieveEditorLocalKnowledge(
+      { ...cutoverDeps(), config: canonicalCutoverConfig() },
+      knowledgeStore,
+      { kind: "capsule", capsuleId, connectedAtMs: NOW },
+      CUTOVER_QUESTION,
+      new AbortController().signal,
+      "editor-cutover",
+    );
+    try {
+      expect(await Promise.race([read.promise, pending.then(() => false)])).toBe(true);
+      expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+    } finally {
+      resume.resolve(undefined);
+    }
+    expect(await pending).toMatchObject({ kind: "not-ready", reason: "GROUNDING_SCOPE_CHANGED" });
+  } finally {
+    knowledgeStore.close();
+  }
+});
+
 it.each([true, false])(
   "editor refuses a reachable foreign Pod with an embedding provider available: %s",
   async (embeddingConfigured) => {
