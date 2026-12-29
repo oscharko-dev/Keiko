@@ -897,7 +897,7 @@ export async function handleGetEmbeddingMigration(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(() => {
-    const env = openStoreForDeps(deps);
+    const env = openKnowledgeStoreForDeps(deps, { recover: false });
     const correlationId = correlationIdOrUnknown(ctx.correlationId);
     try {
       return {
