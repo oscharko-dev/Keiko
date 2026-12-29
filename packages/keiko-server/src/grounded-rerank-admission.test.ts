@@ -63,10 +63,10 @@ describe("reranker candidate preparation", () => {
   });
 
   it("ends the pause when a readiness check succeeds", async () => {
-    const send = vi.fn(async (): Promise<RerankOutcome> => ({
+    const send = vi.fn<() => Promise<RerankOutcome>>().mockResolvedValue({
       ok: true,
       value: { modelId: "test-reranker", results: [{ index: 1 }] },
-    }));
+    });
     send.mockResolvedValueOnce({ ok: false, kind: "timeout" });
     const read = vi.fn((id: string) => id);
     const deps = depsWith(config, send);
@@ -87,7 +87,10 @@ describe("reranker candidate preparation", () => {
   it("releases a probe after a local read fails", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(0);
-    const send = vi.fn(async (): Promise<RerankOutcome> => ({ ok: false, kind: "timeout" }));
+    const send = vi.fn<() => Promise<RerankOutcome>>().mockResolvedValue({
+      ok: false,
+      kind: "timeout",
+    });
     const deps = depsWith(config, send);
     const selection = pair(deps, (id) => id);
     try {
@@ -114,7 +117,10 @@ describe("reranker candidate preparation", () => {
     GROUNDING_LIMIT_CEILINGS.maxRerankCandidates,
   ])("reads no excerpts from a paused pool of %i", async (size) => {
     const read = vi.fn((id: number) => String(id));
-    const send = vi.fn(async (): Promise<RerankOutcome> => ({ ok: false, kind: "timeout" }));
+    const send = vi.fn<() => Promise<RerankOutcome>>().mockResolvedValue({
+      ok: false,
+      kind: "timeout",
+    });
     const deps = depsWith(config, send);
     const candidates = Array.from({ length: size + 1 }, (_, index) => index);
     const selection = {

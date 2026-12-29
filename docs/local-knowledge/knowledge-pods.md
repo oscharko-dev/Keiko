@@ -443,15 +443,15 @@ A reranker that leaves a call unanswered until its deadline is not asked again f
 it holds one answer and not every one after it; those answers keep the fused order. After the pause
 one call asks it again. The readiness check asks it at any time, and an answer ends the pause.
 
-During that pause Keiko skips reading and preparing excerpts for the reranker. For a Knowledge
-Pod, `candidateCount` is the bounded pool considered for the configured provider, `documentCount`
-counts the excerpts prepared for a request, and `keptCount` counts the passages the selection
-returns. A paused provider can therefore show 64 candidates, zero documents and 16 kept in the
-original order. A prepared document does not prove that the provider received it. A disabled or
-policy-denied reranker reports the initial candidate count and zero prepared documents.
+During that pause the Knowledge Pod reference reranker skips reading and preparing excerpts.
+For a configured Pod reranker, `candidateCount` is the bounded pool considered for the provider,
+`documentCount` counts the excerpts prepared for a request, and `keptCount` counts the passages the
+selection returns. A paused provider can therefore show 64 candidates, zero documents and 16 kept
+in the original order. Delivery to the provider is a separate step. A disabled or policy-denied
+reranker reports the initial candidate count and zero prepared documents.
 The reported `latencyMs` measures transport, including admission to the gateway spend budget.
-The Activity Log operation duration includes local preparation and final selection too. Neither
-duration measures the whole wait for the answer.
+The Activity Log operation duration includes local preparation and final selection too. Both
+measurements cover only the ranking stage.
 
 When the search model does not answer a question, the Pod is searched by keywords only. The answer
 says so with a calm notice that leads to Settings → Models.
