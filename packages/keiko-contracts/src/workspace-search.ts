@@ -406,12 +406,13 @@ export function regexSafetyIssue(source: string): string | undefined {
   return undefined;
 }
 
-function regexEscapeToken(character: string): string | undefined {
+function regexEscapeToken(character: string, inClass: boolean): string | undefined {
   switch (character) {
     case "b":
       return String.raw`\b`;
     case "B":
-      return String.raw`\B`;
+      // Inside a class the legacy escape denotes a literal B. Unicode mode requires it bare.
+      return inClass ? "B" : String.raw`\B`;
     case "d":
       return String.raw`\d`;
     case "D":
@@ -468,7 +469,7 @@ function safeRegexCharacterClass(
     if (character === "\\") {
       const escapedCharacter = source[index + 1];
       if (escapedCharacter === undefined) return undefined;
-      output += regexEscapeToken(escapedCharacter) ?? RegExp.escape(escapedCharacter);
+      output += regexEscapeToken(escapedCharacter, true) ?? RegExp.escape(escapedCharacter);
       index += 1;
     } else if (character === "^" && index === start + 1) {
       output += "^";
@@ -499,7 +500,7 @@ function safeRegexSource(source: string): string | undefined {
     if (character === "\\") {
       const escapedCharacter = source[index + 1];
       if (escapedCharacter === undefined) return undefined;
-      output += regexEscapeToken(escapedCharacter) ?? RegExp.escape(escapedCharacter);
+      output += regexEscapeToken(escapedCharacter, false) ?? RegExp.escape(escapedCharacter);
       index += 1;
     } else {
       output += regexOperatorToken(character) ?? RegExp.escape(character);

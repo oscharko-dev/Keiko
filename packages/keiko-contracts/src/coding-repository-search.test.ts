@@ -33,6 +33,13 @@ describe("bounded coding repository handler contracts", () => {
       ),
     ).toBeUndefined();
   });
+  it.each(["\\-", "\\_", "\\:", "items{", "[\\B]"])(
+    "accepts the legacy search pattern %s in model repository requests",
+    (query) => {
+      expect(isCodingRepositoryRequest({ ...search, mode: "regex", query })).toBe(true);
+    },
+  );
+
   it.each([search, read])("accepts a bounded request %j", (value) => {
     expect(isCodingRepositoryRequest(value)).toBe(true);
   });

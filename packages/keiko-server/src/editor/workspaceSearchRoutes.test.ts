@@ -925,10 +925,8 @@ describe("POST /api/editor/workspace-search/replace-preview", () => {
   });
 
   it("accepts a validator-approved regex containing an unescaped quantifier-like character instead of crashing", async () => {
-    // "items{" is valid, non-ReDoS Annex-B regex syntax without the unicode ("u") flag but throws
-    // a SyntaxError under it ("Incomplete quantifier"); `regexSafetyIssue` and the sibling search
-    // route's matcher both validate/match without "u", so this route's own RegExp construction
-    // must not add "u" either, or a validator-approved query would crash instead of previewing.
+    // The shared compiler quotes the unmatched brace before Unicode compilation.
+    // Preview must use that same grammar even when the raw pattern would throw.
     await writeFile(join(root, "src", "flags.ts"), 'export const label = "items{";\n', "utf8");
 
     const result = await handleEditorWorkspaceReplacePreview(
@@ -1511,6 +1509,7 @@ describe("applying replace previews with long replacements and many matches", ()
 
   it.each([
     ["regex", "(.)", "<$1>", "a😀b", "<a><😀><b>", 3, false],
+    ["regex", "[\\B](.)", "<$1>", "B😀", "<😀>", 1, false],
     ["regex", "z*", "|", "a😀b", "|a|😀|b|", 4, false],
     ["literal", "cat", "dog", "cat catalog cat", "dog catalog dog", 2, true],
     ["regex", "(cat)", "<$1>", "cat catalog cat", "<cat> catalog <cat>", 2, true],

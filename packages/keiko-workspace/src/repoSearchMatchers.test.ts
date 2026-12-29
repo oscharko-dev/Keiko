@@ -73,6 +73,18 @@ describe("trusted literal query interpretation", () => {
     );
     expect(() => buildMatcher({ ...query, kind: "regex" }, interpretation)).toThrow("exact-text");
   });
+
+  it.each([
+    ["\\-", "-"],
+    ["\\_", "_"],
+    ["\\:", ":"],
+    ["items{", "items{"],
+    ["[\\B]", "B"],
+  ])("finds the legacy search pattern %s in repository text", (source, literal) => {
+    const matcher = buildMatcher({ ...nlq(source), kind: "regex" });
+    expect(matcher.match(literal)).toBeGreaterThan(0);
+  });
+
   it("cannot turn the regex lane into a bypass of its canonical safety gate", () => {
     const query = { ...nlq("(a+)+"), kind: "regex" as const };
     expect(() => buildMatcher(query)).toThrow("unsafe");
