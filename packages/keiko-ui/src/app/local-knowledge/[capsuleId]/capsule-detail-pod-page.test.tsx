@@ -569,8 +569,11 @@ describe("CapsuleDetail — the pod page header", () => {
 describe("CapsuleDetail — the documents' state follows the page's state", () => {
   it.each([true, false])("hands focus from Continue to Pause only while held: %s", async (stay) => {
     const user = userEvent.setup();
-    const response = Promise.withResolvers<Awaited<ReturnType<typeof okAction>>>();
-    const resumeImpl = vi.fn(() => response.promise);
+    let release!: (value: Awaited<ReturnType<typeof okAction>>) => void;
+    const promise = new Promise<Awaited<ReturnType<typeof okAction>>>((resolve) => {
+      release = resolve;
+    });
+    const resumeImpl = vi.fn(() => promise);
     const read = vi.fn().mockResolvedValueOnce(INTERRUPTED_POD).mockResolvedValue(PROCESSING_ONE);
     render(<CapsuleDetail fetchDetailImpl={read} resumeImpl={resumeImpl} />);
     const button = await screen.findByRole("button", { name: "Resume interrupted processing" });
@@ -584,7 +587,7 @@ describe("CapsuleDetail — the documents' state follows the page's state", () =
 
     const outside = screen.getByRole("button", { name: "Delete Knowledge Pod Fresh Pod" });
     if (!stay) outside.focus();
-    response.resolve(await okAction());
+    release(await okAction());
     const pause = await screen.findByRole("button", { name: "Pause" });
     expect(stay ? pause : outside).toHaveFocus();
   });

@@ -129,10 +129,10 @@ describe("coding-runtime repeatability", () => {
 
   it.each(CODING_PERFORMANCE_METRICS)("names a missing %s in the inputs", (key) => {
     const broken = structuredClone(calibration);
-    delete broken.samples[1][key];
+    Reflect.deleteProperty(broken.samples[1], key);
     expect(() => codingRuntimeRepeatability(broken, budget)).toThrow(key);
     const limits = structuredClone(budget);
-    delete limits.maximumP95Ms[key];
+    Reflect.deleteProperty(limits.maximumP95Ms, key);
     expect(() => codingRuntimeRepeatability(calibration, limits)).toThrow(key);
   });
 

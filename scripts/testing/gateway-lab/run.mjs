@@ -159,7 +159,8 @@ export async function runCase(entry, ctx) {
   } catch (error) {
     // Only a case assertion can supply a verdict. Let the CLI report an interrupted lab
     // through its exit-2 path without printing arbitrary client output.
-    if (!(error instanceof CaseFailure)) throw new Error(`case interrupted: ${entry.id}`);
+    if (!(error instanceof CaseFailure))
+      throw new Error(`case interrupted: ${entry.id}`, { cause: error });
     const reason = error.message;
     const gatewayRefusals = ctx.tap.refusals(started);
     return {

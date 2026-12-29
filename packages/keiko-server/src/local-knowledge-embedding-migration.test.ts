@@ -1333,7 +1333,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     const target = depsFor(tmp, NEW_MODEL, {
       takesText: async (text) => {
         submitted.push(text);
-        if (late === undefined) late = await indexedPod(active, tmp, "beta");
+        late ??= await indexedPod(active, tmp, "beta");
         return true;
       },
     });

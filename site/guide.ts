@@ -47,7 +47,9 @@ function followLocation(entries: ReadingEntry[]): void {
           );
     mark(current ? "#" + current.id : "");
   };
-  if (document.onscrollend !== undefined) {
+  // Older engines lack the event, whatever the DOM types say.
+  const scrollEnd: unknown = Reflect.get(document, "onscrollend");
+  if (scrollEnd !== undefined) {
     document.addEventListener("scrollend", followScroll);
     return;
   }

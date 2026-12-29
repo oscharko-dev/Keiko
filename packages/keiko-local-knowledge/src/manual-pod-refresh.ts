@@ -343,6 +343,20 @@ function crawlRefreshSource(
   );
 }
 
+function recordRefresh(
+  deps: RefreshHtmlManualPodDeps,
+  crawlRunId: string,
+  input: Parameters<typeof computeManualRefreshChangeSummary>[0],
+): ReturnType<typeof computeManualRefreshChangeSummary> {
+  const changeSummary = computeManualRefreshChangeSummary(input);
+  updateHtmlManualRefreshState(deps.store, deps.capsuleId, deps.sourceId, {
+    lastRefreshedAt: input.refreshedAt,
+    lastCrawlRunId: crawlRunId,
+    changeSummaryJson: JSON.stringify(changeSummary),
+  });
+  return changeSummary;
+}
+
 async function refreshHtmlManualPodInTurn(
   deps: RefreshHtmlManualPodDeps,
 ): Promise<RefreshHtmlManualPodResult> {
@@ -369,7 +383,7 @@ async function refreshHtmlManualPodInTurn(
         newPages: pagesToFingerprints(crawl),
       };
 
-  const changeSummary = computeManualRefreshChangeSummary({
+  const changeSummary = recordRefresh(deps, crawlRunId, {
     priorFingerprints,
     newPages: applied.newPages,
     crawl,
@@ -379,11 +393,6 @@ async function refreshHtmlManualPodInTurn(
     applied: willApply,
     confirmedWithdrawals,
     refreshedAt: now,
-  });
-  updateHtmlManualRefreshState(store, capsuleId, sourceId, {
-    lastRefreshedAt: now,
-    lastCrawlRunId: crawlRunId,
-    changeSummaryJson: JSON.stringify(changeSummary),
   });
 
   const capsule = getCapsule(store, capsuleId);

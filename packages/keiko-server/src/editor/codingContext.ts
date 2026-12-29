@@ -238,6 +238,22 @@ async function rerankCodingContext(
   return { ...pack, excerpts: withContextRanks(ordered) };
 }
 
+// The excerpts must still come from the index that is current when they are handed on.
+function checkKnowledgeStillCurrent(
+  context: AssembleCodingContextDeps,
+  pack: CodingContextPack,
+  epoch: KnowledgeEmbeddingEpoch | undefined,
+): void {
+  if (epoch === undefined) return;
+  if (!pack.excerpts.some(({ citation }) => citation.sourceKind === "local-knowledge")) return;
+  checkEditorKnowledgeEpoch(
+    context.deps,
+    context.correlationId,
+    epoch,
+    context.editorOperation ?? "context",
+  );
+}
+
 export async function assembleCodingContext(
   request: CodingContextRequest,
   context: AssembleCodingContextDeps,
@@ -269,18 +285,8 @@ export async function assembleCodingContext(
     providers: codingProviders(request, providerContext, lease),
     tierForSourceKind: tierForCodingContextSource,
   });
-  const hasKnowledge = pack.excerpts.some(
-    ({ citation }) => citation.sourceKind === "local-knowledge",
-  );
   const check = (): void => {
-    if (epoch !== undefined && hasKnowledge) {
-      checkEditorKnowledgeEpoch(
-        context.deps,
-        context.correlationId,
-        epoch,
-        context.editorOperation ?? "context",
-      );
-    }
+    checkKnowledgeStillCurrent(context, pack, epoch);
   };
   check();
   const ranked = await rerankCodingContext(

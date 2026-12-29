@@ -1670,8 +1670,11 @@ describe("CapsuleDetail — large-document progress", () => {
 
   it("keeps the large-document Resume button focused and admits just one request", async () => {
     const user = userEvent.setup();
-    const response = Promise.withResolvers<{ ok: true; capsuleId: KnowledgeCapsuleId }>();
-    const resumeImpl = vi.fn(() => response.promise);
+    let release!: (value: { ok: true; capsuleId: KnowledgeCapsuleId }) => void;
+    const promise = new Promise<{ ok: true; capsuleId: KnowledgeCapsuleId }>((resolve) => {
+      release = resolve;
+    });
+    const resumeImpl = vi.fn(() => promise);
     render(
       <CapsuleDetail
         fetchDetailImpl={resolveDetail(detailWithLargeDocs(largeDocumentHealth()))}
@@ -1688,7 +1691,7 @@ describe("CapsuleDetail — large-document progress", () => {
     await user.keyboard("{Enter}");
     await user.click(button);
     expect(resumeImpl).toHaveBeenCalledExactlyOnceWith(FULL_DETAIL.capsule.id);
-    response.resolve({ ok: true, capsuleId: FULL_DETAIL.capsule.id });
+    release({ ok: true, capsuleId: FULL_DETAIL.capsule.id });
     await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
     expect(button).toHaveFocus();
   });

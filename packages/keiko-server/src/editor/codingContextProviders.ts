@@ -838,6 +838,24 @@ function localKnowledgeExcerpts(
   return excerpts;
 }
 
+function knowledgeOutcome(
+  ctx: ProviderContext,
+  store: ReturnType<typeof openStoreForDeps>["store"],
+  outcome: Awaited<ReturnType<typeof retrieveEditorLocalKnowledge>>,
+): ProviderOutcome {
+  if (outcome.kind === "conflict") {
+    return { excerpts: [], omission: omission("local-knowledge", "denied") };
+  }
+  if (outcome.kind === "not-ready" || outcome.noEvidence) {
+    return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
+  }
+  ctx.onKnowledgeRead?.(outcome.epoch);
+  return {
+    excerpts: localKnowledgeExcerpts(ctx, store, outcome.references),
+    omission: undefined,
+  };
+}
+
 export async function runLocalKnowledgeProvider(
   ctx: ProviderContext,
   input: {
@@ -870,17 +888,7 @@ export async function runLocalKnowledgeProvider(
       ctx.correlationId,
       ctx.editorOperation ?? "context",
     );
-    if (outcome.kind === "conflict") {
-      return { excerpts: [], omission: omission("local-knowledge", "denied") };
-    }
-    if (outcome.kind === "not-ready" || outcome.noEvidence) {
-      return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
-    }
-    ctx.onKnowledgeRead?.(outcome.epoch);
-    return {
-      excerpts: localKnowledgeExcerpts(ctx, env.store, outcome.references),
-      omission: undefined,
-    };
+    return knowledgeOutcome(ctx, env.store, outcome);
   } catch {
     return { excerpts: [], omission: omission("local-knowledge", "unavailable") };
   } finally {

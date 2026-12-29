@@ -122,13 +122,16 @@ function validateStudyInputs(calibration, budget) {
   const count = batches * samplesPerBatch;
   if (!Array.isArray(calibration.samples) || calibration.samples.length !== count)
     throw new TypeError(`calibration sample count must be ${String(count)}`);
-  for (const metric of CODING_PERFORMANCE_METRICS) {
-    if (!Number.isFinite(budget?.maximumP95Ms?.[metric]))
-      throw new TypeError(`missing or invalid budget metric: ${metric}`);
-    for (const [index, sample] of calibration.samples.entries()) {
-      if (!Number.isFinite(sample?.[metric]))
-        throw new TypeError(`missing or invalid ${metric} in sample ${String(index + 1)}`);
-    }
+  for (const metric of CODING_PERFORMANCE_METRICS)
+    validateMetricInputs(calibration.samples, budget, metric);
+}
+
+function validateMetricInputs(samples, budget, metric) {
+  if (!Number.isFinite(budget?.maximumP95Ms?.[metric]))
+    throw new TypeError(`missing or invalid budget metric: ${metric}`);
+  for (const [index, sample] of samples.entries()) {
+    if (!Number.isFinite(sample?.[metric]))
+      throw new TypeError(`missing or invalid ${metric} in sample ${String(index + 1)}`);
   }
 }
 

@@ -105,6 +105,20 @@ export function buildLocalKnowledgeScope(
   return { kind: "capsule-set", capsuleSetId: capsuleSetId as CapsuleSetId, connectedAtMs: 0 };
 }
 
+function staleRetrieval(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  operation: EditorContextOperation | "local-knowledge/retrieve",
+): Extract<EditorLocalKnowledgeOutcome, { readonly kind: "not-ready" }> {
+  const changed = editorScopeChanged(
+    deps,
+    correlationId,
+    operation,
+    operation === "local-knowledge/retrieve",
+  );
+  return { kind: "not-ready", reason: changed.code, message: changed.message };
+}
+
 export async function retrieveEditorLocalKnowledge(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -143,13 +157,7 @@ export async function retrieveEditorLocalKnowledge(
   );
   // The model or its index can change while retrieval is waiting for the provider.
   if (!knowledgeEmbeddingEpochIsCurrent(deps, store, epoch)) {
-    const changed = editorScopeChanged(
-      deps,
-      correlationId,
-      operation,
-      operation === "local-knowledge/retrieve",
-    );
-    return { kind: "not-ready", reason: changed.code, message: changed.message };
+    return staleRetrieval(deps, correlationId, operation);
   }
   return {
     kind: "ok",

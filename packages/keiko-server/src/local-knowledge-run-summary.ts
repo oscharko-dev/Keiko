@@ -47,14 +47,20 @@ export function latestRunErrorCode(
     : undefined;
 }
 
+function resumableJobId(job: LatestIndexingJob): string | undefined {
+  if (job.status !== "running") return undefined;
+  return indexingRecoveryState(job.capsuleId, job) === "resumable" ? job.id : undefined;
+}
+
 function projectJob(
   job: LatestIndexingJob,
   progress: PodReadingCounters | undefined,
 ): LocalKnowledgeCapsuleRunSummary | undefined {
   if (!isJobStatus(job.status)) return undefined;
   const running = job.status === "running";
-  const resumable = running && indexingRecoveryState(job.capsuleId, job) === "resumable";
+  const resumeJobId = resumableJobId(job);
   const lastErrorCode = safeErrorCode(job.lastErrorCode);
+  const largeDocument = running ? progress?.largeDocument : undefined;
   return {
     status: job.status,
     startedAt: job.startedAt,
@@ -65,10 +71,8 @@ function projectJob(
     resumableDocuments: progress?.resumableDocuments ?? 0,
     ...(job.finishedAt === null ? {} : { finishedAt: job.finishedAt }),
     ...(lastErrorCode === undefined ? {} : { lastErrorCode }),
-    ...(resumable ? { resumeJobId: job.id } : {}),
-    ...(running && progress?.largeDocument !== undefined
-      ? { largeDocument: progress.largeDocument }
-      : {}),
+    ...(resumeJobId === undefined ? {} : { resumeJobId }),
+    ...(largeDocument === undefined ? {} : { largeDocument }),
   };
 }
 
