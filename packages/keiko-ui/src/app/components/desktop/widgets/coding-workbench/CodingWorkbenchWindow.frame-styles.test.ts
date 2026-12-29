@@ -4,15 +4,24 @@ import { describe, expect, it } from "vitest";
 
 const css = readFileSync(join(import.meta.dirname, "CodingWorkbenchWindow.module.css"), "utf8");
 
-function cssBlock(selector: string): string {
-  const start = css.indexOf(`${selector} {`);
+function cssBlock(selector: string, sheet = css): string {
+  const start = sheet.indexOf(`${selector} {`);
   expect(start, `missing CSS rule ${selector}`).toBeGreaterThanOrEqual(0);
-  const end = css.indexOf("}", start);
+  const end = sheet.indexOf("}", start);
   expect(end, `unterminated CSS rule ${selector}`).toBeGreaterThan(start);
-  return css.slice(start, end + 1);
+  return sheet.slice(start, end + 1);
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("wraps actions before squeezing a long task name into isolated letters", () => {
+    const history = readFileSync(join(import.meta.dirname, "CodingHistory.module.css"), "utf8");
+    expect(cssBlock(".cmpSessionBar", history)).toContain("flex-wrap: wrap;");
+    const name = cssBlock(".cmpSessionIdentity", history);
+    expect(name).toContain("min-width: min(14ch, 100%);");
+    expect(name).toContain("overflow-wrap: anywhere;");
+    expect(name).toContain("line-clamp: 2;");
+  });
+
   it("keeps the restoration alert at text height in the column layout of a history preview", () => {
     const status = readFileSync(
       join(import.meta.dirname, "CodingWorkbenchRunStatus.module.css"),

@@ -245,7 +245,8 @@
 }
 /* #4586: the task is the header's first fact, the window chrome around it stays quiet. */
 .cmpSessionIdentity {
-  min-width: 0;
+  /* Let the actions wrap together while a useful part of the task still fits. */
+  min-width: min(14ch, 100%);
   flex: 1;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
