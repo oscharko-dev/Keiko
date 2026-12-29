@@ -4,6 +4,7 @@ import { InlineMessage } from "../shared/InlineMessage";
 import styles from "./connectors.module.css";
 
 const GLYPH = { hint: Icons.plug, warn: Icons.alert, danger: Icons.error };
+const AlertIcon = Icons.alert;
 
 /** A card or form outcome. Repeated verification guidance has its own live region. */
 export function ConnectorMessage({
@@ -55,7 +56,7 @@ export function FieldMessage({
       role={error === undefined ? undefined : "alert"}
       data-tone={error === undefined ? "hint" : "warn"}
     >
-      {error === undefined ? null : <Icons.alert size={15} />}
+      {error === undefined ? null : <AlertIcon size={15} />}
       {error ?? hint}
     </span>
   );

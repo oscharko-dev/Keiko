@@ -98,6 +98,8 @@ export function CodingWorkbenchSchedules({
   );
 }
 
+const ClockIcon = Icons.clock;
+
 function useReportPlanned(
   schedules: readonly CodingWorkbenchSchedule[],
   onPlanned: ((count: number) => void) | undefined,
@@ -135,7 +137,7 @@ function ClosedSchedules({ view }: { readonly view: ScheduleView }): ReactNode {
           compact
           tone="hint"
           announce
-          icon={<Icons.clock size={16} />}
+          icon={<ClockIcon size={16} />}
           title={t("codingWorkbench.schedules.title")}
           body={summary}
         />

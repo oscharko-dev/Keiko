@@ -305,6 +305,8 @@ async function checkCommand(
 test("installed Editor runs a clean check and reports a lint failure without Docker or Podman @installed-verification", async ({
   page,
 }) => {
+  // Skipped outside the release lab: this journey drives the installed artifact, which only the
+  // lab provides.
   test.skip(artifactUnderTest() === undefined, "Requires the installed release-lab artifact.");
   test.setTimeout(180_000);
   const { probeBackends } = await import("@oscharko-dev/keiko-sandbox");

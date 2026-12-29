@@ -34,7 +34,7 @@ interface SlotScopeProps {
   readonly children: ReactNode;
 }
 
-function FurtherWorkbenchScope({ slot, children }: SlotScopeProps): ReactNode {
+function FurtherWorkbenchScope({ slot, children }: Omit<SlotScopeProps, "windowId">): ReactNode {
   const workspace = useActiveWorkspaceState(slot);
   const refresh = useEffectEvent((): void => {
     void workspace.refresh();

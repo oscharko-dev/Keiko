@@ -204,6 +204,8 @@ function useAddReviewLines(
   return { tooLong: text.length > room, submit };
 }
 
+const AlertIcon = Icons.alert;
+
 function NotesTooLong(): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
@@ -212,7 +214,7 @@ function NotesTooLong(): ReactNode {
         compact
         announce
         tone="warn"
-        icon={<Icons.alert />}
+        icon={<AlertIcon />}
         title={t("codingWorkbench.changes.notesTooLong")}
       />
     </div>
@@ -227,7 +229,7 @@ export function ReviewDraftActions({
   readonly addReferences: () => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const [pending, setConfirm] = useState<MarkedLines["items"]>();
+  const [pending, setPending] = useState<MarkedLines["items"]>();
   const confirm = pending === references.items;
   const line = references.items.find((one) => one.reference === references.edit?.reference);
   const hasNotes =
@@ -241,7 +243,7 @@ export function ReviewDraftActions({
     returnToClear.current = confirm;
   }, [confirm, line]);
   if (confirm)
-    return <DiscardComments keep={() => setConfirm(undefined)} discard={references.clear} />;
+    return <DiscardComments keep={() => setPending(undefined)} discard={references.clear} />;
   return (
     <div className={`${styles.cmpReviewFooter} ${notes.cmpControls}`}>
       {line === undefined ? null : <ReviewComment line={line} references={references} />}
@@ -250,7 +252,7 @@ export function ReviewDraftActions({
       <Button
         ref={clear}
         variant="ghost"
-        onClick={() => (hasNotes ? setConfirm(references.items) : references.clear())}
+        onClick={() => (hasNotes ? setPending(references.items) : references.clear())}
       >
         {t("codingWorkbench.changes.clearReferences")}
       </Button>
