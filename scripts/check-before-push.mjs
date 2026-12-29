@@ -37,6 +37,7 @@ import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
+import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
 import { workflowScan } from "./lib/workflow-scan.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
@@ -148,7 +149,7 @@ export const OTHER_STEPS = Object.freeze({
   "not run here: a shell search over the workflow files": [
     "workflow-hygiene/Assert all action references are pinned to 40-hex SHAs",
   ],
-  "not run here: this check does not run actionlint; npm run ci:local does": [
+  "run here: the pinned actionlint over workflow files": [
     "workflow-hygiene/Run actionlint",
   ],
   "GitHub only: it needs the hosted macOS or Windows runner": [
@@ -474,6 +475,19 @@ function runWorkflowScan(workflows, { cwd }) {
   return { failed: result.code === 0 ? [] : [WORKFLOW_SCAN] };
 }
 
+/** The complete set of workflows, including those with no PR trigger, can affect the scan. */
+export function extraAnalysis(cwd, base, git) {
+  const paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD");
+  if (paths === undefined) throw new Error("Cannot determine the CodeQL input languages");
+  const changed = paths.split("\0").filter(Boolean);
+  const run = (name, args) => spawnSync(executableFor(name, cwd), args, {
+    cwd, encoding: "utf8", maxBuffer: 2 ** 26, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const actionlint = workflowChecks(cwd, changed, run);
+  console.log(`actionlint ${actionlint} and githubactions:S7631 passed`);
+  return { actionlint, queries: codeqlChecks(cwd, changed, run) };
+}
+
 const REVIEW_RECORD = "the record of the local review";
 
 /** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
@@ -746,6 +760,14 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
   const scanned = runWorkflowScan(workflows, context);
+  if (existsSync(join(cwd, WORKFLOWS, "workflow-hygiene.yml"))) {
+    try {
+      extraAnalysis(cwd, base, git);
+    } catch (error) {
+      console.log(error.message);
+      return 1;
+    }
+  }
   const unlisted = planned.steps.filter(({ reason }) => reason === undefined);
   failed.push(
     ...unlisted.map(({ step }) => `${step}: ${UNLISTED}`),
