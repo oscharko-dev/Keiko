@@ -2444,7 +2444,7 @@ describe("central embedding-model migration routes (#4821)", () => {
       expect(timeline?.lines.map((line) => line.op)).toContain("embedding-migration.cancelled");
     });
 
-    it("for a status read that settles what a lost run left", async () => {
+    it("for startup recovery after a read leaves a lost run alone", async () => {
       const tmp = tempWorkspace();
       await lostChange(tmp, "corr-start-lost");
       const sink = capture();
@@ -2454,21 +2454,23 @@ describe("central embedding-model migration routes (#4821)", () => {
         depsFor(tmp, NEW_MODEL),
       );
 
+      expect(linesFor(sink, "embedding-migration.pod-settled")).toEqual([]);
+      recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL), "corr-boot-lost");
       expect(linesFor(sink, "embedding-migration.pod-settled")).toEqual([
         expect.objectContaining({
-          correlationId: "corr-status-lost",
+          correlationId: "corr-boot-lost",
           parentCorrelationId: "corr-start-lost",
         }),
       ]);
     });
 
-    it("for the next start that settles it, whose own lines name no other start", async () => {
+    it("for startup recovery followed by a new start with its own timeline", async () => {
       const tmp = tempWorkspace();
       const pods = await lostChange(tmp, "corr-start-lost");
-      // The target the dialog showed, without the status read that would settle the lost run first.
       const elsewhere = await confirmedTarget(tempWorkspace());
       const sink = capture();
 
+      recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL), "corr-boot-again");
       await handleStartEmbeddingMigration(
         ctx("POST", { ...elsewhere, pods: pods.map(reindex) }, "corr-start-again"),
         depsFor(tmp, NEW_MODEL),
@@ -2477,7 +2479,7 @@ describe("central embedding-model migration routes (#4821)", () => {
 
       const [settled, ...own] = linesFor(sink, "embedding-migration.pod-settled");
       expect(settled).toMatchObject({
-        correlationId: "corr-start-again",
+        correlationId: "corr-boot-again",
         parentCorrelationId: "corr-start-lost",
       });
       expect(own).toHaveLength(2);
@@ -2500,19 +2502,19 @@ describe("central embedding-model migration routes (#4821)", () => {
         );
       });
       const sink = capture();
-      const read = (): Promise<RouteResult> =>
-        handleGetEmbeddingMigration(ctx("GET", {}, "corr-status-empty"), depsFor(tmp, NEW_MODEL));
+      const recover = (): void =>
+        recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL), "corr-boot-empty");
       const linked = {
-        correlationId: "corr-status-empty",
+        correlationId: "corr-boot-empty",
         parentCorrelationId: "corr-start-empty",
       };
 
-      await read();
+      recover();
       expect(lineFor(sink, "embedding-migration.refused")).toMatchObject(linked);
       inStore(tmp, (store) => {
         store._internal.db.exec("DELETE FROM embedding_migration_pods");
       });
-      await read();
+      recover();
       expect(lineFor(sink, "embedding-migration.cut-over")).toMatchObject(linked);
     });
 
