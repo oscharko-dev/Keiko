@@ -24,9 +24,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { computeD12NearestRankPercentile } from "./check-perf-evidence.mjs";
-import { CODING_PERFORMANCE_METRICS } from "./coding-runtime-performance-evidence.mjs";
+import {
+  CODING_PERFORMANCE_METRICS,
+  CODING_PERFORMANCE_PROCEDURE,
+} from "./coding-runtime-performance-evidence.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import { runLength, walkCusum } from "./lib/process-control-charts.mjs";
 import { PLAN_PATH } from "./lib/process-control-plan.mjs";
@@ -111,8 +115,26 @@ export function bootstrapExceedance(samples, ceiling, { draws = 5000, seed = 485
   return exceeded / draws;
 }
 
+function validateStudyInputs(calibration, budget) {
+  if (!isDeepStrictEqual(calibration?.procedure, CODING_PERFORMANCE_PROCEDURE))
+    throw new TypeError("calibration procedure differs from the production procedure");
+  const { batches, samplesPerBatch } = calibration.procedure;
+  const count = batches * samplesPerBatch;
+  if (!Array.isArray(calibration.samples) || calibration.samples.length !== count)
+    throw new TypeError(`calibration sample count must be ${String(count)}`);
+  for (const metric of CODING_PERFORMANCE_METRICS) {
+    if (!Number.isFinite(budget?.maximumP95Ms?.[metric]))
+      throw new TypeError(`missing or invalid budget metric: ${metric}`);
+    for (const [index, sample] of calibration.samples.entries()) {
+      if (!Number.isFinite(sample?.[metric]))
+        throw new TypeError(`missing or invalid ${metric} in sample ${String(index + 1)}`);
+    }
+  }
+}
+
 /** One row per coding-runtime metric: calibration p95, budget, headroom, same-build failure share. */
 export function codingRuntimeRepeatability(calibration, budget, options = {}) {
+  validateStudyInputs(calibration, budget);
   return CODING_PERFORMANCE_METRICS.map((metric) => {
     const values = calibration.samples.map((sample) => sample[metric]);
     const p95 = computeD12NearestRankPercentile(values, 95);
