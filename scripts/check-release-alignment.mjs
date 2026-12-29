@@ -312,7 +312,7 @@ function needsTaggedCatalog(input, tag) {
   return (
     input.tags.includes(tag) &&
     input.channels.length > 0 &&
-    /^v[0-9]+[.][0-9]+[.][0-9]+$/u.test(tag) &&
+    /^v\d+[.]\d+[.]\d+$/u.test(tag) &&
     tag === input.newestTag &&
     tag !== "v" + input.channelsOnNpm?.latest &&
     tag !== "v" + input.checkoutVersion
