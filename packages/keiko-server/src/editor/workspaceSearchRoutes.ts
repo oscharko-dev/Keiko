@@ -51,7 +51,12 @@ import {
 // and the replace-preview response is browser-only round-trip data that must stay byte-exact — see
 // the boundary note above `handleEditorWorkspaceReplacePreview`.
 import { readWorkspaceFileForEditing } from "@oscharko-dev/keiko-workspace/internal/editor-read";
-import { applyPatch, validatePatch, type PatchLimits } from "@oscharko-dev/keiko-tools";
+import {
+  applyPatch,
+  PATCH_SOURCE_MAX_FILE_BYTES,
+  validatePatch,
+  type PatchLimits,
+} from "@oscharko-dev/keiko-tools";
 import {
   createContainedNodeWorkspaceWriter,
   type WorkspaceWriter,
@@ -381,13 +386,14 @@ function* replaceMatches(
 /**
  * The one place that decides what a replace does to a file, for the preview a person reviews and
  * for the apply that follows. The edits follow from the text and the rule alone, so apply gets the
- * reviewed edits back from content the base hash proves unchanged. `null` means the replaced file
- * would exceed the contract's bound: the preview leaves it out, and apply refuses it.
+ * reviewed edits back from content the base hash proves unchanged. Return null if either the
+ * original exceeds the patch source limit or the result exceeds the replacement limit.
  */
 function planReplace(content: string, rule: ReplaceRule): readonly PlannedEdit[] | null {
   const planned: PlannedEdit[] = [];
   let insertedBytes = 0;
   let resultBytes = Buffer.byteLength(content, "utf8");
+  if (resultBytes > PATCH_SOURCE_MAX_FILE_BYTES) return null;
   for (const { offset, lineIndex, match } of replaceMatches(content, rule.regex)) {
     const remaining = WORKSPACE_REPLACE_MAX_RESULT_BYTES - insertedBytes;
     const edit = editForMatch(lineIndex, match, rule, remaining);

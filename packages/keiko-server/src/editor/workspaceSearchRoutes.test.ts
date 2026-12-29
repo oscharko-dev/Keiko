@@ -1437,6 +1437,21 @@ describe("applying replace previews with long replacements and many matches", ()
     return paths;
   }
 
+  it.each([
+    [1_000_000, 1],
+    [1_000_001, 0],
+  ])("previews only applicable patch sources at %i bytes", async (bytes, count) => {
+    const prefix = `needle\n${"é".repeat(499_996)}`;
+    const source = prefix + "x".repeat(bytes - Buffer.byteLength(prefix));
+    await bulkFiles(1, source);
+    const preview = await previewed({ query: "needle", replacement: "x" });
+    expect(preview).toMatchObject({
+      fileCount: count,
+      omittedFileCount: 1 - count,
+      truncated: count === 0,
+    });
+  });
+
   const LONGEST = "x".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
   // Every character of this one is a line break: the most changed lines a replacement can make.
   const LINES = "\n".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
