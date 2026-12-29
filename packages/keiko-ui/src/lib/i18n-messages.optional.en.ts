@@ -5587,6 +5587,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Citation support could not be verified for part of this answer.",
   "grounded.detail.incomplete": "The answer was cut off before completion and may be partial.",
   "grounded.detail.noEvidence": "No matching evidence is available for this part of the answer.",
+  "grounded.detail.searchFailed": "Keiko could not search again.",
+  "grounded.detail.earlierResults":
+    "Keiko could not search again. This answer uses the results it already had.",
   "grounded.detail.passagesShortened":
     "Some passages were shortened. Open the document to read the full text.",
   "grounded.detail.staleEvidence":

@@ -2089,6 +2089,11 @@ export function GroundedAnswer({
         <GroundedAnswerWarnings answer={answer} />
         <KnowledgePodReindexNotice answer={answer} />
         <PodKeywordOnlyNotice activity={answer.retrievalActivity} />
+        {answer.groundingKind === "local-knowledge" && answer.followUpSearchFailed === true && (
+          <p className="grounded-meta" role="note">
+            {t(answer.noEvidence ? "grounded.detail.searchFailed" : "grounded.detail.earlierResults")}
+          </p>
+        )}
         <GroundedEvidenceDisclosure
           title={t("grounded.title.knowledge")}
           summary={knowledgeEvidenceSummary(citations, contextPack, t)}

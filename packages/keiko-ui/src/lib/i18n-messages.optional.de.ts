@@ -5870,6 +5870,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.detail.incomplete":
     "Die Antwort wurde vor dem Ende abgebrochen und ist möglicherweise unvollständig.",
   "grounded.detail.noEvidence": "Für diesen Teil der Antwort liegen keine passenden Belege vor.",
+  "grounded.detail.searchFailed": "Keiko konnte die Dokumente nicht erneut durchsuchen.",
+  "grounded.detail.earlierResults":
+    "Keiko konnte die Dokumente nicht erneut durchsuchen. Die Antwort stützt sich auf die bisherigen Ergebnisse.",
   "grounded.detail.passagesShortened":
     "Einige Textstellen waren gekürzt. Öffne das Dokument, um den vollständigen Text zu lesen.",
   "grounded.detail.staleEvidence":

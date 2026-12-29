@@ -1953,6 +1953,13 @@ function answerOnlyReason(
   return liveTools === true ? "no-evidence" : "answer-only-memory";
 }
 
+// Save only that the search failed. The earlier results may include a successful first follow-up.
+export function followUpSearchNotice(
+  result: Pick<ScopedGroundedResult, "followUpSearch">,
+): Pick<LocalKnowledgeGroundedAnswer, "followUpSearchFailed"> {
+  return result.followUpSearch?.outcome === "search-failed" ? { followUpSearchFailed: true } : {};
+}
+
 interface LocalKnowledgeAnswerInput {
   readonly liveToolSourceAvailable?: boolean;
   readonly chat: Chat;
@@ -1998,6 +2005,7 @@ function buildLocalKnowledgeAnswer(input: LocalKnowledgeAnswerInput): LocalKnowl
     omittedCount: 0,
     elapsedMs: input.elapsedMs,
     noEvidence: sourceNoEvidence,
+    ...followUpSearchNotice(result),
     ...(wireNoEvidenceReason !== undefined ? { noEvidenceReason: wireNoEvidenceReason } : {}),
     contextPack: buildLocalKnowledgeContextPack(
       input.chat,

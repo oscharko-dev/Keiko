@@ -2826,6 +2826,8 @@ export interface HtmlManualCitationMetadata {
 }
 
 export interface LocalKnowledgeGroundedAnswer {
+  /** A later search failed and the answer had only the earlier results available. */
+  readonly followUpSearchFailed?: true;
   readonly groundingKind: "local-knowledge";
   readonly userMessageId: string;
   readonly assistantMessageId: string;
