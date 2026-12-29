@@ -29,13 +29,15 @@ function followLocation(entries: ReadingEntry[]): void {
       else link.removeAttribute("aria-current");
     }
   };
+  let pending: number | undefined;
   const followHash = (): void => {
+    window.clearTimeout(pending);
     mark(window.location.hash);
   };
   window.addEventListener("hashchange", followHash);
   followHash();
   // Update after scrolling settles. Leave the address and Back button alone.
-  document.addEventListener("scrollend", () => {
+  const followScroll = (): void => {
     const bottom = window.scrollY + window.innerHeight;
     const current =
       bottom >= document.documentElement.scrollHeight - 1
@@ -44,6 +46,14 @@ function followLocation(entries: ReadingEntry[]): void {
             (chapter) => chapter.getBoundingClientRect().top <= window.innerHeight * 0.3,
           );
     mark(current ? "#" + current.id : "");
+  };
+  if (document.onscrollend !== undefined) {
+    document.addEventListener("scrollend", followScroll);
+    return;
+  }
+  document.addEventListener("scroll", () => {
+    window.clearTimeout(pending);
+    pending = window.setTimeout(followScroll, 150);
   });
 }
 

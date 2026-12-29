@@ -147,6 +147,29 @@ it.each(["docs", "blog"])("filters the %s contents without losing a way back", a
   }
 });
 
+it("updates the guide after scrolling on browsers without scrollend", async () => {
+  loadPage("docs");
+  Object.defineProperty(document, "onscrollend", { configurable: true, value: undefined });
+  vi.useFakeTimers();
+  try {
+    await import("../../site/guide.js");
+    const before = window.location.href;
+    const last = element('.chapters a[href="#privacy"]');
+    expect(last.hasAttribute("aria-current")).toBe(false);
+    document.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(75);
+    document.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(75);
+    expect(last.hasAttribute("aria-current")).toBe(false);
+    vi.runOnlyPendingTimers();
+    expect(last.getAttribute("aria-current")).toBe("location");
+    expect(window.location.href).toBe(before);
+  } finally {
+    Reflect.deleteProperty(document, "onscrollend");
+    vi.useRealTimers();
+  }
+});
+
 it("uses the app type system for the product site and reading pages", () => {
   for (const name of ["site", "library"]) {
     const css = readFileSync(new URL("../../site/" + name + ".css", import.meta.url), "utf8");
