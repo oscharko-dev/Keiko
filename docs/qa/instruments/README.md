@@ -6,9 +6,10 @@ automotive manufacturing manages measuring equipment (ISO 9001 7.1.5, IATF 16949
 instrument must be proven before its verdict decides anything. Epic:
 [#4858](https://github.com/oscharko-dev/Keiko/issues/4858).
 
-[`register.json`](register.json) is the one register for every instrument, including the all-round
-release lab of [#4857](https://github.com/oscharko-dev/Keiko/issues/4857). Do not start a second
-one; add an entry here.
+The register combines [the main entries](register.json) and the [installed release checks](release-lab/entries.json).
+The all-round release lab of [#4857](https://github.com/oscharko-dev/Keiko/issues/4857) includes both
+the catalogue runner (`run.mjs`) and the installed checks (`qualify.mjs`). Add each instrument in one
+file. The command checks both lists for duplicate IDs before it judges any release-critical entries.
 
 ```bash
 npm run check:instrument-register                                  # validate the register
