@@ -7294,12 +7294,12 @@
         "Known limits: A new browser must wait during a shell task and briefly afterwards. You can continue in an already connected browser. #5012"
       ],
       "review": {
-        "approvalReference": "",
-        "humanApproved": false,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#5012#8184816009",
+        "humanApproved": true,
         "reviewer": "release-owner",
-        "status": "pending",
-        "reviewedAt": "",
-        "rationale": "Owner review is pending. The new Windows command and draft features require a minor release. Stable 1.14.0 starts on next with a manual backup before migration."
+        "status": "reviewed",
+        "reviewedAt": "2026-12-29",
+        "rationale": "On 2026-12-29 the repository owner chose on a decision card to approve version 1.14.0 for the npm channel next. The release policy derives a minor: the changes since 1.13.0 hold feat commits."
       },
       "publicationChannel": "next",
       "breakingException": {
