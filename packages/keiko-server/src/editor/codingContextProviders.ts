@@ -66,6 +66,7 @@ import {
 } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
+import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
 import { vaultAsQueryPort } from "../memory-query-port.js";
 import { memoryEffectivelyEnabled } from "../memory-enablement.js";
@@ -99,6 +100,7 @@ export interface ProviderOutcome {
 }
 
 export interface ProviderContext {
+  readonly onKnowledgeRead?: (epoch: KnowledgeEmbeddingEpoch) => void;
   readonly deps: UiHandlerDeps;
   readonly realRoot: string;
   readonly fs: WorkspaceFs;
@@ -864,6 +866,7 @@ export async function runLocalKnowledgeProvider(
       query,
       ctx.signal,
       ctx.correlationId,
+      "POST /api/editor/context",
     );
     if (outcome.kind === "conflict") {
       return { excerpts: [], omission: omission("local-knowledge", "denied") };
@@ -871,6 +874,7 @@ export async function runLocalKnowledgeProvider(
     if (outcome.kind === "not-ready" || outcome.noEvidence) {
       return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
     }
+    ctx.onKnowledgeRead?.(outcome.epoch);
     return {
       excerpts: localKnowledgeExcerpts(ctx, env.store, outcome.references),
       omission: undefined,

@@ -14,21 +14,65 @@ import type { ChatLocalKnowledgeScope } from "@oscharko-dev/keiko-contracts/bff-
 import { runLocalKnowledgeRetrieval } from "@oscharko-dev/keiko-local-knowledge";
 import type { KnowledgeStore } from "@oscharko-dev/keiko-local-knowledge";
 import type { UiHandlerDeps } from "../deps.js";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { FilesError } from "../files.js";
 import type { RouteResult } from "../routes.js";
 import {
   captureScopedKnowledgeEmbeddingEpoch,
   createEmbeddingAdapter,
+  openStoreForDeps,
   scopeStateFailure,
   selectedCapsulesForScope,
 } from "../local-knowledge-grounded-qa.js";
 import {
+  type KnowledgeEmbeddingEpoch,
   KnowledgeEmbeddingEpochChanged,
   knowledgeEmbeddingEpochIsCurrent,
 } from "../knowledge-embedding-epoch.js";
 
+function editorScopeChanged(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  operation: string,
+): KnowledgeEmbeddingEpochChanged {
+  const error = new KnowledgeEmbeddingEpochChanged();
+  emitServerDiagnostic(deps.diagnostics, {
+    ...serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation,
+      source: "editor.knowledge.embedding-epoch-changed",
+      error,
+      redact: () => "editor-knowledge-scope-changed",
+    }),
+    errorClass: "invalid-request",
+    diagnosticOutcome: "request-refused",
+    httpStatus: 409,
+  });
+  return error;
+}
+
+// Context assembly can outlive the provider's read session. Check the same store again
+// after sibling reads and ranking, without keeping the database open across remote calls.
+export function checkEditorKnowledgeEpoch(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  epoch: KnowledgeEmbeddingEpoch,
+): void {
+  const env = openStoreForDeps(deps);
+  try {
+    if (knowledgeEmbeddingEpochIsCurrent(deps, env.store, epoch)) return;
+    const error = editorScopeChanged(deps, correlationId, "POST /api/editor/context");
+    throw new FilesError(409, error.code, error.message);
+  } finally {
+    env.close();
+  }
+}
+
 export type EditorLocalKnowledgeOutcome =
   | {
       readonly kind: "ok";
+      readonly epoch: KnowledgeEmbeddingEpoch;
       readonly references: readonly RetrievalReference[];
       readonly noEvidence: boolean;
       readonly reason: string | undefined;
@@ -58,6 +102,7 @@ export async function retrieveEditorLocalKnowledge(
   queryText: string,
   signal: AbortSignal,
   correlationId: string | undefined,
+  operation = "POST /api/editor/local-knowledge/retrieve",
 ): Promise<EditorLocalKnowledgeOutcome> {
   const selected = selectedCapsulesForScope(scope, store);
   if ("status" in selected) {
@@ -88,11 +133,12 @@ export async function retrieveEditorLocalKnowledge(
   );
   // The model or its index can change while retrieval is waiting for the provider.
   if (!knowledgeEmbeddingEpochIsCurrent(deps, store, epoch)) {
-    const changed = new KnowledgeEmbeddingEpochChanged();
+    const changed = editorScopeChanged(deps, correlationId, operation);
     return { kind: "not-ready", reason: changed.code, message: changed.message };
   }
   return {
     kind: "ok",
+    epoch,
     references: retrieval.references,
     noEvidence: retrieval.noEvidence,
     reason: retrieval.reason,

@@ -15,6 +15,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
+import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
+import { checkEditorKnowledgeEpoch } from "./localKnowledgeRetrieval.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "../deps.js";
 import { rerankSelection } from "../grounded-rerank-facade.js";
 import {
@@ -242,7 +244,13 @@ export async function assembleCodingContext(
   const allowEmbeddingProviders =
     context.allowEmbeddingProviders ?? embeddingProvidersAllowed(request.purpose);
   const gatewayConfig = currentGatewayConfig(context.deps);
-  const providerContext = buildProviderContext(context, budget, currentTimeMs);
+  let epoch: KnowledgeEmbeddingEpoch | undefined;
+  const providerContext: ProviderContext = {
+    ...buildProviderContext(context, budget, currentTimeMs),
+    onKnowledgeRead: (captured) => {
+      epoch = captured;
+    },
+  };
   const lease =
     request.editorSessionId === undefined
       ? undefined
@@ -256,5 +264,20 @@ export async function assembleCodingContext(
     providers: codingProviders(request, providerContext, lease),
     tierForSourceKind: tierForCodingContextSource,
   });
-  return rerankCodingContext(request, context, pack, gatewayConfig, allowEmbeddingProviders);
+  const hasKnowledge = pack.excerpts.some(({ citation }) => citation.sourceKind === "local-knowledge");
+  const check = (): void => {
+    if (epoch !== undefined && hasKnowledge) {
+      checkEditorKnowledgeEpoch(context.deps, context.correlationId, epoch);
+    }
+  };
+  check();
+  const ranked = await rerankCodingContext(
+    request,
+    context,
+    pack,
+    gatewayConfig,
+    allowEmbeddingProviders,
+  );
+  check();
+  return ranked;
 }
