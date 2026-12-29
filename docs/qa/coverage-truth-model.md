@@ -140,6 +140,21 @@ A failure on the same candidate or identical integrated tree confirms an escape.
 A failure on a later tree is flagged as a candidate until its cause is reproduced.
 The scheduled control has distinct check names from the required release checks.
 
+## Reading a public site result
+
+A path such as `site/export.ts` can appear in the packages report without contributing to
+a workspace percentage. The package calculation groups paths under `packages/<name>/`.
+The file calculation reads the raw summaries separately. A measured site file can therefore
+earn a ratcheted floor on the next full baseline refresh. The gate checks only the file
+entries already recorded in `fileFloors`. A missing entry there gives no per-file verdict.
+
+To check a full run, compare the entry for `site/export.ts` in
+`coverage/packages/coverage-summary.json` with `fileFloors["site/export.ts"]` in
+`docs/qa/package-coverage-baseline.json`. Read the measured percentage, floor and tolerance
+together. The exporter also has a command-line branch, so importing its functions alone
+can leave lines uncovered. Chromium journeys run under Node’s test runner and contribute
+no Vitest counters.
+
 ## Running it locally
 
 ```bash

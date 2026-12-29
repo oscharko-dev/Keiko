@@ -54,7 +54,7 @@ node --test --test-concurrency=1 site/*.test.ts
 node_modules/.bin/vitest run --maxWorkers=4 tests/design-system/website*.test.ts
 ```
 
-The package coverage configuration includes the website TypeScript sources. Its Vitest tests use the published page structures and exercise the exporter and browser logic, including unavailable storage and clipboard access.
+The package coverage configuration measures site TypeScript in Vitest. Its website tests use the published page structures and exercise the exporter and browser logic, including unavailable storage and clipboard access. The [coverage guide](../docs/qa/coverage-truth-model.md#reading-a-public-site-result) explains how to check for a per-file floor.
 
 The browser suite exports to a fresh directory, serves the result to Chromium under a nested path with requests restricted to that fixture, and exercises keyboard input, both themes, reflow, axe, playback and reduced motion. Run mobile Lighthouse against the exported directory on a loopback static server to check performance. Avoid publishing test evidence in the site itself.
 
