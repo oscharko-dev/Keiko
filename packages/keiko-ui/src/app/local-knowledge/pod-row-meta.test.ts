@@ -53,6 +53,20 @@ describe("rowRunMeta", () => {
     );
   });
 
+  it("does not diagnose a network outage when the model may have declined a document", () => {
+    const failed = {
+      ...WHEN,
+      kind: "failed",
+      documents: "",
+      remainingMs: undefined,
+      run: run({ status: "failed", lastErrorCode: "EMBEDDING_ADAPTER_FAILED" }),
+    } as const;
+    expect(rowRunMeta(failed, en)).toBe("Stopped: the search model could not process this pod");
+    expect(rowRunMeta(failed, de)).toBe(
+      "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
+    );
+  });
+
   it("names a kept place for a paused pod only when a checkpoint keeps one", () => {
     const paused = { kind: "paused", documents: "", remainingMs: undefined, ...WHEN } as const;
     expect(rowRunMeta({ ...paused, run: run({ status: "cancelled" }) }, de)).toBe("2 von 5 fertig");

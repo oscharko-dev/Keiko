@@ -86,6 +86,8 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.pod.meta.partlyReadSearchModel":
     "{done} of {total} processed · {count} not processed by the search model",
   "localKnowledge.pod.meta.failedSearchModel": "Stopped: the search model is not reachable",
+  "localKnowledge.pod.meta.modelProcessingStopped":
+    "Stopped: the search model could not process this pod",
   "localKnowledge.pod.meta.failed": "Open the pod to see why",
   "localKnowledge.pod.meta.processedToday": "processed today, {time}",
   "localKnowledge.pod.meta.processedYesterday": "processed yesterday, {time}",

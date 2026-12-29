@@ -88,6 +88,8 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.pod.meta.partlyReadSearchModel":
     "{done} von {total} eingelesen · {count} vom Suchmodell nicht verarbeitet",
   "localKnowledge.pod.meta.failedSearchModel": "Gestoppt: Das Suchmodell ist nicht erreichbar",
+  "localKnowledge.pod.meta.modelProcessingStopped":
+    "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
   "localKnowledge.pod.meta.failed": "Öffne den Pod, um den Grund zu sehen",
   "localKnowledge.pod.meta.processedToday": "eingelesen heute, {time}",
   "localKnowledge.pod.meta.processedYesterday": "eingelesen gestern, {time}",
