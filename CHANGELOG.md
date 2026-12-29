@@ -61,6 +61,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Knowledge Pods: You can pause a connector Sync after a reload or from another Pod window. #5012
 - Knowledge Pods: When you change the search model, Keiko retries a Pod that changed during the switch. #5012
 - Knowledge Pods: When a source passage is shortened, Keiko suggests opening the document to read it in full. #5012
+- Knowledge Pods: Refreshing several large documents uses less memory. #4885
+- Activity Log: Routine limits now appear as information, and the summary counts every dropped report. #2098
 - Connectors: Signing in to an MCP server uses the proxy and company certificate file set for your gateway. #5012
 - Updates and installation: If the installed launcher is missing, Keiko tells you how to reinstall it. #5031
 - Updates and installation: Opening the 1.14.0 download starts the installed copy if it is already as new or newer. #5031
@@ -143,6 +145,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Previewing a second pull request keeps the first merge result with the right pull request. #5033
 - Settings: Reopening Settings keeps a server sign-in or cancellation in progress. #5012
 - Activity Log: You can see how many passages Keiko kept after a text recognition failure. #5012
+- Activity Log: When Keiko cannot read an error report from the browser, it records a warning without saying that logging is unavailable. #2098
 - Verification: Keiko uses your gateway’s proxy to read packages from the project registry. #5012
 
 ### Known limits
