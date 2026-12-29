@@ -1,7 +1,7 @@
 import { registryStepSucceeded } from "../check-published-mac-control.mjs";
 import { URLSearchParams } from "node:url";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { it, expect, describe, vi } from "vitest";
 import { spawnSync } from "node:child_process";
@@ -74,6 +74,36 @@ describe("Mac release plans", () => {
       expect(script).not.toContain(sha);
     }
   });
+  // The workflow runs the harness through `npm run`, which puts the workspace's tools on PATH.
+  // A guest step that calls it directly must find the same tools, or it fails only on the release.
+  it.skipIf(process.platform === "win32")(
+    "gives every direct harness call the workspace tools that npm run gives the workflow",
+    () => {
+      const checkout = realpathSync(mkdtempSync(join(tmpdir(), "keiko-release-plan-")));
+      try {
+        const tool = (path, body) => {
+          mkdirSync(dirname(join(checkout, path)), { recursive: true });
+          writeFileSync(join(checkout, path), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
+        };
+        tool("node_modules/.bin/corepack", "exit 0");
+        tool("host/node", "command -v corepack");
+        const harnessSteps = releaseChecks
+          .flatMap((check) => releasePlan({ check, read, parse, sha }).steps)
+          .filter((step) => step.script.includes("qualify-coding-workbench-customer-shape.mjs"));
+        expect(harnessSteps).toHaveLength(2);
+        for (const step of harnessSteps) {
+          const run = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", step.script], {
+            cwd: checkout,
+            env: { PATH: join(checkout, "host"), TMPDIR: checkout },
+            encoding: "utf8",
+          });
+          expect(run.stdout.trim(), step.name).toBe(join(checkout, "node_modules/.bin/corepack"));
+        }
+      } finally {
+        rmSync(checkout, { recursive: true, force: true });
+      }
+    },
+  );
   it("changes the signed definition for a changed standard account action", () => {
     for (const check of releaseChecks) {
       const changed = (path) => read(path) + (path.endsWith("action.yml") ? "# new" : "");
