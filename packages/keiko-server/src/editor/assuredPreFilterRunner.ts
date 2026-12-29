@@ -30,7 +30,11 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { DEFAULT_SANDBOX_POLICY } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { isValidScopePath } from "@oscharko-dev/keiko-contracts/runtime/connected-context";
-import { runCommand, type RunCommandDeps } from "@oscharko-dev/keiko-tools";
+import {
+  runCommand,
+  type CommandTerminationEvidence,
+  type RunCommandDeps,
+} from "@oscharko-dev/keiko-tools";
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import {
   containedRealPathInfo,
@@ -39,7 +43,7 @@ import {
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import {
   logCommandDescendantsSwept,
@@ -261,9 +265,10 @@ function assuredRunDeps(
   root: string,
   isolation: AssuredIsolation,
   commandRules: readonly CommandRule[],
+  evidence: AssuredCommandEvidence,
 ): RunCommandDeps {
   return {
-    onDescendantsSwept: assuredSweepEvidence,
+    onDescendantsSwept: evidence.onDescendantsSwept,
     sandboxAvailability: isolation.backends,
     workspace: disposableWorkspace(root),
     policy: { ...DEFAULT_SANDBOX_POLICY, network: "none", filesystem: "execution-root" },
@@ -280,9 +285,10 @@ async function runSandboxed(
   cmd: SandboxedCommand,
   isolation: AssuredIsolation,
   signal: AbortSignal,
+  evidence: AssuredCommandEvidence,
 ): Promise<SandboxedRunResult> {
   const prove = (proofRoot: string, proofSignal: AbortSignal): Promise<boolean> =>
-    proveAssuredIsolation(proofRoot, isolation, proofSignal);
+    proveAssuredIsolation(proofRoot, isolation, proofSignal, evidence);
   if (!(await isolationProven(root, prove, isolation.backend))) {
     return { exitCode: 1, networkEnforced: false, filesystemEnforced: false };
   }
@@ -293,14 +299,9 @@ async function runSandboxed(
       cwd: undefined,
       timeoutMs: undefined,
       signal,
-      // AGENTS.md §8 Rule 1: body-free runCommand termination evidence. No request-scoped
-      // correlation id is threaded this deep into the disposable-execution harness, so every line
-      // is stamped UNKNOWN_CORRELATION_ID.
-      onTerminated: (evidence): void => {
-        logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, evidence);
-      },
+      onTerminated: evidence.onTerminated,
     },
-    assuredRunDeps(root, isolation, ASSURED_COMMAND_RULES),
+    assuredRunDeps(root, isolation, ASSURED_COMMAND_RULES, evidence),
   );
   return {
     exitCode: result.exitCode,
@@ -309,16 +310,17 @@ async function runSandboxed(
   };
 }
 
-// #4878: a macOS step's proof that it left no process behind, on the same uncorrelated line as its
-// termination evidence above.
-function assuredSweepEvidence(sweep: DescendantSweep, durationMs: number): void {
-  logCommandDescendantsSwept(processServerLogSink(), UNKNOWN_CORRELATION_ID, sweep, durationMs);
+// Keep both cleanup callbacks together across the separate command input and dependency ports.
+interface AssuredCommandEvidence {
+  readonly onTerminated: (event: CommandTerminationEvidence) => void;
+  readonly onDescendantsSwept: (sweep: DescendantSweep, durationMs: number) => void;
 }
 
 async function proveAssuredIsolation(
   root: string,
   isolation: AssuredIsolation,
   signal: AbortSignal,
+  evidence: AssuredCommandEvidence,
 ): Promise<boolean> {
   const outsideDir = join(dirname(root), `${basename(root)}-outside-proof`);
   const outsideRead = join(outsideDir, "read.txt");
@@ -334,11 +336,9 @@ async function proveAssuredIsolation(
         cwd: undefined,
         timeoutMs: undefined,
         signal,
-        onTerminated: (evidence): void => {
-          logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, evidence);
-        },
+        onTerminated: evidence.onTerminated,
       },
-      assuredRunDeps(root, isolation, ASSURED_PROOF_RULES),
+      assuredRunDeps(root, isolation, ASSURED_PROOF_RULES, evidence),
     );
     const { attestation } = result;
     return (
@@ -485,22 +485,36 @@ function writeMutationConfig(root: string, target: EditorTestGenerationWireTarge
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
 
+/** The proof, baseline and candidate share a request, even when two runs overlap. */
+export function assuredCommandEvidence(correlationId: string | undefined): AssuredCommandEvidence {
+  const id = correlationIdOrUnknown(correlationId);
+  return {
+    onTerminated: (event): void => {
+      logCommandTermination(processServerLogSink(), id, event);
+    },
+    onDescendantsSwept: (sweep, durationMs): void => {
+      logCommandDescendantsSwept(processServerLogSink(), id, sweep, durationMs);
+    },
+  };
+}
+
 function nodePorts(
   args: AssuredPreFilterArgs,
   isolation: AssuredIsolation,
 ): DisposableExecutionPorts {
   const cmds = planGateCommands(args.verification);
+  const evidence = assuredCommandEvidence(args.correlationId);
   return {
     enforced: isolation.enforced,
     makeRoot: (): Promise<string> => makeDisposableRoot(args),
     measureBaseline: (root): Promise<void> =>
-      runSandboxed(root, cmds.baseline, isolation, args.signal).then(() => undefined),
+      runSandboxed(root, cmds.baseline, isolation, args.signal, evidence).then(() => undefined),
     applyCandidate: (root): Promise<void> => {
       writeCandidateInto(root, args.patch);
       return Promise.resolve();
     },
     run: (root, cmd): Promise<SandboxedRunResult> =>
-      runSandboxed(root, cmd, isolation, args.signal),
+      runSandboxed(root, cmd, isolation, args.signal, evidence),
     readReport: (root, relativePath): unknown =>
       relativePath === BASELINE_SUMMARY || relativePath === PATCHED_SUMMARY
         ? relativizeCoverageSummary(readJsonReport(root, relativePath), root)

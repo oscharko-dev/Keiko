@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ASSURED_COMMAND_RULES,
+  assuredCommandEvidence,
   candidateFileText,
   candidateWritePath,
   copyIntoDisposableRoot,
@@ -343,6 +344,32 @@ describe("copyIntoDisposableRoot", () => {
       rmSync(root, { recursive: true, force: true });
       rmSync(workspace, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("assured process evidence", () => {
+  it.each([
+    ["pre-filter-00001", "pre-filter-00001"],
+    [undefined, "unknown-correlation-id"],
+    ["private/input.txt", "unknown-correlation-id"],
+  ] as const)("correlates termination and sweep for %s", (source, correlationId) => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      const evidence = assuredCommandEvidence(source);
+      evidence.onTerminated({ reason: "timeout", childPid: 4242, windowsTreeKill: "not-attempted" });
+      evidence.onDescendantsSwept(
+        { outcome: "clean", roundCount: 0, checkCount: 1, identityProofCount: 0, memberCount: 0 },
+        5,
+      );
+      expect(sink.events).toMatchObject([
+        { op: "command.terminated", correlationId, extra: { reason: "timeout" } },
+        { op: "coding-runtime.descendants.swept", correlationId, extra: { outcome: "clean" } },
+      ]);
+      expect(JSON.stringify(sink.events)).not.toContain("private/input.txt");
+    } finally {
+      resetServerLogger();
     }
   });
 });
