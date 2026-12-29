@@ -94,7 +94,31 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
     it("refuses to reserve over a foreign draft before the first write", () => {
       lastRun = reservePhase({ initState: { resumableDraft: true } });
       expect(lastRun.status).toBe(1);
-      expect(lastRun.stderr).toContain("draft");
+      expect(lastRun.stderr).toContain("needs explicit completion recovery");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([
+      [
+        "another npm root",
+        { releaseProofDamage: { productSha256: "f".repeat(64) } },
+        "package digest",
+      ],
+      [
+        "another signing key",
+        {
+          qualificationEnv: {
+            ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+            KEIKO_PORTABLE_RELEASE_SIGNING_KEY: "invalid",
+          },
+        },
+        "not a usable",
+      ],
+    ])("reserves no draft on %s", (_label, damage, reason) => {
+      lastRun = reservePhase(damage);
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(reason);
+      expect(lastRun.state.publisherDraft).toBeUndefined();
       expectNoPublicationSideEffect(lastRun.calls);
     });
 
