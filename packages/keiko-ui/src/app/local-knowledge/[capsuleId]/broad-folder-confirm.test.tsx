@@ -177,7 +177,7 @@ describe.each(ENTRY_PATHS)("the broad-folder question after %s", (_name, ask, en
 
     const question = await screen.findByRole("region", { name: QUESTION });
     const cancel = within(question).getByRole("button", { name: "Cancel" });
-    expect(cancel).toHaveFocus();
+    await waitFor(() => expect(cancel).toHaveFocus());
     expect(podWindow.shows(question)).toBe(true);
     expect(podWindow.shows(cancel)).toBe(true);
   });
@@ -189,7 +189,7 @@ describe.each(ENTRY_PATHS)("the broad-folder question after %s", (_name, ask, en
 
     const question = await screen.findByRole("region", { name: QUESTION });
     const cancel = within(question).getByRole("button", { name: "Cancel" });
-    expect(cancel).toHaveFocus();
+    await waitFor(() => expect(cancel).toHaveFocus());
     expect(podWindow.shows(cancel)).toBe(true);
     // Only the focus can have done that: scrolled to the question alone, the window cuts Cancel off.
     podWindow.scrollTo(0);

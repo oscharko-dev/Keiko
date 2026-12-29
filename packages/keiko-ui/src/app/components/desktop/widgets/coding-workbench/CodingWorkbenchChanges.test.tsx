@@ -871,7 +871,9 @@ describe("CodingWorkbenchChanges", () => {
       // A hint is never an alert (design-system/messages.html, live regions).
       expect(note).toHaveAttribute("data-tone", "info");
       expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.getByRole("button", { name: "Retry: Check Git status" })).toHaveFocus();
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Retry: Check Git status" })).toHaveFocus(),
+      );
     });
 
     it("answers a retry pressed while the workspace binding is unresolved", async () => {

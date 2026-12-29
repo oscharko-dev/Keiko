@@ -170,7 +170,7 @@ describe("AddConnectorForm — inline verify after save", () => {
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     await user.click(await screen.findByRole("button", { name: "Verify connection" }));
     const status = await screen.findByTestId("acx-verify-status");
-    expect(status).toHaveAttribute("data-status", "forbidden");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "forbidden"));
     expect(vi.mocked(client.verifyConnector)).toHaveBeenCalledWith(METADATA.authRef);
   });
 
@@ -238,7 +238,7 @@ describe("Jira Pod creation that cannot succeed says why (#4905)", () => {
       }),
     );
     const status = await screen.findByTestId("acx-verify-status");
-    expect(status).toHaveAttribute("data-status", "auth-unverified");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "auth-unverified"));
     expect(close).not.toHaveBeenCalled();
   });
 });

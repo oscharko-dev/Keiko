@@ -2297,7 +2297,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     );
 
     await waitFor(() => expect(fetchCapsulesImpl).toHaveBeenCalledTimes(2));
-    expect(screen.getByText("Steady Cap")).toBeInTheDocument();
+    expect(await screen.findByText("Steady Cap")).toBeInTheDocument();
     expect(screen.queryByText(/Loading Knowledge Pods/iu)).toBeNull();
   });
 

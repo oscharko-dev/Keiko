@@ -359,8 +359,10 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     });
     renderSelector();
 
-    expect(await screen.findByTestId("coding-workbench-folder-hint")).toHaveTextContent(
-      "Not a Git repository",
+    await waitFor(() =>
+      expect(screen.getByTestId("coding-workbench-folder-hint")).toHaveTextContent(
+        "Not a Git repository",
+      ),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Git" })).not.toBeInTheDocument();
@@ -529,7 +531,7 @@ describe("CodingWorkbenchRepositorySelector recovery notices", () => {
     renderSelector({ root: null, onOpenGit });
 
     const hint = await screen.findByTestId("coding-workbench-no-project");
-    expect(hint).toHaveTextContent("No project chosen yet: choose a folder.");
+    await waitFor(() => expect(hint).toHaveTextContent("No project chosen yet: choose a folder."));
     expect(hint).toHaveAttribute("data-tone", "hint");
     expect(hint.tagName).toBe("OUTPUT");
     expect(hint.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
@@ -881,7 +883,9 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     await user.click(screen.getByRole("option", { name: /cloned, Changed since it was added/u }));
     expect(await screen.findByText("Reconnecting…")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBe(region);
-    expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Choose coding repository" })).toHaveFocus(),
+    );
   });
 
   it("treats a reconnect that leaves the workspace unavailable as a failure", async () => {

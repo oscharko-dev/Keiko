@@ -269,9 +269,9 @@ describe("Knowledge Pod page", () => {
     render(actions({ connectCapsuleSourceImpl: vi.fn(() => connect.promise) }));
     await press(await screen.findByRole("button", { name: "Add documents" }));
     await press(screen.getByRole("menuitem", { name: /folder/i }));
-    expect(await screen.findByRole("button", { name: /^adding/i })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^adding/i })).toHaveFocus());
     await connect.reject(new Error("refused"));
-    expect(button("Add documents")).toHaveFocus();
+    await waitFor(() => expect(button("Add documents")).toHaveFocus());
   });
 });
 
@@ -393,7 +393,9 @@ describe("Knowledge Pods list", () => {
     await press(await screen.findByRole("button", { name: "Open Knowledge Pod Pod" }));
     await press(await screen.findByRole("button", { name: "Delete Knowledge Pod Pod" }));
     const dialog = screen.getByRole("alertdialog");
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
     fetchPods.mockResolvedValue(list());
     await press(within(dialog).getByRole("button", { name: "Delete pod" }));
     const overviewHeading = await screen.findByRole("heading", {
@@ -416,14 +418,16 @@ describe("Knowledge Pods list", () => {
       const { fetchPods, send, request } = renderList(before);
       await press(await screen.findByRole("button", { name: `${label}: Pod` }));
       const atWork = button(`${working}: Pod`);
-      expect(atWork).toHaveFocus();
+      await waitFor(() => expect(atWork).toHaveFocus());
       expect(atWork).toHaveAttribute("aria-disabled", "true");
       await userEvent.setup().keyboard("{Enter}");
       expect(send).toHaveBeenCalledTimes(1);
 
       fetchPods.mockResolvedValue(list(after));
       await request.resolve({ ok: true, capsuleId: ID });
-      expect(await screen.findByRole("button", { name: `${nextLabel}: Pod` })).toHaveFocus();
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: `${nextLabel}: Pod` })).toHaveFocus(),
+      );
     },
   );
 
@@ -432,7 +436,7 @@ describe("Knowledge Pods list", () => {
     await press(await screen.findByRole("button", { name: `${label}: Pod` }));
     await request.reject(new Error("offline"));
     expect(screen.getByText(/— offline$/)).toBeVisible();
-    expect(button(`${label}: Pod`)).toHaveFocus();
+    await waitFor(() => expect(button(`${label}: Pod`)).toHaveFocus());
     expect(send).toHaveBeenCalledTimes(1);
   });
 
@@ -445,7 +449,7 @@ describe("Knowledge Pods list", () => {
     fetchPods.mockResolvedValue(after);
     await request.resolve({ ok: true, capsuleId: ID });
     await waitFor(() => expect(screen.queryByRole("button", { name: /^process now/i })).toBeNull());
-    expect(heading()).toHaveFocus();
+    await waitFor(() => expect(heading()).toHaveFocus());
   });
 
   it("stays inert with the focus when the list shows the next step before the answer", async () => {
@@ -454,7 +458,9 @@ describe("Knowledge Pods list", () => {
     // Any other reload of the list meanwhile; here the window is asked for its overview.
     fetchPods.mockResolvedValue(list(PAUSED));
     act(() => void window.dispatchEvent(new Event(LOCAL_KNOWLEDGE_OVERVIEW_REQUESTED_EVENT)));
-    expect(await screen.findByRole("button", { name: "Continue: Pod" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Continue: Pod" })).toHaveFocus(),
+    );
     await userEvent.setup().keyboard("{Enter}");
     expect(send).toHaveBeenCalledTimes(1);
     await request.resolve({ ok: true, capsuleId: ID });
@@ -473,9 +479,9 @@ describe("Knowledge Pods list", () => {
     fetchPods.mockReturnValue(read.promise);
     await press(button("Process now: Pod"));
     expect(send).toHaveBeenCalledTimes(2);
-    expect(button("Process now: Pod")).toHaveFocus();
+    await waitFor(() => expect(button("Process now: Pod")).toHaveFocus());
     await read.resolve(list(PROCESSING));
-    expect(button("Pause: Pod")).toHaveFocus();
+    await waitFor(() => expect(button("Pause: Pod")).toHaveFocus());
   });
 
   /** Several of the closing dialog's attempts to give the focus back to its trigger. */
@@ -566,7 +572,7 @@ describe("Knowledge Pods list", () => {
     const read = deferred<{ capsules: CapsuleListEntry[] }>();
     fetchPods.mockReturnValue(read.promise);
     await press(retry);
-    expect(button(RETRY)).toHaveFocus();
+    await waitFor(() => expect(button(RETRY)).toHaveFocus());
     expect(button(RETRY)).toHaveAttribute("aria-disabled", "true");
     // One place says that the list is being read, so a second failure is news to a screen reader.
     expect(screen.getAllByText("Loading Knowledge Pods...")).toHaveLength(1);
@@ -589,7 +595,7 @@ describe("Knowledge Pods list", () => {
     fetchPods.mockResolvedValue(answer);
     await press(retry);
     await waitFor(() => expect(screen.queryByRole("button", { name: RETRY })).toBeNull());
-    expect(heading()).toHaveFocus();
+    await waitFor(() => expect(heading()).toHaveFocus());
   });
 
   const interrupted = (id: string, displayName: string): CapsuleListEntry => ({
@@ -606,7 +612,7 @@ describe("Knowledge Pods list", () => {
   it("continues an interrupted run only once, inert until the list shows the run", async () => {
     const { fetchPods, send } = renderList(INTERRUPTED);
     await press(await screen.findByRole("button", { name: "Continue: Pod" }));
-    expect(button("Starting…: Pod")).toHaveFocus();
+    await waitFor(() => expect(button("Starting…: Pod")).toHaveFocus());
     expect(button("Starting…: Pod")).toHaveAttribute("aria-disabled", "true");
     expect(button("Delete Pod")).toBeDisabled();
     await userEvent.setup().keyboard("{Enter}");
@@ -641,7 +647,7 @@ describe("Knowledge Pods list", () => {
     await press(await screen.findByRole("button", { name: "Continue: Pod" }));
     await request.reject(new Error("offline"));
     expect(screen.getByText(/— offline$/)).toBeVisible();
-    expect(button("Continue: Pod")).toHaveFocus();
+    await waitFor(() => expect(button("Continue: Pod")).toHaveFocus());
     expect(button("Continue: Pod")).not.toHaveAttribute("aria-disabled");
     await userEvent.setup().keyboard("{Enter}");
     expect(send).toHaveBeenCalledTimes(2);
@@ -745,12 +751,12 @@ describe("Search model change", () => {
     render(<Hub />);
     await screen.findByRole("button", { name: "Stop processing" });
     await press(button("Stop processing"));
-    expect(button(/^stopping/i)).toHaveFocus();
+    await waitFor(() => expect(button(/^stopping/i)).toHaveFocus());
 
     fetchMock.mockResolvedValue(NEEDED);
     await stop.resolve(NEEDED);
     await waitFor(() => expect(screen.queryByRole("button", { name: /^stopping/i })).toBeNull());
-    expect(banner()).toHaveFocus();
+    await waitFor(() => expect(banner()).toHaveFocus());
   });
 
   it("goes to the page's heading when the stopped change leaves nothing behind", async () => {
@@ -761,7 +767,9 @@ describe("Search model change", () => {
     fetchMock.mockResolvedValue(SETTLED);
     await press(button("Stop processing"));
     await waitFor(() => expect(screen.queryByText("Search model change")).toBeNull());
-    expect(screen.getByRole("heading", { name: "Knowledge Pods" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Knowledge Pods" })).toHaveFocus(),
+    );
   });
 
   it.each([
@@ -774,11 +782,11 @@ describe("Search model change", () => {
     const check = deferred<EmbeddingMigrationStatusResponse>();
     fetchMock.mockReturnValue(check.promise);
     await press(button("Check again"));
-    expect(button("Check again")).toHaveFocus();
+    await waitFor(() => expect(button("Check again")).toHaveFocus());
 
     await check.resolve(answer);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Check again" })).toBeNull());
-    expect(screen.getByRole("heading", { name: heading })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { name: heading })).toHaveFocus());
   });
 
   it("goes to the page's heading when the banner leaves together with Check again", async () => {
@@ -792,7 +800,9 @@ describe("Search model change", () => {
     fetchMock.mockResolvedValue(SETTLED);
     await press(check);
     await waitFor(() => expect(screen.queryByText("Search model change")).toBeNull());
-    expect(screen.getByRole("heading", { name: "Knowledge Pods" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Knowledge Pods" })).toHaveFocus(),
+    );
   });
 
   it("leaves the focus where the person moved it during the check", async () => {

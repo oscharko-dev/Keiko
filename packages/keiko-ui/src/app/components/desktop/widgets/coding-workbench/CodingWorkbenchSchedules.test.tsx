@@ -455,7 +455,7 @@ describe("CodingWorkbenchSchedules while its panel is closed", () => {
     await waitFor(() => {
       expect(fetchCodingSchedules).toHaveBeenCalledTimes(2);
     });
-    expect(screen.getByText(/not connected/u)).toBeInTheDocument();
+    expect(await screen.findByText(/not connected/u)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await act(async () => {
       refuseList(lost);

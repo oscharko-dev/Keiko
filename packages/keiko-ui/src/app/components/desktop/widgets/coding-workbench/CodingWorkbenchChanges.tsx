@@ -28,7 +28,6 @@ import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
-import { Button } from "../shared/Button";
 import { InlineMessage } from "../shared/InlineMessage";
 import { GitReadNotice } from "../cards/git-client/git-client-ui";
 import {

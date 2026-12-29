@@ -1083,6 +1083,38 @@ function sendGatewaySetup(
   return setupGateway(payload);
 }
 
+function voiceRoleValidationError(
+  fields: GatewayFormFields,
+  t: GatewaySetupTranslate,
+): string | undefined {
+  if (
+    fields.voiceRealtimeTranscriptionModelId.trim() !== "" &&
+    fields.voiceRealtimeModelId.trim() === ""
+  ) {
+    return t("gatewaySetup.voice.realtimeRequired");
+  }
+  if (
+    !fields.preserveExisting &&
+    hasVoiceCredentialInput(fields) &&
+    !hasExplicitVoiceDeployment(fields)
+  ) {
+    return t("gatewaySetup.voice.deploymentRequired");
+  }
+  if (
+    realtimeTranscriptionRequired(fields) &&
+    fields.voiceRealtimeTranscriptionModelId.trim() === ""
+  ) {
+    return t("gatewaySetup.voice.realtimeTranscriptionRequired");
+  }
+  if (
+    fields.voiceSpeechOutputModelId.trim() !== "" &&
+    (!fields.voiceOutputVoiceIdConfigured || fields.voiceOutputVoiceId.trim() === "")
+  ) {
+    return t("gatewaySetup.voice.outputVoiceRequired");
+  }
+  return undefined;
+}
+
 async function performGatewaySubmission(
   fields: GatewayFormFields,
   t: GatewaySetupTranslate,
@@ -1099,42 +1131,9 @@ async function performGatewaySubmission(
   if (endpointMigrationError !== undefined) {
     return { kind: "validation-error", message: endpointMigrationError };
   }
-  if (
-    fields.voiceRealtimeTranscriptionModelId.trim() !== "" &&
-    fields.voiceRealtimeModelId.trim() === ""
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.realtimeRequired"),
-    };
-  }
-  if (
-    !fields.preserveExisting &&
-    hasVoiceCredentialInput(fields) &&
-    !hasExplicitVoiceDeployment(fields)
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.deploymentRequired"),
-    };
-  }
-  if (
-    realtimeTranscriptionRequired(fields) &&
-    fields.voiceRealtimeTranscriptionModelId.trim() === ""
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.realtimeTranscriptionRequired"),
-    };
-  }
-  if (
-    fields.voiceSpeechOutputModelId.trim() !== "" &&
-    (!fields.voiceOutputVoiceIdConfigured || fields.voiceOutputVoiceId.trim() === "")
-  ) {
-    return {
-      kind: "validation-error",
-      message: t("gatewaySetup.voice.outputVoiceRequired"),
-    };
+  const voiceError = voiceRoleValidationError(fields, t);
+  if (voiceError !== undefined) {
+    return { kind: "validation-error", message: voiceError };
   }
   const timeoutsResult = parseSubmitTimeouts(fields.timeoutMs, fields.voiceTimeoutMs, t);
   if (!timeoutsResult.ok) {

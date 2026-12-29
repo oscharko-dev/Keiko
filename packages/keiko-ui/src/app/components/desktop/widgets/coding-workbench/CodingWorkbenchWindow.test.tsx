@@ -2642,7 +2642,7 @@ describe("CodingWorkbenchWindow", () => {
     await user.click(screen.getByRole("button", { name: "New task" }));
 
     const notice = await screen.findByTestId("coding-new-place-unready");
-    expect(notice).toHaveTextContent("The new worktree is not ready yet");
+    await waitFor(() => expect(notice).toHaveTextContent("The new worktree is not ready yet"));
     await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Second task");
     const start = screen.getByRole("button", { name: "Start coding run" });
     await user.click(start);
@@ -14767,8 +14767,10 @@ describe("CodingWorkbenchWindow in an ordinary folder", () => {
     ]);
     runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
     render(<CodingWorkbenchWindow selectedRoot="/repo" />);
-    expect(await screen.findByTestId("coding-workbench-folder-hint")).toHaveTextContent(
-      /^Git is not installed/u,
+    await waitFor(() =>
+      expect(screen.getByTestId("coding-workbench-folder-hint")).toHaveTextContent(
+        /^Git is not installed/u,
+      ),
     );
     expect(screen.queryByText(/not a Git repository|no Git repository/iu)).toBeNull();
   });

@@ -152,7 +152,11 @@ function lintTest(source, filename) {
     plugins: { timing: { rules } },
     rules: Object.fromEntries(Object.keys(rules).map((id) => ["timing/" + id, "error"])),
   };
-  return new Linter({ allowInlineConfig: false }).verify(source, config, filename);
+  // The UI's own lint directives name plugins this linter does not load. ESLint reports each as a
+  // missing rule; only parse errors and the timing rules belong to this check.
+  return new Linter({ allowInlineConfig: false })
+    .verify(source, config, filename)
+    .filter((message) => message.ruleId === null || message.ruleId.startsWith("timing/"));
 }
 
 export function changedUiTimingFailures(files, run) {

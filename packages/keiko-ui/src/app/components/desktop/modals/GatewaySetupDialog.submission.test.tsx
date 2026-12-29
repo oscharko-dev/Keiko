@@ -106,7 +106,9 @@ describe("GatewaySetupDialog explicit submission", () => {
       expect(setupGateway).toHaveBeenCalledOnce();
       await act(async () => response.resolve(SUCCESS));
       expect(token).toHaveValue("");
-      expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
+      // First setup waits for the person: Continue takes the place of Test & save.
+      expect(screen.getByRole("button", { name: /^continue$/i })).toBeVisible();
+      expect(screen.queryByRole("button", { name: /test & save/i })).toBeNull();
     },
   );
 
@@ -273,6 +275,6 @@ describe("GatewaySetupDialog explicit submission", () => {
     fireEvent.change(token, { target: { value: "synthetic-repopulated-token" } });
     fireEvent.keyDown(token, { key: "Enter" });
     expect(setupGateway).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeVisible();
   });
 });

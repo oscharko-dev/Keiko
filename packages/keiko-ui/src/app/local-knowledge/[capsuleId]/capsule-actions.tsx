@@ -1404,6 +1404,10 @@ function DocumentsPart({
   const t = useTranslate();
   const added = useAddedDocuments(props, run.start, nextStepRef);
   const needsInitialDocuments = props.sourceCount === 0 && props.connectorAuthRef === undefined;
+  const connectOverride =
+    props.connectCapsuleSourceImpl === undefined
+      ? {}
+      : { connectImpl: props.connectCapsuleSourceImpl };
   return (
     <>
       {!processing ? (
@@ -1414,9 +1418,7 @@ function DocumentsPart({
           disabled={actionDisabled}
           onAdded={added.handleAdded}
           onAddStart={added.handleAddStart}
-          {...(props.connectCapsuleSourceImpl !== undefined
-            ? { connectImpl: props.connectCapsuleSourceImpl }
-            : {})}
+          {...connectOverride}
         />
       ) : null}
       {added.addedSource !== null ? (
