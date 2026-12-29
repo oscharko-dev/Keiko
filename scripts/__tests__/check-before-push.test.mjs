@@ -430,7 +430,10 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const script = join(REPOSITORY, "scripts", "check-before-push.mjs");
     const command = `import { main } from ${JSON.stringify(script)};
       process.exitCode = await main([], process.cwd(), { analyze: () => ({}) });`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", command], { cwd: root, detached: true });
+    const child = spawn(process.execPath, ["--input-type=module", "-e", command], {
+      cwd: root,
+      detached: true,
+    });
     const ended = once(child, "exit");
     await vi.waitUntil(() => existsSync(seen) && readFileSync(seen, "utf8") !== "", {
       timeout: 15_000,
@@ -1222,7 +1225,6 @@ describe("the workflow steps with no npm or node command", () => {
     expect(found.filter((step, index) => found.indexOf(step) !== index)).toEqual([]);
   });
 });
-
 
 describe("standalone preflight groups", () => {
   it("refuses an unknown group, a dirty index and an unresolved base before scanning", () => {

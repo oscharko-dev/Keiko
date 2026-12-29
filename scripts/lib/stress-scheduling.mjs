@@ -2,6 +2,7 @@
 // Yield between the DOM commit and the next host task (including passive effects). React owns
 // effect ordering, synchronous act flushes and cleanup throughout.
 import { createRequire } from "node:module";
+import { setInterval } from "node:timers";
 
 const require = createRequire(import.meta.url);
 const immediate = globalThis.setImmediate;

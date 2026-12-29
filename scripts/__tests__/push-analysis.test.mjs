@@ -1,7 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { actionlint, checkoutFindings, codeqlChecks, languagePlan, sarifFindings } from "../lib/push-analysis.mjs";
+import {
+  actionlint,
+  checkoutFindings,
+  codeqlChecks,
+  languagePlan,
+  sarifFindings,
+} from "../lib/push-analysis.mjs";
 
 const hygiene = readFileSync(".github/workflows/workflow-hygiene.yml", "utf8");
 const codeql = readFileSync(".github/workflows/codeql.yml", "utf8");
@@ -42,16 +48,25 @@ jobs:
     expect(languagePlan(codeql, [test])).toEqual(["javascript-typescript"]);
     expect(languagePlan(codeql, [".github/workflows/ci.yml"])).toEqual(["actions"]);
     expect(languagePlan(codeql, ["docs/qa/guide.md"])).toEqual([]);
-    expect(languagePlan(codeql, ["package-lock.json"])).toEqual(["actions", "javascript-typescript"]);
+    expect(languagePlan(codeql, ["package-lock.json"])).toEqual([
+      "actions",
+      "javascript-typescript",
+    ]);
     expect(() => languagePlan(codeql.replace("actions,", "cpp,"), [test])).toThrow();
   });
 
   it("treats a successful CodeQL process carrying a result as red", () => {
     const clean = { results: [], invocations: [{ executionSuccessful: true }] };
     expect(sarifFindings({ runs: [clean] })).toBe(0);
-    expect(sarifFindings({ runs: [{ ...clean, results: [{ ruleId: "js/incomplete-url-substring-sanitization" }] }] })).toBe(1);
+    expect(
+      sarifFindings({
+        runs: [{ ...clean, results: [{ ruleId: "js/incomplete-url-substring-sanitization" }] }],
+      }),
+    ).toBe(1);
     expect(() => sarifFindings({ runs: [] })).toThrow();
-    expect(() => sarifFindings({ runs: [{ results: [], invocations: [{ executionSuccessful: false }] }] })).toThrow();
+    expect(() =>
+      sarifFindings({ runs: [{ results: [], invocations: [{ executionSuccessful: false }] }] }),
+    ).toThrow();
   });
 });
 
@@ -72,7 +87,9 @@ it("checks both action revisions and the actual init arguments", () => {
     codeql.replace("init@", "init@1"),
     codeql.replace("analyze@", "analyze@1"),
     codeql.replace("languages: ", "config: {}\n          languages: "),
-    codeql.replace("matrix.language }}", "matrix.changed }}").replace("languages: ${{ matrix.language }}", "languages: actions"),
+    codeql
+      .replace("matrix.language }}", "matrix.changed }}")
+      .replace("languages: ${{ matrix.language }}", "languages: actions"),
   ]) {
     expect(() => languagePlan(other, [])).toThrow();
   }
@@ -81,7 +98,8 @@ it("checks both action revisions and the actual init arguments", () => {
 it("checks the database commands and reads the SARIF even when the tool exits zero", () => {
   const clean = { results: [], invocations: [{ executionSuccessful: true }] };
   const run = vi.fn((_tool, args) => {
-    if (args.includes("--format=json")) return { status: 0, stdout: JSON.stringify({ version: "2.27.7" }) };
+    if (args.includes("--format=json"))
+      return { status: 0, stdout: JSON.stringify({ version: "2.27.7" }) };
     if (args.includes("analyze")) {
       const file = args.find((arg) => arg.startsWith("--output=")).slice(9);
       writeFileSync(file, JSON.stringify({ runs: [clean] }));

@@ -1,5 +1,6 @@
 // Run from the repository root. Pass --ui for the jsdom suite, then optional file filters.
 import { randomInt } from "node:crypto";
+import { URL } from "node:url";
 import { parseArgs } from "node:util";
 import { isMainThread, Worker } from "node:worker_threads";
 import { startVitest } from "vitest/node";
@@ -27,7 +28,9 @@ async function run() {
     });
     const modules = vitest.state.getTestModules();
     if (!modules.some((file) => !file.children.allTests("passed").next().done)) {
-      process.stderr.write("Stress run produced no passing tests. Check the file and name filters.\n");
+      process.stderr.write(
+        "Stress run produced no passing tests. Check the file and name filters.\n",
+      );
       process.exitCode = 1;
     }
   } finally {

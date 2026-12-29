@@ -22,7 +22,12 @@ export function checkoutFindings(source, accepted) {
   if (!privileged(workflow.on)) return [];
   return Object.entries(workflow.jobs).flatMap(([name, job]) =>
     (job.steps ?? [])
-      .filter((step) => /^actions\/checkout@/iu.test(step.uses) && Object.hasOwn(step.with ?? {}, "ref") && (accepted === undefined || step.with.ref !== accepted))
+      .filter(
+        (step) =>
+          /^actions\/checkout@/iu.test(step.uses) &&
+          Object.hasOwn(step.with ?? {}, "ref") &&
+          (accepted === undefined || step.with.ref !== accepted),
+      )
       .map(() => name),
   );
 }
@@ -72,7 +77,10 @@ export function workflowChecks(cwd, paths, run) {
     run,
   );
   // Evaluate the whole changed workflow, including inactive jobs and pre-existing trigger lines.
-  workflowRules(cwd, workflows.filter((path) => paths.includes(path)));
+  workflowRules(
+    cwd,
+    workflows.filter((path) => paths.includes(path)),
+  );
   return version;
 }
 
@@ -90,7 +98,8 @@ function codeqlLanguages(source) {
     job.steps.length !== 3 ||
     JSON.stringify(languages) !== JSON.stringify(LANGUAGES) ||
     JSON.stringify(init.with) !== JSON.stringify(expected) ||
-    JSON.stringify(analyze.with) !== JSON.stringify({ category: "/language:${{ matrix.language }}" })
+    JSON.stringify(analyze.with) !==
+      JSON.stringify({ category: "/language:${{ matrix.language }}" })
   ) {
     throw new Error("CodeQL changed. Compare the bundle, languages and query suite with CI.");
   }
@@ -99,20 +108,31 @@ function codeqlLanguages(source) {
 
 export function languagePlan(source, paths) {
   const languages = codeqlLanguages(source);
-  if (paths.some((file) => /^(?:package(?:-lock)?\.json|\.github\/codeql|\.github\/workflows\/codeql\.yml)/u.test(file))) {
+  if (
+    paths.some((file) =>
+      /^(?:package(?:-lock)?\.json|\.github\/codeql|\.github\/workflows\/codeql\.yml)/u.test(file),
+    )
+  ) {
     return languages;
   }
   const actions = paths.some((file) => /^\.github\/(?:workflows|actions)\//u.test(file));
-  const javascript = paths.some((file) => /\.(?:[cm]?[jt]sx?|es6|vue|html?|json|svelte|astro)$/iu.test(file));
-  return languages.filter((language) => language === "actions" ? actions : javascript);
+  const javascript = paths.some((file) =>
+    /\.(?:[cm]?[jt]sx?|es6|vue|html?|json|svelte|astro)$/iu.test(file),
+  );
+  return languages.filter((language) => (language === "actions" ? actions : javascript));
 }
 
 export function sarifFindings(report) {
-  if (!Array.isArray(report.runs) || report.runs.length === 0) throw new Error("Missing CodeQL run");
+  if (!Array.isArray(report.runs) || report.runs.length === 0)
+    throw new Error("Missing CodeQL run");
   let total = 0;
   for (const { results, invocations } of report.runs) {
-    if (!Array.isArray(results) || !Array.isArray(invocations) || !invocations.length ||
-        invocations.some((entry) => entry.executionSuccessful !== true)) {
+    if (
+      !Array.isArray(results) ||
+      !Array.isArray(invocations) ||
+      !invocations.length ||
+      invocations.some((entry) => entry.executionSuccessful !== true)
+    ) {
       throw new Error("Incomplete CodeQL analysis");
     }
     total += results.length;
@@ -124,11 +144,23 @@ function analyze(language, root, run) {
   const database = join(root, language);
   const output = join(root, `${language}.sarif`);
   const started = Date.now();
-  const create = run("codeql", ["database", "create", database, "--build-mode=none",
-    `--language=${language}`, `--source-root=${join(root, "source")}`]);
+  const create = run("codeql", [
+    "database",
+    "create",
+    database,
+    "--build-mode=none",
+    `--language=${language}`,
+    `--source-root=${join(root, "source")}`,
+  ]);
   if (create.status !== 0) throw new Error(`CodeQL extraction failed for ${language}`);
-  const verdict = run("codeql", ["database", "analyze", database, "--format=sarif-latest",
-    `--output=${output}`, "--threads=2"]);
+  const verdict = run("codeql", [
+    "database",
+    "analyze",
+    database,
+    "--format=sarif-latest",
+    `--output=${output}`,
+    "--threads=2",
+  ]);
   if (verdict.status !== 0) throw new Error(`CodeQL analysis failed for ${language}`);
   const count = sarifFindings(JSON.parse(readFileSync(output, "utf8")));
   const ms = Date.now() - started;

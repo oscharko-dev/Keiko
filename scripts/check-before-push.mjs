@@ -149,9 +149,7 @@ export const OTHER_STEPS = Object.freeze({
   "not run here: a shell search over the workflow files": [
     "workflow-hygiene/Assert all action references are pinned to 40-hex SHAs",
   ],
-  "run here: the pinned actionlint over workflow files": [
-    "workflow-hygiene/Run actionlint",
-  ],
+  "run here: the pinned actionlint over workflow files": ["workflow-hygiene/Run actionlint"],
   "GitHub only: it needs the hosted macOS or Windows runner": [
     "cross-platform-smoke/Verify the same Windows checks as a standard user",
     "published-install/Execute the pinned published CLI with npx",
@@ -480,9 +478,13 @@ export function extraAnalysis(cwd, base, git, group = "analysis") {
   const paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD");
   if (paths === undefined) throw new Error("Cannot determine the CodeQL input languages");
   const changed = paths.split("\0").filter(Boolean);
-  const run = (name, args) => spawnSync(executableFor(name, cwd), args, {
-    cwd, encoding: "utf8", maxBuffer: 2 ** 26, stdio: ["ignore", "pipe", "pipe"],
-  });
+  const run = (name, args) =>
+    spawnSync(executableFor(name, cwd), args, {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 2 ** 26,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
   if (group === "codeql") return codeqlChecks(cwd, changed, run);
   const actionlint = workflowChecks(cwd, changed, run);
   console.log(`actionlint ${actionlint} and githubactions:S7631 passed`);
@@ -688,20 +690,27 @@ function needed(planned, affected, elsewhere) {
   return { git: packages, linuxTools, sandbox: packages || evaluation };
 }
 
+function scanRange(since, git) {
+  if (uncommitted(git)) throw new Error("Commit the working tree before scanning.");
+  const base = git("merge-base", "--", since, "HEAD");
+  const head = git("rev-parse", "HEAD");
+  if (!head || !base) throw new Error("Cannot determine the scan range");
+  return { base, head };
+}
+
+function requireWorkflowScan(cwd) {
+  const scan = runWorkflowScan(readWorkflows(cwd), { cwd });
+  if (scan.unavailable || scan.failed.length) throw new Error(scan.unavailable ?? WORKFLOW_SCAN);
+}
+
 export function scanGroup(argv, cwd, git = gitIn(cwd)) {
   const [, group, since = "origin/dev"] = argv;
   if (!["workflows", "codeql", "analysis"].includes(group) || argv.length > 3) {
     throw new Error("Expected --group workflows|codeql|analysis [base]");
   }
-  if (uncommitted(git)) throw new Error("Commit the working tree before scanning.");
-  const base = git("merge-base", "--", since, "HEAD");
-  const head = git("rev-parse", "HEAD");
-  if (!head || !base) throw new Error("Cannot determine the scan range");
+  const { base, head } = scanRange(since, git);
   const result = extraAnalysis(cwd, base, git, group);
-  if (group !== "codeql") {
-    const scan = runWorkflowScan(readWorkflows(cwd), { cwd });
-    if (scan.unavailable || scan.failed.length) throw new Error(scan.unavailable ?? WORKFLOW_SCAN);
-  }
+  if (group !== "codeql") requireWorkflowScan(cwd);
   if (git("rev-parse", "HEAD") !== head || uncommitted(git)) {
     throw new Error("Candidate changed during analysis");
   }
@@ -709,8 +718,23 @@ export function scanGroup(argv, cwd, git = gitIn(cwd)) {
   return 0;
 }
 
+/** The range to check, or the exit code of a run that must stop here; the reason is printed. */
+function admittedRange({ git, cwd, planned, analyze }) {
+  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git, cwd);
+  if (refusal !== undefined) {
+    console.log(refusal);
+    return { code: 2 };
+  }
+  try {
+    analyze(cwd, base, git);
+  } catch (error) {
+    console.log(error.message);
+    return { code: 1 };
+  }
+  return { base, head };
+}
+
 export async function main(argv, cwd, { machine = machineProblems, analyze = extraAnalysis } = {}) {
-  if (argv[0] === "--group") return scanGroup(argv, cwd);
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
@@ -723,17 +747,8 @@ export async function main(argv, cwd, { machine = machineProblems, analyze = ext
     printPlan(planned, readingTests(cwd), listed === undefined ? {} : suitesOf(listed, elsewhere));
     return 0;
   }
-  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git, cwd);
-  if (refusal !== undefined) {
-    console.log(refusal);
-    return 2;
-  }
-  try {
-    analyze(cwd, base, git);
-  } catch (error) {
-    console.log(error.message);
-    return 1;
-  }
+  const { base, head, code } = admittedRange({ git, cwd, planned, analyze });
+  if (code !== undefined) return code;
   // Before minutes of checks, so that a package graph nobody can read stops the run at once, and a
   // machine whose tests could not judge is told so instead of reporting them red.
   const affected = await affectedSince(git, cwd, base);
@@ -828,5 +843,8 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   return conclude(failed, result);
 }
 
-if (startedDirectly(import.meta.url))
-  process.exitCode = await main(process.argv.slice(2), process.cwd());
+if (startedDirectly(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  const command = argv[0] === "--group" ? scanGroup : main;
+  process.exitCode = await command(argv, process.cwd());
+}

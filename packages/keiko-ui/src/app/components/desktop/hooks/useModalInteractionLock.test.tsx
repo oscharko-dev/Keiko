@@ -44,7 +44,9 @@ function ToggleLock({ active }: { readonly active: boolean }): ReactNode {
 describe("useModalInteractionLock", () => {
   it("only restores the last trigger when two questions close in the same frame", () => {
     const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+      frames.push(callback),
+    );
     const view = render(<ToggleLock active={false} />);
     const first = screen.getByText("First trigger");
     const second = screen.getByText("Second trigger");
