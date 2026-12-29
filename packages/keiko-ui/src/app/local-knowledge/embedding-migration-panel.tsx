@@ -854,12 +854,14 @@ function modeOptions(mode: Mode): readonly EmbeddingMigrationRequestChoice[] {
 }
 
 function ChoiceGroup({
+  deleteLabel,
   legend,
   note,
   options,
   value,
   onChange,
 }: {
+  readonly deleteLabel?: string;
   readonly legend: string;
   readonly note?: string | undefined;
   readonly options: readonly EmbeddingMigrationRequestChoice[];
@@ -876,7 +878,7 @@ function ChoiceGroup({
     >
       <legend className={styles.cmpMigrationChoiceLegend}>{legend}</legend>
       {options.map((choice) => (
-        <label key={choice} className={styles.cmpMigrationChoiceOption}>
+        <label key={choice} className={styles.cmpMigrationChoiceOption} data-choice={choice}>
           <input
             type="radio"
             name={name}
@@ -884,7 +886,7 @@ function ChoiceGroup({
             checked={value === choice}
             onChange={() => onChange(choice)}
           />
-          {t(CHOICE_KEYS[choice])}
+          {choice === "delete" && deleteLabel !== undefined ? deleteLabel : t(CHOICE_KEYS[choice])}
         </label>
       ))}
       {note === undefined ? null : (
@@ -953,6 +955,7 @@ function PodChoiceList({
         <ChoiceGroup
           key={pod.capsuleId}
           legend={podLegend(pod, to, t)}
+          deleteLabel={t("localKnowledge.pod.delete.confirm")}
           note={
             pod.externalEmbeddingsDenied === true
               ? t("localKnowledge.migration.choose.localOnly")

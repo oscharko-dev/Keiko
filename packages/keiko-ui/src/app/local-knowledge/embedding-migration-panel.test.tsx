@@ -142,7 +142,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const alpha = screen.getByRole("group", { name: "Alpha · 3 documents" });
     const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
-    await user.click(within(alpha).getByRole("radio", { name: "Delete" }));
+    await user.click(within(alpha).getByRole("radio", { name: "Delete pod" }));
     await user.click(within(beta).getByRole("radio", { name: "Leave as is" }));
 
     expect(
@@ -266,7 +266,7 @@ describe("EmbeddingMigrationPanel", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const alpha = screen.getByRole("group", { name: "Alpha · 3 documents" });
     const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
-    await user.click(within(alpha).getByRole("radio", { name: "Delete" }));
+    await user.click(within(alpha).getByRole("radio", { name: "Delete pod" }));
     await user.click(within(beta).getByRole("radio", { name: "Leave as is" }));
     const ack = screen.getByRole("checkbox", {
       name: "Permanently delete these pods and the data Keiko prepared for searching",
@@ -275,7 +275,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.getByRole("button", { name: "Start and delete pods (1)" })).toBeEnabled();
 
     await user.click(within(alpha).getByRole("radio", { name: "Leave as is" }));
-    await user.click(within(beta).getByRole("radio", { name: "Delete" }));
+    await user.click(within(beta).getByRole("radio", { name: "Delete pod" }));
 
     expect(
       screen.getByText(
@@ -370,7 +370,7 @@ describe("EmbeddingMigrationPanel", () => {
     expect(within(beta).queryByRole("radio", { name: "Leave as is" })).toBeNull();
     // Re-index is preselected, delete is not: Start needs no further choice.
     expect(within(beta).getByRole("radio", { name: "Process again" })).toBeChecked();
-    expect(within(beta).getByRole("radio", { name: "Delete" })).not.toBeChecked();
+    expect(within(beta).getByRole("radio", { name: "Delete pod" })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Start processing" }));
 
     await waitFor(() =>
@@ -1183,11 +1183,11 @@ describe("EmbeddingMigrationPanel", () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const alpha = screen.getByRole("group", { name: "Alpha · 1 document" });
-    await user.click(within(alpha).getByRole("radio", { name: "Delete" }));
+    await user.click(within(alpha).getByRole("radio", { name: "Delete pod" }));
     expect(screen.getByText(/^Pods to delete: Alpha \(1 document\)\./)).toBeVisible();
 
     const beta = screen.getByRole("group", { name: "Beta · 2 documents" });
-    await user.click(within(beta).getByRole("radio", { name: "Delete" }));
+    await user.click(within(beta).getByRole("radio", { name: "Delete pod" }));
     expect(screen.getByText(/^Pods to delete: Alpha, Beta \(3 documents\)\./)).toBeVisible();
   });
 
@@ -1291,12 +1291,12 @@ describe("EmbeddingMigrationPanel", () => {
     const beta = screen.getByRole("group", { name: /^Beta/ });
 
     await user.click(within(all).getByRole("radio", { name: "Delete" }));
-    expect(within(beta).getByRole("radio", { name: "Delete" })).toBeChecked();
+    expect(within(beta).getByRole("radio", { name: "Delete pod" })).toBeChecked();
     await user.click(within(all).getByRole("radio", { name: "Process again" }));
 
     expect(within(all).getByRole("radio", { name: "Process again" })).toBeChecked();
     // The pod that cannot be processed does not keep the earlier "delete".
-    expect(within(beta).getByRole("radio", { name: "Delete" })).not.toBeChecked();
+    expect(within(beta).getByRole("radio", { name: "Delete pod" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Start processing" })).toBeDisabled();
   });
 

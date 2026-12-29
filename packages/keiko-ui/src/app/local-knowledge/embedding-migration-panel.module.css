@@ -153,6 +153,11 @@
   cursor: pointer;
 }
 
+.cmpMigrationChoiceOption[data-choice="delete"] {
+  color: var(--feedback-danger);
+  font-weight: 600;
+}
+
 .cmpMigrationDelete {
   display: flex;
   flex-direction: column;
