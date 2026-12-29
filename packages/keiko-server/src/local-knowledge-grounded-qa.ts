@@ -156,7 +156,7 @@ import {
   shortenedPassagesAnswer,
 } from "./knowledge-passage-budget.js";
 import { INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
-import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
+import { latestRunErrorCode } from "./local-knowledge-run-summary.js";
 import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-context.js";
 import {
   emitServerDiagnostic,
@@ -551,7 +551,7 @@ const SEARCH_MODEL_CHANGED_CODES: ReadonlySet<string> = new Set(
 // A pod whose last run ended on a changed search model is recorded as an error, but nothing in it is
 // broken: it needs processing again, as its own page and the pod list say.
 function stoppedByChangedModel(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
-  const code = capsuleRunSummary(store, capsule.id)?.lastErrorCode;
+  const code = latestRunErrorCode(store, capsule.id);
   return code !== undefined && SEARCH_MODEL_CHANGED_CODES.has(code);
 }
 

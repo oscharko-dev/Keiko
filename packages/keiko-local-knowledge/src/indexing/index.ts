@@ -17,7 +17,13 @@ export {
   type ContextualRetrievalStatus,
 } from "./contextual-retrieval.js";
 
-export { findResumableJob } from "./job-resume.js";
+export {
+  findResumableJob,
+  listInterruptedIndexingJobs,
+  type InterruptedIndexingJob,
+  listLatestIndexingJobs,
+  type LatestIndexingJob,
+} from "./job-resume.js";
 
 // Bounded large-document ingestion checkpoints + resume (Epic #1160, Issue #1286).
 export {
@@ -33,6 +39,8 @@ export {
   listLargeDocumentCheckpoints,
   checkpointToProgress,
   listResumableDocuments,
+  podReadingCounters,
+  type PodReadingCounters,
   type CheckpointResumeDecision,
 } from "./checkpoint-resume.js";
 

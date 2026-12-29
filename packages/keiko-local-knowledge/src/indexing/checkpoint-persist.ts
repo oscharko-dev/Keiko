@@ -113,7 +113,7 @@ function storedTotalPages(value: number | undefined): number | null {
   return isPageCount(value) ? value : null;
 }
 
-function totalPagesOf(value: number | null): { readonly totalPages?: number } {
+export function totalPagesOf(value: number | null): { readonly totalPages?: number } {
   return isPageCount(value) ? { totalPages: value } : {};
 }
 
@@ -171,7 +171,7 @@ export function upsertExtractionCheckpoint(
   });
 }
 
-function parseDiagnostics(json: string): readonly ParserDiagnostic[] {
+export function parseDiagnostics(json: string): readonly ParserDiagnostic[] {
   try {
     const parsed: unknown = JSON.parse(json);
     return Array.isArray(parsed) ? (parsed as readonly ParserDiagnostic[]) : [];

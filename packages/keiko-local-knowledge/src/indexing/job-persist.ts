@@ -183,7 +183,7 @@ export function isJobCancellationRequested(db: DatabaseSync, id: string): boolea
 }
 
 // ─── Row → IndexingJobRecord ──────────────────────────────────────────────────
-function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
+export function parseSourceIds(json: string): readonly KnowledgeSourceId[] {
   const parsed: unknown = JSON.parse(json);
   if (
     !Array.isArray(parsed) ||

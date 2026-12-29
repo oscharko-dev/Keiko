@@ -99,7 +99,7 @@ import {
   type IndexingRecoveryCandidate,
 } from "./local-knowledge-store-open.js";
 import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
-import { capsuleRunSummary } from "./local-knowledge-run-summary.js";
+import { capsuleRunSummaries } from "./local-knowledge-run-summary.js";
 import { connectorPodAuthRef, hasOnlyConnectorSources } from "./atlassian/connectorPodSource.js";
 import type { AtlassianSyncJobRegistry } from "./atlassian/syncService.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -2829,9 +2829,10 @@ export async function handleListLocalKnowledgeCapsules(
     const syncs = resolveAtlassianSyncJobRegistry(deps);
     const env = openStoreForDeps(deps);
     try {
+      const summaries = capsuleRunSummaries(env.store);
       const capsules = listCapsules(env.store).map((stored) => {
         const capsule = withRefusedSources(env.store, stored, ctx.correlationId);
-        const latestRun = capsuleRunSummary(env.store, capsule.id);
+        const latestRun = summaries.get(capsule.id);
         return {
           id: capsule.id,
           displayName: capsule.displayName,
