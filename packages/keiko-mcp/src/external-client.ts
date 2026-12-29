@@ -1,3 +1,4 @@
+import { WindowsStdioTransport } from "./windows-stdio-transport.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { posix, win32 } from "node:path";
 import {
@@ -197,14 +198,24 @@ function guardedStdioTransport(
   cwd: string,
   attempt: ConnectAttempt,
 ): Transport {
-  const transport = new StdioClientTransport({
+  const parameters = {
     command: stdio.command,
     args: stdio.args,
     env: stdio.env,
     cwd,
-    stderr: "ignore",
+    stderr: "ignore" as const,
     maxBufferSize: STDIO_FRAME_MAX_BYTES,
-  });
+  };
+  if (stdio.startTree !== undefined) {
+    return new WindowsStdioTransport({
+      ...parameters,
+      launch: stdio,
+      admit: (): void => {
+        connectTimeRemaining(attempt);
+      },
+    });
+  }
+  const transport = new StdioClientTransport(parameters);
   // Keep the SDK's base transport so negotiation still uses its disposable probe sibling. The
   // original transport starts later, after the probe, and must prove its admission again.
   const start = transport.start.bind(transport);
