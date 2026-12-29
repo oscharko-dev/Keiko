@@ -74,6 +74,11 @@ import {
   type ActivityLogSufficiencyLine,
 } from "./support-analyze-sufficiency.js";
 import { SequenceNumberSet } from "./sequence-number-set.js";
+import {
+  embeddingMigrationFields,
+  renderEmbeddingMigration,
+  type MigrationProjection,
+} from "./support-embedding-migration.js";
 import { projectRetrievalMisses } from "./support-retrieval-miss.js";
 
 import {
@@ -142,7 +147,7 @@ export interface ServerLogLineView {
   readonly extra?: Readonly<Record<string, unknown>> | undefined;
 }
 
-export interface LogTimeline {
+export interface LogTimeline extends MigrationProjection {
   readonly correlationId: string;
   readonly lines: readonly ServerLogLineView[];
   readonly firstTs: string;
@@ -1264,6 +1269,7 @@ function buildTimeline(correlationId: string, group: readonly ParsedLine[]): Log
   return {
     correlationId,
     lines: views,
+    ...embeddingMigrationFields(views),
     firstTs: first,
     lastTs: last,
     durationMs,
@@ -1826,7 +1832,9 @@ export function renderHumanTimeline(timeline: LogTimeline): string {
     )
     .join("\n");
   const findingLines = findings.length === 0 ? "" : findings + "\n";
-  return `${header}${body}\n${findingLines}`;
+  const migration = renderEmbeddingMigration(timeline);
+  const modelLines = migration === undefined ? "" : `${migration}\n`;
+  return `${header}${body}\n${findingLines}${modelLines}`;
 }
 
 function renderProcessSummary(process: ProcessSummary): string {
@@ -2387,7 +2395,7 @@ function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export interface ReproductionSeed {
+export interface ReproductionSeed extends MigrationProjection {
   readonly schemaVersion: 1;
   readonly generatedAt: string;
   readonly sourceArtifact: {
@@ -2600,6 +2608,7 @@ export function buildReproductionSeedFromAnalysis(
     },
     correlationId,
     timeline: timeline.lines,
+    ...embeddingMigrationFields(timeline.lines),
     ...(timeline.findings === undefined ? {} : { findings: timeline.findings }),
     ...optionalSeedFields(fields),
     ...toolCatalogSeed(fields.toolCatalog),
@@ -2723,6 +2732,7 @@ function renderOptionalSeedSections(seed: ReproductionSeed): readonly string[] {
     seed.storeFingerprint === undefined
       ? undefined
       : `storeFingerprint: ${JSON.stringify(seed.storeFingerprint)}`,
+    renderEmbeddingMigration(seed),
     seed.issueToPrJourney === undefined
       ? undefined
       : `issueToPrJourney: ${JSON.stringify(seed.issueToPrJourney)}`,
