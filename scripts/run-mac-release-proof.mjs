@@ -2,6 +2,7 @@
 // Run from the trusted dev checkout. The operator supplies the reviewed PR
 // artifact and its separately checked SHA-256. No guest receives a signing key.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { openSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -12,6 +13,7 @@ import {
   RELEASE_MAC_CHECKS,
   RELEASE_NAMESPACE,
   releaseDefinition,
+  requireReleaseContent,
   requireReleaseProofs,
 } from "./lib/mac-proof/release.mjs";
 import { sha256FileChunked } from "./lib/digest.mjs";
@@ -150,15 +152,32 @@ async function one(input, check) {
   }
 }
 
+/** What the key holder reads before the system asks for the signatures: it does not show the bytes. */
+function announce({ prepared, sha }, proofs) {
+  const { version } = JSON.parse(prepared.read("package.json"));
+  console.log(`Keiko ${version}, commit ${prepared.head}`);
+  console.log(`tree ${prepared.tree}, npm SHA-256 ${sha}`);
+  for (const [id, { text }] of Object.entries(proofs)) {
+    const { result, steps, at } = JSON.parse(text);
+    const digest = createHash("sha256").update(text).digest("hex");
+    const measured = `${String(steps.length)} steps passed, measured ${at}`;
+    console.log(`${id}: ${result}, ${measured}, statement SHA-256 ${digest}`);
+  }
+  console.log("Confirm the three signatures only if this is the release you mean.");
+}
+
 function signedChecks(input, statements) {
   const { prepared, values, sha } = input;
-  const proofs = {};
-  for (const statement of statements) {
-    const text = JSON.stringify(statement) + "\n";
-    const signature = signText(text, values.key, RELEASE_NAMESPACE, { provider: ENCLAVE });
-    proofs[statement.check] = { text, signature };
+  const proofs = Object.fromEntries(
+    statements.map((statement) => [statement.check, { text: JSON.stringify(statement) + "\n" }]),
+  );
+  const expected = () => ({ ...prepared, productSha256: sha, proofs, now: Date.now() });
+  requireReleaseContent(expected());
+  announce(input, proofs);
+  for (const proof of Object.values(proofs)) {
+    proof.signature = signText(proof.text, values.key, RELEASE_NAMESPACE, { provider: ENCLAVE });
   }
-  requireReleaseProofs({ ...prepared, productSha256: sha, proofs, now: Date.now() });
+  requireReleaseProofs(expected());
   const refs = {};
   for (const [id, proof] of Object.entries(proofs)) {
     refs[proofRef(prepared.tree, id)] = storeCommit(
@@ -177,6 +196,14 @@ function reviewedArchive(values) {
   return archive;
 }
 
+function measured(folder, id) {
+  try {
+    return JSON.parse(readFileSync(join(folder, id, "result.json"), "utf8"));
+  } catch {
+    throw new Error(`no measured result for ${id} in the folder`);
+  }
+}
+
 /** Signs what an earlier `--no-sign` run measured, so that the measuring account needs no key. */
 function signResults(argv) {
   const names = ["sign-results", "head", "archive", "sha256", "key"];
@@ -187,18 +214,13 @@ function signResults(argv) {
   reviewedArchive(values);
   const folder = confined("sign-results", values["sign-results"]);
   const prepared = reviewedRelease(process.cwd(), values.head);
-  const statements = RELEASE_MAC_CHECKS.map((id) =>
-    JSON.parse(readFileSync(join(folder, id, "result.json"), "utf8")),
-  );
+  const statements = RELEASE_MAC_CHECKS.map((id) => measured(folder, id));
   const foreign = statements.some(
     (statement) =>
       statement.tree !== prepared.tree ||
       (statement.productSha256 ?? values.sha256) !== values.sha256,
   );
   if (foreign) throw new Error("a measured result names another tree or package");
-  console.log(
-    `Release tree ${prepared.tree}, npm SHA-256 ${values.sha256}: confirm each signature.`,
-  );
   signedChecks(
     { prepared, values: { key: confined("key", values.key) }, sha: values.sha256 },
     statements,

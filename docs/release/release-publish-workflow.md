@@ -1376,20 +1376,24 @@ HEAVY_SLOT_PRIORITY=1 "$HOME/.keiko-lab/governor/heavy-slot.sh" codex39-owner-re
 ```
 
 That run measures and authorizes nothing. A release is signed with a key of its own: the release
-owner holds it in the Secure Enclave of their Mac, and every signature needs their confirmation
-there. The key of the pull request proofs authorizes no release. The release owner starts the
-signing themselves, from a clean checkout of the current `dev`, and confirms the three signatures:
+owner keeps it in the Secure Enclave of their Mac and must create it so that each use asks for their
+confirmation. No negative test of that setting on the Mac is recorded here. The key of the pull
+request proofs authorizes no release. The release owner starts the signing themselves, from a clean
+checkout of the current `dev` that the measuring account cannot write to:
 
 ```bash
 node scripts/run-mac-release-proof.mjs --sign-results "$PROOF_DIR" --head "$REVIEWED_HEAD" \
   --archive "$REVIEWED_ROOT" --sha256 "$REVIEWED_SHA256" --key "$RELEASE_KEY"
 ```
 
-It signs only results that name this tree and this package, and publishes the three statements
-together under the tree's Mac proof refs. The confirmation shows that someone at that Mac approved a
-signature. It does not show what was measured: the results are the measuring account's own. The
-public key is registered in `releaseSigners` of `docs/qa/mac-proof.json`; the verifier checks the
-signature and cannot check the confirmation, which is a property of how the key was created. A normal
+Before it asks for a signature, the command checks every result as the verifier does, apart from the
+signature, and refuses a missing, failed, old or foreign one. It then prints the version, the commit,
+the tree, the package digest and for each check its outcome, time and statement digest, and signs
+exactly those statements. The three statements are published together under the tree's Mac proof
+refs. The system's confirmation does not show what is signed: read the printed lines. The results are
+the measuring account's own observations, including their time. The public key is registered in
+`releaseSigners` of `docs/qa/mac-proof.json`; that list is protected by the review of changes to
+`dev`, and the verifier cannot check how the key asks for confirmation. A normal
 CI smoke or a skipped hosted job cannot replace any release purpose. Windows still installs
 the staged npm root on Windows x64. Intel admission follows publication. The
 nightly and post-release controls compare registry bytes with the signed product

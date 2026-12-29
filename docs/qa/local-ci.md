@@ -328,7 +328,8 @@ What stays open:
 
 - The Mac signs what it observed. Whoever controls that account can sign anything a pull request is
   judged by, so only a head that the coordinator or the pull request's thread named is proven there. A
-  release has a key of its own that this account cannot use alone
+  release has a key of its own, which the release owner must create so that each use asks for
+  their confirmation
   ([operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)).
 - The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
   network offers.

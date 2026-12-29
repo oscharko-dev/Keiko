@@ -2,6 +2,7 @@
 // disposable machine and signing destination. The production plan and verifier
 // run normally and consume real signed bytes made by a private test key.
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -56,16 +57,25 @@ vi.mock("../lib/mac-proof/yaml.mjs", () => ({
     return parse;
   },
 }));
-vi.mock("../sign-mac-proof.mjs", async (original) => ({
-  ...(await original()),
-  storeCommit: (_cwd, files) => {
-    host.published.push(files);
-    return gitCommit;
-  },
-  pushRefs: (_cwd, refs) => {
-    host.refs = Object.keys(refs);
-  },
-}));
+vi.mock("../sign-mac-proof.mjs", async (original) => {
+  const actual = await original();
+  host.signText = actual.signText;
+  return {
+    ...actual,
+    signText: (...args) => {
+      // The fixture signs before a test has its lists.
+      host.signed?.push({ text: args[0], printed: host.printed.join("\n") });
+      return host.signText(...args);
+    },
+    storeCommit: (_cwd, files) => {
+      host.published.push(files);
+      return gitCommit;
+    },
+    pushRefs: (_cwd, refs) => {
+      host.refs = Object.keys(refs);
+    },
+  };
+});
 vi.mock("../run-mac-proof.mjs", () => ({
   confined: (_flag, path) => path,
   options: (args) => ({ ...host.values, sign: !args.includes("--no-sign") }),
@@ -133,6 +143,8 @@ beforeEach(() => {
     busy: false,
     replaced: false,
     edit: undefined,
+    signed: [],
+    printed: [],
     boots: [],
     stops: [],
     uploads: [],
@@ -223,4 +235,40 @@ it.each([
   writeFileSync(file, JSON.stringify({ ...result, ...change }));
   await expect(qualify(signing())).rejects.toThrow("another tree or package");
   expect(host.published).toHaveLength(0);
+});
+
+it.each([
+  ["a failed result", { result: "failure" }],
+  ["a failed step", { steps: [{ name: "build", outcome: "failure" }] }],
+  ["an old measurement", { at: "2020-01-01T00:00:00.000Z" }],
+])("asks for no signature at all over %s", async (_name, change) => {
+  await qualify(["--no-sign"]);
+  const file = join(host.directory, "journeys", "release-mac-runtime-arm64", "result.json");
+  const result = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...result, ...change }));
+  await expect(qualify(signing())).rejects.toThrow("release-mac-runtime-arm64");
+  expect(host.signed).toHaveLength(0);
+});
+
+it("asks for no signature when a result is missing", async () => {
+  await qualify(["--no-sign"]);
+  rmSync(join(host.directory, "journeys", "release-mac-native-boundary", "result.json"));
+  await expect(qualify(signing())).rejects.toThrow("release-mac-native-boundary");
+  expect(host.signed).toHaveLength(0);
+});
+
+it("shows version, commit and each result before the first signature, then signs those bytes", async () => {
+  vi.spyOn(console, "log").mockImplementation((line) => host.printed.push(line));
+  await qualify(["--no-sign"]);
+  await qualify(signing());
+  const [first] = host.signed;
+  const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+  expect(first.printed).toContain(`Keiko ${version}, commit ${host.values.head}`);
+  expect(first.printed).toContain(`npm SHA-256 ${host.values.sha256}`);
+  expect(host.signed).toHaveLength(3);
+  for (const { text } of host.signed) {
+    const { check } = JSON.parse(text);
+    const digest = createHash("sha256").update(text).digest("hex");
+    expect(first.printed).toMatch(new RegExp(`${check}: success, .*SHA-256 ${digest}`, "u"));
+  }
 });

@@ -94,9 +94,8 @@ function receiptRefusal(statement) {
   return undefined;
 }
 
-function releaseRefusal(input, check, proof) {
-  if (!proof) return "missing signed proof";
-  if (!releaseSignature(input.register, proof)) return "no registered key signed it";
+/** Everything that is judged about a statement except who signed it. */
+function contentRefusal(input, check, proof) {
   const statement = JSON.parse(proof.text);
   if (statement.tree !== input.tree) return "another tree";
   if (statement.definition !== releaseDefinition(check, input.read))
@@ -112,7 +111,13 @@ function releaseRefusal(input, check, proof) {
   );
 }
 
-function issue(input, id) {
+function releaseRefusal(input, check, proof) {
+  if (!proof) return "missing signed proof";
+  if (!releaseSignature(input.register, proof)) return "no registered key signed it";
+  return contentRefusal(input, check, proof);
+}
+
+function issue(input, id, judge) {
   try {
     const found = input.register.releaseChecks.filter((entry) => entry.id === id);
     if (found.length !== 1) return "missing or ambiguous release register entry";
@@ -120,24 +125,34 @@ function issue(input, id) {
     const expected = id === "release-mac-native-boundary" ? "checkout" : "staged-root";
     if (check.product !== expected || check.target !== "macos-arm64")
       return "wrong registered input";
-    return releaseRefusal(input, check, input.proofs?.[id]);
+    const proof = input.proofs?.[id];
+    return proof ? judge(input, check, proof) : "missing signed proof";
   } catch {
     return "unreadable statement or workflow inputs";
   }
 }
 
-export function requireReleaseProofs(input) {
+function accepted(input, judge) {
   if (!/^[\da-f]{40}$/u.test(input.tree) || !/^[\da-f]{64}$/u.test(input.productSha256))
     throw new Error("release Mac proof requires the exact Git tree and package digest");
   const failures = [];
   const statements = {};
   for (const id of RELEASE_MAC_CHECKS) {
-    const reason = issue(input, id);
+    const reason = issue(input, id, judge);
     if (reason) failures.push(id + " — " + reason);
     else statements[id] = JSON.parse(input.proofs[id].text);
   }
   if (failures.length) throw new Error("Mac release qualification refused: " + failures.join(", "));
   return statements;
+}
+
+export function requireReleaseProofs(input) {
+  return accepted(input, releaseRefusal);
+}
+
+/** Asked before a statement is signed, so that nobody is asked to sign what would be refused. */
+export function requireReleaseContent(input) {
+  return accepted(input, contentRefusal);
 }
 
 // The checkout supplies authority even when the proof transport is untrusted.
