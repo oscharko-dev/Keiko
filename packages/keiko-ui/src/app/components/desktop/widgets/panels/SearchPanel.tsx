@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -867,15 +868,21 @@ function useReplaceOperationRefs(
   const reviewedBatch = useRef<ReplacePreviewBatch | null>(null);
   const applyGeneration = useRef(0);
   const activeApply = useRef<object | null>(null);
-  currentTargetsScopeKey.current = targetsScopeKey;
-  currentForm.current = form;
-  useEffect(
-    () => (): void => {
+  useLayoutEffect(() => {
+    currentForm.current = form;
+    currentTargetsScopeKey.current = targetsScopeKey;
+    // Retire both the pending request and the reviewed batch on each committed transition.
+    // Returning to the same paths and hashes must still require a fresh review.
+    return (): void => {
       previewRequest.current = null;
       reviewedBatch.current = null;
+    };
+  }, [form, targetsScopeKey]);
+  useLayoutEffect(
+    () => (): void => {
       activeApply.current = null;
     },
-    [],
+    [targetsScopeKey],
   );
   return useMemo(
     () => ({
