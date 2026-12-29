@@ -9,7 +9,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type {
+  McpServerConnectionView,
+  McpSettingsSnapshot,
+} from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   gatewayMappedMcpServerEligibility,
   type GatewayMappedMcpServerEligibility,
@@ -68,16 +71,18 @@ export interface McpServerChoice {
   readonly mappedEligibility?: GatewayMappedMcpServerEligibility | "unavailable" | undefined;
 }
 
+function choiceState(connection: McpServerConnectionView | undefined): McpServerChoice["state"] {
+  if (connection?.authentication === "required" || connection?.state === "failed")
+    return "attention";
+  return connection?.state === "connected" ? "connected" : "idle";
+}
+
 function serverChoices(snapshot: McpSettingsSnapshot): readonly McpServerChoice[] {
   return snapshot.servers
     .filter((server) => server.enabled)
     .map((server): McpServerChoice => {
       const connection = snapshot.connections?.find((entry) => entry.name === server.name);
-      const connectionState = connection?.state === "connected" ? "connected" : "idle";
-      const state =
-        connection?.authentication === "required" || connection?.state === "failed"
-          ? "attention"
-          : connectionState;
+      const state = choiceState(connection);
       return {
         name: server.name,
         state,

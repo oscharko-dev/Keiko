@@ -3,7 +3,7 @@ import { bffFetchJson } from "@/lib/http";
 import type { McpSettingsSnapshot } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { I18nProvider } from "@/lib/i18n";
 import { McpSettingsPanel } from "./McpSettingsPanel";
-import { useContext } from "react";
+import { useContext, type ReactElement } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-shared-primitives";
@@ -16,7 +16,7 @@ import {
 
 vi.mock("@/lib/protection-notice-api", () => ({ claimWindowsCommandsNotice: vi.fn() }));
 
-function Fixture() {
+function Fixture(): ReactElement {
   const report = useContext(McpFeedbackContext);
   return (
     <button type="button" onClick={() => report?.({ tracked: true, problem: undefined })}>
