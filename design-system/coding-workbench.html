@@ -296,43 +296,25 @@
           <b>Run finished</b>. Starting the next run clears the previous results.
         </p>
         <p>
-          On Windows, a run that would have to work without the sandbox does not start by itself.
-          Until the person has said yes since Keiko started, a
-          <a href="messages.html#in-product">warning with two buttons</a> asks:
-          <b>Run without sandbox</b> or <b>Don’t start</b>. It says whether Keiko’s helper doesn’t
-          start or its check got no answer. Without an answer nothing runs, and
-          <b>Don’t start</b> keeps the prompt in the composer. Leaving the task gives the waiting
-          start up. If only the project checks of a protected run would lose their sandbox, the same
-          warning asks for them while the run waits: <b>Run without sandbox</b> or <b>Don’t run</b>.
-          A yes holds for every window until Keiko is started again, and a yes to the check question
-          also covers the checks of later runs, not the start of a run. While the warning is open,
-          the status line reads <b>Your answer is needed</b> and the left rail marks the Workbench
-          icon, also while the window is minimized. The warning says how far a yes reaches.
-          <b>Don’t run</b> holds for the rest of that run, also after a yes in another window. If an
-          answer does not reach Keiko, the warning stays, says so and can be answered again. The
-          question sits where the notice below sits.
-        </p>
-        <p>
-          A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
-          person can close: <b>This run works without the Windows sandbox</b> on Windows,
-          <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs
-          to the displayed run and waits while a new Start is pending. Closing it closes it in every
-          window, task and tab until Keiko is started again. The notice stays at two short
-          sentences. <b>Readiness details</b> give the full explanation with the same link. When the
-          notice closes, they take the focus, or the status line of the run while they sit in the
-          closed information panel. If the person chose this for the project, the notice and
-          <b>Readiness details</b> say so in the same words, and the link of the notice opens
-          <a href="coding-workbench-frame.html#windows-protection">Protection on Windows</a>. The
-          run retains its own progress and Stop control.
+          <b>Commands run without a sandbox on Windows</b>. The model runs commands with your
+          Windows account’s permissions. The mode you choose still decides when Keiko asks for
+          approval.
+          <span lang="de"
+            >Unter Windows laufen Befehle ohne Sandbox. Das Modell führt Befehle mit den Rechten
+            deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe
+            fragt.</span
+          >
+          Show one <a href="messages.html#notices">Info notice</a> per installation. Keep the same
+          explanation in <a href="coding-workbench-frame.html#windows-protection">Information</a>.
+          Project checks outside the Workbench retain their own question. On macOS, the notice about
+          process tracking still lasts for one program start.
         </p>
         <p>
           When the runtime offers Build alone, the information panel names the agent and explains
-          the available tools above Details. The agent can edit files when the selected mode allows
-          it. Checks require a protected runner. The composer only shows an agent switch when there
-          is a choice. On Windows, Plan lets the agent inspect the project. Build permits file
-          changes and project checks within the selected mode. The panel explains that checks may
-          run with the signed-in account’s file and network access. On macOS the Plan description
-          explains the task and the selected permissions. Switching agents keeps those permissions.
+          the available tools above Details. Build permits file changes and project checks within
+          the selected mode. Checks require a protected runner. The composer only shows an agent
+          switch when there is a choice. Plan and Build keep the same permissions on Windows and
+          macOS. Switching agents keeps the selected mode.
         </p>
         <figure class="wb-run" aria-label="Specimen of a coding run transcript">
           <div class="wb-you"><small>You</small>Durations under 10 s should show one decimal.</div>
@@ -898,6 +880,14 @@ Review the parser tests.</textarea>
           standing status outside the scrollable activity log announces the explanation.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A local task follows a branch chosen in Keiko's Git window for its own checkout. After an
+          external switch, its transcript stays open with a calm hint naming the task's branch and
+          the checkout's current branch. Continue on the current branch only after the person
+          confirms it. If the checkout has no current local branch, they can choose one in the
+          branch control. If the task has active schedules, the branch choice asks the person to
+          pause them before continuing.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A read that fails says so where its result would appear, with the control that asks again.
           When the changes list or a file diff reaches its deadline, the message says that reading
           took too long, not only that it failed. In the Changes view this is the inline message of
@@ -905,7 +895,15 @@ Review the parser tests.</textarea>
           details were left out of the feed and cannot be read shows one quiet line with "Load
           again", as a command row does; details that are no longer held say so without a control.
           Where the composer is too narrow for the model's name, the model button's accessible name
-          and tooltip carry it, in Chat and in the Workbench alike.
+          and tooltip carry it, in Chat and in the Workbench alike. With an empty list of models,
+          the model picker shows that it is unavailable and keeps keyboard focus if it was focused.
+          The first activation opens the picker once choices arrive.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Loading repository and model choices can move a menu button in the composer. If a mouse
+          press started on an available button, a release in its original area still opens the same
+          menu after the button moves. Dragging away cancels the press. Keyboard activation goes to
+          the focused button.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           If Keiko cannot load a saved session to continue or fork a task, the run failure gives the

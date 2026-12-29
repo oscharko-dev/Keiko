@@ -3315,7 +3315,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["chat", "coding-workbench"],
+        values: ["chat", "coding-workbench", "git-commit"],
       },
       workbenchDraft: {
         type: "string",
@@ -4375,6 +4375,43 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     analyzerProjection: "failure-cluster",
     failureClasses: ["chat-admission"],
     proofIds: ["chat.send.rejected.reason"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "chat.stream.answer-retained",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "chat-tool-turn-ending.recordInterruptedChatAnswer",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      state: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["cancelled", "failed"],
+      },
+      retainedChars: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["chat-turn"],
+    proofIds: ["chat.stream.answer-retained.line"],
     releaseImpact: "patch",
   },
   {
@@ -7765,6 +7802,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "start-deferred",
           "start-deferred-ready",
           "tool-check-requested",
+          "model-menu-unavailable",
+          "composer-menu-press-kept",
           "history-repository-switched",
           "event-stream-reconnecting",
           "history-workspace-switched",
@@ -9554,8 +9593,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "window-recovery-full-screen",
           "window-recovery-workspace-zoom",
           "files-project-selection",
+          "window-folder-suggestion",
           "editor-project-selection",
           "editor-watch-recovery",
+          "editor-replace-preview",
+          "editor-replace-buffer-check",
           "git-sync-outcome",
           "git-conflict-controls-blocked",
           "gateway-catalog-adoption",
@@ -9808,8 +9850,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "window-recovery-full-screen",
           "window-recovery-workspace-zoom",
           "files-project-selection",
+          "window-folder-suggestion",
           "editor-project-selection",
           "editor-watch-recovery",
+          "editor-replace-preview",
+          "editor-replace-buffer-check",
           "git-sync-outcome",
           "git-conflict-controls-blocked",
           "gateway-catalog-adoption",
@@ -55893,10 +55938,10 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
-    op: "runtime.windows-run-choice.changed",
-    category: "security",
+    op: "runtime.windows-commands.notice",
+    category: "process",
     owner: "keiko-server",
-    emitter: "windows-run-choice.handlePutWindowsRunChoice",
+    emitter: "protection-notice.windowsWorkbenchNotice",
     fields: {
       completeness: {
         type: "string",
@@ -55908,19 +55953,13 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "loss-state",
         required: true,
       },
-      repositoryId: {
+      programStart: {
         type: "string",
         dataClass: "opaque-id",
         required: true,
-        maxLength: 256,
+        maxLength: 36,
       },
-      choice: {
-        type: "string",
-        dataClass: "closed-enum",
-        required: true,
-        values: ["sandbox", "standalone"],
-      },
-      revision: {
+      notices: {
         type: "integer",
         dataClass: "count",
         required: true,
@@ -55930,7 +55969,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     lifecycle: "state",
     analyzerProjection: "timeline",
     failureClasses: ["runtime-confinement-unavailable"],
-    proofIds: ["runtime.windows-run-choice.changed.line"],
+    proofIds: ["runtime.windows-commands.notice.line"],
     releaseImpact: "patch",
   },
   {
@@ -64232,6 +64271,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
       },
       worktreeCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      reboundTaskCount: {
         type: "integer",
         dataClass: "count",
         required: false,

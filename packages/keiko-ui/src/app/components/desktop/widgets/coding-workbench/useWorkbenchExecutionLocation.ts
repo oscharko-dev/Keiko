@@ -321,8 +321,8 @@ interface LocationInput {
   readonly workspaceLoading: boolean;
   readonly workspaceError: boolean;
   readonly workspaceHold?: RestoredWorkspaceRunHold | undefined;
-  /** New task already owns the next binding until the person answers or it succeeds. */
-  readonly newTaskPlaceHeld?: boolean | undefined;
+  /** A task already owns the location choice until the person answers or its binding succeeds. */
+  readonly automaticBindingHeld?: boolean | undefined;
   readonly automaticBinding?: AutomaticWorkspaceBinding | undefined;
   readonly selectionIntent?: WorkspaceSelectionIntent | undefined;
   readonly runIsActive: boolean;
@@ -489,7 +489,7 @@ function useStableLocationInput(input: LocationInput): LocationInput {
   const {
     workbenchSlot,
     workspaceHold,
-    newTaskPlaceHeld,
+    automaticBindingHeld,
     automaticBinding,
     selectionIntent,
     question,
@@ -501,7 +501,7 @@ function useStableLocationInput(input: LocationInput): LocationInput {
       ...fields,
       workbenchSlot,
       workspaceHold,
-      newTaskPlaceHeld,
+      automaticBindingHeld,
       automaticBinding,
       selectionIntent,
       question,
@@ -512,7 +512,7 @@ function useStableLocationInput(input: LocationInput): LocationInput {
       automaticBinding,
       fields,
       lastWorktree,
-      newTaskPlaceHeld,
+      automaticBindingHeld,
       question,
       resumes,
       selectionIntent,
@@ -609,7 +609,7 @@ function selectedBindingReady(input: LocationInput): boolean {
 function mayBind(input: LocationInput): boolean {
   const asked = input.selectionIntent?.target.kind;
   if (input.folderMode && input.location !== "local") return false;
-  if (input.newTaskPlaceHeld === true && asked === undefined) return false;
+  if (input.automaticBindingHeld === true && asked === undefined) return false;
   if (input.question !== undefined)
     return asked !== undefined && asked !== "repository" && asked !== "branch";
   return input.workspaceHold === undefined || asked !== undefined;
@@ -747,6 +747,7 @@ async function bindInPlace(
   const dispatch = automaticBinding === undefined ? undefined : onDispatch;
   const folderDispatch = dispatch === undefined ? {} : { onDispatch: dispatch };
   const localDispatch: [onDispatch?: () => void] = dispatch === undefined ? [] : [dispatch];
+  const preserve = input.selectionIntent === undefined ? { preserveCheckout: true as const } : {};
   try {
     const selected = folderMode
       ? await selectFolderWorkspace(request, {
@@ -754,7 +755,7 @@ async function bindInPlace(
           onUnsettled: (settle) => reconcileSlotFolderSelection(workbenchSlot, settle),
           ...folderDispatch,
         })
-      : await selectLocalCheckout({ ...request, branch }, ...localDispatch);
+      : await selectLocalCheckout({ ...request, branch, ...preserve }, ...localDispatch);
     return confirmedInPlaceBinding(selected, automaticBinding, candidate);
   } catch (error) {
     if (confirmedWorkspaceSelectionRefusal(error)) withdraw?.();
@@ -879,7 +880,7 @@ function waitingForSelectionRead(input: LocationInput): boolean {
     input.branchLoading ||
     input.workspaceLoading ||
     input.locationsPending === true ||
-    (input.newTaskPlaceHeld === true && input.selectionIntent === undefined)
+    (input.automaticBindingHeld === true && input.selectionIntent === undefined)
   );
 }
 
@@ -910,7 +911,7 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
     reportCodingWorkbenchActivationRequested(trigger, correlationId);
     phase = "write";
     const waitsForNewTask = (): boolean =>
-      input.selectionIntent === undefined && latest.current?.input.newTaskPlaceHeld === true;
+      input.selectionIntent === undefined && latest.current?.input.automaticBindingHeld === true;
     const isCurrent = (): boolean => ownsBindingAttempt(attempt) && !waitsForNewTask();
     const result = await bindSelectedWorkspace(input, root, branch, correlationId, isCurrent);
     awaitingRead = waitsForNewTask();

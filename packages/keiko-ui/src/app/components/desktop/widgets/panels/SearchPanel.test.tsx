@@ -14,6 +14,8 @@ import {
   fetchWorkspaceSearch,
   fetchWorkspaceSymbols,
 } from "@/lib/api";
+import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { SearchPanel } from "./SearchPanel";
 import {
   useRegisterWorkspaceReplaceBuffer,
@@ -170,6 +172,32 @@ function deferred<T>(): {
   return { promise, reject, resolve };
 }
 
+function replacePreviewFor(
+  replacement: string,
+  baseHash = "a".repeat(64),
+): WorkspaceReplacePreviewResponse {
+  return {
+    files: [
+      {
+        path: "src/app.ts",
+        baseContentHash: baseHash,
+        edits: [
+          {
+            range: { startLine: 1, startColumn: 7, endLine: 1, endColumn: 13 },
+            originalText: "needle",
+            newText: replacement,
+          },
+        ],
+      },
+    ],
+    fileCount: 1,
+    editCount: 1,
+    truncated: false,
+    omittedFileCount: 0,
+    searchTruncationReasons: [],
+  };
+}
+
 describe("SearchPanel", () => {
   beforeEach(() => {
     fetchWorkspaceSearchMock.mockResolvedValue({
@@ -192,26 +220,7 @@ describe("SearchPanel", () => {
       filesScanned: 2,
       elapsedMs: 5,
     });
-    fetchWorkspaceReplacePreviewMock.mockResolvedValue({
-      files: [
-        {
-          path: "src/app.ts",
-          baseContentHash: "a".repeat(64),
-          edits: [
-            {
-              range: { startLine: 1, startColumn: 7, endLine: 1, endColumn: 13 },
-              originalText: "needle",
-              newText: "thread",
-            },
-          ],
-        },
-      ],
-      fileCount: 1,
-      editCount: 1,
-      truncated: false,
-      omittedFileCount: 0,
-      searchTruncationReasons: [],
-    });
+    fetchWorkspaceReplacePreviewMock.mockReset().mockResolvedValue(replacePreviewFor("thread"));
     fetchFilesContentMock.mockResolvedValue({
       root: "/repo",
       path: "src/app.ts",
@@ -236,6 +245,7 @@ describe("SearchPanel", () => {
   });
 
   afterEach((): void => {
+    resetClientDiagnosticWriter();
     vi.clearAllMocks();
   });
 
@@ -432,9 +442,14 @@ describe("SearchPanel", () => {
     );
     expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
 
-    // The form may have moved on since the preview: apply sends what was reviewed.
     fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "unreviewed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Apply reviewed replace" }));
+    expect(screen.queryByRole("button", { name: "Apply reviewed replace" })).toBeNull();
+    expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    expect(screen.queryByTestId("replace-diff")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply reviewed replace" }));
     await waitFor(() => expect(applyWorkspaceReplaceMock).toHaveBeenCalledTimes(1));
     // The request sends one replacement and the reviewed file hashes, regardless of match count.
     expect(applyWorkspaceReplaceMock).toHaveBeenCalledWith({
@@ -479,6 +494,266 @@ describe("SearchPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
 
     await screen.findByText(/Search did not scan every match/u);
+  });
+
+  it("keeps Preview replace actionable in Symbols", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Symbols" }));
+    await searchFor("needle", () => fetchWorkspaceSymbolsMock.mock.calls.length);
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
+
+    expect(fetchWorkspaceReplacePreviewMock).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "needle", replacement: "thread" }),
+    );
+    await screen.findByRole("button", { name: "Apply reviewed replace" });
+  });
+
+  it("does not display a reviewed insertion against source that changed after preview", async () => {
+    const pendingSource = deferred<Awaited<ReturnType<typeof fetchFilesContent>>>();
+    const source = await fetchFilesContent("/repo", "src/app.ts");
+    fetchFilesContentMock.mockClear();
+    fetchFilesContentMock.mockReturnValueOnce(pendingSource.promise);
+    fetchWorkspaceReplacePreviewMock.mockResolvedValueOnce({
+      ...replacePreviewFor("thread"),
+      files: [
+        {
+          path: "src/app.ts",
+          baseContentHash: sha256Hex("const needle = true;\n"),
+          edits: [
+            {
+              range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 1 },
+              originalText: "",
+              newText: "thread",
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Regex" }));
+    await searchFor("z*");
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
+    await waitFor(() => expect(fetchFilesContentMock).toHaveBeenCalledOnce());
+
+    await act(async () =>
+      pendingSource.resolve({ ...source, content: "// changed\n" + source.content }),
+    );
+
+    expect(screen.queryByTestId("replace-diff")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply reviewed replace" })).toBeNull();
+    expect(
+      screen.getByText("A file changed after the replace preview. Preview the changes again."),
+    ).toBeVisible();
+  });
+
+  it("keeps a changed root calm and another root actionable after an insertion preview", async () => {
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    fetchWorkspaceReplacePreviewMock.mockResolvedValueOnce({
+      ...replacePreviewFor("thread"),
+      files: [
+        {
+          path: "src/app.ts",
+          baseContentHash: sha256Hex("The earlier version."),
+          edits: [
+            {
+              range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 1 },
+              originalText: "",
+              newText: "thread",
+            },
+          ],
+        },
+      ],
+    });
+    render(
+      <SearchPanel
+        roots={[
+          { id: "a", root: "/repo/a", label: "Root A" },
+          { id: "b", root: "/repo/b", label: "Root B" },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Regex" }));
+    await searchFor("z*");
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Apply reviewed replace in Root B" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Apply reviewed replace in Root A" })).toBeNull();
+    const notice = screen.getByText(/Root A: A file changed after the replace preview/u);
+    expect(notice.closest('[role="alert"]')).toBeNull();
+    expect(notice).toBeInstanceOf(HTMLOutputElement);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Workspace navigation settled",
+      expect.objectContaining({
+        stageReport: expect.objectContaining({
+          stage: "editor replace preview",
+          navigationOutcome: "stale",
+        }),
+      }),
+    );
+  });
+
+  it("tells the person to review unsaved editor changes after a live insertion conflict", async () => {
+    const source = await fetchFilesContent("/repo", "src/app.ts");
+    fetchWorkspaceReplacePreviewMock.mockResolvedValueOnce({
+      ...replacePreviewFor("thread"),
+      files: [
+        {
+          path: "src/app.ts",
+          baseContentHash: sha256Hex(source.content),
+          edits: [
+            {
+              range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 1 },
+              originalText: "",
+              newText: "thread",
+            },
+          ],
+        },
+      ],
+    });
+    const apply: WorkspaceReplaceOpenBufferApply = async () => ({
+      status: "conflict",
+      conflict: { path: "src/app.ts", reason: "write-conflict", detail: "buffer changed" },
+    });
+    render(
+      <WorkspaceReplaceBufferProvider>
+        <FakeOpenBuffer path="src/app.ts" apply={apply} />
+        <SearchPanel root="/repo" />
+      </WorkspaceReplaceBufferProvider>,
+    );
+    await searchFor("needle");
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply reviewed replace" }));
+
+    expect(
+      await screen.findByText(/review and save any unsaved changes, then preview again/iu),
+    ).toBeVisible();
+    expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
+  });
+
+  it("drops a pending replacement review when the replacement text changes", async () => {
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    const earlier = deferred<WorkspaceReplacePreviewResponse>();
+    fetchWorkspaceReplacePreviewMock
+      .mockReturnValueOnce(earlier.promise)
+      .mockResolvedValueOnce(replacePreviewFor("fiber"));
+    renderPanel();
+    await searchFor("needle");
+    const replacement = screen.getByLabelText("Replacement");
+    const preview = screen.getByRole("button", { name: "Preview replace" });
+    fireEvent.change(replacement, { target: { value: "thread" } });
+    fireEvent.click(preview);
+    expect(fetchWorkspaceReplacePreviewMock).toHaveBeenCalledWith(
+      expect.objectContaining({ replacement: "thread" }),
+    );
+
+    fireEvent.change(replacement, { target: { value: "fiber" } });
+    await act(async () => earlier.resolve(replacePreviewFor("thread")));
+
+    expect(screen.queryByTestId("replace-diff")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply reviewed replace" })).toBeNull();
+    expect(applyWorkspaceReplaceMock).not.toHaveBeenCalled();
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Workspace navigation settled",
+      expect.objectContaining({
+        stageReport: expect.objectContaining({
+          stage: "editor replace preview",
+          navigationOutcome: "stale",
+        }),
+      }),
+    );
+
+    fireEvent.click(preview);
+    fireEvent.click(await screen.findByRole("button", { name: "Apply reviewed replace" }));
+    await waitFor(() => {
+      expect(applyWorkspaceReplaceMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          replacement: "fiber",
+          files: [{ path: "src/app.ts", baseContentHash: "a".repeat(64) }],
+        }),
+      );
+    });
+  });
+
+  it("drops a visible replacement review when the replacement text changes", async () => {
+    renderPanel();
+    await searchFor("needle");
+    const replacement = screen.getByLabelText("Replacement");
+    fireEvent.change(replacement, { target: { value: "thread" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview replace" }));
+    await screen.findByRole("button", { name: "Apply reviewed replace" });
+
+    fireEvent.change(replacement, { target: { value: "fiber" } });
+
+    expect(screen.queryByTestId("replace-diff")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply reviewed replace" })).toBeNull();
+  });
+
+  it("keeps the newest replacement review when two requests use the same inputs", async () => {
+    const earlier = deferred<WorkspaceReplacePreviewResponse>();
+    const newer = replacePreviewFor("thread", "b".repeat(64));
+    fetchWorkspaceReplacePreviewMock
+      .mockReturnValueOnce(earlier.promise)
+      .mockResolvedValueOnce(newer);
+    renderPanel();
+    await searchFor("needle");
+    fireEvent.change(screen.getByLabelText("Replacement"), { target: { value: "thread" } });
+    const preview = screen.getByRole("button", { name: "Preview replace" });
+    fireEvent.click(preview);
+    fireEvent.click(preview);
+    await screen.findByRole("button", { name: "Apply reviewed replace" });
+
+    await act(async () => earlier.resolve(replacePreviewFor("thread")));
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply reviewed replace" }));
+    await waitFor(() => {
+      expect(applyWorkspaceReplaceMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          files: [{ path: "src/app.ts", baseContentHash: "b".repeat(64) }],
+        }),
+      );
+    });
+  });
+
+  it("keeps a new replacement review actionable after an older apply completes", async () => {
+    const earlier = deferred<WorkspaceReplaceApplyResponse>();
+    const newer = replacePreviewFor("fiber", "b".repeat(64));
+    applyWorkspaceReplaceMock.mockReturnValueOnce(earlier.promise);
+    fetchWorkspaceReplacePreviewMock
+      .mockResolvedValueOnce(replacePreviewFor("thread"))
+      .mockResolvedValueOnce(newer);
+    renderPanel();
+    await searchFor("needle");
+    const replacement = screen.getByLabelText("Replacement");
+    const preview = screen.getByRole("button", { name: "Preview replace" });
+    fireEvent.change(replacement, { target: { value: "thread" } });
+    fireEvent.click(preview);
+    fireEvent.click(await screen.findByRole("button", { name: "Apply reviewed replace" }));
+    await waitFor(() => expect(applyWorkspaceReplaceMock).toHaveBeenCalledOnce());
+
+    fireEvent.change(replacement, { target: { value: "fiber" } });
+    fireEvent.click(preview);
+    await waitFor(() => expect(fetchWorkspaceReplacePreviewMock).toHaveBeenCalledTimes(2));
+    await act(async () => earlier.resolve({ appliedCount: 1, conflictCount: 0, conflicts: [] }));
+
+    const applyNew = await screen.findByRole("button", { name: "Apply reviewed replace" });
+    expect(applyNew).toBeEnabled();
+    fireEvent.click(applyNew);
+    await waitFor(() => {
+      expect(applyWorkspaceReplaceMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          replacement: "fiber",
+          files: [{ path: "src/app.ts", baseContentHash: "b".repeat(64) }],
+        }),
+      );
+    });
   });
 
   it("discards an existing replacement preview when the workspace root changes", async (): Promise<void> => {

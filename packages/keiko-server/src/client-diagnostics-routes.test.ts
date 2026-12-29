@@ -1741,6 +1741,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "changeset-review-prepared", fileCount: 100_000 },
     // ADR-0171 D2 (2026-11-19): the person's explicit tool check of an activated model.
     { interaction: "tool-check-requested" },
+    { interaction: "model-menu-unavailable" },
+    { interaction: "composer-menu-press-kept" },
     { interaction: "history-repository-switched" },
     { interaction: "event-stream-reconnecting" },
     { interaction: "history-workspace-switched" },
@@ -4077,9 +4079,15 @@ describe("reviewed navigation and render evidence", () => {
       expect(clientDiagnosticEvents(sink)).toHaveLength(0);
     },
   );
-  it.each(["files directory load", "editor watch recovery"])(
+  it.each([
+    ["files directory load", "applied"],
+    ["editor watch recovery", "applied"],
+    ["editor replace preview", "stale"],
+    ["editor replace buffer check", "stale"],
+    ["window folder suggestion", "stale"],
+  ] as const)(
     "persists %s transport and stage lifecycle under one minted correlation",
-    async (stage) => {
+    async (stage, navigationOutcome) => {
       const stateDir = await mkdtemp(join(tmpdir(), "keiko-navigation-stage-"));
       const sink = createActivityLogSink(stateDir, { level: "debug" });
       setServerLogger(createServerLogger({ sink, level: "debug" }));
@@ -4088,7 +4096,7 @@ describe("reviewed navigation and render evidence", () => {
       try {
         for (const body of [
           { ...base, phase: "started" },
-          { ...base, phase: "settled", durationMs: 3, navigationOutcome: "applied" },
+          { ...base, phase: "settled", durationMs: 3, navigationOutcome },
         ])
           await handleClientDiagnosticIngest(context(JSON.stringify(body), correlationId));
         sink.close?.();

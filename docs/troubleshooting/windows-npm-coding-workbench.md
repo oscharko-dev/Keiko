@@ -6,7 +6,7 @@ Tracks [#3665](https://github.com/oscharko-dev/Keiko/issues/3665) and the earlie
 ## Symptom
 
 A Windows checkout cannot be selected, Start is unavailable, or the Workbench reports
-that a run works without the Windows sandbox.
+that commands run without a sandbox.
 
 ## Root cause
 
@@ -14,15 +14,15 @@ A checkout and its installed runtime are checked separately. Local selection com
 canonical Git checkout root using Windows path spelling. A selected folder inside Keiko's
 own state, including a project's `.keiko`, remains outside the workspace.
 
-The OpenCode runtime reads and edits files in the Windows Workbench. Keiko supplies the search and
-project verification tools. A protected run uses the signed-in desktop session and has no general
-shell. After a turn changes files, the result card says that Undo is unavailable on Windows.
+A native Windows Workbench task starts OpenCode directly under the signed-in account, without the
+Windows sandbox (ADR-0043 D21, amendment 1.28). The model's commands have that user's Windows
+rights, and the host's network and application control policy applies. Modes, tools, approvals,
+Undo and the audit trail are the same as on macOS. One notice per installation explains this, and
+the run details keep it. Starting a task asks no question about protection and offers no choice.
 
-Windows x64 can run a verified OpenCode package when the optional process supervisor is missing
-or the operating system refuses to create it. In this case OpenCode runs under the signed-in
-account without the supervisor's AppContainer and Job Object. The host's network policy applies.
-The Workbench asks first and starts nothing without a yes. A yes holds in every window until Keiko exits.
-The Workbench keeps its modes, approvals and audit trail.
+A project check inside a task can still ask. Without a container runtime and without a usable
+process supervisor, the check asks **Run without sandbox** or **Don’t run**. A check outside a
+Workbench task never asks; it is refused instead.
 
 ## Diagnostic steps
 
@@ -31,17 +31,18 @@ The Workbench keeps its modes, approvals and audit trail.
 2. Check runtime availability in the Workbench. A failed sidecar or native image verification
    blocks startup. A missing runtime and an optional helper that could not start have different
    remedies.
-3. If a start waits for an answer, `runtime.process-guard.choice-asked` names the reason
-   (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision,
-   `withdrawn` when Windows started the supervisor before anyone answered, or `superseded` when
-   more than 32 starts waited and this was the oldest.
-4. For an admitted run, look for `runtime.process-guard.unavailable` and the run ID.
-   `missing`, `policy-refused` and `spawn-refused` identify the point at which the supervisor
-   became unavailable. A failed preparation can mean that Windows PowerShell never reached the
-   private copy check. Check the volume and owner inspection events for the same run.
-   A missing process ID tells Keiko that the program did not start. Only the system's event
-   logs can confirm an application control decision. The secure text reader is a separate component. Its contained descriptor
-   reads record `coding-runtime.workspace-read` without any file name or content.
+3. If a project check inside a task waits for an answer, `runtime.process-guard.choice-asked` names
+   the reason (`blocked` or `unanswered`) and `runtime.process-guard.choice-answered` the decision,
+   `withdrawn` when Windows started the supervisor before anyone answered, or `superseded` when more
+   than 32 starts waited and this was the oldest.
+4. Look for `runtime.process-guard.unavailable` and the run ID. Every new native Windows Workbench
+   run records it with the reason `chosen-standalone`; that is expected and not a fault. `missing`,
+   `policy-refused` and `spawn-refused` identify the point at which the supervisor became
+   unavailable. A failed preparation can mean that Windows PowerShell never reached the private copy
+   check. Check the volume and owner inspection events for the same run. A missing process ID tells
+   Keiko that the program did not start. Only the system's event logs can confirm an application
+   control decision. The secure text reader is a separate component. Its contained descriptor reads
+   record `coding-runtime.workspace-read` without any file name or content.
 
 5. If Start still fails, check `runtime.confinement.failed` for the same run ID.
    A `windowsRuntimeSpawn` value means Windows could not start OpenCode itself.
@@ -97,10 +98,8 @@ not appear as error messages in the Workbench.
 Choose a regular project checkout. If the Workbench reports a missing or damaged runtime,
 restore the approved package using the installation method for that machine. In a managed
 installation, contact the team that supplies the package. Keep application control enabled.
-The question before a run without the Windows sandbox needs an answer: **Run without sandbox**, or
-**Don’t start** until the IT team allows the supervisor. The later notice about the missing Windows
-sandbox alone needs no action. A person can close it until
-Keiko is started again.
+The notice that commands run without a sandbox needs no action. A project check that asks first
+needs an answer: **Run without sandbox**, or **Don’t run** until the IT team allows the supervisor.
 
 An interrupted run blocks nothing. Open its task in Coding History and check the saved work.
 

@@ -1096,6 +1096,29 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     expect(service.admitTaskBranch(instance.workspaceId)).toBe("executable-filters");
   });
 
+  it.each(["switched", "old branch deleted", "detached"] as const)(
+    "keeps the checkout unchanged when History opens after an external %s",
+    async (change) => {
+      const service = fixture();
+      const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+      if (change === "detached") git("switch", "--detach", "feature");
+      else git("switch", "feature");
+      if (change === "old branch deleted") git("branch", "-d", "main");
+      const expected = git("branch", "--show-current");
+      expect(service.getActive()).toBeUndefined();
+      await expect(async () =>
+        service.setActive({
+          workspaceId: instance.workspaceId,
+          requestedBy: "test",
+          acquireLock: false,
+          preserveCheckout: true,
+        }),
+      ).rejects.toMatchObject({ code: "PLACE_CHOICE_REQUIRED" });
+      expect(git("branch", "--show-current")).toBe(expected);
+      expect(service.getBoundWorkspace?.(instance.workspaceId)).toBeUndefined();
+    },
+  );
+
   it("adopts the branch Keiko created: the task branch moves, the base branch stays", () => {
     const service = fixture();
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });

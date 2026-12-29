@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readChatDraft, writeChatDraft } from "./chat-draft-api";
+import {
+  readChatDraft,
+  writeChatDraft,
+  readGitCommitDraft,
+  writeGitCommitDraft,
+} from "./chat-draft-api";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { bffFetchJson } from "./http";
 
@@ -9,6 +14,23 @@ vi.mock("./http", () => ({ bffFetchJson: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
 
 describe("private draft transport", () => {
+  it("uses the verified owner and the selected project together on Git reads and writes", async () => {
+    const owner = "7".repeat(64);
+    const key = owner + "/test & docs";
+    const path = `/api/git/commit-drafts/${owner}?root=%2Ftest%20%26%20docs`;
+    const update = { text: "subject\n  body  ", expectedRevision: 7 };
+    await readGitCommitDraft(key);
+    expect(bffFetchJson).toHaveBeenLastCalledWith(
+      path,
+      expect.objectContaining({ cache: "no-store" }),
+    );
+    await writeGitCommitDraft(key, update);
+    expect(bffFetchJson).toHaveBeenLastCalledWith(
+      path,
+      expect.objectContaining({ method: "PUT", body: JSON.stringify(update), keepalive: true }),
+    );
+  });
+
   it("waits for pairing and preserves the exact revision and text on a keepalive save", async () => {
     let finish: ((paired: boolean) => void) | undefined;
     vi.mocked(codingAppSessionPairingSettled).mockImplementation(

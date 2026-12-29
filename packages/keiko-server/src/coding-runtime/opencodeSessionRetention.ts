@@ -372,10 +372,12 @@ export interface RetainedSessionStore {
   /**
    * Reads the task's retained database read-only, when its entry is whole and its digest matches;
    * `undefined` when the task has no entry or its entry is not one Keiko wrote.
+   * With `requireVerified`, an entry that exists but cannot be verified throws instead.
    */
   readEntry<Value>(
     taskId: string,
     read: (database: DatabaseSync, manifest: RetainedSessionManifest) => Value,
+    requireVerified?: true,
   ): Value | undefined;
   /**
    * Applies `edit` to a staged copy of the task's verified database and publishes it under the same
@@ -416,7 +418,7 @@ export function createRetainedSessionStore(
     remove: (taskId, options): void => {
       store.remove(taskId, options);
     },
-    readEntry: (taskId, read) => store.readEntry(taskId, read),
+    readEntry: (taskId, read, requireVerified) => store.readEntry(taskId, read, requireVerified),
     editEntry: (taskId, edit) => store.editEntry(taskId, edit),
     prune: (isLiveTask) => store.prune(isLiveTask),
     listTaskIds: () => store.listTaskIds(),
@@ -556,12 +558,20 @@ class Store {
   public readEntry<Value>(
     taskId: string,
     read: (database: DatabaseSync, manifest: RetainedSessionManifest) => Value,
+    requireVerified?: true,
   ): Value | undefined {
     const entry = join(this.root, retainedSessionKey(taskId));
-    if (!existsSync(entry)) return undefined;
+    const present =
+      requireVerified === true
+        ? lstatSync(entry, { throwIfNoEntry: false }) !== undefined
+        : existsSync(entry);
+    if (!present) return undefined;
     const manifest = this.readManifest(entry);
     const path = join(entry, DATABASE_FILE);
-    if (manifest?.taskId !== taskId || !this.verifiedDatabase(path, manifest)) return undefined;
+    if (manifest?.taskId !== taskId || !this.verifiedDatabase(path, manifest)) {
+      if (requireVerified === true) throw new Error("Retained session could not be verified.");
+      return undefined;
+    }
     const database = new DatabaseSync(path, { readOnly: true });
     try {
       return read(database, manifest);

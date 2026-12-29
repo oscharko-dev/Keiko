@@ -68,6 +68,15 @@ export interface ActiveWorkspaceApi {
    * here: nothing is active then, and the answer is `false`. Without it that is a refusal.
    */
   readonly switchTo: (workspaceId: string, onPlaceOpen?: () => void) => Promise<boolean>;
+  /** Continues a task on the exact branch the person confirmed in its existing checkout. */
+  readonly confirmLocalTaskBranch?:
+    | ((input: {
+        readonly root: string;
+        readonly taskId: string;
+        readonly previousBranch: string;
+        readonly branch: string;
+      }) => Promise<boolean>)
+    | undefined;
   // Clear the active pointer → unbound mode.
   readonly clearActive: () => Promise<boolean>;
   readonly pause: (workspaceId: string) => Promise<boolean>;

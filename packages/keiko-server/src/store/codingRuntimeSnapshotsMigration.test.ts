@@ -620,6 +620,21 @@ it("adds the marker of a chosen run at v116, which needs the missing guard, and 
     }).toThrow(/CHECK constraint/u);
 });
 
+it.each([0, 1])(
+  "ignores an old project setting %i and leaves its chat history intact",
+  (standalone) => {
+    const db = databaseAtVersion(116);
+    db.exec("PRAGMA user_version=116");
+    db.prepare(
+      "INSERT INTO windows_run_choice VALUES ('repo-1', 'root', ?, ?, 1, '2026-12-01')",
+    ).run("a".repeat(64), standalone);
+    const old = db.prepare("SELECT * FROM coding_runtime_snapshots").all();
+    runMigrations(db);
+    expect(db.prepare("SELECT * FROM coding_runtime_snapshots").all()).toEqual(old);
+    expect(db.prepare("SELECT standalone FROM windows_run_choice").get()).toEqual({ standalone });
+  },
+);
+
 describe("V108 process protection status", () => {
   it("adds a closed flag to a V107 run while preserving its dependent receipt", () => {
     const db = databaseAtVersion(107);

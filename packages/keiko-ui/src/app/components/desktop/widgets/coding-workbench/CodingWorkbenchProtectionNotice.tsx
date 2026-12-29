@@ -8,7 +8,6 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import styles from "./CodingWorkbenchRunStatus.module.css";
-import { useOpenProtectionChoice } from "./workbenchInformation";
 
 // #4931: a run without its process guard works, with less protection than usual. That is worth
 // knowing and asks for nothing, so it is the closable notice of design-system/messages.html#notices.
@@ -18,9 +17,6 @@ const InfoIcon = Icons.info;
 const SECURITY_PAGE =
   "https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md";
 
-/**
- * "windows-chosen": the person decided for the project that its runs work without the sandbox.
- */
 export type RunProtection = "windows" | "windows-chosen" | "windows-unanswered" | "macos";
 
 const COPY = {
@@ -31,9 +27,9 @@ const COPY = {
     href: `${SECURITY_PAGE}#without-the-windows-sandbox`,
   },
   "windows-chosen": {
-    title: "codingWorkbench.protection.windows.title",
-    body: "codingWorkbench.protection.chosen.body",
-    detail: "codingWorkbench.protection.chosen.body",
+    title: "codingWorkbench.protection.commands.title",
+    body: "codingWorkbench.protection.commands.body",
+    detail: "codingWorkbench.protection.commands.body",
     href: `${SECURITY_PAGE}#protection-on-windows`,
   },
   "windows-unanswered": {
@@ -50,7 +46,7 @@ const COPY = {
   },
 } as const;
 
-export function ProtectionLink({
+function ProtectionLink({
   protection,
   t,
 }: {
@@ -67,24 +63,6 @@ export function ProtectionLink({
       {t("codingWorkbench.protection.link")}{" "}
       <span className="sr-only">{t("codingWorkbench.protection.newTab")}</span>
     </a>
-  );
-}
-
-/** Where the person made the choice, the notice leads to it; otherwise to the explanation. */
-function NoticeLink({
-  protection,
-  t,
-}: {
-  readonly protection: RunProtection;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  const openChoice = useOpenProtectionChoice();
-  if (protection !== "windows-chosen" || openChoice === undefined)
-    return <ProtectionLink protection={protection} t={t} />;
-  return (
-    <button type="button" className={styles.cmpProtectionLink} onClick={openChoice}>
-      {t("codingWorkbench.protection.chosen.change")}
-    </button>
   );
 }
 
@@ -126,7 +104,7 @@ export function CodingWorkbenchProtectionNotice({
       body={t(COPY[protection].body)}
       close={{ label: t("codingWorkbench.protection.close"), onClose }}
     >
-      <NoticeLink protection={protection} t={t} />
+      <ProtectionLink protection={protection} t={t} />
     </InlineMessage>
   );
 }

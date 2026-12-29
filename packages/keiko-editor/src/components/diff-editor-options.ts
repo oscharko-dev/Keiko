@@ -24,7 +24,10 @@ export interface BuildDiffEditorOptionsArgs {
  */
 export function buildDiffEditorOptions(
   args: BuildDiffEditorOptionsArgs,
-): monaco.editor.IDiffEditorConstructionOptions {
+): monaco.editor.IDiffEditorConstructionOptions & {
+  readonly originalAriaLabel: string;
+  readonly modifiedAriaLabel: string;
+} {
   return {
     readOnly: true,
     originalEditable: false,
@@ -40,6 +43,8 @@ export function buildDiffEditorOptions(
     scrollBeyondLastLine: false,
     diffWordWrap: "off",
     ariaLabel: args.ariaLabel,
+    originalAriaLabel: "Original — " + args.ariaLabel,
+    modifiedAriaLabel: "Modified — " + args.ariaLabel,
     accessibilitySupport: "auto",
   };
 }

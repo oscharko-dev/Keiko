@@ -13,7 +13,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 /**
  * Remembers that a person closed the Workbench notice about a run without its process guard (#4931).
  *
- * Seen once is enough: the notice stays closed for every window, task and browser tab until Keiko is
+ * The fallback notice stays closed for every window, task and browser tab until Keiko is
  * started again. So the fact lives in this process and nowhere else. It is never written to disk,
  * and a browser asks for it instead of keeping its own copy. The run itself keeps its marker, and
  * its details keep the words.
@@ -48,7 +48,63 @@ const PROTECTION_NOTICE_CLOSED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-type NoticeDeps = Pick<UiHandlerDeps, "activityLog">;
+const WINDOWS_COMMANDS_NOTICE = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "runtime.windows-commands.notice",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "protection-notice.windowsWorkbenchNotice",
+  fields: {
+    programStart: { type: "string", dataClass: "opaque-id", required: true, maxLength: 36 },
+    notices: { type: "integer", dataClass: "count", required: true },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["runtime-confinement-unavailable"],
+  proofIds: ["runtime.windows-commands.notice.line"],
+  releaseImpact: "patch",
+});
+
+type NoticeDeps = Pick<
+  UiHandlerDeps,
+  | "activityLog"
+  | "editorSettingsControl"
+  | "codingRuntimeHostQualified"
+  | "codingRuntimePortableTarget"
+  | "openCodeGatewayReadinessRegistry"
+>;
+
+/** Claim one Windows notice in the installation store, across windows, ports and program starts. */
+async function windowsWorkbenchNotice(
+  deps: NoticeDeps,
+  ctx: RouteContext,
+  start: string,
+): Promise<RouteResult> {
+  const applies =
+    deps.codingRuntimeHostQualified === true &&
+    deps.codingRuntimePortableTarget === "windows-x64" &&
+    deps.openCodeGatewayReadinessRegistry?.toolProfile === "native";
+  const show =
+    applies && (await deps.editorSettingsControl?.claimWindowsCommandsNotice?.()) === true;
+  if (applies) {
+    (deps.activityLog ?? processServerLogSink()).write(
+      activityLogEvent(
+        WINDOWS_COMMANDS_NOTICE,
+        { correlationId: ctx.correlationId ?? newCorrelationId() },
+        { programStart: start, notices: Number(show), completeness: "complete", loss: "none" },
+      ),
+    );
+  }
+  return {
+    status: 200,
+    body: { show },
+    headers: { "Cache-Control": "no-store" },
+  };
+}
 
 export interface ProtectionNoticeHandlers {
   readonly read: () => RouteResult;
@@ -66,7 +122,7 @@ const TOO_LARGE: RouteResult = {
 };
 
 /**
- * Anything but exactly `{ "closed": true }` is refused with one of the two fixed answers. The parser
+ * Anything but a single close flag on the session notice is refused with one of the two fixed answers. The parser
  * reports its refusals in the same shape a request body could have, so nothing of it is passed on.
  */
 function refusal(body: object): RouteResult | undefined {
@@ -87,7 +143,10 @@ export function createProtectionNoticeHandlers(): ProtectionNoticeHandlers {
   return {
     read: answer,
     async close(ctx, deps): Promise<RouteResult> {
-      const refused = refusal(await readJsonObject(ctx.req, MAX_BODY_BYTES));
+      const body = await readJsonObject(ctx.req, MAX_BODY_BYTES);
+      if ("shown" in body && body.shown === true && Object.keys(body).length === 1)
+        return windowsWorkbenchNotice(deps, ctx, start);
+      const refused = refusal(body);
       if (refused !== undefined) return refused;
       const outcome = closed ? "already-closed" : "closed";
       closed = true;

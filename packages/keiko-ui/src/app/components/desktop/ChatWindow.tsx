@@ -1,5 +1,7 @@
 "use client";
 
+import { isInterruptedAnswer } from "./chat-interrupted-answer";
+
 import { formatClockTime, formatDate } from "@/lib/format";
 import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { isBrowserSessionRequired } from "@/lib/http";
@@ -1223,7 +1225,13 @@ function chatHandoffSource(
   provisional: boolean,
   turnUserMessageId: string | undefined,
 ): ChatHandoffMessageSource | undefined {
-  if (streaming || provisional || chat?.id !== message.chatId || message.role !== "assistant") {
+  if (
+    streaming ||
+    provisional ||
+    chat?.id !== message.chatId ||
+    message.role !== "assistant" ||
+    isInterruptedAnswer(message)
+  ) {
     return undefined;
   }
   const version = message.responseVersion ?? 1;
@@ -1244,10 +1252,17 @@ function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | un
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
 
-function ChatTurnStatus({ state }: { readonly state: ChatMessage["turnState"] }): ReactNode {
+function ChatTurnStatus({
+  state,
+  role,
+}: {
+  readonly state: ChatMessage["turnState"];
+  readonly role: ChatMessage["role"];
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (state !== "failed" && state !== "cancelled") return null;
-  const label = state === "failed" ? "chat.turn.failed" : "chat.turn.cancelled";
+  const failureLabel = state === "failed" ? "chat.turn.failed" : "chat.turn.cancelled";
+  const label = role === "assistant" ? "chat.turn.answerInterrupted" : failureLabel;
   return (
     <output className={styles.turnEndState} style={NATIVE_BLOCK_STYLE}>
       {t(label)}
@@ -1266,8 +1281,12 @@ function showToolsBelowBubble(message: ChatMessage): boolean {
   );
 }
 
-function answersWithoutSources(message: ChatMessage, chat: Chat | undefined): boolean {
-  return message.groundedAnswer === undefined && !hasGroundingScope(chat);
+function canRegeneratePlainAnswer(message: ChatMessage, chat: Chat | undefined): boolean {
+  return (
+    !isInterruptedAnswer(message) &&
+    message.groundedAnswer === undefined &&
+    !hasGroundingScope(chat)
+  );
 }
 
 function chatBubbleClasses(isUser: boolean): { readonly row: string; readonly bubble: string } {
@@ -1409,7 +1428,7 @@ function ChatBubbleImpl({
     >
       <div className={classes.bubble}>
         {isUser ? <div className="chat-msg-role">{t("chat.role.user")}</div> : <KeikoMessageMark />}
-        <ChatTurnStatus state={message.turnState} />
+        <ChatTurnStatus state={message.turnState} role={message.role} />
         <ChatBubbleContentArea
           repositoryEvidence={evidence.evidence}
           message={displayedMessage}
@@ -1458,7 +1477,7 @@ function ChatBubbleImpl({
               provisional,
               turnUserMessageId,
             )}
-            showRegenerate={showRegenerate && answersWithoutSources(message, activeChat)}
+            showRegenerate={showRegenerate && canRegeneratePlainAnswer(message, activeChat)}
             regenerating={regenerating}
             onRegenerate={onRegenerate}
             onCancelRegenerate={onCancelRegenerate}

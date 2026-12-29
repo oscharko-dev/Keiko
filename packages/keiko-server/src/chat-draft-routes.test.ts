@@ -1,3 +1,9 @@
+import { mkdtemp, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
+import { createRunRegistry, buildRedactor, type UiHandlerDeps } from "./index.js";
+import { handleGitStatus } from "./gitRoutes.js";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import { Socket } from "node:net";
@@ -8,6 +14,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  handleReadGitCommitDraft,
+  handleSaveGitCommitDraft,
   handleReadChatDraft,
   handleReadCodingWorkbenchDraft,
   handleSaveChatDraft,
@@ -846,5 +854,78 @@ describe("private Coding Workbench draft routes", () => {
     // the id must appear nowhere else in any field, message or op of the lifecycle.
     const withoutSurface = JSON.stringify(events).replaceAll('"coding-workbench"', '""');
     expect(withoutSurface).not.toContain(WINDOW_ID);
+  });
+});
+
+describe("Git commit drafts", () => {
+  it("binds the private revision to a live checkout, including when a folder is reused", async ({
+    onTestFinished,
+  }) => {
+    const { deps, cookie } = fixture();
+    const root = await mkdtemp(join(tmpdir(), "keiko-draft-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    deps.store.createProject(root);
+    const app: UiHandlerDeps = {
+      ...deps,
+      config: undefined,
+      configPresent: false,
+      env: {},
+      redactor: buildRedactor({}),
+      registry: createRunRegistry(),
+      modelPortFactory: () => undefined,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+    };
+    const init = await defaultGitProcessRunner(["init", "-q"], {
+      cwd: root,
+      maxBytes: 4096,
+      timeoutMs: 60000,
+    });
+    expect(init.exitCode).toBe(0);
+    const status = context(cookie, "");
+    status.url.pathname = "/api/git/status";
+    status.url.searchParams.set("root", root);
+    const result = await handleGitStatus(status, app);
+    const owner = (result.body as { commitDraftOwner?: string }).commitDraftOwner;
+    expect(owner).toMatch(/^[a-f0-9]{64}$/u);
+    const request = (token: string, text?: string, expectedRevision = 0): RouteContext => ({
+      ...context(token, owner ?? "", { text, expectedRevision }),
+      url: status.url,
+    });
+    expect((await handleReadGitCommitDraft(request(""), app)).status).toBe(404);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    expect((await handleSaveGitCommitDraft(request(cookie, TEXT), app)).body).toEqual({
+      text: TEXT,
+      revision: 1,
+    });
+    expect((await handleReadGitCommitDraft(request(cookie), app)).body).toEqual({
+      text: TEXT,
+      revision: 1,
+    });
+    expect((await handleSaveGitCommitDraft(request(cookie, ""), app)).status).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(request(cookie), deps)).status).toBe(404);
+    await rename(join(root, ".git"), join(root, "previous"));
+    const replaced = await defaultGitProcessRunner(["init", "-q"], {
+      cwd: root,
+      maxBytes: 4096,
+      timeoutMs: 60000,
+    });
+    expect(replaced.exitCode).toBe(0);
+    const fresh = await handleGitStatus(status, app);
+    expect(fresh.body).toMatchObject({ available: true });
+    expect(fresh.body).not.toMatchObject({ commitDraftOwner: owner });
+    expect((await handleReadGitCommitDraft(request(cookie), app)).status).toBe(404);
+    expect((await handleSaveGitCommitDraft(request(cookie, "", 1), app)).status).toBe(404);
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    expect(events.map((event) => event.extra)).toContainEqual(
+      expect.objectContaining({ surface: "git-commit", phase: "completed", action: "save" }),
+    );
+    expect(JSON.stringify(events)).not.toContain(TEXT);
+    expect(JSON.stringify(events)).not.toContain(root);
   });
 });

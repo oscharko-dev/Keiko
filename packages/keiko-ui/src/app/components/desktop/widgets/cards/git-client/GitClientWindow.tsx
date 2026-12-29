@@ -128,6 +128,8 @@ import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-eve
 import { requestEditorBufferReconciliation } from "../editor-buffer-reconciliation-events";
 import { restoreModalTriggerFocus } from "../../../hooks/useModalInteractionLock";
 import { subscribeProjectRemoved } from "../../../hooks/useChatSession";
+import { RepositoryCommitDraftNotice } from "./RepositoryCommitDraftNotice";
+import { useRepositoryCommitDraft } from "./useRepositoryCommitDraft";
 import { useCommitDraftRevision } from "./commitDraftRevision";
 import {
   BODY_STYLE,
@@ -172,63 +174,8 @@ function widePaneStyles(sidebarWidth: number): PaneStyles {
   };
 }
 
-interface RepositoryCommitDraft {
-  readonly repositoryPath: string | null;
-  readonly summary: string;
-  readonly body: string;
-}
-
-interface RepositoryCommitDraftController {
-  readonly summary: string;
-  readonly body: string;
-  readonly setSummary: (value: string) => void;
-  readonly setBody: (value: string) => void;
-  readonly clear: () => void;
-}
-
-function emptyRepositoryCommitDraft(repositoryPath: string | null): RepositoryCommitDraft {
-  return { repositoryPath, summary: "", body: "" };
-}
-
-function useRepositoryCommitDraft(repositoryPath: string | null): RepositoryCommitDraftController {
-  const [draft, setDraft] = useState<RepositoryCommitDraft>(() =>
-    emptyRepositoryCommitDraft(repositoryPath),
-  );
-  const active =
-    draft.repositoryPath === repositoryPath ? draft : emptyRepositoryCommitDraft(repositoryPath);
-  useEffect(() => {
-    if (draft.repositoryPath === repositoryPath) return;
-    if (draft.summary.trim() !== "" || draft.body.trim() !== "") {
-      reportClientDiagnostic("git-client: commit draft cleared (repository-selection-changed)");
-    }
-    setDraft(emptyRepositoryCommitDraft(repositoryPath));
-  }, [draft, repositoryPath]);
-  const setSummary = useCallback(
-    (summary: string): void =>
-      setDraft((current) => ({
-        repositoryPath,
-        summary,
-        body: current.repositoryPath === repositoryPath ? current.body : "",
-      })),
-    [repositoryPath],
-  );
-  const setBody = useCallback(
-    (body: string): void =>
-      setDraft((current) => ({
-        repositoryPath,
-        summary: current.repositoryPath === repositoryPath ? current.summary : "",
-        body,
-      })),
-    [repositoryPath],
-  );
-  const clear = useCallback(
-    (): void => setDraft(emptyRepositoryCommitDraft(repositoryPath)),
-    [repositoryPath],
-  );
-  return { summary: active.summary, body: active.body, setSummary, setBody, clear };
-}
-
 export interface GitClientWindowProps {
+  readonly windowId?: string | undefined;
   /** Repository path to preselect when opened from Files, Editor, or Runtime (resolveBoundRoot). */
   readonly projectId?: string | undefined;
   /** The desktop locked this window to the active task workspace: `projectId` is that managed
@@ -1008,12 +955,14 @@ function OptionalContent({ visible, children }: OptionalContentProps): ReactNode
   return visible ? children : null;
 }
 
-function shouldUseCommitWorkspace(
+function commitComposerLayout(
   mode: RightPaneMode,
   tab: ChangesTab,
   selectedChangePath: string | null,
-): boolean {
-  return mode === "diff" && tab === "changes" && selectedChangePath === null;
+): "workspace" | "sidebar" {
+  return mode === "diff" && tab === "changes" && selectedChangePath === null
+    ? "workspace"
+    : "sidebar";
 }
 
 function shouldShowBranchOutcome(
@@ -1764,7 +1713,43 @@ function usePushAnswer({
   );
 }
 
+// Only a status read for this selection may authorize writes or restore a private commit draft.
+function useCheckoutDraft(
+  selectedPath: string | null,
+  statusRead: GitReadState<GitRepositoryStatusResponse>,
+  windowId: string | undefined,
+): {
+  readonly mutationRepositoryRoot: string | undefined;
+  readonly draft: ReturnType<typeof useRepositoryCommitDraft>;
+  readonly composerProjectId: string | null;
+  readonly notice: ReactNode;
+} {
+  const mutationRepositoryRoot = repositoryRootForMutation(
+    statusRead.response,
+    statusRead.projectKey,
+    selectedPath,
+  );
+  const draft = useRepositoryCommitDraft(
+    selectedPath,
+    mutationRepositoryRoot === undefined ? undefined : statusRead.response?.commitDraftOwner,
+    windowId,
+  );
+  return {
+    mutationRepositoryRoot,
+    draft,
+    composerProjectId: draft.persistence === undefined ? null : selectedPath,
+    notice: (
+      <RepositoryCommitDraftNotice
+        persistence={draft.persistence}
+        recovery={draft.recovery}
+        unverified={selectedPath !== null && !statusRead.loading}
+      />
+    ),
+  };
+}
+
 export function GitClientWindow({
+  windowId,
   projectId,
   lockedToActiveRoot = false,
   initialPath,
@@ -1854,13 +1839,6 @@ export function GitClientWindow({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [rightPaneMode, setRightPaneMode] = useState<RightPaneMode>("diff");
   const [rightPaneAnnouncement, setRightPaneAnnouncement] = useState("");
-  const {
-    summary: commitSummary,
-    body: commitBody,
-    setSummary: setCommitSummary,
-    setBody: setCommitBody,
-    clear: clearCommitDraft,
-  } = useRepositoryCommitDraft(selectedPath);
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const syncSeqRef = useRef(0);
   const historyRequestSequenceRef = useRef(0);
@@ -1919,11 +1897,22 @@ export function GitClientWindow({
   // working tree, so a status refresh does not read them again.
   const remotesRead = useGitRead({ ...readInput, statusRevision: 0, spec: REMOTES_READ });
   const projectKey = selectedPath ?? "";
-  const mutationRepositoryRoot = repositoryRootForMutation(
-    statusRead.response,
-    statusRead.projectKey,
-    selectedPath,
-  );
+  const {
+    mutationRepositoryRoot,
+    composerProjectId,
+    notice: commitDraftNotice,
+    draft: {
+      summary: commitSummary,
+      body: commitBody,
+      setSummary: setCommitSummary,
+      setBody: setCommitBody,
+      commitMessage,
+      leaveCheckout,
+      canSuggest,
+      messageVersion,
+      applySuggestion,
+    },
+  } = useCheckoutDraft(selectedPath, statusRead, windowId);
   const branchActions = useGitActions(client, projectKey, mutationRepositoryRoot);
   const staging = useGitActions(client, projectKey, mutationRepositoryRoot);
   const runStaging = staging.runMutation;
@@ -2312,9 +2301,8 @@ export function GitClientWindow({
   useEffect(() => {
     if (commitOutcome?.status === "succeeded") {
       setCommitNonce((n) => n + 1);
-      clearCommitDraft();
     }
-  }, [clearCommitDraft, commitOutcome]);
+  }, [commitOutcome]);
 
   const branchOutcome = branchActions.flow.outcome;
   useEffect(() => {
@@ -2384,7 +2372,10 @@ export function GitClientWindow({
         mountedRef.current && requestSequence === repositoryConnectSeqRef.current;
       startRepositoryConnection(path);
       void client.reconnectRepository(path).then(
-        (response): void => {
+        async (response): Promise<void> => {
+          if (!isLive()) return;
+          // A successful selection remounts this window. Include edits made during reconnect.
+          const ready = await leaveCheckout();
           if (!isLive()) return;
           finishRepositoryConnection();
           if (supersededByNewerHandOff(handOffAtStart, pendingHandOffRef.current, path)) {
@@ -2392,7 +2383,7 @@ export function GitClientWindow({
             loadRepositories();
             return;
           }
-          if (applyConnectedRepository(response.project, path)) loadRepositories();
+          if (ready && applyConnectedRepository(response.project, path)) loadRepositories();
         },
         (error: unknown): void => {
           if (!isLive()) return;
@@ -2410,6 +2401,7 @@ export function GitClientWindow({
     },
     [
       applyConnectedRepository,
+      leaveCheckout,
       client,
       finishRepositoryConnection,
       loadRepositories,
@@ -2732,9 +2724,11 @@ export function GitClientWindow({
   const commitChanges = useCallback(
     (message: string): void => {
       if (selectedPath === null || hasActiveConflicts) return;
-      commit.runMutation(() => client.commitPropose({ projectId: selectedPath, message }));
+      commit.runMutation(() =>
+        commitMessage(() => client.commitPropose({ projectId: selectedPath, message })),
+      );
     },
-    [client, commit, hasActiveConflicts, selectedPath],
+    [client, commit, commitMessage, hasActiveConflicts, selectedPath],
   );
 
   const generateCommitDraft = useCallback(
@@ -2749,12 +2743,14 @@ export function GitClientWindow({
 
   const draftController = useCommitDraftController(
     {
-      revision: `${commitDraftRevision}:${commitNonce.toString()}`,
+      revision: `${commitDraftRevision}:${statusRead.response?.commitDraftOwner ?? ""}:${canSuggest.toString()}:${commitNonce.toString()}`,
+      messageVersion,
       summaryValue: commitSummary,
       bodyValue: commitBody,
       onSummaryChange: setCommitSummary,
       onBodyChange: setCommitBody,
-      onGenerateDraft: generateCommitDraft,
+      onGenerateDraft: canSuggest ? generateCommitDraft : undefined,
+      onApplySuggestion: applySuggestion,
     },
     optionalT,
   );
@@ -2961,7 +2957,8 @@ export function GitClientWindow({
   useEffect(() => {
     updateCfg?.(gitChangeConnectorCfg(currentBranch, inferredBaseBranch));
   }, [currentBranch, inferredBaseBranch, updateCfg]);
-  const useCommitWorkspace = shouldUseCommitWorkspace(rightPaneMode, tab, selectedChangePath);
+  const composerLayout = commitComposerLayout(rightPaneMode, tab, selectedChangePath);
+  const useCommitWorkspace = composerLayout === "workspace";
   const showBranchOutcome = shouldShowBranchOutcome(
     newBranchOpen,
     branchActions.flow.error,
@@ -3008,8 +3005,9 @@ export function GitClientWindow({
   );
   const commitComposer = (
     <CommitComposer
-      key={`${selectedPath ?? ""}:${commitNonce.toString()}`}
-      projectId={selectedPath}
+      draftNotice={commitDraftNotice}
+      key={`${projectKey}:${commitNonce.toString()}`}
+      projectId={composerProjectId}
       branchName={currentBranch}
       stagedFileCount={activeStatus?.stagedCount ?? 0}
       hasConflicts={hasActiveConflicts}
@@ -3024,7 +3022,7 @@ export function GitClientWindow({
       previewBusy={commit.previewBusy}
       previewRevision={commitPreviewRevision}
       draftController={draftController}
-      layout={useCommitWorkspace ? "workspace" : "sidebar"}
+      layout={composerLayout}
       onPreview={previewCommitDraft}
       onCommit={commitChanges}
       onCreateBranch={unlessOperationIn(activeStatus, openNewBranchDialog)}

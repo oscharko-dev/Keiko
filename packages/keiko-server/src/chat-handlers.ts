@@ -1231,16 +1231,18 @@ function desktopChatTurnIdentityContent(
   });
 }
 
-function turnConflictResult(
-  code: "CHAT_TURN_IDEMPOTENCY_CONFLICT" | "CHAT_TURN_IN_PROGRESS",
-): RouteResult {
+const TURN_CONFLICT_MESSAGES = {
+  conflict: "The canonical chat turn identity conflicts with this request.",
+  "in-progress": "The canonical chat turn is still in progress.",
+  interrupted: "This chat turn was interrupted. Its partial answer is saved in the chat.",
+} as const;
+
+function turnConflictResult(kind: keyof typeof TURN_CONFLICT_MESSAGES): RouteResult {
   return {
     status: 409,
     body: errorBody(
-      code,
-      code === "CHAT_TURN_IN_PROGRESS"
-        ? "The canonical chat turn is still in progress."
-        : "The canonical chat turn identity conflicts with this request.",
+      kind === "in-progress" ? "CHAT_TURN_IN_PROGRESS" : "CHAT_TURN_IDEMPOTENCY_CONFLICT",
+      TURN_CONFLICT_MESSAGES[kind],
     ),
   };
 }
@@ -1288,14 +1290,7 @@ export function inspectDesktopChatTurn(
   if (inspection.kind === "replay") {
     return { kind: "replay", response: desktopChatReplayResponse(deps, chat, inspection) };
   }
-  return {
-    kind: "rejected",
-    result: turnConflictResult(
-      inspection.kind === "in-progress"
-        ? "CHAT_TURN_IN_PROGRESS"
-        : "CHAT_TURN_IDEMPOTENCY_CONFLICT",
-    ),
-  };
+  return { kind: "rejected", result: turnConflictResult(inspection.kind) };
 }
 
 /** The question is kept with all it carried, so a turn that fails later still shows its pictures. */
@@ -1349,12 +1344,7 @@ function admitQuestion(
   if (admission.kind === "replay") {
     return { kind: "replay", response: desktopChatReplayResponse(deps, chat, admission) };
   }
-  return {
-    kind: "rejected",
-    result: turnConflictResult(
-      admission.kind === "in-progress" ? "CHAT_TURN_IN_PROGRESS" : "CHAT_TURN_IDEMPOTENCY_CONFLICT",
-    ),
-  };
+  return { kind: "rejected", result: turnConflictResult(admission.kind) };
 }
 
 export function completeDesktopChatTurn(

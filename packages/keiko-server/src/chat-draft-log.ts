@@ -19,7 +19,7 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["chat", "coding-workbench"],
+      values: ["chat", "coding-workbench", "git-commit"],
     },
     // Present only for a request a turn summary offered; the window's own composer has no entry.
     workbenchDraft: {
@@ -64,7 +64,7 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-export type PrivateDraftSurface = "chat" | "coding-workbench";
+export type PrivateDraftSurface = "chat" | "coding-workbench" | "git-commit";
 /** The draft owner a line names: its surface, and whether it is a turn summary's request. */
 export interface PrivateDraftOwner {
   readonly surface: PrivateDraftSurface;

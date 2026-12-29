@@ -450,12 +450,14 @@
               </div>
             </div>
             <div class="compact-stack">
-              <h3>New chat and Files</h3>
+              <h3>New chat, Files and Editor</h3>
               <p>
                 The rail opens a task-specific dialog for each action. In New chat, select the
-                initial title so typing replaces it. In Files, show the selected folder and Browse
-                together. Cancelling native Browse keeps the previous value. A denied folder leaves
-                the dialog open with a usable next action. Never recreate the retired launcher.
+                initial title so typing replaces it. In Files and Editor, show the folder and Browse
+                together. Suggest an available folder once while the field is untouched. Keep the
+                field empty after the person clears it. Cancelling native Browse keeps the previous
+                value. A denied folder leaves the dialog open with a usable next action. Never
+                recreate the retired launcher.
               </p>
               <p>
                 <strong>Access</strong> · Focus the first editable field or the dialog itself.
@@ -1552,7 +1554,11 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
               <p>
                 Keep the full symbol path accessible. Match each history entry to a revision and
                 disclose the associated hunk. Show loading, no symbols and failed lookup separately.
-                Do not replace source on preview or silently move the caret as results arrive.
+                Do not replace source on preview or silently move the caret as results arrive. In
+                Search, changing the query or replacement dismisses the replace review. Preview the
+                current terms to review and apply the edits. An insertion at an empty match needs
+                the same file text that was shown during review. If the file or open buffer changes,
+                show a calm conflict and offer a fresh preview.
               </p>
               <p>
                 <strong>Access</strong> · Use arrow navigation in outlines and a labelled return

@@ -32,7 +32,8 @@
     "@oscharko-dev/keiko-contracts": "1.13.0",
     "@oscharko-dev/keiko-security": "1.13.0",
     "@oscharko-dev/keiko-tools": "1.13.0",
-    "@oscharko-dev/keiko-workspace": "1.13.0"
+    "@oscharko-dev/keiko-workspace": "1.13.0",
+    "minimatch": "11.0.10"
   },
   "private": true
 }

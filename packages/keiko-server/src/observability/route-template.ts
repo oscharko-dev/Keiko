@@ -67,7 +67,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
     "capabilities capability capsule-sets capsules capture-from-conversation catalog certificate " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
-    "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
+    "codex-subscription coding-sidecar coding-workbench commands commit commit-drafts compact completion " +
     "completions config connect connection connections containers content " +
     "context control copy correct create credentials deactivate " +
     "deactivation debug delete dependencies description-draft desktop diagnostics diff directories " +
@@ -94,7 +94,7 @@ export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
     "stage staging state status stop stream streams structured summary switch sync-jobs takeover " +
     "task-workspaces telemetry terminal test-generation text token tombstones tool tool-detail " +
     "traceability transcribe tree trust turn turns unpin unprotected-choice unstage update validate variables verification verify " +
-    "verify-restart voice watches windows-run-choice workflows workspace workspace-search workspace-symbols " +
+    "verify-restart voice watches workflows workspace workspace-search workspace-symbols " +
     "workspace-watch workspaces write"
   ).split(" "),
 );

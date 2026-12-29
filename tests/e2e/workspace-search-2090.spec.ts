@@ -14,6 +14,7 @@ import {
   paneCount,
 } from "./support/editorWorkspace.js";
 import { replaceEditorBuffer } from "./support/editor-chord.js";
+import { deferred } from "../../packages/keiko-server/src/_support.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const EVIDENCE_PATH = join(
@@ -318,6 +319,178 @@ export const unsavedOnly = true;
   expect(readFileSync(join(root, "src", "replace-target.ts"), "utf8")).toContain("replaceNeedle");
   expect(readFileSync(join(root, "src", "closed-replace.ts"), "utf8")).toContain("replaceDone");
   expect(pageErrors).toEqual([]);
+});
+
+async function holdFirstReplacePreview(page: Page): Promise<{
+  readonly arrived: Promise<undefined>;
+  readonly release: () => void;
+  readonly dispose: () => Promise<void>;
+}> {
+  const match = (url: URL): boolean =>
+    url.pathname === "/api/editor/workspace-search/replace-preview";
+  const arrived = deferred<undefined>();
+  const release = deferred<undefined>();
+  let first = true;
+  await page.route(match, async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    arrived.resolve(undefined);
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  return {
+    arrived: arrived.promise,
+    release: (): void => {
+      release.resolve(undefined);
+    },
+    dispose: async (): Promise<void> => {
+      release.resolve(undefined);
+      await page.unroute(match);
+    },
+  };
+}
+
+test("replace applies the current review when an earlier preview arrives late", async ({
+  page,
+  request,
+}) => {
+  const root = createWorkspace("replace-review-order");
+  await ensureProject(request, root);
+  await seedWindows(page, [
+    {
+      id: "editor-2090-review-order",
+      type: "editor",
+      x: 24,
+      y: 24,
+      w: 760,
+      h: 620,
+      z: 10,
+      cfg: { root, file: "src/search-target.ts", openFiles: ["src/search-target.ts"] },
+      max: false,
+    },
+  ]);
+  await page.goto("/");
+  const search = await openSearchPanel(page);
+  await search.fill("replaceNeedle");
+  const replacement = page.getByLabel("Replacement");
+  const preview = page.getByRole("button", { name: "Preview replace" });
+  const apply = page.getByRole("button", { name: "Apply reviewed replace" });
+  const earlier = await holdFirstReplacePreview(page);
+  try {
+    await replacement.fill("obsoleteReplacement");
+    await preview.click();
+    await earlier.arrived;
+    await replacement.fill("freshReplacement");
+    await preview.click();
+    await expect(apply).toBeEnabled();
+    const discarded = page.waitForRequest((candidate) => {
+      if (new URL(candidate.url()).pathname !== "/api/diagnostics/client") return false;
+      const body = candidate.postDataJSON() as {
+        readonly stage?: string;
+        readonly navigationOutcome?: string;
+      };
+      return body.stage === "editor replace preview" && body.navigationOutcome === "stale";
+    });
+    earlier.release();
+    await discarded;
+    await apply.click();
+    await expect(page.getByText("2 files applied.")).toBeVisible();
+    expect(readFileSync(join(root, "src", "replace-target.ts"), "utf8")).toBe(
+      'export const replaceTarget = "freshReplacement";\n',
+    );
+  } finally {
+    await earlier.dispose();
+  }
+});
+
+test("refuses a reviewed insertion after a live buffer edit", async ({ page, request }) => {
+  const root = createWorkspace("replace-insertion-base");
+  await ensureProject(request, root);
+  const target = "src/replace-target.ts";
+  const diskText = readFileSync(join(root, target), "utf8");
+  await seedWindows(page, [
+    {
+      id: "editor-2090-insertion-base",
+      type: "editor",
+      x: 24,
+      y: 24,
+      w: 760,
+      h: 620,
+      z: 10,
+      cfg: { root, file: target, openFiles: [target] },
+      max: false,
+    },
+  ]);
+  await page.goto("/");
+  const workspace = await openEditorWorkspace(page);
+  const search = await openSearchPanel(page);
+  await page.getByRole("button", { name: "Regex", exact: true }).click();
+  await search.fill("z*");
+  await page.getByLabel("Include glob").fill(target);
+  await page.getByLabel("Replacement").fill("reviewedInsertionMarker");
+  await page.getByRole("button", { name: "Preview replace" }).click();
+  const apply = page.getByRole("button", { name: "Apply reviewed replace" });
+  await expect(apply).toBeEnabled();
+
+  const edited = "const typedAfterReview = true;\n" + diskText;
+  await replaceEditorBuffer(page, firstPane(workspace), edited, root);
+  // Typing brings the Editor above Search. Bring the same review to the front before applying.
+  await openSearchPanel(page);
+  await expect(apply).toBeEnabled();
+  await apply.click();
+
+  await expect(
+    page.getByText(/review and save any unsaved changes, then preview again/iu),
+  ).toBeVisible();
+  await expect(
+    workspace.locator(".view-line").filter({ hasText: "typedAfterReview" }),
+  ).toBeVisible();
+  await expect(
+    workspace.locator(".view-line").filter({ hasText: "reviewedInsertionMarker" }),
+  ).toHaveCount(0);
+  expect(readFileSync(join(root, target), "utf8")).toBe(diskText);
+});
+
+test("reviewed insertions preserve CRLF in open and closed files", async ({ page, request }) => {
+  const root = createWorkspace("replace-crlf");
+  const openFile = "src/open-crlf.ts";
+  const closedFile = "src/closed-crlf.ts";
+  const original = "ab\r\nbc\r\n";
+  const reviewed = "|a|b|\r\n|b|c|\r\n|";
+  writeFileSync(join(root, openFile), original, "utf8");
+  writeFileSync(join(root, closedFile), original, "utf8");
+  await ensureProject(request, root);
+  await seedWindows(page, [
+    {
+      id: "editor-2090-insertion-crlf",
+      type: "editor",
+      x: 24,
+      y: 24,
+      w: 760,
+      h: 620,
+      z: 10,
+      cfg: { root, file: openFile, openFiles: [openFile] },
+      max: false,
+    },
+  ]);
+  await page.goto("/");
+  const workspace = await openEditorWorkspace(page);
+  const search = await openSearchPanel(page);
+  await page.getByRole("button", { name: "Regex", exact: true }).click();
+  await search.fill("z*");
+  await page.getByLabel("Include glob").fill("src/*-crlf.ts");
+  await page.getByLabel("Replacement").fill("|");
+  await page.getByRole("button", { name: "Preview replace" }).click();
+  await expect(page.getByText("14 replacements across 2 files.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Apply reviewed replace" }).click();
+
+  await expect(page.getByText("2 files applied.")).toBeVisible();
+  expect(readFileSync(join(root, closedFile), "utf8")).toBe(reviewed);
+  expect(readFileSync(join(root, openFile), "utf8")).toBe(original);
+  await firstPane(workspace).getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => readFileSync(join(root, openFile), "utf8")).toBe(reviewed);
 });
 
 test("the retired header file search and its shortcut cannot query workspace files", async ({

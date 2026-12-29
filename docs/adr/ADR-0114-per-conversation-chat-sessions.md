@@ -97,15 +97,29 @@ windows.
    election fallback. Accepted bindings clear pending identity and selection together. Legacy calls
    retain their local readiness refusal; captured requests use the existing backend replay before
    fresh admission, which retains its original model and authority checks.
+   A paired Git window keeps the author's uncommitted summary and description together in one
+   private revision. Git status supplies an opaque owner for the verified checkout. Each read and
+   save verifies membership again and requires the same checkout identity and paired session.
+   A branch switch in place keeps the message. A replacement checkout at the same path cannot
+   inherit it. The private Workbench draft table reserves a disjoint Git slot, outside all public
+   window, request and review keys. Only the two fields and their revision are retained. The first
+   line break separates summary from description. An unread different message requires the existing
+   explicit draft choice. A generated suggestion stays bound to its live staged selection until
+   edited. A successful commit clears the submitted edit through a revision-checked empty save.
+   An unsuccessful commit and a later edit keep their text.
+
    Unsent text is additionally saved per `chatId` in the existing private UiStore (schema 44),
    through authenticated draft reads and revision-checked writes. Reload restores only that
    conversation's text; a conversation switch does not erase another conversation's saved draft.
    Concurrent tabs cannot overwrite a newer draft without resolving the stale revision. Text typed
    before the first successful read joins the saved draft at the next save when the combination
-   fits the composer limits. The saved draft comes first, separated by a blank line. If the
-   combination exceeds the limit, the composer keeps both versions available through the existing
-   draft conflict controls. While a send can still take the typed text back, a combination that
-   fits is saved with both versions, and the composer shows the typed text alone. Success leaves
+   fits the composer limits. The saved draft comes first, separated by a blank line, with every
+   character of both texts preserved. Whitespace-only typing is draft content. Clearing a visible
+   draft is an edit to the empty string. Erasing typing that began before the saved draft was
+   read leaves that unread draft intact. If the combination exceeds the limit, the composer keeps
+   both versions available through the existing draft conflict controls. While a send can still
+   take the typed text back, a combination that fits is saved with both versions. The composer
+   shows the typed text alone. Success leaves
    the older draft available, and failure keeps both. Browser
    storage and diagnostic evidence never contain draft text. Unconfirmed writes and transient
    attachments retain an unload warning instead of claiming durable recovery. Hidden-page and
@@ -317,3 +331,12 @@ collision-safe windows; opening the same `chatId` focuses instead of duplicating
 retain multiple chats plus their project and memory preference; and mounted hosts receive distinct
 session providers. Memory-store tests additionally prove that inclusion/budget changes do not cross
 chat IDs while autonomy-mode changes still propagate globally.
+
+### Interrupted streamed answers
+
+When an authorized Chat stream stops after publishing part of an answer, Chat atomically
+records the redacted prefix and the user turn's terminal state. The browser replaces its
+provisional interrupted answer with the saved interrupted row. The row stays outside
+completed-answer context, regeneration and delivery settlement. An ended browser
+session follows the existing session-revocation settlement. A turn that ends before
+publishing text keeps its original cancellation or failure behavior.

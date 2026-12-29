@@ -717,12 +717,10 @@ import {
   type OpenCodeGatewayReadinessRegistry,
 } from "./coding-sidecar-gateway.js";
 import type { OpenCodeToolProfile } from "./coding-runtime/opencodeToolSchemas.js";
-import { windowsRunChoiceOffered } from "./coding-runtime/opencodeToolIsolation.js";
-import { storedWindowsRunIsolation } from "./windows-run-choice.js";
 
 /**
  * The production tool-profile selection (#3897). macOS uses the native service with Seatbelt.
- * Windows uses the native service with its AppContainer policy. Linux uses the mapped profile.
+ * Windows runs the native service with the signed-in user’s permissions. Linux uses the mapped profile.
  */
 // Select the tool profile once for each platform. The Windows direct profile remains available
 // for the release transition (LEGACY-WINDOWS-TOOLS).
@@ -1096,8 +1094,6 @@ interface CodingWorkbenchReadinessDependencies {
   readonly codingRuntimePortableTarget?: ProductionCodingRuntimePorts["backend"]["portableTarget"];
   readonly codingRuntimeWarmWindowsSupervisor?: ProductionCodingRuntimePorts["backend"]["warmWindowsSupervisor"];
   readonly codingRuntimeConfiguredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
-  /** The person may choose per project how its runs work on Windows (`windows-run-choice.ts`). */
-  readonly windowsRunChoiceOffered?: boolean | undefined;
   /** Readiness reports the same deployment ceiling that the runtime authority enforces. */
   readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
 }
@@ -8238,7 +8234,6 @@ interface CodingRuntimeControlPlaneDeps {
   codingRuntimeVersion?: UiHandlerDeps["codingRuntimeVersion"];
   codingRuntimePortableTarget?: UiHandlerDeps["codingRuntimePortableTarget"];
   codingRuntimeWarmWindowsSupervisor?: UiHandlerDeps["codingRuntimeWarmWindowsSupervisor"];
-  windowsRunChoiceOffered?: UiHandlerDeps["windowsRunChoiceOffered"];
   codingRuntimeConfiguredMcpSelection?: UiHandlerDeps["codingRuntimeConfiguredMcpSelection"];
   codingSidecarGatewayCancellationRegistry?: UiHandlerDeps["codingSidecarGatewayCancellationRegistry"];
   runtimeCapabilityAuthenticator?: UiHandlerDeps["runtimeCapabilityAuthenticator"];
@@ -8295,7 +8290,6 @@ function buildCodingRuntimeControlPlaneDeps(
     | "configuredMcpSelection"
     | "portableTarget"
     | "warmWindowsSupervisor"
-    | "windowsRunChoiceOffered"
   >,
 ): CodingRuntimeControlPlaneDeps {
   if (controlPlane === undefined) return {};
@@ -8315,7 +8309,6 @@ function buildCodingRuntimeControlPlaneDeps(
           codingRuntimeConfiguredMcpSelection: configuredMcpSelection,
           codingRuntimePortableTarget: composition.portableTarget,
           codingRuntimeWarmWindowsSupervisor: composition.warmWindowsSupervisor,
-          windowsRunChoiceOffered: composition.windowsRunChoiceOffered,
           ...(runtimeVersion === undefined ? {} : { codingRuntimeVersion: runtimeVersion }),
         }),
     ...(controlPlane.cancellationRegistry !== undefined
@@ -8402,7 +8395,6 @@ interface ProductionRuntimeComposition {
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly portableTarget?: ProductionCodingRuntimePorts["backend"]["portableTarget"];
   readonly warmWindowsSupervisor?: ProductionCodingRuntimePorts["backend"]["warmWindowsSupervisor"];
-  readonly windowsRunChoiceOffered?: boolean | undefined;
   readonly configuredMcpSelection?: ProductionCodingRuntimePorts["backend"]["configuredMcpSelection"];
   readonly runtimeMutationLease?: CodingRuntimeEditorMutationLeasePort | undefined;
   readonly materializedPatches?: MaterializedPatchRegistry | undefined;
@@ -8424,7 +8416,6 @@ type ActivatedRuntimeFacts = Pick<
   | "configuredMcpSelection"
   | "portableTarget"
   | "warmWindowsSupervisor"
-  | "windowsRunChoiceOffered"
 >;
 
 function unqualifiedComposition(
@@ -8562,15 +8553,6 @@ function createProcessCredentialRelays(): Pick<
   };
 }
 
-function windowsRunIsolationFor(
-  args: UiHandlerDepsAssemblyArgs,
-  workspaceLifecycle: WorkspaceLifecycleService,
-): ReturnType<typeof storedWindowsRunIsolation> {
-  const { uiStore: store } = args.bundle;
-  const { diagnostics } = args.options;
-  return storedWindowsRunIsolation({ store, workspaceLifecycle, diagnostics });
-}
-
 // The attested-portable activation path supplies Keiko's own confirmation plane; injected
 // ports never receive a fallback consumer, so external composition stays fail-closed (#2377).
 function resolveProductionRuntimePorts(
@@ -8612,7 +8594,6 @@ function resolveProductionRuntimePorts(
     activityLog: processServerLogSink(),
     nativeWorktrees: nativeWorktreeProvisioning(workspaceLifecycle, args.bundle),
     nativeWebSearch: nativeWebSearchFor(args),
-    resolveWindowsIsolation: windowsRunIsolationFor(args, workspaceLifecycle),
     resolveWorkspaceRoot: (runId) =>
       runId === undefined ? undefined : readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
   });
@@ -8837,7 +8818,6 @@ function activatedRuntimeFacts(resolution: ProductionRuntimePortResolution): Act
     warmWindowsSupervisor: resolution.ports?.backend.warmWindowsSupervisor,
     configuredMcpSelection: resolution.ports?.backend.configuredMcpSelection,
     portableTarget: resolution.ports?.backend.portableTarget,
-    windowsRunChoiceOffered: windowsRunChoiceOffered(resolution.ports?.backend ?? {}),
   };
 }
 

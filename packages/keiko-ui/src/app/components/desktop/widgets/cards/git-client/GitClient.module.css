@@ -321,7 +321,9 @@
   width: fit-content;
   max-width: 100%;
   padding: var(--space-1) var(--space-4);
-  border: 1px solid color-mix(in oklch, currentColor 42%, transparent);
+  --pill-tone: var(--text-secondary);
+
+  border: 1px solid color-mix(in oklch, var(--pill-tone, var(--text-secondary)) 42%, transparent);
   border-radius: var(--radius-pill);
   background: var(--surface-inset);
   color: var(--text-secondary);
@@ -331,31 +333,41 @@
   flex: none;
 }
 .cmpPill[data-tone="success"] {
+  --pill-tone: var(--feedback-success);
+
   background: var(--feedback-success-surface);
-  color: var(--feedback-success);
+  color: var(--text-primary);
 }
 .cmpPill[data-tone="warning"] {
+  --pill-tone: var(--feedback-warning);
+
   background: var(--feedback-warning-surface);
-  color: var(--feedback-warning);
+  color: var(--text-primary);
 }
 .cmpPill[data-tone="danger"] {
+  --pill-tone: var(--feedback-danger);
+
   background: var(--feedback-danger-surface);
-  color: var(--feedback-danger);
+  color: var(--text-primary);
 }
 .cmpPill[data-tone="info"] {
+  --pill-tone: var(--feedback-info);
+
   background: var(--feedback-info-surface);
-  color: var(--feedback-info);
+  color: var(--text-primary);
 }
 .cmpPill[data-tone="accent"] {
+  --pill-tone: var(--accent-on-tint);
+
   background: var(--accent-dim);
-  color: var(--accent-on-tint);
+  color: var(--text-primary);
 }
 .cmpPillDot {
   flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--pill-tone, var(--text-secondary));
 }
 .cmpCodes {
   margin: 0;

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "28dc521174e2396b304560c2d08061d6ddea163208cea25446e4ec8c84f599a0"
+    "catalogDigest": "cdb65e0f981b9f2553315d1b60c14ff2ed6fcc96be4f87ca7ccb361fc4ea68cb"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 912,
-    "proofCount": 938,
-    "resolvedProofCount": 938,
+    "operationCount": 913,
+    "proofCount": 939,
+    "resolvedProofCount": 939,
     "failureClassCount": 467,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -150,6 +150,7 @@
         "chat.response.message",
         "chat.scope.update",
         "chat.send.rejected",
+        "chat.stream.answer-retained",
         "chat.stream.model-status",
         "chat.stream.queued",
         "chat.tool-mutation",
@@ -642,7 +643,7 @@
         "runtime.process-guard.seatbelt-fallback",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
-        "runtime.windows-run-choice.changed",
+        "runtime.windows-commands.notice",
         "runtime.windows-start-check.completed",
         "task-workspace.binding-observer.failed",
         "task-workspace.identity.creation-time-probe",
@@ -1757,6 +1758,7 @@
       "packages/keiko-server/src/store/chatJiraBinding.test.ts"
     ],
     "chat.send.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
+    "chat.stream.answer-retained.line": ["packages/keiko-server/src/chat-stream-handlers.test.ts"],
     "chat.stream.model-status.emitted-line": ["packages/keiko-server/src/chat-model-wait.test.ts"],
     "chat.stream.queued.emitted-line": ["packages/keiko-server/src/chat-stream-queue.test.ts"],
     "chat.tool-authority.operation.action-policy": [
@@ -3806,9 +3808,7 @@
     "runtime.process-guard.unguarded-reap.emitted-line": [
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
-    "runtime.windows-run-choice.changed.line": [
-      "packages/keiko-server/src/windows-run-choice.test.ts"
-    ],
+    "runtime.windows-commands.notice.line": ["packages/keiko-server/src/protection-notice.test.ts"],
     "runtime.windows-start-check.completed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/windowsUnguardedRuntime.test.ts"
     ],
@@ -4204,6 +4204,7 @@
       "packages/keiko-server/src/task-workspace/activity-log.test.ts"
     ],
     "task-workspace.lifecycle.line": [
+      "packages/keiko-server/src/gitDelivery/localMutationRoutes.test.ts",
       "packages/keiko-server/src/task-workspace/activity-log.test.ts",
       "packages/keiko-server/src/task-workspace/folder-workspace.test.ts",
       "packages/keiko-server/src/task-workspace/local-checkout.test.ts"

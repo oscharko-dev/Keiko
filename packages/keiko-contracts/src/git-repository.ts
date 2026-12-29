@@ -171,6 +171,8 @@ export interface GitRepositoryStatusResponse {
   readonly selectedRootIgnored?: boolean | undefined;
   /** Fully untracked directories, omitted when either source listing is incomplete. */
   readonly untrackedDirectories?: readonly string[] | undefined;
+  /** Opaque identity of this verified checkout for a paired Git window's private draft. */
+  readonly commitDraftOwner?: string | undefined;
   /**
    * SHA-256 over Git's raw listing of the staged changes (modes, object ids and paths, never their
    * content), so the same path staged again with other content is told apart. Omitted when nothing
@@ -369,13 +371,13 @@ function validateStatusPresentation(
   ) {
     reasons.push("untrackedDirectories must be a bounded string array when present");
   }
-  validateStagedDigest(input, reasons);
+  validateStatusDigest(input.commitDraftOwner, "commitDraftOwner", reasons);
+  validateStatusDigest(input.stagedDigest, "stagedDigest", reasons);
 }
 
-function validateStagedDigest(input: Readonly<Record<string, unknown>>, reasons: string[]): void {
-  if (input.stagedDigest === undefined) return;
-  if (!isString(input.stagedDigest) || !/^[a-f0-9]{64}$/u.test(input.stagedDigest)) {
-    reasons.push("stagedDigest must be a SHA-256 hex digest when present");
+function validateStatusDigest(value: unknown, key: string, reasons: string[]): void {
+  if (value !== undefined && (!isString(value) || !/^[a-f0-9]{64}$/u.test(value))) {
+    reasons.push(key + " must be a SHA-256 hex digest when present");
   }
 }
 

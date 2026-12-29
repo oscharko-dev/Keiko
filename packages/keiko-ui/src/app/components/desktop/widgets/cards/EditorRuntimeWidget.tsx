@@ -32,6 +32,7 @@ import type {
   GitEditorDiffHunk,
   GitEditorDiffResponse,
   ManagedLspSemanticTokenLegend,
+  WorkspaceReplaceApplyConflict,
   WorkspaceReplacePreviewEdit,
   WorkspaceReplacePreviewFileEdit,
   WorkspaceReplacePreviewTextRange,
@@ -220,6 +221,8 @@ import {
   useRegisterWorkspaceReplaceBuffer,
   type WorkspaceReplaceOpenBufferResult,
 } from "../../WorkspaceReplaceBufferContext";
+import { matchesReviewedInsertions } from "./workspaceReplaceReview";
+import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { AgentConflictBanner, type AgentConflictCode } from "./AgentConflictBanner";
 import { useEditorAgentTranslate, type EditorAgentTranslate } from "./editor-agent-i18n";
@@ -665,6 +668,28 @@ function textForRange(text: string, range: WorkspaceReplacePreviewTextRange): st
   const end = oneBasedPositionOffset(text, starts, range.endLine, range.endColumn);
   if (start === null || end === null || end < start) return null;
   return text.slice(start, end);
+}
+
+function reviewedReplaceConflict(
+  request: WorkspaceReplacePreviewFileEdit,
+  current: string,
+): WorkspaceReplaceApplyConflict | null {
+  const movedInsertion = !matchesReviewedInsertions(request, current);
+  if (movedInsertion) {
+    const settle = startFilesNavigationEvidence("editor replace buffer check");
+    settle(undefined, "stale");
+  }
+  if (
+    !movedInsertion &&
+    request.edits.every((edit) => textForRange(current, edit.range) === edit.originalText)
+  ) {
+    return null;
+  }
+  return {
+    path: request.path,
+    reason: "write-conflict",
+    detail: "The open editor buffer no longer matches the reviewed replacement preview.",
+  };
 }
 
 function replaceEditToEditorEdit(edit: WorkspaceReplacePreviewEdit): EditorTextEdit {
@@ -3807,18 +3832,8 @@ function EditorRuntimeWidget({
         };
       }
       const current = contentRef.current;
-      for (const edit of request.edits) {
-        if (textForRange(current, edit.range) !== edit.originalText) {
-          return {
-            status: "conflict" as const,
-            conflict: {
-              path: request.path,
-              reason: "write-conflict" as const,
-              detail: "The open editor buffer no longer matches the reviewed replacement preview.",
-            },
-          };
-        }
-      }
+      const conflict = reviewedReplaceConflict(request, current);
+      if (conflict !== null) return { status: "conflict", conflict };
       try {
         const next = applyTextEditsToText(current, request.edits.map(replaceEditToEditorEdit));
         contentRef.current = next;

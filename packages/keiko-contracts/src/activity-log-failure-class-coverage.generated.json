@@ -6403,6 +6403,7 @@
           "chat.grounded-tool-round.completed",
           "chat.messages.projected",
           "chat.response.message",
+          "chat.stream.answer-retained",
           "chat.turn.image.read"
         ],
         "end": [],
@@ -6427,6 +6428,10 @@
           "mode": "correlation"
         },
         {
+          "op": "chat.stream.answer-retained",
+          "mode": "correlation"
+        },
+        {
           "op": "chat.turn.image.read",
           "mode": "correlation"
         },
@@ -6441,6 +6446,7 @@
         "chat.grounded-tool-round.completed",
         "chat.messages.projected",
         "chat.response.message",
+        "chat.stream.answer-retained",
         "chat.turn.image.read",
         "chat.turn.started"
       ],
@@ -6810,6 +6816,36 @@
             "causeChain": false
           },
           "proofIds": ["chat.response.message.causality"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.stream.answer-retained",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "retainedChars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.stream.answer-retained.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -33225,6 +33261,12 @@
               "required": false
             },
             {
+              "name": "reboundTaskCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "workspaceId",
               "type": "string",
               "dataClass": "opaque-id",
@@ -57903,7 +57945,7 @@
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap",
-          "runtime.windows-run-choice.changed",
+          "runtime.windows-commands.notice",
           "runtime.windows-start-check.completed"
         ],
         "end": [],
@@ -57960,7 +58002,7 @@
           "mode": "correlation"
         },
         {
-          "op": "runtime.windows-run-choice.changed",
+          "op": "runtime.windows-commands.notice",
           "mode": "correlation"
         },
         {
@@ -57982,7 +58024,7 @@
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
-        "runtime.windows-run-choice.changed",
+        "runtime.windows-commands.notice",
         "runtime.windows-start-check.completed"
       ],
       "replayReferences": [],
@@ -58479,44 +58521,32 @@
           "missingObligations": []
         },
         {
-          "op": "runtime.windows-run-choice.changed",
+          "op": "runtime.windows-commands.notice",
           "owner": "keiko-server",
-          "category": "security",
+          "category": "process",
           "lifecycle": "state",
           "causal": "correlation",
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
-              "name": "choice",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            },
-            {
-              "name": "repositoryId",
-              "type": "string",
-              "dataClass": "opaque-id",
-              "required": true
-            },
-            {
-              "name": "revision",
+              "name": "notices",
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "programStart",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
             }
           ],
-          "evidenceClasses": [
-            "closed-enum",
-            "completeness-state",
-            "count",
-            "loss-state",
-            "opaque-id"
-          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["runtime.windows-run-choice.changed.line"],
+          "proofIds": ["runtime.windows-commands.notice.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -63516,6 +63546,12 @@
               "name": "placeChoice",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reboundTaskCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {

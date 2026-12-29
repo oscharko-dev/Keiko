@@ -63,6 +63,25 @@ describe("private chat drafts", () => {
     expect(() => store.readChatDraft(first)).toThrow(/not found/u);
   });
 
+  it("accepts an exact retained draft prefix with trailing whitespace", () => {
+    const { store, first } = fixture();
+    const earlier = "Earlier note \t\n";
+    store.updateChatDraft(first, { text: earlier, expectedRevision: 0 });
+    store.updateChatDraft(first, {
+      text: "Earlier note \t\n\n\n  Fresh text\t",
+      expectedRevision: 1,
+      composerWrite: {
+        id: "88809b7e-3c90-4ce8-9d8b-5ba58fbf78a1",
+        retainedChars: earlier.length,
+      },
+    });
+
+    expect(store.readChatDraft(first)).toMatchObject({
+      text: "Earlier note \t\n\n\n  Fresh text\t",
+      revision: 2,
+    });
+  });
+
   it.each(["save-first", "send-first"])(
     "retires only the accepted composer edit when requests settle %s",
     (order) => {

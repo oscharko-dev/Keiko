@@ -7,7 +7,10 @@ import { useCodingTaskSession, type CodingTaskSession } from "./useCodingTaskSes
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
-import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
+import {
+  CODING_HISTORY_CHANGED,
+  notifyCodingHistoryRepositoryRemoved,
+} from "@/lib/coding-history-events";
 
 const scopeEffects = vi.hoisted(() => ({ deferred: false }));
 vi.mock("react", async (importOriginal) => {
@@ -118,6 +121,96 @@ function activeWorkspace(): ActiveWorkspaceApi {
 beforeEach(() => {
   vi.clearAllMocks();
   read.mockResolvedValue(detail);
+});
+
+function branchUpdatedInAnotherWindow(): void {
+  window.dispatchEvent(
+    new CustomEvent(CODING_HISTORY_CHANGED, {
+      detail: { changedTaskId: detail.task.id },
+    }),
+  );
+}
+
+describe("confirmed task branch refresh", () => {
+  beforeEach(() => {
+    read.mockReset().mockResolvedValue(detail);
+  });
+
+  function renderTask(): RenderHookResult<CodingTaskSession, unknown> {
+    const workspace = activeWorkspace();
+    return renderHook(() =>
+      useCodingTaskSession({
+        snapshot: snapshot(detail.task.id),
+        active: false,
+        root: "/repo",
+        workspace,
+        selection: undefined,
+      }),
+    );
+  }
+
+  it("keeps the most recently read branch when an earlier window's read settles last", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    const delayed = deferred<CodingHistoryDetail>();
+    const earlier = { ...detail, task: { ...detail.task, branch: "second" } };
+    const latest = { ...detail, task: { ...detail.task, branch: "third" } };
+    read.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(latest);
+    act(branchUpdatedInAnotherWindow);
+    act(branchUpdatedInAnotherWindow);
+    await waitFor(() => expect(result.current.detail?.task.branch).toBe("third"));
+    await act(async () => {
+      delayed.resolve(earlier);
+      await delayed.promise;
+    });
+    expect(result.current.detail?.task.branch).toBe("third");
+    const renamed = { ...earlier.task, title: "Renamed in History" };
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CODING_HISTORY_CHANGED, { detail: renamed }));
+    });
+    expect(result.current.detail?.task).toMatchObject({ title: renamed.title, branch: "third" });
+  });
+
+  it("lets a person retry a failed branch read without repeating the confirmation", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    read.mockRejectedValueOnce(new Error("Fixture history read failed"));
+    read.mockResolvedValueOnce({ ...detail, task: { ...detail.task, branch: "new-branch" } });
+    act(branchUpdatedInAnotherWindow);
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.detail?.task.branch).toBe(detail.task.branch);
+    act(() => result.current.retry?.());
+    await waitFor(() => expect(result.current.detail?.task.branch).toBe("new-branch"));
+    expect(result.current.error).toBe(false);
+  });
+
+  it("clears a followed task that a reload finds completed", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    read.mockResolvedValue({ ...detail, task: { ...detail.task, status: "completed" } });
+    act(branchUpdatedInAnotherWindow);
+    await waitFor(() => expect(result.current.detail).toBeNull());
+  });
+
+  it("retires a branch read when another window completes the task", async () => {
+    const { result } = renderTask();
+    await waitFor(() => expect(result.current.detail?.task.id).toBe(detail.task.id));
+    const delayed = deferred<CodingHistoryDetail>();
+    read.mockReturnValueOnce(delayed.promise);
+    act(branchUpdatedInAnotherWindow);
+    expect(result.current.pending).toBe(true);
+    const completed = { ...detail.task, status: "completed" };
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CODING_HISTORY_CHANGED, { detail: completed }));
+    });
+    expect(result.current.detail).toBeNull();
+    await act(async () => {
+      delayed.resolve({ ...detail, task: { ...detail.task, branch: "new-branch" } });
+      await delayed.promise;
+    });
+    expect(result.current.detail).toBeNull();
+    expect(result.current.pending).toBe(false);
+  });
 });
 
 // #4698 review: a Chat handoff into a reused slot must not fill the composer before the history
@@ -1306,6 +1399,9 @@ describe("coding task selection", () => {
 describe("a restored task that the workspace read then leaves", () => {
   it.each([
     ["keeps what was typed while the workspace was still being read", true, "", 0],
+    ["keeps the saved text read before a late workspace mismatch", true, "saved", 0],
+    ["keeps saved text when reading the workspace failed", true, "saved-unreadable", 0],
+    ["discards saved text when leaving a confirmed task", false, "saved", 1],
     ["discards an empty composer's draft as before", true, "empty", 1],
     ["discards the draft of a task that was at home here", false, "", 1],
     ["keeps what was typed while the workspace could not be read", true, "unreadable", 0],
@@ -1313,7 +1409,7 @@ describe("a restored task that the workspace read then leaves", () => {
     const onDraftReset = vi.fn();
     const onDraftHeld = vi.fn();
     const read = activeWorkspace();
-    const failed = composer === "unreadable";
+    const failed = composer.endsWith("unreadable");
     const unread = { ...read, loading: !failed, readFailed: failed, activeInstance: null };
     const elsewhere = {
       ...read,
@@ -1329,19 +1425,58 @@ describe("a restored task that the workspace read then leaves", () => {
           workspace,
           selection: undefined,
           draftWritten,
+          draftEmpty: composer === "empty",
           onDraftReset,
           onDraftHeld,
         }),
       { initialProps: { workspace: unreadFirst ? unread : read, draftWritten: false } },
     );
     await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
-    const draftWritten = composer !== "empty";
+    const draftWritten = composer !== "empty" && !composer.startsWith("saved");
     rerender({ workspace: unreadFirst ? unread : read, draftWritten });
     rerender({ workspace: elsewhere, draftWritten });
     await waitFor(() => expect(result.current.detail).toBeNull());
     expect(onDraftReset).toHaveBeenCalledTimes(resets);
     // Kept text is released from the task, or Start would stay refused.
     if (resets === 0) expect(onDraftHeld).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("holds the original owner's text when the restored task never belonged here", async () => {
+    const read = activeWorkspace();
+    const unread: ActiveWorkspaceApi = { ...read, loading: true, activeInstance: null };
+    const elsewhere = {
+      ...read,
+      activeInstance: { ...read.activeInstance!, workspaceId: "ws-two" },
+    };
+    const onDraftHeld = vi.fn();
+    const onDraftReset = vi.fn();
+    const restored = snapshot("chat-one");
+    const { result, rerender } = renderHook(
+      (workspace: ActiveWorkspaceApi) =>
+        useCodingTaskSession({
+          snapshot: restored,
+          active: false,
+          root: "/repo",
+          workspace,
+          selection: undefined,
+          heldDraftTaskId: "chat-one",
+          draftEmpty: false,
+          onDraftHeld,
+          onDraftReset,
+        }),
+      { initialProps: unread },
+    );
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    rerender(elsewhere);
+    await waitFor(() => expect(result.current.detail).toBeNull());
+    expect(result.current.draftHeld).toBe(true);
+    expect(onDraftReset).not.toHaveBeenCalled();
+    expect(onDraftHeld).not.toHaveBeenCalledWith(undefined);
+    rerender(read);
+    await waitFor(() => expect(result.current.detail?.task.id).toBe("chat-one"));
+    expect(result.current.draftHeld).toBe(false);
+    rerender(elsewhere);
+    await waitFor(() => expect(onDraftReset).toHaveBeenCalledOnce());
   });
 });
 

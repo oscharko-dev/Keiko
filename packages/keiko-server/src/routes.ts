@@ -102,6 +102,8 @@ import {
 } from "./chat-handlers.js";
 import { handleSendDesktopChatStream } from "./chat-stream-handlers.js";
 import {
+  handleReadGitCommitDraft,
+  handleSaveGitCommitDraft,
   handleReadChatDraft,
   handleReadCodingWorkbenchDraft,
   handleSaveChatDraft,
@@ -148,7 +150,6 @@ import {
   handleGetGitHubIssueReaderAuthorization,
   handlePutGitHubIssueReaderAuthorization,
 } from "./coding-context/githubAuthorizationRoutes.js";
-import { handleGetWindowsRunChoice, handlePutWindowsRunChoice } from "./windows-run-choice.js";
 import { handleCodingWorkbenchIssuePreview } from "./coding-context/issuePreviewRoutes.js";
 import {
   handleGetMemoryAutonomyPolicy,
@@ -665,6 +666,11 @@ function dispatchGitChangeApplyDescription(
   gitChangeApplyDescriptionHandler ??= createHandleGitChangeApplyDescription();
   return gitChangeApplyDescriptionHandler(ctx, deps);
 }
+
+const GIT_COMMIT_DRAFT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
+  { method: "GET", pattern: "/api/git/commit-drafts/:id", handler: handleReadGitCommitDraft },
+  { method: "PUT", pattern: "/api/git/commit-drafts/:id", handler: handleSaveGitCommitDraft },
+];
 
 const LOCAL_KNOWLEDGE_SOURCE_REMOVAL_ROUTE: HumanRouteTableEntry = {
   method: "DELETE",
@@ -1951,6 +1957,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/diagnostics/report/download/:downloadId",
     handler: handleDownloadSupportReport,
   },
+  ...GIT_COMMIT_DRAFT_ROUTE_GROUP,
   ...CHAT_WRITE_APPROVAL_ROUTE_GROUP,
   ...JIRA_REPORT_ROUTE_GROUP,
   ...JIRA_DRAFT_ROUTE_GROUP,
@@ -1978,8 +1985,7 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/coding-workbench/model-choice",
     handler: handlePutCodingModelChoice,
   },
-  // #4931: the notice about a run without its process guard is closed once per program start, for
-  // every window, task and browser tab together.
+  // The native Windows notice belongs to the installation. Fallback notices last one start.
   {
     method: "GET",
     pattern: "/api/coding-workbench/protection-notice",
@@ -1989,17 +1995,6 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     method: "PUT",
     pattern: "/api/coding-workbench/protection-notice",
     handler: protectionNotice.close,
-  },
-  // #4931: how the runs of one project work on Windows; stored under the repository's id.
-  {
-    method: "GET",
-    pattern: "/api/coding-workbench/windows-run-choice",
-    handler: handleGetWindowsRunChoice,
-  },
-  {
-    method: "PUT",
-    pattern: "/api/coding-workbench/windows-run-choice",
-    handler: handlePutWindowsRunChoice,
   },
   // The person allows or declines working without the Windows sandbox. A yes to runs holds until Keiko exits.
   {

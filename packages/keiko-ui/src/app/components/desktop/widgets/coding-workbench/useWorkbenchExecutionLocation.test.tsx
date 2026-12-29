@@ -1578,6 +1578,7 @@ describe("workbench execution location restoration", () => {
     expect(mocks.selectLocalCheckout).toHaveBeenCalledWith({
       root: "/repo",
       branch: "main",
+      preserveCheckout: true,
       requestedBy: "studio-operator",
       correlationId,
     });

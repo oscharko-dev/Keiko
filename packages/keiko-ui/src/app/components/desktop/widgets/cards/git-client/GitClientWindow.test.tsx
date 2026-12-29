@@ -51,6 +51,7 @@ import {
 } from "@/lib/coding-app-session-client";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import type { GitClientSeam } from "./git-client-seam";
+import { RepositoryCommitDraftNotice } from "./RepositoryCommitDraftNotice";
 import { GitClientWindow } from "./GitClientWindow";
 import { parseUnifiedDiff } from "../shared/diffParser";
 import { notifyWorkspaceFileMutated } from "../workspace-file-events";
@@ -59,6 +60,16 @@ import { UnansweredSendError } from "@/lib/unanswered-send";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
 import { notifyProjectRemoved } from "../../../hooks/useChatSession";
 import type { WindowCfgValue } from "../../../windows/types";
+
+import { readGitCommitDraft, writeGitCommitDraft } from "@/lib/chat-draft-api";
+
+vi.mock("@/lib/chat-draft-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/chat-draft-api")>()),
+  readGitCommitDraft: vi.fn(),
+  writeGitCommitDraft: vi.fn(),
+}));
+
+const checkoutDrafts = new Map<string, { text: string; revision: number }>();
 
 // Issue #3400 — the "Connect to Chat" dialog calls fetchChats/connectGitChangeToChat directly
 // (it owns no GitClientSeam methods). Only these two are replaced; every other @/lib/api export
@@ -160,6 +171,7 @@ function makeStatus(
   return {
     schemaVersion: "1",
     root: "/repos/alpha",
+    commitDraftOwner: "a".repeat(64),
     state: "available",
     available: true,
     detached: false,
@@ -729,6 +741,19 @@ afterEach(() => {
 // Issue #3400 — a sane default so any toolbar action that happens to mount ConnectToChatDialog
 // (even in a test that isn't exercising it) resolves instead of leaving an unhandled rejection.
 beforeEach(() => {
+  checkoutDrafts.clear();
+  vi.mocked(readGitCommitDraft)
+    .mockReset()
+    .mockImplementation(async (key) => checkoutDrafts.get(key) ?? { text: "", revision: 0 });
+  vi.mocked(writeGitCommitDraft)
+    .mockReset()
+    .mockImplementation(async (key, update) => {
+      if ((checkoutDrafts.get(key)?.revision ?? 0) !== update.expectedRevision)
+        throw new Error("Stale fixture write");
+      const saved = { text: update.text, revision: update.expectedRevision + 1 };
+      checkoutDrafts.set(key, saved);
+      return saved;
+    });
   gitChangeChatMocks.fetchChats.mockResolvedValue({ chats: [] });
 });
 
@@ -1020,6 +1045,132 @@ describe("GitClientWindow — repository list", () => {
     expect(client.getStatus).toHaveBeenCalledWith(REPO_A.path, SIGNAL_OPTIONS);
   });
 
+  it("announces an unverified commit draft as a native status without an extra focus stop", () => {
+    render(<RepositoryCommitDraftNotice recovery={undefined} persistence={undefined} unverified />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Saved draft not loaded");
+    expect(notice).toBeInstanceOf(HTMLOutputElement);
+    expect(notice.tabIndex).toBe(-1);
+  });
+
+  it("admits typing only after status proves the selected checkout", async () => {
+    let finish!: (response: GitRepositoryStatusResponse) => void;
+    const pending = new Promise<GitRepositoryStatusResponse>((resolve) => {
+      finish = resolve;
+    });
+    const client = makeClient({ getStatus: vi.fn(() => pending) });
+    vi.mocked(readGitCommitDraft).mockResolvedValue({ text: "", revision: 0 });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await waitFor(() => expect(client.getStatus).toHaveBeenCalled());
+    expect(screen.getByLabelText("Summary")).toBeDisabled();
+    expect(screen.getByLabelText("Description")).toBeDisabled();
+    expect(readGitCommitDraft).not.toHaveBeenCalled();
+    await act(async () => {
+      finish(makeStatusRich());
+      await pending;
+    });
+    await waitFor(() => expect(screen.getByLabelText("Summary")).toBeEnabled());
+  });
+
+  it("restores both verified Git fields after reopening and retires the committed revision", async () => {
+    const saved = new Map<string, { text: string; revision: number }>();
+    const owner = "a".repeat(64);
+    const client = makeClient({
+      getStatus: vi.fn(async () => ({ ...makeStatusRich(), commitDraftOwner: owner })),
+    });
+    const read = vi.fn(async (key: string) => saved.get(key) ?? { text: "", revision: 0 });
+    const write = vi.fn(async (key: string, change: { text: string; expectedRevision: number }) => {
+      const current = saved.get(key);
+      if (change.expectedRevision !== (current?.revision ?? 0)) throw new Error("Stale save");
+      const next = { text: change.text, revision: change.expectedRevision + 1 };
+      saved.set(key, next);
+      return next;
+    });
+    vi.mocked(readGitCommitDraft).mockImplementation(read);
+    vi.mocked(writeGitCommitDraft).mockImplementation(write);
+    const summary = "fix: keep my draft";
+    const body = "  The first paragraph.\n\nThe second paragraph.  \n";
+    const window = (): ReactNode => <GitClientWindow projectId={REPO_A.path} client={client} />;
+    const first = render(window());
+    await screen.findByText("index.ts");
+    fireEvent.change(screen.getByLabelText("Summary"), { target: { value: summary } });
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: body } });
+    first.unmount();
+    await waitFor(() => expect(write).toHaveBeenCalled());
+
+    const second = render(window());
+    await screen.findByText("index.ts");
+    await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue(summary));
+    expect(screen.getByLabelText("Description")).toHaveValue(body);
+    const commit = screen.getByRole("button", { name: /^Commit/ });
+    await waitFor(() => expect(commit).toBeEnabled());
+    fireEvent.click(commit);
+    await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue(""));
+    await waitFor(() => expect([...saved.values()]).toMatchObject([{ text: "" }]));
+    second.unmount();
+
+    render(window());
+    await screen.findByText("index.ts");
+    expect(screen.getByLabelText("Summary")).toHaveValue("");
+    expect(screen.getByLabelText("Description")).toHaveValue("");
+  });
+
+  it("keeps a keyed repository host on the edited message through a delayed private read", async () => {
+    let finish!: (value: { text: string; revision: number }) => void;
+    const pending = new Promise<{ text: string; revision: number }>((resolve) => {
+      finish = resolve;
+    });
+    checkoutDrafts.set("a".repeat(64) + REPO_A.path, { text: "earlier\nremote", revision: 4 });
+    vi.mocked(readGitCommitDraft).mockReturnValueOnce(pending);
+    const client = makeClient({
+      getStatus: vi.fn(async (path: string) => ({
+        ...makeStatusRich(),
+        root: path,
+        repositoryRoot: path,
+        commitDraftOwner: (path === REPO_A.path ? "a" : "b").repeat(64),
+      })),
+    });
+    function Host(): ReactNode {
+      const [path, select] = useState(REPO_A.path);
+      return (
+        <GitClientWindow
+          projectId={path}
+          key={path}
+          client={client}
+          updateCfg={(change) => {
+            if (typeof change.projectPath === "string") select(change.projectPath);
+          }}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(<Host />);
+    const summary = await screen.findByLabelText("Summary");
+    await waitFor(() => expect(readGitCommitDraft).toHaveBeenCalled());
+    await user.type(summary, "fix: newer work");
+    expect(summary).toHaveValue("fix: newer work");
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await act(async () => {
+      finish({ text: "earlier\nremote", revision: 4 });
+      await pending;
+    });
+    await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue("fix: newer work"));
+    await user.click(await screen.findByRole("button", { name: "Keep this draft" }));
+    await waitFor(() =>
+      expect(writeGitCommitDraft).toHaveBeenCalledWith("a".repeat(64) + REPO_A.path, {
+        text: "fix: newer work\n",
+        expectedRevision: 4,
+      }),
+    );
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    await user.click(await screen.findByRole("option", { name: /beta/ }));
+    await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue(""));
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    await user.click(await screen.findByRole("option", { name: /alpha/ }));
+    await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue("fix: newer work"));
+  });
+
   it("clears a repository-scoped commit draft when the selected repository changes", async () => {
     const diagnostics: string[] = [];
     setClientDiagnosticWriter((message) => diagnostics.push(message));
@@ -1033,14 +1184,21 @@ describe("GitClientWindow — repository list", () => {
     const user = userEvent.setup();
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     const summary = await screen.findByLabelText("Summary");
+    await waitFor(() => expect(summary).toBeEnabled());
     await user.type(summary, "fix: repository alpha only");
 
+    expect(summary).toHaveValue("fix: repository alpha only");
     await user.click(screen.getByRole("combobox", { name: "Repository" }));
     await user.click(await screen.findByRole("option", { name: /beta/ }));
 
     await waitFor(() => expect(screen.getByLabelText("Summary")).toHaveValue(""));
     expect(diagnostics).toContain(
       "git-client: commit draft cleared (repository-selection-changed)",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    await user.click(await screen.findByRole("option", { name: /alpha/ }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Summary")).toHaveValue("fix: repository alpha only"),
     );
   });
 
@@ -7105,6 +7263,7 @@ describe("GitClientWindow — staging controls (Issue #1575)", () => {
     const user = userEvent.setup();
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     const summary = await screen.findByLabelText("Summary");
+    await waitFor(() => expect(summary).toBeEnabled());
     await user.type(summary, "fix: keep manual summary");
     const commit = screen.getByRole("button", { name: "Commit to main" });
     await waitFor(() => expect(commit).toBeEnabled());
@@ -7352,6 +7511,11 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
   });
 
   it("keeps the commit draft while moving between workspace and sidebar layouts", async () => {
+    let finish!: (value: { text: string; revision: number }) => void;
+    const pending = new Promise<{ text: string; revision: number }>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(readGitCommitDraft).mockReturnValueOnce(pending);
     const client = makeClient({
       getStatus: vi.fn(async () => makeStatusRich()),
       commitDraft: vi.fn<GitClientSeam["commitDraft"]>(async () => makeCommitDraft()),
@@ -7360,7 +7524,17 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByText("index.ts")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
+    // The change list comes from status. Generation also needs the saved message revision.
+    expect(readGitCommitDraft).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Generate with Keiko" })).not.toBeInTheDocument();
+    expect(client.commitDraft).not.toHaveBeenCalled();
+    await act(async () => {
+      finish({ text: "", revision: 0 });
+      await pending;
+    });
+    const generate = await screen.findByRole("button", { name: "Generate with Keiko" });
+    expect(generate).toBeEnabled();
+    await user.click(generate);
     await waitFor(() => expect(screen.getByLabelText("Description")).toHaveValue("Body."));
     await user.click(screen.getByText("README.md"));
 
@@ -7742,7 +7916,7 @@ describe("GitClientWindow — commit composer (Issue #1575)", () => {
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(await screen.findByText("index.ts")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Generate with Keiko" }));
+    await user.click(await screen.findByRole("button", { name: "Generate with Keiko" }));
     await waitFor(() =>
       expect(screen.getByLabelText("Summary")).toHaveValue("chore: update staged changes"),
     );

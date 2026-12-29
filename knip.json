@@ -17,6 +17,8 @@
         "scripts/*.mjs!",
         "scripts/testing/accessibility-lab/{run,playwright.config,*.spec}.mjs",
         "scripts/testing/coding-workbench-lab/*.mjs",
+        "scripts/testing/windows-run-choice/entry.mjs",
+        "scripts/testing/windows-run-choice/matrix.mjs",
         "scripts/testing/chat-skills-lab/run.mjs",
         "scripts/testing/chat-skills-lab/serve.mjs",
         "scripts/testing/chat-skills-lab/verify-tests.mjs",

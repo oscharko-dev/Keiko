@@ -53,6 +53,7 @@ vi.mock("@/lib/api", () => ({
 beforeEach(() => {
   // The capability answer is memoized module state; reset it so each test's mock takes effect.
   resetNativeFileDialogCapabilityCacheForTests();
+  vi.mocked(fetchProjects).mockResolvedValue({ projects: [] });
   // clearAllMocks() keeps implementations, so persistent mockResolvedValue overrides from one
   // test would leak into the next — pin the defaults here instead.
   vi.mocked(fetchNativeFileDialogCapability).mockResolvedValue({
@@ -400,6 +401,79 @@ describe("NewWindowDialog dialog controls and Files defaults", () => {
     expect(screen.queryByDisplayValue("/refused")).not.toBeInTheDocument();
   });
 
+  it.each(["files", "editor"] as const)(
+    "keeps the cleared %s suggestion empty through the next edit and submission",
+    async (type) => {
+      vi.mocked(fetchProjects).mockResolvedValue({ projects: [project()] });
+      const onConfirm = vi.fn();
+      render(
+        <NewWindowDialog type={type} types={WIN_TYPES} onConfirm={onConfirm} onClose={vi.fn()} />,
+      );
+      const rootInput = await screen.findByDisplayValue("/repo");
+      await act(async () => {
+        fireEvent.change(rootInput, { target: { value: "" } });
+        if (type === "editor") {
+          fireEvent.change(screen.getByPlaceholderText("optional relative file path"), {
+            target: { value: "readme.md" },
+          });
+        }
+        await Promise.resolve();
+      });
+
+      expect(rootInput).toHaveValue("");
+      expect(fetchProjects).toHaveBeenCalledTimes(1);
+      fireEvent.click(
+        screen.getByRole("button", { name: type === "editor" ? "Open Editor" : "Open Files" }),
+      );
+      expect(onConfirm).toHaveBeenCalledWith(
+        type === "editor" ? { root: "", file: "readme.md" } : { root: "" },
+      );
+    },
+  );
+
+  it.each(["files", "editor"] as const)(
+    "discards a late %s suggestion after typing and clearing during the first read",
+    async (type) => {
+      const reports: ClientDiagnosticMeta[] = [];
+      setClientDiagnosticWriter((_message, meta) => {
+        if (meta !== undefined) reports.push(meta);
+      });
+      let finishRead = (_result: Awaited<ReturnType<typeof fetchProjects>>): void => undefined;
+      vi.mocked(fetchProjects).mockReturnValue(
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+      );
+      render(
+        <NewWindowDialog type={type} types={WIN_TYPES} onConfirm={vi.fn()} onClose={vi.fn()} />,
+      );
+      const rootInput = screen.getByPlaceholderText(
+        type === "editor" ? "/absolute/folder/path" : "Folder",
+      );
+      fireEvent.change(rootInput, { target: { value: "/typed" } });
+      fireEvent.change(rootInput, { target: { value: "" } });
+
+      await act(async () => {
+        finishRead({ projects: [project()] });
+        await Promise.resolve();
+      });
+
+      expect(rootInput).toHaveValue("");
+      expect(fetchProjects).toHaveBeenCalledTimes(1);
+      const stages = reports.filter(
+        ({ stageReport }) => stageReport?.stage === "window folder suggestion",
+      );
+      expect(stages.map(({ stageReport }) => stageReport?.phase)).toEqual(["started", "settled"]);
+      expect(stages[1]?.correlationId).toBe(stages[0]?.correlationId);
+      expect(stages[1]?.stageReport).toMatchObject({
+        phase: "settled",
+        navigationOutcome: "stale",
+      });
+      expect(JSON.stringify(stages)).not.toContain("/typed");
+      expect(JSON.stringify(stages)).not.toContain("/repo");
+    },
+  );
+
   it("does not overwrite a manually entered Files root when project loading resolves later", async () => {
     let resolveProjects: ((value: Awaited<ReturnType<typeof fetchProjects>>) => void) | undefined;
     vi.mocked(fetchProjects).mockReturnValue(
@@ -420,6 +494,10 @@ describe("NewWindowDialog dialog controls and Files defaults", () => {
   });
 
   it("surfaces project-loading errors in the Files dialog", async () => {
+    const reports: ClientDiagnosticMeta[] = [];
+    setClientDiagnosticWriter((_message, meta) => {
+      if (meta !== undefined) reports.push(meta);
+    });
     vi.mocked(fetchProjects).mockRejectedValue(new Error("project index unavailable"));
 
     render(
@@ -427,6 +505,15 @@ describe("NewWindowDialog dialog controls and Files defaults", () => {
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent("project index unavailable");
+    const failure = reports.find(({ failureStage }) => failureStage === "window folder suggestion");
+    const settled = reports.find(
+      ({ stageReport }) =>
+        stageReport?.stage === "window folder suggestion" && stageReport.phase === "settled",
+    );
+    expect(failure?.errorEvidence?.errorClass).toBe("Error");
+    expect(failure?.correlationId).toBe(settled?.correlationId);
+    expect(settled?.stageReport).toMatchObject({ phase: "settled", navigationOutcome: "failed" });
+    expect(JSON.stringify(reports)).not.toContain("project index unavailable");
   });
 
   it("submits a one-field dialog with plain Enter from the input", () => {

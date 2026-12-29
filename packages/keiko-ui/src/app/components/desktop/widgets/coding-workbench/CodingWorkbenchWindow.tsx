@@ -282,7 +282,14 @@ import {
   WorkspaceHoldNotice,
   locationBlockerKey,
 } from "./CodingWorkbenchLocationNotices";
-import { movedTaskBranch, type TaskBranchMove } from "./codingWorkbenchTaskBranch";
+import {
+  localCheckoutTask,
+  localTaskMoveState,
+  useLocalCheckoutBranchRefresh,
+  useLocalTaskBranchChoice,
+  type TaskBranchMove,
+} from "./codingWorkbenchTaskBranch";
+import { Button } from "../shared/Button";
 import { CodingWorkbenchRevertBar } from "./CodingWorkbenchRevert";
 import { CodingWorkbenchTurnSummary } from "./CodingWorkbenchTurnSummary";
 import { turnGitLineShown } from "./CodingWorkbenchTurnGit";
@@ -398,13 +405,12 @@ import {
   type AddLineReference,
 } from "./codingWorkbenchLineComment";
 import { jiraIssueSuggestion } from "./jiraIssueReference";
-import { WindowsRunChoicePanel } from "./WindowsRunChoicePanel";
-import { useWorkbenchInformationLink, WorkbenchInformationContext } from "./workbenchInformation";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
 const WarningIcon = Icons.warning;
 
 const InfoIcon = Icons.info;
+const BranchIcon = Icons.branch;
 
 const EMPTY_WORKSPACE = {
   activeBinding: null,
@@ -1091,7 +1097,8 @@ function WorkbenchContextControls(props: WorkbenchContextControlsProps): ReactNo
   );
 }
 
-type WorkbenchWorkspaceApi = UseCodingWorkbenchRuntimeInput["workspace"];
+type WorkbenchWorkspaceApi = UseCodingWorkbenchRuntimeInput["workspace"] &
+  Partial<Pick<ActiveWorkspaceApi, "errorCode" | "confirmLocalTaskBranch">>;
 
 /** The live active root, or null when the read failed — one definition, so the surfaces that
  * consume it (the editor bridge, the changes panel, the run-workspace lock) cannot disagree. */
@@ -1399,6 +1406,12 @@ function locationSelectionPending(
     history.pending ||
     history.preview !== undefined ||
     selection !== undefined
+  );
+}
+
+function taskHistoryKeepsPlace(history: CodingTaskSession): boolean {
+  return (
+    history.newPlace !== undefined || history.handoff === "pending" || history.handoff === "unread"
   );
 }
 
@@ -1768,7 +1781,7 @@ export function CodingWorkbenchWindow({
   selectedRoot,
   registrationStatus,
   registeredRepository,
-  selectedBranch,
+  selectedBranch: savedBranch,
   selectedLocation,
   workPlaces,
   onRecordWorkPlace,
@@ -1883,7 +1896,7 @@ export function CodingWorkbenchWindow({
       selectedLocation,
       offeredExecutionLocations(runtimeState),
       workPlaces,
-      selectedBranch,
+      savedBranch,
     ),
     selection: historySelection,
     heldDraftTaskId,
@@ -1916,6 +1929,15 @@ export function CodingWorkbenchWindow({
   );
   useFilesKeptWhileHidden(composerFiles, selectedHistory.preview !== undefined);
   const history = holdPreviousDraft(selectedHistory, heldDraftTaskId, draftEmpty);
+  const localTask = localCheckoutTask(history.detail);
+  const branchChoice = useLocalTaskBranchChoice(
+    localTask,
+    selectedRoot,
+    savedBranch,
+    activeWorkspace.activeInstance,
+    onSelectBranch,
+  );
+  const selectedBranch = branchChoice.branch;
   useDismissRefusalOnTaskSwitch(actions.dismissRefusal, selectedRoot, history.detail);
   const taskSeedWaiting = useCodingWorkbenchTaskSeed(
     taskSeed,
@@ -1980,11 +2002,21 @@ export function CodingWorkbenchWindow({
     state,
     runWorkspace,
     activeWorkspace,
-    selectedRoot,
+    branchChoice.root,
   );
   const branchInventory = useRepositoryBranchState(
     repositoryBranchReadRoot(runIsActive, repositoryRoot),
   );
+  useLocalCheckoutBranchRefresh(localTask !== undefined, branchInventory, activeWorkspace.refresh);
+  const { move: taskBranchMove, holdsBinding: taskBranchHold } = localTaskMoveState({
+    detail: history.detail,
+    repositoryRoot,
+    inventory: branchInventory,
+    selectedBranch,
+    activeInstance: activeWorkspace.activeInstance,
+    runIsActive,
+    historyHeld: taskHistoryKeepsPlace(history),
+  });
   // An ordinary folder (not a Git repository) is bound in place, without a branch.
   const folderMode = workbenchFolderMode(branchInventory, activeWorkspace, repositoryRoot);
   const { location, question, resumes } = workbenchStartPlace(
@@ -2032,7 +2064,7 @@ export function CodingWorkbenchWindow({
     onPlaceRefused,
     ...workbenchBindingReadState(registrationStatus, activeWorkspace, history, historySelection),
     workspaceHold: activeWorkspace.runHold,
-    newTaskPlaceHeld: history.newPlace !== undefined,
+    automaticBindingHeld: taskBranchHold,
     automaticBinding,
     runIsActive,
     locationsPending: executionLocationsPending(state),
@@ -2058,13 +2090,6 @@ export function CodingWorkbenchWindow({
       authorityError: authority.errorMessage,
       chosenModelRemoved: modelSelection.asksForModel,
     });
-  const taskBranchMove = movedTaskBranch(history.detail, {
-    repositoryRoot,
-    checkoutBranch: branchInventory.currentBranch,
-    selectedBranch,
-    runIsActive,
-  });
-
   useEffect(() => {
     // A failed decision leaves the request open; a later disappearance has another cause.
     if (state.mutation.status === "error") approvalAction.current = false;
@@ -2135,7 +2160,7 @@ export function CodingWorkbenchWindow({
             authority={authority}
             onOpenGit={onOpenGit}
             onSelectRepository={onSelectRepository}
-            onSelectBranch={onSelectBranch}
+            onSelectBranch={branchChoice.select}
             location={location}
             folderMode={folderMode}
             locationState={locationState}
@@ -2767,7 +2792,7 @@ interface WorkbenchContentProps {
   readonly draftJoinHold: DraftJoinHold;
   readonly draftController: ReturnType<typeof usePrivateDraft>["controller"];
   readonly earlierDraftRecovery: ReactNode;
-  readonly activeWorkspace: UseCodingWorkbenchRuntimeInput["workspace"];
+  readonly activeWorkspace: WorkbenchWorkspaceApi;
   readonly selectedRoot: string | undefined;
   readonly selectedBranch: string | undefined;
   readonly location: WorkbenchExecutionLocation;
@@ -2967,19 +2992,120 @@ function workbenchFailureReport(failure: CodingWorkbenchClientError | null): Rea
  * this run. Stating it is what turns two silent inert panels into one actionable fact.
  */
 // #4491: the next message of this local task would be refused on the branch the checkout moved to.
-function TaskBranchMovedNotice({ move }: { readonly move: TaskBranchMove | null }): ReactNode {
+function taskBranchMovedText(move: TaskBranchMove, t: CodingWorkbenchTranslate): string {
+  return move.nextBranch === null
+    ? t("codingWorkbench.composer.taskBranchDetached", { taskBranch: move.taskBranch })
+    : t("codingWorkbench.composer.taskBranchMoved", {
+        taskBranch: move.taskBranch,
+        nextBranch: move.nextBranch,
+      });
+}
+
+function taskBranchConfirmationError(
+  errorCode: WorkbenchWorkspaceApi["errorCode"],
+  t: CodingWorkbenchTranslate,
+): string {
+  return errorCode === "ACTIVE_SCHEDULES"
+    ? t("codingWorkbench.composer.taskBranchActiveSchedules")
+    : t("codingWorkbench.composer.taskBranchConfirmFailed");
+}
+
+function branchConfirmationBusy(
+  workspace: WorkbenchWorkspaceApi,
+  history: CodingTaskSession,
+): boolean {
+  return workspace.loading || workspace.switching || history.pending || history.error;
+}
+
+function TaskBranchMovedNotice({
+  move,
+  history,
+  workspace,
+  onResolved,
+}: {
+  readonly move: TaskBranchMove | null;
+  readonly history: CodingTaskSession;
+  readonly workspace: WorkbenchWorkspaceApi;
+  readonly onResolved: () => void;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const blocked = move !== null;
+  const [failedFor, setFailedFor] = useState<string>();
   useEffect(() => {
     // Body-free: the branch names are the person's data and stay out of the diagnostic.
     if (blocked)
       reportClientDiagnostic("[keiko] coding workbench start blocked: task-branch-moved");
   }, [blocked]);
   if (move === null) return null;
+  const task = localCheckoutTask(history.detail);
+  const { nextBranch } = move;
+  const confirm = workspace.confirmLocalTaskBranch;
+  const key = JSON.stringify([task?.id, move.taskBranch, nextBranch]);
   return (
-    <WorkbenchNotice tone="warning">
-      {t("codingWorkbench.composer.taskBranchMoved", { ...move })}
-    </WorkbenchNotice>
+    <InlineMessage
+      tone={nextBranch === null ? "hint" : "warn"}
+      compact
+      announce
+      title={taskBranchMovedText(move, t)}
+      icon={nextBranch === null ? <BranchIcon size={18} /> : <WarningIcon size={18} />}
+      body={failedFor === key ? taskBranchConfirmationError(workspace.errorCode, t) : undefined}
+      actions={
+        task !== undefined && nextBranch !== null && confirm !== undefined ? (
+          <ConfirmTaskBranch
+            confirm={confirm}
+            target={{
+              root: task.projectPath,
+              taskId: task.id,
+              previousBranch: task.branch,
+              branch: nextBranch,
+            }}
+            busy={branchConfirmationBusy(workspace, history)}
+            onRefused={(): void => setFailedFor(key)}
+            onResolved={onResolved}
+          />
+        ) : null
+      }
+    />
+  );
+}
+
+type ConfirmBranch = NonNullable<ActiveWorkspaceApi["confirmLocalTaskBranch"]>;
+
+function ConfirmTaskBranch({
+  confirm,
+  target,
+  busy,
+  onRefused,
+  onResolved,
+}: {
+  readonly confirm: ConfirmBranch;
+  readonly target: Parameters<ConfirmBranch>[0];
+  readonly busy: boolean;
+  readonly onRefused: () => void;
+  readonly onResolved: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const applying = useRef(false);
+  async function apply(button: HTMLButtonElement): Promise<void> {
+    if (busy || applying.current) return;
+    const hadFocus = document.activeElement === button;
+    applying.current = true;
+    try {
+      if (!(await confirm(target))) {
+        onRefused();
+        return;
+      }
+      requestAnimationFrame(() => {
+        if (actionStillOwnsFocus(button, hadFocus)) onResolved();
+      });
+    } finally {
+      applying.current = false;
+    }
+  }
+  return (
+    <Button size="sm" aria-disabled={busy} onClick={(event) => void apply(event.currentTarget)}>
+      {t("codingWorkbench.composer.taskBranchContinue", { branch: target.branch })}
+    </Button>
   );
 }
 
@@ -3117,7 +3243,7 @@ function TaskSeedWaitingNotice({
   );
 }
 
-function retryStillOwnsFocus(button: HTMLButtonElement, hadFocus: boolean): boolean {
+function actionStillOwnsFocus(button: HTMLButtonElement, hadFocus: boolean): boolean {
   const focused = document.activeElement;
   return focused === button || (hadFocus && !button.isConnected && focused === document.body);
 }
@@ -3140,7 +3266,7 @@ function TaskSeedUnreadNotice({
       if (await retry()) {
         // The successful read changes the composer and removes the Retry control.
         requestAnimationFrame(() => {
-          if (retryStillOwnsFocus(button, focusClaim.current)) onResolved();
+          if (actionStillOwnsFocus(button, focusClaim.current)) onResolved();
         });
       }
     } finally {
@@ -3304,42 +3430,35 @@ function WorkbenchContent(props: WorkbenchContentProps): ReactNode {
   const frame = useWorkbenchFrameActions(scope, repositoryRoot !== null);
   const reviewChanges = (): void => frame.open("review");
   const setupStep = modelSetupStep(columns.setup);
-  const information = useWorkbenchInformationLink();
   return (
     <WorkbenchModelSetupStepContext.Provider value={setupStep}>
-      <WorkbenchInformationContext.Provider value={information}>
-        {/* Shortcuts bubble from controls inside this named Workbench region. */}
-        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-        <section
-          ref={shell}
-          tabIndex={-1}
-          className={styles.shell}
-          aria-label={workbenchLabel}
-          data-state={state.run.value?.state ?? "idle"}
-          onKeyDown={frame.onKeyDown}
-        >
-          <h2 className="sr-only">{workbenchLabel}</h2>
-          <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
-            <WorkbenchHeadNotices>
-              <WorkbenchFrameHeader
-                columns={columns}
-                frame={frame}
-                onReviewChanges={reviewChanges}
-              />
-              <WorkbenchFrameBody
-                frame={frame}
-                columns={columns}
-                alert={alert}
-                earlierDraftRecovery={
-                  history.preview === undefined ? earlierDraftRecovery : undefined
-                }
-                notices={<WorkbenchNotices columns={columns} />}
-                onReviewChanges={reviewChanges}
-              />
-            </WorkbenchHeadNotices>
-          </CodingWorkbenchPairingHold>
-        </section>
-      </WorkbenchInformationContext.Provider>
+      {/* Shortcuts bubble from controls inside this named Workbench region. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+      <section
+        ref={shell}
+        tabIndex={-1}
+        className={styles.shell}
+        aria-label={workbenchLabel}
+        data-state={state.run.value?.state ?? "idle"}
+        onKeyDown={frame.onKeyDown}
+      >
+        <h2 className="sr-only">{workbenchLabel}</h2>
+        <CodingWorkbenchPairingHold unpaired={state.pairing === "unpaired"}>
+          <WorkbenchHeadNotices>
+            <WorkbenchFrameHeader columns={columns} frame={frame} onReviewChanges={reviewChanges} />
+            <WorkbenchFrameBody
+              frame={frame}
+              columns={columns}
+              alert={alert}
+              earlierDraftRecovery={
+                history.preview === undefined ? earlierDraftRecovery : undefined
+              }
+              notices={<WorkbenchNotices columns={columns} />}
+              onReviewChanges={reviewChanges}
+            />
+          </WorkbenchHeadNotices>
+        </CodingWorkbenchPairingHold>
+      </section>
     </WorkbenchModelSetupStepContext.Provider>
   );
 }
@@ -3534,20 +3653,12 @@ function menuAvailability({
 // What the information panel holds under its facts.
 function InformationDisclosures({
   state,
-  repositoryRoot,
   skills,
-}: Pick<WorkbenchColumnsInput, "state" | "repositoryRoot" | "skills">): ReactNode {
+}: Pick<WorkbenchColumnsInput, "state" | "skills">): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const protection = runProtection(state, isStarting(state));
   return (
     <>
-      {repositoryRoot === null ? null : (
-        <WindowsRunChoicePanel
-          repositoryPath={repositoryRoot}
-          windowsSandboxDeclined={protection === "windows-chosen"}
-          helperBlocked={protection === "windows"}
-        />
-      )}
       <ReadinessDetails state={state} protection={protection} t={t} />
       <ApprovedSkillsDisclosure
         status={skills.status}
@@ -3580,9 +3691,7 @@ function WorkbenchHeaderMenu({
       workspace={sessionWorkspaceProjection(state, runWorkspace)}
       repositoryRoot={repositoryRoot}
       runIsActive={runIsActive}
-      disclosures={
-        <InformationDisclosures state={state} repositoryRoot={repositoryRoot} skills={skills} />
-      }
+      disclosures={<InformationDisclosures state={state} skills={skills} />}
       renderTrigger={(openInfo) => (
         <CodingTaskSessionBar
           session={history}
@@ -3655,9 +3764,8 @@ function workbenchStartBlocker(
   const { runHold } = activeWorkspace;
   if (runHold !== undefined) return t(workspaceHoldNoticeKey(runHold));
   if (history.newPlace !== undefined) return t("codingWorkbench.repository.newPlaceTitle");
+  if (taskBranchMove !== null) return taskBranchMovedText(taskBranchMove, t);
   if (!locationState.ready) return t(locationBlockerKey(locationState));
-  if (taskBranchMove !== null)
-    return t("codingWorkbench.composer.taskBranchMoved", { ...taskBranchMove });
   if (awaitingSavedModel) return t("codingWorkbench.composer.blocked.modelSource");
   return startBlockedReason(state, t, showSetup, authority.errorMessage, modelReadiness, setup);
 }
@@ -3680,8 +3788,8 @@ function workbenchStartBlockerCode({
   | "awaitingSavedModel"
 >): ClientCodingWorkbenchStartBlocker {
   if (activeWorkspace.runHold !== undefined) return "workspace-held";
-  if (!locationState.ready || history.newPlace !== undefined) return "location-unavailable";
   if (taskBranchMove !== null) return "task-branch-moved";
+  if (!locationState.ready || history.newPlace !== undefined) return "location-unavailable";
   if (awaitingSavedModel) return "source-checking";
   return codingWorkbenchStartBlocker(state) ?? "unclassified";
 }
@@ -3920,6 +4028,38 @@ function hasTurnSummary(
       list.kind !== "none" ||
       turnGitLineShown(git))
   );
+}
+
+// The run outcome and changed files each belong in one place when a summary is present.
+function turnSummaryPresentation({
+  runIsActive,
+  run,
+  facts,
+  missed,
+  turnFiles,
+  journeyChanges,
+  revert,
+}: {
+  readonly runIsActive: boolean;
+  readonly run: CodingWorkbenchRuntimeState["run"]["value"];
+  readonly facts: TurnFacts;
+  readonly missed: readonly MissedStep[];
+  readonly turnFiles: TurnFileList;
+  readonly journeyChanges: ReturnType<typeof useCodingWorkbenchChanges>;
+  readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
+}): {
+  readonly showsTurnSummary: boolean;
+  readonly summarizedRunId: string | undefined;
+  readonly summaryListsChanges: boolean;
+} {
+  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles, revert.git);
+  const summarizedRunId =
+    showsTurnSummary && factsStateRunOutcome(run, facts, missed.length) ? run?.runId : undefined;
+  return {
+    showsTurnSummary,
+    summarizedRunId,
+    summaryListsChanges: showsTurnSummary && turnSummaryStatesChanges(turnFiles, journeyChanges),
+  };
 }
 
 function settledTurnSummaryActions({
@@ -4445,11 +4585,15 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     { closed: undoClosed, kept: undoKept },
     journeyChanges,
   );
-  const showsTurnSummary = hasTurnSummary(runIsActive, facts, missed, turnFiles, revert.git);
-  const summarizedRunId =
-    showsTurnSummary && factsStateRunOutcome(state.run.value, facts, missed.length)
-      ? runId
-      : undefined;
+  const { showsTurnSummary, summarizedRunId, summaryListsChanges } = turnSummaryPresentation({
+    runIsActive,
+    run: state.run.value,
+    facts,
+    missed,
+    turnFiles,
+    journeyChanges,
+    revert,
+  });
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
   // The branch the window shows the root on: a start or retry states it (#4681).
@@ -4760,7 +4904,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 />
                 <CodingShownRunNote
                   run={{
-                    state,
+                    state: taskBranchMove === null ? state : { ...state, canRetry: false },
                     taskIntent,
                     composerHandle,
                     actions: draftSending.actions,
@@ -4840,9 +4984,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                     changes={journeyChanges}
                     pairing={state.pairing}
                     hidden={props.reviewOpen}
-                    listedElsewhere={
-                      showsTurnSummary && turnSummaryStatesChanges(turnFiles, journeyChanges)
-                    }
+                    listedElsewhere={summaryListsChanges}
                     focusFallback={() => sessionStreamRef.current}
                   />
                 </div>
@@ -4944,7 +5086,12 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
               onResolved={(): void => composerHandle.current?.focus()}
               locked={draftOwned}
             />
-            <TaskBranchMovedNotice move={taskBranchMove} />
+            <TaskBranchMovedNotice
+              move={taskBranchMove}
+              history={history}
+              workspace={activeWorkspace}
+              onResolved={(): void => composerHandle.current?.focus()}
+            />
             <DeploymentCeilingNotice state={state} />
             <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
             <div className={styles.cmpRunActions}>

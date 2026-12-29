@@ -157,19 +157,16 @@ export function githubIssueReaderRepositoryId(repositoryRoot: string): string | 
  * Without this, every read a surface makes FROM the task worktree (the description status refresh
  * opens off it by design) was refused with `no-grant` while the run's own reads, made against the
  * repository root, were authorized. Any root that is not a known managed worktree governs itself.
- * A caller that just proved current workspace membership can carry its real root into this
- * lookup so that the requested name is resolved only once for the inheritance decision.
  */
 export function githubIssueReaderGrantRoot(
   deps: Pick<UiHandlerDeps, "workspaceLifecycle">,
   root: string,
-  verifiedRealRoot?: string,
 ): { readonly root: string; readonly inherited: boolean } {
   const lifecycle = deps.workspaceLifecycle;
   if (lifecycle === undefined) return { root, inherited: false };
   let canonical: string;
   try {
-    canonical = verifiedRealRoot ?? realpathSync(root);
+    canonical = realpathSync(root);
   } catch {
     return { root, inherited: false };
   }

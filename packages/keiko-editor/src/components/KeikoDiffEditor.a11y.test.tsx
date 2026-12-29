@@ -46,6 +46,20 @@ describe("KeikoDiffEditor accessibility", () => {
     expect(screen.getByRole("toolbar", { name: "Diff review actions" })).toBeInTheDocument();
   });
 
+  it("separates the reviewed path from its status in the visible label", () => {
+    render(<KeikoDiffEditor {...baseDiffProps()} />);
+    const selected = screen.getByRole("button", { name: /keiko:\/\/doc\/new\.ts created/ });
+    expect(selected).toHaveTextContent("keiko://doc/new.ts created");
+  });
+
+  it("gives every review action a target at least 24 CSS pixels tall", () => {
+    render(<KeikoDiffEditor {...baseDiffProps()} />);
+    const bar = screen.getByRole("toolbar", { name: "Diff review actions" });
+    for (const action of bar.querySelectorAll("button")) {
+      expect(Number.parseFloat(getComputedStyle(action).minHeight)).toBeGreaterThanOrEqual(24);
+    }
+  });
+
   it("marks the selected file with aria-current", () => {
     render(<KeikoDiffEditor {...baseDiffProps()} />);
     const selected = screen.getByRole("button", { name: /keiko:\/\/doc\/new\.ts/ });

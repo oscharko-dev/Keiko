@@ -3,6 +3,7 @@ import {
   CODING_HISTORY_MESSAGE_MAX_CHARS,
   codingHistoryChunkEnd,
   codingHistoryChunkSourceId,
+  inTaskScope,
 } from "../store/codingHistory.js";
 import { contentFreeErrorClass } from "../diagnostics-log.js";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
@@ -31,6 +32,7 @@ import type {
 } from "../store/codingHistory.js";
 import type { UiStore } from "../store/types.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import { TaskWorkspaceError } from "../task-workspace/errors.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
@@ -484,6 +486,7 @@ export class CodingRuntimeHistory {
     private readonly store: UiStore,
     private readonly principal: () => string | undefined,
     private readonly log: ServerLogSink | undefined,
+    private readonly blocksCheckoutBranchMove?: (taskId: string) => boolean,
   ) {}
 
   private operator(): string | undefined {
@@ -653,6 +656,50 @@ export class CodingRuntimeHistory {
     }
   }
 
+  /** Moves only this operator's tasks of the proved checkout and its previous branch. */
+  public followCheckoutBranch(previous: WorkspaceInstance, branch: string): number {
+    const operator = this.operator();
+    return operator === undefined
+      ? 0
+      : (this.store.codingHistory?.followCheckoutBranch(
+          taskScopeOf(previous),
+          operator,
+          branch,
+          (id) => this.blocksCheckoutBranchMove?.(id) !== true,
+        ) ?? 0);
+  }
+
+  /** Runs inside the confirmed Local selection transaction. A different checkout cannot take it. */
+  public confirmCheckoutTaskBranch(
+    id: string,
+    previousBranch: string,
+    view: BoundWorkspaceView,
+    correlationId: string,
+  ): void {
+    const operator = this.operator();
+    const history = this.store.codingHistory;
+    const task = operator === undefined ? undefined : history?.get(id, operator);
+    const scope = taskScopeOf(view.instance);
+    if (
+      task === undefined ||
+      task.origin === "imported" ||
+      !inTaskScope(task, { ...scope, branch: previousBranch })
+    ) {
+      throw new TaskWorkspaceError(
+        "BRANCH_CONFLICT",
+        "The task's checkout changed. Reopen it before continuing.",
+      );
+    }
+    if (scope.branch === previousBranch) return;
+    if (this.blocksCheckoutBranchMove?.(id) === true)
+      throw new TaskWorkspaceError(
+        "ACTIVE_SCHEDULES",
+        "Pause this task's active schedules before continuing on another branch.",
+      );
+    history?.update(id, { branch: scope.branch });
+    recordHistory(this.log, "updated", { correlationId, conversationId: id, branchChanged: true });
+  }
+
   /** A completed task is closed: a scheduled wake never reopens it. */
   public isActive(id: string): boolean {
     const operator = this.operator();
@@ -680,13 +727,7 @@ export class CodingRuntimeHistory {
   private taskIn(id: string, instance: WorkspaceInstance): boolean {
     const operator = this.operator();
     const task = operator === undefined ? undefined : this.store.codingHistory?.get(id, operator);
-    const scope = taskScopeOf(instance);
-    return (
-      task?.workspaceId === scope.workspaceId &&
-      task.taskId === scope.taskId &&
-      task.branch === scope.branch &&
-      task.projectPath === scope.projectPath
-    );
+    return task !== undefined && inTaskScope(task, taskScopeOf(instance));
   }
 
   public begin(

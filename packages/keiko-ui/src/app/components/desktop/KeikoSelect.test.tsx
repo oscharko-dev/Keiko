@@ -477,6 +477,38 @@ describe("KeikoSelect interactions", () => {
     },
   ];
 
+  it.each(["keyboard", "mouse"] as const)(
+    "announces an empty picker as unavailable and opens on the first %s activation after choices arrive",
+    async (input) => {
+      const user = userEvent.setup();
+      const onOpen = vi.fn();
+      const props = {
+        ariaLabel: "Coding model",
+        onOpen,
+        onValueChange: vi.fn(),
+        value: "",
+      };
+      const { rerender } = render(<KeikoSelect {...props} sections={[]} />);
+      const trigger = screen.getByRole("combobox", { name: "Coding model" });
+      const activate = async (): Promise<void> => {
+        if (input === "mouse") await user.click(trigger);
+        else await user.keyboard("{Enter}");
+      };
+      expect(trigger).toHaveAttribute("aria-disabled", "true");
+      trigger.focus();
+      await activate();
+      expect(onOpen).not.toHaveBeenCalled();
+
+      rerender(<KeikoSelect {...props} sections={sections} />);
+      expect(screen.getByRole("combobox", { name: "Coding model" })).toBe(trigger);
+      expect(trigger).toHaveFocus();
+      expect(trigger).not.toHaveAttribute("aria-disabled");
+      await activate();
+      expect(onOpen).toHaveBeenCalledOnce();
+      expect(screen.getByRole("listbox", { name: "Coding model" })).toBeVisible();
+    },
+  );
+
   it("stays announced but does not open while busy", async () => {
     const onOpen = vi.fn();
     const user = userEvent.setup();
@@ -1020,6 +1052,22 @@ describe("KeikoSelect option descriptions", () => {
       ],
     },
   ];
+
+  it("keeps a word boundary between each visible option part", async () => {
+    const user = userEvent.setup();
+    const option = { value: "ask", label: "Ask", description: "Asks first", badge: "Default" };
+    render(
+      <KeikoSelect
+        ariaLabel="Mode"
+        value="ask"
+        sections={[{ options: [option] }]}
+        onValueChange={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Mode" }));
+    const row = screen.getByRole("option", { name: "Ask, Asks first, Default" });
+    expect(row).toHaveTextContent("Ask Asks first Default");
+  });
 
   it("repeats the selected description under the trigger label by default", async () => {
     const user = userEvent.setup();

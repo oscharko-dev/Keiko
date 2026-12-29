@@ -11,6 +11,8 @@ import {
   preservePendingDraft,
   reconcileChatDraft,
   restoreDisplacedChatDraft,
+  readGitCommitDraft,
+  updateGitCommitDraft,
   readCodingWorkbenchDraft,
   updateChatDraft,
   updateCodingWorkbenchDraft,
@@ -71,6 +73,7 @@ import type {
   ChatTurnAdmission,
   ChatTurnCompletion,
   ChatTurnInspection,
+  InterruptedChatAnswer,
   StoreCreateChatOptions,
   NewChatMessage,
   Project,
@@ -170,12 +173,6 @@ import {
   revokeGitHubIssueReaderAuthorizationInTransaction,
   updateGitHubIssueReaderAuthorization as sqlUpdateGitHubIssueReaderAuthorization,
 } from "./github-issue-reader-authorization.js";
-import {
-  readWindowsRunChoice as sqlReadWindowsRunChoice,
-  readWindowsRunChoiceForRegisteredProject as sqlReadWindowsRunChoiceForRegisteredProject,
-  updateWindowsRunChoice as sqlUpdateWindowsRunChoice,
-  endRemovedProjectChoicesInTransaction,
-} from "./windows-run-choice.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
 import { invalidRequest, projectInMultiRootWorkspace, UiStoreError } from "./errors.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -324,7 +321,13 @@ function liveTurnMessage(db: DatabaseSync, message: NewChatMessage): NewChatMess
 type LiveTurnWrite =
   | { readonly kind: "legacy" }
   | { readonly kind: "admit"; readonly clientTurnId: string; readonly contentDigest: string }
-  | { readonly kind: "complete"; readonly messageId: string };
+  | { readonly kind: "complete"; readonly messageId: string }
+  | {
+      readonly kind: "interrupt";
+      readonly messageId: string;
+      readonly clientTurnId: string | undefined;
+      readonly state: InterruptedChatAnswer["state"];
+    };
 
 function createMessageRecord(
   db: DatabaseSync,
@@ -332,8 +335,10 @@ function createMessageRecord(
   msg: NewChatMessage,
   turn?: LiveTurnWrite,
 ): ChatMessage {
-  const messageId = turn?.kind === "complete" ? turn.messageId : options.newId();
+  const messageId =
+    turn?.kind === "complete" || turn?.kind === "interrupt" ? turn.messageId : options.newId();
   const admission = turn?.kind === "admit" ? turn : undefined;
+  const interruption = turn?.kind === "interrupt" ? turn : undefined;
   return withImmediateTransaction(db, () => {
     const library = createMarkdownSkillStore(db, options.now);
     const selected = msg.role === "user" ? library.selection(msg.chatId).skill : null;
@@ -343,8 +348,8 @@ function createMessageRecord(
       messageId,
       turn === undefined ? msg : liveTurnMessage(db, msg),
       options,
-      admission?.clientTurnId,
-      admission === undefined ? undefined : "pending",
+      admission?.clientTurnId ?? interruption?.clientTurnId,
+      admission === undefined ? interruption?.state : "pending",
       admission?.contentDigest,
     );
     bindMarkdownSkillTurn(db, message.id, selected);
@@ -549,20 +554,17 @@ function replaceWorkspaceManifestRecord(
 function deleteProjectAssociations(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
-  projectPath: string,
   cleanup: ProjectRemovalCleanup | undefined,
 ): void {
   if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) {
     detachWorkspaceSelectionsForRepository(db, cleanup.ownsTaskWorkspaceRepositoryRoot);
   }
-  // The grant and the Windows run choice belong to the registration: they end in the same write, so a
-  // later folder at this path never inherits GitHub reading or less protection from the removed one.
+  // Withdraw the grant in the same write. A new folder at this path must not inherit it.
   const revokedAt = new Date(options.now()).toISOString();
   const repositoryIds = cleanup?.decisionRepositoryIds ?? [];
   for (const repositoryId of repositoryIds) {
     revokeGitHubIssueReaderAuthorizationInTransaction(db, repositoryId, revokedAt);
   }
-  endRemovedProjectChoicesInTransaction(db, projectPath, repositoryIds, revokedAt);
 }
 
 function deleteProjectRecord(
@@ -583,7 +585,7 @@ function deleteProjectRecord(
     deleteSingletonWorkspaceManifestForProject(db, normalized);
     sqlDeleteProject(db, normalized);
     deleteOrphanedRequestDrafts(db);
-    deleteProjectAssociations(db, options, normalized, cleanup);
+    deleteProjectAssociations(db, options, cleanup);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -630,6 +632,12 @@ function clientTurnContentMatches(
     : turn.contentDigest === expectedDigest;
 }
 
+function isUnfinishedTerminalState(
+  state: ClientTurnRecord["state"],
+): state is InterruptedChatAnswer["state"] {
+  return state === "failed" || state === "cancelled";
+}
+
 function existingTurnAdmission(
   db: DatabaseSync,
   chatId: string,
@@ -646,7 +654,8 @@ function existingTurnAdmission(
   if (turn.state === "completed" && turn.assistantMessage !== undefined) {
     return { kind: "replay", userMessage: user, assistantMessage: turn.assistantMessage };
   }
-  if (turn.state === "failed" || turn.state === "cancelled") {
+  if (isUnfinishedTerminalState(turn.state)) {
+    if (turn.assistantMessage !== undefined) return { kind: "interrupted" };
     if (!sqlIsLatestChatMessage(db, chatId, user.id)) return { kind: "conflict" };
     if (!sqlMarkClientTurnState(db, chatId, clientTurnId, turn.state, "pending")) {
       return { kind: "in-progress", userMessage: user };
@@ -676,7 +685,8 @@ function inspectChatTurnRecord(
       ? { kind: "conflict" }
       : { kind: "replay", userMessage: user, assistantMessage: turn.assistantMessage };
   }
-  if (turn.state === "failed" || turn.state === "cancelled") {
+  if (isUnfinishedTerminalState(turn.state)) {
+    if (turn.assistantMessage !== undefined) return { kind: "interrupted" };
     return sqlIsLatestChatMessage(db, chatId, user.id)
       ? { kind: "retryable", userMessage: user }
       : { kind: "conflict" };
@@ -874,6 +884,70 @@ function failChatTurnRecord(
   return storedTurnId;
 }
 
+function interruptionOwnsUser(
+  user: ChatMessage | undefined,
+  answer: InterruptedChatAnswer,
+  storedTurnId: string | undefined,
+): boolean {
+  if (user?.role !== "user" || user.chatId !== answer.chatId) return false;
+  return (
+    user.canonicalTurnRef === storedTurnId &&
+    (storedTurnId === undefined || user.turnState === "pending")
+  );
+}
+
+function retainInterruptedChatAnswerRecord(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+  staged: StagedTurnAssistants,
+  answer: InterruptedChatAnswer,
+): ChatMessage | undefined {
+  const { chatId, userMessageId, clientTurnId, state, content } = answer;
+  if (content === "") return undefined;
+  const storedTurnId =
+    clientTurnId === undefined ? undefined : storedClientTurnId(chatId, clientTurnId);
+  const retained = withImmediateTransaction(db, () => {
+    const user = sqlFindMessageById(db, userMessageId);
+    if (!interruptionOwnsUser(user, answer, storedTurnId)) return undefined;
+    if (
+      storedTurnId === undefined &&
+      !sqlIsLatestChatMessage(db, chatId, userMessageId, "dialogue")
+    )
+      return undefined;
+    // The admitted user row supplies a stable identity even for callers without a client turn id.
+    const messageId = `interrupted-${userMessageId}`;
+    if (sqlFindMessageById(db, messageId) !== undefined) return undefined;
+    const message = createMessageRecord(
+      db,
+      options,
+      {
+        chatId,
+        role: "assistant",
+        content,
+        timestamp: options.now(),
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      },
+      { kind: "interrupt", messageId, clientTurnId: storedTurnId, state },
+    );
+    if (clientTurnId !== undefined) failChatTurnRecord(db, chatId, clientTurnId, state);
+    return message;
+  });
+  if (retained !== undefined && storedTurnId !== undefined) {
+    dropStagedChatTurn(staged, storedTurnId);
+  }
+  return retained;
+}
+
+function dropStagedChatTurn(staged: StagedTurnAssistants, storedTurnId: string): void {
+  for (const [id, pending] of staged) {
+    if (pending.clientTurnId === storedTurnId) staged.delete(id);
+  }
+}
+
 function attachGroundedAnswerRecord(
   db: DatabaseSync,
   staged: StagedTurnAssistants,
@@ -988,6 +1062,8 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     },
     readChatDraft: (id) => readChatDraft(db, id),
     updateChatDraft: (id, update) => updateChatDraft(db, id, update),
+    readGitCommitDraft: (owner) => readGitCommitDraft(db, owner),
+    updateGitCommitDraft: (owner, update) => updateGitCommitDraft(db, owner, update),
     readCodingWorkbenchDraft: (windowId) => readCodingWorkbenchDraft(db, windowId),
     updateCodingWorkbenchDraft: (windowId, update) =>
       updateCodingWorkbenchDraft(db, windowId, update),
@@ -1100,11 +1176,11 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         userContent,
         assistantMessageId,
       ),
+    retainInterruptedChatAnswer: (answer): ChatMessage | undefined =>
+      retainInterruptedChatAnswerRecord(db, options, stagedTurnAssistants, answer),
     failChatTurn: (chatId: string, clientTurnId: string, terminalState = "failed"): void => {
       const storedTurnId = failChatTurnRecord(db, chatId, clientTurnId, terminalState);
-      for (const [id, pending] of stagedTurnAssistants) {
-        if (pending.clientTurnId === storedTurnId) stagedTurnAssistants.delete(id);
-      }
+      dropStagedChatTurn(stagedTurnAssistants, storedTurnId);
     },
     recordTurnImages: (
       messageId: string,
@@ -1163,11 +1239,6 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         expectedRevision,
         new Date(options.now()).toISOString(),
       ),
-    readWindowsRunChoice: (repositoryId) => sqlReadWindowsRunChoice(db, repositoryId),
-    readWindowsRunChoiceForRegisteredProject: (path, repositoryId) =>
-      sqlReadWindowsRunChoiceForRegisteredProject(db, path, repositoryId),
-    updateWindowsRunChoice: (update) =>
-      sqlUpdateWindowsRunChoice(db, update, new Date(options.now()).toISOString()),
     readWorkspaceTrustRecord: (rootRef: string): WorkspaceTrustRecordRow | undefined =>
       sqlReadWorkspaceTrustRecord(db, rootRef),
     writeWorkspaceTrustRecord: (row: WorkspaceTrustRecordRowInput): void => {

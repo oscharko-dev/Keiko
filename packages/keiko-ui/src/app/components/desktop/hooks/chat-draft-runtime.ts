@@ -5,6 +5,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api";
 import {
+  readGitCommitDraft,
+  writeGitCommitDraft,
   readChatDraft,
   readCodingWorkbenchDraft,
   writeChatDraft,
@@ -29,17 +31,22 @@ import {
 // this request yet) settles as the designed `unavailable` phase and is read again once the session
 // changes. The server's `chat.draft.operation` line already records that refusal, so it is no client
 // failure (#4068). A refused save still is: the typed text was not kept.
-function reportFailure(error: unknown, action: "read" | "save", phase: DraftPhase): void {
-  if (action === "read" && phase === "unavailable") return;
-  reportClientDiagnostic(`Private chat draft ${action} failed.`, {
+function reportDraftFailure(
+  surface: PrivateDraftSurface,
+  entry: DraftEntry,
+  error: unknown,
+  action: "read" | "save",
+): void {
+  entry.refusedAt = isBrowserSessionWait(error) ? performance.now() : undefined;
+  entry.phase = failurePhase(error, action);
+  entry.conflict ||= entry.phase === "conflict";
+  if (action === "read" && entry.phase === "unavailable") return;
+  const role = surface === "git-commit" ? "Git commit" : "chat";
+  reportClientDiagnostic(`Private ${role} draft ${action} failed.`, {
     correlationId: correlationIdOf(error),
     errorKind: bffRequestErrorKind(error),
     errorEvidence: clientErrorEvidence(error),
   });
-}
-function noteFailure(entry: DraftEntry, error: unknown, action: "read" | "save"): DraftPhase {
-  entry.refusedAt = isBrowserSessionWait(error) ? performance.now() : undefined;
-  return failurePhase(error, action);
 }
 
 function failurePhase(error: unknown, action: "read" | "save"): DraftPhase {
@@ -97,8 +104,8 @@ function keepHeldReceipt(entry: DraftEntry, remote: ChatDraft): boolean {
 }
 
 function retainedComposerChars(entry: DraftEntry, text: string): number {
-  if (entry.text.trim() === "" || text === entry.text) return 0;
-  return entry.behind?.trimEnd().length ?? 0;
+  if (entry.text === "" || text === entry.text) return 0;
+  return entry.behind?.length ?? 0;
 }
 
 interface DraftTransport {
@@ -108,6 +115,10 @@ interface DraftTransport {
 
 // Bound at call time, so each surface reaches only its own endpoint.
 const DRAFT_TRANSPORTS: Readonly<Record<PrivateDraftSurface, DraftTransport>> = {
+  "git-commit": {
+    read: (key) => readGitCommitDraft(key),
+    write: (key, update) => writeGitCommitDraft(key, update),
+  },
   chat: {
     read: (key) => readChatDraft(key),
     write: (key, update) => writeChatDraft(key, update),
@@ -170,20 +181,37 @@ export class ChatDraftActions {
     }
   }
 
-  private keepTyped(entry: DraftEntry, remote: ChatDraft): void {
+  private reconcileTyped(entry: DraftEntry, remote: ChatDraft): void {
     // Typed before the first successful read: the person never saw a saved draft here, so a filled
     // one is not another window's change.
     const unseen =
       !entry.conflict && (entry.base === undefined || entry.behind === entry.base.text);
-    if (unseen) {
-      entry.behind = remote.text.trim() === "" ? undefined : remote.text;
-    } else if (remote.text !== entry.base?.text) {
-      entry.conflict = true;
+    if (!unseen) {
+      if (remote.text !== entry.base?.text) entry.conflict = true;
+      return;
     }
-    if (entry.conflict && entry.unannounced) {
-      reportClientDiagnostic("Saved draft met newer typing; typing kept.", {
-        composerActivity: "typed-draft-kept",
-      });
+    // Two commit messages each have their own subject. Joining them would silently turn one
+    // subject into the other message's description. Offer the existing explicit conflict choice.
+    if (this.state.surface === "git-commit" && remote.text !== "") {
+      entry.conflict = true;
+    } else {
+      entry.behind = remote.text === "" ? undefined : remote.text;
+    }
+  }
+
+  private keepTyped(entry: DraftEntry, remote: ChatDraft): void {
+    const reportConflict =
+      entry.unannounced || (this.state.surface === "git-commit" && !entry.conflict);
+    this.reconcileTyped(entry, remote);
+    if (entry.conflict && reportConflict) {
+      reportClientDiagnostic(
+        this.state.surface === "git-commit"
+          ? "Git commit message kept for explicit draft choice."
+          : "Saved draft met newer typing; typing kept.",
+        {
+          composerActivity: "typed-draft-kept",
+        },
+      );
       entry.unannounced = false;
     }
     entry.phase = entry.conflict ? "conflict" : "unsaved";
@@ -202,7 +230,7 @@ export class ChatDraftActions {
     if (entry.text === typed) return;
     if (this.state.surface === "chat") entry.composerWriteId = crypto.randomUUID();
     this.state.replaced(chatId);
-    if (typed.trim() === "") return;
+    if (typed === "") return;
     reportClientDiagnostic("Keiko joined the saved draft and the text typed before it was read.", {
       composerActivity: "saved-draft-joined",
     });
@@ -221,9 +249,7 @@ export class ChatDraftActions {
       if (!entry.disposed) this.applyRead(chatId, entry, remote);
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = noteFailure(entry, error, "read");
-      entry.conflict ||= entry.phase === "conflict";
-      reportFailure(error, "read", entry.phase);
+      reportDraftFailure(this.state.surface, entry, error, "read");
     } finally {
       this.settled(chatId, entry);
     }
@@ -266,9 +292,7 @@ export class ChatDraftActions {
       await this.writeComposer(chatId, entry, entry.base.revision);
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = noteFailure(entry, error, "save");
-      entry.conflict ||= entry.phase === "conflict";
-      reportFailure(error, "save", entry.phase);
+      reportDraftFailure(this.state.surface, entry, error, "save");
     } finally {
       this.settled(chatId, entry);
     }
@@ -301,9 +325,7 @@ export class ChatDraftActions {
     const saved = await this.transport.write(chatId, {
       text,
       expectedRevision: revision,
-      ...(id === undefined || entry.text.trim() === ""
-        ? {}
-        : { composerWrite: { id, retainedChars } }),
+      ...(id === undefined || entry.text === "" ? {} : { composerWrite: { id, retainedChars } }),
     });
     if (entry.disposed) return;
     const ownsWrite = edit === entry.editVersion && id === entry.composerWriteId;
@@ -375,9 +397,7 @@ export class ChatDraftActions {
       return true;
     } catch (error) {
       if (entry.disposed) return false;
-      entry.phase = noteFailure(entry, error, "save");
-      entry.conflict ||= entry.phase === "conflict";
-      reportFailure(error, "save", entry.phase);
+      reportDraftFailure(this.state.surface, entry, error, "save");
       return false;
     } finally {
       this.settled(key, entry);
@@ -416,9 +436,7 @@ export class ChatDraftActions {
       entry.phase = "unsaved";
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = noteFailure(entry, error, "read");
-      entry.conflict ||= entry.phase === "conflict";
-      reportFailure(error, "read", entry.phase);
+      reportDraftFailure(this.state.surface, entry, error, "read");
     } finally {
       this.settled(chatId, entry);
     }
@@ -450,9 +468,7 @@ export class ChatDraftActions {
       this.adoptRead(chatId, entry, remote, previousText);
     } catch (error) {
       if (entry.disposed) return;
-      entry.phase = noteFailure(entry, error, "read");
-      entry.conflict ||= entry.phase === "conflict";
-      reportFailure(error, "read", entry.phase);
+      reportDraftFailure(this.state.surface, entry, error, "read");
     } finally {
       this.settled(chatId, entry);
     }

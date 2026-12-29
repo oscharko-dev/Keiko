@@ -861,6 +861,20 @@ describe("Coding Workbench runtime API contracts", () => {
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
     ).toMatchObject({ ok: false });
+    for (const [toolProfile, windowsNativeCommands, ok] of [
+      ["native", true, true],
+      ["native", false, false],
+      ["mapped", true, false],
+      [undefined, true, false],
+    ] as const) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({
+          ...readiness,
+          toolProfile,
+          windowsNativeCommands,
+        }),
+      ).toMatchObject({ ok });
+    }
     for (const knowledgePodTools of [true, false]) {
       expect(
         validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools }),

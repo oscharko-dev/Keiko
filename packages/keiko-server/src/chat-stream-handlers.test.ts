@@ -65,7 +65,11 @@ import { STREAMING, type HandlerOutcome, type RouteContext } from "./routes.js";
 import { QUEUED_STREAM_OPEN_MS } from "./chat-stream-queue.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
-import { bindRequestStreamAuthority, SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
+import {
+  bindRequestStreamAuthority,
+  endSseStreamIfAuthorityEnded,
+  SSE_STALLED_READER_TIMEOUT_MS,
+} from "./sse-write.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { RuntimeGatewayConfig } from "./deps.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
@@ -5733,6 +5737,157 @@ describe("desktop chat SSE streaming handler", () => {
     expect(persisted.some((message) => message.role === "assistant")).toBe(false);
   });
 
+  it.each([
+    { mode: "disconnected browser", clientTurnId: "interrupted-disconnect", state: "cancelled" },
+    { mode: "provider error", clientTurnId: "interrupted-provider", state: "failed" },
+    { mode: "provider EOF", clientTurnId: "interrupted-eof", state: "failed" },
+    { mode: "provider error", clientTurnId: undefined, state: "failed" },
+  ] as const)(
+    "retains only published answer text after a $mode (turn $clientTurnId)",
+    async ({ mode, clientTurnId, state }) => {
+      const chatId = seedChat();
+      const captured = captureResWithEvents();
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("Buffered output.")),
+        async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+          yield await Promise.resolve({
+            type: "delta" as const,
+            token: "A visible answer begins.\n\nHeldTail",
+          });
+          if (mode === "disconnected browser") captured.emitClose();
+          if (mode === "provider error") throw new Error("The provider connection ended.");
+        },
+      };
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "Keep the visible answer",
+        ...(clientTurnId === undefined ? {} : { clientTurnId }),
+      });
+
+      const sink = createBufferedServerLogSink();
+      const correlationId = "stream-interrupted-answer-proof";
+      await handleSendDesktopChatStream(
+        { ...routeContext(req, captured.res), correlationId },
+        deps(model, { activityLog: sink }),
+      );
+
+      const frames = parseSse(captured.writes);
+      const published = frames
+        .flatMap(({ event, data }) => {
+          if (event !== "token" || typeof data !== "object" || data === null || !("text" in data)) {
+            return [];
+          }
+          return typeof data.text === "string" ? [data.text] : [];
+        })
+        .join("");
+      expect(published).toContain("A visible answer begins.");
+      expect(published).not.toContain("HeldTail");
+      expect(eventFrames(frames).map(({ event }) => event)).not.toContain("done");
+
+      const stored = store.listMessages(chatId);
+      expect(stored.filter((message) => message.role === "assistant")).toMatchObject([
+        { content: published, turnState: state },
+      ]);
+      expect(store.listGatewayMessages(chatId, "another-turn", 20)).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ content: published })]),
+      );
+      const retained = sink.events.filter((event) => event.op === "chat.stream.answer-retained");
+      expect(retained).toHaveLength(1);
+      const line = formatActivityLogProofLine(retained[0] ?? {});
+      expect(expectActivityLogProof("chat.stream.answer-retained.line", line)).toMatchObject({
+        correlationId,
+        state,
+        retainedChars: published.length,
+      });
+      expect(line).not.toContain("A visible answer begins.");
+    },
+  );
+
+  it("does not retain emitted text when the browser session is revoked between deltas", async () => {
+    const chatId = seedChat();
+    const clientTurnId = "revoked-between-deltas";
+    const req = makeReq({ chatId, projectPath: projectDir, content: "Question", clientTurnId });
+    const captured = captureResWithEvents();
+    let live = true;
+    Object.assign(captured.res, { req });
+    bindRequestStreamAuthority(req, () => live);
+    const sink = createBufferedServerLogSink();
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("Buffered answer")),
+      async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+        request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+        yield await Promise.resolve({ type: "delta" as const, token: "Visible text.\n\nHeldTail" });
+        live = false;
+        endSseStreamIfAuthorityEnded(captured.res);
+        yield { type: "delta", token: "More text" };
+      },
+    };
+
+    await handleSendDesktopChatStream(
+      routeContext(req, captured.res),
+      deps(model, { activityLog: sink }),
+    );
+
+    expect(captured.destroyed).toBe(true);
+    expect(captured.writes.join("")).toContain("Visible text.");
+    expect(captured.writes.join("")).not.toContain("More text");
+    expect(store.listMessages(chatId)).toMatchObject([{ role: "user", turnState: "cancelled" }]);
+    expect(sink.events.some((event) => event.op === "chat.stream.answer-retained")).toBe(false);
+  });
+
+  it("keeps the original partial answer on a matching retry of the interrupted turn", async () => {
+    const chatId = seedChat();
+    const clientTurnId = "interrupted-retry";
+    const request = { chatId, projectPath: projectDir, content: "Question", clientTurnId };
+    const streamAttempt = vi.fn(async function* (): AsyncGenerator<GatewayStreamChunk> {
+      yield await Promise.resolve({ type: "delta" as const, token: "Visible text.\n\nHeldTail" });
+    });
+    const bufferedAttempt = vi.fn(() => Promise.resolve(normalizedResponse("Buffered answer")));
+    const handlers = deps({ call: bufferedAttempt, callStream: streamAttempt });
+    await handleSendDesktopChatStream(routeContext(makeReq(request), captureRes().res), handlers);
+
+    for (const send of [handleSendDesktopChatStream, handleSendDesktopChat]) {
+      const replay = await send(routeContext(makeReq(request), captureRes().res), handlers);
+      expect(replay).toMatchObject({
+        status: 409,
+        body: {
+          error: {
+            code: "CHAT_TURN_IDEMPOTENCY_CONFLICT",
+            message: "This chat turn was interrupted. Its partial answer is saved in the chat.",
+          },
+        },
+      });
+    }
+
+    expect(streamAttempt).toHaveBeenCalledTimes(1);
+    expect(bufferedAttempt).not.toHaveBeenCalled();
+    expect(store.listMessages(chatId)).toMatchObject([
+      { role: "user", turnState: "failed" },
+      { role: "assistant", turnState: "failed", content: "Visible text.\n\n" },
+    ]);
+  });
+
+  it("leaves a completed legacy answer alone when the stream reports a late interruption", () => {
+    const chatId = seedChat();
+    seedMessage(chatId, "user", "Earlier question.");
+    const user = store.listMessages(chatId)[0];
+    if (user === undefined) throw new Error("Missing legacy question fixture");
+    seedMessage(chatId, "assistant", "The whole answer.");
+
+    expect(
+      store.retainInterruptedChatAnswer({
+        chatId,
+        userMessageId: user.id,
+        state: "failed",
+        content: "The whole",
+      }),
+    ).toBeUndefined();
+    expect(
+      store.listMessages(chatId).filter((message) => message.role === "assistant"),
+    ).toMatchObject([{ content: "The whole answer." }]);
+  });
+
   it("closes a successful provider iterator exactly once after its done chunk", async () => {
     const chatId = seedChat();
     const release = vi.fn(() =>
@@ -6842,7 +6997,7 @@ it("publishes a complete code block larger than the real HTTP high-water mark to
   );
 });
 
-it("stops publishing fragments when the client disconnects between HTTP writes", async () => {
+it("keeps only the fragment published before a disconnect between HTTP writes", async () => {
   const chatId = seedChat();
   const source = "```text\n" + "synthetic content\n".repeat(96) + "```\n";
   const captured = captureResWithEvents();
@@ -6877,7 +7032,15 @@ it("stops publishing fragments when the client disconnects between HTTP writes",
     expect(captured.ended).toBe(true);
   });
   const events = parseSse(captured.writes);
-  expect(events.filter((entry) => entry.event === "token")).toHaveLength(1);
+  const published = events.filter((entry) => entry.event === "token");
+  expect(published).toHaveLength(1);
   expect(events.some((entry) => entry.event === "done")).toBe(false);
-  expect(store.listMessages(chatId).map((message) => message.role)).toEqual(["user"]);
+  expect(store.listMessages(chatId)).toMatchObject([
+    { role: "user" },
+    {
+      role: "assistant",
+      turnState: "cancelled",
+      content: (published[0]?.data as { text: string }).text,
+    },
+  ]);
 });

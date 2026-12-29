@@ -406,6 +406,73 @@ describe("private chat drafts", () => {
         });
       });
 
+      it.each([
+        { previous: "  \t\n", typed: "Continue from here", exact: "  \t\n\n\nContinue from here" },
+        { previous: "\nSaved line \t\n", typed: " \t", exact: "\nSaved line \t\n\n\n \t" },
+        {
+          previous: "Saved line  \n",
+          typed: "\n  More text\t\n",
+          exact: "Saved line  \n\n\n\n  More text\t\n",
+        },
+      ])(
+        "keeps literal whitespace in both saved and newly typed drafts",
+        async ({ previous, typed, exact }) => {
+          const draft = new ChatDraftController(vi.fn(), replaced, surface);
+          const pending = deferred<ChatDraft>();
+          vi.mocked(read).mockReturnValueOnce(pending.promise);
+          const loading = draft.refresh("coding");
+          draft.setText("coding", typed);
+          pending.resolve({ text: previous, revision: 3 });
+          await loading;
+          await vi.advanceTimersByTimeAsync(300);
+
+          expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+            text: exact,
+            expectedRevision: 3,
+            ...(surface === "chat" ? composerWrite() : {}),
+          });
+          expect(draft.entry("coding")).toMatchObject({ text: exact, phase: "saved" });
+          expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
+            composerActivity: "saved-draft-joined",
+          });
+        },
+      );
+
+      it("keeps the exact held prefix while saving whitespace-only new typing", async () => {
+        const draft = new ChatDraftController(vi.fn(), replaced, surface);
+        const pending = deferred<ChatDraft>();
+        vi.mocked(read).mockReturnValueOnce(pending.promise);
+        const loading = draft.refresh("coding");
+        draft.setText("coding", " \t\n");
+        draft.holdJoin("coding", "in-flight request");
+        pending.resolve({ text: "Earlier note \t\n", revision: 3 });
+        await loading;
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+          text: "Earlier note \t\n\n\n \t\n",
+          expectedRevision: 3,
+          ...(surface === "chat" ? composerWrite("Earlier note \t\n".length) : {}),
+        });
+        expect(draft.entry("coding").text).toBe(" \t\n");
+        expect(replaced).not.toHaveBeenCalled();
+      });
+
+      it("persists an explicit clear of a visible whitespace-only draft", async () => {
+        const draft = new ChatDraftController(vi.fn(), replaced, surface);
+        vi.mocked(read).mockResolvedValueOnce({ text: " \n\t  ", revision: 3 });
+        await draft.refresh("coding");
+        expect(draft.entry("coding").text).toBe(" \n\t  ");
+        draft.setText("coding", "");
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(write).toHaveBeenCalledExactlyOnceWith("coding", {
+          expectedRevision: 3,
+          text: "",
+        });
+        expect(draft.entry("coding")).toMatchObject({ text: "", phase: "saved" });
+      });
+
       it("leaves the field alone until the typing pauses, then joins once", async () => {
         const draft = await typeWhileReading("New");
         await vi.advanceTimersByTimeAsync(299);

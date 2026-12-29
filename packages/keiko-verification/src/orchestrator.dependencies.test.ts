@@ -941,32 +941,43 @@ describe("runVerification — install for the run's own shell (#4522)", () => {
     expect(spawn.calls()).toHaveLength(2);
   });
 
-  it("refuses a lockfile that no longer records what package.json declares", async () => {
-    const workspace = makeDependencyWorkspace({ test: "vitest run" });
-    writeFile(workspace.root, "package-lock.json", {
-      name: "demo",
-      lockfileVersion: 3,
-      packages: {
-        "": { name: "demo", dependencies: { "left-pad": "1.1.0" } },
-        "node_modules/left-pad": {
-          version: "1.1.0",
-          resolved: `${DEPENDENCY_APPROVED_REGISTRY}left-pad/-/left-pad-1.1.0.tgz`,
-          integrity: `sha512-${"A".repeat(86)}==`,
+  it.each([
+    { name: "host-shell", options: HOST_SHELL },
+    { name: "verification-steps", options: { dependencyBootstrap: "auto" } as const },
+  ])(
+    "refuses mismatched lockfiles for $name before any command runs",
+    async ({ name, options }) => {
+      const workspace = makeDependencyWorkspace({ test: "vitest run" });
+      writeFile(workspace.root, "package-lock.json", {
+        name: "demo",
+        lockfileVersion: 3,
+        packages: {
+          "": { name: "demo", dependencies: { "left-pad": "1.1.0" } },
+          "node_modules/left-pad": {
+            version: "1.1.0",
+            resolved: `${DEPENDENCY_APPROVED_REGISTRY}left-pad/-/left-pad-1.1.0.tgz`,
+            integrity: `sha512-${"A".repeat(86)}==`,
+          },
         },
-      },
-    });
-    const spawn = sequencedSpawn([]);
-    const report = await runVerification(
-      dependencyTestPlan(workspace),
-      testDeps(workspace, spawn.fn, HOST_SHELL),
-    );
-    expect(spawn.calls()).toEqual([]);
-    expect(report.dependencies).toMatchObject({
-      state: "refused",
-      refusalReason: "lockfile-mismatch",
-      consumer: "host-shell",
-    });
-  });
+      });
+      const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+      const npm: SpawnFn = (command, args, spawnOptions) => {
+        if (args[0] === "install") writeInstalledTree(workspace.root);
+        return spawn.fn(command, args, spawnOptions);
+      };
+      const report = await runVerification(
+        dependencyTestPlan(workspace),
+        testDeps(workspace, npm, options),
+      );
+      expect(spawn.calls()).toEqual([]);
+      expect(report.dependencies).toMatchObject({
+        state: "refused",
+        refusalReason: "lockfile-mismatch",
+      });
+      expect(report.dependencies?.consumer).toBe(name === "host-shell" ? name : undefined);
+      expect(report.overallStatus).not.toBe("passed");
+    },
+  );
 
   it("refuses a pnpm project without its tree and leaves one with its tree alone", async () => {
     const workspace = makeDependencyWorkspace({ test: "vitest run" });

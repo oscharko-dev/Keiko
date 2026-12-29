@@ -145,9 +145,8 @@ function FileRow({
         }}
       >
         <DiffStatusDot status={file.status} />
-        <span>{file.displayPath}</span>
-        <span>{statusLabel}</span>
-        {file.truncated ? <span>(truncated)</span> : null}
+        <span>{file.displayPath}</span> <span>{statusLabel}</span>
+        {file.truncated ? <span> (truncated)</span> : null}
       </button>
       {onOpenFile === undefined ? null : (
         <button
@@ -299,6 +298,7 @@ function ToolbarButton(props: ToolbarButtonProps): ReactElement {
     <button
       type="button"
       data-testid={props.testId}
+      style={{ minHeight: 24, minWidth: 24 }}
       disabled={props.disabled}
       onClick={props.onClick}
     >
@@ -374,7 +374,13 @@ function DiffEditorView({ file, themeVariant, onMount }: DiffEditorViewProps): R
       wrapperProps={CODE_EDITOR_HOST_PROPS}
       loading={<div data-testid="keiko-diff-editor-loading" aria-hidden="true" />}
       options={options}
-      onMount={onMount}
+      onMount={(editor, monaco): void => {
+        // Monaco's first layout replays an empty option delta, clearing the inner editor labels.
+        // Set the two pane names again once both code editors exist.
+        editor.getOriginalEditor().updateOptions({ ariaLabel: options.originalAriaLabel });
+        editor.getModifiedEditor().updateOptions({ ariaLabel: options.modifiedAriaLabel });
+        onMount(editor, monaco);
+      }}
     />
   );
 }

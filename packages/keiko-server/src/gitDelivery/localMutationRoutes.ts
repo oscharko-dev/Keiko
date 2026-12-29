@@ -19,6 +19,7 @@ import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { requiresConfiguredManagedWorkspaceAuthority } from "../task-workspace/workspace-root-access.js";
 import {
   parseGitDeliveryApprovalRequest,
@@ -422,8 +423,9 @@ export const createHandleLocalMutation = (
         workspace,
         command,
         approval,
-        // The route holds the claim across the whole HEAD move, so the kernel takes none of its own.
-        seams: hold === undefined ? seams : { ...seams, checkoutClaimHeld: true },
+        seams: localCheckoutMutationSeams(seams, hold, (): boolean =>
+          canFollowHumanCheckoutBranch(ctx, deps, workspace, userInitiated),
+        ),
         correlationId: ctx.correlationId,
       });
     } finally {
@@ -431,6 +433,31 @@ export const createHandleLocalMutation = (
     }
   };
 };
+
+function canFollowHumanCheckoutBranch(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  workspace: WorkspaceInfo,
+  userInitiated: boolean,
+): boolean {
+  return (
+    !requiresRunAuthority(deps, workspace, userInitiated) &&
+    resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false }) !== undefined
+  );
+}
+
+/** The route holds the claim across the HEAD move and the checked binding update. */
+function localCheckoutMutationSeams(
+  seams: GitDeliveryExecutionSeams,
+  hold: (() => void) | undefined,
+  followHumanCheckoutBranch: () => boolean,
+): GitDeliveryExecutionSeams {
+  return {
+    ...seams,
+    ...(hold === undefined ? {} : { checkoutClaimHeld: true }),
+    followHumanCheckoutBranch,
+  };
+}
 
 /**
  * A command that moves HEAD (`gitCommandMovesCheckoutHead`: a branch switch, or a branch created

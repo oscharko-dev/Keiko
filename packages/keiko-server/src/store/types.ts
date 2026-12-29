@@ -37,7 +37,6 @@ import type {
   NewChatMessage,
   UpdateChatMessagePatch,
   ChatGitChangeScope,
-  WindowsRunChoice,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   ContextCompactionRecord,
@@ -110,31 +109,10 @@ export interface GitHubIssueReaderAuthorizationRecord {
   readonly revision: number;
 }
 
-/** How the runs of ONE repository work on Windows, as a person chose it. */
-export interface WindowsRunChoiceRecord {
-  readonly repositoryId: string;
-  readonly choice: WindowsRunChoice;
-  readonly revision: number;
-  /** The object identity of the folder it was made for, the only one it counts for. */
-  readonly folderIdentity: string | undefined;
-}
-
-/** A person's choice, with the registered project it is made for and ends with. */
-export interface WindowsRunChoiceUpdate {
-  readonly repositoryId: string;
-  readonly projectPath: string;
-  /** Undefined when the file system names no lasting identity; then only the sandbox is stored. */
-  readonly folderIdentity: string | undefined;
-  readonly choice: WindowsRunChoice;
-  readonly expectedRevision: number;
-}
-
 /** What a repository's removal ends in the same write as its rows. */
 export interface ProjectRemovalCleanup {
   /**
-   * The repositories whose GitHub grant and Windows run choice end: `deriveRepositoryId` of each
-   * spelling of the registration's own root they can be stored under. A Windows run choice made for
-   * the registration ends without being named here.
+   * All spellings of the repository id for which the registration holds a GitHub grant.
    */
   readonly decisionRepositoryIds?: readonly string[] | undefined;
   /** Matches workspace selection roots held by this registration. */
@@ -149,6 +127,7 @@ export type ChatTurnAdmission =
       readonly assistantMessage: ChatMessage;
     }
   | { readonly kind: "in-progress"; readonly userMessage: ChatMessage }
+  | { readonly kind: "interrupted" }
   | { readonly kind: "conflict" };
 
 export type ChatTurnInspection =
@@ -160,6 +139,7 @@ export type ChatTurnInspection =
       readonly assistantMessage: ChatMessage;
     }
   | { readonly kind: "in-progress"; readonly userMessage: ChatMessage }
+  | { readonly kind: "interrupted" }
   | { readonly kind: "conflict" };
 
 export type ChatTurnCompletion =
@@ -221,6 +201,14 @@ export interface ChatMessagePage {
   readonly earlierCursor?: string;
 }
 
+export interface InterruptedChatAnswer {
+  readonly chatId: string;
+  readonly userMessageId: string;
+  readonly clientTurnId?: string | undefined;
+  readonly state: Extract<ChatTurnState, "failed" | "cancelled">;
+  readonly content: string;
+}
+
 export interface UiStore {
   readonly patchCleanup?: ApplyDeps["cleanupStore"];
   readonly jiraReportExports?: JiraReportExportStore;
@@ -259,6 +247,8 @@ export interface UiStore {
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;
   readonly updateChatDraft: (id: string, update: ChatDraftUpdate) => ChatDraft;
+  readonly readGitCommitDraft: (owner: string) => ChatDraft;
+  readonly updateGitCommitDraft: (owner: string, update: ChatDraftUpdate) => ChatDraft;
   readonly readCodingWorkbenchDraft: (windowId: string) => ChatDraft;
   readonly updateCodingWorkbenchDraft: (
     windowId: string,
@@ -377,6 +367,8 @@ export interface UiStore {
     userContent: string,
     assistantMessageId: string,
   ) => ChatTurnCompletion;
+  /** Settles the admitted turn and stores the text the stream published, in one transaction. */
+  readonly retainInterruptedChatAnswer: (answer: InterruptedChatAnswer) => ChatMessage | undefined;
   readonly failChatTurn: (
     chatId: string,
     clientTurnId: string,
@@ -419,15 +411,6 @@ export interface UiStore {
     authorized: boolean,
     expectedRevision: number,
   ) => GitHubIssueReaderAuthorizationRecord | undefined;
-  readonly readWindowsRunChoice: (repositoryId: string) => WindowsRunChoiceRecord | undefined;
-  readonly readWindowsRunChoiceForRegisteredProject: (
-    projectPath: string,
-    repositoryId?: string,
-  ) => WindowsRunChoiceRecord | undefined;
-  readonly updateWindowsRunChoice: (
-    update: WindowsRunChoiceUpdate,
-  ) => WindowsRunChoiceRecord | undefined;
-
   // Canonical workspace-trust persistence (issue #2521, ADR-0147 D3/D8). The store persists opaque,
   // content-free rows; all trust semantics (derivation, validation, projection) live above the port.
   readonly readWorkspaceTrustRecord: (rootRef: string) => WorkspaceTrustRecordRow | undefined;

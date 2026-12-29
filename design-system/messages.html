@@ -535,8 +535,7 @@
                 <td class="ex">
                   An approval to give, a change that may already have been made, a merge conflict, a
                   check that could not start, the context almost full, a conversation too long for
-                  the model, a worktree that is gone and needs a new place to work, a run that would
-                  have to start without the Windows sandbox.
+                  the model, or a worktree that is gone and needs a new place to work.
                 </td>
               </tr>
               <tr>
@@ -572,14 +571,7 @@
                 </td>
                 <td class="ex">
                   No model active, no model that can use tools, no folder chosen, a connection not
-                  configured, the development runtime off. A folder that can't use the Windows
-                  option without the sandbox, because Keiko can't prove on this drive that it is the
-                  same folder later: “This folder can’t use this option on this drive”, “The
-                  protection setting stays unchanged.”
-                  <span lang="de"
-                    >„Dieser Ordner kann diese Option auf diesem Laufwerk nicht nutzen“, „Die
-                    Schutzeinstellung bleibt unverändert.“</span
-                  >
+                  configured, the development runtime off.
                 </td>
               </tr>
               <tr>
@@ -605,31 +597,17 @@
                 </td>
               </tr>
               <tr>
-                <td>A usual action isn’t offered on this system</td>
-                <td>Info</td>
-                <td>
-                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
-                </td>
-                <td class="ex">
-                  After a turn in Keiko’s Windows sandbox settles with changed files, the Coding
-                  Workbench shows “Undo isn’t available on Windows.” where the action would be.
-                  <span lang="de">„Unter Windows gibt es kein Rückgängig.“</span>
-                </td>
-              </tr>
-              <tr>
                 <td>Works, with less protection than usual</td>
                 <td>Info</td>
                 <td>
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run without the Windows sandbox, because Keiko's helper wasn't available for
-                  this run or because the person chose that for the project. Nothing failed and work
-                  goes on — say what it means, what still holds and who can change it.
-                  <a href="#notices">Closed once per start</a>. Where the state is lasting and
-                  belongs to a list in Settings, it is one resting line above the list without a
-                  close button; a click opens the details. On Windows, above the MCP servers: “Local
-                  servers run outside the sandbox.”
+                  In the Windows Coding Workbench, the model runs commands with the rights of the
+                  signed-in person. <a href="#notices">Show once per installation</a>. Where the
+                  state is lasting and belongs to a list in Settings, it is one resting line above
+                  the list without a close button; a click opens the details. On Windows, above the
+                  MCP servers: “Local servers run outside the sandbox.”
                   <span lang="de">„Lokale Server laufen außerhalb der Sandbox.“</span>
                 </td>
               </tr>
@@ -1033,8 +1011,8 @@
                 <th scope="row" class="fgw">When</th>
                 <td>
                   The state is <b>Info</b> and lasts: it holds for the whole computer or
-                  installation, or the person chose it for the project. A to-do is a warning and a
-                  missing setup is a hint; neither can be closed this way.
+                  installation, or a standard feature differs by platform. A to-do is a warning and
+                  a missing setup is a hint; neither can be closed this way.
                 </td>
               </tr>
               <tr>
@@ -1047,7 +1025,7 @@
               <tr>
                 <th scope="row" class="fgw">Title</th>
                 <td>
-                  The fact in one short sentence: “This run works without the Windows sandbox”.
+                  The fact in one short sentence: “Commands run without a sandbox on Windows”.
                 </td>
               </tr>
               <tr>
@@ -1062,21 +1040,14 @@
               <tr>
                 <th scope="row" class="fgw">Details</th>
                 <td>
-                  Only what this run proved: “Keiko’s sandbox helper … wasn’t available for this
-                  run”,
-                  <span lang="de"
-                    >„Keikos Hilfsprogramm für die Sandbox … war bei diesem Lauf nicht
-                    verfügbar“</span
-                  >. Never that it isn’t available on the computer.
+                  Explain which rights commands use and when the selected mode requires approval.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Action</th>
                 <td>
                   One quiet text link below the line, never a filled button: nothing is required. It
-                  leads to the explanation. If the person can change the state in Keiko, it leads to
-                  <a href="coding-workbench-frame.html#windows-protection">that control</a> instead,
-                  and the explanation link stands there.
+                  leads to the explanation in Workbench Information.
                 </td>
               </tr>
               <tr>
@@ -1090,9 +1061,9 @@
               <tr>
                 <th scope="row" class="fgw">Lifetime</th>
                 <td>
-                  Seen once is enough. Closing it closes it in every window, task and browser tab
-                  until Keiko is started again. The server remembers it, not the browser. It never
-                  comes back for the next task or run.
+                  Show the Windows Workbench notice once per installation, across projects,
+                  restarts, windows and browsers. Its explanation stays in Information. Other
+                  notices may be scoped to one program start.
                 </td>
               </tr>
               <tr>
@@ -1335,105 +1306,6 @@
           </figure>
 
           <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-choice">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--warn c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="alert" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="warn.guard.tt"
-                        >Run without the Windows sandbox?</span
-                      >
-                      <span class="c-msg-tx" data-copy="warn.guard.tx"
-                        >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
-                        would have your account’s file and network access. Your mode still applies.
-                        A yes holds for every run in every window until Keiko is started again. If
-                        the file is blocked, your IT team can allow it.</span
-                      >
-                    </output>
-                    <div class="c-msg-act">
-                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
-                        Run without sandbox
-                      </button>
-                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Choice</b> · a warning before the first run without protection. A yes holds until
-              Keiko is started again; without an answer nothing runs.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-choice-unanswered">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--warn c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="alert" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="warn.guard.tt"
-                        >Run without the Windows sandbox?</span
-                      >
-                      <span class="c-msg-tx" data-copy="warn.guard.wait.tx"
-                        >The check of keiko-runtime-supervisor.exe got no answer within a minute, so
-                        the run would have your account’s file and network access. Your mode still
-                        applies. A yes holds for every run in every window until Keiko is started
-                        again. If the program still answers correctly, later starts use the
-                        sandbox.</span
-                      >
-                    </output>
-                    <div class="c-msg-act">
-                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
-                        Run without sandbox
-                      </button>
-                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Choice, no answer</b> · no refusal was seen, the start check only got no answer.
-              The text says so and names no block.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-choice-checks">
               <div class="mock-hd">
                 <span data-mark="workbench" data-size="15"></span
@@ -1535,60 +1407,6 @@
           </figure>
 
           <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-choice-lost">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--warn c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="alert" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="warn.guard.tt"
-                        >Run without the Windows sandbox?</span
-                      >
-                      <span class="c-msg-tx"
-                        ><span data-copy="warn.guard.tx"
-                          >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
-                          would have your account’s file and network access. Your mode still
-                          applies. A yes holds for every run in every window until Keiko is started
-                          again. If the file is blocked, your IT team can allow it.</span
-                        >
-                        <span data-copy="warn.answer.lost"
-                          >Your answer didn’t reach Keiko. Please answer again.</span
-                        ></span
-                      >
-                    </output>
-                    <div class="c-msg-act">
-                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
-                        Run without sandbox
-                      </button>
-                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Answer not received</b> · the question stays, says so in one more sentence and can
-              be answered again.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-notice">
               <div class="mock-hd">
                 <span data-mark="workbench" data-size="15"></span
@@ -1602,68 +1420,22 @@
                   ></span>
                   <div class="c-msg-bd">
                     <output>
-                      <span class="c-msg-tt" data-copy="info.guard.tt"
-                        >This run works without the Windows sandbox</span
+                      <span class="c-msg-tt" data-copy="info.own.tt"
+                        >Commands run without a sandbox on Windows</span
                       >
-                      <span class="c-msg-tx" data-copy="info.guard.tx"
-                        >It has your account’s file and network access, and the mode you chose still
-                        applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow
-                        it.</span
+                      <span class="c-msg-tx" data-copy="info.own.tx"
+                        >The model runs commands with your Windows account’s permissions. The mode
+                        you choose still decides when Keiko asks for approval.</span
                       >
                     </output>
                     <a
                       class="c-msg-link"
-                      href="../docs/security-and-audit-boundaries.md#without-the-windows-sandbox"
-                      data-copy="info.guard.link"
+                      href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#protection-on-windows"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-copy="info.own.link"
                       >How Keiko protects runs</a
                     >
-                  </div>
-                  <button class="c-msg-close" aria-label="Close notice" data-copy-label="act.close">
-                    <span class="ico" data-licon="close" data-size="16"></span>
-                  </button>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Notice</b> · info that closes once per start. The run's details keep it.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-notice-chosen">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span
-                ><span class="st" data-copy="st.run">Running</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--info c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="info" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="info.own.tt"
-                        >This run works without the Windows sandbox</span
-                      >
-                      <span class="c-msg-tx" data-copy="info.own.tx"
-                        >You chose this for the project. Commands have your account’s file and
-                        network access, and the mode you chose still applies.</span
-                      >
-                    </output>
-                    <button type="button" class="c-msg-link" data-copy="info.own.link">
-                      Change protection
-                    </button>
                   </div>
                   <button class="c-msg-close" aria-label="Close notice" data-copy-label="act.close">
                     <span class="ico" data-licon="close" data-size="16"></span>
@@ -1682,7 +1454,9 @@
               </div>
             </div>
             <figcaption class="mock-cap">
-              <b>Notice the person can change</b> · the link opens the control in Keiko.
+              <b>Windows Workbench</b> · one information notice per installation. The link opens the
+              Windows explanation in a new tab. Workbench Information keeps the explanation
+              available.
             </figcaption>
           </figure>
 
@@ -2473,19 +2247,10 @@
             "info.pods.tt": "Antworten kommen nur vom Modell",
             "info.pods.tx":
               "Noch ist kein Knowledge Pod bereit, deshalb zitiert dieser Chat keine deiner Dateien.",
-            "info.guard.tt": "Dieser Lauf arbeitet ohne Windows-Sandbox",
-            "info.guard.tx":
-              "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
-            "info.guard.link": "So schützt Keiko Läufe",
-            "info.own.tt": "Dieser Lauf arbeitet ohne Windows-Sandbox",
+            "info.own.tt": "Unter Windows laufen Befehle ohne Sandbox",
             "info.own.tx":
-              "Das hast du für das Projekt gewählt. Befehle haben die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter.",
-            "info.own.link": "Schutz ändern",
-            "warn.guard.tt": "Ohne Windows-Sandbox ausführen?",
-            "warn.guard.tx":
-              "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Ist die Datei blockiert, kann deine IT sie erlauben.",
-            "warn.guard.wait.tx":
-              "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+              "Das Modell führt Befehle mit den Rechten deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe fragt.",
+            "info.own.link": "So schützt Keiko Läufe",
             "warn.checks.tt": "Projektprüfungen ohne Windows-Sandbox ausführen?",
             "warn.checks.tx":
               "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
