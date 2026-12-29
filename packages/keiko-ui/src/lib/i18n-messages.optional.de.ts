@@ -2698,6 +2698,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die verbundenen Quellen wurden während dieser Anfrage geändert.",
   "chat.knowledge.failure.retrievalUnavailable":
     "Keiko konnte die verbundenen Knowledge Pods nicht vollständig durchsuchen.",
+  "chat.knowledge.search.number": "Suche {number}",
+  "chat.knowledge.search.nothingNew": "Keine neuen Textstellen gefunden",
+  "chat.knowledge.search.spent": "Alle Suchen aufgebraucht",
+  "chat.knowledge.search.queryRequired": "Gib einen Suchbegriff ein.",
+  "chat.knowledge.search.reindex":
+    "Indexiere die verbundenen Knowledge Pods neu, bevor du erneut suchst.",
+  "chat.knowledge.search.stopped": "Suche beendet",
   "chat.knowledge.failure.retryRetrieval":
     "Bitte Keiko in einer neuen Nachricht, die Dokumente erneut zu durchsuchen.",
   "chat.knowledge.failure.restartSource":

@@ -22,13 +22,20 @@ function StepIcon({ state }: { readonly state: ChatProcessingState }): ReactNode
   if (state === "done") return <CheckIcon size={14} />;
   if (state === "failed" || state === "cancelled" || state === "blocked")
     return <CloseIcon size={14} />;
-  if (state === "attention" || state === "partial") return <InfoIcon size={14} />;
+  if (state === "stopped" || state === "attention" || state === "partial")
+    return <InfoIcon size={14} />;
   if (state === "approval" || state === "input") return <LockIcon size={14} />;
   return <DotsIcon size={14} />;
 }
 
 function isCurrentStep(step: ChatProcessingStep): boolean {
   return step.state === "active" || step.state === "approval" || step.state === "input";
+}
+
+function processingLabel(step: ChatProcessingStep, t: OptionalWidgetTranslate): string {
+  if (step.searchNumber === undefined) return t(step.label);
+  const title = t("chat.knowledge.search.number", { number: step.searchNumber });
+  return step.state === "stopped" ? `${title} · ${t(step.label)}` : title;
 }
 
 function currentSummary(
@@ -42,7 +49,7 @@ function currentSummary(
   return t("chat.processing.current", {
     steps: current
       .slice(-3)
-      .map((step) => t(step.label))
+      .map((step) => processingLabel(step, t))
       .join(", "),
   });
 }
@@ -80,6 +87,7 @@ function groupCompletedSteps(steps: readonly ChatProcessingStep[]): readonly Pre
     const previous = groups.at(-1);
     if (
       previous !== undefined &&
+      step.searchNumber === undefined &&
       step.toolName !== undefined &&
       step.githubResult === undefined &&
       step.toolName === previous.step.toolName &&
@@ -118,8 +126,8 @@ function GitHubCatalogDetails({
 function ProcessingStep({ step, index, count }: PresentedStep): ReactNode {
   const t = useTranslate();
   const current = isCurrentStep(step);
-  const stepLabel =
-    step.progress === undefined ? t(step.label) : `${t(step.label)} · ${step.progress}`;
+  const title = processingLabel(step, t);
+  const stepLabel = step.progress === undefined ? title : `${title} · ${step.progress}`;
   const label =
     count === 1 ? stepLabel : t("chat.processing.repeated", { label: stepLabel, count });
   const state = t(CHAT_PROCESSING_STATE_LABELS[step.state]);

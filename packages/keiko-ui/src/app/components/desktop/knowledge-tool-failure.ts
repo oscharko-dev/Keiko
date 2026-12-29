@@ -19,11 +19,7 @@ interface KnowledgeToolFailureView {
   readonly recovery: WidgetMessageKey;
 }
 
-/** A canonical refusal earns code-owned guidance, never arbitrary provider nextStep prose. */
-export function knowledgeToolFailureView(
-  exchange: ChatToolExchange,
-): KnowledgeToolFailureView | undefined {
-  const { result, call } = exchange;
+function verifiedReason({ result, call }: ChatToolExchange): string | undefined {
   if (
     !SOURCE_TOOLS.has(call.name) ||
     !isCanonicalKnowledgeToolRef(call.name, result?.toolRef) ||
@@ -33,15 +29,52 @@ export function knowledgeToolFailureView(
     return undefined;
   const data = result.data;
   if (data?.outcome !== "failed") return undefined;
-  if (data.reason === "retrieval-unavailable") return retrievalFailure(call);
-  const reason = knowledgeStaleSourceReason(data.reason);
+  return typeof data.reason === "string" ? data.reason : undefined;
+}
+
+export function isDocumentSearch({ call }: ChatToolExchange): boolean {
+  return call.name === "knowledge_documents" && call.arguments.view === "retrieve";
+}
+
+/** A canonical refusal earns code-owned guidance, never arbitrary provider nextStep prose. */
+export function knowledgeToolFailureView(
+  exchange: ChatToolExchange,
+): KnowledgeToolFailureView | undefined {
+  const cause = verifiedReason(exchange);
+  if (cause === undefined) return undefined;
+  const search = isDocumentSearch(exchange) ? retrievalFailure(cause) : undefined;
+  if (search !== undefined) return search;
+  const reason = knowledgeStaleSourceReason(cause);
   return reason === undefined
     ? undefined
     : { reason: SOURCE_REFUSAL_MESSAGES[reason], recovery: "chat.knowledge.failure.restartSource" };
 }
 
-function retrievalFailure(call: ChatToolExchange["call"]): KnowledgeToolFailureView | undefined {
-  if (call.name !== "knowledge_documents" || call.arguments.view !== "retrieve") return undefined;
+/** Only Keiko's own search receipts can turn a refusal into a routine stop. */
+export function knowledgeSearchStop(exchange: ChatToolExchange): WidgetMessageKey | undefined {
+  if (!isDocumentSearch(exchange)) return undefined;
+  switch (verifiedReason(exchange)) {
+    case "no-new-evidence":
+      return "chat.knowledge.search.nothingNew";
+    case "retrieval-budget-spent":
+      return "chat.knowledge.search.spent";
+    default:
+      return undefined;
+  }
+}
+
+function retrievalFailure(reason: string): KnowledgeToolFailureView | undefined {
+  if (reason === "query-required")
+    return {
+      reason: "chat.knowledge.search.queryRequired",
+      recovery: "chat.knowledge.failure.retryRetrieval",
+    };
+  if (reason === "pods-need-reindex")
+    return {
+      reason: "chat.knowledge.search.reindex",
+      recovery: "chat.knowledge.failure.restartSource",
+    };
+  if (reason !== "retrieval-unavailable") return undefined;
   return {
     reason: "chat.knowledge.failure.retrievalUnavailable",
     recovery: "chat.knowledge.failure.retryRetrieval",
