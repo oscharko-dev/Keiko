@@ -524,6 +524,7 @@ describe("startKeiko", () => {
         const closed = once(connection, "close", { signal: globalThis.AbortSignal.timeout(1_000) });
         server.send("exit");
         const [exit] = await Promise.all([server.exited, closed]);
+        server = undefined;
         expect(exit).toMatchObject({ code: 7, signal: null });
       } finally {
         connection?.destroy();
