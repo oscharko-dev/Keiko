@@ -1667,6 +1667,8 @@ export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STAT
  * `waiting` otherwise. The streamed turn hears the same through its `model-status` frames.
  */
 export interface DesktopChatModelStatusView {
+  /** A model-requested follow-up search is reading or ranking Pod passages for this turn. */
+  readonly searchingAgain?: true;
   readonly state: "retrying" | "waiting";
   /** What the sources of a grounded request delivered so far; absent while nothing did. */
   readonly deliveries?: readonly DesktopChatSourceDelivery[];
@@ -2828,6 +2830,8 @@ export interface HtmlManualCitationMetadata {
 export interface LocalKnowledgeGroundedAnswer {
   /** A later search failed and the answer had only the earlier results available. */
   readonly followUpSearchFailed?: true;
+  /** A completed extra search supplied new references. No search terms or excerpts. */
+  readonly followUpSearchAddedPassages?: true;
   readonly groundingKind: "local-knowledge";
   readonly userMessageId: string;
   readonly assistantMessageId: string;

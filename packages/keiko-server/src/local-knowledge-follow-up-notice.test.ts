@@ -12,6 +12,16 @@ describe("saved Knowledge Pod search notice", () => {
     expect(followUpSearchNotice({ followUpSearch })).toEqual({ followUpSearchFailed: true });
   });
 
+  it("records additional passages without the model query or passage bodies", () => {
+    const followUpSearch = {
+      outcome: "answered-after-search" as const,
+      searchCount: 1,
+      addedReferenceCount: 2,
+      query: "private search terms",
+    };
+    expect(followUpSearchNotice({ followUpSearch })).toEqual({ followUpSearchAddedPassages: true });
+  });
+
   it("omits a notice on old answers and on a search that found nothing new", () => {
     expect(followUpSearchNotice({})).toEqual({});
     expect(

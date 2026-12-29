@@ -198,6 +198,7 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       ...(value.modelServiceRetrying === undefined
         ? {}
         : { modelServiceRetrying: value.modelServiceRetrying }),
+      ...(value.searchingAgain === undefined ? {} : { searchingAgain: value.searchingAgain }),
       ...(value.modelProgress === undefined ? {} : { modelProgress: value.modelProgress }),
       groundingScopeTransition: value.groundingScopeTransition,
       canonicalVoiceTurnRequiresRetry: value.canonicalVoiceTurnRequiresRetry,
@@ -231,6 +232,7 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.sending,
       value.sendStatus,
       value.modelServiceRetrying,
+      value.searchingAgain,
       value.modelProgress,
       value.groundingScopeTransition,
       value.canonicalVoiceTurnRequiresRetry,

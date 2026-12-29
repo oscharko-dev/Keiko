@@ -5591,6 +5591,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Citation support could not be verified for part of this answer.",
   "grounded.detail.incomplete": "The answer was cut off before completion and may be partial.",
   "grounded.detail.noEvidence": "No matching evidence is available for this part of the answer.",
+  "grounded.detail.morePassages":
+    "Keiko searched the documents again and found more passages.",
   "grounded.detail.searchFailed": "Keiko could not search again.",
   "grounded.detail.earlierResults":
     "Keiko could not search again. This answer uses the results it already had.",
@@ -7757,6 +7759,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.live": "Shown live while the model answers.",
   "modelSpeed.gauge.restLabel": "Model speed. Last measured speed: about {rate} tokens per second.",
   "modelSpeed.gauge.noneLabel": "Model speed. No answer measured yet.",
+  "modelWait.searchingAgain": "Keiko is searching the documents again.",
   "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
   "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",
   "modelWait.elapsed": "waiting {elapsed}",

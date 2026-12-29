@@ -39,6 +39,45 @@ describe("watchBufferedModelStatus", () => {
     expect(published).toEqual([true, false]);
   });
 
+  it("projects only a literal follow-up bit from the buffered status route", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    fetch.mockResolvedValueOnce(Response.json({ state: "waiting", searchingAgain: "true" }));
+    fetch.mockResolvedValueOnce(Response.json({ state: "waiting", searchingAgain: true }));
+    expect(await api.readDesktopChatModelStatus("request-one")).toEqual({ state: "waiting" });
+    expect(await api.readDesktopChatModelStatus("request-two")).toEqual({
+      state: "waiting",
+      searchingAgain: true,
+    });
+  });
+
+  it("reports each follow-up search transition even when the gateway stays healthy", async () => {
+    vi.useFakeTimers();
+    const read = vi.spyOn(api, "readDesktopChatModelStatus");
+    read.mockResolvedValueOnce({ state: "waiting", searchingAgain: true });
+    read.mockResolvedValueOnce({ state: "waiting", searchingAgain: true });
+    read.mockResolvedValueOnce({ state: "retrying", searchingAgain: true });
+    read.mockResolvedValueOnce({ state: "waiting", searchingAgain: true });
+    read.mockResolvedValueOnce({ state: "waiting" });
+    const publish = vi.fn();
+    const stop = watchBufferedModelStatus(new AbortController().signal, publish);
+    await vi.advanceTimersByTimeAsync(BUFFERED_MODEL_STATUS_POLL_MS * 5);
+    stop();
+    expect(publish.mock.calls).toEqual([[false, true], [true], [false, true], [false]]);
+  });
+
+  it("drops the search phase when a status read fails during a search", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(diagnostics, "reportClientDiagnostic").mockImplementation(() => undefined);
+    vi.spyOn(api, "readDesktopChatModelStatus")
+      .mockResolvedValueOnce({ state: "waiting", searchingAgain: true })
+      .mockRejectedValueOnce(new Error("offline"));
+    const publish = vi.fn();
+    const stop = watchBufferedModelStatus(new AbortController().signal, publish);
+    await vi.advanceTimersByTimeAsync(BUFFERED_MODEL_STATUS_POLL_MS * 2);
+    stop();
+    expect(publish.mock.calls).toEqual([[false, true], [false]]);
+  });
+
   it("ends with the request's own signal", async () => {
     vi.useFakeTimers();
     const read = vi

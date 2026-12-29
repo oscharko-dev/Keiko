@@ -1779,7 +1779,15 @@ function ChatPendingTurn({
   return (
     <ChatTypingRow
       typing={sendStatus !== "awaiting-decision"}
-      notice={tool ?? <ChatModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
+      notice={
+        tool ?? (
+          <ChatModelProgressNotice
+            view={modelSpeed}
+            retrying={modelServiceRetrying}
+            searchingAgain={session.searchingAgain}
+          />
+        )
+      }
       onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
     />
   );

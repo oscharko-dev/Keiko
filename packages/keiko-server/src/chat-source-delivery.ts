@@ -11,6 +11,7 @@ import { chatModelStatusKey } from "./chat-buffered-model-status.js";
 import {
   bindSourceDeliveryReporter,
   keepSourceDelivery,
+  setFollowUpSearch,
   type SourceDeliveryReporter,
 } from "./chat-source-delivery-store.js";
 import { correlationIdOrUnknown } from "./correlation.js";
@@ -110,9 +111,14 @@ export function withSourceDeliveryRequest(
 ): UiHandlerDeps {
   const statusKey = chatModelStatusKey(ctx.req);
   if (statusKey === undefined) return deps;
-  const sourceDelivery: SourceDeliveryReporter = (source, passages): void => {
-    recordSourceDelivery(deps.store, statusKey, ctx.correlationId, source, passages);
-  };
+  const sourceDelivery: SourceDeliveryReporter = Object.assign(
+    (source: DesktopChatSourceRef, passages: number): void => {
+      recordSourceDelivery(deps.store, statusKey, ctx.correlationId, source, passages);
+    },
+    {
+      followUpSearch: (active: boolean): void => setFollowUpSearch(deps.store, statusKey, active),
+    },
+  );
   if (ctx.correlationId !== undefined)
     bindSourceDeliveryReporter(ctx.correlationId, sourceDelivery);
   return bindDepsRoot({ ...deps, sourceDelivery }, deps);

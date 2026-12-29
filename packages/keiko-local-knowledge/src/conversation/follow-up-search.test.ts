@@ -400,12 +400,36 @@ describe("answerWithFollowUpSearch", () => {
     });
   });
 
+  it("reports a follow-up only during a fresh search and its ranking", async () => {
+    const phases: string[] = [];
+    const ports = scripted(["SEARCH: term", "SEARCH: term", "Answer [1]."], { term: ["b"] });
+    await answerWithFollowUpSearch(
+      {
+        ...ports,
+        onSearch: (active) => phases.push(active ? "start" : "end"),
+        search: (text) => {
+          phases.push("search");
+          return ports.search(text);
+        },
+        rerank: (_text, passages) => {
+          phases.push("rank");
+          return Promise.resolve(passages);
+        },
+      },
+      initialInput(["a"]),
+    );
+    expect(phases).toEqual(["start", "search", "rank", "end"]);
+  });
+
   it("answers from the passages it has when a follow-up search fails", async () => {
+    const searching: boolean[] = [];
     const ports: ScriptedPorts = {
       ...scripted(["SEARCH: term", "From what I have [1]."], {}),
+      onSearch: (active) => searching.push(active),
       search: () => Promise.reject(new Error("embedding endpoint unavailable")),
     };
     const settled = await answerWithFollowUpSearch(ports, initialInput(["a"]));
+    expect(searching).toEqual([true, false]);
     expect(settled.text).toBe("From what I have [1].");
     expect(ports.generated[1]?.followUpSearchInstruction).toBe(FOLLOW_UP_SEARCH_SPENT_INSTRUCTION);
     expect(settled.summary).toEqual({

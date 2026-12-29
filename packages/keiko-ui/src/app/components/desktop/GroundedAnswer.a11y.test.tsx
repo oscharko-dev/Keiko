@@ -301,6 +301,17 @@ function openEvidenceDisclosure(container: HTMLElement): HTMLDetailsElement {
 }
 
 describe("GroundedAnswer a11y", () => {
+  it("shows a body-free follow-up result only when the search added passages", () => {
+    const earlier = { ...localKnowledgeAnswer(), uncertainty: [] };
+    const saved = { ...earlier, followUpSearchAddedPassages: true as const };
+    const { rerender } = render(<GroundedAnswer answer={saved} busy={false} />);
+    const label = "Keiko searched the documents again and found more passages.";
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText(label).closest('[role="note"]')).toBeInTheDocument();
+    rerender(<GroundedAnswer answer={earlier} busy={false} />);
+    expect(screen.queryByText(label)).toBeNull();
+  });
+
   it("explains a failed follow-up search beside the answer without an alarm", () => {
     const earlier = { ...localKnowledgeAnswer(), uncertainty: [] };
     const { rerender } = render(<GroundedAnswer answer={earlier} busy={false} />);

@@ -5874,6 +5874,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.detail.incomplete":
     "Die Antwort wurde vor dem Ende abgebrochen und ist möglicherweise unvollständig.",
   "grounded.detail.noEvidence": "Für diesen Teil der Antwort liegen keine passenden Belege vor.",
+  "grounded.detail.morePassages":
+    "Keiko hat die Dokumente erneut durchsucht und weitere Textstellen gefunden.",
   "grounded.detail.searchFailed": "Keiko konnte die Dokumente nicht erneut durchsuchen.",
   "grounded.detail.earlierResults":
     "Keiko konnte die Dokumente nicht erneut durchsuchen. Die Antwort stützt sich auf die bisherigen Ergebnisse.",
@@ -8127,6 +8129,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.restLabel":
     "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate} Token pro Sekunde.",
   "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
+  "modelWait.searchingAgain": "Keiko durchsucht die Dokumente erneut.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",

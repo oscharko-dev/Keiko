@@ -95,6 +95,7 @@ export function parseFollowUpSearchRequest(text: string): string | undefined {
 }
 
 export interface FollowUpSearchPorts {
+  readonly onSearch?: ((active: boolean) => void) | undefined;
   readonly maxSearches: number;
   readonly generate: (input: AnswerGeneratorInput) => Promise<string>;
   readonly search: (text: string) => Promise<RetrievalResult>;
@@ -302,6 +303,7 @@ async function searchOutcome(
   shown: ReadonlySet<string>,
 ): Promise<readonly RetrievalReference[] | "search-failed"> {
   try {
+    ports.onSearch?.(true);
     const { references } = await ports.search(words);
     const unseen = unseenPassages(references, shown);
     if (ports.rerank === undefined || unseen.length === 0) return unseen;
@@ -309,6 +311,8 @@ async function searchOutcome(
   } catch (error) {
     if (ports.aborted()) throw error;
     return "search-failed";
+  } finally {
+    ports.onSearch?.(false);
   }
 }
 
