@@ -817,7 +817,8 @@ function reindexPodNames(answer: GroundedAnswer): readonly string[] {
 
 function FollowUpSearchNotice({ answer }: { readonly answer: GroundedAnswer }): ReactNode {
   const t = useTranslate();
-  if (answer.groundingKind !== "local-knowledge" || answer.followUpSearchFailed !== true) return null;
+  if (answer.groundingKind !== "local-knowledge" || answer.followUpSearchFailed !== true)
+    return null;
   return (
     <div className="grounded-meta" role="note">
       {t(answer.noEvidence ? "grounded.detail.searchFailed" : "grounded.detail.earlierResults")}
