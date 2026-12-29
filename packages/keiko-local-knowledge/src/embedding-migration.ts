@@ -843,14 +843,14 @@ const COUNT_CHUNKS_WITHOUT_SHADOW_SQL = [
 
 // Complete: every chunk has its vector, except those of the documents the model refused, which are
 // left out as a whole. A model that refused most of the pod offers no replacement for its index.
-function shadowIsComplete(
+function completeShadowCount(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   refusedDocuments: ReadonlySet<DocumentId>,
-): boolean {
+): number {
   const db = store._internal.db;
   const documents = countRows(db, COUNT_CHUNKED_DOCUMENTS_SQL, capsuleId);
-  if (refusedDocuments.size * 2 > documents) return false;
+  if (refusedDocuments.size * 2 > documents) return 0;
   const refused = JSON.stringify([...refusedDocuments].map(String));
   db.prepare(
     "DELETE FROM vectors_shadow WHERE capsule_id = :c AND document_id IN (SELECT value FROM json_each(:refused))",
@@ -858,7 +858,7 @@ function shadowIsComplete(
   const missing = db
     .prepare(COUNT_CHUNKS_WITHOUT_SHADOW_SQL)
     .get({ c: String(capsuleId), refused }) as { readonly n: number };
-  return missing.n === 0 && countRows(db, COUNT_SHADOW_SQL, capsuleId) > 0;
+  return missing.n === 0 ? countRows(db, COUNT_SHADOW_SQL, capsuleId) : 0;
 }
 
 const MARK_DOCUMENTS_FAILED_SQL = [
@@ -870,7 +870,7 @@ function publishReplacement(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   replacement: PodModelReplacement,
-  refusedDocuments: ReadonlySet<DocumentId>,
+  refused: RefusedTexts,
 ): PodIndexReplacement {
   const db = store._internal.db;
   return inTransaction(db, (): PodIndexReplacement => {
@@ -882,7 +882,12 @@ function publishReplacement(
     ) {
       return { ok: false, code: POD_INDEX_INCOMPLETE_CODE };
     }
-    const movedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+    // Coverage and publication must observe the same passages under the same write lock.
+    const refusedDocuments = refused.documents;
+    const movedVectorCount = completeShadowCount(store, capsuleId, refusedDocuments);
+    if (movedVectorCount === 0) {
+      return { ok: false, code: refused.code ?? POD_INDEX_INCOMPLETE_CODE };
+    }
     movePodOntoTarget(db, capsuleId, replacement.identity, store._internal.now());
     // Without vectors now, so they are on record as failed even if this run does not read them.
     db.prepare(MARK_DOCUMENTS_FAILED_SQL).run({
@@ -929,11 +934,10 @@ export async function replacePodIndexModel(
     if (options.requireAllDocuments === true && refused.documents.size > 0) {
       return { ok: false, code: POD_INDEX_INCOMPLETE_CODE };
     }
-    const complete = round.ok && shadowIsComplete(store, capsuleId, refused.documents);
-    if (!complete || options.signal?.aborted === true) {
+    if (!round.ok || options.signal?.aborted === true) {
       return { ok: false, code: replacementFailureCode(round, refused, options.signal) };
     }
-    return publishReplacement(store, capsuleId, replacement, refused.documents);
+    return publishReplacement(store, capsuleId, replacement, refused);
   } finally {
     dropShadow();
   }
