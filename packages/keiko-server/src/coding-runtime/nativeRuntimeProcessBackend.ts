@@ -278,7 +278,9 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
     let prepared: PreparedNativeHelper | undefined;
     try {
       const source = await prepareWindowsSupervisor(this.options, admission.signal, request.runId);
-      if ("unavailable" in source) return this.fallbackFor(request, source.unavailable, admission);
+      if ("unavailable" in source) {
+        return this.fallbackFor(request, sandbox, source.unavailable, admission);
+      }
       const { copy } = source;
       prepared = preparedNativeHelper(copy, request.runId, admission);
       if (copy === undefined) return this.spawnConfined(request, sandbox, prepared);
@@ -292,7 +294,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       admission.signal.throwIfAborted();
       if (outcome !== "started") {
         prepared.discard();
-        return this.fallbackFor(request, outcome, admission);
+        return this.fallbackFor(request, sandbox, outcome, admission);
       }
       return await this.launchProbedTree(request, sandbox, prepared, admission);
     } catch (error) {
@@ -337,7 +339,7 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       const failure = await error.creationError;
       if (!windowsCreationUnavailable(failure, "no-pid")) throw failure;
       if (prepared.copy !== undefined) forgetWindowsProgramStart(prepared.copy.source);
-      return this.unguardedFallback(request, "spawn-refused", admission);
+      return this.unguardedFallback(request, sandbox, "spawn-refused", admission);
     }
     // Existing injected protocol fixtures drive the tree directly. The real Node spawn
     // path must identify the actual helper, independently of the harmless probe.
@@ -377,10 +379,11 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
 
   private fallbackFor(
     request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
     outcome: Parameters<typeof recordProcessGuardUnavailable>[2],
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
-    const tree = this.unguardedFallback(request, outcome, admission);
+    const tree = this.unguardedFallback(request, sandbox, outcome, admission);
     if (outcome === "probe-waiting") noteWindowsStartCheckUnanswered(request.runId);
     return tree;
   }
@@ -390,10 +393,13 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
   // Keiko's own controls, and the run's evidence and the Activity Log name the missing guard.
   private unguardedFallback(
     request: RuntimeSupervisorLaunchRequest,
+    sandbox: PreparedRuntimeSandboxLaunch,
     outcome: Parameters<typeof recordProcessGuardUnavailable>[2],
     admission: RuntimeSpawnAdmission,
   ): WindowsUnguardedRuntimeTree {
     admission.signal.throwIfAborted();
+    // The guard choice changes who starts the process, never which command was admitted.
+    assertPlannedWindowsLaunch(sandbox, request);
     // Native Workbench runs start directly on Windows. A supervised launch that lost its
     // helper still needs the person's answer. Keep the two reasons distinct.
     if (outcome !== "chosen-standalone")
@@ -407,12 +413,13 @@ class NativeRuntimeProcessBackend implements RuntimeProcessBackend {
       invalidRequest,
     });
     admission.signal.throwIfAborted();
+    const args = [...sandbox.args];
     admission.beforeSpawn();
     recordProcessGuardUnavailable(this.options.activityLog, request.runId, outcome);
     return WindowsUnguardedRuntimeTree.start(
       {
         runId: request.runId,
-        args: request.args,
+        args,
         env: request.env,
         ...paths,
         onRootIdentity: admission.onWindowsRoot,
