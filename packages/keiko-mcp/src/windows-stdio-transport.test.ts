@@ -1,3 +1,4 @@
+import { ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
@@ -144,3 +145,42 @@ it.each([true, false])(
     }
   },
 );
+
+function jobTransport(): WindowsStdioTransport {
+  const { _serverParams: params } = transport(() => fixture().tree);
+  const launch = {
+    ...params.launch,
+    args: ["-e", "process.stdin.resume()"],
+    refused: vi.fn(() => true),
+  };
+  return new WindowsStdioTransport({ ...params, launch });
+}
+
+it("bounds a refused Job stop and reports the incomplete exit", async () => {
+  const channel = jobTransport();
+  const failed = vi.fn();
+  channel.onerror = failed;
+  await channel.start();
+  const kill = vi.spyOn(ChildProcess.prototype, "kill").mockImplementationOnce(function (
+    this: ChildProcess,
+  ) {
+    // Signal the real child after returning a failed stop so the fixture always retires.
+    queueMicrotask(() => this.kill());
+    return false;
+  });
+  try {
+    await expect(channel.close()).rejects.toThrow();
+    expect(failed).toHaveBeenCalledOnce();
+  } finally {
+    kill.mockRestore();
+  }
+});
+
+it("a created Job owns its end, including a failed handshake", async () => {
+  const channel = jobTransport();
+  const refused = channel._serverParams.launch.refused;
+  await channel.start();
+  expect(channel.pid).toBeGreaterThan(0);
+  await channel.close();
+  expect(refused).not.toHaveBeenCalled();
+});

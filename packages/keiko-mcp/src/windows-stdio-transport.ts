@@ -154,17 +154,31 @@ export class WindowsStdioTransport implements Transport {
     return this.#closing;
   }
 
+  async #stopJob(job: ChildProcessWithoutNullStreams): Promise<void> {
+    if (job.pid === undefined || job.exitCode !== null || job.signalCode !== null) return;
+    const timeout = AbortSignal.timeout(5000);
+    try {
+      if (!job.kill("SIGKILL")) throw new ManagedMcpError("closed");
+      await Promise.race([this.#exited, once(timeout, "abort")]);
+      timeout.throwIfAborted();
+    } catch {
+      job.unref();
+      this.onerror?.(new ManagedMcpError("closed"));
+      throw new ManagedMcpError("closed");
+    }
+  }
+
   async #disconnect(): Promise<void> {
     const job = this.#job;
     if (job) {
-      if (job.pid !== undefined && job.exitCode === null && job.signalCode === null) {
-        job.kill("SIGKILL");
-        await this.#exited;
+      try {
+        await this.#stopJob(job);
+      } finally {
+        job.stdin.destroy();
+        job.stdout.destroy();
+        job.stderr.destroy();
+        this.onclose?.();
       }
-      job.stdin.destroy();
-      job.stdout.destroy();
-      job.stderr.destroy();
-      this.onclose?.();
       return;
     }
     const tree = this.#tree;
