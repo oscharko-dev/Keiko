@@ -331,6 +331,32 @@ describe("one deadline for a whole Git read (#4795)", () => {
     },
   );
 
+  it.each([
+    ["diff", handleGitStructuredDiff, "/api/git/diff/structured?scope=unstaged&", "GIT_DIFF_FAILED"],
+    [
+      "blame",
+      handleGitBlame,
+      "/api/git/blame?path=app.ts&startLine=1&maxLines=1&",
+      "GIT_BLAME_FAILED",
+    ],
+  ] as const)("reports Git lookup failure for %s", async (_name, handle, path, code) => {
+    for (const exitCode of [127, 128]) {
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(fail("could not run Git in /private/repository", exitCode));
+      const result = await handle(
+        ctx(`${path}root=${encodeURIComponent(root)}`, "membership-failed"),
+        deps(runner),
+      );
+      expect(result).toMatchObject({
+        status: 500,
+        body: { error: { code, correlationId: "membership-failed" } },
+      });
+      expect(JSON.stringify(result.body)).not.toContain("private/repository");
+      expect(runner).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
     const activity = captureActivityLog();
