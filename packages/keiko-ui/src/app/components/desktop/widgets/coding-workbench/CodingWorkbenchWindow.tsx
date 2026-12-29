@@ -79,7 +79,11 @@ import {
 } from "./CodingWorkbenchFrameActions";
 import { TranscriptFind, TranscriptSearch } from "./CodingWorkbenchTranscriptFind";
 import { useWorkbenchStopShortcut } from "./useWorkbenchStopShortcut";
-import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import {
+  useAddLineReference,
+  useWorkbenchReviewHandoff,
+  type AcceptLineReference,
+} from "./codingWorkbenchReviewHandoff";
 import type { ActionsMenuCount } from "../shared/ActionsMenu";
 import { WorkbenchHeadNoticePlace, WorkbenchHeadNotices } from "./codingWorkbenchHeadNotices";
 import { CodingWorkbenchSchedules } from "./CodingWorkbenchSchedules";
@@ -240,7 +244,6 @@ import {
   useChatDraftUnloadGuard,
   type ChatDraftPersistence,
 } from "../../hooks/useChatDraft";
-import { desktopChatInputSizeCheck, seededDraft } from "../../hooks/chat-draft-state";
 import { ChatDraftStatus, draftNeedsAttention } from "../../ChatDraftStatus";
 import {
   useRepositoryBranchState,
@@ -4060,38 +4063,6 @@ function useDockScroll(decisionKey: string): RefObject<HTMLDivElement | null> {
 function dockResetIdentity(decisionKey: string, notice: WorkbenchAlertNotice | null): string {
   const failure = notice?.failure;
   return JSON.stringify([decisionKey, failure?.code, failure?.correlationId]);
-}
-
-type AcceptLineReference = (reference: string) => boolean;
-
-/**
- * A diff line's reference goes after the draft's own words, and the person writes on from there.
- * None while a pending send owns the draft (#4698 review): the reference would keep the delivered
- * text from being cleared, ready to be sent again.
- */
-function useAddLineReference(
-  taskIntent: string,
-  onTaskIntentChange: (taskIntent: string) => void,
-  composerHandle: RefObject<ComposerHandle | null>,
-  draftOwned: boolean,
-): AcceptLineReference | null {
-  const latest = useRef({ taskIntent, onTaskIntentChange, draftOwned });
-  useLayoutEffect(() => {
-    latest.current = { taskIntent, onTaskIntentChange, draftOwned };
-  });
-  const add = useCallback(
-    (reference: string): boolean => {
-      if (latest.current.draftOwned) return false;
-      const { taskIntent: draft, onTaskIntentChange: change } = latest.current;
-      const next = `${seededDraft(draft, reference)} `;
-      if (!desktopChatInputSizeCheck(next).withinLimits) return false;
-      change(next);
-      composerHandle.current?.focus();
-      return true;
-    },
-    [composerHandle],
-  );
-  return draftOwned ? null : add;
 }
 
 // Follow growth for readers at the end and resume on a new run or a different saved task.

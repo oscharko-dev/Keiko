@@ -36,6 +36,7 @@ import {
 } from "./codingWorkbenchLineComment";
 import {
   WorkbenchReviewHandoff,
+  type AcceptLineReference,
   type useWorkbenchReviewHandoff,
 } from "./codingWorkbenchReviewHandoff";
 import {
@@ -228,7 +229,7 @@ interface WorkbenchReviewLayerProps {
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly close: () => void;
   readonly returnFocus: DiffViewerReturnFocus;
-  readonly addLineReference: ((reference: string) => boolean) | null;
+  readonly addLineReference: AcceptLineReference | null;
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
@@ -252,7 +253,7 @@ function ScopedReviewLayer({
   useLayoutEffect(() => {
     deliver.current = (): void => {
       if (addLineReference === null || references.items.length === 0) return;
-      if (addLineReference(references.text)) references.clear();
+      if (addLineReference(references.text, "review")) references.clear();
     };
   });
   if (!open) return null;

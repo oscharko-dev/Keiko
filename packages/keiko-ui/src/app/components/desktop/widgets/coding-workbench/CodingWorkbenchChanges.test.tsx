@@ -1,4 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { axe } from "jest-axe";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +18,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
+import { MAX_DESKTOP_CHAT_INPUT_CHARS } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ApiError } from "@/lib/api-shared-primitives";
 import {
   resetClientDiagnosticWriter,
@@ -25,7 +34,7 @@ import {
 } from "@/lib/useCodingWorkbenchChanges";
 import { CodingWorkbenchChangesView, WorkbenchReviewLayer } from "./CodingWorkbenchChanges";
 import { useModalInteractionLockState } from "../../hooks/useModalInteractionLock";
-import { useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
+import { useAddLineReference, useWorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { resetRememberedChangesSplits } from "./useChangesSplit";
@@ -410,6 +419,27 @@ it("keeps marked lines when the review closes, and drops them for other work", a
   );
   expect(screen.queryByRole("button", { name: "Add to draft (1)" })).toBeNull();
   expect(addReference).not.toHaveBeenCalled();
+});
+
+it("checks ownership and capacity at delivery without changing direct comments", () => {
+  const change = vi.fn();
+  const composer = { current: null };
+  const full = "a".repeat(MAX_DESKTOP_CHAT_INPUT_CHARS);
+  const view = renderHook(
+    ({ draft, owned }) => useAddLineReference(draft, change, composer, owned),
+    { initialProps: { draft: "", owned: false } },
+  );
+  const queued = view.result.current;
+  view.rerender({ draft: "", owned: true });
+  expect(queued?.("line", "review")).toBe(false);
+  view.rerender({ draft: full, owned: false });
+  expect(queued?.("line", "review")).toBe(false);
+  expect(change).not.toHaveBeenCalled();
+  expect(queued?.("line")).toBe(true);
+  expect(change).toHaveBeenCalledWith(full + "\n\nline ");
+  view.rerender({ draft: "notes", owned: false });
+  expect(queued?.("line", "review")).toBe(true);
+  expect(change).toHaveBeenLastCalledWith("notes\n\nline ");
 });
 
 it("retains the notes until the composer accepts the queued delivery", async () => {
