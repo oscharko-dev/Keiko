@@ -169,9 +169,9 @@ function runRefreshIndexing(
   deps: RefreshHtmlManualPodDeps,
   rootPath: string,
   crawl: ManualCrawlResult,
-  newPages: readonly ManualPageFingerprint[],
+  prior: ReadonlyMap<string, ManualPageFingerprint>,
   crawlRunId: string,
-): Promise<DrainedIndexing> {
+): Promise<AppliedRefresh> {
   const workspaceFs = createManualPageWorkspaceFs(rootPath, crawl.pages);
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -189,8 +189,15 @@ function runRefreshIndexing(
     if (indexed.result?.status === "succeeded") {
       deleteManualPages(deps, crawl.withdrawnPages ?? []);
     }
+    // A mixed run can commit individual pages while retaining every undiscovered document.
+    // Keep those pages in the baseline so a clean retry can still detect their removal.
+    const found = pagesToFingerprints(crawl);
+    const newPages =
+      crawl.removalCoverageIncomplete || (indexed.result?.failedDocuments ?? 0) > 0
+        ? retainUnverifiedPages(found, prior, crawl)
+        : found;
     publishIndexedManualPages(deps, newPages, indexed, crawlRunId);
-    return indexed;
+    return { ...indexed, newPages };
   });
 }
 
@@ -281,10 +288,6 @@ async function applyRefresh(
   crawlRunId: string,
   prior: ReadonlyMap<string, ManualPageFingerprint>,
 ): Promise<AppliedRefresh> {
-  const found = pagesToFingerprints(crawl);
-  const newPages = crawl.removalCoverageIncomplete
-    ? retainUnverifiedPages(found, prior, crawl)
-    : found;
   const newScope = htmlManualReachableFilesScope(
     rootPath,
     crawl.pages.map((page) => page.relativePath),
@@ -293,8 +296,7 @@ async function applyRefresh(
     throw new KnowledgeStoreError("refreshed manual produced an unsafe indexing scope");
   }
   updateSourceScopeInCapsule(deps.store, deps.capsuleId, deps.sourceId, newScope);
-  const indexed = await runRefreshIndexing(deps, rootPath, crawl, newPages, crawlRunId);
-  return { ...indexed, newPages };
+  return runRefreshIndexing(deps, rootPath, crawl, prior, crawlRunId);
 }
 
 function retainUnverifiedPages(

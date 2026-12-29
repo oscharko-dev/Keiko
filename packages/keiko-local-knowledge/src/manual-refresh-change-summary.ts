@@ -82,9 +82,8 @@ function removalDetectionFor(input: ManualRefreshChangeInput): ManualRefreshRemo
   // withdrawals can be settled even when there was no replacement crawl to apply.
   if (!input.applied)
     return (input.confirmedWithdrawals?.length ?? 0) > 0 ? "partial" : "not-evaluated-page-limit";
-  return input.indexing?.status === "succeeded" && !input.crawl.removalCoverageIncomplete
-    ? "evaluated"
-    : "partial";
+  if (input.indexing?.status !== "succeeded" || input.indexing.failedDocuments > 0) return "partial";
+  return input.crawl.removalCoverageIncomplete ? "partial" : "evaluated";
 }
 
 function deniedLinkCount(crawl: ManualCrawlResult): number {

@@ -682,6 +682,7 @@ describe("refreshHtmlManualPod", () => {
     await createBasePod();
     const mutated = baseManual();
     mutated.set(GUIDE, manualPage("Guide ZZZMARKERZZZ Revision", ["/"]));
+    mutated.set(HOME, manualPage("Home", ["guide.html"]));
     mutated.delete(REFERENCE);
 
     const failingAdapter = scriptedAdapter({
@@ -706,6 +707,13 @@ describe("refreshHtmlManualPod", () => {
     const documents = listPersistedDocumentsForSource(store._internal.db, CAPSULE_ID, SOURCE_ID);
     const referenceDoc = documents.find((doc) => doc.document_path.includes("reference"));
     expect(referenceDoc).toBeDefined();
+    expect(result.indexing?.status).toBe("succeeded");
+    expect(result.changeSummary.removalDetection).toBe("partial");
+    expect(result.changeSummary.counts).toMatchObject({ removedPages: 0, movedPages: 0 });
+    const retained = readManualPageFingerprints(store, CAPSULE_ID, SOURCE_ID);
+    expect(retained.has("reference.html")).toBe(true);
+    const retry = await refreshHtmlManualPod(refreshDeps(mutated));
+    expect(retry.changeSummary.counts.removedPages).toBe(1);
   });
 
   it("keeps a changed page's previous vectors when its own re-embed fails", async () => {
