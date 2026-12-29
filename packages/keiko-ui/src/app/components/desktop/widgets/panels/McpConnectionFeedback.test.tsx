@@ -118,3 +118,19 @@ it.each([true, false])(
     expect(screen.queryByText(/private/)).toBeNull();
   },
 );
+
+it("offers location and permission checks when the worker closes before MCP setup", async () => {
+  api.mockReset();
+  api
+    .mockResolvedValueOnce(saved)
+    .mockRejectedValueOnce(new ApiError("MCP_LOCAL_HANDSHAKE_FAILED", "private", 502));
+  render(
+    <I18nProvider>
+      <McpConnectionFeedback>
+        <McpSettingsPanel />
+      </McpConnectionFeedback>
+    </I18nProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Check connection" }));
+  expect(await screen.findByText(/permission to run/i)).toHaveTextContent(/arguments/);
+});

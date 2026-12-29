@@ -20,7 +20,7 @@ export const mcpFeedbackMessages = {
       MCP_LOCAL_START_FAILED:
         "Keiko couldn’t start the local program. Check the program location and whether you can run it, then select Check connection.",
       MCP_LOCAL_HANDSHAKE_FAILED:
-        "The local program didn’t complete MCP setup. Check its arguments and environment variables, then select Check connection.",
+        "The program closed or didn’t finish MCP setup. Check its location, permission to run, arguments and environment variables, then select Check connection.",
       MCP_REMOTE_CONNECTION_FAILED:
         "The remote server didn’t complete MCP setup. Check its address and sign-in details, then select Check connection.",
     },
@@ -46,7 +46,7 @@ export const mcpFeedbackMessages = {
       MCP_LOCAL_START_FAILED:
         "Keiko konnte das lokale Programm nicht starten. Prüfe, wo es liegt und ob du es ausführen darfst. Wähle dann „Verbindung prüfen“.",
       MCP_LOCAL_HANDSHAKE_FAILED:
-        "Das lokale Programm hat die MCP-Einrichtung nicht abgeschlossen. Prüfe seine Argumente und Umgebungsvariablen und wähle dann „Verbindung prüfen“.",
+        "Das Programm wurde beendet oder hat die MCP-Einrichtung nicht abgeschlossen. Prüfe den Pfad, die Ausführungsrechte, die Argumente und die Umgebungsvariablen und wähle dann „Verbindung prüfen“.",
       MCP_REMOTE_CONNECTION_FAILED:
         "Der entfernte Server hat die MCP-Einrichtung nicht abgeschlossen. Prüfe Adresse und Anmeldedaten und wähle dann „Verbindung prüfen“.",
     },
