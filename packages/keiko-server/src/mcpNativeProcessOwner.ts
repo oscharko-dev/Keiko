@@ -230,8 +230,12 @@ function probeVerdict(
 ): ProbeResult {
   if (windowsHostResourcesExhausted(error)) return "probe-failed";
   if (pid === undefined && creationRefused(error)) return "spawn-refused";
+  // Ordinary helper exit codes are bytes. Windows also reports host exceptions (including
+  // memory and commitment exhaustion) as signed or unsigned NTSTATUS values.
+  if (error !== null && "code" in error && typeof error.code === "number") {
+    if (!Number.isInteger(error.code) || error.code < 0 || error.code > 255) return "probe-failed";
+  } else if (error !== null && !deadline.aborted) return "probe-failed";
   if (deadline.aborted) return "probe-timeout";
-  if (error !== null && !("code" in error && typeof error.code === "number")) return "probe-failed";
   if (stdout.trim() === "") return "probe-silent-exit";
   return error === null && stdout.trim() === '{"schemaVersion":1,"ownedStdio":"windows-job"}'
     ? "started"

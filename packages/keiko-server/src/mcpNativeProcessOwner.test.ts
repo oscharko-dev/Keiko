@@ -686,3 +686,14 @@ it("allows only policy refusals at creation of the fresh job owner", async () =>
   controller.abort();
   await expect(owner?.acquire("fixture-connection", controller.signal)).rejects.toThrow();
 });
+
+it.each([0xc0000017, 0xc000009a, 0xc000012d, 0xc0000017 - 2 ** 32])(
+  "rejects a host resource exit %d before a silent verdict",
+  async (code) => {
+    portableRuntime();
+    vi.mocked(execFile).mockImplementationOnce(
+      childProbe("", Object.assign(new Error(), { code })),
+    );
+    expect(await discover({}, "win32")).toBeUndefined();
+  },
+);

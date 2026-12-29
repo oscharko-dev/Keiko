@@ -4,10 +4,9 @@ import {
   type JSONRPCMessage,
   type Transport,
 } from "@modelcontextprotocol/client";
-import {
-  StdioClientTransport,
-  type StdioServerParameters,
-} from "@modelcontextprotocol/client/stdio";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { once } from "node:events";
+import type { StdioServerParameters } from "@modelcontextprotocol/client/stdio";
 import type { OwnedStdioLaunch } from "./owned-stdio.js";
 import { ManagedMcpError } from "./definitions.js";
 
@@ -26,13 +25,18 @@ export class WindowsStdioTransport implements Transport {
   public onerror?: (error: Error) => void;
   public onmessage?: (message: JSONRPCMessage) => void;
   readonly #frames: ReadBuffer;
-  #job: StdioClientTransport | undefined;
+  #job: ChildProcessWithoutNullStreams | undefined;
+  #exited: Promise<void> | undefined;
   #tree: Tree | undefined;
   #closing: Promise<void> | undefined;
   #started = false;
 
   public constructor(public readonly _serverParams: ParametersWithOwner) {
     this.#frames = new ReadBuffer({ maxBufferSize: _serverParams.maxBufferSize });
+  }
+
+  public get tracked(): boolean {
+    return this.#tree !== undefined;
   }
 
   public get pid(): number | null {
@@ -55,21 +59,32 @@ export class WindowsStdioTransport implements Transport {
   }
 
   async #startJob(refused: (error: unknown) => boolean): Promise<boolean> {
-    const job = new StdioClientTransport(this._serverParams);
-    this.#job = job;
-    job.onmessage = (message): void => this.onmessage?.(message);
-    job.onerror = (error): void => {
-      if (job.pid !== null) this.onerror?.(error);
-    };
-    job.onclose = (): void => {
-      if (this.#job === job) this.onclose?.();
-    };
+    const { command, args, env } = this._serverParams.launch;
+    let job: ChildProcessWithoutNullStreams | undefined;
     try {
-      await job.start();
+      job = spawn(command, args, {
+        cwd: this._serverParams.cwd,
+        env,
+        windowsHide: true,
+        shell: false,
+        stdio: "pipe",
+      });
+      this.#job = job;
+      this.#exited = new Promise<void>((resolve) => {
+        job?.once("exit", () => {
+          resolve();
+          this.#finish();
+        });
+      });
+      job.on("error", () => {
+        if (this.#job?.pid !== undefined) this.#failed();
+      });
+      this.#wire(job);
+      await once(job, "spawn");
       return true;
     } catch (error) {
       // A pipe or protocol error after creation can never retry a provider.
-      if (job.pid !== null || this.#closing || !refused(error)) throw error;
+      if (job?.pid !== undefined || this.#closing || !refused(error)) throw error;
       this.#job = undefined;
       return false;
     }
@@ -78,16 +93,21 @@ export class WindowsStdioTransport implements Transport {
   #startWorker(): void {
     const { launch, cwd } = this._serverParams;
     if (!launch.startTree) throw new ManagedMcpError("not-admitted");
-    const args = launch.refused ? launch.args.slice(2) : launch.args;
+    const args = launch.workerArgs ?? launch.args;
     const tree = launch.startTree({ executable: process.execPath, args, env: launch.env, cwd });
     this.#tree = tree;
-    tree.stderr.resume();
-    tree.stdout.on("data", (chunk: Buffer) => this.#read(chunk));
-    tree.stdin.on("error", () => this.#failed());
-    tree.stdout.on("error", () => this.#failed());
+    this.#wire(tree);
     tree.onTreeExit(() => {
-      void this.close();
+      this.#finish();
     });
+  }
+
+  #wire(pipes: Pick<Tree, "stdin" | "stdout" | "stderr">): void {
+    pipes.stderr.resume();
+    pipes.stdout.on("data", (chunk: Buffer) => this.#read(chunk));
+    pipes.stdin.on("error", () => this.#failed());
+    pipes.stdout.on("error", () => this.#failed());
+    pipes.stderr.on("error", () => this.#failed());
   }
 
   #read(chunk: Buffer): void {
@@ -105,14 +125,17 @@ export class WindowsStdioTransport implements Transport {
     }
   }
 
+  #finish(): void {
+    void this.close().catch(() => this.onerror?.(new ManagedMcpError("closed")));
+  }
+
   #failed(): void {
     this.onerror?.(new ManagedMcpError("closed"));
-    void this.close();
+    this.#finish();
   }
 
   public async send(message: JSONRPCMessage): Promise<void> {
-    if (this.#job) return this.#job.send(message);
-    const tree = this.#tree;
+    const tree = this.#tree ?? this.#job;
     if (!tree || this.#closing) throw new ManagedMcpError("closed");
     await new Promise<void>((resolve, reject) => {
       tree.stdin.write(serializeMessage(message), (error) => {
@@ -132,7 +155,18 @@ export class WindowsStdioTransport implements Transport {
   }
 
   async #disconnect(): Promise<void> {
-    if (this.#job) return this.#job.close();
+    const job = this.#job;
+    if (job) {
+      if (job.pid !== undefined && job.exitCode === null && job.signalCode === null) {
+        job.kill("SIGKILL");
+        await this.#exited;
+      }
+      job.stdin.destroy();
+      job.stdout.destroy();
+      job.stderr.destroy();
+      this.onclose?.();
+      return;
+    }
     const tree = this.#tree;
     if (!tree) return;
     try {

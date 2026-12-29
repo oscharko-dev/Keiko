@@ -54,6 +54,7 @@ interface OwnedStdioLaunchOptions {
 
 export interface OwnedStdioLaunch {
   readonly command: string;
+  readonly workerArgs?: readonly string[];
   readonly args: string[];
   readonly env: Record<string, string>;
   readonly startTree?: StartTree | undefined;
@@ -148,7 +149,7 @@ export async function ownedStdioLaunch(
     ...encoded,
   };
   if (platform === "win32" && nativeOwner !== undefined) {
-    const args = ["--stdio-owner", process.execPath, worker, "--native-job", ...command];
+    const args = [worker, "--tracked-tree", ...command] as const;
     const signal = options.signal ?? new AbortController().signal;
     return await acquireWindowsStdioLaunch(
       nativeOwner,
@@ -163,7 +164,7 @@ export async function ownedStdioLaunch(
 
 async function acquireWindowsStdioLaunch(
   owner: McpNativeStdioOwner,
-  args: string[],
+  args: readonly [string, string, ...string[]],
   env: Record<string, string>,
   correlationId: string,
   signal: AbortSignal,
@@ -182,7 +183,7 @@ async function acquireWindowsStdioLaunch(
   if (copy.path === undefined) {
     return {
       command: process.execPath,
-      args: args.slice(2),
+      args: [...args],
       env,
       releaseOwner,
       startTree: copy.startTree,
@@ -190,7 +191,8 @@ async function acquireWindowsStdioLaunch(
   }
   return {
     command: copy.path,
-    args,
+    args: ["--stdio-owner", process.execPath, args[0], "--native-job", ...args.slice(2)],
+    workerArgs: args,
     env,
     releaseOwner,
     startTree: copy.startTree,

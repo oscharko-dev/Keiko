@@ -661,7 +661,10 @@ class ExternalClient implements ExternalMcpConnection {
     this.#install(catalog, listingFingerprint(listed.tools));
     const processOwner = process.platform === "win32" ? "windows-job" : "posix-process-group";
     this.line("listed", "none", {
-      ...(this.options.transport.kind === "local" ? { processOwner } : {}),
+      ...(this.options.transport.kind === "local" &&
+      !(this.#transport instanceof WindowsStdioTransport && this.#transport.tracked)
+        ? { processOwner }
+        : {}),
       omittedToolCount: catalog.omitted,
       refusedToolCount: this.#refused.length,
       truncatedDescriptionCount: catalog.truncated,
